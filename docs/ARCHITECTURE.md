@@ -78,12 +78,18 @@ numbers of tiers per file:
 
 | Path | Organized by | Contents |
 | --- | --- | --- |
-| `backends/scalar/` | feature area | Reference oracle (`scalar.cr`, `numeric.cr`, `byte_search.cr`). Every differential test compares against this. |
+| `backends/scalar.cr` + `backends/scalar/<area>.cr` | feature area | Trusted, architecture-independent reference oracle (`numeric.cr`, `byte_search.cr`); `scalar.cr` holds the core module. Every differential test compares against this. |
 | `backends/arm/neon.cr` + `backends/arm/neon/<domain>.cr` | domain | AArch64 has one vector tier, so the folder *is* the tier. `neon.cr` holds the shared helpers. |
 | `backends/x86/sse2.cr` + `backends/x86/sse2/<area>.cr` | feature area | Track 1 SSE2 kernels (`numeric.cr`, `byte_search.cr`); `sse2.cr` holds the shared module. |
 | `backends/x86/avx2.cr` + `backends/x86/avx2/<area>.cr` | feature area | Track 1 AVX2 kernels (`numeric.cr`, `byte_search.cr`, `short_byte_search.cr`). |
 | `backends/x86/<domain>.cr` (12 files) | domain, all tiers inside | Tracks 2–4: `base64`, `clmul`, `complex`, `compress`, `distances`, `half_float`, `json`, `linalg`, `math`, `norm`, `quant`, `utf8`. Each defines one `SIMD::X86::<Domain>` module holding SSE2/SSSE3/SSE4.1/AVX2/AVX-512 kernels side by side. |
 | `backends/x86/<feature-area>.cr` (13 files) | feature area, tiers inside | Track 1 extensions that reopen `SIMD::X86::SSE2`/`SSSE3`/`SSE41`/`AVX2` directly: `shift_reduce`, `predicates`, `packed_*`, `logical`, `lookup`, `ordered_extrema`, `range_arithmetic`, `variable_shift`, `integer_helpers`, `extended_integer`, `float_extensions`, `composition`, `generated_composition`. |
+
+One convention holds across all three trees: a tier's shared base module file
+sits **beside** its folder, never inside it — `scalar.cr`/`scalar/`,
+`arm/neon.cr`/`arm/neon/`, `x86/sse2.cr`/`x86/sse2/`, `x86/avx2.cr`/`x86/avx2/`.
+Crystal resolves `require "./backends/scalar"` to the file, so the base module
+and its folder never collide.
 
 **AVX-512 has no directory and no module.** It is a *method-level* tier: 103
 `@[TargetFeature("+avx512...")]` methods live inside the 12 domain files above,

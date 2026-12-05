@@ -2,7 +2,7 @@
 # instruction semantics, not linked or required by this shard.
 require "./simd/core"
 
-require "./simd/backends/scalar/scalar"
+require "./simd/backends/scalar"
 require "./simd/backends/scalar/numeric"
 require "./simd/backends/scalar/byte_search"
 
