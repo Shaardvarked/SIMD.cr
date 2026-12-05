@@ -1,0 +1,255 @@
+    # 2. Grammar, typing, value numbering and normalization. Values are
+    # :float (elements) or :mask (comparison results); a mask is only read by
+    # mask_*, choose and count_match.
+    {% catalog = {
+         "load"          => {args: [:source], type: :float},
+         "add_float"     => {args: [:float, :float], type: :float},
+         "sub_float"     => {args: [:float, :float], type: :float},
+         "mul_float"     => {args: [:float, :float], type: :float},
+         "mul_add_float"     => {args: [:float, :float, :float], type: :float},
+         "mul_sub_float"     => {args: [:float, :float, :float], type: :float},
+         "neg_mul_add_float" => {args: [:float, :float, :float], type: :float},
+         "div_float"     => {args: [:float, :float], type: :float},
+         "min_float"     => {args: [:float, :float], type: :float},
+         "max_float"     => {args: [:float, :float], type: :float},
+         "sqrt_float"    => {args: [:float], type: :float},
+         "rsqrt_float"   => {args: [:float], type: :float},
+         "abs_float"     => {args: [:float], type: :float},
+         "neg_float"     => {args: [:float], type: :float},
+         "floor_float"   => {args: [:float], type: :float},
+         "ceil_float"    => {args: [:float], type: :float},
+         "round_float"   => {args: [:float], type: :float},
+         "trunc_float"   => {args: [:float], type: :float},
+         "cmp_lt_float"  => {args: [:float, :float], type: :mask},
+         "cmp_le_float"  => {args: [:float, :float], type: :mask},
+         "cmp_gt_float"  => {args: [:float, :float], type: :mask},
+         "cmp_ge_float"  => {args: [:float, :float], type: :mask},
+         "cmp_eq_float"  => {args: [:float, :float], type: :mask},
+         "cmp_ne_float"  => {args: [:float, :float], type: :mask},
+         "mask_and"      => {args: [:mask, :mask], type: :mask},
+         "mask_or"       => {args: [:mask, :mask], type: :mask},
+         "mask_xor"      => {args: [:mask, :mask], type: :mask},
+         "mask_not"      => {args: [:mask], type: :mask},
+         "choose"        => {args: [:mask, :float, :float], type: :float},
+         "store"         => {args: [:destination, :float], type: :effect},
+         "store_trunc"   => {args: [:destination, :float], type: :effect},
+         "store_round"   => {args: [:destination, :float], type: :effect},
+         "store_sat"     => {args: [:destination, :float], type: :effect},
+         "sum_float"     => {args: [:float], type: :effect},
+         "dot_float"     => {args: [:float, :float], type: :effect},
+         "count_match"       => {args: [:mask], type: :effect},
+         "any_match"         => {args: [:mask], type: :effect},
+         "first_match"       => {args: [:mask], type: :effect},
+         "all_match"         => {args: [:mask], type: :effect},
+       } %}
+    # Operand order does not change the result: add, mul (IEEE), eq, ne and
+    # the mask combinations. cmp_gt/cmp_ge are cmp_lt/cmp_le with swapped
+    # operands.
+    {% commutative = ["add_float", "mul_float", "cmp_eq_float", "cmp_ne_float", "mask_and", "mask_or", "mask_xor"] %}
+    {% swapped = {"cmp_gt_float" => "cmp_lt_float", "cmp_ge_float" => "cmp_le_float"} %}
+    {% nodes = [] of Nil %}
+    {% names = {} of Nil => Nil %}
+    {% loads = {} of Nil => Nil %}
+    {% const_lits = {} of Nil => Nil %}
+    {% values = {} of Nil => Nil %}
+    {% optimized = [] of Nil %}
+    {% output_kind = "" %}
+    {% output_input = -1 %}
+    {% store_op = "" %}
+    {% for ir in ir_stmts %}
+      {% assigned = ir[:assigned] %}
+      {% call = ir[:source] %}
+      {% ir_args = ir[:args] %}
+      {% op = ir[:op] %}
+      {% spec = catalog[op] %}
+      {% unless spec %}
+        {% int_ops = ["add_wrap", "sub_wrap", "add_sat", "sub_sat", "mul_wrap", "mul_high", "avg_round", "min_value", "max_value", "clamp_value", "bit_and", "bit_or", "bit_xor", "bit_not", "bit_and_not", "neg_wrap", "abs_wrap", "shl_const", "shr_const", "sar_const", "shl_var", "shr_var", "sar_var", "rotl_const", "rotr_const", "rotl_var", "rotr_var", "lzcnt", "tzcnt", "byte_swap", "popcount", "lookup16", "lookup16_high", "lookup64", "load_lane", "store_lanes", "store_packed", "between", "cmp_eq", "cmp_ne", "cmp_lt_unsigned", "cmp_gt_unsigned", "cmp_le_unsigned", "cmp_ge_unsigned", "cmp_lt_signed", "cmp_gt_signed", "cmp_le_signed", "cmp_ge_signed", "mask_and_not", "sum_wrap", "sum_widen", "dot_widen", "min_reduce", "max_reduce"] %}
+        {% float_suggest = {
+             "add"   => "use add_float",
+             "sub"   => "use sub_float",
+             "mul"   => "use mul_float (or mul_add_float for fused multiply-add)",
+             "div"   => "use div_float",
+             "fma"   => "use mul_add_float",
+             "min"   => "use min_float",
+             "max"   => "use max_float",
+             "sqrt"  => "use sqrt_float",
+             "rsqrt" => "use rsqrt_float",
+             "abs"   => "use abs_float",
+             "neg"   => "use neg_float",
+             "floor" => "use floor_float",
+             "ceil"  => "use ceil_float",
+             "round" => "use round_float",
+             "trunc" => "use trunc_float",
+             "sum"   => "use sum_float",
+             "dot"   => "use dot_float",
+           } %}
+        {% if int_ops.includes?(op) %}
+          {% call.raise "SIMD float kernel: #{op.id} is not a #{type_name.id} graph operation (load, add_float, sub_float, mul_float, mul_add_float, mul_sub_float, neg_mul_add_float, div_float, min_float, max_float, sqrt_float, rsqrt_float, abs_float, neg_float, floor_float, ceil_float, round_float, trunc_float, cmp_{lt,le,gt,ge,eq,ne}_float, mask_and, mask_or, mask_xor, mask_not, choose, store, store_trunc, store_round, store_sat, sum_float, dot_float, count_match, any_match, first_match, all_match)\n  help: #{op.id} is an integer graph operation; use an integer element_type (UInt8, Int8, UInt16, Int16, UInt32, Int32, UInt64, Int64)" %}
+        {% elsif float_suggest[op] %}
+          {% call.raise "SIMD float kernel: #{op.id} is not a #{type_name.id} graph operation (load, add_float, sub_float, mul_float, mul_add_float, mul_sub_float, neg_mul_add_float, div_float, min_float, max_float, sqrt_float, rsqrt_float, abs_float, neg_float, floor_float, ceil_float, round_float, trunc_float, cmp_{lt,le,gt,ge,eq,ne}_float, mask_and, mask_or, mask_xor, mask_not, choose, store, store_trunc, store_round, store_sat, sum_float, dot_float, count_match, any_match, first_match, all_match)\n  help: #{float_suggest[op].id}" %}
+        {% else %}
+          {% call.raise "SIMD float kernel: #{op.id} is not a #{type_name.id} graph operation (load, add_float, sub_float, mul_float, mul_add_float, mul_sub_float, neg_mul_add_float, div_float, min_float, max_float, sqrt_float, rsqrt_float, abs_float, neg_float, floor_float, ceil_float, round_float, trunc_float, cmp_{lt,le,gt,ge,eq,ne}_float, mask_and, mask_or, mask_xor, mask_not, choose, store, store_trunc, store_round, store_sat, sum_float, dot_float, count_match, any_match, first_match, all_match)\n  help: see docs/OPS.md for supported operations" %}
+        {% end %}
+      {% end %}
+      {% shape = spec[:args] %}
+      {% unless ir_args.size == shape.size %}
+        {% call.raise "SIMD float kernel: #{op.id} expects #{shape.size} arguments" %}
+      {% end %}
+      {% effect = spec[:type] == :effect %}
+      {% if output_kind != "" %}
+        {% call.raise "SIMD float kernel: #{op.id} follows the graph's output; a float graph has exactly one store or one reduction, last" %}
+      {% end %}
+      {% if assigned && effect %}{% call.raise "SIMD float kernel: #{op.id} is an output and cannot be assigned" %}{% end %}
+      {% if !assigned && !effect %}{% call.raise "SIMD float kernel: the result of #{op.id} must be assigned" %}{% end %}
+      {% key = assigned ? ir[:target] : "" %}
+      {% if assigned && names[key] != nil %}{% call.raise "SIMD float kernel: duplicate virtual value #{key.id}" %}{% end %}
+      {% inputs = [] of Nil %}
+      {% for kind, a in shape %}
+        {% arg = ir_args[a] %}
+        {% if kind == :destination %}
+          {% unless arg == :dst && declared.includes?("dst") %}
+            {% call.raise "SIMD float kernel: #{op.id} needs :dst, declared as dst: #{op == "store" ? slice_type.id : "a slice".id}" %}
+          {% end %}
+          # R48: the destination's storage type picks the store.
+          {% dt = stype["dst"] %}
+          {% if op == "store" && dt != type_name %}
+            {% call.raise "SIMD float kernel: store writes #{type_name.id}; dst is a Slice(#{dt.id}), so use store_trunc or store_round (Int32), store_round (Float32 from Float64) or store_sat (UInt8, Int16)" %}
+          {% elsif op == "store_trunc" && dt != "Int32" %}
+            {% call.raise "SIMD float kernel: store_trunc writes Int32 (truncating), but dst is a Slice(#{dt.id})" %}
+          {% elsif op == "store_round" && !(dt == "Int32" || (f64 && dt == "Float32")) %}
+            {% call.raise "SIMD float kernel: store_round writes Int32#{f64 ? " or Float32".id : "".id} (rounding to nearest even), but dst is a Slice(#{dt.id})" %}
+          {% elsif op == "store_sat" && !(!f64 && (dt == "UInt8" || dt == "Int16")) %}
+            {% call.raise "SIMD float kernel: store_sat writes UInt8 or Int16 from Float32 (rounding and saturating), but dst is a Slice(#{dt.id}) in a #{type_name.id} graph" %}
+          {% end %}
+        {% elsif arg.is_a?(SymbolLiteral) && scalars.includes?(arg.id.stringify) %}
+          {% role = arg.id.stringify %}
+          {% if kind != :float %}
+            {% call.raise "SIMD float kernel: #{op.id} cannot read the scalar parameter #{arg} (it needs a #{kind == :source ? "slice".id : "mask".id})" %}
+          {% end %}
+          {% if loads[role] == nil %}
+            {% loads[role] = nodes.size %}
+            {% nodes << {:id => nodes.size, :name => "param_#{role.id}", :op => "param", :inputs => [] of Nil, :role => role, :type => :float, :live => false, :last => -1, :reg => -1} %}
+          {% end %}
+          {% inputs << loads[role] %}
+        {% elsif kind == :source || arg.is_a?(SymbolLiteral) %}
+          {% role = arg.is_a?(SymbolLiteral) ? arg.id.stringify : "" %}
+          {% unless role != "" && role != "dst" && declared.includes?(role) %}
+            {% call.raise "SIMD float kernel: #{op.id} reads #{arg}, which is not a declared input, src_* or scalar parameter" %}
+          {% end %}
+          {% if kind == :mask %}
+            {% call.raise "SIMD float kernel: #{op.id} needs a mask (a comparison result), not the slice #{arg}" %}
+          {% end %}
+          {% if loads[role] == nil %}
+            {% loads[role] = nodes.size %}
+            {% nodes << {:id => nodes.size, :name => "load_#{role.id}", :op => "load", :inputs => [] of Nil, :role => role, :type => :float, :live => false, :last => -1, :reg => -1} %}
+          {% end %}
+          {% inputs << loads[role] %}
+        {% elsif kind == :float && (arg.is_a?(NumberLiteral) || (arg.is_a?(Call) && arg.name.stringify == "-" && arg.args.empty? && arg.receiver.is_a?(NumberLiteral))) %}
+          {% lit_num = arg.is_a?(NumberLiteral) ? arg : arg.receiver %}
+          {% lit_neg = !arg.is_a?(NumberLiteral) %}
+          {% if lit_neg && [:u8, :u16, :u32, :u64, :u128].includes?(lit_num.kind) %}
+            {% arg.raise "SIMD float kernel: cannot negate unsigned literal #{arg}" %}
+          {% end %}
+          {% lit_val = lit_neg ? -lit_num : lit_num %}
+          {% lit_expr = "#{type_name.id}.new(#{lit_val})" %}
+          {% lit_is_neg = lit_neg || lit_num.stringify.starts_with?("-") %}
+          {% lit_f64 = (lit_val + 0.0_f64).stringify.gsub(/_f(?:32|64)$/, "") %}
+          {% lit_is_zero = lit_f64 == "0.0" || lit_f64 == "-0.0" %}
+          {% lit_is_neg_zero = lit_is_zero && lit_is_neg && (lit_num.kind == :f32 || lit_num.kind == :f64) %}
+          {% lit_key = lit_is_zero ? (lit_is_neg_zero ? "lit_-0.0" : "lit_0.0") : (f64 && lit_num.kind == :f32 ? "lit_#{lit_f64.id}_f32" : "lit_#{lit_f64.id}") %}
+          {% if const_lits[lit_key] == nil %}
+            {% const_lits[lit_key] = nodes.size %}
+            {% nodes << {:id => nodes.size, :name => "lit_#{nodes.size}", :op => "param", :inputs => [] of Nil, :role => lit_key, :lit_expr => lit_expr, :type => :float, :live => false, :last => -1, :reg => -1} %}
+          {% end %}
+          {% inputs << const_lits[lit_key] %}
+        {% else %}
+          {% _vname = (arg.is_a?(StringLiteral) && arg.starts_with?(".simd_t_")) ? arg : (arg.is_a?(Var) ? arg.stringify : nil) %}
+          {% unless _vname && names[_vname] != nil %}
+            {% call.raise "SIMD float kernel: undefined virtual value #{arg}" %}
+          {% end %}
+          {% got = nodes[names[_vname]][:type] %}
+          {% if got != kind %}
+            {% call.raise "SIMD float kernel: #{op.id} argument #{a + 1} needs a #{kind.id} value, but #{arg} is a #{got.id}" %}
+          {% end %}
+          {% inputs << names[_vname] %}
+        {% end %}
+      {% end %}
+      {% if op == "load" %}
+        {% names[key] = inputs[0] %}
+      {% elsif op.starts_with?("store") %}
+        {% output_kind = "store" %}{% output_input = inputs[0] %}{% store_op = op %}
+      {% elsif op == "sum_float" %}
+        {% output_kind = "sum" %}{% output_input = inputs[0] %}
+      {% elsif op == "count_match" %}
+        {% output_kind = "count" %}{% output_input = inputs[0] %}
+      {% elsif op == "any_match" %}
+        {% output_kind = "any" %}{% output_input = inputs[0] %}
+      {% elsif op == "first_match" %}
+        {% output_kind = "first" %}{% output_input = inputs[0] %}
+      {% elsif op == "all_match" %}
+        {% output_kind = "all" %}{% output_input = inputs[0] %}
+      {% else %}
+        # Arithmetic, and dot_float as mul_float + sum_float.
+        {% arith = op == "dot_float" ? "mul_float" : op %}
+        {% if swapped[arith] %}
+          {% arith = swapped[arith] %}
+          {% inputs = [inputs[1], inputs[0]] %}
+        {% end %}
+        {% sig_inputs = commutative.includes?(arith) && inputs[0] > inputs[1] ? [inputs[1], inputs[0]] : inputs %}
+        # R57: a * b + c with one rounding; the factors commute.
+        {% sig_inputs = [inputs[1], inputs[0], inputs[2]] if ["mul_add_float", "mul_sub_float", "neg_mul_add_float"].includes?(arith) && inputs[0] > inputs[1] %}
+        # Identities that hold bit for bit, NaN payloads included.
+        {% alias_of = nil %}
+        {% if (arith == "neg_float" || arith == "mask_not") && nodes[sig_inputs[0]][:op] == arith %}
+          {% alias_of = nodes[sig_inputs[0]][:inputs][0] %}
+        {% elsif arith == "abs_float" && nodes[sig_inputs[0]][:op] == "abs_float" %}
+          {% alias_of = sig_inputs[0] %}
+        {% elsif ["floor_float", "ceil_float", "round_float", "trunc_float"].includes?(arith) && nodes[sig_inputs[0]][:op] == arith %}
+          {% alias_of = sig_inputs[0] %}
+        {% elsif ["min_float", "max_float", "mask_and", "mask_or"].includes?(arith) && sig_inputs[0] == sig_inputs[1] %}
+          {% alias_of = sig_inputs[0] %}
+        {% elsif arith == "choose" && sig_inputs[1] == sig_inputs[2] %}
+          {% alias_of = sig_inputs[1] %}
+        {% end %}
+        {% signature = "#{arith.id}:#{sig_inputs.join(",").id}" %}
+        {% if alias_of != nil %}
+          {% id = alias_of %}
+          {% optimized << "#{(assigned ? key : "dot_float").id} -> v#{id} (#{arith.id} identity)" %}
+        {% elsif values[signature] != nil %}
+          {% id = values[signature] %}
+          {% optimized << "#{(assigned ? key : "dot_float").id} -> v#{id} (#{arith.id})" %}
+        {% else %}
+          {% id = nodes.size %}
+          {% nodes << {:id => id, :name => (assigned ? key : "dot_product"), :op => arith, :inputs => sig_inputs, :role => "", :type => catalog[arith][:type], :live => false, :last => -1, :reg => -1} %}
+          {% values[signature] = id %}
+        {% end %}
+        {% if op == "dot_float" %}
+          {% optimized << "dot_float -> mul_float v#{id} + sum_float" %}
+          {% output_kind = "sum" %}{% output_input = id %}
+        {% else %}
+          {% names[key] = id %}
+        {% end %}
+      {% end %}
+      {% if nodes.size > 64 %}{% call.raise "SIMD float kernel: graph exceeds 64 operations" %}{% end %}
+    {% end %}
+    {% if output_kind == "" %}{% block.body.raise "SIMD float kernel: graph has no output (a store, sum_float, dot_float, count_match, any_match, first_match or all_match)" %}{% end %}
+    {% if (output_kind == "store") != declared.includes?("dst") %}
+      {% params.raise "SIMD float kernel: dst declaration must match the presence of a store" %}
+    {% end %}
+    {% summing = output_kind == "sum" || output_kind == "count" %}
+    {% early_match = output_kind == "any" || output_kind == "first" || output_kind == "all" %}
+    # R57/R78: mul_add_float, mul_sub_float and neg_mul_add_float are fused
+    # multiply-adds (one rounding); SSE2 has no such instruction.
+    {% fma_node = nodes.find { |n| ["mul_add_float", "mul_sub_float", "neg_mul_add_float"].includes?(n[:op]) } %}
+    {% uses_fma = fma_node != nil %}
+    {% if uses_fma && !vex && !neon && !scalar_only %}
+      {% isa.raise "SIMD float kernel: #{fma_node[:op].id} needs FMA, so it compiles for :avx2 or :avx512 (or scalar_only: true), not :sse2 (:neon is also supported on AArch64)" %}
+    {% end %}
+    # R62: floor, ceil, round (to nearest even) and trunc are one roundps
+    # (SSE4.1), vroundps (AVX) or vrndscaleps (AVX-512) each. SSE2 has no
+    # rounding instruction, and an exact emulation would cost more than the
+    # scalar projection, so a plain :sse2 kernel rejects them.
+    {% rounding = nodes.find { |n| ["floor_float", "ceil_float", "round_float", "trunc_float"].includes?(n[:op]) } %}
+    {% if rounding && isa_label == :sse2 && !scalar_only %}
+      {% isa.raise "SIMD float kernel: #{rounding[:op].id} needs SSE4.1 roundps, so it compiles for :sse41, :avx2 or :avx512 (or scalar_only: true), not :sse2 (:neon is also supported on AArch64)" %}
+    {% end %}

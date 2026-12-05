@@ -1,0 +1,452 @@
+        {% elsif op == "load_lane" %}
+          # R66: the group leader loads and shuffles every live lane of an
+          # interleaved source. A block of k lanes is k * vector_bytes input
+          # bytes; register W_j holds 16-byte chunks j, j+k, j+2k, j+3k (one
+          # per 128-bit segment), so one pshufb mask per (lane, chunk) is the
+          # same in every segment. Each lane is the OR of its chunks' shuffles.
+          # Masks come from the kernel's constant table (@ltab<k>@), mask
+          # (lane, chunk) at (lane * k + chunk) * vector_bytes.
+          {% if lane_leader == id %}
+            {% r66_role = node[:params][0] %}{% r66_count = node[:params][2] %}
+            {% r66_segs = vector_bytes // 16 %}
+            {% r66_ws = lane_scratch[0...r66_count] %}{% r66_t = "#{prefix.id}#{lane_scratch[r66_count]}" %}
+            {% for r66_j in 0...r66_count %}
+              {% for r66_s in 0...r66_segs %}
+                {% r66_disp = (r66_s * r66_count + r66_j) * 16 %}
+                {% r66_mem = r66_count == 3 ? "@DISP3@#{r66_disp}(@#{r66_role.id}@,@ioff3@)" : "@DISPK#{r66_count}@#{r66_disp}(@#{r66_role.id}@,@offset@,#{r66_count})" %}
+                {% if r66_s == 0 %}
+                  {% instructions << "#{mov_u.id} #{r66_mem.id}, %xmm#{r66_ws[r66_j]}" %}
+                {% elsif avx512 %}
+                  {% instructions << "vinserti32x4 $$#{r66_s}, #{r66_mem.id}, %zmm#{r66_ws[r66_j]}, %zmm#{r66_ws[r66_j]}" %}
+                {% else %}
+                  {% instructions << "vinserti128 $$1, #{r66_mem.id}, %ymm#{r66_ws[r66_j]}, %ymm#{r66_ws[r66_j]}" %}
+                {% end %}
+              {% end %}
+            {% end %}
+            {% r66_live_lanes = [] of Nil %}
+            {% for r66_i in 0...r66_count %}
+              {% r66_ln = nodes.find { |n| n[:live] && n[:op] == "load_lane" && n[:params][0] == r66_role && n[:params][1] == r66_i } %}
+              {% r66_live_lanes << r66_ln if r66_ln %}
+            {% end %}
+            {% r66_chunk_uses = {} of Nil => Nil %}
+            {% r66_lane_chunks = {} of Nil => Nil %}
+            {% for r66_ln in r66_live_lanes %}
+              {% r66_l = r66_ln[:params][1] %}{% r66_js = [] of Nil %}
+              {% for r66_q in lane_bytes[r66_count][r66_l] %}
+                {% r66_j = r66_q // 16 %}
+                {% r66_js << r66_j unless r66_js.includes?(r66_j) %}
+              {% end %}
+              {% r66_js = r66_js.sort %}{% r66_lane_chunks[r66_l] = r66_js %}
+              {% for r66_j in r66_js %}{% r66_chunk_uses[r66_j] = r66_l %}{% end %}
+            {% end %}
+            {% for r66_ln in r66_live_lanes %}
+              {% r66_l = r66_ln[:params][1] %}{% r66_out = "#{prefix.id}#{r66_ln[:reg]}" %}
+              {% for r66_j, r66_ji in r66_lane_chunks[r66_l] %}
+                {% r66_m = "#{(r66_l * r66_count + r66_j) * vector_bytes}(@ltab#{r66_count}@)" %}
+                {% r66_w = "#{prefix.id}#{r66_ws[r66_j]}" %}
+                {% if isa == :avx2 %}
+                  {% if r66_ji == 0 %}
+                    {% instructions << "vpshufb #{r66_m.id}, #{r66_w.id}, #{r66_out.id}" %}
+                  {% else %}
+                    {% instructions << "vpshufb #{r66_m.id}, #{r66_w.id}, #{r66_t.id}\n#{por_op.id} #{r66_t.id}, #{r66_out.id}, #{r66_out.id}" %}
+                  {% end %}
+                {% elsif r66_ji == 0 %}
+                  {% instructions << "movdqa #{r66_w.id}, #{r66_out.id}\npshufb #{r66_m.id}, #{r66_out.id}" %}
+                {% elsif r66_chunk_uses[r66_j] == r66_l %}
+                  # The chunk's last reader shuffles it in place.
+                  {% instructions << "pshufb #{r66_m.id}, #{r66_w.id}\npor #{r66_w.id}, #{r66_out.id}" %}
+                {% else %}
+                  {% instructions << "movdqa #{r66_w.id}, #{r66_t.id}\npshufb #{r66_m.id}, #{r66_t.id}\npor #{r66_t.id}, #{r66_out.id}" %}
+                {% end %}
+              {% end %}
+            {% end %}
+          {% end %}
+        {% elsif op == "load" && node[:storage] %}
+          # R61: a narrower slice, extended by its own signedness to the
+          # graph's lanes. It is addressed by @noff1@ (offset / 2) or
+          # @noff2@ (offset / 4), which advance with @offset@.
+          {% st = node[:storage] %}
+          {% noff = element_bytes // st[:bytes] == 2 ? "@noff1@" : "@noff2@" %}
+          {% ndisp = element_bytes // st[:bytes] == 2 ? "@DISP1@" : "@DISP2@" %}
+          {% mem = "#{ndisp.id}(@#{node[:params][0].id}@,#{noff.id})" %}
+          {% suf = st[:bytes] == 1 ? (element_bytes == 2 ? "bw" : "bd") : "wd" %}
+          {% ext = st[:signed] ? "s" : "z" %}
+          {% if avx512 %}
+            # A plain narrow load (byte-masked in the masked tail), then the
+            # register-to-register extension.
+            {% half = element_bytes == 4 && st[:bytes] == 1 ? "%xmm" : "%ymm" %}
+            {% instructions << "vmovdqu#{st[:bytes] * 8} #{mem.id}, #{half.id}#{result}\nvpmov#{ext.id}x#{suf.id} #{half.id}#{result}, #{d.id}" %}
+          {% elsif isa == :avx2 %}
+            {% instructions << "vpmov#{ext.id}x#{suf.id} #{mem.id}, #{d.id}" %}
+          {% elsif sse41 %}
+            {% instructions << "#{(suf == "bd" ? "movd" : "movq").id} #{mem.id}, #{d.id}\npmov#{ext.id}x#{suf.id} #{d.id}, #{d.id}" %}
+          {% else %}
+            # SSE2: interleave with zero (zero extension) or with itself and
+            # shift right arithmetically (sign extension).
+            {% z = "#{prefix.id}#{conv_zero}" %}
+            {% instructions << "#{(suf == "bd" ? "movd" : "movq").id} #{mem.id}, #{d.id}" %}
+            {% if st[:signed] %}
+              {% if suf == "bw" %}
+                {% instructions << "punpcklbw #{d.id}, #{d.id}\npsraw $$8, #{d.id}" %}
+              {% elsif suf == "wd" %}
+                {% instructions << "punpcklwd #{d.id}, #{d.id}\npsrad $$16, #{d.id}" %}
+              {% else %}
+                {% instructions << "punpcklbw #{d.id}, #{d.id}\npunpcklwd #{d.id}, #{d.id}\npsrad $$24, #{d.id}" %}
+              {% end %}
+            {% elsif suf == "bd" %}
+              {% instructions << "punpcklbw #{z.id}, #{d.id}\npunpcklwd #{z.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "#{(suf == "bw" ? "punpcklbw" : "punpcklwd").id} #{z.id}, #{d.id}" %}
+            {% end %}
+          {% end %}
+        {% elsif op == "load" %}
+          {% instructions << "#{mov_u.id} @DISP@(@#{node[:params][0].id}@,@offset@), #{d.id}" %}
+        {% elsif op == "between" %}
+          {% word_suffix = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
+          {% lo = "#{prefix.id}#{bound_regs[node[:params][0]]}" %}
+          {% hi = "#{prefix.id}#{bound_regs[node[:params][1]]}" %}
+          {% if avx512 %}
+            # R50: two opmask compares, the second masked by the first
+            # (x >= lo, then x <= hi), in the element's own signedness.
+            {% sgn = signed_kind ? "" : "u" %}
+            {% instructions << "vpcmp#{sgn.id}#{word_suffix.id} $$5, #{lo.id}, #{a.id}, %k1\nvpcmp#{sgn.id}#{word_suffix.id} $$2, #{hi.id}, #{a.id}, %k1{%k1}\nvpmovm2#{word_suffix.id} %k1, #{d.id}" %}
+          {% elsif element_bytes == 8 && isa == :sse2 %}
+            {% s1 = "%xmm#{scratch}" %}{% s2 = "%xmm#{scratch2}" %}{% ones = "%xmm#{all_ones}" %}
+            {% if signed_kind %}
+              {% instructions << "movdqa #{a.id}, #{s1.id}\npsubq #{lo.id}, #{s1.id}\nmovdqa #{lo.id}, #{s2.id}\npcmpeqd #{a.id}, #{s2.id}\npand #{s2.id}, #{s1.id}\nmovdqa #{lo.id}, #{d.id}\npcmpgtd #{a.id}, #{d.id}\npor #{s1.id}, #{d.id}" %}
+              {% instructions << "movdqa #{hi.id}, #{s1.id}\npsubq #{a.id}, #{s1.id}\nmovdqa #{a.id}, #{s2.id}\npcmpeqd #{hi.id}, #{s2.id}\npand #{s2.id}, #{s1.id}\npor #{s1.id}, #{d.id}\nmovdqa #{a.id}, #{s1.id}\npcmpgtd #{hi.id}, #{s1.id}\npor #{s1.id}, #{d.id}" %}
+              {% instructions << "psrad $$31, #{d.id}\npshufd $$0xf5, #{d.id}, #{d.id}\npxor #{ones.id}, #{d.id}" %}
+            {% else %}
+              {% sign = "%xmm#{unsigned_sign}" %}
+              {% instructions << "movdqa #{a.id}, #{s1.id}\npsubq #{lo.id}, #{s1.id}\nmovdqa #{lo.id}, #{s2.id}\npcmpeqd #{a.id}, #{s2.id}\npand #{s2.id}, #{s1.id}\nmovdqa #{lo.id}, #{d.id}\npxor #{sign.id}, #{d.id}\nmovdqa #{a.id}, #{s2.id}\npxor #{sign.id}, #{s2.id}\npcmpgtd #{s2.id}, #{d.id}\npor #{s1.id}, #{d.id}" %}
+              {% instructions << "movdqa #{hi.id}, #{s1.id}\npsubq #{a.id}, #{s1.id}\nmovdqa #{a.id}, #{s2.id}\npcmpeqd #{hi.id}, #{s2.id}\npand #{s2.id}, #{s1.id}\npor #{s1.id}, #{d.id}\nmovdqa #{a.id}, #{s1.id}\npxor #{sign.id}, #{s1.id}\nmovdqa #{hi.id}, #{s2.id}\npxor #{sign.id}, #{s2.id}\npcmpgtd #{s2.id}, #{s1.id}\npor #{s1.id}, #{d.id}" %}
+              {% instructions << "psrad $$31, #{d.id}\npshufd $$0xf5, #{d.id}, #{d.id}\npxor #{ones.id}, #{d.id}" %}
+            {% end %}
+          {% elsif signed_kind %}
+            {% cmp = element_bytes == 8 ? "pcmpgtq" : (element_bytes == 4 ? "pcmpgtd" : (element_bytes == 2 ? "pcmpgtw" : "pcmpgtb")) %}
+            {% s = "#{prefix.id}#{scratch}" %}
+            {% ones = "#{prefix.id}#{all_ones}" %}
+            {% if isa == :avx2 %}
+              {% instructions << "v#{cmp.id} #{a.id}, #{lo.id}, #{s.id}\nv#{cmp.id} #{hi.id}, #{a.id}, #{d.id}\n#{por_op.id} #{s.id}, #{d.id}, #{d.id}\n#{pxor_op.id} #{ones.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{lo.id}, #{s.id}\n#{cmp.id} #{a.id}, #{s.id}" %}
+              {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+              {% instructions << "#{cmp.id} #{hi.id}, #{d.id}\npor #{s.id}, #{d.id}\npxor #{ones.id}, #{d.id}" %}
+            {% end %}
+          {% elsif (element_kind == :u32 || element_kind == :u64) && range_lowering == :saturating %}
+            # SSE2/AVX2 lack unsigned dword/qword saturation. Convert values
+            # and bounds to sign-flipped signed order, classify outside the
+            # inclusive range with two compares, then compare to zero.
+            {% s = "#{prefix.id}#{scratch}" %}{% z = "#{prefix.id}#{zero}" %}
+            {% cmp_gt = element_bytes == 8 ? "pcmpgtq" : "pcmpgtd" %}
+            {% cmp_eq = element_bytes == 8 ? "pcmpeqq" : "pcmpeqd" %}
+            {% if isa == :avx2 %}
+              {% instructions << "#{pxor_op.id} #{prefix.id}#{unsigned_sign}, #{a.id}, #{s.id}\nv#{cmp_gt.id} #{s.id}, #{lo.id}, #{d.id}\nv#{cmp_gt.id} #{hi.id}, #{s.id}, #{s.id}\n#{por_op.id} #{s.id}, #{d.id}, #{d.id}\nv#{cmp_eq.id} #{z.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{s.id}\npxor #{prefix.id}#{unsigned_sign}, #{s.id}\nmovdqa #{lo.id}, #{d.id}\npcmpgtd #{s.id}, #{d.id}\npcmpgtd #{hi.id}, #{s.id}\npor #{s.id}, #{d.id}\npcmpeqd #{z.id}, #{d.id}" %}
+            {% end %}
+          # Precondition: caller guarantees lo <= hi (enforced by compile_family;
+          # direct compile is unchecked and min(max(x, lo), hi) == x is true at x == hi if lo > hi).
+          {% elsif range_lowering == :minmax %}
+            {% if isa == :avx2 %}
+              {% instructions << "vpmaxu#{word_suffix.id} #{lo.id}, #{a.id}, #{d.id}\nvpminu#{word_suffix.id} #{hi.id}, #{d.id}, #{d.id}\nvpcmpeq#{word_suffix.id} #{a.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{d.id}\npmaxub #{lo.id}, #{d.id}\npminub #{hi.id}, #{d.id}\npcmpeqb #{a.id}, #{d.id}" %}
+            {% end %}
+          {% else %}
+            {% s = "#{prefix.id}#{scratch}" %}{% z = "#{prefix.id}#{zero}" %}
+            {% if isa == :avx2 %}
+              {% instructions << "vpsubus#{word_suffix.id} #{a.id}, #{lo.id}, #{d.id}\nvpcmpeq#{word_suffix.id} #{z.id}, #{d.id}, #{d.id}\nvpsubus#{word_suffix.id} #{hi.id}, #{a.id}, #{s.id}\nvpcmpeq#{word_suffix.id} #{z.id}, #{s.id}, #{s.id}\n#{pand_op.id} #{s.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{lo.id}, #{d.id}\npsubus#{word_suffix.id} #{a.id}, #{d.id}\npcmpeq#{word_suffix.id} #{z.id}, #{d.id}\nmovdqa #{a.id}, #{s.id}\npsubus#{word_suffix.id} #{hi.id}, #{s.id}\npcmpeq#{word_suffix.id} #{z.id}, #{s.id}\npand #{s.id}, #{d.id}" %}
+            {% end %}
+          {% end %}
+        {% elsif op == "shl_const" || op == "shr_const" || op == "sar_const" %}
+          # R61/Track 2: word, dword, or qword lanes. An immediate count past the lane width
+          # gives 0 (psll/psrl) or the sign (psra), as the scalar projection.
+          {% shift = node[:params][0] %}
+          {% if op == "sar_const" && element_bytes == 8 && !avx512 %}
+            {% shift_clamped = shift.to_i >= 64 ? 63 : shift.to_i %}
+            {% s = "#{prefix.id}#{scratch}" %}
+            {% if isa == :avx2 %}
+              {% instructions << "vpsrad $$31, #{a.id}, #{s.id}\nvpshufd $$0xf5, #{s.id}, #{s.id}\n#{pxor_op.id} #{s.id}, #{a.id}, #{d.id}\nvpsrlq $$#{shift_clamped}, #{d.id}, #{d.id}\n#{pxor_op.id} #{s.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{s.id}\npsrad $$31, #{s.id}\npshufd $$0xf5, #{s.id}, #{s.id}" %}
+              {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+              {% instructions << "pxor #{s.id}, #{d.id}\npsrlq $$#{shift_clamped}, #{d.id}\npxor #{s.id}, #{d.id}" %}
+            {% end %}
+          {% else %}
+            {% opcode = (op == "shl_const" ? "psll" : (op == "shr_const" ? "psrl" : "psra")) + (element_bytes == 8 ? "q" : (element_bytes == 2 ? "w" : "d")) %}
+            {% if isa == :avx2 %}
+              {% instructions << "v#{opcode.id} " + "$" + "$" + "#{shift.id}, #{a.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+              {% instructions << "#{opcode.id} " + "$" + "$" + "#{shift.id}, #{d.id}" %}
+            {% end %}
+          {% end %}
+        {% elsif op == "add_wrap" %}
+          {% opcode = element_bytes == 8 ? "paddq" : (element_bytes == 4 ? "paddd" : (element_bytes == 2 ? "paddw" : "paddb")) %}
+          {% if isa == :avx2 %}
+            {% instructions << "v#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
+          {% elsif d == b %}
+            {% instructions << "#{opcode.id} #{a.id}, #{d.id}" %}
+          {% else %}
+            {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+            {% instructions << "#{opcode.id} #{b.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "sub_wrap" %}
+          {% opcode = element_bytes == 8 ? "psubq" : (element_bytes == 4 ? "psubd" : (element_bytes == 2 ? "psubw" : "psubb")) %}
+          {% if isa == :avx2 %}
+            {% instructions << "v#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
+          {% else %}
+            {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+            {% instructions << "#{opcode.id} #{b.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "neg_wrap" %}
+          {% opcode = element_bytes == 8 ? "psubq" : (element_bytes == 4 ? "psubd" : (element_bytes == 2 ? "psubw" : "psubb")) %}
+          {% if isa == :avx2 %}
+            {% instructions << "#{pxor_op.id} #{d.id}, #{d.id}, #{d.id}\nv#{opcode.id} #{a.id}, #{d.id}, #{d.id}" %}
+          {% else %}
+            {% instructions << "pxor #{d.id}, #{d.id}\n#{opcode.id} #{a.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "abs_wrap" %}
+          {% if element_bytes == 8 %}
+            {% if avx512 %}
+              {% instructions << "vpabsq #{a.id}, #{d.id}" %}
+            {% elsif isa == :avx2 %}
+              {% s = "#{prefix.id}#{scratch}" %}
+              {% instructions << "vpsrad $$31, #{a.id}, #{s.id}\nvpshufd $$0xf5, #{s.id}, #{s.id}\n#{pxor_op.id} #{s.id}, #{a.id}, #{d.id}\nvpsubq #{s.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% s = "%xmm#{scratch}" %}
+              {% instructions << "movdqa #{a.id}, #{s.id}\npsrad $$31, #{s.id}\npshufd $$0xf5, #{s.id}, #{s.id}\nmovdqa #{a.id}, #{d.id}\npxor #{s.id}, #{d.id}\npsubq #{s.id}, #{d.id}" %}
+            {% end %}
+          {% else %}
+            {% suffix = element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b") %}
+            {% if isa == :avx2 %}
+              {% instructions << "vpabs#{suffix.id} #{a.id}, #{d.id}" %}
+            {% elsif sse41 %}
+              {% instructions << "pabs#{suffix.id} #{a.id}, #{d.id}" %}
+            {% else %}
+              {% s = "%xmm#{scratch}" %}
+              {% if element_bytes == 1 %}
+                {% instructions << "pxor #{s.id}, #{s.id}\npcmpgtb #{a.id}, #{s.id}\nmovdqa #{a.id}, #{d.id}\npxor #{s.id}, #{d.id}\npsubb #{s.id}, #{d.id}" %}
+              {% else %}
+                {% shift = element_bytes == 2 ? 15 : 31 %}
+                {% instructions << "movdqa #{a.id}, #{s.id}\npsra#{suffix.id} $$#{shift}, #{s.id}\nmovdqa #{a.id}, #{d.id}\npxor #{s.id}, #{d.id}\npsub#{suffix.id} #{s.id}, #{d.id}" %}
+              {% end %}
+            {% end %}
+          {% end %}
+        {% elsif op == "add_sat" || op == "sub_sat" || op == "avg_round" %}
+          # R45: unsigned saturating (UInt8/UInt16), signed saturating (Int16)
+          # and rounding average (pavg: (a + b + 1) >> 1, unsigned).
+          {% width = element_bytes == 2 ? "w" : "b" %}
+          {% opcode = op == "avg_round" ? "pavg#{width.id}" : "p#{(op == "add_sat" ? "add" : "sub").id}#{(signed_kind ? "s" : "us").id}#{width.id}" %}
+          {% if isa == :avx2 %}
+            {% instructions << "v#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
+          {% elsif d == b && op != "sub_sat" %}
+            {% instructions << "#{opcode.id} #{a.id}, #{d.id}" %}
+          {% else %}
+            {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+            {% instructions << "#{opcode.id} #{b.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "byte_swap" %}
+          # R46: pshufb with a reserved mask where SSSE3 is available;
+          # SSE2 swaps the 16-bit halves of dwords with pshuflw/pshufhw,
+          # then the bytes of each word with two shifts and an or.
+          {% if sse41 || isa == :avx2 %}
+            {% m = "#{prefix.id}#{shuf_regs[element_bytes == 8 ? "7,6,5,4,3,2,1,0,15,14,13,12,11,10,9,8" : (element_bytes == 2 ? "1,0,3,2,5,4,7,6,9,8,11,10,13,12,15,14" : "3,2,1,0,7,6,5,4,11,10,9,8,15,14,13,12")]}" %}
+            {% if isa == :avx2 %}
+              {% instructions << "vpshufb #{m.id}, #{a.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+              {% instructions << "pshufb #{m.id}, #{d.id}" %}
+            {% end %}
+          {% else %}
+            {% s = "%xmm#{scratch}" %}
+            {% if element_bytes == 8 %}
+              {% instructions << "pshufd $$0xb1, #{a.id}, #{d.id}\npshuflw $$0xb1, #{d.id}, #{d.id}\npshufhw $$0xb1, #{d.id}, #{d.id}\nmovdqa #{d.id}, #{s.id}" %}
+            {% elsif element_bytes == 4 %}
+              {% instructions << "pshuflw $$0xb1, #{a.id}, #{d.id}\npshufhw $$0xb1, #{d.id}, #{d.id}\nmovdqa #{d.id}, #{s.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{s.id}" %}
+              {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+            {% end %}
+            {% instructions << "psrlw $$8, #{s.id}\npsllw $$8, #{d.id}\npor #{s.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "lookup16" || op == "lookup16_high" %}
+          # R46: table[v & 15] or table[v >> 4] with pshufb (SSSE3). The
+          # index is masked to 0..15, so pshufb's zeroing bit 7 never fires.
+          {% n = "#{prefix.id}#{shuf_regs["15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15"]}" %}
+          {% t = "#{prefix.id}#{shuf_regs[node[:params][0]]}" %}
+          {% if isa == :avx2 %}
+            {% if op == "lookup16_high" %}
+              {% instructions << "vpsrlw $$4, #{a.id}, #{d.id}\n#{pand_op.id} #{n.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "#{pand_op.id} #{n.id}, #{a.id}, #{d.id}" %}
+            {% end %}
+            {% instructions << "vpshufb #{d.id}, #{t.id}, #{d.id}" %}
+          {% else %}
+            {% s = "%xmm#{scratch}" %}
+            {% instructions << "movdqa #{a.id}, #{s.id}" %}
+            {% instructions << "psrlw $$4, #{s.id}" if op == "lookup16_high" %}
+            {% instructions << "pand #{n.id}, #{s.id}\nmovdqa #{t.id}, #{d.id}\npshufb #{s.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "lookup64" %}
+          {% if avx512 && vbmi %}
+            # R62: vpermb reads the low six index bits itself (AVX512-VBMI).
+            {% t = "#{prefix.id}#{shuf_regs["z64:#{node[:params][0].id}"]}" %}
+            {% instructions << "vpermb #{t.id}, #{a.id}, #{d.id}" %}
+          {% else %}
+            # R62: table[v & 63] in four pshufb steps. Step q looks up
+            # (v & 63) - 16q in the q-th differenced quarter; a lane whose
+            # index went negative has bit 7 set and pshufb zeroes it, so the
+            # XOR of steps 0..q telescopes to quarter q of the table.
+            {% table = node[:params][0].split(",") %}
+            {% qregs = [] of Nil %}
+            {% for q in 0...4 %}
+              {% quarter = [] of Nil %}
+              {% for j in 0...16 %}
+                {% quarter << (q == 0 ? table[j].to_i : (table[q * 16 - 16 + j].to_i ^ table[q * 16 + j].to_i)) %}
+              {% end %}
+              {% qregs << "#{prefix.id}#{shuf_regs[quarter.join(",")]}" %}
+            {% end %}
+            {% m = "#{prefix.id}#{shuf_regs["63,63,63,63,63,63,63,63,63,63,63,63,63,63,63,63"]}" %}
+            {% c = "#{prefix.id}#{shuf_regs["16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16"]}" %}
+            {% s = "#{prefix.id}#{scratch}" %}
+            {% x = "#{prefix.id}#{scratch2}" %}
+            {% if isa == :avx2 %}
+              {% instructions << "#{pand_op.id} #{m.id}, #{a.id}, #{s.id}\nvpshufb #{s.id}, #{qregs[0].id}, #{d.id}" %}
+              {% for q in 1...4 %}
+                {% instructions << "vpsubb #{c.id}, #{s.id}, #{s.id}\nvpshufb #{s.id}, #{qregs[q].id}, #{x.id}\n#{pxor_op.id} #{x.id}, #{d.id}, #{d.id}" %}
+              {% end %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{s.id}\npand #{m.id}, #{s.id}\nmovdqa #{qregs[0].id}, #{d.id}\npshufb #{s.id}, #{d.id}" %}
+              {% for q in 1...4 %}
+                {% instructions << "psubb #{c.id}, #{s.id}\nmovdqa #{qregs[q].id}, #{x.id}\npshufb #{s.id}, #{x.id}\npxor #{x.id}, #{d.id}" %}
+              {% end %}
+            {% end %}
+          {% end %}
+        {% elsif op == "popcount" %}
+          {% w = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
+          {% if avx512 && vpopcnt %}
+            # R62: vpopcntb/w (AVX512-BITALG), vpopcntd (AVX512-VPOPCNTDQ).
+            {% instructions << "vpopcnt#{w.id} #{a.id}, #{d.id}" %}
+          {% elsif isa == :sse2 && !sse41 %}
+            # R62: SSE2 has no byte shuffle: count bits in each byte with
+            # x - ((x >> 1) & 0x55), then 2-bit and 4-bit partial sums.
+            # psrlw shifts across bytes; each mask clears the bits that crossed.
+            {% s = "%xmm#{scratch}" %}
+            {% c55 = "%xmm#{shuf_regs["85,85,85,85,85,85,85,85,85,85,85,85,85,85,85,85"]}" %}
+            {% c33 = "%xmm#{shuf_regs["51,51,51,51,51,51,51,51,51,51,51,51,51,51,51,51"]}" %}
+            {% c0f = "%xmm#{shuf_regs["15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15"]}" %}
+            {% instructions << "movdqa #{a.id}, #{s.id}\npsrlw $$1, #{s.id}\npand #{c55.id}, #{s.id}" %}
+            {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+            {% instructions << "psubb #{s.id}, #{d.id}\nmovdqa #{d.id}, #{s.id}\npsrlw $$2, #{s.id}\npand #{c33.id}, #{s.id}\npand #{c33.id}, #{d.id}\npaddb #{s.id}, #{d.id}" %}
+            {% instructions << "movdqa #{d.id}, #{s.id}\npsrlw $$4, #{s.id}\npaddb #{s.id}, #{d.id}\npand #{c0f.id}, #{d.id}" %}
+            # Byte counts are at most 8: add the high byte of each word into
+            # its low byte's position, then the high word of each dword.
+            {% if element_bytes == 8 %}
+              {% instructions << "pxor #{s.id}, #{s.id}\npsadbw #{s.id}, #{d.id}" %}
+            {% elsif element_bytes > 1 %}
+              {% instructions << "movdqa #{d.id}, #{s.id}\npsllw $$8, #{s.id}\npaddb #{s.id}, #{d.id}\npsrlw $$8, #{d.id}" %}
+              {% if element_bytes == 4 %}
+                {% instructions << "movdqa #{d.id}, #{s.id}\npslld $$16, #{s.id}\npaddw #{s.id}, #{d.id}\npsrld $$16, #{d.id}" %}
+              {% end %}
+            {% end %}
+          {% else %}
+            # R62: per-byte counts from a 16-entry nibble table (pshufb).
+            {% n = "#{prefix.id}#{shuf_regs["15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15"]}" %}
+            {% t = "#{prefix.id}#{shuf_regs["0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4"]}" %}
+            {% s = "#{prefix.id}#{scratch}" %}
+            {% if isa == :avx2 %}
+              {% instructions << "#{pand_op.id} #{n.id}, #{a.id}, #{s.id}\nvpsrlw $$4, #{a.id}, #{d.id}\n#{pand_op.id} #{n.id}, #{d.id}, #{d.id}\nvpshufb #{s.id}, #{t.id}, #{s.id}\nvpshufb #{d.id}, #{t.id}, #{d.id}\nvpaddb #{s.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% x = "%xmm#{scratch2}" %}
+              {% instructions << "movdqa #{a.id}, #{s.id}\npsrlw $$4, #{s.id}\npand #{n.id}, #{s.id}" %}
+              {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+              {% instructions << "pand #{n.id}, #{d.id}\nmovdqa #{t.id}, #{x.id}\npshufb #{d.id}, #{x.id}\nmovdqa #{t.id}, #{d.id}\npshufb #{s.id}, #{d.id}\npaddb #{x.id}, #{d.id}" %}
+            {% end %}
+            {% if element_bytes == 8 %}
+              {% instructions << (isa == :avx2 ? "#{pxor_op.id} #{s.id}, #{s.id}, #{s.id}\nvpsadbw #{s.id}, #{d.id}, #{d.id}" : "pxor #{s.id}, #{s.id}\npsadbw #{s.id}, #{d.id}") %}
+            {% elsif element_bytes > 1 %}
+              {% o = "#{prefix.id}#{shuf_regs["1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1"]}" %}
+              {% instructions << (isa == :avx2 ? "vpmaddubsw #{o.id}, #{d.id}, #{d.id}" : "pmaddubsw #{o.id}, #{d.id}") %}
+              {% if element_bytes == 4 %}
+                {% o = "#{prefix.id}#{shuf_regs["1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0"]}" %}
+                {% instructions << (isa == :avx2 ? "vpmaddwd #{o.id}, #{d.id}, #{d.id}" : "pmaddwd #{o.id}, #{d.id}") %}
+              {% end %}
+            {% end %}
+          {% end %}
+        {% elsif op == "min_value" || op == "max_value" %}
+          # R43: only reached where native_minmax holds (see normalization).
+          {% opcode = "p#{(op == "min_value" ? "min" : "max").id}#{(signed_kind ? "s" : "u").id}#{(element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b"))).id}" %}
+          {% if isa == :avx2 %}
+            {% instructions << "v#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
+          {% elsif d == b %}
+            {% instructions << "#{opcode.id} #{a.id}, #{d.id}" %}
+          {% else %}
+            {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+            {% instructions << "#{opcode.id} #{b.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "mul_high" %}
+          # R61: the high 16 bits of each 32-bit word product.
+          {% opcode = element_kind == :i16 ? "pmulhw" : "pmulhuw" %}
+          {% if isa == :avx2 %}
+            {% instructions << "v#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
+          {% elsif d == b %}
+            {% instructions << "#{opcode.id} #{a.id}, #{d.id}" %}
+          {% else %}
+            {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+            {% instructions << "#{opcode.id} #{b.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "mul_wrap" %}
+          # Arithmetic is modulo the element width. SSE2 has 16-bit low
+          # products and even-dword 64-bit products, but no pmulld. Rebuild
+          # the low 32-bit dword products from even/odd pmuludq results.
+          {% if element_bytes == 8 %}
+            {% if avx512 %}
+              {% instructions << "vpmullq #{b.id}, #{a.id}, #{d.id}" %}
+            {% elsif isa == :avx2 %}
+              {% s1 = "#{prefix.id}#{scratch}" %}{% s2 = "#{prefix.id}#{scratch2}" %}
+              {% instructions << "vpsrlq $$32, #{a.id}, #{s1.id}\nvpsrlq $$32, #{b.id}, #{s2.id}\nvpmuludq #{b.id}, #{s1.id}, #{s1.id}\nvpmuludq #{a.id}, #{s2.id}, #{s2.id}\nvpaddq #{s2.id}, #{s1.id}, #{s1.id}\nvpsllq $$32, #{s1.id}, #{s1.id}\nvpmuludq #{b.id}, #{a.id}, #{d.id}\nvpaddq #{s1.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% s1 = "%xmm#{scratch}" %}{% s2 = "%xmm#{scratch2}" %}
+              {% instructions << "movdqa #{a.id}, #{s1.id}\npsrlq $$32, #{s1.id}\nmovdqa #{b.id}, #{s2.id}\npsrlq $$32, #{s2.id}\npmuludq #{b.id}, #{s1.id}\npmuludq #{a.id}, #{s2.id}\npaddq #{s2.id}, #{s1.id}\npsllq $$32, #{s1.id}" %}
+              {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+              {% instructions << "pmuludq #{b.id}, #{d.id}\npaddq #{s1.id}, #{d.id}" %}
+            {% end %}
+          {% elsif element_bytes == 2 %}
+            {% if isa == :avx2 %}
+              {% instructions << "vpmullw #{b.id}, #{a.id}, #{d.id}" %}
+            {% else %}
+              {% if d == b %}
+                {% instructions << "pmullw #{a.id}, #{d.id}" %}
+              {% else %}
+                {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+                {% instructions << "pmullw #{b.id}, #{d.id}" %}
+              {% end %}
+            {% end %}
+          {% elsif element_bytes == 4 %}
+            {% if isa == :avx2 %}
+              {% instructions << "vpmulld #{b.id}, #{a.id}, #{d.id}" %}
+            {% elsif sse41 %}
+              {% if d == b %}
+                {% instructions << "pmulld #{a.id}, #{d.id}" %}
+              {% else %}
+                {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+                {% instructions << "pmulld #{b.id}, #{d.id}" %}
+              {% end %}
+            {% else %}
+              {% s = "%xmm#{scratch}" %}{% t = "%xmm#{scratch2}" %}
+              {% instructions << "movdqa #{a.id}, #{s.id}\npmuludq #{b.id}, #{s.id}\npshufd $$245, #{a.id}, #{d.id}\npshufd $$245, #{b.id}, #{t.id}\npmuludq #{t.id}, #{d.id}\npshufd $$136, #{s.id}, #{s.id}\npshufd $$136, #{d.id}, #{d.id}\npunpckldq #{d.id}, #{s.id}\nmovdqa #{s.id}, #{d.id}" %}
+            {% end %}
+          {% else %}
+            # Widen two halves to words, multiply, mask to 8 bits using
+            # logical shifts, then saturating-pack exact 0..255 products.
+            {% s = "#{prefix.id}#{scratch}" %}{% t = "#{prefix.id}#{scratch2}" %}{% z = "#{prefix.id}#{widen_zero}" %}
+            {% if isa == :avx2 %}
+              {% instructions << "vpunpcklbw #{z.id}, #{a.id}, #{d.id}\nvpunpcklbw #{z.id}, #{b.id}, #{s.id}\nvpmullw #{s.id}, #{d.id}, #{d.id}\nvpsllw $$8, #{d.id}, #{d.id}\nvpsrlw $$8, #{d.id}, #{d.id}\nvpunpckhbw #{z.id}, #{a.id}, #{t.id}\nvpunpckhbw #{z.id}, #{b.id}, #{s.id}\nvpmullw #{s.id}, #{t.id}, #{t.id}\nvpsllw $$8, #{t.id}, #{t.id}\nvpsrlw $$8, #{t.id}, #{t.id}\nvpackuswb #{t.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{d.id}\npunpcklbw #{z.id}, #{d.id}\nmovdqa #{b.id}, #{s.id}\npunpcklbw #{z.id}, #{s.id}\npmullw #{s.id}, #{d.id}\npsllw $$8, #{d.id}\npsrlw $$8, #{d.id}\nmovdqa #{a.id}, #{t.id}\npunpckhbw #{z.id}, #{t.id}\nmovdqa #{b.id}, #{s.id}\npunpckhbw #{z.id}, #{s.id}\npmullw #{s.id}, #{t.id}\npsllw $$8, #{t.id}\npsrlw $$8, #{t.id}\npackuswb #{t.id}, #{d.id}" %}
+            {% end %}
+          {% end %}

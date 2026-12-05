@@ -1,0 +1,319 @@
+# Native Linux AArch64 protected-memory contract test for generated NEON.
+# Standalone executable: --negative-read must crash on PROT_NONE.
+# This program is NOT an x86/Apple runtime correctness test.
+require "../src/simd"
+require "c/sys/mman"
+require "c/unistd"
+require "./probes/r15_neon/graphs"
+
+{% if flag?(:linux) && flag?(:aarch64) %}
+  module Track1GuardFamilies
+    SIMD::KernelCompiler.compile_family :guard_f32_fma,
+      params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), scale: Float32},
+      element_type: Float32,
+      fuse_fma: true do
+      store(:dst, mul_add_float(load(:input), load(:src_b), :scale))
+    end
+
+    SIMD::KernelCompiler.compile_family :guard_f64_to_i32_trunc,
+      params: {dst: Slice(Int32), input: Slice(Float64)},
+      element_type: Float64 do
+      store_trunc(:dst, load(:input))
+    end
+
+    SIMD::KernelCompiler.compile_family :guard_packed_u8,
+      params: {dst: Bytes, input: Bytes, low: UInt8, high: UInt8},
+      element_type: UInt8 do
+      store_packed(:dst, between(load(:input), :low, :high))
+    end
+
+    SIMD::KernelCompiler.compile_family :guard_dot_u8,
+      params: {input: Bytes, src_b: Bytes},
+      element_type: UInt8 do
+      dot_widen(load(:input), load(:src_b))
+    end
+
+    SIMD::KernelCompiler.compile_family :guard_dot_u8_i8,
+      params: {input: Bytes, src_b: Slice(Int8)},
+      element_type: UInt8 do
+      dot_widen(load(:input), load(:src_b))
+    end
+  end
+
+  module R15NativeGuards
+    PAGE  = LibC.sysconf(LibC::SC_PAGESIZE).to_i
+    SPACE = PAGE * 2
+    TOTAL = SPACE + PAGE * 2
+    SIZES = [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1023, 1024, 1025, 2048]
+    @@checks = 0_i64
+
+    def self.checked(condition : Bool, context : String)
+      raise "R15 native guard failure: #{context}" unless condition
+      @@checks += 1
+    end
+
+    def self.mapped(count : Int32, edge : Symbol, &block : Bytes ->) : Nil
+      raise "invalid mapped byte count" unless count >= 0 && count <= SPACE
+      map = LibC.mmap(nil, TOTAL, LibC::PROT_NONE, LibC::MAP_PRIVATE | LibC::MAP_ANONYMOUS, -1, 0)
+      raise "mmap failed" if map == LibC::MAP_FAILED
+      begin
+        available = map.as(Pointer(UInt8)) + PAGE
+        raise "mprotect failed" unless LibC.mprotect(available.as(Void*), SPACE, LibC::PROT_READ | LibC::PROT_WRITE) == 0
+        start = edge == :right ? available + SPACE - count : available
+        yield Bytes.new(start, count)
+      ensure
+        raise "munmap failed" unless LibC.munmap(map, TOTAL) == 0
+      end
+    end
+
+    def self.test_bytes(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
+      mapped(n, edge) do |raw_input|
+        mapped(n, edge) do |raw_yes|
+          mapped(n, edge) do |raw_no|
+            mapped(n, edge) do |raw_output|
+              raw_input.fill(0_u8)
+              raw_yes.fill(23_u8)
+              raw_no.fill(87_u8)
+              raw_output.fill(11_u8)
+              raw_input[n - 1] = 100_u8 if n > 0
+              index = SIMD::ARM::GeneratedFamily.r15_byte_union(raw_output, raw_input, 50_u8, 125_u8, raw_yes, raw_no, backend: backend)
+              checked(index == (n > 0 ? n - 1 : nil), "byte first/#{n}/#{edge}/#{backend}")
+              checked(n.times.all? { |i| raw_output[i] == (i == n - 1 ? 23_u8 : 87_u8) }, "byte value/#{n}/#{edge}/#{backend}")
+            end
+          end
+        end
+      end
+    end
+
+    def self.test_words(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
+      mapped(n * 2, edge) do |input_raw|
+        mapped(n * 2, edge) do |yes_raw|
+          mapped(n * 2, edge) do |no_raw|
+            mapped(n * 2, edge) do |out_raw|
+              input = Slice(UInt16).new(input_raw.to_unsafe.as(Pointer(UInt16)), n)
+              yes = Slice(UInt16).new(yes_raw.to_unsafe.as(Pointer(UInt16)), n)
+              no = Slice(UInt16).new(no_raw.to_unsafe.as(Pointer(UInt16)), n)
+              dst_values = Slice(UInt16).new(out_raw.to_unsafe.as(Pointer(UInt16)), n)
+              input.fill(0_u16)
+              yes.fill(257_u16)
+              no.fill(327_u16)
+              input[n - 1] = 100_u16 if n > 0
+              first = SIMD::ARM::GeneratedFamily.r15_word_arithmetic(dst_values, input, 357_u16, 357_u16, yes, no, backend: backend)
+              checked(first == (n > 0 ? n - 1 : nil), "word first/#{n}/#{edge}/#{backend}")
+              checked(n.times.all? { |i| dst_values[i] == (i == n - 1 ? 257_u16 : 327_u16) }, "word value/#{n}/#{edge}/#{backend}")
+            end
+          end
+        end
+      end
+    end
+
+    def self.test_signed(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
+      mapped(n * 2, edge) do |input_raw|
+        mapped(n * 2, edge) do |yes_raw|
+          mapped(n * 2, edge) do |no_raw|
+            mapped(n * 2, edge) do |out_raw|
+              input = Slice(Int16).new(input_raw.to_unsafe.as(Pointer(Int16)), n)
+              yes = Slice(Int16).new(yes_raw.to_unsafe.as(Pointer(Int16)), n)
+              no = Slice(Int16).new(no_raw.to_unsafe.as(Pointer(Int16)), n)
+              dst_values = Slice(Int16).new(out_raw.to_unsafe.as(Pointer(Int16)), n)
+              input.fill(-30000_i16)
+              yes.fill(19_i16)
+              no.fill(-51_i16)
+              input[n - 1] = 21_i16 if n > 0
+              # The signed graph's asymmetry mask is true when input != yes;
+              # use a same-value reference to independently check every output.
+              first = SIMD::ARM::GeneratedFamily.r15_signed_filter(dst_values, input, -30000_i16, -29970_i16, yes, no, backend: backend)
+              checked(first == (n > 0 ? 0 : nil), "signed first/#{n}/#{edge}/#{backend}")
+              checked(n.times.all? { |i| dst_values[i] == 19_i16 }, "signed value/#{n}/#{edge}/#{backend}")
+            end
+          end
+        end
+      end
+    end
+
+    def self.test_manual_neon(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
+      mapped(n, edge) do |buf|
+        # 1. find_byte (miss + last-byte hit), 2. count_byte (dense + single-byte),
+        # 3. first_non_ascii (all-ASCII miss + last-byte 0x80 hit), 4. xor! (write boundary).
+        buf.fill(0x41_u8)
+        checked(SIMD.find_byte(buf, 0x5A_u8, backend: backend).nil?, "neon find_byte miss/#{n}/#{edge}/#{backend}")
+        checked(SIMD.count_byte(buf, 0x41_u8, backend: backend) == n, "neon count_byte dense/#{n}/#{edge}/#{backend}")
+        checked(SIMD.first_non_ascii(buf, backend: backend).nil?, "neon first_non_ascii miss/#{n}/#{edge}/#{backend}")
+        if backend.neon?
+          checked(SIMD::ARM::NEON.find_byte(buf, 0x5A_u8).nil?, "direct neon find_byte miss/#{n}/#{edge}")
+          checked(SIMD::ARM::NEON.count_byte(buf, 0x41_u8) == n, "direct neon count_byte dense/#{n}/#{edge}")
+          checked(SIMD::ARM::NEON.first_non_ascii(buf).nil?, "direct neon first_non_ascii miss/#{n}/#{edge}")
+        end
+
+        if n > 0
+          buf[n - 1] = 0x5A_u8
+          checked(SIMD.find_byte(buf, 0x5A_u8, backend: backend) == n - 1, "neon find_byte last/#{n}/#{edge}/#{backend}")
+          checked(SIMD.count_byte(buf, 0x5A_u8, backend: backend) == 1, "neon count_byte single/#{n}/#{edge}/#{backend}")
+          if backend.neon?
+            checked(SIMD::ARM::NEON.find_byte(buf, 0x5A_u8) == n - 1, "direct neon find_byte last/#{n}/#{edge}")
+            checked(SIMD::ARM::NEON.count_byte(buf, 0x5A_u8) == 1, "direct neon count_byte single/#{n}/#{edge}")
+          end
+
+          buf[n - 1] = 0x80_u8
+          checked(SIMD.first_non_ascii(buf, backend: backend) == n - 1, "neon first_non_ascii last/#{n}/#{edge}/#{backend}")
+          if backend.neon?
+            checked(SIMD::ARM::NEON.first_non_ascii(buf) == n - 1, "direct neon first_non_ascii last/#{n}/#{edge}")
+          end
+        end
+
+        buf.fill(0x21_u8)
+        SIMD.xor!(buf, 0x5A_u8, backend: backend)
+        checked(buf.all? { |v| v == (0x21_u8 ^ 0x5A_u8) }, "neon xor!/#{n}/#{edge}/#{backend}")
+        if backend.neon?
+          SIMD::ARM::NEON.xor!(buf, 0x5A_u8)
+          checked(buf.all? { |v| v == 0x21_u8 }, "direct neon xor!/#{n}/#{edge}")
+        end
+      end
+
+      # 5. add(Float32) and 6. mul(Float32)
+      if n <= SPACE // 4
+        mapped(n * 4, edge) do |a_raw|
+          mapped(n * 4, edge) do |b_raw|
+            mapped(n * 4, edge) do |dst_raw|
+              a_f32 = Slice(Float32).new(a_raw.to_unsafe.as(Pointer(Float32)), n)
+              b_f32 = Slice(Float32).new(b_raw.to_unsafe.as(Pointer(Float32)), n)
+              dst_f32 = Slice(Float32).new(dst_raw.to_unsafe.as(Pointer(Float32)), n)
+              a_f32.fill(1.25_f32)
+              b_f32.fill(2.0_f32)
+              SIMD.add(dst_f32, a_f32, b_f32, backend: backend)
+              checked(dst_f32.all? { |v| v == 3.25_f32 }, "neon add f32/#{n}/#{edge}/#{backend}")
+              SIMD.mul(dst_f32, a_f32, b_f32, backend: backend)
+              checked(dst_f32.all? { |v| v == 2.5_f32 }, "neon mul f32/#{n}/#{edge}/#{backend}")
+              if backend.neon?
+                dst_f32.fill(0.0_f32)
+                SIMD::ARM::NEON.add(dst_f32, a_f32, b_f32)
+                checked(dst_f32.all? { |v| v == 3.25_f32 }, "direct neon add f32/#{n}/#{edge}")
+                dst_f32.fill(0.0_f32)
+                SIMD::ARM::NEON.mul(dst_f32, a_f32, b_f32)
+                checked(dst_f32.all? { |v| v == 2.5_f32 }, "direct neon mul f32/#{n}/#{edge}")
+              end
+            end
+          end
+        end
+      end
+    end
+
+    def self.test_track1_guards(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
+      # Track 1: shrn movemask searches, find_any_nibble_verified, clamp, packed_masks, store_packed, dot_widen
+      mapped(n, edge) do |buf|
+        mapped(n, edge) do |other|
+          mapped(n, edge) do |dst|
+            buf.fill(0x14_u8)
+            other.fill(0x14_u8)
+            needles = Bytes[0x12_u8, 0x34_u8, 0x56_u8, 0x78_u8, 0x9A_u8, 0xBC_u8]
+            checked(SIMD.find_any2(buf, 0x5A_u8, 0x6B_u8, backend: backend).nil?, "t1 find_any2 miss/#{n}/#{edge}/#{backend}")
+            checked(SIMD.find_any3(buf, 0x5A_u8, 0x6B_u8, 0x7C_u8, backend: backend).nil?, "t1 find_any3 miss/#{n}/#{edge}/#{backend}")
+            checked(SIMD.find_any_of(buf, needles, backend: backend).nil?, "t1 find_any_of miss/#{n}/#{edge}/#{backend}")
+            checked(SIMD.find_byte_range(buf, 0x30_u8, 0x39_u8, backend: backend).nil?, "t1 find_byte_range miss/#{n}/#{edge}/#{backend}")
+            checked(SIMD.find_byte_class(buf, SIMD::ByteClass::AsciiDigit, backend: backend).nil?, "t1 find_byte_class miss/#{n}/#{edge}/#{backend}")
+            checked(SIMD.first_mismatch(buf, other, backend: backend).nil?, "t1 first_mismatch eq/#{n}/#{edge}/#{backend}")
+            if n > 0
+              buf[n - 1] = 0x9A_u8
+              checked(SIMD.find_any_of(buf, needles, backend: backend) == n - 1, "t1 find_any_of last/#{n}/#{edge}/#{backend}")
+              checked(SIMD.first_mismatch(buf, other, backend: backend) == n - 1, "t1 first_mismatch last/#{n}/#{edge}/#{backend}")
+              buf[n - 1] = 0x35_u8
+              checked(SIMD.find_byte_range(buf, 0x30_u8, 0x39_u8, backend: backend) == n - 1, "t1 find_byte_range last/#{n}/#{edge}/#{backend}")
+              checked(SIMD.find_byte_class(buf, SIMD::ByteClass::AsciiDigit, backend: backend) == n - 1, "t1 find_byte_class last/#{n}/#{edge}/#{backend}")
+            end
+
+            # clamp (8-bit)
+            buf.fill(50_u8)
+            other.fill(10_u8)
+            mapped(n, edge) do |hi|
+              hi.fill(40_u8)
+              SIMD.clamp(dst, buf, other, hi, backend: backend)
+              checked(dst.all? { |v| v == 40_u8 }, "t1 clamp u8/#{n}/#{edge}/#{backend}")
+            end
+
+            # packed_masks + store_packed
+            pbytes = (n + 7) // 8
+            mapped(pbytes, edge) do |pk|
+              buf.fill(0xFF_u8)
+              SIMD.pack_mask(pk, buf, backend: backend)
+              SIMD.unpack_mask(dst, pk, backend: backend)
+              checked(dst.all? { |v| v == 0xFF_u8 }, "t1 pack/unpack/#{n}/#{edge}/#{backend}")
+              SIMD.select_mask_packed(dst, pk, buf, other, backend: backend)
+              checked(dst.all? { |v| v == 0xFF_u8 }, "t1 select_mask_packed/#{n}/#{edge}/#{backend}")
+              buf.fill(25_u8)
+              Track1GuardFamilies.guard_packed_u8(pk, buf, 10_u8, 40_u8, backend: backend)
+              SIMD.unpack_mask(dst, pk, backend: backend)
+              checked(dst.all? { |v| v == 0xFF_u8 }, "t1 store_packed/#{n}/#{edge}/#{backend}")
+            end
+
+            # dot_widen (UInt8 and mixed u8 x i8)
+            buf.fill(2_u8)
+            other.fill(3_u8)
+            checked(Track1GuardFamilies.guard_dot_u8(buf, other, backend: backend) == (n.to_u64 * 6_u64), "t1 dot_u8/#{n}/#{edge}/#{backend}")
+            i8_other = Slice(Int8).new(other.to_unsafe.as(Pointer(Int8)), n)
+            i8_other.fill(-3_i8)
+            checked(Track1GuardFamilies.guard_dot_u8_i8(buf, i8_other, backend: backend) == (n.to_i64 * -6_i64), "t1 dot_u8_i8/#{n}/#{edge}/#{backend}")
+          end
+        end
+      end
+
+      # Float32 FMA & zero-user-param Float64 -> Int32
+      if n <= SPACE // 8
+        mapped(n * 4, edge) do |a_raw|
+          mapped(n * 4, edge) do |b_raw|
+            mapped(n * 4, edge) do |dst_raw|
+              a_f32 = Slice(Float32).new(a_raw.to_unsafe.as(Pointer(Float32)), n)
+              b_f32 = Slice(Float32).new(b_raw.to_unsafe.as(Pointer(Float32)), n)
+              dst_f32 = Slice(Float32).new(dst_raw.to_unsafe.as(Pointer(Float32)), n)
+              a_f32.fill(2.0_f32)
+              b_f32.fill(3.0_f32)
+              Track1GuardFamilies.guard_f32_fma(dst_f32, a_f32, b_f32, 1.5_f32, backend: backend)
+              checked(dst_f32.all? { |v| v == 7.5_f32 }, "t1 guard_f32_fma/#{n}/#{edge}/#{backend}")
+            end
+          end
+        end
+
+        mapped(n * 8, edge) do |in_raw|
+          mapped(n * 4, edge) do |out_raw|
+            in_f64 = Slice(Float64).new(in_raw.to_unsafe.as(Pointer(Float64)), n)
+            out_i32 = Slice(Int32).new(out_raw.to_unsafe.as(Pointer(Int32)), n)
+            in_f64.fill(-42.75)
+            Track1GuardFamilies.guard_f64_to_i32_trunc(out_i32, in_f64, backend: backend)
+            checked(out_i32.all? { |v| v == -42 }, "t1 guard_f64_to_i32_trunc/#{n}/#{edge}/#{backend}")
+          end
+        end
+      end
+    end
+
+    def self.run : Nil
+      backends = [SIMD::Backend::Scalar, SIMD::Backend::Auto]
+      backends << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
+      SIZES.each do |n|
+        [:left, :right].each do |edge|
+          backends.each do |backend|
+            test_bytes(n, edge, backend)
+            test_words(n, edge, backend)
+            test_signed(n, edge, backend)
+            test_manual_neon(n, edge, backend)
+            test_track1_guards(n, edge, backend)
+          end
+        end
+      end
+      puts "R15 NATIVE GUARD PASS: #{@@checks} protected memory assertions"
+    end
+
+    def self.negative : Nil
+      map = LibC.mmap(nil, PAGE, LibC::PROT_NONE, LibC::MAP_PRIVATE | LibC::MAP_ANONYMOUS, -1, 0)
+      raise "negative mmap failed" if map == LibC::MAP_FAILED
+      puts map.as(Pointer(UInt8)).value
+      raise "must-fault control unexpectedly survived"
+    end
+  end
+
+  if ARGV == ["--negative-read"]
+    R15NativeGuards.negative
+  elsif ARGV.empty?
+    R15NativeGuards.run
+  else
+    abort "usage: r15_native_guard_pages [--negative-read]"
+  end
+{% end %}

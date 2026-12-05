@@ -1,0 +1,219 @@
+    # R54: NEON keeps every reduction in a vector accumulator, mask
+    # terminals and sum_widen included (x86 folds those through GPRs).
+    {% neon_acc = isa == :neon && ["count_match", "any_match", "all_match", "sum_widen"].includes?(terminal) %}
+    {% if isa == :neon && (neon_acc || terminal == "sum_wrap" || terminal == "dot_widen" || reduce_minmax) %}
+      {% sum_acc = -1 %}
+      {% for r in reg_order %}{% if sum_acc == -1 && owners[r] == -1 %}{% sum_acc = r %}{% end %}{% end %}
+    {% end %}
+    {% if neon_acc %}
+      {% if sum_acc < 0 || sum_acc >= nregs %}{% raise "SIMD kernel: unsupported register pressure: reduction accumulator" %}{% end %}
+      {% owners[sum_acc] = -2 %}{% used << sum_acc %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{sum_acc} #{terminal.id} NEON accumulator" %}{% end %}
+      {% prologue << (terminal == "all_match" ? "movi v#{sum_acc}.16b, #0xff" : "movi v#{sum_acc}.16b, #0") %}
+    {% elsif terminal == "sum_wrap" || terminal == "dot_widen" || widen_vec %}
+      {% if sum_acc < 0 || sum_acc >= nregs %}{% raise "SIMD kernel: unsupported register pressure: reduction accumulator" %}{% end %}
+      {% owners[sum_acc] = -2 %}{% used << sum_acc %}
+      {% if trace %}{% allocation << (terminal == "sum_wrap" ? "reserve #{prefix.id}#{sum_acc} wrapping-sum accumulator" : "reserve #{prefix.id}#{sum_acc} #{terminal.id} 64-bit lane accumulator") %}{% end %}
+      {% prologue << (isa == :neon ? "movi v#{sum_acc}.16b, #0" : (isa == :avx2 ? "vpxor #{prefix.id}#{sum_acc}, #{prefix.id}#{sum_acc}, #{prefix.id}#{sum_acc}" : "pxor %xmm#{sum_acc}, %xmm#{sum_acc}")) %}
+    {% elsif reduce_minmax %}
+      # The running extremum starts at the operation's identity (the
+      # domain maximum for min, minimum for max), so a partially filled
+      # final vector never needs masking and empty input is decided outside.
+      {% if sum_acc < 0 || sum_acc >= nregs %}{% raise "SIMD kernel: unsupported register pressure: extremum accumulator" %}{% end %}
+      {% owners[sum_acc] = -2 %}{% used << sum_acc %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{sum_acc} #{terminal.id} accumulator domain=#{(reduce_biased ? "biased-signed" : (signed_kind ? "signed" : "unsigned")).id}" %}{% end %}
+      {% if isa == :neon %}
+        {% prologue << (element_bytes == 8 ? "dup v#{sum_acc}.2d, @reduce_identity@" : "dup v#{sum_acc}.#{neon_lanes.id}, @reduce_identity:w@") %}
+      {% elsif isa == :avx2 %}
+        {% prologue << "vmovq @reduce_identity@, %xmm#{sum_acc}\nvpbroadcast#{(element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b"))).id} %xmm#{sum_acc}, #{prefix.id}#{sum_acc}" %}
+      {% else %}
+        {% prologue << (element_bytes == 8 ? "movq @reduce_identity@, %xmm#{sum_acc}\npunpcklqdq %xmm#{sum_acc}, %xmm#{sum_acc}" : "movq @reduce_identity@, %xmm#{sum_acc}\npshufd $$0, %xmm#{sum_acc}, %xmm#{sum_acc}") %}
+      {% end %}
+    {% end %}
+    # The widened terminal folds each vector block to a 64-bit GPR before
+    # moving to the next block. Unlike sum_wrap, no narrow SIMD accumulator
+    # can overflow during a long reduction. Constants are reserved only for
+    # instruction forms that need them.
+    {% widen_next = sum_acc + (terminal == "sum_wrap" || terminal == "dot_widen" || widen_vec || reduce_minmax || neon_acc ? 1 : 0) %}
+    {% widen_zero = -1 %}{% widen_ones = -1 %}{% widen_bias = -1 %}
+    # R58: Int8 sums (psadbw), byte products and zero-extended UInt8 dot
+    # operands read the zero register; Int8 x Int8 products sign-extend
+    # without it, and vpdpbusd takes a u8 x i8 pair as it is.
+    {% byte_mul = element_bytes == 1 && nodes.any? { |n| n[:live] && n[:op] == "mul_wrap" } %}
+    {% byte_dot_zero = terminal == "dot_widen" && element_bytes == 1 && (mixed_dot ? !vnni : (element_kind == :u8 || vnni)) %}
+    {% if isa != :neon && (terminal == "sum_widen" || (terminal == "dot_widen" && element_bytes == 1) || byte_mul) %}
+      {% if (element_bytes == 1 && (terminal == "sum_widen" || byte_mul || byte_dot_zero)) || (element_kind == :u32 && isa == :sse2 && !widen_vec) %}
+        {% if need_zero %}
+          # Reuse the already-hoisted zero invariant from between() rather
+          # than needlessly burning a second fixed register in fused graphs.
+          {% widen_zero = zero %}
+          {% if trace %}{% allocation << "reuse #{prefix.id}#{widen_zero} existing zero invariant" %}{% end %}
+        {% else %}
+          {% widen_zero = widen_next %}{% widen_next += 1 %}
+          {% if widen_zero >= nregs %}{% raise "SIMD kernel: unsupported register pressure: widened/byte zero invariant" %}{% end %}
+          {% owners[widen_zero] = -2 %}{% used << widen_zero %}
+          {% prologue << (isa == :avx2 ? "vpxor #{prefix.id}#{widen_zero}, #{prefix.id}#{widen_zero}, #{prefix.id}#{widen_zero}" : "pxor %xmm#{widen_zero}, %xmm#{widen_zero}") %}
+          {% if trace %}{% allocation << "reserve #{prefix.id}#{widen_zero} widened/byte zero" %}{% end %}
+        {% end %}
+      {% end %}
+      {% if terminal == "sum_widen" && element_kind == :i8 %}
+        # R58: x ^ 0x80 = x + 128 makes Int8 lanes unsigned for psadbw;
+        # the 128 per lane is subtracted once after the loop.
+        {% widen_bias = widen_next %}{% widen_next += 1 %}
+        {% if widen_bias >= nregs %}{% raise "SIMD kernel: unsupported register pressure: signed-byte bias invariant" %}{% end %}
+        {% owners[widen_bias] = -2 %}{% used << widen_bias %}
+        {% prologue << (isa == :avx2 ? "vmovq @widen_bias@, %xmm#{widen_bias}\nvpbroadcastw %xmm#{widen_bias}, #{prefix.id}#{widen_bias}" : "movq @widen_bias@, %xmm#{widen_bias}\npshufd $$0, %xmm#{widen_bias}, %xmm#{widen_bias}") %}
+        {% if trace %}{% allocation << "reserve #{prefix.id}#{widen_bias} signed-byte bias" %}{% end %}
+      {% end %}
+      {% if terminal == "sum_widen" && (element_kind == :u16 || element_kind == :i16) %}
+        {% widen_ones = widen_next %}{% widen_next += 1 %}
+        {% if widen_ones >= nregs %}{% raise "SIMD kernel: unsupported register pressure: signed-word sum pairs invariant" %}{% end %}
+        {% owners[widen_ones] = -2 %}{% used << widen_ones %}
+        {% prologue << (isa == :avx2 ? "vmovq @widen_ones@, %xmm#{widen_ones}\nvpbroadcastw %xmm#{widen_ones}, #{prefix.id}#{widen_ones}" : "movq @widen_ones@, %xmm#{widen_ones}\npshufd $$0, %xmm#{widen_ones}, %xmm#{widen_ones}") %}
+        {% if trace %}{% allocation << "reserve #{prefix.id}#{widen_ones} signed-word sum pairs" %}{% end %}
+        {% if element_kind == :u16 %}
+          {% widen_bias = widen_next %}{% widen_next += 1 %}
+          {% if widen_bias >= nregs %}{% raise "SIMD kernel: unsupported register pressure: unsigned-word bias invariant" %}{% end %}
+          {% owners[widen_bias] = -2 %}{% used << widen_bias %}
+          {% prologue << (isa == :avx2 ? "vmovq @widen_bias@, %xmm#{widen_bias}\nvpbroadcastw %xmm#{widen_bias}, #{prefix.id}#{widen_bias}" : "movq @widen_bias@, %xmm#{widen_bias}\npshufd $$0, %xmm#{widen_bias}, %xmm#{widen_bias}") %}
+          {% if trace %}{% allocation << "reserve #{prefix.id}#{widen_bias} unsigned-word bias" %}{% end %}
+        {% end %}
+      {% end %}
+    {% end %}
+    # R37 16/32-bit sum_widen: each block of dwords (the elements, or the
+    # 16-bit pmaddwd pair sums) is added as whole qwords (lo + 2^32 hi) to the
+    # lane accumulator and its high dwords to a second accumulator H; after
+    # the loop the excess is removed once as acc - (H << 32) + H. Signed
+    # dwords are biased to unsigned (d ^ 2^31) and that bias, 2^31 per dword,
+    # is subtracted once from the total.
+    {% widen_hi = -1 %}
+    {% if widen_vec && element_bytes >= 2 %}
+      {% widen_hi = widen_next %}{% widen_next += 1 %}
+      {% if widen_hi >= nregs %}{% raise "SIMD kernel: unsupported register pressure: sum_widen high-dword accumulator" %}{% end %}
+      {% owners[widen_hi] = -2 %}{% used << widen_hi %}
+      {% prologue << (isa == :avx2 ? "vpxor #{prefix.id}#{widen_hi}, #{prefix.id}#{widen_hi}, #{prefix.id}#{widen_hi}" : "pxor %xmm#{widen_hi}, %xmm#{widen_hi}") %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{widen_hi} sum_widen high-dword accumulator" %}{% end %}
+      # R41: a 16-bit pair sum lies in [-2^16, 2^16 - 2]; adding the ones
+      # register read as dwords (0x00010001 = 2^16 + 1) makes it a positive
+      # dword, so no separate pair-sum bias register is needed.
+      {% if element_kind == :i32 %}
+        {% widen_bias = widen_next %}{% widen_next += 1 %}
+        {% if widen_bias >= nregs %}{% raise "SIMD kernel: unsupported register pressure: sum_widen signed bias" %}{% end %}
+        {% owners[widen_bias] = -2 %}{% used << widen_bias %}
+        {% prologue << (isa == :avx2 ? "vmovq @widen_bias@, %xmm#{widen_bias}\nvpbroadcastd %xmm#{widen_bias}, #{prefix.id}#{widen_bias}" : "movq @widen_bias@, %xmm#{widen_bias}\npshufd $$0, %xmm#{widen_bias}, %xmm#{widen_bias}") %}
+        {% if trace %}{% allocation << "reserve #{prefix.id}#{widen_bias} signed-dword bias" %}{% end %}
+      {% end %}
+    {% end %}
+    # A second dot_widen accumulator, applied once after the loop: SSE2 Int32
+    # keeps the signed-product correction in wrapping dwords; UInt16 (both
+    # ISAs) keeps the sum of the high product dwords so the loop can add whole
+    # unmasked product qwords.
+    {% dot_corr = -1 %}
+    {% if isa != :neon && terminal == "dot_widen" && ((element_kind == :i32 && isa == :sse2 && !sse41) || element_kind == :u16 || dot_bias_vec) %}
+      {% dot_corr = widen_next %}{% widen_next += 1 %}
+      {% if dot_corr >= nregs %}{% raise "SIMD kernel: unsupported register pressure: dot_widen second accumulator" %}{% end %}
+      {% owners[dot_corr] = -2 %}{% used << dot_corr %}
+      {% prologue << (isa == :avx2 ? "vpxor %xmm#{dot_corr}, %xmm#{dot_corr}, %xmm#{dot_corr}" : "pxor %xmm#{dot_corr}, %xmm#{dot_corr}") %}
+      {% if trace %}{% allocation << (element_kind == :u16 ? "reserve #{prefix.id}#{dot_corr} dot_widen high-product accumulator" : (element_kind == :i16 ? "reserve #{prefix.id}#{dot_corr} dot_widen high-dword accumulator" : "reserve %xmm#{dot_corr} dot_widen signed-correction accumulator")) %}{% end %}
+    {% end %}
+    {% dot_bias = -1 %}
+    {% if dot_bias_vec %}
+      {% dot_bias = widen_next %}{% widen_next += 1 %}
+      {% if dot_bias >= nregs %}{% raise "SIMD kernel: unsupported register pressure: dot_widen pair-sum bias" %}{% end %}
+      {% owners[dot_bias] = -2 %}{% used << dot_bias %}
+      # 0x7FFF0000 per dword: all ones, >> 17, << 16.
+      {% bb = "#{prefix.id}#{dot_bias}" %}
+      {% prologue << (isa == :avx2 ? "vpcmpeqd #{bb.id}, #{bb.id}, #{bb.id}\nvpsrld $$17, #{bb.id}, #{bb.id}\nvpslld $$16, #{bb.id}, #{bb.id}" : "pcmpeqd #{bb.id}, #{bb.id}\npsrld $$17, #{bb.id}\npslld $$16, #{bb.id}") %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{dot_bias} dot_widen pair-sum bias 0x7fff0000" %}{% end %}
+    {% end %}
+    # R52: vpdpbusd multiplies unsigned bytes of one input by signed bytes of
+    # the other and adds four products to each dword of the (unrolled)
+    # accumulator. The second input is read as b ^ 0x80 = b - 128, so the
+    # loop sums a * (b - 128) in dwords and 128 * sum(a) (vpsadbw) in the
+    # qword accumulator S. The dwords are folded into the qword accumulator
+    # Q every 8192 blocks, before they can overflow (|change| <= 4 * 255 *
+    # 128 per block and dword).
+    {% vnni_q = -1 %}{% vnni_s = -1 %}{% vnni_bias = -1 %}
+    {% if vnni && mixed_dot %}
+      # R58: a u8 x i8 dot needs no bias and no byte-sum correction.
+      {% vnni_q = widen_next %}{% widen_next += 1 %}
+      {% if vnni_q >= nregs %}{% raise "SIMD kernel: unsupported register pressure: vnni accumulators" %}{% end %}
+      {% owners[vnni_q] = -2 %}{% used << vnni_q %}
+      {% prologue << "vpxor #{prefix.id}#{vnni_q}, #{prefix.id}#{vnni_q}, #{prefix.id}#{vnni_q}" %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{vnni_q} vnni qword accumulator" %}{% end %}
+    {% elsif vnni %}
+      {% vnni_q = widen_next %}{% vnni_s = widen_next + 1 %}{% vnni_bias = widen_next + 2 %}{% widen_next += 3 %}
+      {% if vnni_bias >= nregs %}{% raise "SIMD kernel: unsupported register pressure: vnni accumulators" %}{% end %}
+      {% for r in [vnni_q, vnni_s, vnni_bias] %}{% owners[r] = -2 %}{% used << r %}{% end %}
+      {% prologue << "vpxor #{prefix.id}#{vnni_q}, #{prefix.id}#{vnni_q}, #{prefix.id}#{vnni_q}\nvpxor #{prefix.id}#{vnni_s}, #{prefix.id}#{vnni_s}, #{prefix.id}#{vnni_s}" %}
+      {% prologue << "vpcmpeqd #{prefix.id}#{vnni_bias}, #{prefix.id}#{vnni_bias}, #{prefix.id}#{vnni_bias}\nvpabsb #{prefix.id}#{vnni_bias}, #{prefix.id}#{vnni_bias}\nvpsllw $$7, #{prefix.id}#{vnni_bias}, #{prefix.id}#{vnni_bias}" %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{vnni_q} vnni qword accumulator" %}{% end %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{vnni_s} vnni byte-sum accumulator" %}{% end %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{vnni_bias} vnni byte bias 0x80" %}{% end %}
+    {% end %}
+    # R61: narrow sources and destinations. @noff1@ / @noff2@ are offset/2
+    # and offset/4 (a slice of half or a quarter of the lane width).
+    {% noff_shifts = [] of Nil %}
+    {% for node in nodes %}
+      {% if node[:live] && node[:op] == "load" && node[:storage] %}
+        {% k = element_bytes // node[:storage][:bytes] == 2 ? 1 : 2 %}
+        {% noff_shifts << k unless noff_shifts.includes?(k) %}
+      {% end %}
+    {% end %}
+    # R65: every narrow destination needs its offset register.
+    {% for role in stored_roles %}
+      {% nd = role_storage[role] %}
+      {% if nd %}
+        {% k = element_bytes // nd[:bytes] == 2 ? 1 : 2 %}
+        {% noff_shifts << k unless noff_shifts.includes?(k) %}
+      {% end %}
+    {% end %}
+    {% noff_shifts = noff_shifts.sort %}
+    # SSE2 zero-extending loads interleave with a zero register.
+    {% conv_zero = -1 %}
+    {% if isa == :sse2 && !sse41 && nodes.any? { |n| n[:live] && n[:op] == "load" && n[:storage] && !n[:storage][:signed] } %}
+      {% if need_zero %}
+        {% conv_zero = zero %}
+        {% if trace %}{% allocation << "reuse #{prefix.id}#{conv_zero} existing zero invariant for narrow loads" %}{% end %}
+      {% elsif widen_zero >= 0 %}
+        {% conv_zero = widen_zero %}
+        {% if trace %}{% allocation << "reuse #{prefix.id}#{conv_zero} existing zero invariant for narrow loads" %}{% end %}
+      {% else %}
+        {% for owner, r in owners %}{% if conv_zero == -1 && owner == -1 && !used.includes?(r) %}{% conv_zero = r %}{% end %}{% end %}
+        {% if conv_zero < 0 %}{% raise "SIMD kernel: unsupported register pressure: narrow-load zero" %}{% end %}
+        {% owners[conv_zero] = -2 %}{% used << conv_zero %}
+        {% prologue << "pxor %xmm#{conv_zero}, %xmm#{conv_zero}" %}
+        {% if trace %}{% allocation << "reserve #{prefix.id}#{conv_zero} narrow-load zero" %}{% end %}
+      {% end %}
+    {% end %}
+    # A saturating store from unsigned lanes clamps with one constant: the
+    # destination's maximum (min instructions), or 0xffff - max for SSE2's
+    # paddusw/psubw form. Built in the prologue from all ones and a shift.
+    {% sat_const = -1 %}
+    {% if nodes.any? { |n| n[:live] && n[:op] == "store_sat" } && !scalar_only && !signed_kind %}
+      {% sat_max_bits = narrow_dst[:bytes] * 8 - (narrow_dst[:signed] ? 1 : 0) %}
+      {% need_sat = isa == :neon || avx512 ? narrow_dst[:signed] : true %}
+      {% if need_sat %}
+        {% for r in reg_order %}{% if sat_const == -1 && owners[r] == -1 && !used.includes?(r) %}{% sat_const = r %}{% end %}{% end %}
+        {% if sat_const < 0 %}{% raise "SIMD kernel: unsupported register pressure: saturating-store limit" %}{% end %}
+        {% owners[sat_const] = -2 %}{% used << sat_const %}
+        {% c = "#{prefix.id}#{sat_const}" %}
+        {% if isa == :neon %}
+          {% prologue << (element_bytes == 2 ? "movi #{c.id}.8h, #0x7f" : (sat_max_bits == 15 ? "movi #{c.id}.4s, #0x7f, msl #8" : "movi #{c.id}.4s, #0x7f")) %}
+        {% else %}
+          {% lane = element_bytes == 2 ? "w" : "d" %}
+          {% if element_bytes == 2 && isa == :sse2 && !sse41 %}
+            # 0xffff << max_bits: 0xff00 for UInt8, 0xff80 for Int8.
+            {% instr = ["pcmpeqw #{c.id}, #{c.id}", "psllw $$#{sat_max_bits}, #{c.id}"] %}
+          {% else %}
+            {% instr = ["pcmpeq#{lane.id} #{c.id}, #{c.id}", "psrl#{lane.id} $$#{element_bytes * 8 - sat_max_bits}, #{c.id}"] %}
+          {% end %}
+          {% if isa == :avx2 %}
+            {% prologue << "vpcmpeq#{lane.id} #{c.id}, #{c.id}, #{c.id}\nvpsrl#{lane.id} $$#{element_bytes * 8 - sat_max_bits}, #{c.id}, #{c.id}" %}
+          {% else %}
+            {% prologue << instr.join("\n") %}
+          {% end %}
+        {% end %}
+        {% if trace %}{% allocation << "reserve #{prefix.id}#{sat_const} saturating-store limit (#{sat_max_bits} bits)" %}{% end %}
+      {% end %}
+    {% end %}

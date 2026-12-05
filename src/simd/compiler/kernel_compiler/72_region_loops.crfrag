@@ -1,0 +1,246 @@
+    {% if isa == :neon %}
+      {% neon_dot_ext = terminal == "dot_widen" && ((dotprod && !mixed_dot && (element_kind == :u8 || element_kind == :i8)) || (i8mm && mixed_dot)) %}
+      {% if neon_dot_ext %}
+        {% neon_dot_spare = [] of Nil %}
+        {% for r in reg_order %}{% if owners[r] == -1 && !used.includes?(r) && (r < spare_limit) %}{% neon_dot_spare << r %}{% end %}{% end %}
+        {% neon_dot_single = clean_insns.split("#DOT_ZERO#").join("").split("#DOT_FOLD#").join("").split("#DOT_ACC#").join("v#{neon_dot_scratch}") %}
+        {% if neon_dot_spare.size >= 2 %}
+          # Strip-mine DotProd/I8MM in 4096-block (65536-byte) chunks with 2-4x
+          # unrolled 32-bit accumulators. Safely below exact 32-bit overflow bounds:
+          # udot 16512 blocks, sdot 32767 blocks, usdot 16448 blocks.
+          {% neon_unroll = neon_dot_spare.size >= 4 ? 4 : 2 %}
+          {% dot_accs = [] of Nil %}
+          {% for j in 0...neon_unroll %}
+            {% r = neon_dot_spare[j] %}
+            {% dot_accs << r %}{% owners[r] = -2 %}{% used << r %}
+          {% end %}
+          {% adalp_op = (element_kind == :i8 || mixed_dot) ? "sadalp" : "uadalp" %}
+          {% dot_zero_init = dot_accs.map { |r| "movi v#{r}.16b, #0" } %}
+          {% dot_fold = [] of StringLiteral %}
+          {% for r in dot_accs %}
+            {% dot_fold << "#{adalp_op.id} v#{sum_acc}.2d, v#{r}.4s\nmovi v#{r}.16b, #0" %}
+          {% end %}
+          {% dot_strip_lines = clean_insns.split("\n").reject { |l| l.starts_with?("#DOT_ZERO#") || l.starts_with?("#DOT_FOLD#") }.join("\n") %}
+          {% dot_block = dot_strip_lines + "\nadd @offset@, @offset@, ##{stride}" + neon_increment %}
+          {% if trace %}{% allocation << "unroll #{neon_unroll} neon dot accumulators #{dot_accs.map { |r| "v#{r}" }.join(",").id} chunk 4096 blocks" %}{% end %}
+          {% body = prologue.join("\n") + "\n" + dot_zero_init.join("\n") + "\n" + init %}
+          {% body += "\n7:\nadd @widen_chunk@, @offset@, #65536\ncmp @widen_chunk@, @limit@\ncsel @widen_chunk@, @limit@, @widen_chunk@, hi\nbic @widen_chunk@, @widen_chunk@, ##{neon_unroll * stride - 1}\ncmp @offset@, @widen_chunk@\nb.hs 3f\n2:" %}
+          {% for r in dot_accs %}{% body += "\n" + dot_block.split("#DOT_ACC#").join("v#{r}") %}{% end %}
+          {% body += "\ncmp @offset@, @widen_chunk@\nb.lo 2b\n" + dot_fold.join("\n") + "\nb 7b\n3:\ncmp @offset@, @limit@\nb.hs 4f\n1:\n" + neon_dot_single + "\nadd @offset@, @offset@, ##{stride}" + neon_increment + "\ncmp @offset@, @limit@\nb.lo 1b\n4:" %}
+        {% else %}
+          {% body = prologue.join("\n") + "\n" + init + "\n1:\n" + neon_dot_single + "\nadd @offset@, @offset@, ##{stride}" + neon_increment + "\ncmp @offset@, @limit@\nb.lo 1b" %}
+        {% end %}
+      {% else %}
+        {% body = prologue.join("\n") + "\n" + init + "\n1:\n" + clean_insns + "\nadd @offset@, @offset@, ##{stride}" + neon_increment + "\ncmp @offset@, @limit@\nb.lo 1b" %}
+      {% end %}
+      # R54: one horizontal fold of the vector accumulator after the loop.
+      {% acc = "v#{sum_acc}" %}
+      {% if terminal == "count_match" %}
+        {% if element_bytes == 8 %}
+          {% body += "\naddp d#{sum_acc}, #{acc.id}.2d\nfmov @count@, d#{sum_acc}" %}
+        {% else %}
+          {% body += "\nuaddlv d#{sum_acc}, #{acc.id}.4s\nfmov @count@, d#{sum_acc}" %}
+        {% end %}
+      {% elsif terminal == "any_match" || terminal == "all_match" %}
+        {% body += "\n#{(terminal == "any_match" ? "umaxv" : "uminv").id} h#{sum_acc}, #{acc.id}.8h\numov @aggregate:w@, #{acc.id}.h[0]" %}
+      {% elsif terminal == "sum_wrap" %}
+        {% if element_bytes == 8 %}
+          {% body += "\naddp d#{sum_acc}, #{acc.id}.2d\nfmov @sum_native@, d#{sum_acc}" %}
+        {% else %}
+          {% body += "\naddv #{neon_scalar.id}#{sum_acc}, #{acc.id}.#{neon_lanes.id}\numov @sum_native:w@, #{acc.id}.#{neon_scalar.id}[0]" %}
+        {% end %}
+      {% elsif reduce_minmax %}
+        {% if element_bytes == 8 %}
+          {% body += "\numov @reduce_native@, #{acc.id}.d[0]\numov @reduce_tmp@, #{acc.id}.d[1]\ncmp @reduce_native@, @reduce_tmp@\ncsel @reduce_native@, @reduce_native@, @reduce_tmp@, #{(signed_kind ? (terminal == "min_reduce" ? "lt" : "gt") : (terminal == "min_reduce" ? "lo" : "hi")).id}" %}
+        {% else %}
+          {% body += "\n#{(signed_kind ? "s" : "u").id}#{(terminal == "min_reduce" ? "minv" : "maxv").id} #{neon_scalar.id}#{sum_acc}, #{acc.id}.#{neon_lanes.id}\numov @reduce_native:w@, #{acc.id}.#{neon_scalar.id}[0]" %}
+        {% end %}
+      {% elsif terminal == "sum_widen" || terminal == "dot_widen" %}
+        {% body += "\naddp d#{sum_acc}, #{acc.id}.2d\nfmov @widen_sum@, d#{sum_acc}" %}
+      {% end %}
+    {% elsif vnni %}
+      # R52: vpdpbusd is a loop-carried dependency with a few cycles of
+      # latency, so up to four dword accumulators take successive blocks
+      # (as R35 does for extrema). An outer loop bounds each run of the
+      # unrolled loop to 8192 blocks; after each run the accumulators are
+      # added as dwords, sign-extended into Q and cleared.
+      {% spare = [] of Nil %}
+      {% for owner, r in owners %}{% if owner == -1 && !used.includes?(r) && (r < spare_limit) %}{% spare << r %}{% end %}{% end %}
+      {% unroll = 4 %}
+      {% if spare.size - 1 < 3 %}{% unroll = (spare.size - 1 >= 1 ? 2 : 1) %}{% end %}
+      {% accs = [sum_acc] %}
+      {% for j in 1...unroll %}
+        {% accs << spare[j - 1] %}{% owners[spare[j - 1]] = -2 %}{% used << spare[j - 1] %}
+      {% end %}
+      {% fold_tmp = -1 %}
+      {% for owner, r in owners %}{% if fold_tmp == -1 && owner == -1 %}{% fold_tmp = r %}{% end %}{% end %}
+      {% if fold_tmp < 0 %}{% raise "SIMD kernel: unsupported register pressure: vnni fold scratch" %}{% end %}
+      {% used << fold_tmp unless used.includes?(fold_tmp) %}
+      {% if trace %}{% allocation << "unroll #{unroll} vnni dword accumulators #{accs.map { |r| "#{prefix.id}#{r}" }.join(",").id} chunk 8192 blocks fold scratch #{prefix.id}#{fold_tmp}" %}{% end %}
+      {% half = avx512 ? "%ymm" : "%xmm" %}
+      {% fold = [] of StringLiteral %}
+      {% for r in accs[1..-1] %}{% fold << "vpaddd #{prefix.id}#{r}, #{prefix.id}#{sum_acc}, #{prefix.id}#{sum_acc}" %}{% end %}
+      {% fold << "vpmovsxdq #{half.id}#{sum_acc}, #{prefix.id}#{fold_tmp}\nvpaddq #{prefix.id}#{fold_tmp}, #{prefix.id}#{vnni_q}, #{prefix.id}#{vnni_q}" %}
+      {% fold << "#{(avx512 ? "vextracti64x4" : "vextracti128").id} $$1, #{prefix.id}#{sum_acc}, #{half.id}#{fold_tmp}\nvpmovsxdq #{half.id}#{fold_tmp}, #{prefix.id}#{fold_tmp}\nvpaddq #{prefix.id}#{fold_tmp}, #{prefix.id}#{vnni_q}, #{prefix.id}#{vnni_q}" %}
+      {% for r in accs %}{% fold << "#{pxor_op.id} #{prefix.id}#{r}, #{prefix.id}#{r}, #{prefix.id}#{r}" %}{% end %}
+      {% copies = [] of Nil %}
+      {% for r in accs[1..-1] %}{% copies << "#{pxor_op.id} #{prefix.id}#{r}, #{prefix.id}#{r}, #{prefix.id}#{r}" %}{% end %}
+      {% block = clean_insns + "\n" + increment + "addq $$#{stride}, @offset@" %}
+      {% body = prologue.join("\n") + "\n" + copies.join("\n") + "\n" + init %}
+      {% body += "\n7:\nleaq #{8192 * stride}(@offset@), @widen_chunk@\ncmpq @limit@, @widen_chunk@\ncmovaq @limit@, @widen_chunk@\nandq $$-#{unroll * stride}, @widen_chunk@\ncmpq @widen_chunk@, @offset@\njae 3f\n2:" %}
+      {% for r in accs %}{% body += "\n" + block.split("#ACC#").join("#{prefix.id}#{r}") %}{% end %}
+      {% body += "\ncmpq @widen_chunk@, @offset@\njb 2b\n" + fold.join("\n") + "\njmp 7b\n3:\ncmpq @limit@, @offset@\njae 4f\n1:\n" + block.split("#ACC#").join("#{prefix.id}#{sum_acc}") + "\ncmpq @limit@, @offset@\njb 1b\n4:" + tail_body %}
+      # The last blocks and the tail used the first accumulator only.
+      {% body += "\n" + fold[accs.size - 1..accs.size].join("\n") %}
+      {% q = "#{prefix.id}#{vnni_q}" %}{% t = "#{prefix.id}#{fold_tmp}" %}
+      {% if element_kind == :i8 %}
+        {% body += "\nvpsllq $$7, #{prefix.id}#{vnni_s}, #{t.id}\nvpsubq #{t.id}, #{q.id}, #{q.id}" %}
+      {% elsif !mixed_dot %}
+        {% body += "\nvpsllq $$7, #{prefix.id}#{vnni_s}, #{t.id}\nvpaddq #{t.id}, #{q.id}, #{q.id}" %}
+      {% end %}
+      {% body += "\nvextracti64x4 $$1, %zmm#{vnni_q}, %ymm#{fold_tmp}\nvpaddq %ymm#{fold_tmp}, %ymm#{vnni_q}, %ymm#{vnni_q}" if avx512 %}
+      {% body += "\nvextracti128 $$1, %ymm#{vnni_q}, %xmm#{fold_tmp}\nvpaddq %xmm#{fold_tmp}, %xmm#{vnni_q}, %xmm#{vnni_q}\nvpsrldq $$8, %xmm#{vnni_q}, %xmm#{fold_tmp}\nvpaddq %xmm#{fold_tmp}, %xmm#{vnni_q}, %xmm#{vnni_q}\nvmovq %xmm#{vnni_q}, @widen_sum@" %}
+      {% if element_kind == :i8 %}
+        # The 128 * 128 per byte of S's bias, over every lane of every block.
+        {% body += "\nmovq @offset@, @widen_chunk@\nshlq $$14, @widen_chunk@\naddq @widen_chunk@, @widen_sum@" %}
+      {% end %}
+    {% elsif reduce_minmax || terminal == "sum_wrap" || widen_vec %}
+      # R35: the extremum is a loop-carried dependency (one compare/blend
+      # chain per block). Independent accumulators for successive blocks let
+      # the chains overlap. Extra accumulators only take registers that the
+      # graph body never touches, so no previously valid graph loses
+      # registers; at least the horizontal-fold scratch stays free.
+      # R37: the wrapping and vector-widened sums use the same unrolled loop;
+      # for them it mainly amortizes the loop control over several blocks.
+      {% spare = [] of Nil %}
+      {% for owner, r in owners %}{% if owner == -1 && !used.includes?(r) && (r < spare_limit) %}{% spare << r %}{% end %}{% end %}
+      {% fold_reserve = reduce_minmax && ((isa == :sse2 && element_bytes == 4) || (element_bytes == 8 && !avx512)) ? 3 : 1 %}
+      {% bound = reduce_minmax ? "@reduce_native@" : (terminal == "sum_wrap" ? "@sum_native@" : "@widen_chunk@") %}
+      {% unroll = 4 %}
+      {% if spare.size - fold_reserve < 3 %}{% unroll = (spare.size - fold_reserve >= 1 ? 2 : 1) %}{% end %}
+      {% accs = [sum_acc] %}
+      {% for j in 1...unroll %}
+        {% accs << spare[j - 1] %}{% owners[spare[j - 1]] = -2 %}{% used << spare[j - 1] %}
+      {% end %}
+      {% if trace %}{% allocation << "unroll #{unroll} #{(reduce_minmax ? "extremum" : "sum").id} accumulators #{accs.map { |r| "#{prefix.id}#{r}" }.join(",").id}" %}{% end %}
+      {% copies = [] of Nil %}
+      {% for r in accs[1..-1] %}
+        {% copies << (isa == :avx2 ? "#{mov_a.id} #{prefix.id}#{sum_acc}, #{prefix.id}#{r}" : "movdqa %xmm#{sum_acc}, %xmm#{r}") %}
+      {% end %}
+      {% block = clean_insns + "\n" + increment + "addq " + "$" + "$" + "#{stride}, @offset@" %}
+      {% body = prologue.join("\n") + "\n" + copies.join("\n") + "\n" + init %}
+      {% if unroll > 1 %}
+        # An output GPR that is free until after the loop holds the bound
+        # of the unrolled loop: limit rounded down to unroll * stride (a
+        # power of two, and limit is already a multiple of stride).
+        {% body += "\nmovq @limit@, #{bound.id}\nandq $$-#{unroll * stride}, #{bound.id}\ncmpq #{bound.id}, @offset@\njae 3f\n2:" %}
+        {% for r in accs %}
+          {% body += "\n" + block.split("#ACC#").join("#{prefix.id}#{r}") %}
+        {% end %}
+        {% body += "\ncmpq #{bound.id}, @offset@\njb 2b\n3:\ncmpq @limit@, @offset@\njae 4f" %}
+      {% end %}
+      {% body += loop_guard + "\n1:\n" + block.split("#ACC#").join("#{prefix.id}#{sum_acc}") + "\ncmpq @limit@, @offset@\njb 1b" %}
+      {% body += "\n4:" if unroll > 1 %}
+      {% body += tail_body %}
+    {% else %}
+      # R63: an SSE2/SSE4.1 store loop with narrow slices (R61) runs two
+      # blocks per iteration, the second through displacements, with one
+      # set of offset increments, as LLVM's own loop for the scalar
+      # projection does. One block per iteration measured 1.2-1.5x slower
+      # than that loop (docs/R63-SSE-WIDENING.md). An odd number of blocks
+      # runs one block first; limit is a multiple of stride, so its stride
+      # bit is the parity. No extra register is needed.
+      {% pair = false %}
+      {% if isa != :neon && vector_bytes == 16 && stored && !packed && terminal == "" && !tail_mode && !noff_shifts.empty? %}
+        {% raw_first = instructions.join("\n") %}
+        {% first = clean_insns %}
+        {% second = raw_first.split("@DISP@").join("#{stride}").split("@DISP1@").join("#{stride // 2}").split("@DISP2@").join("#{stride // 4}").split("@DISP3@").join("#{3 * stride}+").split("@DISPK2@").join("#{stride}*2+").split("@DISPK4@").join("#{stride}*4+") %}
+        # Every use of an offset register must be a memory operand carrying
+        # an explicit @DISP*@ placeholder; anything else keeps the one-block loop.
+        {% pair = !first.includes?("\n1:") && !first.includes?("f\n") %}
+        {% for raw_line in raw_first.split("\n") %}
+          {% if (raw_line.includes?("@offset@") || raw_line.includes?("@noff1@") || raw_line.includes?("@noff2@") || raw_line.includes?("@ioff3@")) && !raw_line.includes?("@DISP") %}
+            {% pair = false %}
+          {% end %}
+        {% end %}
+      {% end %}
+      # R65: an AVX2 loop that stores to two or more destinations also runs
+      # two blocks per iteration, with every store held to the end and then
+      # issued per destination, so each 64-byte line of a destination is
+      # written by two adjacent 32-byte stores. One block per iteration
+      # alternates destinations every 32 bytes and measured 0.9x two
+      # separate single-store calls from 8K elements up; grouped stores
+      # measured 1.1-1.2x faster than them (docs/R65-MULTI-OUTPUT.md). The
+      # second block's stored registers are renamed to registers the block
+      # never names, so the first block's values survive until its stores.
+      {% grouped = false %}
+      {% if !pair && isa == :avx2 && !avx512 && vector_bytes == 32 && stored_roles.size > 1 && !packed && terminal == "" && !tail_mode && noff_shifts.empty? && store_lane_roles.empty? %}
+        {% first = clean_insns %}
+        {% r65_computes = [] of StringLiteral %}{% r65_stores = [] of StringLiteral %}{% r65_sources = [] of NumberLiteral %}
+        {% grouped = true %}
+        {% for line in instructions %}
+          {% if line =~ /^vmovdqu %ymm\d+, @DISP@\(@dst(?:_[a-z0-9_]+)?@,@offset@\)$/ %}
+            {% r65_stores << line %}
+            {% r = line.split(",")[0].split("%ymm")[1].to_i %}
+            {% r65_sources << r unless r65_sources.includes?(r) %}
+          {% elsif r65_stores.empty? %}
+            {% r65_computes << line %}
+          {% elsif line.starts_with?("# ") %}
+            # a comment between stores is dropped
+          {% else %}
+            {% grouped = false %}
+          {% end %}
+        {% end %}
+        {% r65_computes = r65_computes[0..-2] if !r65_computes.empty? && r65_computes[-1].starts_with?("# ") %}
+        {% grouped = false if r65_stores.size != stored_roles.size || first.includes?("\n1:") || first.includes?("f\n") %}
+        {% r65_raw = r65_computes.join("\n") %}
+        {% r65_computes_first = r65_raw.split("@DISP@").join("").split("@DISP1@").join("").split("@DISP2@").join("").split("@DISP3@").join("").split("@DISPK2@").join("").split("@DISPK4@").join("") %}
+        {% r65_second = r65_raw.split("@DISP@").join("#{stride}").split("@DISP1@").join("#{stride // 2}").split("@DISP2@").join("#{stride // 4}").split("@DISP3@").join("#{3 * stride}+").split("@DISPK2@").join("#{stride}*2+").split("@DISPK4@").join("#{stride}*4+") %}
+        {% for raw_line in r65_raw.split("\n") %}
+          {% if (raw_line.includes?("@offset@") || raw_line.includes?("@ioff3@")) && !raw_line.includes?("@DISP") %}
+            {% grouped = false %}
+          {% end %}
+        {% end %}
+        # Each stored register must be written, not read, where the block
+        # first names it, and a register the block never names takes it.
+        {% r65_spare = [] of NumberLiteral %}
+        {% for r in (0..15) %}
+          {% r65_named = false %}
+          {% for form in ["%ymm#{r},", "%ymm#{r}\n", "%ymm#{r})", "%xmm#{r},", "%xmm#{r}\n", "%xmm#{r})"] %}
+            {% r65_named = true if (first + "\n").includes?(form) %}
+          {% end %}
+          {% r65_spare << r unless r65_named %}
+        {% end %}
+        {% grouped = false if r65_spare.size < r65_sources.size %}
+        {% for r in r65_sources %}
+          {% r65_firsts = r65_computes.select { |line| (line + "\n").includes?("mm#{r},") || (line + "\n").includes?("mm#{r}\n") || (line + "\n").includes?("mm#{r})") } %}
+          {% if r65_firsts.empty? || !(r65_firsts[0] + "\n").ends_with?("%ymm#{r}\n") || (r65_firsts[0] + "\n").split("mm#{r},").size > 1 || (r65_firsts[0] + "\n").split("mm#{r})").size > 1 %}
+            {% grouped = false %}
+          {% end %}
+        {% end %}
+      {% end %}
+      {% if grouped %}
+        {% r65_renamed = r65_second + "\n" %}
+        {% r65_held = r65_stores.join("\n").split("@DISP@").join("#{stride}") + "\n" %}
+        {% for r, i in r65_sources %}
+          {% for tail in [",", "\n", ")"] %}
+            {% r65_renamed = r65_renamed.split("%ymm#{r}#{tail.id}").join("%ymm#R#{i}##{tail.id}").split("%xmm#{r}#{tail.id}").join("%xmm#R#{i}##{tail.id}") %}
+            {% r65_held = r65_held.split("%ymm#{r}#{tail.id}").join("%ymm#R#{i}##{tail.id}") %}
+          {% end %}
+        {% end %}
+        {% for r, i in r65_sources %}
+          {% r65_renamed = r65_renamed.split("#R#{i}#").join("#{r65_spare[i]}") %}
+          {% r65_held = r65_held.split("#R#{i}#").join("#{r65_spare[i]}") %}
+        {% end %}
+        {% r65_held = r65_held.split("\n") %}
+        {% r65_ordered = [] of StringLiteral %}
+        {% for line, i in r65_stores %}{% r65_ordered << line.split("@DISP@").join("") %}{% r65_ordered << r65_held[i] %}{% end %}
+        {% if trace %}{% allocation << "store loop two blocks per iteration, stores grouped by destination" %}{% end %}
+        {% body = prologue.join("\n") + "\n" + init + "\ntestq $$#{stride}, @limit@\njz 2f\n" + first + "\n" + increment + "addq " + "$" + "$" + "#{stride}, @offset@\n2:\ncmpq @limit@, @offset@\njae 3f\n.p2align 4\n1:\n" + r65_computes_first + "\n" + r65_renamed.strip + "\n" + r65_ordered.join("\n") + "\n" + increment2 + "addq " + "$" + "$" + "#{2 * stride}, @offset@\ncmpq @limit@, @offset@\njb 1b\n3:" %}
+      {% elsif pair %}
+        {% if trace %}{% allocation << "store loop two blocks per iteration" %}{% end %}
+        {% body = prologue.join("\n") + "\n" + init + "\ntestq $$#{stride}, @limit@\njz 2f\n" + first + "\n" + increment + "addq " + "$" + "$" + "#{stride}, @offset@\n2:\ncmpq @limit@, @offset@\njae 3f\n.p2align 4\n1:\n" + first + "\n" + second + "\n" + increment2 + "addq " + "$" + "$" + "#{2 * stride}, @offset@\ncmpq @limit@, @offset@\njb 1b\n3:" %}
+      {% else %}
+        {% body = prologue.join("\n") + "\n" + init + loop_guard + "\n1:\n" + clean_insns + "\n" + increment + "addq " + "$" + "$" + "#{stride}, @offset@\ncmpq @limit@, @offset@\njb 1b" + tail_body %}
+      {% end %}
+    {% end %}

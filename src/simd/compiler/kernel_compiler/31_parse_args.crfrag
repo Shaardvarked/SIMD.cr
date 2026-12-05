@@ -1,0 +1,175 @@
+      {% for arg_shape, a in arg_shapes %}
+        {% arg = ir_args[a] %}
+        {% if arg_shape == :destination %}
+          {% unless arg == :dst || (arg.is_a?(SymbolLiteral) && arg.id.stringify =~ /^dst_[a-z][a-z0-9_]*$/ && op != "store_packed" && declared.any? { |p| p[:name] == arg.id.stringify && p[:role] == :destination }) %}
+            {% call.raise "SIMD kernel: #{error.id}: destination must be :dst or a declared :dst_<name> (#{(op == "store_packed" ? "store_packed writes :dst only" : "declared in params:").id})" %}
+          {% end %}
+          {% if stored_roles.includes?(arg.id.stringify) %}
+            {% call.raise "SIMD kernel: #{error.id}: destination :#{arg.id} is stored twice (each destination takes one store)" %}
+          {% end %}
+          {% stored_roles << arg.id.stringify %}
+          {% op_params << arg.id.stringify %}
+        {% elsif arg_shape == :immediate %}
+          {% unless arg.is_a?(NumberLiteral) && arg.stringify =~ /^(?:0|[1-9][0-9]{0,2})$/ && arg.stringify.to_i <= 255 %}
+            {% call.raise "SIMD kernel: #{op.id} requires a literal unsigned 8-bit #{(op == "load_lane" ? "lane argument" : "shift count").id} (0..255)" %}
+          {% end %}
+          {% op_params << arg.stringify %}
+        {% elsif arg_shape == :table %}
+          {% unless arg.is_a?(ArrayLiteral) && arg.size == 16 && arg.all? { |e| e.is_a?(NumberLiteral) && e.stringify =~ /^(?:0|[1-9][0-9]{0,2}|0x[0-9a-fA-F]{1,2})(?:_u8)?$/ } %}
+            {% call.raise "SIMD kernel: #{op.id} requires a literal table of 16 integers 0..255" %}
+          {% end %}
+          {% table = [] of Nil %}
+          {% for e in arg %}
+            {% digits = e.stringify.gsub(/_u8$/, "") %}
+            {% value = digits.starts_with?("0x") ? digits[2..-1].to_i(16) : digits.to_i %}
+            {% if value > 255 %}{% call.raise "SIMD kernel: #{op.id} requires a literal table of 16 integers 0..255" %}{% end %}
+            {% table << value %}
+          {% end %}
+          {% op_params << table.join(",") %}
+        {% elsif arg_shape == :table64 %}
+          {% unless arg.is_a?(ArrayLiteral) && arg.size == 64 && arg.all? { |e| e.is_a?(NumberLiteral) && e.stringify =~ /^(?:0|[1-9][0-9]{0,2}|0x[0-9a-fA-F]{1,2})(?:_u8)?$/ } %}
+            {% call.raise "SIMD kernel: lookup64 requires a literal table of 64 integers 0..255" %}
+          {% end %}
+          {% table = [] of Nil %}
+          {% for e in arg %}
+            {% digits = e.stringify.gsub(/_u8$/, "") %}
+            {% value = digits.starts_with?("0x") ? digits[2..-1].to_i(16) : digits.to_i %}
+            {% if value > 255 %}{% call.raise "SIMD kernel: lookup64 requires a literal table of 64 integers 0..255" %}{% end %}
+            {% table << value %}
+          {% end %}
+          {% op_params << table.join(",") %}
+        {% elsif arg_shape == :lane_source %}
+          {% unless arg.is_a?(SymbolLiteral) && (arg == :input || arg.id.stringify =~ /^src_[a-z][a-z0-9_]*$/) %}
+            {% call.raise "SIMD kernel: #{error.id}: load_lane reads :input or a :src_<name> source" %}
+          {% end %}
+          {% op_params << arg.id.stringify %}
+        {% elsif arg_shape == :bound %}
+          {% unless arg.is_a?(SymbolLiteral) && arg.id.stringify =~ /^[a-z][a-z0-9_]*$/ && !["dst", "input", "yes", "no"].includes?(arg.id.stringify) && !(arg.id.stringify =~ /^(?:src|dst)_/) && !declared.any? { |p| p[:name] == arg.id.stringify && p[:role] != :bound } %}
+            {% call.raise "SIMD kernel: #{error.id}: invalid bound parameter" %}
+          {% end %}
+          {% op_params << arg.id.stringify %}
+        {% elsif arg_shape == :source || (arg_shape == :source_or_vector && arg.is_a?(SymbolLiteral) && ([:input, :yes, :no].includes?(arg) || arg.id.stringify =~ /^src_[a-z][a-z0-9_]*$/)) %}
+          {% unless arg.is_a?(SymbolLiteral) && ([:input, :yes, :no].includes?(arg) || arg.id.stringify =~ /^src_[a-z][a-z0-9_]*$/) %}{% call.raise "SIMD kernel: #{error.id}: invalid source role" %}{% end %}
+          {% role = arg.id.stringify %}
+          {% if lane_groups[role] %}
+            {% call.raise "SIMD kernel: #{error.id}: #{role.id} is interleaved (read with load_lane), so every read of it is a load_lane" %}
+          {% end %}
+          {% unless loads[role] %}
+            {% id = nodes.size %}
+            {% nodes << {:id => id, :name => "load_#{role.id}", :op => "load", :kind => :vector, :element => element_kind, :inputs => [] of Nil, :params => [role], :source => call, :live => false, :uses => [] of Nil, :last => -1, :reg => -1, :signed_bytes => signed_byte_roles.includes?(role), :storage => role_storage[role]} %}
+            {% loads[role] = id %}
+          {% end %}
+          {% inputs << loads[role] %}
+        {% elsif (arg_shape == :vector || arg_shape == :source_or_vector) && arg.is_a?(SymbolLiteral) %}
+          {% if params.is_a?(NilLiteral) %}
+            {% arg.raise "SIMD kernel: runtime scalar parameter #{arg} requires an explicit params: declaration" %}
+          {% end %}
+          {% role = arg.id.stringify %}
+          {% if declared.any? { |p| p[:name] == role && p[:role] == :bound } %}
+            {% unless scalar_params[role] %}
+              {% id = nodes.size %}
+              {% nodes << {:id => id, :name => "param_#{role.id}", :op => "param", :kind => :vector, :element => element_kind, :inputs => [] of Nil, :params => [role], :source => arg, :live => false, :uses => [] of Nil, :last => -1, :reg => -1} %}
+              {% scalar_params[role] = id %}
+            {% end %}
+            {% inputs << scalar_params[role] %}
+          {% elsif declared.any? { |p| p[:name] == role } %}
+            {% arg.raise "SIMD kernel: #{op.id} cannot read slice #{arg} directly; load it first with load(#{arg})" %}
+          {% else %}
+            {% arg.raise "SIMD kernel: #{error.id}: undefined virtual value #{arg}" %}
+          {% end %}
+        {% elsif (arg_shape == :vector || arg_shape == :source_or_vector) && (arg.is_a?(NumberLiteral) || arg.is_a?(CharLiteral) || (arg.is_a?(Call) && arg.name.stringify == "-" && arg.args.empty? && arg.receiver.is_a?(NumberLiteral))) %}
+          {% lit_val = nil %}
+          {% if arg.is_a?(CharLiteral) %}
+            {% unless element_kind == :u8 %}
+              {% arg.raise "SIMD kernel: character literal #{arg} is only supported for UInt8 element_type" %}
+            {% end %}
+            {% if arg.ord > 127 %}
+              {% arg.raise "SIMD kernel: character literal #{arg} is non-ASCII (ord #{arg.ord} > 127); only ASCII 0..127 is supported" %}
+            {% end %}
+            {% lit_val = arg.ord %}
+          {% else %}
+            {% lit_num = arg.is_a?(NumberLiteral) ? arg : arg.receiver %}
+            {% lit_neg = !arg.is_a?(NumberLiteral) %}
+            {% unless [:i8, :u8, :i16, :u16, :i32, :u32, :i64, :u64, :i128, :u128].includes?(lit_num.kind) %}
+              {% arg.raise "SIMD kernel: float literal #{arg} is not allowed in an integer #{element_type} graph" %}
+            {% end %}
+            {% if lit_neg && [:u8, :u16, :u32, :u64, :u128].includes?(lit_num.kind) %}
+              {% arg.raise "SIMD kernel: cannot negate unsigned literal #{arg}" %}
+            {% end %}
+            {% lit_val = lit_neg ? -lit_num : lit_num %}
+          {% end %}
+          {% lit_min = element_kind == :i64 ? (-9223372036854775807_i64 - 1_i64) : (element_kind == :i8 ? -128 : (element_kind == :i16 ? -32768 : (element_kind == :i32 ? -2147483648 : 0))) %}
+          {% lit_max = element_kind == :u64 ? 18446744073709551615_u64 : (element_kind == :i64 ? 9223372036854775807_i64 : (element_kind == :u8 ? 255 : (element_kind == :i8 ? 127 : (element_kind == :u16 ? 65535 : (element_kind == :i16 ? 32767 : (element_kind == :u32 ? 4294967295 : 2147483647)))))) %}
+          {% if lit_val < lit_min || lit_val > lit_max %}
+            {% arg.raise "SIMD kernel: literal #{arg} is out of range for #{element_type} (#{lit_min}..#{lit_max})" %}
+          {% end %}
+          {% lit_raw = lit_val.stringify.gsub(/_[ui](?:8|16|32|64|128)$/, "") %}
+          {% lit_suffix = element_kind == :u64 ? "u64" : (element_kind == :i64 ? "i64" : (element_kind == :u8 ? "u8" : (element_kind == :i8 ? "i8" : (element_kind == :u16 ? "u16" : (element_kind == :i16 ? "i16" : (element_kind == :u32 ? "u32" : "i32")))))) %}
+          {% lit_expr = "#{lit_raw.id}_#{lit_suffix.id}" %}
+          {% unless const_lits[lit_expr] %}
+            {% id = nodes.size %}
+            {% nodes << {:id => id, :name => "lit_#{id}", :op => "const_lit", :kind => :vector, :element => element_kind, :inputs => [] of Nil, :params => [lit_expr], :source => arg, :live => false, :uses => [] of Nil, :last => -1, :reg => -1} %}
+            {% const_lits[lit_expr] = id %}
+          {% end %}
+          {% inputs << const_lits[lit_expr] %}
+        {% else %}
+          {% _vname = (arg.is_a?(StringLiteral) && arg.starts_with?(".simd_t_")) ? arg : (arg.is_a?(Var) ? arg.stringify : nil) %}
+          {% unless _vname && names[_vname] != nil %}{% call.raise "SIMD kernel: #{error.id}: undefined virtual value #{arg}" %}{% end %}
+          {% id = names[_vname] %}
+          {% expected = arg_shape == :source_or_vector ? :vector : arg_shape %}
+          {% unless nodes[id][:kind] == expected %}
+            {% call.raise "SIMD kernel: #{error.id}: #{op.id} expects #{expected}, got #{nodes[id][:kind]}" %}
+          {% end %}
+          {% inputs << id %}
+        {% end %}
+      {% end %}
+      # R58: signed bytes in a UInt8 graph feed only dot_widen, opposite an
+      # unsigned operand; the signed one becomes the second input (b).
+      # R66: load_lane(:source, lane, lanes) reads plane `lane` of a source
+      # holding `lanes`-element tuples, lanes * n elements long. The first
+      # read of a source creates one node per lane (consecutive, so the
+      # lowering loads and shuffles the whole group at once).
+      {% if op == "load_lane" %}
+        {% role = op_params[0] %}{% lane = op_params[1].to_i %}{% count = op_params[2].to_i %}
+        {% unless count >= 2 && count <= 4 && lane < count %}
+          {% call.raise "SIMD kernel: load_lane(source, lane, lanes) takes 2, 3 or 4 lanes and a lane number below that" %}
+        {% end %}
+        {% if no_pshufb %}
+          {% call.raise "SIMD kernel: load_lane#{pshufb_needed.id}" %}
+        {% end %}
+        {% if loads[role] %}
+          {% call.raise "SIMD kernel: #{role.id} is read with load: an interleaved source is read only with load_lane" %}
+        {% end %}
+        {% if role_storage[role] || signed_byte_roles.includes?(role) %}
+          {% call.raise "SIMD kernel: load_lane reads #{element_type} elements: declare #{role.id} as #{source_type.id}" %}
+        {% end %}
+        {% if lane_groups[role] && lane_groups[role][:count] != count %}
+          {% call.raise "SIMD kernel: #{role.id} is read as #{lane_groups[role][:count]} lanes and as #{count}: a source has one interleave" %}
+        {% end %}
+        {% unless lane_groups[role] %}
+          {% lane_groups[role] = {first: nodes.size, count: count} %}
+          {% for i in 0...count %}
+            {% nodes << {:id => nodes.size, :name => "lane_#{role.id}_#{i}", :op => "load_lane", :kind => :vector, :element => element_kind, :inputs => [] of Nil, :params => [role, i, count], :source => call, :live => false, :uses => [] of Nil, :last => -1, :reg => -1} %}
+          {% end %}
+        {% end %}
+        {% inputs = [lane_groups[role][:first] + lane] %}
+      {% end %}
+      {% op_params << inputs.size if op == "store_lanes" %}
+      {% signed_inputs = op == "load" || op == "load_lane" ? [] of Nil : inputs.select { |i| nodes[i][:signed_bytes] } %}
+      {% if signed_inputs.size > 0 %}
+        {% unless op == "dot_widen" && signed_inputs.size == 1 && inputs.size == 2 %}
+          {% call.raise "SIMD kernel: a Slice(Int8) source in a UInt8 graph can only be one operand of dot_widen (use element_type: Int8 for Int8 arithmetic)" %}
+        {% end %}
+        {% inputs = [inputs.reject { |i| nodes[i][:signed_bytes] }[0], signed_inputs[0]] %}
+        {% mixed_dot = true %}
+      {% elsif op == "dot_widen" && (nodes[inputs[0]][:op] == "param" || nodes[inputs[0]][:op] == "const_lit") && nodes[inputs[1]][:op] != "param" && nodes[inputs[1]][:op] != "const_lit" %}
+        {% inputs = [inputs[1], inputs[0]] %}
+      {% end %}
+      {% if op == "dot_widen" && !scalar_only %}
+        {% if dotprod && mixed_dot %}
+          {% dotprod.raise "SIMD kernel: dotprod: true does not support mixed UInt8 x Int8 dot_widen (use i8mm: true)" %}
+        {% end %}
+        {% if i8mm && !mixed_dot %}
+          {% i8mm.raise "SIMD kernel: i8mm: true requires a mixed UInt8 x Int8 dot_widen graph (use dotprod: true for homogeneous UInt8 or Int8)" %}
+        {% end %}
+      {% end %}

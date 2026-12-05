@@ -1,0 +1,163 @@
+      # R27-R29: high-level pure operations are lowered into existing
+      # canonical primitive SSA before liveness and physical allocation.
+      # Each synthesized node uses an ordinary backend lowering; native
+      # register ownership and scalar tails stay under one IR authority.
+      {% if op == "clamp_value" && native_minmax %}
+        # R43: min(max(value, lower), upper) with the native instructions.
+        {% if inputs[0] == inputs[1] %}
+          {% raised_id = inputs[0] %}
+        {% else %}
+          {% raised_signature = "max_value:#{inputs[0] < inputs[1] ? inputs[0] : inputs[1]},#{inputs[0] < inputs[1] ? inputs[1] : inputs[0]}:" %}
+          {% if pure_values.has_key?(raised_signature) %}
+            {% raised_id = pure_values[raised_signature] %}
+          {% else %}
+            {% raised_id = nodes.size %}
+            {% nodes << {:id => raised_id, :name => "#{key}_raised", :op => "max_value", :kind => :vector, :element => element_kind, :inputs => [inputs[0], inputs[1]], :params => [] of Nil, :source => call, :live => false, :uses => [] of Nil, :last => -1, :reg => -1} %}
+            {% pure_values[raised_signature] = raised_id %}
+          {% end %}
+        {% end %}
+        {% op = "min_value" %}
+        {% inputs = [raised_id, inputs[2]] %}
+        {% optimized << "#{key.id}: clamp_value -> native max/min" %}
+      {% elsif op == "clamp_value" %}
+        # Defined as min(max(value, lower), upper), including lower > upper.
+        # Lower into four ordinary SSA primitives; each stage can reuse a
+        # previously value-numbered node and has no new ISA requirement.
+        {% compare_op = signed_kind ? "cmp_lt_signed" : "cmp_lt_unsigned" %}
+        {% lower_signature = "#{compare_op}:#{inputs[0]},#{inputs[1]}:" %}
+        {% if pure_values.has_key?(lower_signature) %}
+          {% below_id = pure_values[lower_signature] %}
+        {% else %}
+          {% below_id = nodes.size %}
+          {% nodes << {:id => below_id, :name => "#{key}_below", :op => compare_op, :kind => :mask, :element => element_kind, :inputs => [inputs[0], inputs[1]], :params => [] of Nil, :source => call, :live => false, :uses => [] of Nil, :last => -1, :reg => -1} %}
+          {% pure_values[lower_signature] = below_id %}
+        {% end %}
+        {% raised_signature = "choose:#{below_id},#{inputs[1]},#{inputs[0]}:" %}
+        {% if pure_values.has_key?(raised_signature) %}
+          {% raised_id = pure_values[raised_signature] %}
+        {% else %}
+          {% raised_id = nodes.size %}
+          {% nodes << {:id => raised_id, :name => "#{key}_raised", :op => "choose", :kind => :vector, :element => element_kind, :inputs => [below_id, inputs[1], inputs[0]], :params => [] of Nil, :source => call, :live => false, :uses => [] of Nil, :last => -1, :reg => -1} %}
+          {% pure_values[raised_signature] = raised_id %}
+        {% end %}
+        {% upper_signature = "#{compare_op}:#{raised_id},#{inputs[2]}:" %}
+        {% if pure_values.has_key?(upper_signature) %}
+          {% above_id = pure_values[upper_signature] %}
+        {% else %}
+          {% above_id = nodes.size %}
+          {% nodes << {:id => above_id, :name => "#{key}_below_upper", :op => compare_op, :kind => :mask, :element => element_kind, :inputs => [raised_id, inputs[2]], :params => [] of Nil, :source => call, :live => false, :uses => [] of Nil, :last => -1, :reg => -1} %}
+          {% pure_values[upper_signature] = above_id %}
+        {% end %}
+        {% op = "choose" %}
+        {% inputs = [above_id, raised_id, inputs[2]] %}
+        {% optimized << "#{key.id}: clamp_value -> two compare/choose stages" %}
+      {% end %}
+      {% if ["cmp_ne", "cmp_le_unsigned", "cmp_ge_unsigned", "cmp_le_signed", "cmp_ge_signed", "min_value", "max_value"].includes?(op) %}
+        {% ext_op = op %}
+        {% if op == "min_value" || op == "max_value" %}
+          {% if inputs[0] != inputs[1] && !native_minmax %}
+            {% left = inputs[0] < inputs[1] ? inputs[0] : inputs[1] %}
+            {% right = inputs[0] < inputs[1] ? inputs[1] : inputs[0] %}
+            {% compare_op = signed_kind ? "cmp_lt_signed" : "cmp_lt_unsigned" %}
+            {% comparison_signature = "#{compare_op}:#{left},#{right}:" %}
+            {% if pure_values.has_key?(comparison_signature) %}
+              {% comparison_id = pure_values[comparison_signature] %}
+            {% else %}
+              {% comparison_id = nodes.size %}
+              {% nodes << {:id => comparison_id, :name => "#{key}_lt", :op => compare_op, :kind => :mask, :element => element_kind, :inputs => [left, right], :params => [] of Nil, :source => call, :live => false, :uses => [] of Nil, :last => -1, :reg => -1} %}
+              {% pure_values[comparison_signature] = comparison_id %}
+            {% end %}
+            {% first = op == "min_value" ? left : right %}
+            {% second = op == "min_value" ? right : left %}
+            {% op = "choose" %}
+            {% inputs = [comparison_id, first, second] %}
+            {% optimized << "#{key.id}: #{ext_op.id} -> cmp/choose primitive graph" %}
+          {% end %}
+        {% else %}
+          {% compare_op = op == "cmp_ne" ? "cmp_eq" : (op == "cmp_le_unsigned" ? "cmp_gt_unsigned" : (op == "cmp_ge_unsigned" ? "cmp_lt_unsigned" : (op == "cmp_le_signed" ? "cmp_gt_signed" : "cmp_lt_signed"))) %}
+          {% c_left = inputs[0] %}
+          {% c_right = inputs[1] %}
+          {% if compare_op == "cmp_eq" && c_left > c_right %}
+            {% c_left = inputs[1] %}
+            {% c_right = inputs[0] %}
+          {% elsif compare_op == "cmp_gt_unsigned" || compare_op == "cmp_gt_signed" %}
+            {% c_left = inputs[1] %}
+            {% c_right = inputs[0] %}
+            {% compare_op = compare_op == "cmp_gt_unsigned" ? "cmp_lt_unsigned" : "cmp_lt_signed" %}
+          {% end %}
+          {% comparison_signature = "#{compare_op}:#{c_left},#{c_right}:" %}
+          {% if pure_values.has_key?(comparison_signature) %}
+            {% comparison_id = pure_values[comparison_signature] %}
+          {% else %}
+            {% comparison_id = nodes.size %}
+            {% nodes << {:id => comparison_id, :name => "#{key}_compare", :op => compare_op, :kind => :mask, :element => element_kind, :inputs => [c_left, c_right], :params => [] of Nil, :source => call, :live => false, :uses => [] of Nil, :last => -1, :reg => -1} %}
+            {% pure_values[comparison_signature] = comparison_id %}
+          {% end %}
+          {% op = "mask_not" %}
+          {% inputs = [comparison_id] %}
+          {% optimized << "#{key.id}: #{ext_op.id} -> #{compare_op.id}/mask_not primitive graph" %}
+        {% end %}
+      {% end %}
+      {% if op == "load" || op == "load_lane" %}
+        {% names[key] = inputs[0] %}
+        {% nodes[inputs[0]][:name] = key %}
+      {% else %}
+        {% alias_id = -1 %}
+        {% if !meta[:effect] %}
+          # Preserve exact semantics for identical branches and idempotent
+          # bit/mask operations, without inventing a constant vector ABI.
+          {% if (op == "min_value" || op == "max_value") && inputs[0] == inputs[1] %}
+            {% alias_id = inputs[0] %}
+          {% elsif (op == "bit_not" || op == "mask_not" || op == "byte_swap" || op == "neg_wrap") && nodes[inputs[0]][:op] == op %}
+            {% alias_id = nodes[inputs[0]][:inputs][0] %}
+          {% elsif op == "abs_wrap" && nodes[inputs[0]][:op] == "abs_wrap" %}
+            {% alias_id = inputs[0] %}
+          {% elsif ["shl_const", "shr_const", "sar_const"].includes?(op) && op_params[0] == "0" %}
+            {% alias_id = inputs[0] %}
+          {% elsif (op == "rotl_const" || op == "rotr_const") && (op_params[0].to_i & (element_bytes * 8 - 1)) == 0 %}
+            {% alias_id = inputs[0] %}
+          {% elsif op == "choose" && inputs[1] == inputs[2] %}
+            {% alias_id = inputs[1] %}
+          {% elsif ["bit_and", "bit_or", "mask_and", "mask_or"].includes?(op) && inputs[0] == inputs[1] %}
+            {% alias_id = inputs[0] %}
+          {% end %}
+          # Canonical value-numbering keys for pure commutative operators.
+          # Keep the original operand order in the emitted SSA node so the
+          # backend's destructive operand and last-use rules do not change.
+          {% commutative = ["add_wrap", "add_sat", "avg_round", "mul_wrap", "mul_high", "min_value", "max_value", "bit_and", "bit_or", "bit_xor", "mask_and", "mask_or", "mask_xor", "cmp_eq"].includes?(op) %}
+          {% sig_inputs = inputs %}
+          {% sig_op = op %}
+          {% if commutative && inputs[0] > inputs[1] %}
+            {% sig_inputs = [inputs[1], inputs[0]] %}
+          {% elsif op == "cmp_gt_unsigned" || op == "cmp_gt_signed" %}
+            # (a > b) and (b < a) produce identical canonical predicate lanes.
+            {% sig_op = op == "cmp_gt_signed" ? "cmp_lt_signed" : "cmp_lt_unsigned" %}
+            {% sig_inputs = [inputs[1], inputs[0]] %}
+          {% end %}
+          {% signature = "#{sig_op.id}:#{sig_inputs.join(",")}:#{op_params.join(",")}" %}
+          {% alias_id = pure_values[signature] if alias_id == -1 && pure_values.has_key?(signature) %}
+        {% end %}
+        {% if alias_id >= 0 %}
+          {% names[key] = alias_id %}
+          {% optimized << "#{key.id} -> v#{alias_id} (#{op.id})" %}
+        {% else %}
+          {% id = nodes.size %}
+          {% nodes << {:id => id, :name => key, :op => op, :kind => meta[:kind], :element => element_kind, :inputs => inputs, :params => op_params, :source => call, :live => meta[:effect], :uses => [] of Nil, :last => -1, :reg => -1} %}
+          {% names[key] = id if assigned %}
+          {% pure_values[signature] = id unless meta[:effect] %}
+        {% end %}
+      {% end %}
+      {% stored = true if is_store %}
+      {% packed = true if op == "store_packed" %}
+      {% terminal_seen = true if is_terminal %}
+      {% if nodes.size > max_graph_ops %}{% call.raise "SIMD kernel: graph exceeds #{max_graph_ops} normalized operations" %}{% end %}
+    {% end %}
+    {% unless stored || terminal_seen %}{% block.body.raise "SIMD kernel: graph has no observable output" %}{% end %}
+    {% if params.is_a?(NamedTupleLiteral) && stored != declared.any? { |p| p[:name] == "dst" } %}
+      {% params.raise "SIMD kernel: destination declaration must match the presence of a store" %}
+    {% end %}
+    {% for p in declared %}
+      {% if p[:role] == :destination && !stored_roles.includes?(p[:name]) %}
+        {% params.raise "SIMD kernel: declared destination #{p[:name].id} has no store" %}
+      {% end %}
+    {% end %}

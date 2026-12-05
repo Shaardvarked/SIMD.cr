@@ -1,0 +1,116 @@
+  # Compiles a single unchecked `Float32` or `Float64` SIMD kernel for one ISA tier (`:sse2`, `:sse41`, `:avx2`, `:avx512`, or `:neon`).
+  #
+  # Usage: prefer `compile_family` for checked multi-tier dispatch. Direct kernels require the caller to validate slice lengths, writability, aliasing, and CPU/OS ISA support before calling. Pass `params:` as a named-tuple literal, `element_type: Float32` or `Float64`, `masked_tail:` (Boolean or minimum element count), `scalar_only: true` for the reference scalar loop, and `trace: true` to print compile-time IR and register allocation. Reductions (`sum_float`, `dot_float`) use deterministic 128-byte pairwise folding so every backend returns identical bits.
+  macro compile_float(name, isa, trace = false, params = nil, element_type = Float32, scalar_only = false, masked_tail = true, visibility = :public, fuse_fma = false, &block)
+    {% unless name.is_a?(SymbolLiteral) && name.id.stringify =~ /^[a-z][a-z0-9_]*$/ %}
+      {% name.raise "SIMD float kernel: expected a literal lower-case method name" %}
+    {% end %}
+    {% unless isa == :sse2 || isa == :sse41 || isa == :avx2 || isa == :avx512 || isa == :neon %}
+      {% isa.raise "SIMD float kernel: expected isa :sse2, :sse41, :avx2, :avx512 or :neon" %}
+    {% end %}
+    {% unless trace.is_a?(BoolLiteral) %}
+      {% trace.raise "SIMD float kernel: trace and scalar_only must be Boolean literals\n  note: trace was #{trace}\n  help: pass trace: true or trace: false" %}
+    {% end %}
+    {% unless scalar_only.is_a?(BoolLiteral) %}
+      {% scalar_only.raise "SIMD float kernel: trace and scalar_only must be Boolean literals\n  note: scalar_only was #{scalar_only}\n  help: pass scalar_only: true or scalar_only: false" %}
+    {% end %}
+    {% unless masked_tail.is_a?(BoolLiteral) || (masked_tail.is_a?(NumberLiteral) && [:i8, :i16, :i32, :i64, :i128, :u8, :u16, :u32, :u64, :u128].includes?(masked_tail.kind) && masked_tail >= 1) %}
+      {% masked_tail.raise "SIMD float kernel: masked_tail must be a Boolean literal or a positive integer literal" %}
+    {% end %}
+    {% unless visibility == :public || visibility == :private %}
+      {% name.raise "SIMD float kernel: visibility must be :public or :private" %}
+    {% end %}
+    {% unless fuse_fma.is_a?(BoolLiteral) %}
+      {% fuse_fma.raise "SIMD float kernel: fuse_fma must be a Boolean literal\n  note: fuse_fma was #{fuse_fma}\n  help: pass fuse_fma: true or fuse_fma: false" %}
+    {% end %}
+    {% if isa == :neon && !scalar_only && !flag?(:aarch64) %}
+      {% isa.raise "SIMD float kernel: NEON float kernels require AArch64" %}
+    {% end %}
+    {% if isa != :neon && !scalar_only && !flag?(:x86_64) %}
+      {% isa.raise "SIMD float kernel: SSE2/AVX2/AVX-512 float kernels require x86-64" %}
+    {% end %}
+    {% unless block && block.args.empty? && !block.body.is_a?(Nop) %}
+      {% if block %}
+        {% block.body.raise "SIMD float kernel: expected a sequence of operations without block arguments" %}
+      {% else %}
+        {% name.raise "SIMD float kernel: expected a sequence of operations without block arguments" %}
+      {% end %}
+    {% end %}
+    {% block_stmts = block.body.is_a?(Expressions) ? block.body.expressions : [block.body] %}
+    {% isa_label = isa %}
+    {% isa = :sse2 if isa == :sse41 %}
+    # R49: :avx512 is the AVX2 kernel widened to 64-byte zmm registers with
+    # EVEX encodings and 32 vector registers; comparisons go through the k1
+    # opmask (vcmp + vpmovm2d), choose is one vpternlogd, and narrowing stores
+    # use vpmovusdb/vpmovsdw. `vex` covers the three-operand forms both share.
+    # The caller must check AVX-512 F/BW/DQ/VL support (SIMD::CPU.avx512?).
+    {% avx512 = isa == :avx512 %}
+    {% neon = isa == :neon %}
+    {% vex = isa == :avx2 || avx512 %}
+    {% nregs = (avx512 || neon) ? 32 : 16 %}
+    {% type_name = element_type.stringify.gsub(/^::/, "") %}
+    {% unless type_name == "Float32" || type_name == "Float64" %}
+      {% element_type.raise "SIMD float kernel: element_type must be Float32 or Float64" %}
+    {% end %}
+    {% f64 = type_name == "Float64" %}
+    {% element_bytes = f64 ? 8 : 4 %}
+    {% ps = f64 ? "pd" : "ps" %}
+    {% neon_lanes = f64 ? "2d" : "4s" %}
+    {% lane_suffix = f64 ? "q" : "d" %}
+    {% bits_type = f64 ? "UInt64" : "UInt32" %}
+    {% vector_bytes = avx512 ? 64 : (isa == :avx2 ? 32 : 16) %}
+    # The canonical block: 128 bytes of elements, independent of the ISA.
+    {% block_bytes = 128 %}
+    {% block_lanes = block_bytes // element_bytes %}
+    {% chunks = block_bytes // vector_bytes %}
+    {% slice_type = "Slice(#{type_name.id})" %}
+    {% prefix = neon ? "v" : (avx512 ? "%zmm" : (isa == :avx2 ? "%ymm" : "%xmm")) %}
+    {% v = vex ? "v" : "" %}
+    {% uses_k1 = false %}
+
+    # 1. Parameters: dst, input and src_* slices of the element type, and
+    # (R47) scalar parameters of the element type under any other name.
+    {% unless params.is_a?(NamedTupleLiteral) %}
+      {% if params.is_a?(NilLiteral) %}
+        {% name.raise "SIMD float kernel: an explicit params: named-tuple literal is required" %}
+      {% else %}
+        {% params.raise "SIMD float kernel: an explicit params: named-tuple literal is required" %}
+      {% end %}
+    {% end %}
+    # R48: a slice may hold another storage type; a load converts it to the
+    # element type and a converting store (store_trunc, store_round,
+    # store_sat) writes it. Lanes stay those of the element type.
+    {% storable = f64 ? {"Slice(Float64)" => "Float64", "Slice(Float32)" => "Float32", "Slice(Int32)" => "Int32"} : {"Slice(Float32)" => "Float32", "Slice(Int32)" => "Int32", "Slice(Int16)" => "Int16", "Slice(UInt16)" => "UInt16", "Slice(UInt8)" => "UInt8", "Bytes" => "UInt8"} %}
+    {% storable_text = f64 ? "Slice(Float64), Slice(Float32) or Slice(Int32)" : "Slice(Float32), Slice(Int32), Slice(Int16), Slice(UInt16) or Bytes" %}
+    {% storage_bytes = {"Float64" => 8, "Float32" => 4, "Int32" => 4, "Int16" => 2, "UInt16" => 2, "UInt8" => 1} %}
+    {% declared = [] of Nil %}
+    {% scalars = [] of Nil %}
+    {% stype = {} of Nil => Nil %}
+    {% ptypes = {} of Nil => Nil %}
+    {% for pname, ptype in params %}
+      {% pn = pname.stringify %}
+      {% ptypes[pn] = ptype %}
+      {% ptype_str = ptype.stringify.gsub(/^::/, "").gsub(/^Slice\(::/, "Slice(") %}
+      {% if ::SIMD::KernelCompiler::RESERVED_PARAM_NAMES.includes?(pn) %}
+        {% ptype.raise "SIMD float kernel: parameter name '#{pn.id}' is a Crystal reserved keyword" %}
+      {% end %}
+      {% if pn == "dst" || pn == "input" || pn =~ /^src_[a-z][a-z0-9_]*$/ %}
+        {% unless storable[ptype_str] %}
+          {% ptype.raise "SIMD float kernel: parameter #{pn.id} requires #{storable_text.id}" %}
+        {% end %}
+        {% stype[pn] = storable[ptype_str] %}
+      {% else %}
+        {% unless pn =~ /^[a-z][a-z0-9_]*$/ && ptype_str == type_name %}
+          {% if ptype_str == "Bytes" || ptype_str.starts_with?("Slice(") %}
+            {% ptype.raise "SIMD float kernel: scalar parameter #{pn.id} requires #{type_name.id} (slices are dst, input or src_*)\n  note: #{pn.id} was declared as #{ptype.id}, which is a slice type\n  help: extra slice sources must be named src_<name> (e.g. src_#{pn.id}: #{ptype.id}); scalar parameters take #{type_name.id}" %}
+          {% else %}
+            {% ptype.raise "SIMD float kernel: scalar parameter #{pn.id} requires #{type_name.id} (slices are dst, input or src_*)" %}
+          {% end %}
+        {% end %}
+        {% scalars << pn %}
+      {% end %}
+      {% declared << pn %}
+    {% end %}
+    {% unless declared.includes?("input") %}{% params.raise "SIMD float kernel: input declaration required" %}{% end %}
+    {% desugar_mode = :float %}
+    {% signed_kind = false %}

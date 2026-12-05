@@ -1,0 +1,284 @@
+        # 4. Small instruction-family lowerings, independent of kernel names
+        # and whole graph shapes. Only validated IR reaches this stage.
+        {% if isa == :neon %}
+          {% if op == "load" && node[:storage] %}
+            # R61: a narrower slice, widened with ushll/sshll #0.
+            {% st = node[:storage] %}
+            {% ext = st[:signed] ? "s" : "u" %}
+            {% if element_bytes == 4 && st[:bytes] == 1 %}
+              {% instructions << "ldr s#{result}, [@#{node[:params][0].id}@, @noff2@]\n#{ext.id}shll v#{result}.8h, v#{result}.8b, #0\n#{ext.id}shll v#{result}.4s, v#{result}.4h, #0" %}
+            {% elsif element_bytes == 4 %}
+              {% instructions << "ldr d#{result}, [@#{node[:params][0].id}@, @noff1@]\n#{ext.id}shll v#{result}.4s, v#{result}.4h, #0" %}
+            {% else %}
+              {% instructions << "ldr d#{result}, [@#{node[:params][0].id}@, @noff1@]\n#{ext.id}shll v#{result}.8h, v#{result}.8b, #0" %}
+            {% end %}
+          {% elsif op == "load" %}
+            {% instructions << "ldr q#{result}, [@#{node[:params][0].id}@, @offset@]" %}
+          {% elsif op == "load_lane" %}
+            # R66: one ld2/ld3/ld4 into the group's consecutive registers,
+            # through the source's own pointer (post-incremented).
+            {% if lane_leader == id %}
+              {% r66_count = node[:params][2] %}
+              {% r66_regs = (0...r66_count).map { |r66_i| "v#{lane_base + r66_i}.#{neon_lanes.id}" } %}
+              {% instructions << "ld#{r66_count} {#{r66_regs.join(", ").id}}, [@lp_#{node[:params][0].id}@], ##{r66_count * 16}" %}
+            {% end %}
+          {% elsif op == "between" %}
+            {% lo = "v#{bound_regs[node[:params][0]]}" %}{% hi = "v#{bound_regs[node[:params][1]]}" %}
+            {% if signed_kind %}
+              {% instructions << "cmge v#{scratch}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{lo.id}.#{neon_lanes.id}\ncmge #{d.id}.#{neon_lanes.id}, #{hi.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}\nand #{d.id}.16b, #{d.id}.16b, v#{scratch}.16b" %}
+            {% else %}
+              {% instructions << "cmhs v#{scratch}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{lo.id}.#{neon_lanes.id}\ncmhs #{d.id}.#{neon_lanes.id}, #{hi.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}\nand #{d.id}.16b, #{d.id}.16b, v#{scratch}.16b" %}
+            {% end %}
+          {% elsif op == "add_wrap" || op == "sub_wrap" %}
+            {% opcode = op == "add_wrap" ? "add" : "sub" %}
+            {% instructions << "#{opcode.id} #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{b.id}.#{neon_lanes.id}" %}
+          {% elsif op == "cmp_eq" || op == "cmp_lt_unsigned" || op == "cmp_gt_unsigned" || op == "cmp_lt_signed" || op == "cmp_gt_signed" %}
+            {% opcode = op == "cmp_eq" ? "cmeq" : (op == "cmp_lt_unsigned" || op == "cmp_gt_unsigned" ? "cmhi" : "cmgt") %}
+            {% left = (op == "cmp_lt_unsigned" || op == "cmp_lt_signed") ? b : a %}
+            {% right = (op == "cmp_lt_unsigned" || op == "cmp_lt_signed") ? a : b %}
+            {% instructions << "#{opcode.id} #{d.id}.#{neon_lanes.id}, #{left.id}.#{neon_lanes.id}, #{right.id}.#{neon_lanes.id}" %}
+          {% elsif op == "bit_and" || op == "bit_or" || op == "bit_xor" || op == "mask_and" || op == "mask_or" || op == "mask_xor" %}
+            {% opcode = op == "bit_and" || op == "mask_and" ? "and" : (op == "bit_or" || op == "mask_or" ? "orr" : "eor") %}
+            {% instructions << "#{opcode.id} #{d.id}.16b, #{a.id}.16b, #{b.id}.16b" %}
+          {% elsif op == "mask_and_not" || op == "bit_and_not" %}
+            {% instructions << "bic #{d.id}.16b, #{a.id}.16b, #{b.id}.16b" %}
+          {% elsif op == "choose" %}
+            {% c = "v#{nodes[args[2]][:reg]}" %}
+            {% instructions << "mov #{d.id}.16b, #{a.id}.16b" unless d == a %}
+            {% instructions << "bsl #{d.id}.16b, #{b.id}.16b, #{c.id}.16b" %}
+          {% elsif op == "add_sat" || op == "sub_sat" %}
+            # R54: saturating add/sub in the element's own signedness.
+            {% opcode = (signed_kind ? "sq" : "uq") + (op == "add_sat" ? "add" : "sub") %}
+            {% instructions << "#{opcode.id} #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{b.id}.#{neon_lanes.id}" %}
+          {% elsif op == "avg_round" %}
+            {% instructions << "urhadd #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{b.id}.#{neon_lanes.id}" %}
+          {% elsif op == "mul_wrap" %}
+            {% if element_bytes == 8 %}
+              {% s1 = "v#{scratch}" %}{% s2 = "v#{scratch2}" %}
+              {% instructions << "rev64 #{s1.id}.4s, #{b.id}.4s\nmul #{s1.id}.4s, #{s1.id}.4s, #{a.id}.4s\naddp #{s1.id}.4s, #{s1.id}.4s, #{s1.id}.4s\nshll #{s1.id}.2d, #{s1.id}.2s, #32\nxtn #{s2.id}.2s, #{a.id}.2d\nxtn #{d.id}.2s, #{b.id}.2d\numull #{d.id}.2d, #{s2.id}.2s, #{d.id}.2s\nadd #{d.id}.2d, #{d.id}.2d, #{s1.id}.2d" %}
+            {% else %}
+              {% instructions << "mul #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{b.id}.#{neon_lanes.id}" %}
+            {% end %}
+          {% elsif op == "min_value" || op == "max_value" %}
+            {% opcode = (signed_kind ? "s" : "u") + (op == "min_value" ? "min" : "max") %}
+            {% instructions << "#{opcode.id} #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{b.id}.#{neon_lanes.id}" %}
+          {% elsif op == "bit_not" || op == "mask_not" %}
+            {% instructions << "mvn #{d.id}.16b, #{a.id}.16b" %}
+          {% elsif op == "neg_wrap" %}
+            {% instructions << "neg #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}" %}
+          {% elsif op == "abs_wrap" %}
+            {% instructions << "abs #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}" %}
+          {% elsif op == "byte_swap" %}
+            {% instructions << "#{(element_bytes == 8 ? "rev64" : (element_bytes == 2 ? "rev16" : "rev32")).id} #{d.id}.16b, #{a.id}.16b" %}
+          {% elsif op == "lookup16" || op == "lookup16_high" %}
+            # tbl yields 0 for an index above 15, so the index is reduced to
+            # 0..15 first: v & 15 (the shared nibble constant) or v >> 4.
+            {% n = "v#{shuf_regs["15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15"]}" %}
+            {% t = "v#{shuf_regs[node[:params][0]]}" %}
+            {% if op == "lookup16_high" %}
+              {% instructions << "ushr v#{scratch}.16b, #{a.id}.16b, #4" %}
+            {% else %}
+              {% instructions << "and v#{scratch}.16b, #{a.id}.16b, #{n.id}.16b" %}
+            {% end %}
+            {% instructions << "tbl #{d.id}.16b, {#{t.id}.16b}, v#{scratch}.16b" %}
+          {% elsif op == "lookup64" %}
+            # R62: one tbl over the table's four quarters in four consecutive
+            # registers; tbl yields 0 past index 63, so the index is v & 63.
+            {% m = "v#{shuf_regs["63,63,63,63,63,63,63,63,63,63,63,63,63,63,63,63"]}" %}
+            {% q0 = shuf_regs["n64:0:#{node[:params][0].id}"] %}
+            {% instructions << "and #{d.id}.16b, #{a.id}.16b, #{m.id}.16b\ntbl #{d.id}.16b, {v#{q0}.16b, v#{q0 + 1}.16b, v#{q0 + 2}.16b, v#{q0 + 3}.16b}, #{d.id}.16b" %}
+          {% elsif op == "popcount" %}
+            # R62: cnt counts bits per byte; uaddlp adds adjacent pairs.
+            {% instructions << "cnt #{d.id}.16b, #{a.id}.16b" %}
+            {% instructions << "uaddlp #{d.id}.8h, #{d.id}.16b" if element_bytes > 1 %}
+            {% instructions << "uaddlp #{d.id}.4s, #{d.id}.8h" if element_bytes >= 4 %}
+            {% instructions << "uaddlp #{d.id}.2d, #{d.id}.4s" if element_bytes == 8 %}
+          {% elsif op == "shl_const" || op == "shr_const" || op == "sar_const" %}
+            {% shift_count = node[:params][0].to_i %}
+            {% lane_bits = element_bytes * 8 %}
+            {% if shift_count >= lane_bits && op != "sar_const" %}
+              {% instructions << "movi #{d.id}.16b, #0" %}
+            {% elsif shift_count == 0 %}
+              {% instructions << "mov #{d.id}.16b, #{a.id}.16b" unless d == a %}
+            {% else %}
+              {% shift_count = lane_bits - 1 if shift_count > lane_bits - 1 %}
+              {% opcode = op == "shl_const" ? "shl" : (op == "shr_const" ? "ushr" : "sshr") %}
+              {% instructions << "#{opcode.id} #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, ##{shift_count}" %}
+            {% end %}
+          {% elsif op == "shl_var" || op == "shr_var" || op == "sar_var" %}
+            # Track 2 Wave 3 (R4, R10): clamp count to W / W-1 before NEON ushl/sshl.
+            {% if op == "sar_var" %}
+              {% vclamp_key = element_bytes == 8 ? "63,0,0,0,0,0,0,0,63,0,0,0,0,0,0,0" : (element_bytes == 4 ? "31,0,0,0,31,0,0,0,31,0,0,0,31,0,0,0" : "15,0,15,0,15,0,15,0,15,0,15,0,15,0,15,0") %}
+            {% else %}
+              {% vclamp_key = element_bytes == 8 ? "64,0,0,0,0,0,0,0,64,0,0,0,0,0,0,0" : (element_bytes == 4 ? "32,0,0,0,32,0,0,0,32,0,0,0,32,0,0,0" : "16,0,16,0,16,0,16,0,16,0,16,0,16,0,16,0") %}
+            {% end %}
+            {% vc = "v#{shuf_regs[vclamp_key]}" %}
+            {% s = "v#{scratch}" %}
+            {% if element_bytes == 8 %}
+              {% instructions << "cmhi #{s.id}.2d, #{b.id}.2d, #{vc.id}.2d\nbsl #{s.id}.16b, #{vc.id}.16b, #{b.id}.16b" %}
+            {% else %}
+              {% instructions << "umin #{s.id}.#{neon_lanes.id}, #{b.id}.#{neon_lanes.id}, #{vc.id}.#{neon_lanes.id}" %}
+            {% end %}
+            {% instructions << "neg #{s.id}.#{neon_lanes.id}, #{s.id}.#{neon_lanes.id}" if op == "shr_var" || op == "sar_var" %}
+            {% instructions << "#{(op == "sar_var" ? "sshl" : "ushl").id} #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{s.id}.#{neon_lanes.id}" %}
+          {% elsif op == "rotl_const" || op == "rotr_const" %}
+            {% rot_w = element_bytes * 8 %}
+            {% rot_amt = node[:params][0].to_i & (rot_w - 1) %}
+            {% rot_inv = rot_w - rot_amt %}
+            {% if rot_amt == 0 %}
+              {% instructions << "mov #{d.id}.16b, #{a.id}.16b" unless d == a %}
+            {% elsif op == "rotl_const" %}
+              {% instructions << "shl #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, ##{rot_amt}\nsri #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, ##{rot_inv}" %}
+            {% else %}
+              {% instructions << "ushr #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, ##{rot_amt}\nsli #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, ##{rot_inv}" %}
+            {% end %}
+          {% elsif op == "rotl_var" || op == "rotr_var" %}
+            {% rmask_key = element_bytes == 8 ? "63,0,0,0,0,0,0,0,63,0,0,0,0,0,0,0" : (element_bytes == 4 ? "31,0,0,0,31,0,0,0,31,0,0,0,31,0,0,0" : "15,0,15,0,15,0,15,0,15,0,15,0,15,0,15,0") %}
+            {% rm = "v#{shuf_regs[rmask_key]}" %}
+            {% s1 = "v#{scratch}" %}{% s2 = "v#{scratch2}" %}
+            {% instructions << "and #{s1.id}.16b, #{b.id}.16b, #{rm.id}.16b\nneg #{s2.id}.#{neon_lanes.id}, #{b.id}.#{neon_lanes.id}\nand #{s2.id}.16b, #{s2.id}.16b, #{rm.id}.16b" %}
+            {% if op == "rotl_var" %}
+              {% instructions << "neg #{s2.id}.#{neon_lanes.id}, #{s2.id}.#{neon_lanes.id}" %}
+            {% else %}
+              {% instructions << "neg #{s1.id}.#{neon_lanes.id}, #{s1.id}.#{neon_lanes.id}" %}
+            {% end %}
+            {% instructions << "ushl #{s1.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{s1.id}.#{neon_lanes.id}\nushl #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{s2.id}.#{neon_lanes.id}\norr #{d.id}.16b, #{d.id}.16b, #{s1.id}.16b" %}
+          {% elsif op == "lzcnt" %}
+            {% if element_bytes == 8 %}
+              {% s1 = "v#{scratch}" %}{% s2 = "v#{scratch2}" %}
+              {% instructions << "clz #{s1.id}.4s, #{a.id}.4s\nuzp1 #{s2.id}.4s, #{s1.id}.4s, #{s1.id}.4s\nuzp2 #{s1.id}.4s, #{s1.id}.4s, #{s1.id}.4s\nushll #{s2.id}.2d, #{s2.id}.2s, #0\nushr #{d.id}.2d, #{a.id}.2d, #32\ncmeq #{d.id}.2d, #{d.id}.2d, #0\nand #{s2.id}.16b, #{s2.id}.16b, #{d.id}.16b\nushll #{d.id}.2d, #{s1.id}.2s, #0\nadd #{d.id}.2d, #{d.id}.2d, #{s2.id}.2d" %}
+            {% else %}
+              {% instructions << "clz #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}" %}
+            {% end %}
+          {% elsif op == "tzcnt" %}
+            {% instructions << "rbit #{d.id}.16b, #{a.id}.16b" %}
+            {% if element_bytes == 1 %}
+              {% instructions << "clz #{d.id}.16b, #{d.id}.16b" %}
+            {% elsif element_bytes == 2 %}
+              {% instructions << "rev16 #{d.id}.16b, #{d.id}.16b\nclz #{d.id}.8h, #{d.id}.8h" %}
+            {% elsif element_bytes == 4 %}
+              {% instructions << "rev32 #{d.id}.16b, #{d.id}.16b\nclz #{d.id}.4s, #{d.id}.4s" %}
+            {% else %}
+              {% s1 = "v#{scratch}" %}{% s2 = "v#{scratch2}" %}
+              {% instructions << "rev64 #{d.id}.16b, #{d.id}.16b\nclz #{s1.id}.4s, #{d.id}.4s\nuzp1 #{s2.id}.4s, #{s1.id}.4s, #{s1.id}.4s\nuzp2 #{s1.id}.4s, #{s1.id}.4s, #{s1.id}.4s\nushll #{s2.id}.2d, #{s2.id}.2s, #0\nushr #{d.id}.2d, #{d.id}.2d, #32\ncmeq #{d.id}.2d, #{d.id}.2d, #0\nand #{s2.id}.16b, #{s2.id}.16b, #{d.id}.16b\nushll #{d.id}.2d, #{s1.id}.2s, #0\nadd #{d.id}.2d, #{d.id}.2d, #{s2.id}.2d" %}
+            {% end %}
+          {% elsif op == "mul_high" %}
+            # R61: widening products of each half, then their high halves.
+            {% wsign = signed_kind ? "s" : "u" %}
+            {% instructions << "#{wsign.id}mull v#{scratch}.4s, #{a.id}.4h, #{b.id}.4h\n#{wsign.id}mull2 v#{scratch2}.4s, #{a.id}.8h, #{b.id}.8h\nuzp2 #{d.id}.8h, v#{scratch}.8h, v#{scratch2}.8h" %}
+          {% elsif op == "count_match" %}
+            # R54: each mask lane becomes 0 or 1 and is pairwise-added into
+            # 32-bit lanes (at most 2^31 elements, so no lane can overflow);
+            # 32-bit masks subtract themselves (-1 per match) directly.
+            {% acc = "v#{sum_acc}" %}
+            {% if element_bytes == 8 %}
+              {% instructions << "sub #{acc.id}.2d, #{acc.id}.2d, #{a.id}.2d" %}
+            {% elsif element_bytes == 4 %}
+              {% instructions << "sub #{acc.id}.4s, #{acc.id}.4s, #{a.id}.4s" %}
+            {% elsif element_bytes == 2 %}
+              {% instructions << "ushr v#{scratch}.8h, #{a.id}.8h, #15\nuadalp #{acc.id}.4s, v#{scratch}.8h" %}
+            {% else %}
+              {% instructions << "ushr v#{scratch}.16b, #{a.id}.16b, #7\nuaddlp v#{scratch}.8h, v#{scratch}.16b\nuadalp #{acc.id}.4s, v#{scratch}.8h" %}
+            {% end %}
+          {% elsif op == "any_match" || op == "all_match" %}
+            {% instructions << "#{(op == "any_match" ? "orr" : "and").id} v#{sum_acc}.16b, v#{sum_acc}.16b, #{a.id}.16b" %}
+          {% elsif op == "sum_wrap" %}
+            {% instructions << "add v#{sum_acc}.#{neon_lanes.id}, v#{sum_acc}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}" %}
+          {% elsif op == "min_reduce" || op == "max_reduce" %}
+            {% if element_bytes == 8 %}
+              {% instructions << "#{(signed_kind ? "cmgt" : "cmhi").id} v#{scratch}.2d, #{(op == "min_reduce" ? "v#{sum_acc}.2d, #{a.id}.2d" : "#{a.id}.2d, v#{sum_acc}.2d").id}\nbsl v#{scratch}.16b, #{a.id}.16b, v#{sum_acc}.16b\nmov v#{sum_acc}.16b, v#{scratch}.16b" %}
+            {% else %}
+              {% opcode = (signed_kind ? "s" : "u") + (op == "min_reduce" ? "min" : "max") %}
+              {% instructions << "#{opcode.id} v#{sum_acc}.#{neon_lanes.id}, v#{sum_acc}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}" %}
+            {% end %}
+          {% elsif op == "sum_widen" %}
+            # R54: widen pairwise into 64-bit lanes (uaddlp/saddlp, then
+            # uadalp/sadalp), so the accumulator cannot overflow.
+            {% wsign = signed_kind ? "s" : "u" %}
+            {% acc = "v#{sum_acc}" %}
+            {% if element_bytes == 4 %}
+              {% instructions << "#{wsign.id}adalp #{acc.id}.2d, #{a.id}.4s" %}
+            {% elsif element_bytes == 2 %}
+              {% instructions << "#{wsign.id}addlp v#{scratch}.4s, #{a.id}.8h\n#{wsign.id}adalp #{acc.id}.2d, v#{scratch}.4s" %}
+            {% else %}
+              {% instructions << "#{wsign.id}addlp v#{scratch}.8h, #{a.id}.16b\n#{wsign.id}addlp v#{scratch}.4s, v#{scratch}.8h\n#{wsign.id}adalp #{acc.id}.2d, v#{scratch}.4s" %}
+            {% end %}
+          {% elsif op == "dot_widen" %}
+            # R54: widening multiplies of both halves; the products are
+            # pairwise-added into 64-bit lanes. UInt8 pair sums of two
+            # halves (at most 4 x 255^2) fit an unsigned 32-bit lane first.
+            {% acc = "v#{sum_acc}" %}
+            {% t1 = "v#{scratch}" %}{% t2 = "v#{scratch2}" %}
+            {% if dotprod && !mixed_dot && (element_kind == :u8 || element_kind == :i8) %}
+              {% neon_dot_scratch = scratch %}
+              {% dot_op = element_kind == :i8 ? "sdot" : "udot" %}
+              {% adalp_op = element_kind == :i8 ? "sadalp" : "uadalp" %}
+              {% instructions << "#DOT_ZERO#movi #{t1.id}.16b, #0\n#{dot_op.id} #DOT_ACC#.4s, #{a.id}.16b, #{b.id}.16b\n#DOT_FOLD##{adalp_op.id} #{acc.id}.2d, #{t1.id}.4s" %}
+            {% elsif i8mm && mixed_dot %}
+              {% neon_dot_scratch = scratch %}
+              {% instructions << "#DOT_ZERO#movi #{t1.id}.16b, #0\nusdot #DOT_ACC#.4s, #{a.id}.16b, #{b.id}.16b\n#DOT_FOLD#sadalp #{acc.id}.2d, #{t1.id}.4s" %}
+            {% elsif mixed_dot %}
+              # R58: u8 x i8 products fit a signed halfword (|p| <= 32640),
+              # so both halves widen to 16 bits and multiply there.
+              {% instructions << "ushll #{t1.id}.8h, #{a.id}.8b, #0\nsshll #{t2.id}.8h, #{b.id}.8b, #0\nmul #{t1.id}.8h, #{t1.id}.8h, #{t2.id}.8h\nsaddlp #{t1.id}.4s, #{t1.id}.8h\nsadalp #{acc.id}.2d, #{t1.id}.4s" %}
+              {% instructions << "ushll2 #{t1.id}.8h, #{a.id}.16b, #0\nsshll2 #{t2.id}.8h, #{b.id}.16b, #0\nmul #{t1.id}.8h, #{t1.id}.8h, #{t2.id}.8h\nsaddlp #{t1.id}.4s, #{t1.id}.8h\nsadalp #{acc.id}.2d, #{t1.id}.4s" %}
+            {% elsif element_kind == :i8 %}
+              {% instructions << "smull #{t1.id}.8h, #{a.id}.8b, #{b.id}.8b\nsmull2 #{t2.id}.8h, #{a.id}.16b, #{b.id}.16b\nsaddlp #{t1.id}.4s, #{t1.id}.8h\nsadalp #{t1.id}.4s, #{t2.id}.8h\nsadalp #{acc.id}.2d, #{t1.id}.4s" %}
+            {% elsif element_bytes == 1 %}
+              {% instructions << "umull #{t1.id}.8h, #{a.id}.8b, #{b.id}.8b\numull2 #{t2.id}.8h, #{a.id}.16b, #{b.id}.16b\nuaddlp #{t1.id}.4s, #{t1.id}.8h\nuadalp #{t1.id}.4s, #{t2.id}.8h\nuadalp #{acc.id}.2d, #{t1.id}.4s" %}
+            {% elsif element_bytes == 4 %}
+              {% wsign = signed_kind ? "s" : "u" %}
+              {% instructions << "#{wsign.id}mlal #{acc.id}.2d, #{a.id}.2s, #{b.id}.2s\n#{wsign.id}mlal2 #{acc.id}.2d, #{a.id}.4s, #{b.id}.4s" %}
+            {% else %}
+              {% wsign = signed_kind ? "s" : "u" %}
+              {% instructions << "#{wsign.id}mull #{t1.id}.4s, #{a.id}.4h, #{b.id}.4h\n#{wsign.id}mull2 #{t2.id}.4s, #{a.id}.8h, #{b.id}.8h\n#{wsign.id}adalp #{acc.id}.2d, #{t1.id}.4s\n#{wsign.id}adalp #{acc.id}.2d, #{t2.id}.4s" %}
+            {% end %}
+          {% elsif op == "store" %}
+            {% instructions << "str q#{nodes[args[0]][:reg]}, [@#{node[:params][0].id}@, @offset@]" %}
+          {% elsif op == "store_packed" %}
+            {% packed_weights = element_bytes == 1 ? "1,2,4,8,16,32,64,128,1,2,4,8,16,32,64,128" : "1,0,2,0,4,0,8,0,16,0,32,0,64,0,128,0" %}
+            {% pw = "v#{shuf_regs[packed_weights]}" %}
+            {% if element_bytes == 1 %}
+              {% instructions << "and v#{scratch}.16b, #{a.id}.16b, #{pw.id}.16b\naddp v#{scratch}.16b, v#{scratch}.16b, v#{scratch}.16b\naddp v#{scratch}.16b, v#{scratch}.16b, v#{scratch}.16b\naddp v#{scratch}.16b, v#{scratch}.16b, v#{scratch}.16b\nstr h#{scratch}, [@#{node[:params][0].id}@, @packed_offset@]" %}
+            {% else %}
+              {% instructions << "and v#{scratch}.16b, #{a.id}.16b, #{pw.id}.16b\naddv h#{scratch}, v#{scratch}.8h\nstr b#{scratch}, [@#{node[:params][0].id}@, @packed_offset@]" %}
+            {% end %}
+          {% elsif op == "store_lanes" %}
+            # R68: the planes moved into k consecutive registers, then one
+            # st2/st3/st4 through the destination's post-incremented pointer.
+            {% r68_k = node[:params][1] %}
+            {% for r68_x, r68_i in args %}
+              {% instructions << "mov v#{store_base + r68_i}.16b, v#{nodes[r68_x][:reg]}.16b" %}
+            {% end %}
+            {% instructions << "st#{r68_k} {#{(0...r68_k).map { |r68_i| "v#{store_base + r68_i}.#{neon_lanes.id}" }.join(", ").id}}, [@lp_#{node[:params][0].id}@], ##{r68_k * 16}" %}
+          {% elsif op == "store_trunc" || op == "store_sat" %}
+            # R61: narrow (xtn) or saturate (sq/uq xtn, sqxtun) each step;
+            # an unsigned-to-signed saturation first takes umin with the
+            # destination's maximum.
+            {% nd = role_storage[node[:params][0]] %}
+            {% t = "v#{scratch}" %}
+            {% src = a %}
+            {% if op == "store_sat" && !signed_kind && nd[:signed] %}
+              {% instructions << "umin #{t.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, v#{sat_const}.#{neon_lanes.id}" %}
+              {% src = t %}
+            {% end %}
+            {% narrow = "xtn" %}
+            {% if op == "store_sat" %}
+              {% narrow = signed_kind ? (nd[:signed] ? "sqxtn" : "sqxtun") : (nd[:signed] ? "xtn" : "uqxtn") %}
+            {% end %}
+            {% if element_bytes == 2 %}
+              {% instructions << "#{narrow.id} #{t.id}.8b, #{src.id}.8h\nstr d#{scratch}, [@#{node[:params][0].id}@, @noff1@]" %}
+            {% elsif nd[:bytes] == 2 %}
+              {% instructions << "#{narrow.id} #{t.id}.4h, #{src.id}.4s\nstr d#{scratch}, [@#{node[:params][0].id}@, @noff1@]" %}
+            {% else %}
+              # Dwords to bytes in two steps; a signed saturation to Int16
+              # then to Int8 equals one to Int8 (sqxtun's 0..65535 then
+              # uqxtn likewise).
+              {% second = op == "store_sat" ? (narrow == "sqxtun" ? "uqxtn" : narrow) : "xtn" %}
+              {% instructions << "#{narrow.id} #{t.id}.4h, #{src.id}.4s\n#{second.id} #{t.id}.8b, #{t.id}.8h\nstr s#{scratch}, [@#{node[:params][0].id}@, @noff2@]" %}
+            {% end %}
+          {% elsif op == "first_match" %}
+            {% shift = element_bytes == 8 ? 6 : (element_bytes == 4 ? 5 : (element_bytes == 2 ? 4 : 3)) %}
+            {% upper_elements = element_bytes == 8 ? 1 : (element_bytes == 4 ? 2 : (element_bytes == 2 ? 4 : 8)) %}
+            {% instructions << "cmn @first@, #1\nb.ne 9f\numov @bits@, #{a.id}.d[0]\ncbnz @bits@, 8f\numov @bits@, #{a.id}.d[1]\ncbz @bits@, 9f\nrbit @bits@, @bits@\nclz @bits@, @bits@\nlsr @bits@, @bits@, ##{shift}\nadd @bits@, @bits@, ##{upper_elements}\nb 7f\n8:\nrbit @bits@, @bits@\nclz @bits@, @bits@\nlsr @bits@, @bits@, ##{shift}\n7:\nadd @bits@, @bits@, @offset@, lsr ##{element_bytes == 8 ? 3 : (element_bytes == 4 ? 2 : (element_bytes == 2 ? 1 : 0))}\nmov @first@, @bits@\n9:" %}
+          {% end %}

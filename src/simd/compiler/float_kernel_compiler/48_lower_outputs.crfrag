@@ -1,0 +1,262 @@
+          {% if ok %}
+            {% value = regs[output_input] %}
+            {% acc_op = output_kind == "count" ? "psub#{lane_suffix.id}" : "add#{ps.id}" %}
+            {% if output_kind == "store" && store_op == "store" %}
+              {% if neon %}
+                {% insns << "str q#{value}, [@dst@, @offset@, lsl #4]" %}
+              {% else %}
+                {% insns << "#{v.id}movu#{ps.id} #{prefix.id}#{value}, @OFF#{element_bytes}@(@dst@,@offset@,#{element_bytes})" %}
+              {% end %}
+            {% elsif output_kind == "store" %}
+              {% if neon %}
+                {% dt = stype["dst"] %}
+                {% if store_op == "store_round" && dt == "Float32" %}
+                  {% r = value %}
+                  {% if nodes[output_input][:op] == "param" %}
+                    {% if free.empty? %}
+                      {% ok = false %}
+                    {% else %}
+                      {% r = free[0] %}{% free = free[1..-1] %}
+                    {% end %}
+                  {% end %}
+                  {% if ok %}
+                    {% used << r unless used.includes?(r) %}
+                    {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
+                    {% insns << "fcvtn v#{r}.2s, v#{value}.2d\nstr d#{r}, [@dst@, @offset@, lsl #3]" %}
+                  {% end %}
+                {% elsif store_op == "store_sat" %}
+                  {% if free.size < 2 %}
+                    {% ok = false %}
+                  {% else %}
+                    {% t1 = free[0] %}{% t2 = free[1] %}{% free = free[2..-1] %}
+                    {% used << t1 unless used.includes?(t1) %}
+                    {% used << t2 unless used.includes?(t2) %}
+                    {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
+                    {% lo = hregs[dt == "UInt8" ? "zero" : "i16_min"] %}
+                    {% hi = hregs[dt == "UInt8" ? "u8_max" : "i16_max"] %}
+                    {% text = "fcmgt v#{t1}.4s, v#{value}.4s, v#{lo}.4s\nbsl v#{t1}.16b, v#{value}.16b, v#{lo}.16b\nfcmgt v#{t2}.4s, v#{hi}.4s, v#{t1}.4s\nbsl v#{t2}.16b, v#{t1}.16b, v#{hi}.16b\nfcvtns v#{t2}.4s, v#{t2}.4s\nsqxtn v#{t2}.4h, v#{t2}.4s" %}
+                    {% text += (dt == "UInt8" ? "\nsqxtun v#{t2}.8b, v#{t2}.8h\nstr s#{t2}, [@dst@, @offset@, lsl #2]" : "\nstr d#{t2}, [@dst@, @offset@, lsl #3]") %}
+                    {% insns << text %}
+                  {% end %}
+                {% elsif f64 && store_op == "store_round" %}
+                  {% r = value %}
+                  {% if nodes[output_input][:op] == "param" %}
+                    {% if free.empty? %}
+                      {% ok = false %}
+                    {% else %}
+                      {% r = free[0] %}{% free = free[1..-1] %}
+                    {% end %}
+                  {% end %}
+                  {% if ok && free.size < 2 %}
+                    {% ok = false %}
+                  {% elsif ok %}
+                    {% t1 = free[0] %}{% t2 = free[1] %}{% free = free[2..-1] %}
+                    {% used << r unless used.includes?(r) %}
+                    {% used << t1 unless used.includes?(t1) %}
+                    {% used << t2 unless used.includes?(t2) %}
+                    {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
+                    {% lo = hregs["i32_lo"] %}{% hi = hregs["i32_hi"] %}{% min_bits = hregs["i32_min_bits"] %}
+                    {% insns << "frintn v#{r}.2d, v#{value}.2d\nfcmge v#{t1}.2d, v#{r}.2d, v#{lo}.2d\nfcmgt v#{t2}.2d, v#{hi}.2d, v#{r}.2d\nand v#{t1}.16b, v#{t1}.16b, v#{t2}.16b\nfcvtns v#{t2}.2d, v#{r}.2d\nbsl v#{t1}.16b, v#{t2}.16b, v#{min_bits}.16b\nxtn v#{t1}.2s, v#{t1}.2d\nstr d#{t1}, [@dst@, @offset@, lsl #3]" %}
+                  {% end %}
+                {% elsif f64 %}
+                  {% if free.size < 2 %}
+                    {% ok = false %}
+                  {% else %}
+                    {% t1 = free[0] %}{% t2 = free[1] %}{% free = free[2..-1] %}
+                    {% used << t1 unless used.includes?(t1) %}
+                    {% used << t2 unless used.includes?(t2) %}
+                    {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
+                    {% lo = hregs["i32_lo"] %}{% hi = hregs["i32_hi"] %}{% min_bits = hregs["i32_min_bits"] %}
+                    {% insns << "fcmgt v#{t1}.2d, v#{value}.2d, v#{lo}.2d\nfcmgt v#{t2}.2d, v#{hi}.2d, v#{value}.2d\nand v#{t1}.16b, v#{t1}.16b, v#{t2}.16b\nfcvtzs v#{t2}.2d, v#{value}.2d\nbsl v#{t1}.16b, v#{t2}.16b, v#{min_bits}.16b\nxtn v#{t1}.2s, v#{t1}.2d\nstr d#{t1}, [@dst@, @offset@, lsl #3]" %}
+                  {% end %}
+                {% else %}
+                  {% if free.size < 2 %}
+                    {% ok = false %}
+                  {% else %}
+                    {% t1 = free[0] %}{% t2 = free[1] %}{% free = free[2..-1] %}
+                    {% used << t1 unless used.includes?(t1) %}
+                    {% used << t2 unless used.includes?(t2) %}
+                    {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
+                    {% lo = hregs["i32_lo"] %}{% hi = hregs["i32_hi"] %}{% min_bits = hregs["i32_min_bits"] %}
+                    {% cvt_op = store_op == "store_trunc" ? "fcvtzs" : "fcvtns" %}
+                    {% insns << "fcmge v#{t1}.4s, v#{value}.4s, v#{lo}.4s\nfcmgt v#{t2}.4s, v#{hi}.4s, v#{value}.4s\nand v#{t1}.16b, v#{t1}.16b, v#{t2}.16b\n#{cvt_op.id} v#{t2}.4s, v#{value}.4s\nbsl v#{t1}.16b, v#{t2}.16b, v#{min_bits}.16b\nstr q#{t1}, [@dst@, @offset@, lsl #4]" %}
+                  {% end %}
+                {% end %}
+              {% else %}
+                # R48: converting stores work on the stored value in place (it
+                # is dead afterwards) or on a copy of a scalar parameter.
+                {% dt = stype["dst"] %}{% db = storage_bytes[dt] %}
+                {% mem = "@OFF#{db}@(@dst@,@offset@,#{db})" %}
+                {% text = "" %}
+                {% r = value %}
+                {% if nodes[output_input][:op] == "param" %}
+                  {% if free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% r = free[0] %}{% free = free[1..-1] %}
+                    {% text = "#{v.id}movaps #{prefix.id}#{value}, #{prefix.id}#{r}\n" %}
+                  {% end %}
+                {% end %}
+                {% t = -1 %}
+                {% if ok && store_op == "store_sat" && isa == :avx2 && !avx512 %}
+                  {% if free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% t = free[0] %}{% free = free[1..-1] %}
+                  {% end %}
+                {% end %}
+                {% if ok %}
+                  {% used << r unless used.includes?(r) %}
+                  {% used << t if t >= 0 && !used.includes?(t) %}
+                  {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
+                  {% rr = "#{prefix.id}#{r}" %}{% x = "%xmm#{r}" %}{% tx = "%xmm#{t}" %}{% y = "%ymm#{r}" %}
+                  {% if store_op == "store_sat" && avx512 %}
+                    {% lo = "#{prefix.id}#{hregs[dt == "UInt8" ? "zero" : "i16_min"]}" %}
+                    {% hi = "#{prefix.id}#{hregs[dt == "UInt8" ? "u8_max" : "i16_max"]}" %}
+                    {% text += "vmaxps #{lo.id}, #{rr.id}, #{rr.id}\nvminps #{hi.id}, #{rr.id}, #{rr.id}\nvcvtps2dq #{rr.id}, #{rr.id}" %}
+                    {% text += (dt == "UInt8" ? "\nvpmovusdb #{rr.id}, #{x.id}\nvmovdqu32 #{x.id}, #{mem.id}" : "\nvpmovsdw #{rr.id}, #{y.id}\nvmovdqu32 #{y.id}, #{mem.id}") %}
+                  {% elsif store_op == "store_sat" %}
+                    {% lo = "#{prefix.id}#{hregs[dt == "UInt8" ? "zero" : "i16_min"]}" %}
+                    {% hi = "#{prefix.id}#{hregs[dt == "UInt8" ? "u8_max" : "i16_max"]}" %}
+                    {% if isa == :avx2 %}
+                      {% text += "vmaxps #{lo.id}, #{rr.id}, #{rr.id}\nvminps #{hi.id}, #{rr.id}, #{rr.id}\nvcvtps2dq #{rr.id}, #{rr.id}\nvextracti128 $$1, #{rr.id}, #{tx.id}\nvpackssdw #{tx.id}, #{x.id}, #{x.id}" %}
+                      {% text += (dt == "UInt8" ? "\nvpackuswb #{x.id}, #{x.id}, #{x.id}\nvmovq #{x.id}, #{mem.id}" : "\nvmovdqu #{x.id}, #{mem.id}") %}
+                    {% else %}
+                      {% text += "maxps #{lo.id}, #{rr.id}\nminps #{hi.id}, #{rr.id}\ncvtps2dq #{rr.id}, #{rr.id}\npackssdw #{rr.id}, #{rr.id}" %}
+                      {% text += (dt == "UInt8" ? "\npackuswb #{rr.id}, #{rr.id}\nmovd #{rr.id}, #{mem.id}" : "\nmovq #{rr.id}, #{mem.id}") %}
+                    {% end %}
+                  {% else %}
+                    {% cvt = "cvt#{(store_op == "store_trunc" ? "t" : "").id}#{ps.id}2#{(dt == "Float32" ? "ps" : "dq").id}" %}
+                    {% if !f64 && avx512 %}
+                      {% text += "v#{cvt.id} #{rr.id}, #{rr.id}\nvmovdqu32 #{rr.id}, #{mem.id}" %}
+                    {% elsif avx512 %}
+                      {% text += "v#{cvt.id} #{rr.id}, #{y.id}\nvmovdqu32 #{y.id}, #{mem.id}" %}
+                    {% elsif !f64 %}
+                      {% text += "#{v.id}#{cvt.id} #{rr.id}, #{rr.id}\n#{v.id}movdqu #{rr.id}, #{mem.id}" %}
+                    {% elsif isa == :avx2 %}
+                      {% text += "v#{cvt.id} #{rr.id}, #{x.id}\nvmovdqu #{x.id}, #{mem.id}" %}
+                    {% else %}
+                      {% text += "#{cvt.id} #{rr.id}, #{rr.id}\nmovq #{rr.id}, #{mem.id}" %}
+                    {% end %}
+                  {% end %}
+                  {% insns << text %}
+                {% end %}
+              {% end %}
+            {% elsif early_match %}
+              {% if neon %}
+                {% if output_kind == "any" %}
+                  {% insns << "umaxv s#{value}, v#{value}.4s\nfmov @found:w@, s#{value}\ncbnz @found:w@, 7f" %}
+                {% elsif output_kind == "all" %}
+                  {% insns << "uminv s#{value}, v#{value}.4s\nfmov @mismatch:w@, s#{value}\nmvn @mismatch:w@, @mismatch:w@\ncbnz @mismatch:w@, 7f" %}
+                {% elsif f64 %}
+                  {% insns << "shrn v#{value}.2s, v#{value}.2d, #32\nfmov @bits@, d#{value}\ncbz @bits@, 8f\nrbit @bits@, @bits@\nclz @bits@, @bits@\nlsr @bits@, @bits@, #5\nadd @first@, @bits@, @offset@, lsl #1\nb 7f\n8:" %}
+                {% else %}
+                  {% insns << "shrn v#{value}.4h, v#{value}.4s, #16\nfmov @bits@, d#{value}\ncbz @bits@, 8f\nrbit @bits@, @bits@\nclz @bits@, @bits@\nlsr @bits@, @bits@, #4\nadd @first@, @bits@, @offset@, lsl #2\nb 7f\n8:" %}
+                {% end %}
+              {% else %}
+                {% chunk_lanes = vector_bytes // element_bytes %}
+                {% full_mask = (1 << chunk_lanes) - 1 %}
+                {% uses_k1 = true if avx512 %}
+                {% k1_suffix = "\nvpmovm2#{lane_suffix.id} %k1, #{prefix.id}#{value}" %}
+                {% direct_k1 = avx512 && insns.size > 0 && insns.last.ends_with?(k1_suffix) && order.last == output_input %}
+                {% if direct_k1 %}
+                  {% insns = insns[0...-1] + [insns.last.split(k1_suffix)[0]] %}
+                  {% value_in_insns = false %}
+                  {% for insn in insns %}
+                    {% for tok in insn.gsub(/[^a-zA-Z0-9_%]/, " ").split(" ") %}
+                      {% value_in_insns = true if tok == "%zmm#{value}" || tok == "%ymm#{value}" || tok == "%xmm#{value}" %}
+                    {% end %}
+                  {% end %}
+                  {% if !value_in_insns && !hregs.values.includes?(value) %}
+                    {% used = used.reject { |r| r == value } %}
+                  {% end %}
+                {% end %}
+                {% load_k1 = direct_k1 ? "" : "vpmov#{lane_suffix.id}2m #{prefix.id}#{value}, %k1\n" %}
+                {% if output_kind == "any" %}
+                  {% if avx512 %}
+                    {% insns << "#{load_k1.id}@TAIL_MASK@kmovd %k1, @found:k@\ntestl @found:k@, @found:k@\njnz 7f" %}
+                  {% else %}
+                    {% insns << "#{v.id}movmsk#{ps.id} #{prefix.id}#{value}, @found:k@\ntestl @found:k@, @found:k@\njnz 7f" %}
+                  {% end %}
+                {% elsif output_kind == "all" %}
+                  {% if avx512 %}
+                    {% insns << "#{load_k1.id}@TAIL_ALL@kmovd %k1, @mismatch:k@\n@MAIN_ALL@testl @mismatch:k@, @mismatch:k@\njnz 7f" %}
+                  {% else %}
+                    {% insns << "#{v.id}movmsk#{ps.id} #{prefix.id}#{value}, @mismatch:k@\nxorl $$#{full_mask}, @mismatch:k@\ntestl @mismatch:k@, @mismatch:k@\njnz 7f" %}
+                  {% end %}
+                {% else %}
+                  {% if avx512 %}
+                    {% insns << "#{load_k1.id}@TAIL_MASK@kmovd %k1, @bits:k@\ntestl @bits:k@, @bits:k@\njz 8f\nbsfl @bits:k@, @bits:k@\nleaq @CHUNK_OFF@(@offset@,@bits@,1), @first@\njmp 7f\n8:" %}
+                  {% else %}
+                    {% insns << "#{v.id}movmsk#{ps.id} #{prefix.id}#{value}, @bits:k@\ntestl @bits:k@, @bits:k@\njz 8f\nbsfl @bits:k@, @bits:k@\nleaq @CHUNK_OFF@(@offset@,@bits@,1), @first@\njmp 7f\n8:" %}
+                  {% end %}
+                {% end %}
+              {% end %}
+            {% elsif mode == "registers" %}
+              # A count subtracts the all-ones lanes of the mask: +1 per match.
+              {% if neon %}
+                {% neon_acc_op = output_kind == "count" ? "sub" : "fadd" %}
+                {% insns << "#{neon_acc_op.id} @ACC@.#{neon_lanes.id}, @ACC@.#{neon_lanes.id}, v#{value}.#{neon_lanes.id}" %}
+              {% else %}
+                {% insns << (vex ? "v#{acc_op.id} #{prefix.id}#{value}, @ACC@, @ACC@@KM@" : "#{acc_op.id} #{prefix.id}#{value}, @ACC@") %}
+              {% end %}
+            {% else %}
+              # Memory accumulators: load the partial sums, add, store back.
+              {% if free.empty? %}
+                {% ok = false %}
+              {% else %}
+                {% t = free[0] %}
+                {% used << t unless used.includes?(t) %}
+                {% peak = nregs - accs - free.size + 1 if nregs - accs - free.size + 1 > peak %}
+                {% if neon %}
+                  {% neon_acc_op = output_kind == "count" ? "sub" : "fadd" %}
+                  {% insns << "ldr q#{t}, [@partials@, #@OFF@]\n#{neon_acc_op.id} v#{t}.#{neon_lanes.id}, v#{t}.#{neon_lanes.id}, v#{value}.#{neon_lanes.id}\nstr q#{t}, [@partials@, #@OFF@]" %}
+                {% else %}
+                  {% insns << "#{v.id}movu#{ps.id} @OFF@(@partials@), #{prefix.id}#{t}\n" + (vex ? "v#{acc_op.id} #{prefix.id}#{value}, #{prefix.id}#{t}, #{prefix.id}#{t}@KM@" : "#{acc_op.id} #{prefix.id}#{value}, #{prefix.id}#{t}") + "\n#{v.id}movu#{ps.id} #{prefix.id}#{t}, @OFF@(@partials@)" %}
+                {% end %}
+              {% end %}
+            {% end %}
+          {% end %}
+          {% if ok %}
+            {% done = true %}
+            {% acc_mode = mode %}
+            {% hoist_base = accs %}
+            {% win_hregs = hregs %}
+            {% for id in order %}{% nodes[id][:reg] = regs[id] %}{% end %}
+          {% end %}
+        {% end %}
+      {% end %}
+      {% unless done %}
+        {% raise "SIMD float kernel: unsupported register pressure: the graph needs more than the #{nregs - hoisted.size} vector registers left by its #{hoisted.size} constants and scalar parameters" if !hoisted.empty? %}
+        {% raise "SIMD float kernel: unsupported register pressure: the graph needs more than #{nregs - 1} live vector values" %}
+      {% end %}
+    {% end %}
+    {% if trace %}
+    {% allocation << "float element=#{type_name.id} block=#{block_bytes} bytes lanes=#{block_lanes} chunks=#{chunks} accumulators=#{acc_mode.id} output=#{output_kind.id}" %}
+    {% for h, k in hoisted %}
+      {% allocation << "hoist #{h.id} reg=#{scalar_only ? "none".id : "#{prefix.id}#{win_hregs[h]}".id}" %}
+    {% end %}
+    {% for id in order %}
+      {% node = nodes[id] %}
+      {% from = node[:op] == "load" && stype[node[:role]] != type_name ? " from=#{stype[node[:role]].id}" : "" %}
+      {% allocation << "v#{id} #{node[:name].id} def=#{node[:op].id}#{from.id} inputs=#{node[:inputs]} last=#{node[:last]} reg=#{scalar_only ? "none".id : "#{prefix.id}#{node[:reg]}".id}" %}
+    {% end %}
+    {% allocation << "convert #{store_op.id} dst=#{stype["dst"].id}" if store_op != "" && store_op != "store" %}
+    {% allocation << "peak live values #{peak}" if !scalar_only %}
+    {% end %}
+
+    # R56: AVX-512 kernels finish the elements after the last whole block in
+    # one masked block (see the tail below) when at least tail_min of them
+    # remain; `masked_tail: false` keeps the scalar loop and an integer forces
+    # that minimum. Default minimums, measured on Granite Rapids
+    # (docs/R56-FLOAT-TAILS.md): one element for sums and dots (1.6-2.3x over
+    # the scalar remainder); four for a store that converts to integers or
+    # loads integers (1.1-1.5x); none for counts and for other stores, where
+    # LLVM's vectorized remainder loop is as fast and the tail's checks cost
+    # 7-11% at exact multiples of the block.
+    {% tail_converts = store_op != "" && store_op != "store" && !stype["dst"].starts_with?("Float") %}
+    {% for id in order %}{% tail_converts = true if nodes[id][:op] == "load" && stype[nodes[id][:role]] != type_name %}{% end %}
+    {% tail_mode = avx512 && !scalar_only && masked_tail %}
+    {% tail_min = masked_tail.is_a?(NumberLiteral) ? masked_tail : (output_kind == "sum" ? 1 : (output_kind == "store" && tail_converts ? 4 : block_lanes)) %}
+    {% tail_mode = false if tail_min >= block_lanes %}
+    {% if trace && avx512 %}{% allocation << (tail_mode ? "masked_tail min #{tail_min}" : "masked_tail off") %}{% end %}

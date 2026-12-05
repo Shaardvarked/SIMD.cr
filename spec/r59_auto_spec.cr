@@ -1,0 +1,163 @@
+require "./spec_helper"
+require "../src/simd/compiler"
+
+# R59: Auto routes short integer inputs differently on AVX-512 hosts (match
+# terminals to the masked AVX-512 kernel from 6 elements, byte reductions to
+# SSE2 below 128, byte dots below 64, wider reductions to AVX2 from one
+# 512-bit block to 128 elements, u8 x i8 dots to AVX512-VNNI from 16). Each
+# family's Auto result must equal its Scalar backend at every length 0-300
+# and around the route boundaries, at offsets 0-3 into buffers whose
+# elements past the end match the search and are extreme values, so a read
+# past the end changes the result. The release gate also runs this file
+# with each SIMD_DISABLE_FEATURES mask, so every route's fallback is covered.
+module R59Families
+  SIMD::KernelCompiler.compile_family :count_u8, params: {input: Bytes, lo: UInt8, hi: UInt8} do
+    x = load(:input)
+    m = between(x, :lo, :hi)
+    count_match(m)
+  end
+  SIMD::KernelCompiler.compile_family :first_u8, params: {input: Bytes, lo: UInt8, hi: UInt8} do
+    x = load(:input)
+    m = between(x, :lo, :hi)
+    first_match(m)
+  end
+  SIMD::KernelCompiler.compile_family :any_u8, params: {input: Bytes, lo: UInt8, hi: UInt8} do
+    x = load(:input)
+    m = between(x, :lo, :hi)
+    any_match(m)
+  end
+  SIMD::KernelCompiler.compile_family :all_u8, params: {input: Bytes, lo: UInt8, hi: UInt8} do
+    x = load(:input)
+    m = between(x, :lo, :hi)
+    all_match(m)
+  end
+  SIMD::KernelCompiler.compile_family :count_u16, params: {input: Slice(UInt16), lo: UInt16, hi: UInt16}, element_type: UInt16 do
+    x = load(:input)
+    m = between(x, :lo, :hi)
+    count_match(m)
+  end
+  SIMD::KernelCompiler.compile_family :first_i32, params: {input: Slice(Int32), lo: Int32, hi: Int32}, element_type: Int32 do
+    x = load(:input)
+    m = between(x, :lo, :hi)
+    first_match(m)
+  end
+  SIMD::KernelCompiler.compile_family :sum_u8, params: {input: Bytes} do
+    x = load(:input)
+    sum_widen(x)
+  end
+  SIMD::KernelCompiler.compile_family :sum_i8, params: {input: Slice(Int8)}, element_type: Int8 do
+    x = load(:input)
+    sum_widen(x)
+  end
+  SIMD::KernelCompiler.compile_family :min_u8, params: {input: Bytes} do
+    x = load(:input)
+    min_reduce(x)
+  end
+  SIMD::KernelCompiler.compile_family :max_i8, params: {input: Slice(Int8)}, element_type: Int8 do
+    x = load(:input)
+    max_reduce(x)
+  end
+  SIMD::KernelCompiler.compile_family :dot_u8, params: {input: Bytes, src_b: Bytes}, private_kernels: false do
+    x = load(:input)
+    y = load(:src_b)
+    dot_widen(x, y)
+  end
+  SIMD::KernelCompiler.compile_family :dot_u8_plain, params: {input: Bytes, src_b: Bytes}, vnni: false do
+    x = load(:input)
+    y = load(:src_b)
+    dot_widen(x, y)
+  end
+  SIMD::KernelCompiler.compile_family :dot_mixed, params: {input: Bytes, src_w: Slice(Int8)}, private_kernels: false do
+    x = load(:input)
+    y = load(:src_w)
+    dot_widen(x, y)
+  end
+  SIMD::KernelCompiler.compile_family :sum_u16, params: {input: Slice(UInt16)}, element_type: UInt16 do
+    x = load(:input)
+    sum_widen(x)
+  end
+  SIMD::KernelCompiler.compile_family :max_u16, params: {input: Slice(UInt16)}, element_type: UInt16 do
+    x = load(:input)
+    max_reduce(x)
+  end
+  SIMD::KernelCompiler.compile_family :dot_i16, params: {input: Slice(Int16), src_b: Slice(Int16)}, element_type: Int16 do
+    x = load(:input)
+    y = load(:src_b)
+    dot_widen(x, y)
+  end
+  SIMD::KernelCompiler.compile_family :sum_i32, params: {input: Slice(Int32)}, element_type: Int32 do
+    x = load(:input)
+    sum_wrap(x)
+  end
+  SIMD::KernelCompiler.compile_family :min_i32, params: {input: Slice(Int32)}, element_type: Int32 do
+    x = load(:input)
+    min_reduce(x)
+  end
+end
+
+private R59_LENGTHS = (0..300).to_a + [383, 384, 385, 511, 512, 513, 1023, 4097]
+
+private def r59_bytes(n, off, seed, past : UInt8)
+  rng = Random.new(seed)
+  buf = Bytes.new(n + off + 64, past)
+  n.times { |i| buf[off + i] = rng.rand(256).to_u8 }
+  buf[off, n]
+end
+
+private def r59_slice(type : T.class, n, off, seed, past : T) forall T
+  rng = Random.new(seed)
+  buf = Slice(T).new(n + off + 32, past)
+  n.times { |i| buf[off + i] = T.new!(rng.rand(UInt32::MAX).to_u32! &- (1_u32 << 31)) }
+  buf[off, n]
+end
+
+private macro r59_check(call, *args)
+  ({{call}}({{args.splat}})).should eq({{call}}({{args.splat}}, backend: SIMD::Backend::Scalar))
+end
+
+describe "R59 Auto routing" do
+  it "matches the Scalar backend for searches at every length" do
+    R59_LENGTHS.each do |n|
+      4.times do |off|
+        # The window 200-203 matches about 1 element in 64, the bytes past
+        # the end always; a full-range window matches everything.
+        b = r59_bytes(n, off, n * 4 + off, 201_u8)
+        r59_check R59Families.count_u8, b, 200_u8, 203_u8
+        r59_check R59Families.first_u8, b, 200_u8, 203_u8
+        r59_check R59Families.any_u8, b, 200_u8, 203_u8
+        r59_check R59Families.all_u8, b, 0_u8, 255_u8
+        r59_check R59Families.all_u8, b, 1_u8, 255_u8
+        w = r59_slice(UInt16, n, off, n * 4 + off + 1, 40000_u16)
+        r59_check R59Families.count_u16, w, 39000_u16, 41000_u16
+        d = r59_slice(Int32, n, off, n * 4 + off + 2, 7)
+        r59_check R59Families.first_i32, d, 0, 50_000_000
+      end
+    end
+  end
+
+  it "matches the Scalar backend for reductions and dots at every length" do
+    R59_LENGTHS.each do |n|
+      4.times do |off|
+        b = r59_bytes(n, off, n * 8 + off, 0_u8)
+        c = r59_bytes(n, off, n * 8 + off + 3, 255_u8)
+        s = Slice(Int8).new(c.to_unsafe.as(Int8*), n)
+        r59_check R59Families.sum_u8, c
+        r59_check R59Families.sum_i8, s
+        r59_check R59Families.min_u8, c
+        r59_check R59Families.max_i8, s
+        r59_check R59Families.dot_u8, b, c
+        r59_check R59Families.dot_u8_plain, c, c
+        r59_check R59Families.dot_mixed, c, s
+        w = r59_slice(UInt16, n, off, n * 8 + off + 5, 0_u16)
+        x = r59_slice(UInt16, n, off, n * 8 + off + 6, 65535_u16)
+        r59_check R59Families.sum_u16, x
+        r59_check R59Families.max_u16, w
+        h = r59_slice(Int16, n, off, n * 8 + off + 7, Int16::MIN)
+        r59_check R59Families.dot_i16, h, h
+        i = r59_slice(Int32, n, off, n * 8 + off + 9, Int32::MIN)
+        r59_check R59Families.sum_i32, i
+        r59_check R59Families.min_i32, i
+      end
+    end
+  end
+end

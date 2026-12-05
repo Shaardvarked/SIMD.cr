@@ -1,0 +1,551 @@
+# CPU and OS feature detection is independent of the kernels. Optional machine
+# instructions must never execute before their CPU *and OS* support is known.
+module SIMD::CPU
+  @[Flags]
+  enum Feature
+    SSE2
+    SSSE3
+    SSE41
+    AVX2
+    POPCNT
+    AVX512
+    NEON
+    AVX512VNNI
+    AVXVNNI
+    FMA
+    AVX512VBMI
+    AVX512POPCNT
+    DOTPROD
+    I8MM
+    SVE
+    SVE2
+    BMI2
+    AVX512CD
+    AVX512VBMI2
+    PCLMULQDQ
+    VPCLMULQDQ
+    GFNI
+    PMULL
+    F16C
+    AVX512BF16
+    AVX512FP16
+    FP16
+    BF16
+
+    # Crystal underscores `I8MM` to `i8_mm?` and `F16C` to `f16_c?`; provide
+    # convenient aliases matching the standard feature names.
+    def i8mm? : Bool
+      i8_mm?
+    end
+
+    def f16c? : Bool
+      f16_c?
+    end
+  end
+
+  {% if flag?(:darwin) %}
+    # :nodoc:
+    private lib LibSIMDDarwin
+      fun sysctlbyname(name : UInt8*, oldp : Void*, oldlenp : LibC::SizeT*, newp : Void*, newlen : LibC::SizeT) : LibC::Int
+    end
+
+    # R55: macOS reports CPU features and cache sizes under sysctl.
+    # 0 when the name is missing or the call fails.
+    private def self.darwin_sysctl(name : String) : Int64
+      value = 0_i64
+      size = LibC::SizeT.new(sizeof(Int64))
+      return 0_i64 if LibSIMDDarwin.sysctlbyname(name, pointerof(value).as(Void*), pointerof(size), Pointer(Void).null, LibC::SizeT.new(0)) != 0
+      size == 4 ? value.to_i32!.to_i64 : value
+    end
+  {% end %}
+
+  {% if flag?(:aarch64) && flag?(:linux) %}
+    # :nodoc:
+    private lib LibSIMDLinuxAuxv
+      AT_HWCAP  = 16_u64
+      AT_HWCAP2 = 26_u64
+      fun getauxval(type : LibC::ULong) : LibC::ULong
+    end
+
+    # Linux <asm/hwcap.h> AArch64 feature bitmasks.
+    # :nodoc:
+    private HWCAP_PMULL = 1_u64 << 4 # FEAT_PMULL (pmull/pmull2 64x64->128)
+    # :nodoc:
+    private HWCAP_FPHP = 1_u64 << 9 # FEAT_FP16 scalar half-precision arithmetic
+    # :nodoc:
+    private HWCAP_ASIMDHP = 1_u64 << 10 # FEAT_FP16 Advanced SIMD half-precision arithmetic
+    # :nodoc:
+    private HWCAP_ASIMDDP = 1_u64 << 20 # FEAT_DotProd (udot/sdot)
+    # :nodoc:
+    private HWCAP_SVE = 1_u64 << 22 # FEAT_SVE
+    # :nodoc:
+    private HWCAP2_SVE2 = 1_u64 << 1 # FEAT_SVE2
+    # :nodoc:
+    private HWCAP2_I8MM = 1_u64 << 13 # FEAT_I8MM (usdot/smmla/ummla)
+    # :nodoc:
+    private HWCAP2_BF16 = 1_u64 << 14 # FEAT_BF16 (bfcvtn/bfdot/bfmmla)
+  {% end %}
+
+  {% if flag?(:x86_64) %}
+    private def self.cpuid(leaf : UInt32, subleaf : UInt32) : Tuple(UInt32, UInt32, UInt32, UInt32)
+      a = 0_u32
+      b = 0_u32
+      c = 0_u32
+      d = 0_u32
+      asm("cpuid"
+              : "={eax}"(a), "={ebx}"(b), "={ecx}"(c), "={edx}"(d)
+              : "{eax}"(leaf), "{ecx}"(subleaf)
+              : "memory")
+      {a, b, c, d}
+    end
+
+    # R55: whether the OS saves and restores the opmask and ZMM state. macOS
+    # turns AVX-512 state on lazily, on a thread's first AVX-512 instruction,
+    # so XCR0 bits 5-7 read clear on an Intel Mac with AVX-512 until then;
+    # Apple's documented check is the sysctl hw.optional.avx512f. Linux and
+    # Windows set the XCR0 bits up front.
+    private def self.avx512_os_state? : Bool
+      {% if flag?(:darwin) %}
+        (xgetbv(0_u32) & 0xE6_u64) == 0xE6_u64 || darwin_sysctl("hw.optional.avx512f") == 1
+      {% else %}
+        (xgetbv(0_u32) & 0xE6_u64) == 0xE6_u64
+      {% end %}
+    end
+
+    private def self.xgetbv(index : UInt32) : UInt64
+      lo = 0_u32
+      hi = 0_u32
+      asm("xgetbv"
+              : "={eax}"(lo), "={edx}"(hi)
+              : "{ecx}"(index)
+              : "memory")
+      (hi.to_u64 << 32) | lo.to_u64
+    end
+  {% end %}
+
+  # R49: L1 data cache size in bytes. On x86-64, read from CPUID's deterministic
+  # cache parameters (leaf 4 on Intel, 0x8000001D on AMD). On AArch64, read from
+  # sysctl hw.l1dcachesize on Darwin or /sys/devices/system/cpu/cpu0/cache on
+  # Linux. Auto uses an AVX-512 store kernel only while a call's data fits in L1.
+  # Defaults to 64 KiB on AArch64 and 32 KiB elsewhere when unknown; clamped to
+  # 16-256 KiB, since hypervisors sometimes report nonsense.
+  private def self.detect_l1d : Int32
+    size = 0_i64
+    {% if flag?(:x86_64) %}
+      max_leaf, vb, vc, vd = cpuid(0_u32, 0_u32)
+      amd = vb == 0x6874_7541_u32 && vd == 0x6974_6E65_u32 && vc == 0x444D_4163_u32
+      leaf = 4_u32
+      if amd
+        max_ext, _, _, _ = cpuid(0x8000_0000_u32, 0_u32)
+        leaf = max_ext >= 0x8000_001D_u32 ? 0x8000_001D_u32 : 0_u32
+      elsif max_leaf < 4_u32
+        leaf = 0_u32
+      end
+      if leaf != 0_u32
+        16.times do |i|
+          a, b, c, _ = cpuid(leaf, i.to_u32)
+          kind = a & 0x1F_u32
+          break if kind == 0_u32
+          if kind == 1_u32 && (a >> 5) & 0x7_u32 == 1_u32
+            begin
+              size = ((b >> 22) + 1_u32).to_i64 * (((b >> 12) & 0x3FF_u32) + 1_u32).to_i64 * ((b & 0xFFF_u32) + 1_u32).to_i64 * (c.to_i64 + 1_i64)
+            rescue OverflowError
+              size = 0_i64
+            end
+            break
+          end
+        end
+      end
+    {% elsif flag?(:aarch64) %}
+      {% if flag?(:darwin) %}
+        size = darwin_sysctl("hw.l1dcachesize")
+      {% elsif flag?(:linux) %}
+        4.times do |idx|
+          base = "/sys/devices/system/cpu/cpu0/cache/index#{idx}"
+          begin
+            level = File.read("#{base}/level").strip
+            kind = File.read("#{base}/type").strip
+            next unless level == "1" && kind == "Data"
+            raw = File.read("#{base}/size").strip
+            if raw.ends_with?('K') || raw.ends_with?('k')
+              size = raw[0...-1].to_i64 * 1024_i64
+            elsif raw.ends_with?('M') || raw.ends_with?('m')
+              size = raw[0...-1].to_i64 * 1024_i64 * 1024_i64
+            else
+              size = raw.to_i64
+            end
+            break if size > 0
+          rescue IO::Error | ArgumentError | OverflowError
+          end
+        end
+      {% end %}
+    {% end %}
+    default_l1d = {% if flag?(:aarch64) %} 65536 {% else %} 32768 {% end %}
+    size <= 0 ? default_l1d : size.clamp(16384_i64, 262144_i64).to_i32
+  end
+
+  private def self.detect : Feature
+    result = Feature::None
+    {% if flag?(:x86_64) %}
+      # x86-64 guarantees SSE2. AVX2 requires the instruction feature, OSXSAVE,
+      # AVX, and XCR0 XMM/YMM state; CPUID alone is insufficient.
+      result |= Feature::SSE2
+      max_leaf, _, _, _ = cpuid(0_u32, 0_u32)
+      if max_leaf >= 1_u32
+        _, _, ecx1, _ = cpuid(1_u32, 0_u32)
+        result |= Feature::SSSE3 if (ecx1 & (1_u32 << 9)) != 0
+        result |= Feature::SSE41 if (ecx1 & (1_u32 << 19)) != 0
+        result |= Feature::POPCNT if (ecx1 & (1_u32 << 23)) != 0
+        result |= Feature::PCLMULQDQ if (ecx1 & (1_u32 << 1)) != 0
+        max_sub7 = 0_u32
+        ebx7 = 0_u32
+        ecx7 = 0_u32
+        edx7 = 0_u32
+        if max_leaf >= 7_u32
+          max_sub7, ebx7, ecx7, edx7 = cpuid(7_u32, 0_u32)
+          # BMI2 (pdep/pext/bzhi) is a GPR extension independent of XCR0/AVX state.
+          result |= Feature::BMI2 if (ebx7 & (1_u32 << 8)) != 0
+          # Legacy SSE GFNI (gf2p8affineqb xmm) requires only SSE2 + CPUID(7,0).ECX[8].
+          # VEX/EVEX forms are gated via CPU.gfni_avx2? and CPU.gfni_avx512?.
+          result |= Feature::GFNI if (ecx7 & (1_u32 << 8)) != 0
+        end
+        avx = (ecx1 & (1_u32 << 28)) != 0
+        osxsave = (ecx1 & (1_u32 << 27)) != 0
+        if avx && osxsave && (xgetbv(0_u32) & 0x6_u64) == 0x6_u64
+          # R57: FMA3 (leaf 1 ECX bit 12) is VEX-encoded and needs only the
+          # AVX state checked above.
+          result |= Feature::FMA if (ecx1 & (1_u32 << 12)) != 0
+          # Track 4: F16C (leaf 1 ECX bit 29) is VEX-encoded and requires AVX + XCR0 XMM/YMM state.
+          result |= Feature::F16C if (ecx1 & (1_u32 << 29)) != 0
+          if max_leaf >= 7_u32
+            result |= Feature::AVX2 if (ebx7 & (1_u32 << 5)) != 0
+            # Track 3: VEX.256 vpclmulqdq requires CPUID(7,0).ECX[10] + PCLMULQDQ (A1) + AVX OS state (gated on AVX2).
+            # EVEX.512 vpclmulqdq additionally requires CPU.avx512? (checked via CPU.vpclmulqdq_avx512?).
+            result |= Feature::VPCLMULQDQ if result.avx2? && result.pclmulqdq? && (ecx7 & (1_u32 << 10)) != 0
+            # R52: AVX-VNNI (leaf 7 subleaf 1, EAX bit 4) is VEX-encoded and
+            # needs only the AVX2 state.
+            eax71 = 0_u32
+            if result.avx2? && max_sub7 >= 1_u32
+              eax71, _, _, _ = cpuid(7_u32, 1_u32)
+              result |= Feature::AVXVNNI if (eax71 & (1_u32 << 4)) != 0
+            end
+            # R49: the AVX-512 tier needs F (16), DQ (17), BW (30) and VL (31),
+            # and XCR0 opmask, ZMM_Hi256 and Hi16_ZMM state (bits 5-7), or on
+            # macOS the sysctl that stands for them (R55).
+            avx512 = 0xC003_0000_u32
+            if result.avx2? && (ebx7 & avx512) == avx512 && avx512_os_state?
+              result |= Feature::AVX512
+              # R52: AVX512-VNNI is leaf 7 ECX bit 11.
+              result |= Feature::AVX512VNNI if (ecx7 & (1_u32 << 11)) != 0
+              # R62: AVX512-VBMI is ECX bit 1 (vpermb); AVX512POPCNT stands for
+              # both BITALG (bit 12, vpopcntb/w) and VPOPCNTDQ (bit 14, vpopcntd/q).
+              result |= Feature::AVX512VBMI if (ecx7 & (1_u32 << 1)) != 0
+              result |= Feature::AVX512POPCNT if (ecx7 & 0x5000_u32) == 0x5000_u32
+              # Track 2: AVX512-CD is leaf 7 EBX bit 28 (vplzcntd/q);
+              # AVX512-VBMI2 is leaf 7 ECX bit 6 (vpcompressb/w, vpexpandb/w, vpshldvw/vpshrdvw).
+              result |= Feature::AVX512CD if (ebx7 & (1_u32 << 28)) != 0
+              result |= Feature::AVX512VBMI2 if (ecx7 & (1_u32 << 6)) != 0
+              # Track 4: AVX512-BF16 is leaf 7 subleaf 1 EAX bit 5 (guarded by max_sub7 >= 1);
+              # AVX512-FP16 is leaf 7 subleaf 0 EDX bit 23.
+              result |= Feature::AVX512BF16 if max_sub7 >= 1_u32 && (eax71 & (1_u32 << 5)) != 0
+              result |= Feature::AVX512FP16 if (edx7 & (1_u32 << 23)) != 0
+            end
+          end
+        end
+      end
+    {% elsif flag?(:aarch64) %}
+      # Advanced SIMD is baseline for the AArch64 application profile.
+      result |= Feature::NEON
+      {% if flag?(:linux) %}
+        hwcap = LibSIMDLinuxAuxv.getauxval(LibSIMDLinuxAuxv::AT_HWCAP).to_u64
+        hwcap2 = LibSIMDLinuxAuxv.getauxval(LibSIMDLinuxAuxv::AT_HWCAP2).to_u64
+        result |= Feature::PMULL if (hwcap & HWCAP_PMULL) != 0_u64
+        result |= Feature::DOTPROD if (hwcap & HWCAP_ASIMDDP) != 0_u64
+        result |= Feature::SVE if (hwcap & HWCAP_SVE) != 0_u64
+        result |= Feature::SVE2 if result.sve? && (hwcap2 & HWCAP2_SVE2) != 0_u64
+        result |= Feature::I8MM if (hwcap2 & HWCAP2_I8MM) != 0_u64
+        result |= Feature::FP16 if (hwcap & (HWCAP_FPHP | HWCAP_ASIMDHP)) == (HWCAP_FPHP | HWCAP_ASIMDHP)
+        result |= Feature::BF16 if (hwcap2 & HWCAP2_BF16) != 0_u64
+      {% elsif flag?(:darwin) %}
+        # macOS reports ARMv8.2+ optional features via sysctlbyname.
+        # darwin_sysctl returns 0 when a key is absent or the call fails.
+        result |= Feature::PMULL if darwin_sysctl("hw.optional.arm.FEAT_PMULL") == 1_i64
+        result |= Feature::DOTPROD if darwin_sysctl("hw.optional.arm.FEAT_DotProd") == 1_i64
+        result |= Feature::I8MM if darwin_sysctl("hw.optional.arm.FEAT_I8MM") == 1_i64
+        result |= Feature::FP16 if darwin_sysctl("hw.optional.arm.FEAT_FP16") == 1_i64 || darwin_sysctl("hw.optional.neon_fp16") == 1_i64
+        result |= Feature::BF16 if darwin_sysctl("hw.optional.arm.FEAT_BF16") == 1_i64
+        # Apple Silicon does not implement SVE/SVE2; leave SVE/SVE2 unset.
+      {% end %}
+      # Windows / BSD / other AArch64 OSes safely retain baseline NEON only.
+    {% end %}
+    result
+  end
+
+  # Optional feature suppression for reproducible absent-feature probes. This
+  # can only remove detected features, never enable an instruction. Read once
+  # before any dispatch is selected; e.g. SIMD_DISABLE_FEATURES=popcnt,avx2.
+  private def self.apply_disabled(detected : Feature, setting : String?) : Feature
+    return detected if setting.nil? || setting.empty?
+    result = detected
+    setting.split(',').each do |name|
+      token = name.strip.downcase
+      next if token.empty?
+      case token
+      when "all"    then result = Feature::None
+      when "popcnt" then result &= ~Feature::POPCNT
+      when "avx2"   then result &= ~(Feature::AVX2 | Feature::AVX512 | Feature::AVX512VNNI | Feature::AVXVNNI | Feature::FMA | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::VPCLMULQDQ | Feature::AVX512BF16 | Feature::AVX512FP16)
+        # AVX-512F implies FMA3, so disabling FMA also disables AVX-512 tiers.
+      when "fma"                                                                                                              then result &= ~(Feature::FMA | Feature::AVX512 | Feature::AVX512VNNI | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::AVX512BF16 | Feature::AVX512FP16)
+      when "avx512", "avx512f"                                                                                                then result &= ~(Feature::AVX512 | Feature::AVX512VNNI | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::AVX512BF16 | Feature::AVX512FP16)
+      when "vnni"                                                                                                             then result &= ~(Feature::AVX512VNNI | Feature::AVXVNNI)
+      when "avx512vnni", "avx512_vnni"                                                                                        then result &= ~Feature::AVX512VNNI
+      when "avxvnni", "avx_vnni"                                                                                              then result &= ~Feature::AVXVNNI
+      when "vbmi", "avx512vbmi", "avx512_vbmi"                                                                                then result &= ~Feature::AVX512VBMI
+      when "vpopcnt", "avx512popcnt", "avx512_popcnt", "avx512vpopcntdq", "avx512_vpopcntdq", "avx512bitalg", "avx512_bitalg" then result &= ~Feature::AVX512POPCNT
+      when "bmi2"                                                                                                             then result &= ~Feature::BMI2
+      when "cd", "avx512cd", "avx512_cd"                                                                                      then result &= ~Feature::AVX512CD
+      when "vbmi2", "avx512vbmi2", "avx512_vbmi2"                                                                             then result &= ~Feature::AVX512VBMI2
+      when "pclmulqdq", "clmul", "pclmul"                                                                                     then result &= ~(Feature::PCLMULQDQ | Feature::VPCLMULQDQ)
+      when "vpclmulqdq", "vpclmul"                                                                                            then result &= ~Feature::VPCLMULQDQ
+      when "gfni"                                                                                                             then result &= ~Feature::GFNI
+      when "pmull"                                                                                                            then result &= ~Feature::PMULL
+      when "f16c"                                                                                                             then result &= ~Feature::F16C
+      when "avx512bf16", "avx512_bf16"                                                                                        then result &= ~Feature::AVX512BF16
+      when "avx512fp16", "avx512_fp16"                                                                                        then result &= ~Feature::AVX512FP16
+      when "arm_fp16"                                                                                                         then result &= ~Feature::FP16
+      when "arm_bf16"                                                                                                         then result &= ~Feature::BF16
+      when "fp16"                                                                                                             then result &= ~(Feature::AVX512FP16 | Feature::FP16)
+      when "bf16"                                                                                                             then result &= ~(Feature::AVX512BF16 | Feature::BF16)
+        # Intentional: sse41/ssse3 do NOT cascade to AVX2/AVX512 (required by verify_r62_small_ops_trace.mjs).
+      when "ssse3"                     then result &= ~(Feature::SSSE3 | Feature::SSE41)
+      when "sse41", "sse4.1", "sse4_1" then result &= ~Feature::SSE41
+        # Intentional: POPCNT and BMI2 are independent scalar GPR features and are preserved under "sse2" (use "all" or explicit tokens to clear them too).
+      when "sse2"               then result &= ~(Feature::SSE2 | Feature::SSSE3 | Feature::SSE41 | Feature::AVX2 | Feature::AVX512 | Feature::AVX512VNNI | Feature::AVXVNNI | Feature::FMA | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::PCLMULQDQ | Feature::VPCLMULQDQ | Feature::GFNI | Feature::F16C | Feature::AVX512BF16 | Feature::AVX512FP16)
+      when "neon"               then result &= ~(Feature::NEON | Feature::DOTPROD | Feature::I8MM | Feature::SVE | Feature::SVE2 | Feature::PMULL | Feature::FP16 | Feature::BF16)
+      when "dotprod", "asimddp" then result &= ~Feature::DOTPROD
+      when "i8mm"               then result &= ~Feature::I8MM
+      when "sve"                then result &= ~(Feature::SVE | Feature::SVE2)
+      when "sve2"               then result &= ~Feature::SVE2
+      else
+        raise ArgumentError.new("unknown SIMD_DISABLE_FEATURES entry: #{name}")
+      end
+    end
+    result
+  end
+
+  # :nodoc:
+  HARDWARE_FEATURES = detect
+  # :nodoc:
+  FEATURES = apply_disabled(HARDWARE_FEATURES, ENV["SIMD_DISABLE_FEATURES"]?)
+  # :nodoc:
+  L1D_BYTES = detect_l1d
+
+  def self.l1d_bytes : Int32
+    L1D_BYTES
+  end
+
+  def self.features : Feature
+    FEATURES
+  end
+
+  def self.hardware_features : Feature
+    HARDWARE_FEATURES
+  end
+
+  def self.ssse3? : Bool
+    FEATURES.ssse3? && FEATURES.sse2?
+  end
+
+  def self.sse41? : Bool
+    FEATURES.sse41? && FEATURES.ssse3? && FEATURES.sse2?
+  end
+
+  # R49: AVX-512 F/BW/DQ/VL with OS support; implies AVX2. Auto uses the
+  # _avx512 kernel of a generated float family where AVX2 would run.
+  def self.avx512? : Bool
+    FEATURES.avx512? && FEATURES.avx2?
+  end
+
+  # R52: vpdpbusd on zmm (AVX512-VNNI, with the AVX-512 tier) and on ymm
+  # (AVX-VNNI, VEX-encoded, with AVX2). Auto uses the _vnni kernels of a
+  # UInt8 dot product family.
+  def self.avx512_vnni? : Bool
+    FEATURES.avx512_vnni? && avx512?
+  end
+
+  # R62: vpermb (AVX512-VBMI) for lookup64 and vpopcntb/w/d (AVX512-BITALG
+  # and AVX512-VPOPCNTDQ) for popcount, each with the AVX-512 tier. Auto
+  # uses a family's _avx512_ext kernel when every feature it needs holds.
+  def self.avx512_vbmi? : Bool
+    FEATURES.avx512_vbmi? && avx512?
+  end
+
+  def self.avx512_popcnt? : Bool
+    FEATURES.avx512_popcnt? && avx512?
+  end
+
+  # Track 2: AVX512-CD (vplzcntd/q) and AVX512-VBMI2 (vpcompressb/w, vpexpandb/w,
+  # vpshldvw/vpshrdvw), each gated on the AVX-512 tier.
+  def self.avx512_cd? : Bool
+    FEATURES.avx512_cd? && avx512?
+  end
+
+  def self.avx512_vbmi2? : Bool
+    FEATURES.avx512_vbmi2? && avx512?
+  end
+
+  def self.avx_vnni? : Bool
+    FEATURES.avxvnni? && FEATURES.avx2?
+  end
+
+  # R57: FMA3 with AVX state. Every AVX-512 CPU has it (AVX512F implies it);
+  # an AVX2 kernel with mul_add_float runs only when this holds.
+  def self.fma? : Bool
+    FEATURES.fma? && FEATURES.avx2?
+  end
+
+  # POPCNT is independent of AVX2. Never infer it from backend eligibility.
+  def self.popcnt? : Bool
+    FEATURES.popcnt?
+  end
+
+  # BMI2 (pdep/pext/bzhi) is an independent scalar GPR extension, like POPCNT.
+  def self.bmi2? : Bool
+    FEATURES.bmi2?
+  end
+
+  # Track 3: 128-bit PCLMULQDQ (requires SSE2).
+  def self.pclmulqdq? : Bool
+    FEATURES.pclmulqdq? && FEATURES.sse2?
+  end
+
+  # Track 3: 256-bit VEX VPCLMULQDQ (requires PCLMULQDQ + AVX2 + AVX OS state).
+  def self.vpclmulqdq? : Bool
+    FEATURES.vpclmulqdq? && FEATURES.pclmulqdq? && FEATURES.avx2?
+  end
+
+  # Track 3: 512-bit EVEX VPCLMULQDQ (requires PCLMULQDQ + AVX-512 tier).
+  def self.vpclmulqdq_avx512? : Bool
+    FEATURES.vpclmulqdq? && FEATURES.pclmulqdq? && avx512?
+  end
+
+  # Track 3: Legacy SSE GFNI (gf2p8affineqb xmm; requires SSE2).
+  def self.gfni? : Bool
+    FEATURES.gfni? && FEATURES.sse2?
+  end
+
+  # Track 3: VEX.256 GFNI (vgf2p8affineqb ymm; requires AVX2).
+  def self.gfni_avx2? : Bool
+    FEATURES.gfni? && FEATURES.avx2?
+  end
+
+  # Track 3: EVEX.512 GFNI (vgf2p8affineqb zmm; requires AVX-512 tier).
+  def self.gfni_avx512? : Bool
+    FEATURES.gfni? && avx512?
+  end
+
+  # Track 3: AArch64 FEAT_PMULL (64x64->128 pmull/pmull2; requires NEON).
+  def self.pmull? : Bool
+    FEATURES.pmull? && FEATURES.neon?
+  end
+
+  # Track 4: x86-64 F16C (VEX vcvtph2ps / vcvtps2ph; requires AVX OS state checked at detect).
+  def self.f16c? : Bool
+    FEATURES.f16c? && FEATURES.sse2?
+  end
+
+  def self.f16c_avx2? : Bool
+    FEATURES.f16c? && FEATURES.avx2?
+  end
+
+  def self.f16c_fma? : Bool
+    FEATURES.f16c? && fma?
+  end
+
+  # Track 4: x86-64 AVX512-BF16 (vcvtneps2bf16 / vdpbf16ps; requires AVX-512 tier).
+  def self.avx512_bf16? : Bool
+    FEATURES.avx512_bf16? && avx512?
+  end
+
+  # Track 4 (forward-looking Wave 1 detection; verified in track4_cpu_features_spec.cr,
+  # not dispatched in Wave 2 conversion/dot kernels): x86-64 AVX512-FP16.
+  def self.avx512_fp16? : Bool
+    FEATURES.avx512_fp16? && avx512?
+  end
+
+  # Track 4 (forward-looking Wave 1 detection; verified in track4_cpu_features_spec.cr,
+  # not dispatched in Wave 2 conversion/dot kernels): AArch64 FEAT_FP16 (LLVM +fullfp16).
+  def self.arm_fp16? : Bool
+    FEATURES.fp16? && FEATURES.neon?
+  end
+
+  # Track 4: AArch64 FEAT_BF16 (bfcvtn / bfdot; requires baseline NEON).
+  def self.arm_bf16? : Bool
+    FEATURES.bf16? && FEATURES.neon?
+  end
+
+  # ARMv8.2-A FEAT_DotProd (udot/sdot). Requires baseline NEON.
+  def self.dotprod? : Bool
+    FEATURES.dotprod? && FEATURES.neon?
+  end
+
+  # ARMv8.6-A FEAT_I8MM (usdot). Requires baseline NEON.
+  def self.i8mm? : Bool
+    FEATURES.i8mm? && FEATURES.neon?
+  end
+
+  # ARMv8.2-A SVE and ARMv9 SVE2.
+  def self.sve? : Bool
+    FEATURES.sve? && FEATURES.neon?
+  end
+
+  def self.sve2? : Bool
+    FEATURES.sve2? && sve?
+  end
+
+  def self.supported?(backend : SIMD::Backend) : Bool
+    case backend
+    when .auto?   then true
+    when .scalar? then true
+    when .sse2?   then FEATURES.sse2?
+    when .avx2?   then FEATURES.avx2?
+    when .neon?   then FEATURES.neon?
+    else               false
+    end
+  end
+
+  def self.best : SIMD::Backend
+    if FEATURES.avx2?
+      SIMD::Backend::AVX2
+    elsif FEATURES.sse2?
+      SIMD::Backend::SSE2
+    elsif FEATURES.neon?
+      SIMD::Backend::NEON
+    else
+      SIMD::Backend::Scalar
+    end
+  end
+
+  # Auto is a size-dependent policy, while explicit backend values bypass
+  # thresholds for differential testing and specialist consumers.
+  def self.resolve(requested : SIMD::Backend, length : Int32, minimum : Int32) : SIMD::Backend
+    raise ArgumentError.new("SIMD length must be non-negative (got #{length})") if length < 0
+    raise ArgumentError.new("SIMD minimum must be non-negative (got #{minimum})") if minimum < 0
+    if requested.auto?
+      return SIMD::Backend::Scalar if length < minimum
+      # Tiny 128-bit inputs are better served by one narrow register; avoid
+      # AVX2 setup until there is at least a full 256-bit input block.
+      return SIMD::Backend::AVX2 if FEATURES.avx2? && length.to_i64 >= minimum.to_i64 * 2_i64
+      return SIMD::Backend::SSE2 if FEATURES.sse2?
+      return SIMD::Backend::NEON if FEATURES.neon?
+      SIMD::Backend::Scalar
+    else
+      validate!(requested)
+      requested
+    end
+  end
+
+  def self.validate!(backend : SIMD::Backend) : Nil
+    raise ArgumentError.new("unsupported SIMD backend for this CPU/OS: #{backend}") unless supported?(backend)
+  end
+end

@@ -1,0 +1,68 @@
+    # R50: EVEX pass. VEX-only forms become their AVX-512 equivalents:
+    # compares write k1 and are expanded back to canonical lane masks
+    # (an all-ones idiom becomes vpternlogd), vpblendvb selects through
+    # k1, bitwise ops and moves take an element-size suffix. A form with no
+    # mapping fails the compile instead of assembling a wrong kernel.
+    {% if avx512 %}
+      {% body = body.gsub(/vpcmpeq[bwdq] (%[xyz]mm\d+), \1, \1/, "vpternlogd $$0xff, \\1, \\1, \\1") %}
+      {% body = body.gsub(/vpcmp(eq|gt)([bwdq]) ([^,\s]+), ([^,\s]+), ([^,\s]+)/, "vpcmp\\1\\2 \\3, \\4, %k1\nvpmovm2\\2 %k1, \\5") %}
+      # A mask expanded from k1 and read straight back into k1 at the same
+      # element width is the same k1: drop the round trip, and the expansion
+      # too when the mask vector has no later reader (marked "# dies" by
+      # its last use).
+      {% body = body.gsub(/vpmovm2([bwdq]) %k1, (%zmm\d+)\n((?:#[^\n]*\n)*)vpmov\g{1}2m \2, %k1 # dies\n/, "\\3") %}
+      {% body = body.gsub(/vpmovm2([bwdq]) %k1, (%zmm\d+)\n((?:#[^\n]*\n)*)vpmov\g{1}2m \2, %k1(?: # dies)?\n/, "vpmovm2\\1 %k1, \\2\n\\3") %}
+      # The same holds further apart while neither k1 nor the mask vector
+      # is written in between (a label resets this, so loop back edges and
+      # jump targets never assume k1).
+      {% k1_holds = "" %}
+      {% kept = [] of StringLiteral %}
+      {% for line in body.split("\n") %}
+        {% t = line.strip.split(" # ")[0] %}
+        {% parts = t.split(", ") %}
+        {% head = parts[0].split(" ") %}
+        {% target = parts[parts.size - 1].split("{")[0] %}
+        {% if t.empty? || t.starts_with?("#") %}
+          {% kept << line %}
+        {% elsif t.ends_with?(":") %}
+          {% k1_holds = "" %}{% kept << line %}
+        {% elsif parts.size == 2 && head.size == 2 && head[0].size == 8 && head[0].starts_with?("vpmov") && head[0].ends_with?("2m") && target == "%k1" && k1_holds == "#{head[0][5..5].id} #{head[1].id}" %}
+          # dropped: k1 already holds this mask
+        {% else %}
+          {% kept << line %}
+          {% if parts.size == 2 && head.size == 2 && head[0].size == 8 && head[0].starts_with?("vpmovm2") && head[1] == "%k1" %}
+            {% k1_holds = "#{head[0][7..7].id} #{target.id}" %}
+          {% elsif target.starts_with?("%k1") %}
+            {% k1_holds = "" %}
+          {% elsif k1_holds != "" && target =~ /^%[xyz]mm\d+$/ && k1_holds.split(" ")[1] =~ /^%[xyz]mm\d+$/ && target.split("mm")[1] == k1_holds.split(" ")[1].split("mm")[1] %}
+            {% k1_holds = "" %}
+          {% elsif k1_holds != "" && k1_holds.ends_with?(" #{target.id}") %}
+            {% k1_holds = "" %}
+          {% end %}
+        {% end %}
+      {% end %}
+      {% body = kept.join("\n") %}
+      {% body = body.gsub(/ # dies\n/, "\n").gsub(/ # dies$/, "") %}
+      {% if body =~ /\b(?:vpmovmskb|vpblendd|vpblendvb|vpacksswb|vperm2i128|vinserti128|vptest|vpsign[bwd]|vpxor|vpand|vpandn|vpor|vmovdq[au]|vbroadcasti128)\b|\bvextracti128 \$\$1, %zmm/ %}
+        {% raise "SIMD kernel: #{name.id} :avx512 integer lowering not implemented for this graph (needs an EVEX form of a VEX-only AVX2 instruction)" %}
+      {% end %}
+      # R53 verification hook: with SIMD_TEST_HIGH_REGISTERS=1 at compile
+      # time every register number r becomes (r + 16) mod 32, so each
+      # instruction the kernel uses is assembled with zmm16-zmm31 as well
+      # (LLVM rejects a VEX-only form there) and the specs run that way.
+      {% if env("SIMD_TEST_HIGH_REGISTERS") == "1" %}
+        {% for k in 0...32 %}
+          {% r = 31 - k %}
+          {% for w in ["x", "y", "z"] %}
+            {% body = body.split("%#{w.id}mm#{r}").join("%#{w.id}mmR#{(r + 16) % 32}") %}
+          {% end %}
+        {% end %}
+        {% body = body.split("mmR").join("mm") %}
+        {% used = used.map { |r| (r + 16) % 32 } %}
+      {% end %}
+      # R53: registers 16-31 have only EVEX encodings. A 128-bit extract
+      # or a movd/movq (written in the legacy SSE form) that touches one
+      # takes the EVEX form; with zmm0-zmm15 the code stays as before.
+      {% body = body.gsub(/\bvextracti128 (?=[^\n]*%[xyz]mm(?:1[6-9]|2[0-9]|3[01])\b)/, "vextracti32x4 ") %}
+      {% body = body.gsub(/(^|\n)mov([dq]) (?=[^\n]*%xmm(?:1[6-9]|2[0-9]|3[01])\b)/, "\\1vmov\\2 ") %}
+    {% end %}

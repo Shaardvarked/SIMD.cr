@@ -1,0 +1,116 @@
+        {% elsif op == "cmp_eq" %}
+          {% if element_bytes == 8 && isa == :sse2 && !sse41 %}
+            {% s = "%xmm#{scratch}" %}
+            {% if d == b %}
+              {% instructions << "pcmpeqd #{a.id}, #{d.id}\npshufd $$0xb1, #{d.id}, #{s.id}\npand #{s.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+              {% instructions << "pcmpeqd #{b.id}, #{d.id}\npshufd $$0xb1, #{d.id}, #{s.id}\npand #{s.id}, #{d.id}" %}
+            {% end %}
+          {% else %}
+            {% opcode = element_bytes == 8 ? "pcmpeqq" : (element_bytes == 4 ? "pcmpeqd" : (element_bytes == 2 ? "pcmpeqw" : "pcmpeqb")) %}
+            {% if isa == :avx2 %}
+              {% instructions << "v#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
+            {% elsif d == b %}
+              {% instructions << "#{opcode.id} #{a.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+              {% instructions << "#{opcode.id} #{b.id}, #{d.id}" %}
+            {% end %}
+          {% end %}
+        {% elsif op == "cmp_lt_signed" || op == "cmp_gt_signed" %}
+          {% if element_bytes == 8 && isa == :sse2 %}
+            {% x = op == "cmp_lt_signed" ? b : a %}
+            {% y = op == "cmp_lt_signed" ? a : b %}
+            {% s1 = "%xmm#{scratch}" %}{% s2 = "%xmm#{scratch2}" %}
+            {% instructions << "movdqa #{y.id}, #{s1.id}\npsubq #{x.id}, #{s1.id}\nmovdqa #{x.id}, #{s2.id}\npcmpeqd #{y.id}, #{s2.id}\npand #{s2.id}, #{s1.id}" %}
+            {% instructions << "movdqa #{x.id}, #{d.id}" unless d == x %}
+            {% instructions << "pcmpgtd #{y.id}, #{d.id}\npor #{s1.id}, #{d.id}\npsrad $$31, #{d.id}\npshufd $$0xf5, #{d.id}, #{d.id}" %}
+          {% else %}
+            {% opcode = element_bytes == 8 ? "pcmpgtq" : (element_bytes == 4 ? "pcmpgtd" : (element_bytes == 2 ? "pcmpgtw" : "pcmpgtb")) %}
+            {% if op == "cmp_lt_signed" %}
+              {% if isa == :avx2 %}
+                {% instructions << "v#{opcode.id} #{a.id}, #{b.id}, #{d.id}" %}
+              {% else %}
+                {% instructions << "movdqa #{b.id}, #{d.id}" unless d == b %}
+                {% instructions << "#{opcode.id} #{a.id}, #{d.id}" %}
+              {% end %}
+            {% else %}
+              {% if isa == :avx2 %}
+                {% instructions << "v#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
+              {% else %}
+                {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+                {% instructions << "#{opcode.id} #{b.id}, #{d.id}" %}
+              {% end %}
+            {% end %}
+          {% end %}
+        {% elsif op == "cmp_lt_unsigned" || op == "cmp_gt_unsigned" %}
+          {% sign = "#{prefix.id}#{unsigned_sign}" %}
+          {% tmp = "#{prefix.id}#{scratch}" %}
+          {% opcode = element_bytes == 8 ? "pcmpgtq" : (element_bytes == 4 ? "pcmpgtd" : (element_bytes == 2 ? "pcmpgtw" : "pcmpgtb")) %}
+          {% if avx512 %}
+            # R50: native unsigned compare (1 = LT, 6 = NLE) into k1.
+            {% ws = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
+            {% instructions << "vpcmpu#{ws.id} $$#{op == "cmp_lt_unsigned" ? 1 : 6}, #{b.id}, #{a.id}, %k1\nvpmovm2#{ws.id} %k1, #{d.id}" %}
+          {% elsif element_bytes == 8 && isa == :sse2 %}
+            {% x = op == "cmp_lt_unsigned" ? b : a %}
+            {% y = op == "cmp_lt_unsigned" ? a : b %}
+            {% s1 = "%xmm#{scratch}" %}{% s2 = "%xmm#{scratch2}" %}
+            {% instructions << "movdqa #{y.id}, #{s1.id}\npsubq #{x.id}, #{s1.id}\nmovdqa #{x.id}, #{s2.id}\npcmpeqd #{y.id}, #{s2.id}\npand #{s2.id}, #{s1.id}" %}
+            {% instructions << "movdqa #{y.id}, #{s2.id}\npxor #{sign.id}, #{s2.id}" %}
+            {% instructions << "movdqa #{x.id}, #{d.id}" unless d == x %}
+            {% instructions << "pxor #{sign.id}, #{d.id}\npcmpgtd #{s2.id}, #{d.id}\npor #{s1.id}, #{d.id}\npsrad $$31, #{d.id}\npshufd $$0xf5, #{d.id}, #{d.id}" %}
+          {% elsif isa == :avx2 %}
+            {% instructions << "#{pxor_op.id} #{sign.id}, #{b.id}, #{tmp.id}\n#{pxor_op.id} #{sign.id}, #{a.id}, #{d.id}" %}
+            {% instructions << (op == "cmp_lt_unsigned" ? "v#{opcode.id} #{d.id}, #{tmp.id}, #{d.id}" : "v#{opcode.id} #{tmp.id}, #{d.id}, #{d.id}") %}
+          {% else %}
+            {% instructions << "movdqa #{b.id}, #{tmp.id}\npxor #{sign.id}, #{tmp.id}" %}
+            {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+            {% instructions << "pxor #{sign.id}, #{d.id}" %}
+            {% if op == "cmp_lt_unsigned" %}
+              {% instructions << "#{opcode.id} #{d.id}, #{tmp.id}\nmovdqa #{tmp.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "#{opcode.id} #{tmp.id}, #{d.id}" %}
+            {% end %}
+          {% end %}
+        {% elsif op == "bit_not" || op == "mask_not" %}
+          # A new register is compulsory: the all-ones construction clobbers
+          # its destination before the incoming value is consumed.
+          {% instructions << (isa == :avx2 ? "vpcmpeqd #{d.id}, #{d.id}, #{d.id}\n#{pxor_op.id} #{a.id}, #{d.id}, #{d.id}" : "pcmpeqd #{d.id}, #{d.id}\npxor #{a.id}, #{d.id}") %}
+        {% elsif ["bit_and", "bit_or", "bit_xor", "mask_and", "mask_or", "mask_xor"].includes?(op) %}
+          # Masks are all-ones lanes on x86, so mask logic is vector logic.
+          {% opcode = op.ends_with?("_and") ? "pand" : (op.ends_with?("_or") ? "por" : "pxor") %}
+          {% if isa == :avx2 %}
+            {% vex_op = op.ends_with?("_and") ? pand_op : (op.ends_with?("_or") ? por_op : pxor_op) %}
+            {% instructions << "#{vex_op.id} #{b.id}, #{a.id}, #{d.id}" %}
+          {% elsif d == b %}
+            {% instructions << "#{opcode.id} #{a.id}, #{d.id}" %}
+          {% else %}
+            {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+            {% instructions << "#{opcode.id} #{b.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "mask_and_not" || op == "bit_and_not" %}
+          {% if isa == :avx2 %}{% instructions << "#{pandn_op.id} #{a.id}, #{b.id}, #{d.id}" %}
+          {% else %}
+            {% instructions << "movdqa #{b.id}, #{d.id}" unless d == b %}
+            {% instructions << "pandn #{a.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "choose" %}
+          {% c = "#{prefix.id}#{nodes[args[2]][:reg]}" %}
+          {% if args[1] == args[2] %}
+            {% instructions << "#{mov_a.id} #{b.id}, #{d.id}" unless d == b %}
+          {% elsif avx512 %}
+            # R50: the same selection through k1, one bit per element, so a
+            # mask straight from a comparison needs no expansion at all.
+            {% es = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
+            {% instructions << "vpmov#{es.id}2m #{a.id}, %k1#{(nodes[args[0]][:last] == id ? " # dies" : "").id}\nvpblendm#{es.id} #{b.id}, #{c.id}, #{d.id}{%k1}" %}
+          {% elsif isa == :avx2 %}
+            # Canonical predicates have every byte 0x00 or 0xff, precisely
+            # VPBLENDVB's sign-bit selection contract. Four-operand AVX2
+            # leaves both vector inputs usable, and the destination may
+            # alias either input at its final SSA use.
+            {% instructions << "vpblendvb #{a.id}, #{b.id}, #{c.id}, #{d.id}" %}
+          {% else %}
+            {% instructions << "movdqa #{b.id}, #{d.id}" unless d == b %}
+            {% instructions << "pxor #{c.id}, #{d.id}\npand #{a.id}, #{d.id}\npxor #{c.id}, #{d.id}" %}
+          {% end %}

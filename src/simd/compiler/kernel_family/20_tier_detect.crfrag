@@ -1,0 +1,319 @@
+    # The integer ops (kernel_compiler.cr) and the float compiler's.
+    {% family_store_ops = float_element ? (::SIMD::KernelCompiler::STORE_OPS + ["store_round"]) : ::SIMD::KernelCompiler::STORE_OPS %}
+    {% family_terminal_ops = ::SIMD::KernelCompiler::TERMINAL_OPS + ["sum_float", "dot_float"] %}
+    {% uses_lzcnt = false %}
+    {% uses_tzcnt = false %}
+    {% uses_var_shift_rot = false %}
+    {% uses_rot16 = false %}
+    {% for ir in ir_stmts %}
+      {% op_name = ir[:op] %}
+      {% ir_args = ir[:args] %}
+      {% if !float_element && op_name == "store_round" %}
+        {% ir[:source].raise "SIMD family: store_round is a Float32/Float64 operation; pass element_type: Float32 or element_type: Float64" %}
+      {% end %}
+      {% if int_mixed %}
+        {% widen_copy = false unless ["load", "store"].includes?(op_name) %}
+      {% end %}
+      {% stores += 1 if family_store_ops.includes?(op_name) %}
+      {% if op_name == "store_lanes" && ir_args.size >= 1 && ir_args[0].is_a?(SymbolLiteral) %}
+        {% store_lane_counts[ir_args[0].id.stringify] = ir_args.size - 1 %}
+      {% end %}
+      {% if family_terminal_ops.includes?(op_name) %}
+        {% terminals += 1 %}
+        {% terminal = op_name %}
+      {% end %}
+      {% packed_store = true if op_name == "store_packed" %}
+      {% if op_name == "load_lane" && ir_args.size == 3 && ir_args[2].is_a?(NumberLiteral) && ir_args[0].is_a?(SymbolLiteral) %}
+        {% _ll_count = (ir_args[2].stringify =~ /^(?:0|[1-9][0-9]{0,2})$/) ? ir_args[2].stringify.to_i : -1 %}
+        {% _ll_lane = (ir_args[1].is_a?(NumberLiteral) && ir_args[1].stringify =~ /^(?:0|[1-9][0-9]{0,2})$/) ? ir_args[1].stringify.to_i : -1 %}
+        {% unless _ll_count >= 2 && _ll_count <= 4 && _ll_lane >= 0 && _ll_lane < _ll_count %}
+          {% ir[:source].raise "SIMD family: load_lane(source, lane, lanes) takes 2, 3 or 4 lanes and a lane number below that" %}
+        {% end %}
+        {% lane_counts[ir_args[0].id.stringify] = ir_args[2] %}
+        {% lane_picks[ir_args[0].id.stringify] = (lane_picks[ir_args[0].id.stringify] || [] of Nil) %}
+        {% lane_picks[ir_args[0].id.stringify] << ir_args[1].stringify unless lane_picks[ir_args[0].id.stringify].includes?(ir_args[1].stringify) %}
+      {% end %}
+      {% if op_name == "between" && ir_args.size == 3 %}
+        {% _b_lo_ok = ir_args[1].is_a?(SymbolLiteral) && ir_args[1].id.stringify =~ /^[a-z][a-z0-9_]*$/ && !["dst", "input", "yes", "no"].includes?(ir_args[1].id.stringify) && !(ir_args[1].id.stringify =~ /^(?:src|dst)_/) && params.keys.any? { |k| k.stringify == ir_args[1].id.stringify && param_types_norm[k.stringify] != "Bytes" && !param_types_norm[k.stringify].starts_with?("Slice(") } %}
+        {% _b_hi_ok = ir_args[2].is_a?(SymbolLiteral) && ir_args[2].id.stringify =~ /^[a-z][a-z0-9_]*$/ && !["dst", "input", "yes", "no"].includes?(ir_args[2].id.stringify) && !(ir_args[2].id.stringify =~ /^(?:src|dst)_/) && params.keys.any? { |k| k.stringify == ir_args[2].id.stringify && param_types_norm[k.stringify] != "Bytes" && !param_types_norm[k.stringify].starts_with?("Slice(") } %}
+        {% unless _b_lo_ok && _b_hi_ok %}
+          {% ir[:source].raise "SIMD family: between requires declared scalar bound symbols (e.g. between(x, :lo, :hi))" %}
+        {% end %}
+        {% ranges << {ir_args[1], ir_args[2]} %}
+      {% end %}
+      {% sse41_op = true if op_name == "byte_swap" || (op_name == "abs_wrap" && element_type_norm != "Int64") %}
+      {% uses_fma = true if ["mul_add_float", "mul_sub_float", "neg_mul_add_float"].includes?(op_name) %}
+      {% if op_name == "lookup16" || op_name == "lookup16_high" || op_name == "lookup64" %}
+        {% sse41_op = true %}{% sse2_missing_op = true %}
+      {% end %}
+      # R62: popcount's SSE2 kernel counts bits with shifts and masks; the
+      # SSE4.1 kernel uses the pshufb nibble table. Float roundings exist
+      # from SSE4.1 (roundps).
+      {% sse41_op = true if op_name == "popcount" %}
+      {% uses_lookup64 = true if op_name == "lookup64" %}
+      {% uses_popcount = true if op_name == "popcount" %}
+      {% if ["shl_var", "shr_var", "sar_var", "rotl_var", "rotr_var"].includes?(op_name) %}
+        {% uses_var_shift_rot = true %}{% sse2_missing_op = true %}
+      {% end %}
+      {% if op_name == "lzcnt" %}
+        {% uses_lzcnt = true %}{% sse41_op = true %}
+      {% elsif op_name == "tzcnt" %}
+        {% uses_tzcnt = true %}{% sse41_op = true %}
+      {% end %}
+      {% if ["rotl_const", "rotr_const", "rotl_var", "rotr_var"].includes?(op_name) && (element_type_norm == "UInt16" || element_type_norm == "Int16") %}
+        {% uses_rot16 = true %}
+      {% end %}
+      {% if ["floor_float", "ceil_float", "round_float", "trunc_float"].includes?(op_name) %}
+        {% sse41_op = true %}{% sse2_missing_op = true %}
+      {% end %}
+      {% sse41_op = true if op_name == "mul_wrap" && (element_type_norm == "UInt32" || element_type_norm == "Int32") %}
+      {% sse41_op = true if op_name == "cmp_eq" && (element_type_norm == "UInt64" || element_type_norm == "Int64") %}
+      {% sse41_op = true if op_name == "dot_widen" && element_type_norm == "Int32" %}
+      {% sse41_op = true if minmax_sse41 && ["min_reduce", "max_reduce", "min_value", "max_value", "clamp_value"].includes?(op_name) %}
+      {% if int_mixed %}
+        {% if op_name == "store_sat" && ir_args.size >= 1 %}
+          {% unless ir_args[0].is_a?(SymbolLiteral) %}
+            {% ir[:source].raise "SIMD family: store_sat destination must be a symbol (e.g. :dst), got #{ir_args[0]}" %}
+          {% end %}
+          {% sat_sse41 = true if element_type_norm == "UInt32" || (element_type_norm == "Int32" && param_types_norm[ir_args[0].id.stringify] == "Slice(UInt16)") %}
+        {% end %}
+        {% plain_store = true if op_name == "store" %}
+      {% end %}
+      {% has_any_store = true if op_name.starts_with?("store") %}
+      {% if float_element %}
+        {% float_no_avx512 = true if ["div_float", "sqrt_float", "rsqrt_float"].includes?(op_name) %}
+        {% float_store_sat = true if op_name == "store_sat" %}
+        {% float_store_int = true if ["store_sat", "store_round", "store_trunc"].includes?(op_name) %}
+      {% end %}
+    {% end %}
+    # R65: an integer graph may store to several destinations (:dst and
+    # :dst_<name>, one store each); float graphs keep one store.
+    {% extra_dests = params.keys.select { |key| key.stringify =~ /^dst_[a-z][a-z0-9_]*$/ && (param_types_norm[key.stringify] == "Bytes" || param_types_norm[key.stringify].starts_with?("Slice(")) } %}
+    {% multi_dest = !extra_dests.empty? %}
+    {% if stores > 1 && !multi_dest %}
+      {% block.body.raise "SIMD family: at most one store and one final reduction, with at least one output, are required (declare dst_<name> destinations to store more than once)" %}
+    {% end %}
+    {% if stores > 1 && (float_element || packed_store) %}
+      {% block.body.raise "SIMD family: #{(packed_store ? "a packed store" : "a float graph").id} takes one store: several destinations need an integer graph with store, store_trunc or store_sat" %}
+    {% end %}
+    {% unless terminals <= 1 && (stores >= 1 || terminals == 1) %}
+      {% found = terminals > 1 ? "this graph has #{terminals} final reductions" : "this graph has no store and no final reduction" %}
+      {% block.body.raise "SIMD family: at most one store and one final reduction, with at least one output, are required (#{found.id})" %}
+    {% end %}
+    {% if (stores >= 1) != params.keys.any? { |key| key.stringify == "dst" } %}
+      {% params.raise "SIMD family: dst declaration must match a store effect" %}
+    {% end %}
+    {% if stores != 1 + extra_dests.size && stores > 0 %}
+      {% params.raise "SIMD family: #{stores} stores for #{1 + extra_dests.size} declared destinations (dst#{extra_dests.map { |k| ", " + k.stringify }.join("").id}): each destination takes exactly one store" %}
+    {% end %}
+    {% if packed_store && !flag?(:x86_64) && !flag?(:aarch64) %}
+      {% name.raise "SIMD family: packed generated families currently require x86-64 or AArch64" %}
+    {% end %}
+    {% if packed_store %}
+      {% unless params.keys.any? { |key| key.stringify == "dst" && ["Bytes", "Slice(UInt8)"].includes?(param_types_norm[key.stringify]) } %}
+        {% params.raise "SIMD family: packed destination must be Bytes" %}
+      {% end %}
+    {% end %}
+    {% scalar_name = (":" + name.id.stringify + "_scalar").id %}
+    {% sse_name = (":" + name.id.stringify + "_sse2").id %}
+    {% neon_name = (":" + name.id.stringify + "_neon").id %}
+    {% neon_dotprod_name = (":" + name.id.stringify + "_neon_dotprod").id %}
+    {% neon_i8mm_name = (":" + name.id.stringify + "_neon_i8mm").id %}
+    {% avx_name = (":" + name.id.stringify + "_avx2").id %}
+    {% scalar_call = (name.id.stringify + "_scalar").id %}
+    {% sse_call = (name.id.stringify + "_sse2").id %}
+    {% neon_call = (name.id.stringify + "_neon").id %}
+    {% neon_dotprod_call = (name.id.stringify + "_neon_dotprod").id %}
+    {% neon_i8mm_call = (name.id.stringify + "_neon_i8mm").id %}
+    {% avx_call = (name.id.stringify + "_avx2").id %}
+    {% sse41_name = (":" + name.id.stringify + "_sse41").id %}
+    {% sse41_call = (name.id.stringify + "_sse41").id %}
+    {% avx512_name = (":" + name.id.stringify + "_avx512").id %}
+    {% avx512_call = (name.id.stringify + "_avx512").id %}
+    {% avx512_vnni_name = (":" + name.id.stringify + "_avx512_vnni").id %}
+    {% avx512_vnni_call = (name.id.stringify + "_avx512_vnni").id %}
+    {% avx2_vnni_name = (":" + name.id.stringify + "_avx2_vnni").id %}
+    {% avx2_vnni_call = (name.id.stringify + "_avx2_vnni").id %}
+    {% avx512_ext_name = (":" + name.id.stringify + "_avx512_ext").id %}
+    {% avx512_ext_call = (name.id.stringify + "_avx512_ext").id %}
+    # R65: a graph that stores to two or more destinations runs its scalar
+    # projection on the SSE2 and SSE4.1 tiers. Its 16-byte kernel alternates
+    # destinations every 16 bytes and measured 0.62-0.87x the projection
+    # (sums and differences, min and max planes, a saturating and a
+    # truncating plane with a sum) from 4,096 elements, and ties it beyond L1
+    # at best (docs/R65-MULTI-OUTPUT.md). AVX2 and AVX-512 keep their kernels.
+    # R66: deinterleaving uses pshufb, and so does R68's three-plane
+    # interleaving store (two and four planes interleave with SSE2 unpacks).
+    # An interleaved destination holds lanes * n elements (checked with the
+    # interleaved sources).
+    {% pshufb_lanes = !lane_counts.empty? || store_lane_counts.values.includes?(3) %}
+    {% lanes_used = !lane_counts.empty? || !store_lane_counts.empty? %}
+    # R66: a graph that reads one lane of each interleaved source, every
+    # source having 2 or 4 lanes, runs its scalar projection under Auto on
+    # x86-64. LLVM vectorises a power-of-two stride with shifts and packs,
+    # and one plane of 2 or 4 (a byte of four, a UInt32 of two, a byte of
+    # four added to a plain source) measured 0.52-1.1x the projection on
+    # SSE4.1, AVX2 and AVX-512; one plane of three stays 2-6x faster.
+    {% sparse_lanes = !lane_counts.empty? && lane_counts.keys.all? { |k| (lane_counts[k] == 2 || lane_counts[k] == 4) && lane_picks[k].size == 1 } %}
+    # R66: an interleaved :input holds lanes * n elements; routing sizes are n.
+    {% n_expr = lane_counts["input"] ? "(input.size // #{lane_counts["input"]})" : "input.size" %}
+    # R64: a popcount graph that stores runs its scalar projection on the
+    # SSE2 tier. The SSE2 kernel is the shift-and-mask bit trick, which is
+    # what LLVM vectorises the projection's popcount into, and it measured
+    # 1-16% slower at every width, with one or two blocks per loop pass
+    # (docs/R64-SSE2-POPCOUNT.md). A popcount reduction (sum, count, max)
+    # keeps its SSE2 kernel, which is about 10x the projection.
+    {% elem_is_32_64 = ["UInt32", "Int32", "UInt64", "Int64"].includes?(element_type_norm) %}
+    {% uses_cd = uses_lzcnt && elem_is_32_64 %}
+    {% uses_vbmi2 = uses_rot16 %}
+    {% uses_popcount = true if uses_tzcnt || (uses_lzcnt && !elem_is_32_64) %}
+    {% popcount_store = uses_popcount && has_any_store %}
+    # R70: the SSE tiers, decided here from the facts above and nowhere else.
+    # The _sse2 entry is the scalar projection when an op has no SSE2
+    # lowering (lookups, float rounding), the graph deinterleaves or stores
+    # three planes (pshufb), uses FMA, saturates from 32 bits into a
+    # destination that needs SSE4.1 (R61), is a mixed graph with a plain
+    # store (R63), stores popcounts (R64) or stores to several destinations
+    # (R65).
+    {% sse2_scalar = sse2_missing_op || pshufb_lanes || uses_fma || sat_sse41 || plain_store || popcount_store || multi_dest %}
+    # A separate _sse41 kernel, which Auto calls on SSE4.1 hardware, exists
+    # when the graph needs pshufb for its lanes (it is then the SSE tier's
+    # only kernel), or has an op that lowers differently with SSE4.1 or is a
+    # mixed-width graph (R43, R46, R58, R61, R62), unless it only widens a
+    # copy (R63), stores to several destinations (R65) or uses FMA (R57).
+    {% use_sse41 = !uses_var_shift_rot && (pshufb_lanes || ((sse41_op || int_mixed) && !widen_copy && !multi_dest && !uses_fma)) %}
+    # R49: the AVX-512 kernel wins only for float graphs that store (sums and
+    # counts keep the fixed 32-partial order and gain nothing, and division
+    # and square root are slower at 512 bits). A saturating store gains at
+    # every size; other stores only while the call's data fits in L1
+    # (SIMD::CPU.l1d_bytes, from CPUID), since 512-bit streaming from L2 or
+    # memory is slower (docs/R49-AVX512.md).
+    # R56: with masked tails (float_kernel_compiler.cr) a float sum or dot
+    # also gains: a dot at every size (1.1-1.3x over AVX2 in and beyond
+    # cache, 1.6-2x below one block) and a sum while the input is at most
+    # 8 KiB (1.2-2x; beyond, AVX2's two loads per cycle win). For these and
+    # for stores that convert to integers, Auto calls the AVX-512 kernel from
+    # one element (sums, dots) or four (stores) instead of the SSE2 or Scalar
+    # kernels for short inputs (1.8-3.5x there); plain float stores keep
+    # SSE2 below 8 elements (AVX-512 was 0.6-0.9x). Counts keep AVX2 (0.9x).
+    {% use_avx512 = false %}
+    {% avx512_always = false %}
+    {% avx512_bytes = 0 %}
+    {% float_early = 0 %}
+    {% if float_family && stores == 0 && (terminal == "sum_float" || terminal == "dot_float") %}
+      {% use_avx512 = !float_no_avx512 %}
+      {% avx512_always = use_avx512 && terminal == "dot_float" %}
+      {% avx512_bytes = 8192 %} # the 8 KiB sum bound above
+      {% float_early = use_avx512 ? 1 : 0 %}
+    {% elsif float_family && stores == 0 && ["any_match", "first_match", "all_match"].includes?(terminal) %}
+      {% use_avx512 = !float_no_avx512 %}
+      {% avx512_always = true %}
+    {% end %}
+    {% if float_family && stores == 1 %}
+      {% use_avx512 = !float_no_avx512 %}
+      {% avx512_always = true if float_store_sat %}
+      {% float_early = 4 if float_store_int && !param_types_norm["dst"].includes?("Float") %}
+    {% end %}
+    # R50: every integer graph gets an AVX-512 kernel too (the AVX2 lowering
+    # on zmm registers, with native opmask compares and terminals). Auto uses
+    # it at every size for a reduction or a packed store (1.1-5x faster in
+    # cache and never slower beyond it, docs/R50-AVX512-INTEGER.md) and, as
+    # for floats, for a plain store only while the call's data fits in L1
+    # (1.2-1.7x there, 0.9-1.15x beyond). A counting graph also needs POPCNT.
+    {% int_avx512 = !float_family %}
+    {% avx512_popcnt = terminal == "count_match" %}
+    {% if int_avx512 %}{% use_avx512 = true %}{% avx512_always = stores == 0 || packed_store %}{% end %}
+    # R68: interleaving stores of two or four planes run AVX2 under Auto,
+    # not AVX-512: in L1 the ymm kernel measured 1.1-1.3x the zmm one (bytes,
+    # 16-bit and 32-bit pairs and quads, an RGBA swap) and beyond L1 they
+    # tie. Three planes keep AVX-512 within L1 (0.9-1.2x AVX2 there).
+    # Four planes from plain sources (no interleaved source) run the 16-byte
+    # unpack kernel once the call's data no longer fits in L1: the ymm and zmm
+    # kernels measured 0.82-1.27x the scalar loop there and the 16-byte
+    # kernel 1.0-1.56x (docs/R68-INTERLEAVE-STORES.md). A swap, which reads
+    # four lanes with pshufb, keeps AVX2 (2.7x the loop at 64K pixels).
+    {% use_avx512 = false if !store_lane_counts.empty? && !store_lane_counts.values.includes?(3) %}
+    {% store4_narrow = store_lane_counts.values.includes?(4) && lane_counts.empty? %}
+    # R58: Int8 and u8 x i8 dot products get them too, with the same
+    # thresholds (measured: VNNI ties plain AVX2 at 64-112 elements and wins
+    # from 128, 1.5-3.5x from 256; docs/R58-INT8.md).
+    # R52: a UInt8 dot product also gets vpdpbusd kernels (AVX512-VNNI on
+    # zmm, AVX-VNNI on ymm). Auto prefers the AVX-512 one from 28 elements
+    # (below that one masked block is slower than R51's scalar loop) and the
+    # AVX2 one from 128 elements, where it stops losing to plain AVX2 on
+    # short inputs (docs/R52-VNNI.md). `vnni: false` keeps
+    # R51's kernels only. Explicit backends never select a VNNI kernel.
+    {% use_vnni = vnni && int_avx512 && terminal == "dot_widen" && (element_type_norm == "UInt8" || element_type_norm == "Int8") %}
+    {% use_neon_dotprod = vnni && !float_family && terminal == "dot_widen" && (element_type_norm == "UInt8" || element_type_norm == "Int8") && !byte_mixed %}
+    {% use_neon_i8mm = vnni && !float_family && terminal == "dot_widen" && byte_mixed %}
+    {% element_sizes = {"Bytes" => 1, "Slice(UInt8)" => 1, "Slice(Int8)" => 1, "Slice(Int16)" => 2, "Slice(UInt16)" => 2, "Slice(Int32)" => 4, "Slice(UInt32)" => 4, "Slice(Int64)" => 8, "Slice(UInt64)" => 8, "Slice(Float32)" => 4, "Slice(Float64)" => 8} %}
+    {% bytes_per_element = 0 %}
+    {% for key in params.keys %}{% bytes_per_element += (element_sizes[param_types_norm[key.stringify]] || 0) * (lane_counts[key.id.stringify] || store_lane_counts[key.id.stringify] || 1) %}{% end %}
+    {% if bytes_per_element == 0 %}
+      {% params.raise "SIMD family: at least one supported Slice or Bytes parameter is required (input was #{params[:input].id})" %}
+    {% end %}
+    {% lane_count = element_type_norm == "UInt8" || element_type_norm == "Int8" ? 16 : ((element_type_norm == "UInt32" || element_type_norm == "Int32" || element_type_norm == "Float32") ? 4 : ((element_type_norm == "Float64" || element_type_norm == "UInt64" || element_type_norm == "Int64") ? 2 : 8)) %}
+    # R59: Auto routing for short integer inputs on AVX-512 hosts, kept only
+    # where an A/B against checkpoint 62 won (docs/R59-AUTO.md).
+    # - A count, search, any or all graph (no store) runs the AVX-512 kernel
+    #   from its masked-tail minimum (6 elements) instead of the scalar loop
+    #   or SSE2 (1.5-2.3x for bytes from 6 to 31 elements).
+    # - A byte reduction runs SSE2 (or SSE4.1) below 128 elements, a byte dot
+    #   below 64 unless AVX512-VNNI runs it, where AVX2 and AVX-512 blocks
+    #   leave long remainders (1.2-1.6x).
+    # - A u8 x i8 dot runs AVX512-VNNI from 16 elements (no bias correction,
+    #   so one masked block beats SSE2).
+    {% masked_tail_min = (element_type_norm == "UInt64" || element_type_norm == "Int64") ? 2 : 6 %}
+    {% match_early = 0 %}
+    {% if int_avx512 && stores == 0 && ["count_match", "first_match", "any_match", "all_match"].includes?(terminal) %}
+      {% match_early = masked_tail == true ? masked_tail_min : (masked_tail.is_a?(NumberLiteral) ? masked_tail : 0) %}
+    {% end %}
+    {% int_reduction = int_avx512 && stores == 0 && ["sum_wrap", "sum_widen", "dot_widen", "min_reduce", "max_reduce"].includes?(terminal) %}
+    {% byte_cut = 0 %}
+    {% if int_reduction && lane_count == 16 %}
+      {% byte_dot_cut = 64 %}
+      {% byte_sum_cut = 128 %}
+      {% byte_cut = terminal == "dot_widen" ? byte_dot_cut : byte_sum_cut %}
+    {% end %}
+    # Element counts where Auto starts the VNNI kernels (R52, R58 above).
+    {% vnni_zmm_min = 28 %}
+    {% vnni_ymm_min = 128 %}
+    {% vnni_min = byte_mixed ? 16 : vnni_zmm_min %}
+    # R62: a lookup64 or popcount graph also gets an _avx512_ext kernel with
+    # vpermb (AVX512-VBMI) and vpopcntb/w/d (AVX512-BITALG, -VPOPCNTDQ).
+    # Auto calls it wherever it would call the _avx512 kernel and the CPU
+    # has the features (docs/R62-SMALL-OPS.md); explicit backends never do.
+    {% use_ext = int_avx512 && (uses_lookup64 || uses_popcount || uses_cd || uses_vbmi2) %}
+    # A lookup64 store is shuffle-bound (four pshufb per vector, or one
+    # vpermb), so its AVX-512 kernels win beyond L1 too: 1.25x (plain) and
+    # 1.4x (VBMI) over AVX2 at 64K-256K elements and 1.15x at 1M. Auto calls
+    # them at every size. A popcount store ties AVX2 beyond L1 and keeps
+    # R50's bound (docs/evidence/r62/benchmark/family-full.csv).
+    {% avx512_always = true if use_ext && uses_lookup64 %}
+    {% call_args = params.keys.map { |key| key.id.stringify }.join(", ") %}
+    {% ext_check = [uses_lookup64 ? "SIMD::CPU.avx512_vbmi?" : nil, uses_popcount ? "SIMD::CPU.avx512_popcnt?" : nil, uses_cd ? "SIMD::CPU.avx512_cd?" : nil, uses_vbmi2 ? "SIMD::CPU.avx512_vbmi2?" : nil].reject { |c| c == nil }.join(" && ") %}
+    # Auto's SSE call where a wider kernel is not worth it: the SSE4.1 kernel
+    # when there is one and the CPU has it.
+    {% sse_invoke = use_sse41 ? "SIMD::CPU.sse41? ? #{sse41_call}(#{call_args.id}) : #{sse_call}(#{call_args.id})" : "#{sse_call}(#{call_args.id})" %}
+    {% avx512_invoke = use_ext ? "(#{ext_check.id} ? #{avx512_ext_call}(#{call_args.id}) : #{avx512_call}(#{call_args.id}))" : "#{avx512_call}(#{call_args.id})" %}
+    {% tier_trace = trace == true %}
+    {% tier_vis = private_kernels ? :private : :public %}
+    {% if trace == true || trace == :family %}
+      {% family_tiers = ["scalar"] %}
+      {% if flag?(:x86_64) %}
+        {% family_tiers << (sse2_scalar ? "sse2(scalar)" : "sse2") %}
+        {% family_tiers << "sse41" if use_sse41 %}
+        {% family_tiers << "avx2" %}
+        {% family_tiers << "avx512" if use_avx512 %}
+        {% family_tiers << "avx512_ext" if use_ext %}
+        {% if use_vnni %}
+          {% family_tiers << "avx512_vnni" %}
+          {% family_tiers << "avx2_vnni" %}
+        {% end %}
+      {% elsif flag?(:aarch64) %}
+        {% family_tiers << "neon" %}
+        {% family_tiers << "neon_dotprod" if use_neon_dotprod %}
+        {% family_tiers << "neon_i8mm" if use_neon_i8mm %}
+      {% end %}
+      {{ puts "SIMD FAMILY #{name.id} element_type=#{element_type} tiers=#{family_tiers.join(",").id}" }}
+    {% end %}

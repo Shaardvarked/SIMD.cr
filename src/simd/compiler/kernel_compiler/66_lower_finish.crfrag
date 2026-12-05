@@ -1,0 +1,42 @@
+        {% end %}
+        {% if scratch >= 0 %}
+          {% unless owners[scratch] == -3 %}{% node[:source].raise "SIMD kernel: internal scratch ownership collision" %}{% end %}
+          {% owners[scratch] = -1 %}{% if trace %}{% allocation << "op #{id} scratch release #{prefix.id}#{scratch}" %}{% end %}
+        {% end %}
+        {% if op == "store_lanes" %}
+          {% for r in store_scratch %}
+            {% unless owners[r] == -3 %}{% node[:source].raise "SIMD kernel: internal store lane scratch ownership collision" %}{% end %}
+            {% owners[r] = -1 %}
+          {% end %}
+          {% if trace %}{% allocation << "op #{id} store lane scratch release #{store_scratch.map { |r| "#{prefix.id}#{r}" }.join(",").id}" %}{% end %}
+        {% end %}
+        {% if op == "load_lane" && lane_leader == id %}
+          {% for r in lane_scratch %}
+            {% unless owners[r] == -3 %}{% node[:source].raise "SIMD kernel: internal lane scratch ownership collision" %}{% end %}
+            {% owners[r] = -1 %}
+          {% end %}
+          {% if trace %}{% allocation << "op #{id} lane scratch release #{lane_scratch.map { |r| "#{prefix.id}#{r}" }.join(",").id}" unless lane_scratch.empty? %}{% end %}
+        {% end %}
+        {% if scratch2 >= 0 %}
+          {% unless owners[scratch2] == -3 %}{% node[:source].raise "SIMD kernel: internal second scratch ownership collision" %}{% end %}
+          {% owners[scratch2] = -1 %}{% if trace %}{% allocation << "op #{id} second scratch release #{prefix.id}#{scratch2}" %}{% end %}
+        {% end %}
+        {% if inv_copy >= 0 %}
+          {% unless owners[inv_copy] == -3 %}{% node[:source].raise "SIMD kernel: internal invariant-copy scratch ownership collision" %}{% end %}
+          {% owners[inv_copy] = -1 %}{% if trace %}{% allocation << "op #{id} invariant-copy scratch release #{prefix.id}#{inv_copy}" %}{% end %}
+        {% end %}
+        {% for input in args.uniq %}
+          {% r = nodes[input][:reg] %}
+          {% if nodes[input][:last] == id && nodes[input][:op] != "param" && nodes[input][:op] != "const_lit" %}
+            {% if owners[r] == input %}
+              {% owners[r] = -1 %}{% if trace %}{% allocation << "op #{id} release v#{input} #{prefix.id}#{r}" %}{% end %}
+            {% elsif !(result == r && owners[r] == id) %}
+              {% node[:source].raise "SIMD kernel: internal premature release of v#{input} at op #{id}" %}
+            {% end %}
+          {% end %}
+        {% end %}
+      {% else %}
+        {% if trace %}{% allocation << "v#{node[:id]} #{node[:name].id} eliminated (unreachable pure node)" %}{% end %}
+      {% end %}
+    {% end %}
+    {% for owner in owners %}{% if owner >= 0 || owner == -3 %}{% raise "SIMD kernel: internal live-register leak" %}{% end %}{% end %}

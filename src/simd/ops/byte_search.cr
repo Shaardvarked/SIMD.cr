@@ -1,0 +1,427 @@
+# High-leverage byte-set search and slice comparison. Read-only operations
+# never extend a load beyond the supplied slices; all indices are relative.
+module SIMD
+  # Finds the earliest byte equal to either needle, including duplicate needles.
+  def self.find_any2(input : Bytes, first : UInt8, second : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    selected = CPU.resolve(backend, input.size, 16)
+    case selected
+    when .sse2?
+      {% if flag?(:x86_64) %}
+        X86::SSE2.find_any2(input, first, second)
+      {% else %}
+        Scalar.find_any2(input, first, second)
+      {% end %}
+    when .avx2?
+      {% if flag?(:x86_64) %}
+        X86::AVX2.find_any2(input, first, second)
+      {% else %}
+        Scalar.find_any2(input, first, second)
+      {% end %}
+    when .neon?
+      {% if flag?(:aarch64) %}
+        ARM::NEON.find_any2(input, first, second)
+      {% else %}
+        Scalar.find_any2(input, first, second)
+      {% end %}
+    else
+      Scalar.find_any2(input, first, second)
+    end
+  end
+
+  # Finds the earliest byte equal to `first` or `second` in `input`'s raw UTF-8
+  # bytes (`String#to_slice`). Returns a 0-based byte offset (not a Unicode
+  # codepoint index), or `nil` if not found.
+  def self.find_any2(input : String, first : UInt8, second : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    find_any2(input.to_slice, first, second, backend: backend)
+  end
+
+  # Finds the earliest byte equal to any of three needles.
+  def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    selected = CPU.resolve(backend, input.size, 16)
+    case selected
+    when .sse2?
+      {% if flag?(:x86_64) %}
+        X86::SSE2.find_any3(input, first, second, third)
+      {% else %}
+        Scalar.find_any3(input, first, second, third)
+      {% end %}
+    when .avx2?
+      {% if flag?(:x86_64) %}
+        X86::AVX2.find_any3(input, first, second, third)
+      {% else %}
+        Scalar.find_any3(input, first, second, third)
+      {% end %}
+    when .neon?
+      {% if flag?(:aarch64) %}
+        ARM::NEON.find_any3(input, first, second, third)
+      {% else %}
+        Scalar.find_any3(input, first, second, third)
+      {% end %}
+    else
+      Scalar.find_any3(input, first, second, third)
+    end
+  end
+
+  # Finds the earliest byte equal to `first`, `second`, or `third` in `input`'s
+  # raw UTF-8 bytes (`String#to_slice`). Returns a 0-based byte offset (not a
+  # Unicode codepoint index), or `nil` if not found.
+  def self.find_any3(input : String, first : UInt8, second : UInt8, third : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    find_any3(input.to_slice, first, second, third, backend: backend)
+  end
+
+  # Requires equal-length slices. Does not mutate either input.
+  def self.first_mismatch(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Int32?
+    selected = CPU.resolve(backend, left.size, 16)
+    raise ArgumentError.new("length mismatch") unless left.size == right.size
+    case selected
+    when .sse2?
+      {% if flag?(:x86_64) %}
+        X86::SSE2.first_mismatch(left, right)
+      {% else %}
+        Scalar.first_mismatch(left, right)
+      {% end %}
+    when .avx2?
+      {% if flag?(:x86_64) %}
+        X86::AVX2.first_mismatch(left, right)
+      {% else %}
+        Scalar.first_mismatch(left, right)
+      {% end %}
+    when .neon?
+      {% if flag?(:aarch64) %}
+        ARM::NEON.first_mismatch(left, right)
+      {% else %}
+        Scalar.first_mismatch(left, right)
+      {% end %}
+    else
+      Scalar.first_mismatch(left, right)
+    end
+  end
+
+  # Finds the first differing byte between `left` and `right` over their raw
+  # UTF-8 bytes (`String#to_slice`). Requires equal byte sizes and returns a
+  # 0-based byte offset (not a Unicode codepoint index), or `nil` if equal.
+  def self.first_mismatch(left : String, right : String, *, backend : Backend = Backend::Auto) : Int32?
+    first_mismatch(left.to_slice, right.to_slice, backend: backend)
+  end
+
+  # Length mismatch is false, unlike first_mismatch which requires equal sizes.
+  # Validate explicit ISA selections even for unequal lengths.
+  def self.equal_bytes?(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Bool
+    raise ArgumentError.new("SIMD length must be non-negative (got #{left.size})") if left.size < 0
+    raise ArgumentError.new("SIMD length must be non-negative (got #{right.size})") if right.size < 0
+    CPU.validate!(backend) unless backend.auto?
+    return false unless left.size == right.size
+    first_mismatch(left, right, backend: backend).nil?
+  end
+
+  # Compares `left` and `right` for exact byte-wise equality over their raw
+  # UTF-8 bytes (`String#to_slice`).
+  def self.equal_bytes?(left : String, right : String, *, backend : Backend = Backend::Auto) : Bool
+    equal_bytes?(left.to_slice, right.to_slice, backend: backend)
+  end
+
+  # Finds the earliest byte inside the inclusive unsigned byte range. Invalid
+  # ranges are rejected instead of treated as wrapping classes.
+  def self.find_byte_range(input : Bytes, low : UInt8, high : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    raise ArgumentError.new("invalid byte range") if low > high
+    selected = CPU.resolve(backend, input.size, 16)
+    return nil if input.empty?
+    return 0 if low == 0_u8 && high == UInt8::MAX
+    return find_byte(input, low, backend: backend) if low == high
+    case selected
+    when .sse2?
+      {% if flag?(:x86_64) %}
+        X86::SSE2.find_byte_range(input, low, high)
+      {% else %}
+        Scalar.find_byte_range(input, low, high)
+      {% end %}
+    when .avx2?
+      {% if flag?(:x86_64) %}
+        X86::AVX2.find_byte_range(input, low, high)
+      {% else %}
+        Scalar.find_byte_range(input, low, high)
+      {% end %}
+    when .neon?
+      {% if flag?(:aarch64) %}
+        ARM::NEON.find_byte_range(input, low, high)
+      {% else %}
+        Scalar.find_byte_range(input, low, high)
+      {% end %}
+    else
+      Scalar.find_byte_range(input, low, high)
+    end
+  end
+
+  # Finds the earliest byte within the inclusive range `low..high` in `input`'s
+  # raw UTF-8 bytes (`String#to_slice`). Returns a 0-based byte offset (not a
+  # Unicode codepoint index), or `nil` if not found.
+  def self.find_byte_range(input : String, low : UInt8, high : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    find_byte_range(input.to_slice, low, high, backend: backend)
+  end
+
+  # Counts bytes inside the inclusive unsigned byte range. The result is an
+  # Int32, matching the shard's byte-count APIs and maximum supported slice
+  # size in this development lane.
+  def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8, *, backend : Backend = Backend::Auto) : Int32
+    raise ArgumentError.new("invalid byte range") if low > high
+    selected = CPU.resolve(backend, input.size, 16)
+    return input.size if low == 0_u8 && high == UInt8::MAX
+    return count_byte(input, low, backend: backend) if low == high
+    case selected
+    when .sse2?
+      {% if flag?(:x86_64) %}
+        X86::SSE2.count_byte_range(input, low, high)
+      {% else %}
+        Scalar.count_byte_range(input, low, high)
+      {% end %}
+    when .avx2?
+      {% if flag?(:x86_64) %}
+        X86::AVX2.count_byte_range(input, low, high)
+      {% else %}
+        Scalar.count_byte_range(input, low, high)
+      {% end %}
+    when .neon?
+      {% if flag?(:aarch64) %}
+        ARM::NEON.count_byte_range(input, low, high)
+      {% else %}
+        Scalar.count_byte_range(input, low, high)
+      {% end %}
+    else
+      Scalar.count_byte_range(input, low, high)
+    end
+  end
+
+  # Counts bytes within the inclusive range `low..high` in `input`'s raw UTF-8
+  # bytes (`String#to_slice`). Returns a byte count, not a Unicode codepoint
+  # count.
+  def self.count_byte_range(input : String, low : UInt8, high : UInt8, *, backend : Backend = Backend::Auto) : Int32
+    count_byte_range(input.to_slice, low, high, backend: backend)
+  end
+end
+
+module SIMD
+  # Finds the earliest byte in a scanner-facing ASCII class. Every class is
+  # deliberately ASCII-only: bytes >= 0x80 never match.
+  def self.find_byte_class(input : Bytes, byte_class : ByteClass, *, backend : Backend = Backend::Auto) : Int32?
+    Scalar.validate_byte_class!(byte_class)
+    selected = CPU.resolve(backend, input.size, 16)
+    case selected
+    when .sse2?
+      {% if flag?(:x86_64) %}
+        X86::SSE2.find_byte_class(input, byte_class)
+      {% else %}
+        Scalar.find_byte_class(input, byte_class)
+      {% end %}
+    when .avx2?
+      {% if flag?(:x86_64) %}
+        X86::AVX2.find_byte_class(input, byte_class)
+      {% else %}
+        Scalar.find_byte_class(input, byte_class)
+      {% end %}
+    when .neon?
+      {% if flag?(:aarch64) %}
+        ARM::NEON.find_byte_class(input, byte_class)
+      {% else %}
+        Scalar.find_byte_class(input, byte_class)
+      {% end %}
+    else
+      Scalar.find_byte_class(input, byte_class)
+    end
+  end
+
+  # Finds the earliest ASCII byte matching `byte_class` in `input`'s raw UTF-8
+  # bytes (`String#to_slice`). Returns a 0-based byte offset (not a Unicode
+  # codepoint index), or `nil` if not found.
+  def self.find_byte_class(input : String, byte_class : ByteClass, *, backend : Backend = Backend::Auto) : Int32?
+    find_byte_class(input.to_slice, byte_class, backend: backend)
+  end
+
+  # Counts bytes in a scanner-facing ASCII class.
+  def self.count_byte_class(input : Bytes, byte_class : ByteClass, *, backend : Backend = Backend::Auto) : Int32
+    Scalar.validate_byte_class!(byte_class)
+    selected = CPU.resolve(backend, input.size, 16)
+    case selected
+    when .sse2?
+      {% if flag?(:x86_64) %}
+        X86::SSE2.count_byte_class(input, byte_class)
+      {% else %}
+        Scalar.count_byte_class(input, byte_class)
+      {% end %}
+    when .avx2?
+      {% if flag?(:x86_64) %}
+        # This is an independently gated optimization, not an AVX2 guarantee.
+        # At shorter lengths the original SAD kernel avoids extra setup.
+        if input.size >= 4096 && !byte_class.ascii_digit? && CPU.popcnt?
+          X86::AVX2.count_byte_class_popcnt(input, byte_class)
+        else
+          X86::AVX2.count_byte_class(input, byte_class)
+        end
+      {% else %}
+        Scalar.count_byte_class(input, byte_class)
+      {% end %}
+    when .neon?
+      {% if flag?(:aarch64) %}
+        ARM::NEON.count_byte_class(input, byte_class)
+      {% else %}
+        Scalar.count_byte_class(input, byte_class)
+      {% end %}
+    else
+      Scalar.count_byte_class(input, byte_class)
+    end
+  end
+
+  # Counts ASCII bytes matching `byte_class` in `input`'s raw UTF-8 bytes
+  # (`String#to_slice`). Returns a byte count, not a Unicode codepoint count.
+  def self.count_byte_class(input : String, byte_class : ByteClass, *, backend : Backend = Backend::Auto) : Int32
+    count_byte_class(input.to_slice, byte_class, backend: backend)
+  end
+
+  # :nodoc:
+  private def self.find_any4_dispatch(haystack : Bytes, n0 : UInt8, n1 : UInt8, n2 : UInt8, n3 : UInt8, backend : Backend) : Int32?
+    selected = CPU.resolve(backend, haystack.size, 16)
+    case selected
+    when .sse2?
+      {% if flag?(:x86_64) %}
+        X86::SSE2.find_any4(haystack, n0, n1, n2, n3)
+      {% else %}
+        Scalar.find_any4(haystack, n0, n1, n2, n3)
+      {% end %}
+    when .avx2?
+      {% if flag?(:x86_64) %}
+        X86::AVX2.find_any4(haystack, n0, n1, n2, n3)
+      {% else %}
+        Scalar.find_any4(haystack, n0, n1, n2, n3)
+      {% end %}
+    when .neon?
+      {% if flag?(:aarch64) %}
+        ARM::NEON.find_any4(haystack, n0, n1, n2, n3)
+      {% else %}
+        Scalar.find_any4(haystack, n0, n1, n2, n3)
+      {% end %}
+    else
+      Scalar.find_any4(haystack, n0, n1, n2, n3)
+    end
+  end
+
+  # Finds the earliest byte in `haystack` equal to any byte in `needles`.
+  # Returns `nil` when either slice is empty or no byte matches.
+  def self.find_any_of(haystack : Bytes, needles : Bytes, *, backend : Backend = Backend::Auto) : Int32?
+    selected = CPU.resolve(backend, haystack.size, 16)
+    raise ArgumentError.new("SIMD length must be non-negative (got #{needles.size})") if needles.size < 0
+    return nil if haystack.empty? || needles.empty?
+    return find_byte(haystack, needles[0], backend: backend) if needles.size == 1
+    return find_any2(haystack, needles[0], needles[1], backend: backend) if needles.size == 2
+    return find_any3(haystack, needles[0], needles[1], needles[2], backend: backend) if needles.size == 3
+    if needles.size == 4
+      return find_any4_dispatch(haystack, needles[0], needles[1], needles[2], needles[3], backend)
+    end
+
+    bitmap = StaticArray(UInt64, 4).new(0_u64)
+    uniq = StaticArray(UInt8, 8).new(0_u8)
+    uniq_count = 0
+    needles.each do |b|
+      word_idx = (b >> 6).to_i32
+      bit = 1_u64 << (b & 63)
+      if (bitmap.unsafe_fetch(word_idx) & bit) == 0_u64
+        bitmap[word_idx] |= bit
+        uniq[uniq_count] = b if uniq_count < 8
+        uniq_count += 1
+      end
+    end
+
+    return find_byte(haystack, uniq[0], backend: backend) if uniq_count == 1
+    return find_any2(haystack, uniq[0], uniq[1], backend: backend) if uniq_count == 2
+    return find_any3(haystack, uniq[0], uniq[1], uniq[2], backend: backend) if uniq_count == 3
+    if uniq_count == 4
+      return find_any4_dispatch(haystack, uniq[0], uniq[1], uniq[2], uniq[3], backend)
+    end
+    return 0 if uniq_count == 256
+
+    if uniq_count <= 8
+      lo_lut = StaticArray(UInt8, 16).new(0_u8)
+      hi_lut = StaticArray(UInt8, 16).new(0_u8)
+      uniq_count.times do |k|
+        b = uniq.unsafe_fetch(k)
+        bit = 1_u8 << k
+        lo_lut[b & 0x0F] |= bit
+        hi_lut[b >> 4] |= bit
+      end
+      case selected
+      when .avx2?
+        {% if flag?(:x86_64) %}
+          X86::AVX2.find_any_nibble_exact(haystack, lo_lut, hi_lut, bitmap)
+        {% else %}
+          Scalar.find_any_of_bitmap(haystack, bitmap)
+        {% end %}
+      when .sse2?
+        {% if flag?(:x86_64) %}
+          CPU.ssse3? ? X86::SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut, hi_lut, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
+        {% else %}
+          Scalar.find_any_of_bitmap(haystack, bitmap)
+        {% end %}
+      when .neon?
+        {% if flag?(:aarch64) %}
+          ARM::NEON.find_any_nibble_exact(haystack, lo_lut, hi_lut, bitmap)
+        {% else %}
+          Scalar.find_any_of_bitmap(haystack, bitmap)
+        {% end %}
+      else
+        Scalar.find_any_of_bitmap(haystack, bitmap)
+      end
+    else
+      lo_lut = StaticArray(UInt8, 16).new(0_u8)
+      hi_lut = StaticArray(UInt8, 16).new(0_u8)
+      needles.each do |b|
+        bucket = (b >> 4) & 7
+        bit = 1_u8 << bucket
+        lo_lut[b & 0x0F] |= bit
+        hi_lut[b >> 4] |= bit
+      end
+      case selected
+      when .avx2?
+        {% if flag?(:x86_64) %}
+          X86::AVX2.find_any_nibble_verified(haystack, lo_lut, hi_lut, bitmap)
+        {% else %}
+          Scalar.find_any_of_bitmap(haystack, bitmap)
+        {% end %}
+      when .sse2?
+        {% if flag?(:x86_64) %}
+          CPU.ssse3? ? X86::SSE2.find_any_nibble_verified_ssse3(haystack, lo_lut, hi_lut, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
+        {% else %}
+          Scalar.find_any_of_bitmap(haystack, bitmap)
+        {% end %}
+      when .neon?
+        {% if flag?(:aarch64) %}
+          ARM::NEON.find_any_nibble_verified(haystack, lo_lut, hi_lut, bitmap)
+        {% else %}
+          Scalar.find_any_of_bitmap(haystack, bitmap)
+        {% end %}
+      else
+        Scalar.find_any_of_bitmap(haystack, bitmap)
+      end
+    end
+  end
+
+  # Finds the earliest byte in `haystack`'s raw UTF-8 bytes (`String#to_slice`)
+  # matching any individual UTF-8 byte of `needles` (each byte of `needles` is
+  # matched independently, not as multi-byte characters). Returns a 0-based
+  # byte offset (not a Unicode codepoint index), or `nil` if not found.
+  def self.find_any_of(haystack : String, needles : String, *, backend : Backend = Backend::Auto) : Int32?
+    find_any_of(haystack.to_slice, needles.to_slice, backend: backend)
+  end
+
+  # Finds the earliest byte in `haystack` matching any individual raw UTF-8 byte
+  # of `needles` (`String#to_slice`; each byte of `needles` is matched
+  # independently, not as multi-byte characters). Returns a 0-based byte offset,
+  # or `nil` if not found.
+  def self.find_any_of(haystack : Bytes, needles : String, *, backend : Backend = Backend::Auto) : Int32?
+    find_any_of(haystack, needles.to_slice, backend: backend)
+  end
+
+  # Finds the earliest byte in `haystack`'s raw UTF-8 bytes (`String#to_slice`)
+  # equal to any byte in `needles`. Returns a 0-based byte offset (not a
+  # Unicode codepoint index), or `nil` if not found.
+  def self.find_any_of(haystack : String, needles : Bytes, *, backend : Backend = Backend::Auto) : Int32?
+    find_any_of(haystack.to_slice, needles, backend: backend)
+  end
+end

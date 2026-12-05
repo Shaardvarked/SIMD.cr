@@ -1,0 +1,179 @@
+        {% elsif op == "shl_var" || op == "shr_var" || op == "sar_var" %}
+          # Track 2 Wave 3: per-lane variable shifts (16/32/64-bit).
+          {% if avx512 %}
+            {% suffix = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : "w") %}
+            {% base = op == "shl_var" ? "vpsllv" : (op == "shr_var" ? "vpsrlv" : "vpsrav") %}
+            {% instructions << "#{base.id}#{suffix.id} #{b.id}, #{a.id}, #{d.id}" %}
+          {% elsif element_bytes == 4 %}
+            {% base = op == "shl_var" ? "vpsllvd" : (op == "shr_var" ? "vpsrlvd" : "vpsravd") %}
+            {% instructions << "#{base.id} #{b.id}, #{a.id}, #{d.id}" %}
+          {% elsif element_bytes == 8 %}
+            {% if op == "shl_var" %}
+              {% instructions << "vpsllvq #{b.id}, #{a.id}, #{d.id}" %}
+            {% elsif op == "shr_var" %}
+              {% instructions << "vpsrlvq #{b.id}, #{a.id}, #{d.id}" %}
+            {% else %}
+              # AVX2 lacks vpsravq: sign-XOR identity exact for all b >= 64 and a < 0.
+              {% s = "#{prefix.id}#{scratch}" %}
+              {% instructions << "vpsrad $$31, #{a.id}, #{s.id}\nvpshufd $$0xf5, #{s.id}, #{s.id}\n#{pxor_op.id} #{s.id}, #{a.id}, #{d.id}\nvpsrlvq #{b.id}, #{d.id}, #{d.id}\n#{pxor_op.id} #{s.id}, #{d.id}, #{d.id}" %}
+            {% end %}
+          {% else %}
+            # AVX2 16-bit: promote low/high halves to 32-bit, shift, sign-extend low 16 bits, pack back.
+            {% s1 = "#{prefix.id}#{scratch}" %}{% s2 = "#{prefix.id}#{scratch2}" %}{% z = "#{prefix.id}#{zero}" %}
+            {% if op == "sar_var" %}
+              {% instructions << "vpunpcklwd #{z.id}, #{b.id}, #{s1.id}\nvpunpcklwd #{a.id}, #{a.id}, #{d.id}\nvpsrad $$16, #{d.id}, #{d.id}\nvpsravd #{s1.id}, #{d.id}, #{d.id}" %}
+              {% instructions << "vpunpckhwd #{z.id}, #{b.id}, #{s1.id}\nvpunpckhwd #{a.id}, #{a.id}, #{s2.id}\nvpsrad $$16, #{s2.id}, #{s2.id}\nvpsravd #{s1.id}, #{s2.id}, #{s2.id}\nvpackssdw #{s2.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% base = op == "shl_var" ? "vpsllvd" : "vpsrlvd" %}
+              {% instructions << "vpunpcklwd #{z.id}, #{b.id}, #{s1.id}\nvpunpcklwd #{z.id}, #{a.id}, #{d.id}\n#{base.id} #{s1.id}, #{d.id}, #{d.id}\nvpslld $$16, #{d.id}, #{d.id}\nvpsrad $$16, #{d.id}, #{d.id}" %}
+              {% instructions << "vpunpckhwd #{z.id}, #{b.id}, #{s1.id}\nvpunpckhwd #{z.id}, #{a.id}, #{s2.id}\n#{base.id} #{s1.id}, #{s2.id}, #{s2.id}\nvpslld $$16, #{s2.id}, #{s2.id}\nvpsrad $$16, #{s2.id}, #{s2.id}\nvpackssdw #{s2.id}, #{d.id}, #{d.id}" %}
+            {% end %}
+          {% end %}
+        {% elsif op == "rotl_const" || op == "rotr_const" %}
+          # Track 2 Wave 3: constant-count bit rotates (16/32/64-bit).
+          {% rot_w = element_bytes * 8 %}
+          {% rot_amt = node[:params][0].to_i & (rot_w - 1) %}
+          {% rot_inv = rot_w - rot_amt %}
+          {% suffix = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : "w") %}
+          {% if rot_amt == 0 %}
+            {% instructions << "#{mov_a.id} #{a.id}, #{d.id}" unless d == a %}
+          {% elsif avx512 && element_bytes >= 4 %}
+            {% opcode = (op == "rotl_const" ? "vprol" : "vpror") + suffix %}
+            {% instructions << "#{opcode.id} $$#{rot_amt}, #{a.id}, #{d.id}" %}
+          {% elsif avx512 && vbmi2 && element_bytes == 2 %}
+            {% opcode = op == "rotl_const" ? "vpshldw" : "vpshrdw" %}
+            {% instructions << "#{opcode.id} $$#{rot_amt}, #{a.id}, #{a.id}, #{d.id}" %}
+          {% elsif isa == :avx2 %}
+            {% s = "#{prefix.id}#{scratch}" %}
+            {% sh1 = (op == "rotl_const" ? "vpsll" : "vpsrl") + suffix %}
+            {% sh2 = (op == "rotl_const" ? "vpsrl" : "vpsll") + suffix %}
+            {% instructions << "#{sh1.id} $$#{rot_amt}, #{a.id}, #{s.id}\n#{sh2.id} $$#{rot_inv}, #{a.id}, #{d.id}\n#{por_op.id} #{s.id}, #{d.id}, #{d.id}" %}
+          {% else %}
+            {% s = "%xmm#{scratch}" %}
+            {% sh1 = (op == "rotl_const" ? "psll" : "psrl") + suffix %}
+            {% sh2 = (op == "rotl_const" ? "psrl" : "psll") + suffix %}
+            {% instructions << "movdqa #{a.id}, #{s.id}\n#{sh1.id} $$#{rot_amt}, #{s.id}" %}
+            {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+            {% instructions << "#{sh2.id} $$#{rot_inv}, #{d.id}\npor #{s.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "rotl_var" || op == "rotr_var" %}
+          # Track 2 Wave 3: per-lane variable rotates (16/32/64-bit).
+          {% suffix = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : "w") %}
+          {% if avx512 && element_bytes >= 4 %}
+            {% opcode = (op == "rotl_var" ? "vprolv" : "vprorv") + suffix %}
+            {% instructions << "#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
+          {% elsif avx512 && vbmi2 && element_bytes == 2 %}
+            # R7: reuse: [0] ensures d != b, so copying a -> d never clobbers b.
+            {% opcode = op == "rotl_var" ? "vpshldvw" : "vpshrdvw" %}
+            {% instructions << "#{mov_a.id} #{a.id}, #{d.id}" unless d == a %}
+            {% instructions << "#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
+          {% elsif !avx512 && element_bytes == 2 %}
+            # R6: AVX2 16-bit 2-scratch doubled-word identity (scratch <= 2).
+            {% s1 = "#{prefix.id}#{scratch}" %}{% s2 = "#{prefix.id}#{scratch2}" %}{% z = "#{prefix.id}#{zero}" %}
+            {% m15 = "#{prefix.id}#{shuf_regs["15,0,0,0,15,0,0,0,15,0,0,0,15,0,0,0"]}" %}
+            {% if op == "rotl_var" %}
+              {% instructions << "vpunpcklwd #{a.id}, #{a.id}, #{s2.id}\nvpunpcklwd #{z.id}, #{b.id}, #{s1.id}\n#{pand_op.id} #{m15.id}, #{s1.id}, #{s1.id}\nvpsllvd #{s1.id}, #{s2.id}, #{s2.id}\nvpsrad $$16, #{s2.id}, #{d.id}" %}
+              {% instructions << "vpunpckhwd #{a.id}, #{a.id}, #{s2.id}\nvpunpckhwd #{z.id}, #{b.id}, #{s1.id}\n#{pand_op.id} #{m15.id}, #{s1.id}, #{s1.id}\nvpsllvd #{s1.id}, #{s2.id}, #{s2.id}\nvpsrad $$16, #{s2.id}, #{s2.id}\nvpackssdw #{s2.id}, #{d.id}, #{d.id}" %}
+            {% else %}
+              {% instructions << "vpunpcklwd #{a.id}, #{a.id}, #{s2.id}\nvpunpcklwd #{z.id}, #{b.id}, #{s1.id}\n#{pand_op.id} #{m15.id}, #{s1.id}, #{s1.id}\nvpsrlvd #{s1.id}, #{s2.id}, #{s2.id}\nvpslld $$16, #{s2.id}, #{s2.id}\nvpsrad $$16, #{s2.id}, #{d.id}" %}
+              {% instructions << "vpunpckhwd #{a.id}, #{a.id}, #{s2.id}\nvpunpckhwd #{z.id}, #{b.id}, #{s1.id}\n#{pand_op.id} #{m15.id}, #{s1.id}, #{s1.id}\nvpsrlvd #{s1.id}, #{s2.id}, #{s2.id}\nvpslld $$16, #{s2.id}, #{s2.id}\nvpsrad $$16, #{s2.id}, #{s2.id}\nvpackssdw #{s2.id}, #{d.id}, #{d.id}" %}
+            {% end %}
+          {% else %}
+            # AVX2 32/64-bit & AVX-512 16-bit (without VBMI2): s1 = b & (W-1), s2 = (-b) & (W-1).
+            {% s1 = "#{prefix.id}#{scratch}" %}{% s2 = "#{prefix.id}#{scratch2}" %}
+            {% mask_key = element_bytes == 8 ? "63,0,0,0,0,0,0,0,63,0,0,0,0,0,0,0" : (element_bytes == 4 ? "31,0,0,0,31,0,0,0,31,0,0,0,31,0,0,0" : "15,0,15,0,15,0,15,0,15,0,15,0,15,0,15,0") %}
+            {% m = "#{prefix.id}#{shuf_regs[mask_key]}" %}
+            {% sh1 = (op == "rotl_var" ? "vpsllv" : "vpsrlv") + suffix %}
+            {% sh2 = (op == "rotl_var" ? "vpsrlv" : "vpsllv") + suffix %}
+            {% instructions << "#{pand_op.id} #{m.id}, #{b.id}, #{s1.id}\n#{pxor_op.id} #{s2.id}, #{s2.id}, #{s2.id}\nvpsub#{suffix.id} #{b.id}, #{s2.id}, #{s2.id}\n#{pand_op.id} #{m.id}, #{s2.id}, #{s2.id}\n#{sh1.id} #{s1.id}, #{a.id}, #{s1.id}\n#{sh2.id} #{s2.id}, #{a.id}, #{d.id}\n#{por_op.id} #{s1.id}, #{d.id}, #{d.id}" %}
+          {% end %}
+        {% elsif op == "lzcnt" || op == "tzcnt" %}
+          # Track 2 Wave 3: lzcnt (vplzcntd/q on AVX-512CD, else exact bit-smear + popcount(~smeared))
+          # and tzcnt (popcount((~a) & (a - 1))).
+          {% w = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
+          {% if op == "lzcnt" && avx512 && cd && element_bytes >= 4 %}
+            {% instructions << "vplzcnt#{w.id} #{a.id}, #{d.id}" %}
+          {% else %}
+            {% s = "#{prefix.id}#{scratch}" %}
+            {% if op == "lzcnt" %}
+              # Step 1: exact bit-smear of a into d, then invert d = ~d.
+              {% if isa == :avx2 %}
+                {% if element_bytes == 1 %}
+                  {% m7f = "#{prefix.id}#{shuf_regs["127,127,127,127,127,127,127,127,127,127,127,127,127,127,127,127"]}" %}
+                  {% m3f = "#{prefix.id}#{shuf_regs["63,63,63,63,63,63,63,63,63,63,63,63,63,63,63,63"]}" %}
+                  {% m0f = "#{prefix.id}#{shuf_regs["15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15"]}" %}
+                  {% instructions << "vpsrlw $$1, #{a.id}, #{s.id}\n#{pand_op.id} #{m7f.id}, #{s.id}, #{s.id}\n#{por_op.id} #{s.id}, #{a.id}, #{d.id}\nvpsrlw $$2, #{d.id}, #{s.id}\n#{pand_op.id} #{m3f.id}, #{s.id}, #{s.id}\n#{por_op.id} #{s.id}, #{d.id}, #{d.id}\nvpsrlw $$4, #{d.id}, #{s.id}\n#{pand_op.id} #{m0f.id}, #{s.id}, #{s.id}\n#{por_op.id} #{s.id}, #{d.id}, #{d.id}" %}
+                {% else %}
+                  {% instructions << "vpsrl#{w.id} $$1, #{a.id}, #{s.id}\n#{por_op.id} #{s.id}, #{a.id}, #{d.id}\nvpsrl#{w.id} $$2, #{d.id}, #{s.id}\n#{por_op.id} #{s.id}, #{d.id}, #{d.id}\nvpsrl#{w.id} $$4, #{d.id}, #{s.id}\n#{por_op.id} #{s.id}, #{d.id}, #{d.id}\nvpsrl#{w.id} $$8, #{d.id}, #{s.id}\n#{por_op.id} #{s.id}, #{d.id}, #{d.id}" %}
+                  {% instructions << "vpsrl#{w.id} $$16, #{d.id}, #{s.id}\n#{por_op.id} #{s.id}, #{d.id}, #{d.id}" if element_bytes >= 4 %}
+                  {% instructions << "vpsrlq $$32, #{d.id}, #{s.id}\n#{por_op.id} #{s.id}, #{d.id}, #{d.id}" if element_bytes == 8 %}
+                {% end %}
+                {% if avx512 %}
+                  {% instructions << "vpternlogd $$0x55, #{d.id}, #{d.id}, #{d.id}" %}
+                {% else %}
+                  {% instructions << "vpcmpeqd #{s.id}, #{s.id}, #{s.id}\n#{pxor_op.id} #{s.id}, #{d.id}, #{d.id}" %}
+                {% end %}
+              {% else %}
+                {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+                {% if element_bytes == 1 %}
+                  {% m7f = "%xmm#{shuf_regs["127,127,127,127,127,127,127,127,127,127,127,127,127,127,127,127"]}" %}
+                  {% m3f = "%xmm#{shuf_regs["63,63,63,63,63,63,63,63,63,63,63,63,63,63,63,63"]}" %}
+                  {% m0f = "%xmm#{shuf_regs["15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15"]}" %}
+                  {% instructions << "movdqa #{d.id}, #{s.id}\npsrlw $$1, #{s.id}\npand #{m7f.id}, #{s.id}\npor #{s.id}, #{d.id}\nmovdqa #{d.id}, #{s.id}\npsrlw $$2, #{s.id}\npand #{m3f.id}, #{s.id}\npor #{s.id}, #{d.id}\nmovdqa #{d.id}, #{s.id}\npsrlw $$4, #{s.id}\npand #{m0f.id}, #{s.id}\npor #{s.id}, #{d.id}" %}
+                {% else %}
+                  {% instructions << "movdqa #{d.id}, #{s.id}\npsrl#{w.id} $$1, #{s.id}\npor #{s.id}, #{d.id}\nmovdqa #{d.id}, #{s.id}\npsrl#{w.id} $$2, #{s.id}\npor #{s.id}, #{d.id}\nmovdqa #{d.id}, #{s.id}\npsrl#{w.id} $$4, #{s.id}\npor #{s.id}, #{d.id}\nmovdqa #{d.id}, #{s.id}\npsrl#{w.id} $$8, #{s.id}\npor #{s.id}, #{d.id}" %}
+                  {% instructions << "movdqa #{d.id}, #{s.id}\npsrl#{w.id} $$16, #{s.id}\npor #{s.id}, #{d.id}" if element_bytes >= 4 %}
+                  {% instructions << "movdqa #{d.id}, #{s.id}\npsrlq $$32, #{s.id}\npor #{s.id}, #{d.id}" if element_bytes == 8 %}
+                {% end %}
+                {% instructions << "pcmpeqd #{s.id}, #{s.id}\npxor #{s.id}, #{d.id}" %}
+              {% end %}
+            {% else %}
+              # Step 1 (tzcnt): d = (~a) & (a - 1), keeping a intact while computing s = a - 1.
+              {% if avx512 %}
+                {% instructions << "vpternlogd $$0xff, #{s.id}, #{s.id}, #{s.id}\nvpadd#{w.id} #{s.id}, #{a.id}, #{s.id}\n#{pandn_op.id} #{s.id}, #{a.id}, #{d.id}" %}
+              {% elsif isa == :avx2 %}
+                {% instructions << "vpcmpeqd #{s.id}, #{s.id}, #{s.id}\nvpadd#{w.id} #{s.id}, #{a.id}, #{s.id}\n#{pandn_op.id} #{s.id}, #{a.id}, #{d.id}" %}
+              {% else %}
+                {% instructions << "pcmpeqd #{s.id}, #{s.id}\npadd#{w.id} #{a.id}, #{s.id}" %}
+                {% instructions << "movdqa #{a.id}, #{d.id}" unless d == a %}
+                {% instructions << "pandn #{s.id}, #{d.id}" %}
+              {% end %}
+            {% end %}
+            # Step 2: popcount(d) -> d using the tier's popcount lowering.
+            {% if avx512 && vpopcnt %}
+              {% instructions << "vpopcnt#{w.id} #{d.id}, #{d.id}" %}
+            {% elsif isa == :sse2 && !sse41 %}
+              {% c55 = "%xmm#{shuf_regs["85,85,85,85,85,85,85,85,85,85,85,85,85,85,85,85"]}" %}
+              {% c33 = "%xmm#{shuf_regs["51,51,51,51,51,51,51,51,51,51,51,51,51,51,51,51"]}" %}
+              {% c0f = "%xmm#{shuf_regs["15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15"]}" %}
+              {% instructions << "movdqa #{d.id}, #{s.id}\npsrlw $$1, #{s.id}\npand #{c55.id}, #{s.id}\npsubb #{s.id}, #{d.id}\nmovdqa #{d.id}, #{s.id}\npsrlw $$2, #{s.id}\npand #{c33.id}, #{s.id}\npand #{c33.id}, #{d.id}\npaddb #{s.id}, #{d.id}" %}
+              {% instructions << "movdqa #{d.id}, #{s.id}\npsrlw $$4, #{s.id}\npaddb #{s.id}, #{d.id}\npand #{c0f.id}, #{d.id}" %}
+              {% if element_bytes == 8 %}
+                {% instructions << "pxor #{s.id}, #{s.id}\npsadbw #{s.id}, #{d.id}" %}
+              {% elsif element_bytes > 1 %}
+                {% instructions << "movdqa #{d.id}, #{s.id}\npsllw $$8, #{s.id}\npaddb #{s.id}, #{d.id}\npsrlw $$8, #{d.id}" %}
+                {% if element_bytes == 4 %}
+                  {% instructions << "movdqa #{d.id}, #{s.id}\npslld $$16, #{s.id}\npaddw #{s.id}, #{d.id}\npsrld $$16, #{d.id}" %}
+                {% end %}
+              {% end %}
+            {% else %}
+              {% n = "#{prefix.id}#{shuf_regs["15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15"]}" %}
+              {% t = "#{prefix.id}#{shuf_regs["0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4"]}" %}
+              {% if isa == :avx2 %}
+                {% instructions << "#{pand_op.id} #{n.id}, #{d.id}, #{s.id}\nvpsrlw $$4, #{d.id}, #{d.id}\n#{pand_op.id} #{n.id}, #{d.id}, #{d.id}\nvpshufb #{s.id}, #{t.id}, #{s.id}\nvpshufb #{d.id}, #{t.id}, #{d.id}\nvpaddb #{s.id}, #{d.id}, #{d.id}" %}
+              {% else %}
+                {% x = "%xmm#{scratch2}" %}
+                {% instructions << "movdqa #{d.id}, #{s.id}\npsrlw $$4, #{s.id}\npand #{n.id}, #{s.id}\npand #{n.id}, #{d.id}\nmovdqa #{t.id}, #{x.id}\npshufb #{d.id}, #{x.id}\nmovdqa #{t.id}, #{d.id}\npshufb #{s.id}, #{d.id}\npaddb #{x.id}, #{d.id}" %}
+              {% end %}
+              {% if element_bytes == 8 %}
+                {% instructions << (isa == :avx2 ? "#{pxor_op.id} #{s.id}, #{s.id}, #{s.id}\nvpsadbw #{s.id}, #{d.id}, #{d.id}" : "pxor #{s.id}, #{s.id}\npsadbw #{s.id}, #{d.id}") %}
+              {% elsif element_bytes > 1 %}
+                {% o = "#{prefix.id}#{shuf_regs["1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1"]}" %}
+                {% instructions << (isa == :avx2 ? "vpmaddubsw #{o.id}, #{d.id}, #{d.id}" : "pmaddubsw #{o.id}, #{d.id}") %}
+                {% if element_bytes == 4 %}
+                  {% o = "#{prefix.id}#{shuf_regs["1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0"]}" %}
+                  {% instructions << (isa == :avx2 ? "vpmaddwd #{o.id}, #{d.id}, #{d.id}" : "pmaddwd #{o.id}, #{d.id}") %}
+                {% end %}
+              {% end %}
+            {% end %}
+          {% end %}

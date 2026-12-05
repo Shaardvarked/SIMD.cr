@@ -1,0 +1,228 @@
+  # Compiles a checked multi-tier SIMD kernel family and generates a public
+  # dispatcher method `self.<name>(..., *, backend : SIMD::Backend = SIMD::Backend::Auto)`.
+  #
+  # Usage: pass `params:` as a named-tuple literal (must include `input:`),
+  # `element_type:` (`UInt8`, `Int8`, `UInt16`, `Int16`, `UInt32`, `Int32`, `UInt64`, `Int64`, `Float32`,
+  # or `Float64`), and a no-argument block of kernel graph operations. The generated
+  # dispatcher validates slice lengths, writability, and aliasing/overlap before
+  # selecting the fastest supported tier for the host CPU and input length.
+  # Options: `range_lowering:` (`:saturating` or `:minmax`), `fold_linear:` (Bool),
+  # `masked_tail:` (Bool or minimum element count), `vnni:` (Bool),
+  # `trace:` (`false`, `true`, or `:family`), `private_kernels:` (Bool, default `true`; pass `false` to expose per-tier helpers publicly), and
+  # `fuse_fma:` (Bool, opt-in FMA contraction for `Float32`/`Float64` graphs).
+  macro compile_family(name, params, element_type = nil, range_lowering = :saturating, fold_linear = true, masked_tail = true, vnni = true, trace = false, private_kernels = true, fuse_fma = false, &block)
+    {% unless name.is_a?(SymbolLiteral) && name.id.stringify =~ /^[a-z][a-z0-9_]*$/ %}
+      {% name.raise "SIMD family: expected literal method name" %}
+    {% end %}
+    {% unless params.is_a?(NamedTupleLiteral) && params.size >= 1 %}
+      {% params.raise "SIMD family: params must be an explicit named-tuple literal" %}
+    {% end %}
+    {% unless block && block.args.empty? && !block.body.is_a?(Nop) %}
+      {% if block %}
+        {% block.body.raise "SIMD family: expected operation block without arguments" %}
+      {% else %}
+        {% name.raise "SIMD family: expected operation block without arguments" %}
+      {% end %}
+    {% end %}
+    {% block_stmts = block.body.is_a?(Expressions) ? block.body.expressions : [block.body] %}
+    {% unless params.keys.any? { |key| key.stringify == "input" } %}
+      {% params.raise "SIMD family: input declaration required" %}
+    {% end %}
+    {% param_types_norm = {} of Nil => Nil %}
+    {% for key in params.keys %}
+      {% unless key.stringify =~ /^[a-z][a-z0-9_]*$/ %}
+        {% params.raise "SIMD family: invalid parameter name '#{key.id}' (must match /^[a-z][a-z0-9_]*$/)" %}
+      {% end %}
+      {% if ::SIMD::KernelCompiler::RESERVED_PARAM_NAMES.includes?(key.stringify) %}
+        {% params.raise "SIMD family: parameter name '#{key.id}' is a Crystal reserved keyword" %}
+      {% end %}
+      {% param_type = params[key] %}
+      {% unless param_type.is_a?(Path) || param_type.is_a?(Generic) || param_type.is_a?(Union) %}
+        {% param_type.raise "SIMD family: parameter '#{key.id}' must have a valid type (got #{param_type})" %}
+      {% end %}
+      {% param_types_norm[key.stringify] = param_type.stringify.gsub(/^::/, "").gsub(/^Slice\(::/, "Slice(") %}
+    {% end %}
+    {% unless param_types_norm["input"] == "Bytes" || param_types_norm["input"].starts_with?("Slice(") %}
+      {% params.raise "SIMD family: parameter input must be a Slice or Bytes (got #{params[:input]})" %}
+    {% end %}
+    {% if params.keys.any? { |key| key.stringify == "backend" } %}
+      {% params.raise "SIMD family: parameter name 'backend' is reserved for the dispatcher keyword argument" %}
+    {% end %}
+    {% unless range_lowering == :saturating || range_lowering == :minmax %}
+      {% range_lowering.raise "SIMD family: range_lowering must be :saturating or :minmax" %}
+    {% end %}
+    {% unless fold_linear.is_a?(BoolLiteral) %}
+      {% fold_linear.raise "SIMD family: fold_linear must be a Boolean literal" %}
+    {% end %}
+    {% unless vnni.is_a?(BoolLiteral) %}
+      {% vnni.raise "SIMD family: vnni must be a Boolean literal" %}
+    {% end %}
+    {% unless masked_tail.is_a?(BoolLiteral) || (masked_tail.is_a?(NumberLiteral) && [:i8, :i16, :i32, :i64, :i128, :u8, :u16, :u32, :u64, :u128].includes?(masked_tail.kind) && masked_tail >= 1) %}
+      {% masked_tail.raise "SIMD family: masked_tail must be a Boolean literal or a positive integer literal" %}
+    {% end %}
+    {% unless trace.is_a?(BoolLiteral) || trace == :family %}
+      {% trace.raise "SIMD family: trace must be true, false, or :family\n  note: got #{trace}\n  help: pass trace: false, trace: :family, or trace: true" %}
+    {% end %}
+    {% unless private_kernels.is_a?(BoolLiteral) %}
+      {% private_kernels.raise "SIMD family: private_kernels must be a Boolean literal" %}
+    {% end %}
+    {% unless fuse_fma.is_a?(BoolLiteral) %}
+      {% fuse_fma.raise "SIMD family: fuse_fma must be a Boolean literal" %}
+    {% end %}
+    # R74: infer element_type when omitted and params are homogeneous (or R58/R59 u8 x i8 mixed dot).
+    {% if element_type.is_a?(NilLiteral) %}
+      {% has_packed_infer = false %}
+      {% has_narrow_store_infer = false %}
+      {% has_dot_widen_infer = false %}
+      {% for _s in block_stmts %}
+        {% _c = _s.is_a?(Assign) ? _s.value : _s %}
+        {% if _c.is_a?(Call) %}
+          {% has_packed_infer = true if _c.name.stringify == "store_packed" %}
+          {% has_narrow_store_infer = true if _c.name.stringify == "store_sat" || _c.name.stringify == "store_trunc" || _c.name.stringify == "store_round" %}
+          {% has_dot_widen_infer = true if _c.name.stringify == "dot_widen" %}
+        {% end %}
+      {% end %}
+      {% infer_type_map = {"Bytes" => "UInt8"} %}
+      {% for _et in ::SIMD::KernelCompiler::SUPPORTED_ELEMENT_TYPES %}
+        {% infer_type_map["Slice(#{_et.id})"] = _et %}
+        {% infer_type_map[_et] = _et %}
+      {% end %}
+      {% infer_type_rank = {"UInt8" => 1, "Int8" => 1, "UInt16" => 2, "Int16" => 2, "UInt32" => 4, "Int32" => 4, "UInt64" => 8, "Int64" => 8, "Float32" => 5, "Float64" => 8} %}
+      {% inferred_types = [] of Nil %}
+      {% infer_all_valid = true %}
+      {% invalid_param_name = "" %}
+      {% invalid_param_type = "" %}
+      {% for key in params.keys %}
+        {% unless has_packed_infer && key.stringify == "dst" %}
+          {% mapped = infer_type_map[param_types_norm[key.stringify]] %}
+          {% if mapped %}
+            {% inferred_types << mapped unless inferred_types.includes?(mapped) %}
+          {% else %}
+            {% infer_all_valid = false %}
+            {% if invalid_param_name == "" %}
+              {% invalid_param_name = key.stringify %}
+              {% invalid_param_type = params[key].stringify %}
+            {% end %}
+          {% end %}
+        {% end %}
+      {% end %}
+      {% if infer_all_valid && inferred_types.size == 1 %}
+        {% element_type = inferred_types[0].id %}
+        {% element_type_norm = inferred_types[0] %}
+      {% elsif infer_all_valid && has_dot_widen_infer && ["Bytes", "Slice(UInt8)"].includes?(param_types_norm["input"]) && inferred_types.all? { |t| t == "UInt8" || t == "Int8" } %}
+        {% element_type = UInt8 %}
+        {% element_type_norm = "UInt8" %}
+      {% elsif infer_all_valid && inferred_types.size > 1 %}
+        {% suggested_type = inferred_types[0] %}
+        {% if has_narrow_store_infer %}
+          {% suggested_type = infer_type_map[param_types_norm["input"]] || inferred_types[0] %}
+          {% for _it in inferred_types %}
+            {% suggested_type = _it if infer_type_rank[_it] > infer_type_rank[suggested_type] %}
+          {% end %}
+        {% end %}
+        {% params.raise "SIMD family: mixed parameter types (#{inferred_types.join(", ").id}); specify element_type: explicitly (e.g. element_type: #{suggested_type.id})" %}
+      {% else %}
+        {% params.raise "SIMD family: unsupported parameter type #{invalid_param_type.id} for #{invalid_param_name.id}; supported element types are #{::SIMD::KernelCompiler::SUPPORTED_ELEMENT_TYPES[0...-1].join(", ").id}, and #{::SIMD::KernelCompiler::SUPPORTED_ELEMENT_TYPES[-1].id}" %}
+      {% end %}
+    {% else %}
+      {% element_type_norm = element_type.stringify.gsub(/^::/, "") %}
+      {% unless element_type.is_a?(Path) && ::SIMD::KernelCompiler::SUPPORTED_ELEMENT_TYPES.includes?(element_type_norm) %}
+        {% element_type.raise "SIMD family: unsupported element_type #{element_type}; supported element types are #{::SIMD::KernelCompiler::SUPPORTED_ELEMENT_TYPES[0...-1].join(", ").id}, and #{::SIMD::KernelCompiler::SUPPORTED_ELEMENT_TYPES[-1].id}" %}
+      {% end %}
+    {% end %}
+    # R44: Float32/Float64 graphs compile through compile_float on both x86-64
+    # and AArch64 (NEON).
+    {% float_element = element_type_norm == "Float32" || element_type_norm == "Float64" %}
+    {% float_family = float_element %}
+    {% if fuse_fma && !float_family %}
+      {% fuse_fma.raise "SIMD family: fuse_fma is only supported for Float32 and Float64 families" %}
+    {% end %}
+    # R43: a separate SSE4.1 kernel only where an operation lowers
+    # differently with SSE4.1 (pmulld, pmuldq, pmin/pmax{uw,sd,ud}); Auto
+    # selects it on SSE2 hardware that has SSE4.1. Explicit SSE2 stays SSE2.
+    {% wide_element = ["UInt16", "UInt32", "Int32"].includes?(element_type_norm) %}
+    # R58: Int8 min/max use pminsb/pmaxsb (SSE4.1); plain SSE2 compares.
+    {% minmax_sse41 = wide_element || element_type_norm == "Int8" %}
+    # R48: a float graph may read and write slices of other storage types.
+    {% mixed = float_family && params.keys.any? { |key| (param_types_norm[key.stringify].starts_with?("Slice(") || param_types_norm[key.stringify] == "Bytes") && param_types_norm[key.stringify] != "Slice(#{element_type_norm.id})" } %}
+    # R58: a UInt8 dot product may take one Slice(Int8) operand (u8 x i8,
+    # the vpdpbusd shape); it returns Int64 and checks lengths only.
+    # Only set byte_mixed when a dot_widen statement actually consumes a Slice(Int8) role
+    # so an unused Slice(Int8) param does not trigger i8mm on a homogeneous UInt8 dot_widen.
+    {% _has_i8_param = element_type_norm == "UInt8" && params.keys.any? { |key| param_types_norm[key.stringify] == "Slice(Int8)" } %}
+    {% byte_mixed = false %}
+    {% if _has_i8_param %}
+      {% _i8_roles = [] of Nil %}
+      {% for _key in params.keys %}
+        {% _i8_roles << _key.stringify if param_types_norm[_key.stringify] == "Slice(Int8)" %}
+      {% end %}
+      {% _i8_vars = [] of Nil %}
+      {% for _s in block_stmts %}
+        {% _lhs = _s.is_a?(Assign) && _s.target.is_a?(Var) ? _s.target.stringify : nil %}
+        {% _rhs = _s.is_a?(Assign) ? _s.value : _s %}
+        {% if _lhs && _rhs.is_a?(Call) && _rhs.receiver.nil? && _rhs.name.stringify == "load" && _rhs.args.size == 1 && _rhs.args[0].is_a?(SymbolLiteral) && _i8_roles.includes?(_rhs.args[0].id.stringify) %}
+          {% _i8_vars << _lhs unless _i8_vars.includes?(_lhs) %}
+        {% elsif _lhs && _rhs.is_a?(Var) && _i8_vars.includes?(_rhs.stringify) %}
+          {% _i8_vars << _lhs unless _i8_vars.includes?(_lhs) %}
+        {% end %}
+        {% if _rhs.is_a?(Call) && _rhs.receiver.nil? && _rhs.name.stringify == "dot_widen" %}
+          {% for _arg in _rhs.args %}
+            {% if _arg.is_a?(Call) && _arg.receiver.nil? && _arg.name.stringify == "load" && _arg.args.size == 1 && _arg.args[0].is_a?(SymbolLiteral) && _i8_roles.includes?(_arg.args[0].id.stringify) %}
+              {% byte_mixed = true %}
+            {% elsif _arg.is_a?(Var) && _i8_vars.includes?(_arg.stringify) %}
+              {% byte_mixed = true %}
+            {% elsif _arg.is_a?(Call) && _arg.receiver.nil? && _arg.args.empty? && _i8_vars.includes?(_arg.name.stringify) %}
+              {% byte_mixed = true %}
+            {% end %}
+          {% end %}
+        {% end %}
+      {% end %}
+    {% end %}
+    {% mixed = true if _has_i8_param %}
+    # R61: a 16- or 32-bit integer graph may read narrower slices (extended
+    # on load) and store_trunc/store_sat into a narrower destination. Lengths
+    # are checked as for float mixed graphs. Its SSE4.1 kernel extends with
+    # pmovzx/pmovsx (SSE2 interleaves); a saturating store from UInt32, or
+    # from Int32 to Slice(UInt16), needs SSE4.1 (sat_sse41).
+    {% int_mixed = !float_family && ["UInt16", "Int16", "UInt32", "Int32"].includes?(element_type_norm) && params.keys.any? { |key| (param_types_norm[key.stringify].starts_with?("Slice(") || param_types_norm[key.stringify] == "Bytes") && param_types_norm[key.stringify] != "Slice(#{element_type_norm.id})" } %}
+    {% mixed = true if int_mixed %}
+    {% stores = 0 %}
+    {% packed_store = false %}
+    {% terminal = "" %}
+    {% terminals = 0 %}
+    {% ranges = [] of Nil %}
+    # R66: interleaved sources (read with load_lane) and their lane counts.
+    {% lane_counts = {} of Nil => Nil %}
+    {% lane_picks = {} of Nil => Nil %}
+    # R68: destinations written interleaved (store_lanes) and their planes.
+    {% store_lane_counts = {} of Nil => Nil %}
+    # Facts for the SSE tiers, which are decided in one place below (R70).
+    # sse41_op: an op lowers differently (or only) with SSE4.1 or SSSE3.
+    # sse2_missing_op: an op has no SSE2 lowering at all.
+    # R46: byte_swap uses pshufb in the SSE4.1 kernel; a lookup has no SSE2
+    # lowering at all.
+    {% sse41_op = false %}
+    {% sse2_missing_op = false %}
+    {% uses_lookup64 = false %}
+    {% uses_popcount = false %}
+    {% uses_fma = false %}
+    {% sat_sse41 = false %}
+    # R63: a mixed graph whose output is a plain store (no store_sat or
+    # store_trunc, no reduction) runs its scalar projection on the SSE2 tier:
+    # the SSE2 kernel uses the same interleaves as LLVM's loop for the
+    # projection, which has one index register to the kernel's two, and
+    # measured 2-9% slower (docs/R63-SSE-WIDENING.md). A graph that only
+    # loads and stores (a widening copy such as Bytes into Slice(UInt16))
+    # gets no _sse41 kernel either: SSE4.1 gives it nothing to compute and
+    # measured 8-14% slower than the projection at 256 and 4,096 elements.
+    # AVX2 and AVX-512 keep their kernels.
+    {% widen_copy = int_mixed %}
+    {% plain_store = false %}
+    {% has_any_store = false %}
+    {% float_no_avx512 = false %}
+    {% float_store_sat = false %}
+    {% float_store_int = false %}
+    # R77 (Pillar 5 + Redline #1): desugar block_stmts into ir_stmts so
+    # compile_family tier-feature detection sees every nested and sugar op.
+    {% desugar_mode = float_element ? :float : :int %}
+    {% signed_kind = ["Int8", "Int16", "Int32", "Int64"].includes?(element_type_norm) %}

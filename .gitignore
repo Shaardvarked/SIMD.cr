@@ -1,0 +1,9 @@
+/.shards/
+/lib/
+/bin/
+/.crystal/
+*.o
+*.dSYM/
+/tools/simde_compare/build/
+__pycache__/
+*.pyc

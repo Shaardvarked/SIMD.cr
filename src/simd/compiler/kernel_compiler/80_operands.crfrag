@@ -1,0 +1,121 @@
+    {% operands = [] of Nil %}
+    {% output_names = ["offset"] %}
+    {% output_names << "first" if terminal == "first_match" %}
+    {% output_names << "bits" if (packed && isa != :neon) || terminal == "first_match" || (isa != :neon && ["count_match", "any_match", "all_match"].includes?(terminal)) %}
+    {% output_names << "packed_offset" if packed %}
+    {% output_names << "packed_tmp" if packed && element_kind == :u16 && isa == :avx2 && !avx512 %}
+    {% if terminal == "count_match" %}{% output_names += (avx512 || isa == :neon ? ["count"] : ["count", "work"]) %}{% end %}
+    {% output_names << "aggregate" if terminal == "any_match" || terminal == "all_match" %}
+    {% output_names << "sum_native" if terminal == "sum_wrap" %}
+    {% output_names << "widen_sum" if terminal == "sum_widen" %}
+    # The vector-widened sum uses widen_chunk only as the unrolled-loop bound
+    # or for the Int32 bias, so a one-accumulator UInt8/UInt32 loop omits it.
+    {% output_names << "widen_chunk" if (terminal == "sum_widen" || terminal == "dot_widen") && body.includes?("@widen_chunk") %}
+    {% output_names << "widen_sum" if terminal == "dot_widen" %}
+    {% output_names << "reduce_native" if reduce_minmax %}
+    {% output_names << "reduce_tmp" if isa == :neon && reduce_minmax && element_bytes == 8 %}
+    {% for k in noff_shifts %}{% output_names << "noff#{k}" %}{% end %}
+    # R66: the three-lane index (x86) or each interleaved source's pointer
+    # (NEON), and the shuffle-mask table for each lane count (x86).
+    {% if isa == :neon %}
+      {% for role, count in ilv_roles %}{% output_names << "lp_#{role.id}" %}{% end %}
+    {% elsif ilv_roles.values.includes?(3) %}
+      {% output_names << "ioff3" %}
+    {% end %}
+    {% for role in output_names %}
+      {% operands << {:name => role, :role => :output, :constraint => "=&r", :class => :gpr, :early => true, :expr => "_simd_#{role.id}".id} %}
+    {% end %}
+    # R65: :dst first, then the other destinations in graph order.
+    {% dest_roles = (stored_roles.includes?("dst") ? ["dst"] : [] of Nil) + stored_roles.reject { |r| r == "dst" } %}
+    {% for role in sources + dest_roles + ["limit"] + (tail_mode ? ["tail"] : [] of StringLiteral) + (tail_mode && !noff_shifts.empty? ? ["tail_e"] : [] of StringLiteral) %}
+      {% expr = role == "dst" ? "_simd_dest" : (role == "limit" ? "_simd_limit" : (role == "tail" ? "_simd_tail" : "_simd_#{role.id}")) %}
+      {% operands << {:name => role, :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => expr.id} %}
+    {% end %}
+    {% if isa != :neon %}
+      {% for count in lane_roles.values.uniq.sort %}
+        {% operands << {:name => "ltab#{count}", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "pointerof(#{lane_table_prefix.id}#{count})".id} %}
+      {% end %}
+      # R68: the pshufb masks of a three-plane interleaving store.
+      {% if store_lane_roles.values.includes?(3) %}
+        {% operands << {:name => "stab3", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "pointerof(#{store_table_prefix.id}3)".id} %}
+      {% end %}
+    {% end %}
+    {% for constant, k in shuf_consts %}
+      {% operands << {:name => "shuf_#{k}", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "pointerof(_simd_shuf_#{k})".id} %}
+    {% end %}
+    {% if need_unsigned_sign %}
+      {% operands << {:name => "sign_bit", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "_simd_sign_bit".id} %}
+    {% end %}
+    {% if widen_ones >= 0 %}
+      {% operands << {:name => "widen_ones", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "_simd_widen_ones".id} %}
+    {% end %}
+    {% if widen_bias >= 0 %}
+      {% operands << {:name => "widen_bias", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "_simd_widen_bias".id} %}
+    {% end %}
+    {% if reduce_minmax %}
+      {% operands << {:name => "reduce_identity", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "_simd_reduce_identity".id} %}
+    {% end %}
+    {% for bound, r in bounds %}
+      {% operands << {:name => "bound_#{r}", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "_simd_bound_#{r}".id} %}
+    {% end %}
+    {% unless ppar_slots.empty? %}
+      {% operands << {:name => "ppar", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "_simd_ppar".id} %}
+    {% end %}
+    # x86-64 inline asm has 15 allocatable general registers (16 less the
+    # stack pointer); AArch64 has more. Any graph (single-destination,
+    # multi-destination, or reduction-only) that exceeds the GPR budget fails
+    # here with a readable macro error rather than crashing LLVM register
+    # allocation.
+    {% gpr_limit = isa == :neon ? 26 : 15 %}
+    {% if operands.size > gpr_limit %}
+      {% raise "SIMD kernel: #{operands.size} pointer/counter operands (#{sources.size} sources, #{dest_roles.size} destinations) exceed the #{gpr_limit} general registers available: split the graph" %}
+    {% end %}
+    {% for operand, index in operands %}
+      {% operand[:index] = index %}
+      {% operand[:referenced] = true %}
+      {% token = "@#{operand[:name].id}@" %}
+      {% k = "@#{operand[:name].id}:k@" %}{% w = "@#{operand[:name].id}:w@" %}{% byte_reg = "@#{operand[:name].id}:b@" %}
+      {% unless body.includes?(token) || body.includes?(k) || body.includes?(w) || body.includes?(byte_reg) %}{% raise "SIMD kernel: unreferenced operand #{operand[:name].id}" %}{% end %}
+      {% body = body.split(token).join("$#{index}").split(k).join("${#{index}:k}").split(w).join("${#{index}:w}").split(byte_reg).join("${#{index}:b}") %}
+      {% if trace %}{% allocation << "operand #{index} #{operand[:name].id} #{operand[:role]} #{operand[:constraint]} #{operand[:class]} early=#{operand[:early]} expression=#{operand[:expr]} referenced=true" %}{% end %}
+    {% end %}
+    {% if body.includes?("@") %}{% raise "SIMD kernel: unresolved logical asm operand" %}{% end %}
+    {% clobbers = [] of Nil %}
+    # vzeroupper (AVX2 and AVX-512 kernels) clears the upper halves of
+    # registers 0-15; zmm16-zmm31 are clobbered only where a kernel uses them.
+    {% for r in 0...nregs %}
+      {% if (isa == :avx2 && r < 16) || used.includes?(r) %}{% clobbers << "#{(isa == :neon ? "v" : (avx512 ? "zmm" : (isa == :avx2 ? "ymm" : "xmm"))).id}#{r}" %}{% end %}
+    {% end %}
+    {% clobbers << "k1" if avx512 && body.includes?("%k1") %}
+    {% clobbers << "k2" if avx512 && body.includes?("%k2") %}
+    {% clobbers << "k3" if avx512 && body.includes?("%k3") %}
+    {% clobbers << "cc" %}{% clobbers << "memory" %}
+    {% if trace %}
+      {{ puts "SIMD ALLOCATION #{name.id} #{isa_label}\n" + optimized.join("\n") + "\n" + allocation.join("\n") + "\nclobbers #{clobbers.join(",").id}" + (avx512 ? "\nmasked_tail " + (tail_mode ? "min " + tail_min.stringify + (tail_needs_loop ? " after_loop" : "") : "off") : "") + "\nEND SIMD ALLOCATION" }}
+    {% end %}
+    {% else %}
+      {% if trace %}
+        {% scalar_alloc = [] of Nil %}
+        {% trace_shuf = [] of Nil %}
+        {% for node in nodes %}
+          {% if node[:live] && (node[:op] == "lookup16" || node[:op] == "lookup16_high") %}
+            {% nib = "15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15" %}
+            {% trace_shuf << nib unless trace_shuf.includes?(nib) %}
+            {% trace_shuf << node[:params][0] unless trace_shuf.includes?(node[:params][0]) %}
+          {% end %}
+        {% end %}
+        {% for constant, k in trace_shuf %}
+          {% scalar_alloc << "reserve scalar shuffle constant #{k} bytes=#{constant.id}" %}
+        {% end %}
+        {% for node in nodes %}
+          {% if node[:live] %}
+            {% if node[:kind] != :effect %}
+              {% scalar_alloc << "v#{node[:id]} #{node[:name].id} #{node[:kind]}<#{element_kind}>x#{shape[:lanes]} def=#{node[:op].id}@#{node[:id]} inputs=#{node[:inputs]} uses=#{node[:uses]} last=#{node[:last]} reg=scalar" %}
+            {% end %}
+          {% else %}
+            {% scalar_alloc << "v#{node[:id]} #{node[:name].id} eliminated (unreachable pure node)" %}
+          {% end %}
+        {% end %}
+        {{ puts "SIMD ALLOCATION #{name.id} #{isa_label}\n" + optimized.join("\n") + "\n" + scalar_alloc.join("\n") + "\nclobbers none\nEND SIMD ALLOCATION" }}
+      {% end %}
+    {% end %}

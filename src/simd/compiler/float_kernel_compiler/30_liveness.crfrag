@@ -1,0 +1,67 @@
+    # 3. Reachability and last use. Nodes are in topological order.
+    {% nodes[output_input][:live] = true %}
+    {% for k in 0...nodes.size %}
+      {% id = nodes.size - 1 - k %}
+      {% if nodes[id][:live] %}
+        {% for input in nodes[id][:inputs] %}{% nodes[input][:live] = true %}{% end %}
+      {% end %}
+    {% end %}
+    {% order = nodes.select { |n| n[:live] }.map { |n| n[:id] } %}
+    {% for id in order %}
+      {% for input in nodes[id][:inputs] %}{% nodes[input][:last] = id %}{% end %}
+    {% end %}
+    {% nodes[output_input][:last] = nodes.size %}
+    {% sources = declared.select { |role| role != "dst" && !scalars.includes?(role) && loads[role] != nil && nodes[loads[role]][:live] } %}
+    {% live_scalars = scalars.select { |role| loads[role] != nil && nodes[loads[role]][:live] } %}
+    {% live_lits = [] of Nil %}
+    {% for id in order %}
+      {% if nodes[id][:op] == "param" && nodes[id][:lit_expr] != nil %}
+        {% live_lits << nodes[id] %}
+      {% end %}
+    {% end %}
+    {% ppar_items = live_scalars.map { |role| {key: "param_" + role, expr: role, node_id: loads[role]} } + live_lits.map { |n| {key: "lit_" + n[:id].stringify, expr: n[:lit_expr], node_id: n[:id]} } %}
+    # NEON store_trunc / store_round -> Int32 needs explicit range bounds to
+    # match the scalar Int32::MIN contract on NaN/overflow. For Float64, push
+    # synthetic entries (node_id: nil) into ppar_items so _simd_params/@params@
+    # are emitted even when the graph has no user scalar params or literals.
+    {% neon_i32_store = neon && !scalar_only && (store_op == "store_trunc" || (store_op == "store_round" && stype["dst"] == "Int32")) %}
+    {% if neon_i32_store && f64 %}
+      {% ppar_items << {key: "i32_lo", expr: (store_op == "store_trunc" ? "-2147483649.0_f64" : "-2147483648.0_f64"), node_id: nil} %}
+      {% ppar_items << {key: "i32_hi", expr: "2147483648.0_f64", node_id: nil} %}
+    {% end %}
+    # One general-purpose register per pointer, plus offset, limit and the
+    # partial sums or destination: x86-64 inline asm has 15 to give (AArch64
+    # has 26). Scalar parameters share one more pointer. (When AVX-512
+    # masked_tail is active, 50_region_tail.crfrag enforces the exact ceiling.)
+    {% max_sources = neon ? 20 : 12 %}
+    {% if !scalar_only && sources.size + (ppar_items.empty? ? 0 : 1) > max_sources %}
+      {% raise "SIMD float kernel: a graph reads at most #{max_sources} source slices (one general-purpose register each; scalar parameters together take one of the #{max_sources})" %}
+    {% end %}
+    # Hoisted values live in fixed registers for the whole loop: the bit-mask
+    # constants that abs, neg and mask_not need on x86, 1.0 for rsqrt, NEON
+    # Int32 conversion bounds, then the scalar parameters.
+    {% hoisted = [] of Nil %}
+    {% hoisted << "all_ones" if !neon && order.any? { |id| nodes[id][:op] == "mask_not" } %}
+    {% hoisted << "abs_mask" if !neon && order.any? { |id| nodes[id][:op] == "abs_float" } %}
+    {% hoisted << "sign_mask" if !neon && order.any? { |id| nodes[id][:op] == "neg_float" } %}
+    # R72: rsqrt_float divides 1.0 by the square root.
+    {% hoisted << "one" if order.any? { |id| nodes[id][:op] == "rsqrt_float" } %}
+    # R48: SSE2 zero-extends UInt8/UInt16 loads by interleaving with zero;
+    # store_sat clamps to the destination range before converting.
+    {% narrow_loads = order.select { |id| nodes[id][:op] == "load" && (stype[nodes[id][:role]] == "UInt8" || stype[nodes[id][:role]] == "UInt16") } %}
+    {% hoisted << "zero" if (!vex && !neon && !narrow_loads.empty?) || (store_op == "store_sat" && stype["dst"] == "UInt8") %}
+    {% hoisted << "u8_max" if store_op == "store_sat" && stype["dst"] == "UInt8" %}
+    {% hoisted << "i16_min" if store_op == "store_sat" && stype["dst"] == "Int16" %}
+    {% hoisted << "i16_max" if store_op == "store_sat" && stype["dst"] == "Int16" %}
+    {% if neon_i32_store %}
+      {% hoisted << "i32_min_bits" %}
+      {% unless f64 %}
+        {% hoisted << "i32_lo" %}
+        {% hoisted << "i32_hi" %}
+      {% end %}
+    {% end %}
+    {% for item in ppar_items %}{% hoisted << item[:key] %}{% end %}
+    {% max_hoisted = neon ? 20 : 12 %}
+    {% if !scalar_only && hoisted.size > max_hoisted %}
+      {% raise "SIMD float kernel: unsupported register pressure: at most #{max_hoisted} scalar parameters and bit-mask constants together (each holds a vector register for the whole loop)" %}
+    {% end %}

@@ -1,0 +1,217 @@
+    SIMD::KernelCompiler.compile {{scalar_name}}, {% if flag?(:aarch64) %}:neon{% else %}:sse2{% end %}, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% unless float_family %},
+      range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, scalar_only: true, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+      {{block.body}}
+    end
+    {% if flag?(:x86_64) %}
+      {% if sse2_scalar %}
+        {% if private_kernels %}private {% end %}def self.{{sse_call}}({% for param, i in params.keys %}{{", ".id if i > 0}}{{param.id}} : {{params[param]}}{% end %})
+          {{scalar_call}}({{call_args.id}})
+        end
+      {% else %}
+        SIMD::KernelCompiler.compile {{sse_name}}, :sse2, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% unless float_family %},
+          range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+          {{block.body}}
+        end
+      {% end %}
+      {% if use_sse41 %}
+        SIMD::KernelCompiler.compile {{sse41_name}}, :sse41, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% unless float_family %},
+          range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+          {{block.body}}
+        end
+      {% end %}
+      SIMD::KernelCompiler.compile {{avx_name}}, :avx2, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% unless float_family %},
+        range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+        {{block.body}}
+      end
+      {% if use_avx512 %}
+        # R49: Auto runs the AVX-512 kernel where AVX2 would run, the CPU has
+        # AVX-512 F/BW/DQ/VL and the rule above holds; explicit AVX2 stays AVX2.
+        SIMD::KernelCompiler.compile {{avx512_name}}, :avx512, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% if int_avx512 %},
+          range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, masked_tail: {{masked_tail}}, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+          {{block.body}}
+        end
+      {% end %}
+      {% if use_ext %}
+        SIMD::KernelCompiler.compile {{avx512_ext_name}}, :avx512, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}},
+          range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}, masked_tail: {{masked_tail}}, vbmi: {{uses_lookup64}}, vpopcnt: {{uses_popcount}}, cd: {{uses_cd}}, vbmi2: {{uses_vbmi2}}, visibility: {{tier_vis}} do
+          {{block.body}}
+        end
+      {% end %}
+      {% if use_vnni %}
+        SIMD::KernelCompiler.compile {{avx512_vnni_name}}, :avx512, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}},
+          range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}, masked_tail: {{masked_tail}}, vnni: true, visibility: {{tier_vis}} do
+          {{block.body}}
+        end
+        SIMD::KernelCompiler.compile {{avx2_vnni_name}}, :avx2, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}},
+          range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}, vnni: true, visibility: {{tier_vis}} do
+          {{block.body}}
+        end
+      {% end %}
+    {% elsif flag?(:aarch64) %}
+      SIMD::KernelCompiler.compile {{neon_name}}, :neon, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% unless float_family %},
+        range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+        {{block.body}}
+      end
+      {% if use_neon_dotprod %}
+        SIMD::KernelCompiler.compile {{neon_dotprod_name}}, :neon, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}},
+          range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}, dotprod: true, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+          {{block.body}}
+        end
+      {% end %}
+      {% if use_neon_i8mm %}
+        SIMD::KernelCompiler.compile {{neon_i8mm_name}}, :neon, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}},
+          range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}, i8mm: true, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+          {{block.body}}
+        end
+      {% end %}
+    {% end %}
+    # Author's ABI declaration is preserved verbatim, regardless of graph
+    # reachability, node scheduling or selected backend.
+    def self.{{name.id}}({% for param, type in params %}{{param.id}} : {{type}}, {% end %}*, backend : SIMD::Backend = SIMD::Backend::Auto) : {% if terminal == "first_match" %}Int32?{% elsif terminal == "count_match" %}Int32{% elsif terminal == "any_match" || terminal == "all_match" %}Bool{% elsif terminal == "sum_wrap" %}{{element_type}}{% elsif terminal == "sum_widen" || terminal == "dot_widen" %}{% if element_type_norm.starts_with?("Int") || byte_mixed %}Int64{% else %}UInt64{% end %}{% elsif terminal == "min_reduce" || terminal == "max_reduce" %}{{element_type}}?{% elsif terminal == "sum_float" || terminal == "dot_float" %}{{element_type}}{% else %}Nil{% end %}
+      # The buffer arguments each validator checks, in declaration order:
+      # destinations (dst and dst_<name>) and the extra sources read beside
+      # input (every other Bytes or Slice parameter).
+      {% buffer_keys = params.keys.select { |k| k.stringify != "input" && (param_types_norm[k.stringify] == "Bytes" || param_types_norm[k.stringify].starts_with?("Slice(")) } %}
+      {% dest_keys = buffer_keys.select { |k| k.stringify == "dst" || k.stringify.starts_with?("dst_") } %}
+      {% source_keys = buffer_keys.reject { |k| k.stringify == "dst" || k.stringify.starts_with?("dst_") } %}
+      {% if lanes_used %}
+        {% lane_dests = dest_keys.map { |k| k.id.stringify } %}
+        {% lane_sources = ["input"] + source_keys.map { |k| k.id.stringify } %}
+        SIMD::KernelCompiler.validate_lanes_family_buffers!({{(lane_dests.empty? ? "Tuple.new" : "{#{lane_dests.join(", ").id}}").id}}, {{"{#{lane_sources.join(", ").id}}".id}}, {{"{#{lane_sources.map { |k| "#{lane_counts[k] || 1}" }.join(", ").id}}".id}}{% unless store_lane_counts.empty? %}, {{"{#{lane_dests.map { |k| "#{store_lane_counts[k] || 1}" }.join(", ").id}}".id}}{% end %})
+      {% elsif multi_dest %}
+        SIMD::KernelCompiler.validate_multi_family_buffers!({dst{% for key in extra_dests %}, {{key.id}}{% end %}}, input{% for key in source_keys %}, {{key.id}}{% end %})
+      {% elsif packed_store %}
+        SIMD::KernelCompiler.validate_packed_family_buffers!(dst, input{% for key in buffer_keys %}{% if key.stringify != "dst" %}, {{key.id}}{% end %}{% end %})
+      {% elsif stores == 1 && mixed %}
+        SIMD::KernelCompiler.validate_mixed_family_buffers!(dst, input{% for key in buffer_keys %}{% if key.stringify != "dst" %}, {{key.id}}{% end %}{% end %})
+      {% elsif mixed %}
+        SIMD::KernelCompiler.validate_mixed_reduction_sources!(input{% for key in buffer_keys %}, {{key.id}}{% end %})
+      {% elsif stores == 1 %}
+        SIMD::KernelCompiler.validate_family_buffers!(dst, input{% for key in buffer_keys %}{% if key.stringify != "dst" %}, {{key.id}}{% end %}{% end %})
+      {% else %}
+        SIMD::KernelCompiler.validate_reduction_sources!(input{% for key in buffer_keys %}, {{key.id}}{% end %})
+      {% end %}
+      # 20_tier_detect.crfrag guarantees both bounds in each pair are declared non-keyword SymbolLiterals in params.keys.
+      {% for pair in ranges %}
+        raise ArgumentError.new("SIMD family: invalid inclusive range") if {{pair[0].id}} > {{pair[1].id}}
+      {% end %}
+      {% if flag?(:x86_64) && (match_early > 0 || (byte_mixed && use_vnni)) %}
+        # R59: routes below two vector widths, where the general selection
+        # below would run the scalar projection or SSE2.
+        if backend.auto?
+          {% if match_early > 0 %}
+            if {{n_expr.id}} >= {{match_early}} && SIMD::CPU.avx512?{% if avx512_popcnt %} && SIMD::CPU.popcnt?{% end %}
+              return {{avx512_invoke.id}}
+            end
+          {% end %}
+          {% if byte_mixed && use_vnni %}
+            if {{n_expr.id}} >= {{vnni_min}} && SIMD::CPU.avx512_vnni?
+              return {{avx512_vnni_call}}({{call_args.id}})
+            end
+          {% end %}
+        end
+      {% end %}
+      {% avx512_bound = avx512_always ? "" : " && #{n_expr.id} <= " + (avx512_bytes > 0 ? "#{avx512_bytes // bytes_per_element}" : "SIMD::CPU.l1d_bytes // #{bytes_per_element}") %}
+      {% if flag?(:x86_64) && float_family && uses_fma %}
+        # R57: the scalar projection of mul_add_float calls libm's fma when
+        # it is built without FMA (about 2 ns an element), so Auto sends
+        # reductions from one element and stores from three to the FMA
+        # kernels (1.5-4x there); a one- or two-element store is faster in
+        # the scalar projection (docs/R57-FMA.md).
+        {% fma_min = stores == 0 ? 1 : 3 %}
+        _simd_selected = backend.auto? && SIMD::CPU.fma? && {{n_expr.id}} >= {{fma_min}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+      {% elsif flag?(:x86_64) && float_family && use_avx512 && float_early > 0 %}
+        # R56: short inputs go to the AVX-512 kernel through the AVX2 branch.
+        _simd_selected = backend.auto? && SIMD::CPU.avx512? && {{n_expr.id}} >= {{float_early}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+      {% elsif flag?(:x86_64) && sparse_lanes %}
+        _simd_selected = backend.auto? ? SIMD::Backend::Scalar : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+      {% else %}
+        _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+      {% end %}
+      case _simd_selected
+      when .scalar? then {{scalar_call}}({{call_args.id}})
+      {% if flag?(:x86_64) %}
+        {% if use_sse41 %}
+          when .sse2?
+            if backend.auto? && SIMD::CPU.sse41?
+              {{sse41_call}}({{call_args.id}})
+            else
+              {{sse_call}}({{call_args.id}})
+            end
+        {% else %}
+          when .sse2? then {{sse_call}}({{call_args.id}})
+        {% end %}
+        {% if use_vnni %}
+          when .avx2?
+            if backend.auto? && SIMD::CPU.avx512_vnni? && {{n_expr.id}} >= {{vnni_zmm_min}}
+              {{avx512_vnni_call}}({{call_args.id}})
+            {% if byte_cut > 0 %}
+            elsif backend.auto? && {{n_expr.id}} < {{byte_cut}}
+              # R59: a byte dot below 64 elements without AVX512-VNNI runs SSE2.
+              {{sse_invoke.id}}
+            {% end %}
+            elsif backend.auto? && SIMD::CPU.avx512?
+              {{avx512_invoke.id}}
+            elsif backend.auto? && SIMD::CPU.avx_vnni? && {{n_expr.id}} >= {{vnni_ymm_min}}
+              {{avx2_vnni_call}}({{call_args.id}})
+            else
+              {{avx_call}}({{call_args.id}})
+            end
+        {% elsif use_avx512 %}
+          when .avx2?
+            # R57: a graph with mul_add_float runs its FMA kernels only where
+            # SIMD::CPU.fma? holds (SIMD_DISABLE_FEATURES=fma removes both);
+            # otherwise the scalar projection, which fuses the same way.
+            {% if uses_fma %}
+            if !SIMD::CPU.fma?
+              {{scalar_call}}({{call_args.id}})
+            els{% end %}{% if byte_cut > 0 %}if backend.auto? && {{n_expr.id}} < {{byte_cut}}
+              # R59: a byte reduction below 128 elements (a dot below 64) runs
+              # SSE2, where the wider kernels leave long remainders.
+              {{sse_invoke.id}}
+            elsif backend.auto? && SIMD::CPU.avx512?{% else %}if backend.auto? && SIMD::CPU.avx512?{% end %}{% if avx512_popcnt %} && SIMD::CPU.popcnt?{% end %}{{avx512_bound.id}}
+              {{avx512_invoke.id}}
+            else
+              {{avx_call}}({{call_args.id}})
+            end
+        {% elsif uses_fma %}
+          when .avx2?
+            if SIMD::CPU.fma?
+              {{avx_call}}({{call_args.id}})
+            else
+              {{scalar_call}}({{call_args.id}})
+            end
+        {% elsif store4_narrow %}
+          when .avx2?
+            if backend.auto? && {{n_expr.id}} > SIMD::CPU.l1d_bytes // {{bytes_per_element}}
+              {{sse_invoke.id}}
+            else
+              {{avx_call}}({{call_args.id}})
+            end
+        {% else %}
+          when .avx2? then {{avx_call}}({{call_args.id}})
+        {% end %}
+      {% elsif flag?(:aarch64) %}
+        {% if use_neon_dotprod %}
+          when .neon?
+            if backend.auto? && SIMD::CPU.dotprod?
+              {{neon_dotprod_call}}({{call_args.id}})
+            else
+              {{neon_call}}({{call_args.id}})
+            end
+        {% elsif use_neon_i8mm %}
+          when .neon?
+            if backend.auto? && SIMD::CPU.i8mm?
+              {{neon_i8mm_call}}({{call_args.id}})
+            else
+              {{neon_call}}({{call_args.id}})
+            end
+        {% else %}
+          when .neon? then {{neon_call}}({{call_args.id}})
+        {% end %}
+      {% end %}
+      else
+        raise ArgumentError.new("SIMD family: unsupported backend for this architecture")
+      end
+    end
+  end

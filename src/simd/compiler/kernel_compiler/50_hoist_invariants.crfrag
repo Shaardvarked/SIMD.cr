@@ -1,0 +1,270 @@
+
+    {% shuf_consts = [] of Nil %}
+    {% if scalar_only %}
+      {% for node in nodes %}
+        {% if node[:live] && (node[:op] == "lookup16" || node[:op] == "lookup16_high") %}
+          {% shuf_consts << node[:params][0] unless shuf_consts.includes?(node[:params][0]) %}
+        {% end %}
+      {% end %}
+    {% end %}
+    {% tail_mode = false %}
+    {% tail_min = 0 %}
+    {% tail_needs_loop = false %}
+    {% need_unsigned_sign = false %}
+    {% noff_shifts = [] of Nil %}
+    {% output_names = [] of Nil %}
+    {% widen_ones = -1 %}
+    {% widen_bias = -1 %}
+    {% ppar_slots = [] of Nil %}
+    {% unless scalar_only %}
+    # 3. Physical register ownership. -1 free, -2 invariant, -3 scratch;
+    # nonnegative owners are stable SSA node IDs. No spill path exists.
+    # R53: AVX-512 has 32 vector registers (EVEX encodes zmm16-zmm31); every
+    # other ISA has 16. The allocator still takes the lowest free register,
+    # so a kernel only reaches zmm16+ when it needs more than 16.
+    # SIMD_TEST_AVX512_REGISTERS=16 at compile time restores the 16-register
+    # allocator for matched A/B measurements (development only).
+    {% nregs = (avx512 && env("SIMD_TEST_AVX512_REGISTERS") != "16") || isa == :neon ? 32 : 16 %}
+    {% spare_limit = isa == :neon || env("SIMD_TEST_R53_SPARE") == "32" ? 32 : 16 %}
+    {% owners = [] of Nil %}
+    {% for r in 0...nregs %}{% owners << -1 %}{% end %}
+    # AAPCS64: v0..v7 and v16..v31 are caller-saved; v8..v15 are callee-saved.
+    # Multi-register NEON ops (tbl4, ld2..ld4, st2..st4) must stay physically
+    # contiguous within a single bank and never straddle 7->16 or 31->8.
+    {% reg_order = [] of Nil %}
+    {% if isa == :neon %}
+      {% for r in 0...8 %}{% reg_order << r %}{% end %}
+      {% for r in 16...32 %}{% reg_order << r %}{% end %}
+      {% for r in 8...16 %}{% reg_order << r %}{% end %}
+    {% else %}
+      {% for r in 0...nregs %}{% reg_order << r %}{% end %}
+    {% end %}
+    {% neon_banks = [{0, 7}, {16, 31}, {8, 15}] %}
+    {% used = [] of Nil %}
+    {% bound_regs = {} of Nil => Nil %}
+    {% prologue = [] of Nil %}
+    {% instructions = [] of Nil %}
+    {% allocation = [] of Nil %}
+    {% for bound, b_idx in bounds %}
+      {% if b_idx >= nregs %}{% raise "SIMD kernel: unsupported register pressure: bound parameter" %}{% end %}
+      {% r = reg_order[b_idx] %}
+      {% owners[r] = -2 %}{% used << r %}{% bound_regs[bound] = r %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{r} bound=#{bound.id} element=#{element_kind} lanes=#{shape[:lanes]}" %}{% end %}
+      {% if isa == :neon %}
+        {% prologue << (element_bytes == 8 ? "dup v#{r}.2d, @bound_#{b_idx}@" : "dup v#{r}.#{neon_lanes.id}, @bound_#{b_idx}:w@") %}
+      {% elsif isa == :avx2 %}
+        {% prologue << "vmovq @bound_#{b_idx}@, %xmm#{r}\nvpbroadcast#{(element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b"))).id} %xmm#{r}, #{prefix.id}#{r}" %}
+      {% else %}
+        {% prologue << (element_bytes == 8 ? "movq @bound_#{b_idx}@, %xmm#{r}\npunpcklqdq %xmm#{r}, %xmm#{r}" : "movq @bound_#{b_idx}@, %xmm#{r}\npshufd $$0, %xmm#{r}, %xmm#{r}") %}
+      {% end %}
+    {% end %}
+    # R75: Pack live runtime scalar parameters and inline compile-time literals
+    # into one shared _simd_ppar StaticArray(UInt64, N) pointer (zero churn on
+    # existing between @bound_r@ registers).
+    {% u32_u64_biased_bound = (element_kind == :u32 || (element_kind == :u64 && isa == :avx2)) && range_lowering == :saturating && !avx512 && isa != :neon %}
+    {% param_regs = {} of Nil => Nil %}
+    {% lit_regs = {} of Nil => Nil %}
+    {% for role in live_scalars %}
+      {% if bound_regs[role] != nil && !u32_u64_biased_bound %}
+        {% param_regs[role] = bound_regs[role] %}
+      {% else %}
+        {% ppar_idx = bounds.size + ppar_slots.size %}
+        {% r = ppar_idx < nregs ? reg_order[ppar_idx] : ppar_idx %}
+        {% ppar_slots << {kind: :param, role: role, reg: r} %}
+        {% param_regs[role] = r %}
+      {% end %}
+    {% end %}
+    {% for lit_expr in live_lits %}
+      {% ppar_idx = bounds.size + ppar_slots.size %}
+      {% r = ppar_idx < nregs ? reg_order[ppar_idx] : ppar_idx %}
+      {% ppar_slots << {kind: :const_lit, expr: lit_expr, reg: r} %}
+      {% lit_regs[lit_expr] = r %}
+    {% end %}
+    {% hoisted_count = bounds.size + ppar_slots.size %}
+    {% if hoisted_count > (avx512 || isa == :neon ? 24 : 10) %}
+      {% name.raise "SIMD kernel: unsupported register pressure: too many hoisted scalar/literal/bound parameters" %}
+    {% end %}
+    {% for slot, slot_idx in ppar_slots %}
+      {% r = slot[:reg] %}
+      {% off = slot_idx * 8 %}
+      {% owners[r] = -2 %}{% used << r %}
+      {% if trace %}
+        {% if slot[:kind] == :param %}
+          {% allocation << "reserve #{prefix.id}#{r} scalar=#{slot[:role].id} element=#{element_kind} lanes=#{shape[:lanes]}" %}
+        {% else %}
+          {% allocation << "reserve #{prefix.id}#{r} literal=#{slot[:expr].id} element=#{element_kind} lanes=#{shape[:lanes]}" %}
+        {% end %}
+      {% end %}
+      {% if isa == :neon %}
+        # Invariant: _simd_params is StaticArray(UInt64, N) (8-byte aligned, 8-byte stride)
+        # so ldr dR, [@ppar@, #off] is always aligned and legal on AArch64.
+        {% prologue << "ldr d#{r}, [@ppar@, ##{off}]\ndup v#{r}.#{neon_lanes.id}, v#{r}.#{neon_scalar.id}[0]" %}
+      {% elsif isa == :avx2 %}
+        {% prologue << "vpbroadcast#{(element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b"))).id} #{off}(@ppar@), #{prefix.id}#{r}" %}
+      {% else %}
+        {% prologue << (element_bytes == 8 ? "movq #{off}(@ppar@), %xmm#{r}\npunpcklqdq %xmm#{r}, %xmm#{r}" : "movq #{off}(@ppar@), %xmm#{r}\npshufd $$0, %xmm#{r}, %xmm#{r}") %}
+      {% end %}
+    {% end %}
+    {% for node in nodes %}
+      {% if node[:live] && node[:op] == "param" %}
+        {% node[:reg] = param_regs[node[:params][0]] %}
+      {% elsif node[:live] && node[:op] == "const_lit" %}
+        {% node[:reg] = lit_regs[node[:params][0]] %}
+      {% end %}
+    {% end %}
+    # Hoist only constants required by the selected lowering.
+    {% need_zero = (!avx512 && isa != :neon && !signed_kind && !(element_kind == :u64 && isa == :sse2) && range_lowering == :saturating && nodes.any? { |n| n[:live] && n[:op] == "between" }) || (isa == :avx2 && !avx512 && element_bytes == 2 && nodes.any? { |n| n[:live] && ["shl_var", "shr_var", "sar_var", "rotl_var", "rotr_var"].includes?(n[:op]) }) %}
+    {% zero = hoisted_count %}
+    {% if need_zero %}
+      {% if zero >= nregs %}{% raise "SIMD kernel: unsupported register pressure: zero invariant" %}{% end %}
+      {% owners[zero] = -2 %}{% used << zero %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{zero} zero" %}{% end %}
+      {% prologue << (isa == :avx2 ? "vpxor #{prefix.id}#{zero}, #{prefix.id}#{zero}, #{prefix.id}#{zero}" : "pxor #{prefix.id}#{zero}, #{prefix.id}#{zero}") %}
+    {% end %}
+    {% need_unsigned_sign = !avx512 && isa != :neon && nodes.any? { |n| n[:live] && (n[:op] == "cmp_lt_unsigned" || n[:op] == "cmp_gt_unsigned" || ((element_kind == :u32 || element_kind == :u64) && n[:op] == "between" && range_lowering == :saturating)) } || reduce_biased %}
+    {% unsigned_sign = hoisted_count + (need_zero ? 1 : 0) %}
+    {% if need_unsigned_sign %}
+      {% if unsigned_sign >= nregs %}{% raise "SIMD kernel: unsupported register pressure: unsigned comparison sign invariant" %}{% end %}
+      {% owners[unsigned_sign] = -2 %}{% used << unsigned_sign %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{unsigned_sign} unsigned-sign element=#{element_kind}" %}{% end %}
+      {% if isa == :avx2 %}
+        {% prologue << "vmovq @sign_bit@, %xmm#{unsigned_sign}\nvpbroadcast#{(element_kind == :u64 ? "q" : (element_kind == :u32 ? "d" : (element_kind == :u16 ? "w" : "b"))).id} %xmm#{unsigned_sign}, #{prefix.id}#{unsigned_sign}" %}
+      {% else %}
+        {% prologue << (element_bytes == 8 ? "movq @sign_bit@, %xmm#{unsigned_sign}\npunpcklqdq %xmm#{unsigned_sign}, %xmm#{unsigned_sign}" : "movq @sign_bit@, %xmm#{unsigned_sign}\npshufd $$0, %xmm#{unsigned_sign}, %xmm#{unsigned_sign}") %}
+      {% end %}
+    {% end %}
+    {% need_all_ones = !avx512 && isa != :neon && (signed_kind || (element_kind == :u64 && isa == :sse2)) && nodes.any? { |n| n[:live] && n[:op] == "between" } %}
+    {% all_ones = unsigned_sign + (need_unsigned_sign ? 1 : 0) %}
+    {% if need_all_ones %}
+      {% if all_ones >= nregs %}{% raise "SIMD kernel: unsupported register pressure: signed range invariant" %}{% end %}
+      {% owners[all_ones] = -2 %}{% used << all_ones %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{all_ones} signed-range all-ones" %}{% end %}
+      {% ones_cmp = element_bytes >= 4 ? "pcmpeqd" : "pcmpeqw" %}
+      {% prologue << (isa == :avx2 ? "v#{ones_cmp.id} #{prefix.id}#{all_ones}, #{prefix.id}#{all_ones}, #{prefix.id}#{all_ones}" : "#{ones_cmp.id} #{prefix.id}#{all_ones}, #{prefix.id}#{all_ones}") %}
+    {% end %}
+    # A reduction accumulator owns a register across successive vector
+    # blocks. It is not a graph value: no ordinary allocator reuse is legal.
+    # R46: 16-byte shuffle constants (byte_swap masks, the nibble mask and
+    # each distinct lookup table), in order of first live use. Each is read
+    # from a stack StaticArray through a pointer operand: movdqu on SSE,
+    # vbroadcasti128 on AVX2 (vpshufb shuffles each 128-bit half alone).
+    {% shuf_base = all_ones + (need_all_ones ? 1 : 0) %}
+    {% shuf_regs = {} of Nil => Nil %}
+    {% legacy_consts = 0 %}
+    {% for node in nodes %}
+      {% if node[:live] && (node[:op] == "lookup16" || node[:op] == "lookup16_high") %}
+        {% nib = "15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15" %}
+        {% unless shuf_consts.includes?(nib) %}{% shuf_consts << nib %}{% legacy_consts += 1 %}{% end %}
+        {% unless shuf_consts.includes?(node[:params][0]) %}{% shuf_consts << node[:params][0] %}{% legacy_consts += 1 %}{% end %}
+      {% elsif node[:live] && node[:op] == "byte_swap" && (sse41 || isa == :avx2) %}
+        {% swap = element_bytes == 8 ? "7,6,5,4,3,2,1,0,15,14,13,12,11,10,9,8" : (element_bytes == 2 ? "1,0,3,2,5,4,7,6,9,8,11,10,13,12,15,14" : "3,2,1,0,7,6,5,4,11,10,9,8,15,14,13,12") %}
+        {% unless shuf_consts.includes?(swap) %}{% shuf_consts << swap %}{% legacy_consts += 1 %}{% end %}
+      {% elsif node[:live] && node[:op] == "lookup64" %}
+        # R62: one 64-byte table for vpermb ("z64:" key, one zmm load); the
+        # four 16-byte quarters in four consecutive registers for NEON tbl
+        # ("n64:<q>:" keys); otherwise the index mask 63, the step 16 and
+        # the four XOR-differenced quarters T0, T0^T1, T1^T2, T2^T3 that
+        # four pshufb steps fold back into table[v & 63].
+        {% table = node[:params][0].split(",") %}
+        {% if avx512 && vbmi %}
+          {% key = "z64:#{node[:params][0].id}" %}
+          {% shuf_consts << key unless shuf_consts.includes?(key) %}
+        {% else %}
+          {% m63 = "63,63,63,63,63,63,63,63,63,63,63,63,63,63,63,63" %}
+          {% if isa == :neon %}
+            {% shuf_consts << m63 unless shuf_consts.includes?(m63) %}
+            {% for q in 0...4 %}
+              {% key = "n64:#{q}:#{node[:params][0].id}" %}
+              {% shuf_consts << key unless shuf_consts.includes?(key) %}
+            {% end %}
+          {% else %}
+            {% step = "16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16" %}
+            {% shuf_consts << m63 unless shuf_consts.includes?(m63) %}
+            {% shuf_consts << step unless shuf_consts.includes?(step) %}
+            {% for q in 0...4 %}
+              {% quarter = [] of Nil %}
+              {% for j in 0...16 %}
+                {% quarter << (q == 0 ? table[j].to_i : (table[q * 16 - 16 + j].to_i ^ table[q * 16 + j].to_i)) %}
+              {% end %}
+              {% key = quarter.join(",") %}
+              {% shuf_consts << key unless shuf_consts.includes?(key) %}
+            {% end %}
+          {% end %}
+        {% end %}
+      {% elsif node[:live] && (node[:op] == "popcount" || node[:op] == "tzcnt" || (node[:op] == "lzcnt" && !(avx512 && cd && element_bytes >= 4))) && isa != :neon %}
+        # R62/Track 2 (R4): SSE2 counts bits with 0x55/0x33/0x0f masks; SSE4.1 and
+        # AVX2 look up both nibbles in a 16-entry count table. 8-bit lzcnt also
+        # hoists 0x7f/0x3f/0x0f bit-smear masks.
+        {% nib = "15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15" %}
+        {% wanted = [] of Nil %}
+        {% if !(avx512 && vpopcnt) %}
+          {% if isa == :sse2 && !sse41 %}
+            {% wanted += ["85,85,85,85,85,85,85,85,85,85,85,85,85,85,85,85", "51,51,51,51,51,51,51,51,51,51,51,51,51,51,51,51", nib] %}
+          {% else %}
+            {% wanted += [nib, "0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4"] %}
+            {% wanted << "1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1" if element_bytes == 2 || element_bytes == 4 %}
+            {% wanted << "1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0" if element_bytes == 4 %}
+          {% end %}
+        {% end %}
+        {% if node[:op] == "lzcnt" && element_bytes == 1 %}
+          {% wanted += ["127,127,127,127,127,127,127,127,127,127,127,127,127,127,127,127", "63,63,63,63,63,63,63,63,63,63,63,63,63,63,63,63", nib] %}
+        {% end %}
+        {% for key in wanted %}{% shuf_consts << key unless shuf_consts.includes?(key) %}{% end %}
+      {% elsif node[:live] && isa == :neon && ["shl_var", "shr_var", "sar_var"].includes?(node[:op]) %}
+        {% if node[:op] == "sar_var" %}
+          {% vclamp = element_bytes == 8 ? "63,0,0,0,0,0,0,0,63,0,0,0,0,0,0,0" : (element_bytes == 4 ? "31,0,0,0,31,0,0,0,31,0,0,0,31,0,0,0" : "15,0,15,0,15,0,15,0,15,0,15,0,15,0,15,0") %}
+        {% else %}
+          {% vclamp = element_bytes == 8 ? "64,0,0,0,0,0,0,0,64,0,0,0,0,0,0,0" : (element_bytes == 4 ? "32,0,0,0,32,0,0,0,32,0,0,0,32,0,0,0" : "16,0,16,0,16,0,16,0,16,0,16,0,16,0,16,0") %}
+        {% end %}
+        {% shuf_consts << vclamp unless shuf_consts.includes?(vclamp) %}
+      {% elsif node[:live] && (node[:op] == "rotl_var" || node[:op] == "rotr_var") && (isa == :neon || (isa == :avx2 && !avx512) || (avx512 && !vbmi2 && element_bytes == 2)) %}
+        {% if isa == :avx2 && !avx512 && element_bytes == 2 %}
+          {% rmask = "15,0,0,0,15,0,0,0,15,0,0,0,15,0,0,0" %}
+        {% else %}
+          {% rmask = element_bytes == 8 ? "63,0,0,0,0,0,0,0,63,0,0,0,0,0,0,0" : (element_bytes == 4 ? "31,0,0,0,31,0,0,0,31,0,0,0,31,0,0,0" : "15,0,15,0,15,0,15,0,15,0,15,0,15,0,15,0") %}
+        {% end %}
+        {% shuf_consts << rmask unless shuf_consts.includes?(rmask) %}
+      {% elsif node[:live] && node[:op] == "store_packed" && isa == :neon %}
+        {% packed_weights = element_bytes == 1 ? "1,2,4,8,16,32,64,128,1,2,4,8,16,32,64,128" : "1,0,2,0,4,0,8,0,16,0,32,0,64,0,128,0" %}
+        {% shuf_consts << packed_weights unless shuf_consts.includes?(packed_weights) %}
+      {% end %}
+    {% end %}
+    # At most five 16-byte lookup tables, plus the nibble mask they share.
+    {% max_tables16 = 5 %}
+    {% if legacy_consts > max_tables16 + 1 %}{% raise "SIMD kernel: unsupported register pressure: at most five distinct lookup tables" %}{% end %}
+    # R62: each lookup64 table without vbmi holds four registers, so cap
+    # the tables before allocation fails with a less specific message.
+    {% unless avx512 && vbmi %}
+      {% tables64 = [] of Nil %}
+      {% for node in nodes %}
+        {% tables64 << node[:params][0] if node[:live] && node[:op] == "lookup64" && !tables64.includes?(node[:params][0]) %}
+      {% end %}
+      # Four registers a table, keeping eight for the rest of the graph:
+      # six tables in 32 registers, two in 16.
+      {% cap64 = (nregs - 8) // 4 %}
+      {% if tables64.size > cap64 %}{% raise "SIMD kernel: unsupported register pressure: at most #{cap64} distinct lookup64 tables fit #{nregs} SIMD registers (each holds four; vbmi: true on :avx512 holds one)" %}{% end %}
+    {% end %}
+    {% for constant, k in shuf_consts %}
+      {% if isa == :neon %}
+        {% r = -1 %}
+        {% if constant.starts_with?("n64:0:") %}
+          {% for n64_bank in neon_banks %}
+            {% for n64_b in n64_bank[0]..(n64_bank[1] - 3) %}
+              {% if r == -1 && owners[n64_b..(n64_b + 3)].all? { |n64_o| n64_o == -1 } %}{% r = n64_b %}{% end %}
+            {% end %}
+          {% end %}
+        {% elsif constant.starts_with?("n64:") %}
+          {% r = shuf_regs["n64:0:#{constant[6..-1].id}"] + constant[4..4].to_i %}
+        {% else %}
+          {% for cand in reg_order %}{% if r == -1 && owners[cand] == -1 %}{% r = cand %}{% end %}{% end %}
+        {% end %}
+        {% if r < 0 || r >= nregs %}{% raise "SIMD kernel: unsupported register pressure: shuffle constant" %}{% end %}
+      {% else %}
+        {% r = shuf_base + k %}
+        {% if r >= nregs %}{% raise "SIMD kernel: unsupported register pressure: shuffle constant" %}{% end %}
+      {% end %}
+      {% owners[r] = -2 %}{% used << r %}{% shuf_regs[constant] = r %}
+      {% if trace %}{% allocation << "reserve #{prefix.id}#{r} shuffle constant #{k} bytes=#{constant.id}" %}{% end %}
+      {% prologue << (isa == :neon ? "ldr q#{r}, [@shuf_#{k}@]" : (constant.starts_with?("z64:") ? "vmovdqu (@shuf_#{k}@), #{prefix.id}#{r}" : (isa == :avx2 ? "vbroadcasti128 (@shuf_#{k}@), #{prefix.id}#{r}" : "movdqu (@shuf_#{k}@), %xmm#{r}"))) %}
+    {% end %}
+    {% sum_acc = shuf_base + shuf_consts.size %}

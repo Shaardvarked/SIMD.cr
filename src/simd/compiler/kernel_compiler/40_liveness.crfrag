@@ -1,0 +1,125 @@
+
+    # 2. Backward reachability, then forward uses/last-use. Stable IDs survive
+    # dead-code elimination; effects never disappear or move across loads.
+    {% for reverse in 0...nodes.size %}
+      {% node = nodes[nodes.size - 1 - reverse] %}
+      {% if node[:live] %}
+        {% for input in node[:inputs] %}{% nodes[input][:live] = true %}{% end %}
+      {% end %}
+    {% end %}
+    {% bounds = [] of Nil %}
+    {% live_scalars = [] of Nil %}
+    {% live_lits = [] of Nil %}
+    {% sources = [] of Nil %}
+    # R66: interleaved sources with a live lane, role => lanes.
+    {% lane_roles = {} of Nil => Nil %}
+    {% lane_table_prefix = "R66_LANES_#{name.id.stringify.upcase.id}_" %}
+    # R68: destinations written interleaved (store_lanes), role => planes,
+    # and every interleaved role read or written (the 3-lane index and the
+    # NEON post-incremented pointers cover both).
+    {% store_lane_roles = {} of Nil => Nil %}
+    {% store_table_prefix = "R68_STORE_#{name.id.stringify.upcase.id}_" %}
+    {% for node in nodes %}
+      {% if node[:live] %}
+        {% for input in node[:inputs] %}
+          {% nodes[input][:uses] << node[:id] %}
+          {% nodes[input][:last] = node[:id] %}
+        {% end %}
+        {% if node[:op] == "between" %}
+          {% for bound in node[:params] %}{% bounds << bound unless bounds.includes?(bound) %}{% end %}
+        {% elsif node[:op] == "param" %}
+          {% live_scalars << node[:params][0] unless live_scalars.includes?(node[:params][0]) %}
+        {% elsif node[:op] == "const_lit" %}
+          {% live_lits << node[:params][0] unless live_lits.includes?(node[:params][0]) %}
+        {% elsif node[:op] == "load" %}
+          {% sources << node[:params][0] %}
+        {% elsif node[:op] == "load_lane" %}
+          # R66: an interleaved source is one pointer operand for its lanes.
+          {% sources << node[:params][0] unless sources.includes?(node[:params][0]) %}
+          {% lane_roles[node[:params][0]] = node[:params][2] %}
+        {% elsif node[:op] == "store_lanes" %}
+          {% store_lane_roles[node[:params][0]] = node[:params][1] %}
+        {% end %}
+      {% end %}
+    {% end %}
+    {% ilv_roles = {} of Nil => Nil %}
+    {% for role, count in lane_roles %}{% ilv_roles[role] = count %}{% end %}
+    {% for role, count in store_lane_roles %}{% ilv_roles[role] = count %}{% end %}
+    # R70: the interleave layout, in one table. A block of an interleaved
+    # buffer with k lanes holds one 16-byte segment of each of its k planes,
+    # in k chunks of 16 bytes: byte b of plane l's segment is byte
+    # lane_bytes[k][l][b] of the block (element b // element_bytes of the
+    # segment is lane l of tuple b // element_bytes). lane_slots[k] is the
+    # inverse: byte q of the block is byte lane_slots[k][q][1] of plane
+    # lane_slots[k][q][0]. Deinterleaving loads (62) and their pshufb masks
+    # (90) read lane_bytes; the three-plane store's masks (90) read
+    # lane_slots. A mask table holds mask (plane, chunk) of a k-lane layout
+    # at (plane * k + chunk) * vector_bytes, as 62 and 64 address it.
+    {% lane_bytes = {} of Nil => Nil %}
+    {% lane_slots = {} of Nil => Nil %}
+    {% for lay_k in ilv_roles.values.uniq %}
+      {% lay_planes = [] of Nil %}
+      {% lay_slots = {} of Nil => Nil %}
+      {% for lay_l in 0...lay_k %}
+        {% lay_plane = [] of Nil %}
+        {% for lay_b in 0...16 %}
+          {% lay_q = ((lay_b // element_bytes) * lay_k + lay_l) * element_bytes + lay_b % element_bytes %}
+          {% lay_plane << lay_q %}
+          {% lay_slots[lay_q] = [lay_l, lay_b] %}
+        {% end %}
+        {% lay_planes << lay_plane %}
+      {% end %}
+      {% lane_bytes[lay_k] = lay_planes %}
+      {% lane_slots[lay_k] = (0...(lay_k * 16)).map { |lay_i| lay_slots[lay_i] } %}
+    {% end %}
+    # Post-normalization invariants are assertions on the actual macro IR,
+    # never an independent secondary approximation of its dependency graph.
+    {% for node, index in nodes %}
+      {% unless node[:id] == index %}{% raise "SIMD kernel: internal SSA identity mismatch at #{index}" %}{% end %}
+      {% if node[:live] %}
+        {% unless node[:element] == element_kind && (node[:kind] == :vector || node[:kind] == :mask || node[:kind] == :effect) %}
+          {% node[:source].raise "SIMD kernel: internal incompatible vector/mask element shape at v#{index}" %}
+        {% end %}
+        {% for input in node[:inputs] %}
+          {% unless nodes[input][:element] == node[:element] %}
+            {% node[:source].raise "SIMD kernel: internal cross-element dependency at v#{index}" %}
+          {% end %}
+          {% unless input < index && nodes[input][:live] && nodes[input][:uses].includes?(index) %}
+            {% node[:source].raise "SIMD kernel: internal invalid dependency at v#{index} -> v#{input}" %}
+          {% end %}
+        {% end %}
+        {% if node[:kind] != :effect && node[:last] < index && !node[:uses].empty? %}
+          {% raise "SIMD kernel: internal invalid last use at v#{index}" %}
+        {% end %}
+      {% end %}
+    {% end %}
+    {% if bounds.size > 4 %}{% raise "SIMD kernel: unsupported register pressure: at most four independent bound inputs" %}{% end %}
+    {% selection_inputs = sources.includes?("yes") || sources.includes?("no") %}
+    {% if params.is_a?(NamedTupleLiteral) %}
+      {% required = stored_roles + ["input"] + sources + bounds + live_scalars %}
+      {% required += ["yes", "no"] if selection_inputs %}
+      {% for required_name in required %}
+        {% unless declared.any? { |p| p[:name] == required_name } %}
+          {% raise "SIMD kernel: undeclared required parameter #{required_name.id}" %}
+        {% end %}
+      {% end %}
+      {% for p in declared %}
+        {% if p[:name] == "yes" || p[:name] == "no" %}
+          {% unless selection_inputs %}
+            {% raise "SIMD kernel: unused declared source #{p[:name].id}" %}
+          {% end %}
+        {% end %}
+      {% end %}
+    {% end %}
+    # R65: saturating stores share one limit constant, so they must all write
+    # one type; checked before register allocation so scalar_only enforces it.
+    {% narrow_dst = nil %}
+    {% for node in nodes %}
+      {% if node[:live] && node[:op] == "store_sat" %}
+        {% nd = role_storage[node[:params][0]] %}
+        {% if narrow_dst && (narrow_dst[:bytes] != nd[:bytes] || narrow_dst[:signed] != nd[:signed]) %}
+          {% node[:source].raise "SIMD kernel: store_sat to destinations of different types (#{narrow_dst[:scalar].id} and #{nd[:scalar].id}) in one graph; saturate to one type, or use store_trunc for the other" %}
+        {% end %}
+        {% narrow_dst = nd %}
+      {% end %}
+    {% end %}

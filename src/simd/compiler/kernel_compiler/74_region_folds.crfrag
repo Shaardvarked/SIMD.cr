@@ -1,0 +1,178 @@
+    {% if isa == :neon %}
+      # NEON folds its accumulator in the NEON body above.
+    {% elsif terminal == "sum_wrap" %}
+      {% reduce_tmp = -1 %}
+      {% for owner, r in owners %}{% if reduce_tmp == -1 && owner == -1 %}{% reduce_tmp = r %}{% end %}{% end %}
+      {% if reduce_tmp < 0 %}{% raise "SIMD kernel: unsupported register pressure: sum horizontal scratch" %}{% end %}
+      {% used << reduce_tmp unless used.includes?(reduce_tmp) %}
+      {% opcode = element_bytes == 8 ? "paddq" : (element_bytes == 4 ? "paddd" : (element_bytes == 2 ? "paddw" : "paddb")) %}
+      {% acc = "%xmm#{sum_acc}" %}{% tmp = "%xmm#{reduce_tmp}" %}
+      {% for r in accs[1..-1] %}
+        {% body += (isa == :avx2 ? "\nv#{opcode.id} #{prefix.id}#{r}, #{prefix.id}#{sum_acc}, #{prefix.id}#{sum_acc}" : "\n#{opcode.id} %xmm#{r}, #{acc.id}") %}
+      {% end %}
+      {% if isa == :avx2 %}
+        {% body += "\nvextracti64x4 $$1, %zmm#{sum_acc}, %ymm#{reduce_tmp}\nv#{opcode.id} %ymm#{reduce_tmp}, %ymm#{sum_acc}, %ymm#{sum_acc}" if avx512 %}
+        {% body += "\nvextracti128 $$1, %ymm#{sum_acc}, #{tmp.id}\nv#{opcode.id} #{tmp.id}, #{acc.id}, #{acc.id}" %}
+      {% end %}
+      {% for shift in [8, 4, 2, 1] %}
+        {% if shift >= element_bytes %}
+          {% if isa == :avx2 %}
+            {% body += "\nvpsrldq $$#{shift}, #{acc.id}, #{tmp.id}\nv#{opcode.id} #{tmp.id}, #{acc.id}, #{acc.id}" %}
+          {% else %}
+            {% body += "\nmovdqa #{acc.id}, #{tmp.id}\npsrldq $$#{shift}, #{tmp.id}\n#{opcode.id} #{tmp.id}, #{acc.id}" %}
+          {% end %}
+        {% end %}
+      {% end %}
+      {% body += element_bytes == 8 ? "\nmovq #{acc.id}, @sum_native@" : "\nmovd #{acc.id}, @sum_native:k@" %}
+    {% elsif widen_vec %}
+      {% reduce_tmp = -1 %}
+      {% for owner, r in owners %}{% if reduce_tmp == -1 && owner == -1 %}{% reduce_tmp = r %}{% end %}{% end %}
+      {% if reduce_tmp < 0 %}{% raise "SIMD kernel: unsupported register pressure: sum_widen horizontal scratch" %}{% end %}
+      {% used << reduce_tmp unless used.includes?(reduce_tmp) %}
+      {% acc = "%xmm#{sum_acc}" %}{% tmp = "%xmm#{reduce_tmp}" %}
+      {% for r in accs[1..-1] %}
+        {% body += (isa == :avx2 ? "\nvpaddq #{prefix.id}#{r}, #{prefix.id}#{sum_acc}, #{prefix.id}#{sum_acc}" : "\npaddq %xmm#{r}, #{acc.id}") %}
+      {% end %}
+      {% if widen_hi >= 0 %}
+        # acc holds sum(lo) + 2^32 sum(hi); finish as acc - (H << 32) + H.
+        {% if isa == :avx2 %}
+          {% body += "\nvpsllq $$32, #{prefix.id}#{widen_hi}, #{prefix.id}#{reduce_tmp}\nvpsubq #{prefix.id}#{reduce_tmp}, #{prefix.id}#{sum_acc}, #{prefix.id}#{sum_acc}\nvpaddq #{prefix.id}#{widen_hi}, #{prefix.id}#{sum_acc}, #{prefix.id}#{sum_acc}" %}
+        {% else %}
+          {% body += "\nmovdqa %xmm#{widen_hi}, #{tmp.id}\npsllq $$32, #{tmp.id}\npsubq #{tmp.id}, #{acc.id}\npaddq %xmm#{widen_hi}, #{acc.id}" %}
+        {% end %}
+      {% end %}
+      {% if isa == :avx2 %}
+        {% body += "\nvextracti64x4 $$1, %zmm#{sum_acc}, %ymm#{reduce_tmp}\nvpaddq %ymm#{reduce_tmp}, %ymm#{sum_acc}, %ymm#{sum_acc}" if avx512 %}
+        {% body += "\nvextracti128 $$1, %ymm#{sum_acc}, #{tmp.id}\nvpaddq #{tmp.id}, #{acc.id}, #{acc.id}\nvpsrldq $$8, #{acc.id}, #{tmp.id}\nvpaddq #{tmp.id}, #{acc.id}, #{acc.id}\nvmovq #{acc.id}, @widen_sum@" %}
+      {% else %}
+        {% body += "\nmovdqa #{acc.id}, #{tmp.id}\npsrldq $$8, #{tmp.id}\npaddq #{tmp.id}, #{acc.id}\nmovq #{acc.id}, @widen_sum@" %}
+      {% end %}
+      {% if element_kind == :u16 %}
+        # Each of the offset / 2 words was biased by -2^15 and each of the
+        # offset / 4 pair sums by +2^16 + 1: the word biases cancel the 2^16
+        # parts, leaving offset / 4 to subtract.
+        {% body += "\nmovq @offset@, @widen_chunk@\nshrq $$2, @widen_chunk@\nsubq @widen_chunk@, @widen_sum@" %}
+      {% elsif element_kind == :i16 %}
+        # Each of the offset / 4 pair sums was biased by 2^16 + 1: subtract
+        # offset / 4 and offset << 14.
+        {% body += "\nmovq @offset@, @widen_chunk@\nshrq $$2, @widen_chunk@\nsubq @widen_chunk@, @widen_sum@\nshlq $$16, @widen_chunk@\nsubq @widen_chunk@, @widen_sum@" %}
+      {% elsif element_kind == :i8 %}
+        # R58: each of the offset bytes was biased by +128: subtract offset << 7.
+        {% body += "\nmovq @offset@, @widen_chunk@\nshlq $$7, @widen_chunk@\nsubq @widen_chunk@, @widen_sum@" %}
+      {% elsif element_kind == :i32 %}
+        # Each of the offset / 4 dwords was biased by +2^31: subtract offset << 29.
+        {% body += "\nmovq @offset@, @widen_chunk@\nshlq $$29, @widen_chunk@\nsubq @widen_chunk@, @widen_sum@" %}
+      {% end %}
+    {% elsif terminal == "dot_widen" && !vnni %}
+      {% reduce_tmp = -1 %}
+      {% for owner, r in owners %}{% if reduce_tmp == -1 && owner == -1 %}{% reduce_tmp = r %}{% end %}{% end %}
+      {% if reduce_tmp < 0 %}{% raise "SIMD kernel: unsupported register pressure: dot_widen horizontal scratch" %}{% end %}
+      {% used << reduce_tmp unless used.includes?(reduce_tmp) %}
+      {% acc = "%xmm#{sum_acc}" %}{% tmp = "%xmm#{reduce_tmp}" %}
+      {% if dot_corr >= 0 && (element_kind == :u16 || element_kind == :i16) %}
+        # acc holds sum(lo) + 2^32 sum(hi); finish as acc - (H << 32) + H.
+        {% if isa == :avx2 %}
+          {% body += "\nvpsllq $$32, #{prefix.id}#{dot_corr}, #{prefix.id}#{reduce_tmp}\nvpsubq #{prefix.id}#{reduce_tmp}, #{prefix.id}#{sum_acc}, #{prefix.id}#{sum_acc}\nvpaddq #{prefix.id}#{dot_corr}, #{prefix.id}#{sum_acc}, #{prefix.id}#{sum_acc}" %}
+        {% else %}
+          {% body += "\nmovdqa %xmm#{dot_corr}, #{tmp.id}\npsllq $$32, #{tmp.id}\npsubq #{tmp.id}, #{acc.id}\npaddq %xmm#{dot_corr}, #{acc.id}" %}
+        {% end %}
+      {% end %}
+      {% if isa == :avx2 %}
+        {% body += "\nvextracti64x4 $$1, %zmm#{sum_acc}, %ymm#{reduce_tmp}\nvpaddq %ymm#{reduce_tmp}, %ymm#{sum_acc}, %ymm#{sum_acc}" if avx512 %}
+        {% body += "\nvextracti128 $$1, %ymm#{sum_acc}, #{tmp.id}\nvpaddq #{tmp.id}, #{acc.id}, #{acc.id}\nvpsrldq $$8, #{acc.id}, #{tmp.id}\nvpaddq #{tmp.id}, #{acc.id}, #{acc.id}\nvmovq #{acc.id}, @widen_sum@" %}
+      {% else %}
+        {% if dot_corr >= 0 && element_kind == :i32 %}
+          # Sum the correction dwords modulo 2^32, move the total to bits
+          # 32..63 of qword 0 (qword 1 cleared) and subtract it.
+          {% c = "%xmm#{dot_corr}" %}
+          {% body += "\nmovdqa #{c.id}, #{tmp.id}\npsrldq $$8, #{tmp.id}\npaddd #{tmp.id}, #{c.id}\nmovdqa #{c.id}, #{tmp.id}\npsrldq $$4, #{tmp.id}\npaddd #{tmp.id}, #{c.id}\npsllq $$32, #{c.id}\npslldq $$8, #{c.id}\npsrldq $$8, #{c.id}\npsubq #{c.id}, #{acc.id}" %}
+        {% end %}
+        {% body += "\nmovdqa #{acc.id}, #{tmp.id}\npsrldq $$8, #{tmp.id}\npaddq #{tmp.id}, #{acc.id}\nmovq #{acc.id}, @widen_sum@" %}
+      {% end %}
+      {% if dot_bias >= 0 %}
+        # Each of the offset / 4 pair sums was biased by 2^31 - 2^16:
+        # add offset << 14, subtract offset << 29.
+        {% body += "\nmovq @offset@, @widen_chunk@\nshlq $$14, @widen_chunk@\naddq @widen_chunk@, @widen_sum@\nshlq $$15, @widen_chunk@\nsubq @widen_chunk@, @widen_sum@" %}
+      {% end %}
+    {% elsif reduce_minmax %}
+      # Horizontal fold of the running extremum. Byte shifts move zeros into
+      # upper lanes, which never reach lane 0's dependency chain.
+      {% reduce_tmp = -1 %}{% reduce_mask = -1 %}{% reduce_mask2 = -1 %}
+      {% for owner, r in owners %}{% if reduce_tmp == -1 && owner == -1 %}{% reduce_tmp = r %}{% end %}{% end %}
+      {% for owner, r in owners %}{% if reduce_mask == -1 && owner == -1 && r != reduce_tmp %}{% reduce_mask = r %}{% end %}{% end %}
+      {% for owner, r in owners %}{% if reduce_mask2 == -1 && owner == -1 && r != reduce_tmp && r != reduce_mask %}{% reduce_mask2 = r %}{% end %}{% end %}
+      {% if reduce_tmp < 0 || (((isa == :sse2 && !sse41 && element_bytes == 4) || (element_bytes == 8 && !avx512)) && reduce_mask < 0) || (isa == :sse2 && element_bytes == 8 && reduce_mask2 < 0) %}{% raise "SIMD kernel: unsupported register pressure: extremum horizontal scratch" %}{% end %}
+      {% used << reduce_tmp unless used.includes?(reduce_tmp) %}
+      {% used << reduce_mask if ((isa == :sse2 && !sse41 && element_bytes == 4) || (element_bytes == 8 && !avx512)) && !used.includes?(reduce_mask) %}
+      {% used << reduce_mask2 if isa == :sse2 && element_bytes == 8 && !used.includes?(reduce_mask2) %}
+      {% acc = "%xmm#{sum_acc}" %}{% tmp = "%xmm#{reduce_tmp}" %}
+      {% word = terminal == "min_reduce" ? "min" : "max" %}
+      # Merge the unrolled accumulators into the first one at full width.
+      # Each extra accumulator is dead afterwards, so it is the blend value.
+      {% for r in accs[1..-1] %}
+        {% if element_bytes == 8 %}
+          {% if avx512 %}
+            {% body += "\nvp#{word.id}#{(signed_kind ? "s" : "u").id}q %zmm#{r}, %zmm#{sum_acc}, %zmm#{sum_acc}" %}
+          {% elsif isa == :avx2 %}
+            {% body += (terminal == "min_reduce" ? "\nvpcmpgtq %ymm#{r}, %ymm#{sum_acc}, %ymm#{reduce_mask}" : "\nvpcmpgtq %ymm#{sum_acc}, %ymm#{r}, %ymm#{reduce_mask}") %}
+            {% body += "\nvpblendvb %ymm#{reduce_mask}, %ymm#{r}, %ymm#{sum_acc}, %ymm#{sum_acc}" %}
+          {% else %}
+            {% hi_cand = terminal == "min_reduce" ? acc : "%xmm#{r}" %}{% lo_cand = terminal == "min_reduce" ? "%xmm#{r}" : acc %}
+            {% body += "\nmovdqa #{lo_cand.id}, %xmm#{reduce_mask}\npsubq #{hi_cand.id}, %xmm#{reduce_mask}\nmovdqa #{hi_cand.id}, %xmm#{reduce_mask2}\npcmpeqd #{lo_cand.id}, %xmm#{reduce_mask2}\npand %xmm#{reduce_mask2}, %xmm#{reduce_mask}\nmovdqa #{hi_cand.id}, %xmm#{reduce_mask2}\npcmpgtd #{lo_cand.id}, %xmm#{reduce_mask2}\npor %xmm#{reduce_mask2}, %xmm#{reduce_mask}\npsrad $$31, %xmm#{reduce_mask}\npshufd $$0xf5, %xmm#{reduce_mask}, %xmm#{reduce_mask}" %}
+            {% body += "\npxor #{acc.id}, %xmm#{r}\npand %xmm#{reduce_mask}, %xmm#{r}\npxor %xmm#{r}, #{acc.id}" %}
+          {% end %}
+        {% elsif isa == :avx2 %}
+          {% body += "\nvp#{word.id}#{(signed_kind ? "s" : "u").id}#{(element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")).id} #{prefix.id}#{r}, #{prefix.id}#{sum_acc}, #{prefix.id}#{sum_acc}" %}
+        {% elsif sse41 && (element_bytes > 1 || signed_kind) %}
+          {% body += "\np#{word.id}#{(signed_kind ? "s" : "u").id}#{(element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")).id} %xmm#{r}, #{acc.id}" %}
+        {% elsif element_bytes == 1 %}
+          {% body += "\np#{word.id}ub %xmm#{r}, #{acc.id}" %}
+        {% elsif element_bytes == 2 %}
+          {% body += "\np#{word.id}sw %xmm#{r}, #{acc.id}" %}
+        {% else %}
+          {% body += (terminal == "min_reduce" ? "\nmovdqa #{acc.id}, %xmm#{reduce_mask}\npcmpgtd %xmm#{r}, %xmm#{reduce_mask}" : "\nmovdqa %xmm#{r}, %xmm#{reduce_mask}\npcmpgtd #{acc.id}, %xmm#{reduce_mask}") %}
+          {% body += "\npxor #{acc.id}, %xmm#{r}\npand %xmm#{reduce_mask}, %xmm#{r}\npxor %xmm#{r}, #{acc.id}" %}
+        {% end %}
+      {% end %}
+      {% if isa == :avx2 && element_bytes == 8 && !avx512 %}
+        {% m = "%xmm#{reduce_mask}" %}
+        {% body += "\nvextracti128 $$1, %ymm#{sum_acc}, #{tmp.id}" %}
+        {% body += (terminal == "min_reduce" ? "\nvpcmpgtq #{tmp.id}, #{acc.id}, #{m.id}" : "\nvpcmpgtq #{acc.id}, #{tmp.id}, #{m.id}") %}
+        {% body += "\nvpblendvb #{m.id}, #{tmp.id}, #{acc.id}, #{acc.id}" %}
+        {% body += "\nvpsrldq $$8, #{acc.id}, #{tmp.id}" %}
+        {% body += (terminal == "min_reduce" ? "\nvpcmpgtq #{tmp.id}, #{acc.id}, #{m.id}" : "\nvpcmpgtq #{acc.id}, #{tmp.id}, #{m.id}") %}
+        {% body += "\nvpblendvb #{m.id}, #{tmp.id}, #{acc.id}, #{acc.id}" %}
+      {% elsif isa == :avx2 %}
+        {% fold = "vp#{word.id}#{(signed_kind ? "s" : "u").id}#{(element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b"))).id}" %}
+        {% body += "\nvextracti64x4 $$1, %zmm#{sum_acc}, %ymm#{reduce_tmp}\n#{fold.id} %ymm#{reduce_tmp}, %ymm#{sum_acc}, %ymm#{sum_acc}" if avx512 %}
+        {% body += "\nvextracti128 $$1, %ymm#{sum_acc}, #{tmp.id}\n#{fold.id} #{tmp.id}, #{acc.id}, #{acc.id}" %}
+        {% for shift in [8, 4, 2, 1] %}
+          {% if shift >= element_bytes %}
+            {% body += "\nvpsrldq $$#{shift}, #{acc.id}, #{tmp.id}\n#{fold.id} #{tmp.id}, #{acc.id}, #{acc.id}" %}
+          {% end %}
+        {% end %}
+      {% else %}
+        {% m = "%xmm#{reduce_mask}" %}{% m2 = "%xmm#{reduce_mask2}" %}
+        {% for shift in [8, 4, 2, 1] %}
+          {% if shift >= element_bytes %}
+            {% body += "\nmovdqa #{acc.id}, #{tmp.id}\npsrldq $$#{shift}, #{tmp.id}" %}
+            {% if element_bytes == 8 %}
+              {% hi_cand = terminal == "min_reduce" ? acc : tmp %}{% lo_cand = terminal == "min_reduce" ? tmp : acc %}
+              {% body += "\nmovdqa #{lo_cand.id}, #{m.id}\npsubq #{hi_cand.id}, #{m.id}\nmovdqa #{hi_cand.id}, #{m2.id}\npcmpeqd #{lo_cand.id}, #{m2.id}\npand #{m2.id}, #{m.id}\nmovdqa #{hi_cand.id}, #{m2.id}\npcmpgtd #{lo_cand.id}, #{m2.id}\npor #{m2.id}, #{m.id}\npsrad $$31, #{m.id}\npshufd $$0xf5, #{m.id}, #{m.id}" %}
+              {% body += "\npxor #{acc.id}, #{tmp.id}\npand #{m.id}, #{tmp.id}\npxor #{tmp.id}, #{acc.id}" %}
+            {% elsif sse41 && (element_bytes > 1 || signed_kind) %}
+              {% body += "\np#{word.id}#{(signed_kind ? "s" : "u").id}#{(element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")).id} #{tmp.id}, #{acc.id}" %}
+            {% elsif element_bytes == 1 %}
+              {% body += "\np#{word.id}ub #{tmp.id}, #{acc.id}" %}
+            {% elsif element_bytes == 2 %}
+              {% body += "\np#{word.id}sw #{tmp.id}, #{acc.id}" %}
+            {% else %}
+              {% body += (terminal == "min_reduce" ? "\nmovdqa #{acc.id}, #{m.id}\npcmpgtd #{tmp.id}, #{m.id}" : "\nmovdqa #{tmp.id}, #{m.id}\npcmpgtd #{acc.id}, #{m.id}") %}
+              {% body += "\npxor #{acc.id}, #{tmp.id}\npand #{m.id}, #{tmp.id}\npxor #{tmp.id}, #{acc.id}" %}
+            {% end %}
+          {% end %}
+        {% end %}
+      {% end %}
+      {% body += element_bytes == 8 ? "\nmovq #{acc.id}, @reduce_native@" : "\nmovd #{acc.id}, @reduce_native:k@" %}
+    {% end %}
+    {% body += "\nvzeroupper" if isa == :avx2 %}

@@ -1,0 +1,150 @@
+    {% cached_mask = -1 %}
+    # Direct EVEX/VEX/SSE mnemonic helpers (avoiding broad post-pass regex rewrites).
+    {% mov_u = avx512 ? "vmovdqu64" : (isa == :avx2 ? "vmovdqu" : "movdqu") %}
+    {% mov_a = avx512 ? "vmovdqa64" : (isa == :avx2 ? "vmovdqa" : "movdqa") %}
+    {% pxor_op = avx512 ? "vpxord" : (isa == :avx2 ? "vpxor" : "pxor") %}
+    {% pand_op = avx512 ? "vpandd" : (isa == :avx2 ? "vpand" : "pand") %}
+    {% por_op = avx512 ? "vpord" : (isa == :avx2 ? "vpor" : "por") %}
+    {% pandn_op = avx512 ? "vpandnd" : (isa == :avx2 ? "vpandn" : "pandn") %}
+    {% broadcast128_op = avx512 ? "vbroadcasti32x4" : "vbroadcasti128" %}
+    {% if avx512 %}
+      {% prologue = prologue.map { |p| p.split("vpxor ").join("#{pxor_op.id} ").split("vmovdqu ").join("#{mov_u.id} ").split("vbroadcasti128 ").join("#{broadcast128_op.id} ") } %}
+    {% end %}
+    # R66: the first live lane of an interleaved source allocates the whole
+    # group (every live lane, plus the group's scratch) and lowers it.
+    {% lane_leader = -1 %}{% lane_scratch = [] of Nil %}{% lane_base = -1 %}
+    # R68: an interleaving store's scratch (x86) or its k consecutive
+    # registers for st2/st3/st4 (NEON), held for the one node.
+    {% store_scratch = [] of Nil %}{% store_base = -1 %}
+    {% for node in nodes %}
+      {% if node[:live] %}
+        {% id = node[:id] %}{% op = node[:op] %}{% args = node[:inputs] %}
+        {% result = -1 %}{% scratch = -1 %}{% scratch2 = -1 %}{% inv_copy = -1 %}
+        {% for input in args %}
+          {% r = nodes[input][:reg] %}
+          {% unless r >= 0 && (owners[r] == input || ((nodes[input][:op] == "param" || nodes[input][:op] == "const_lit") && owners[r] == -2)) %}
+            {% node[:source].raise "SIMD kernel: internal use-after-release or register collision at v#{id} input v#{input}" %}
+          {% end %}
+        {% end %}
+        {% if op == "load_lane" && node[:reg] < 0 %}
+          {% lane_count = node[:params][2] %}
+          {% lane_group = nodes.select { |n| n[:live] && n[:op] == "load_lane" && n[:params][0] == node[:params][0] } %}
+          {% lane_leader = id %}{% lane_scratch = [] of Nil %}
+          {% if isa == :neon %}
+            # ld2/ld3/ld4 write `lanes` consecutive registers: the live lanes
+            # take theirs, a dead lane's is scratch for the one instruction.
+            {% lane_base = -1 %}
+            {% for r66_bank in neon_banks %}
+              {% for r66_b in r66_bank[0]..(r66_bank[1] - lane_count + 1) %}
+                {% if lane_base == -1 && owners[r66_b..(r66_b + lane_count - 1)].all? { |r66_o| r66_o == -1 } %}{% lane_base = r66_b %}{% end %}
+              {% end %}
+            {% end %}
+            {% if lane_base < 0 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} load_lane: no #{lane_count} consecutive free SIMD registers" %}{% end %}
+            {% for r66_i in 0...lane_count %}
+              {% r = lane_base + r66_i %}
+              {% r66_lane_node = lane_group.find { |n| n[:params][1] == r66_i } %}
+              {% if r66_lane_node %}
+                {% owners[r] = r66_lane_node[:id] %}{% r66_lane_node[:reg] = r %}
+              {% else %}
+                {% owners[r] = -3 %}{% lane_scratch << r %}
+              {% end %}
+              {% used << r unless used.includes?(r) %}
+            {% end %}
+          {% else %}
+            {% for r66_lane_node in lane_group %}
+              {% r = -1 %}
+              {% for owner, q in owners %}{% if r == -1 && owner == -1 %}{% r = q %}{% end %}{% end %}
+              {% if r == -1 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{r66_lane_node[:id]} load_lane: no free SIMD register" %}{% end %}
+              {% owners[r] = r66_lane_node[:id] %}{% r66_lane_node[:reg] = r %}{% used << r unless used.includes?(r) %}
+            {% end %}
+            # One register per 16-byte chunk of a lane tuple group, and one
+            # for the shuffled chunk being merged.
+            {% for r66_i in 0..lane_count %}
+              {% r = -1 %}
+              {% for owner, q in owners %}{% if r == -1 && owner == -1 %}{% r = q %}{% end %}{% end %}
+              {% if r == -1 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} load_lane: no scratch SIMD register" %}{% end %}
+              {% owners[r] = -3 %}{% lane_scratch << r %}{% used << r unless used.includes?(r) %}
+            {% end %}
+          {% end %}
+          {% if trace %}{% allocation << "lanes #{node[:params][0].id} x#{lane_count}: #{lane_group.map { |n| "v#{n[:id]}=#{prefix.id}#{n[:reg]}" }.join(" ").id} scratch #{lane_scratch.map { |r| "#{prefix.id}#{r}" }.join(",").id}" %}{% end %}
+        {% end %}
+        {% if op == "store_lanes" %}
+          {% r68_k = node[:params][1] %}{% store_scratch = [] of Nil %}{% store_base = -1 %}
+          {% if isa == :neon %}
+            {% for r68_bank in neon_banks %}
+              {% for r68_b in r68_bank[0]..(r68_bank[1] - r68_k + 1) %}
+                {% if store_base == -1 && owners[r68_b..(r68_b + r68_k - 1)].all? { |r68_o| r68_o == -1 } %}{% store_base = r68_b %}{% end %}
+              {% end %}
+            {% end %}
+            {% if store_base < 0 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} store_lanes: no #{r68_k} consecutive free SIMD registers" %}{% end %}
+            {% for r68_i in 0...r68_k %}{% store_scratch << store_base + r68_i %}{% end %}
+          {% else %}
+            # SSE: two planes need one register (each unpack result is stored
+            # at once), three two (shuffled chunk and its merge), four three
+            # (two first-level unpacks and one result). AVX2 and AVX-512 add
+            # the registers that pair or transpose segments before storing.
+            {% r68_need = r68_k == 3 ? 2 : (isa != :avx2 ? (r68_k == 4 ? 3 : 1) : (r68_k == 2 ? 3 : (avx512 ? 6 : 4))) %}
+            {% for owner, r in owners %}
+              {% if store_scratch.size < r68_need && owner == -1 %}{% store_scratch << r %}{% end %}
+            {% end %}
+            {% if store_scratch.size < r68_need %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} store_lanes: no scratch SIMD register" %}{% end %}
+          {% end %}
+          {% for r in store_scratch %}{% owners[r] = -3 %}{% used << r unless used.includes?(r) %}{% end %}
+          {% if trace %}{% allocation << "store lanes #{node[:params][0].id} x#{r68_k}: #{args.map { |x| "v#{x}" }.join(" ").id} scratch #{store_scratch.map { |r| "#{prefix.id}#{r}" }.join(",").id}" %}{% end %}
+        {% end %}
+        {% if op == "param" || op == "const_lit" %}
+          {% result = node[:reg] %}
+        {% elsif op == "load_lane" %}
+          {% result = node[:reg] %}
+          {% if trace %}{% allocation << "v#{id} #{node[:name].id} vector<#{element_kind}>x#{shape[:lanes]} def=load_lane@#{id} lane=#{node[:params][1]}/#{node[:params][2]} uses=#{node[:uses]} last=#{node[:last]} reg=#{prefix.id}#{result}" %}{% end %}
+        {% elsif node[:kind] != :effect %}
+          # Legal in-place candidates depend on the destructive operand form.
+          {% for index in forms[op][:reuse] %}
+            {% input = args[index] %}
+            {% if result == -1 && nodes[input][:last] == id && nodes[input][:op] != "param" && nodes[input][:op] != "const_lit" %}{% result = nodes[input][:reg] %}{% end %}
+          {% end %}
+          {% for r in reg_order %}
+            {% if result == -1 && owners[r] == -1 %}{% result = r %}{% end %}
+          {% end %}
+          {% if result == -1 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} #{op.id}: no free SIMD register" %}{% end %}
+          {% if trace && owners[result] >= 0 %}{% allocation << "op #{id} transfer #{prefix.id}#{result} v#{owners[result]} -> v#{id}" %}{% end %}
+          {% owners[result] = id %}{% node[:reg] = result %}{% used << result unless used.includes?(result) %}
+          {% if trace %}{% allocation << "v#{id} #{node[:name].id} #{node[:kind]}<#{element_kind}>x#{shape[:lanes]} def=#{op.id}@#{id} inputs=#{args} uses=#{node[:uses]} last=#{node[:last]} reg=#{prefix.id}#{result}" %}{% end %}
+        {% end %}
+        {% if forms[op][:scratch] > 0 %}
+          {% if forms[op][:scratch] > 2 %}{% node[:source].raise "SIMD kernel: unsupported scratch count at v#{id}" %}{% end %}
+          {% for r in reg_order %}{% if scratch == -1 && owners[r] == -1 %}{% scratch = r %}{% end %}{% end %}
+          {% if scratch == -1 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} #{op.id}: no scratch SIMD register" %}{% end %}
+          {% owners[scratch] = -3 %}{% used << scratch unless used.includes?(scratch) %}
+          {% if trace %}{% allocation << "op #{id} scratch acquire #{prefix.id}#{scratch}" %}{% end %}
+          {% if forms[op][:scratch] == 2 %}
+            {% for r in reg_order %}{% if scratch2 == -1 && owners[r] == -1 %}{% scratch2 = r %}{% end %}{% end %}
+            {% if scratch2 == -1 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} #{op.id}: no second scratch SIMD register" %}{% end %}
+            {% owners[scratch2] = -3 %}{% used << scratch2 unless used.includes?(scratch2) %}
+            {% if trace %}{% allocation << "op #{id} second scratch acquire #{prefix.id}#{scratch2}" %}{% end %}
+          {% end %}
+        {% end %}
+        {% need_inv_copy = isa != :neon && args.size > 0 && (nodes[args[0]][:op] == "param" || nodes[args[0]][:op] == "const_lit") && ((op == "dot_widen" && !vnni) || op == "sum_widen" || ((op == "min_reduce" || op == "max_reduce") && ((isa == :sse2 && !sse41 && (reduce_biased || element_bytes == 4)) || (element_bytes == 8 && !avx512)))) %}
+        {% if need_inv_copy %}
+          {% for owner, r in owners %}{% if inv_copy == -1 && owner == -1 %}{% inv_copy = r %}{% end %}{% end %}
+          {% if inv_copy == -1 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} #{op.id}: no invariant-copy scratch SIMD register" %}{% end %}
+          {% owners[inv_copy] = -3 %}{% used << inv_copy unless used.includes?(inv_copy) %}
+          {% if trace %}{% allocation << "op #{id} invariant-copy scratch acquire #{prefix.id}#{inv_copy}" %}{% end %}
+        {% end %}
+        {% d = "#{prefix.id}#{result}" %}
+        {% a_reg = args.size > 0 ? nodes[args[0]][:reg] : -1 %}
+        {% a = args.size > 0 ? "#{prefix.id}#{a_reg}" : "" %}
+        {% b = args.size > 1 ? "#{prefix.id}#{nodes[args[1]][:reg]}" : "" %}
+        {% instructions << "# op #{id}: #{op.id} #{node[:name].id}" unless op == "param" || op == "const_lit" %}
+        {% if inv_copy >= 0 %}
+          {% instructions << "#{mov_a.id} #{a.id}, #{prefix.id}#{inv_copy}" %}
+          {% a_reg = inv_copy %}
+          {% a = "#{prefix.id}#{inv_copy}" %}
+        {% end %}
+        {% if avx512 && masked_tail && !packed && (op == "sum_wrap" || op == "sum_widen" || op == "dot_widen") %}
+          # R51: the masked tail zeroes a reduction's inputs in the lanes past
+          # the end, so they add nothing (biases included: the corrections
+          # after the loop count every lane of the final block).
+          {% instructions << "#TZ# #{a.id}" %}{% instructions << "#TZ# #{b.id}" if op == "dot_widen" && b != a %}
+        {% end %}
+

@@ -1,0 +1,194 @@
+    {% names = {} of Nil => Nil %}
+    {% loads = {} of Nil => Nil %}
+    {% scalar_params = {} of Nil => Nil %}
+    {% const_lits = {} of Nil => Nil %}
+    # R66: interleaved sources, role => {first: node id of lane 0, count:
+    # lanes}. Each one's lanes are consecutive load_lane nodes.
+    {% lane_groups = {} of Nil => Nil %}
+    # Pure graph-value numbering runs after DSL type/operand validation and
+    # before reachability/liveness. Keys contain the exact operator, typed
+    # SSA inputs and literal bound names; effects never participate.
+    {% pure_values = {} of Nil => Nil %}
+    {% optimized = [] of Nil %}
+    {% mixed_dot = false %}
+    {% stored = false %}
+    # R65: destinations written so far, in graph order (each at most once).
+    {% stored_roles = [] of Nil %}
+    {% terminal_seen = false %}
+    {% packed = false %}
+    {% max_graph_ops = 128 %}
+    # R46: pshufb (SSSE3) exists in :sse41, :avx2 and :avx512 kernels only.
+    # A plain :sse2 kernel may contain a lookup, an interleaved load or a
+    # three-plane store only as a scalar_only projection (compile_family's
+    # _sse2 entry for such graphs). Each check below names its op.
+    {% no_pshufb = isa == :sse2 && !sse41 && !scalar_only %}
+    {% pshufb_needed = " requires pshufb: compile it for :sse41, :avx2 or :avx512 (SSE2 has no byte shuffle)" %}
+    {% for ir in ir_stmts %}
+      {% assigned = ir[:assigned] %}
+      {% call = ir[:source] %}
+      {% ir_args = ir[:args] %}
+      {% error = assigned ? "unsupported assignment or operand shape" : "unsupported statement or operand shape" %}
+      {% op = ir[:op] %}
+      # R77 (Pillar 5): resolve polymorphic bitwise/mask sugar ops once operand kinds are known.
+      {% if op == "_sugar_not" %}
+        {% _sa0 = ir_args[0] %}
+        {% _sv0 = (_sa0.is_a?(StringLiteral) && _sa0.starts_with?(".simd_t_")) ? _sa0 : (_sa0.is_a?(Var) ? _sa0.stringify : nil) %}
+        {% if _sv0 && names[_sv0] != nil && nodes[names[_sv0]][:kind] == :mask %}
+          {% op = "mask_not" %}
+        {% else %}
+          {% op = "bit_not" %}
+        {% end %}
+      {% elsif op == "_sugar_and" || op == "_sugar_or" || op == "_sugar_xor" || op == "_sugar_and_not" %}
+        {% _sa0 = ir_args[0] %}{% _sa1 = ir_args[1] %}
+        {% _sv0 = (_sa0.is_a?(StringLiteral) && _sa0.starts_with?(".simd_t_")) ? _sa0 : (_sa0.is_a?(Var) ? _sa0.stringify : nil) %}
+        {% _sv1 = (_sa1.is_a?(StringLiteral) && _sa1.starts_with?(".simd_t_")) ? _sa1 : (_sa1.is_a?(Var) ? _sa1.stringify : nil) %}
+        {% _sk0 = (_sv0 && names[_sv0] != nil) ? nodes[names[_sv0]][:kind] : ((_sa0.is_a?(SymbolLiteral) || _sa0.is_a?(NumberLiteral) || _sa0.is_a?(CharLiteral) || (_sa0.is_a?(Call) && _sa0.name.stringify == "-" && _sa0.args.empty? && !_sa0.receiver.nil? && _sa0.receiver.is_a?(NumberLiteral))) ? :vector : nil) %}
+        {% _sk1 = (_sv1 && names[_sv1] != nil) ? nodes[names[_sv1]][:kind] : ((_sa1.is_a?(SymbolLiteral) || _sa1.is_a?(NumberLiteral) || _sa1.is_a?(CharLiteral) || (_sa1.is_a?(Call) && _sa1.name.stringify == "-" && _sa1.args.empty? && !_sa1.receiver.nil? && _sa1.receiver.is_a?(NumberLiteral))) ? :vector : nil) %}
+        {% if _sk0 == nil %}
+          {% call.raise "SIMD kernel: #{error.id}: undefined virtual value #{_sa0}" %}
+        {% elsif _sk1 == nil %}
+          {% call.raise "SIMD kernel: #{error.id}: undefined virtual value #{_sa1}" %}
+        {% end %}
+        {% if _sk0 == :mask && _sk1 == :mask %}
+          {% op = op == "_sugar_and" ? "mask_and" : (op == "_sugar_or" ? "mask_or" : (op == "_sugar_xor" ? "mask_xor" : "mask_and_not")) %}
+        {% elsif (_sk0 == :mask && _sk1 == :vector) || (_sk0 == :vector && _sk1 == :mask) %}
+          {% call.raise "SIMD kernel: #{error.id}: cannot mix vector and mask operands in bitwise/mask operator
+  help: parenthesize comparisons before combining with & or | (e.g. (x >= '0') & (x <= '9'))" %}
+        {% else %}
+          {% op = op == "_sugar_and" ? "bit_and" : (op == "_sugar_or" ? "bit_or" : (op == "_sugar_xor" ? "bit_xor" : "bit_and_not")) %}
+        {% end %}
+      {% end %}
+      {% if op == "store_packed" && nodes.any? { |n| n[:op] == "load_lane" } %}
+        {% call.raise "SIMD kernel: store_packed and load_lane cannot be combined in one graph" %}
+      {% end %}
+      {% if op == "store_packed" && (element_kind == :i16 || element_kind == :u32 || element_kind == :i32 || element_bytes == 8) %}
+        {% call.raise "SIMD kernel: #{element_type} store_packed unsupported: non-byte-aligned vector compression requires a separate lowering" %}
+      {% end %}
+      {% if signed_kind && ["cmp_lt_unsigned", "cmp_gt_unsigned", "cmp_le_unsigned", "cmp_ge_unsigned"].includes?(op) %}
+        {% call.raise "SIMD kernel: unsigned comparison unsupported for signed #{element_type} vectors" %}
+      {% elsif !signed_kind && ["cmp_lt_signed", "cmp_gt_signed", "cmp_le_signed", "cmp_ge_signed"].includes?(op) %}
+        {% call.raise "SIMD kernel: signed comparison requires Int8, Int16, Int32 or Int64 element_type" %}
+      {% end %}
+      {% if ["add_sat", "sub_sat"].includes?(op) && element_bytes >= 4 %}
+        {% call.raise "SIMD kernel: #{op.id} requires UInt8, Int8, UInt16 or Int16 element_type (x86 has no 32- or 64-bit saturating add/sub)" %}
+      {% elsif op == "avg_round" && element_kind != :u8 && element_kind != :u16 %}
+        {% call.raise "SIMD kernel: avg_round requires UInt8 or UInt16 element_type" %}
+      {% elsif op == "abs_wrap" && !signed_kind %}
+        {% call.raise "SIMD kernel: abs_wrap requires Int8, Int16, Int32 or Int64 element_type" %}
+      {% end %}
+      {% if op == "byte_swap" && element_bytes == 1 %}
+        {% call.raise "SIMD kernel: byte_swap requires UInt16, Int16, UInt32, Int32, UInt64 or Int64 element_type" %}
+      {% elsif (op == "lookup16" || op == "lookup16_high") && element_kind != :u8 %}
+        {% call.raise "SIMD kernel: #{op.id} requires UInt8 element_type" %}
+      {% elsif (op == "lookup16" || op == "lookup16_high") && no_pshufb %}
+        {% call.raise "SIMD kernel: #{op.id}#{pshufb_needed.id}" %}
+      {% end %}
+      # R62: lookup64 is table[v & 63] over a literal 64-byte table: vpermb
+      # (vbmi: true), four pshufb steps, or one NEON four-register tbl.
+      {% if op == "lookup64" && element_kind != :u8 %}
+        {% call.raise "SIMD kernel: lookup64 requires UInt8 element_type" %}
+      {% elsif op == "lookup64" && no_pshufb %}
+        {% call.raise "SIMD kernel: lookup64#{pshufb_needed.id}" %}
+      {% end %}
+      # R61/Track 2: shifts work on 16-, 32- and 64-bit lanes; shr is logical (unsigned
+      # graphs), sar arithmetic (signed graphs), shl either.
+      {% if op == "shl_const" && element_bytes == 1 %}
+        {% call.raise "SIMD kernel: shl_const requires a 16-, 32- or 64-bit element_type" %}
+      {% elsif op == "shr_const" && (element_bytes == 1 || signed_kind) %}
+        {% call.raise "SIMD kernel: shr_const requires UInt16, UInt32 or UInt64 element_type (use sar_const for signed lanes)" %}
+      {% elsif op == "sar_const" && (element_bytes == 1 || !signed_kind) %}
+        {% call.raise "SIMD kernel: sar_const requires Int16, Int32 or Int64 element_type (use shr_const for unsigned lanes)" %}
+      {% elsif (op == "shl_var" || op == "rotl_const" || op == "rotr_const" || op == "rotl_var" || op == "rotr_var") && element_bytes == 1 %}
+        {% call.raise "SIMD kernel: #{op.id} requires a 16-, 32- or 64-bit element_type" %}
+      {% elsif op == "shr_var" && (element_bytes == 1 || signed_kind) %}
+        {% call.raise "SIMD kernel: shr_var requires UInt16, UInt32 or UInt64 element_type (use sar_var for signed lanes)" %}
+      {% elsif op == "sar_var" && (element_bytes == 1 || !signed_kind) %}
+        {% call.raise "SIMD kernel: sar_var requires Int16, Int32 or Int64 element_type (use shr_var for unsigned lanes)" %}
+      {% elsif ["shl_var", "shr_var", "sar_var", "rotl_var", "rotr_var"].includes?(op) && isa == :sse2 && !scalar_only %}
+        {% call.raise "SIMD kernel: #{op.id} requires :avx2, :avx512 or :neon" %}
+      {% elsif op == "mul_high" && element_bytes != 2 %}
+        {% call.raise "SIMD kernel: mul_high requires UInt16 or Int16 element_type" %}
+      {% elsif op == "sum_widen" && element_bytes == 8 %}
+        {% call.raise "SIMD kernel: sum_widen is unsupported for 64-bit lanes (use sum_wrap)" %}
+      {% elsif op == "dot_widen" && element_bytes == 8 %}
+        {% call.raise "SIMD kernel: dot_widen requires 8-, 16-, or 32-bit element_type" %}
+      {% end %}
+      {% dest_role = ::SIMD::KernelCompiler::STORE_OPS.includes?(op) && ir_args.size > 0 && ir_args[0].is_a?(SymbolLiteral) ? ir_args[0].id.stringify : "" %}
+      {% if op == "store" && role_storage[dest_role] %}
+        {% call.raise "SIMD kernel: store to a narrower destination: use store_trunc or store_sat" %}
+      {% end %}
+      # R68: store_lanes writes 2, 3 or 4 planes interleaved into a
+      # destination of the graph's element type, k * n elements long. Three
+      # planes interleave with pshufb (SSSE3); two and four with unpacks.
+      {% if op == "store_lanes" %}
+        {% if element_bytes == 8 %}
+          {% call.raise "SIMD kernel: store_lanes is unsupported for 64-bit lanes" %}
+        {% end %}
+        {% if role_storage[dest_role] %}
+          {% call.raise "SIMD kernel: store_lanes writes #{element_type} elements: declare #{dest_role.id} as #{source_type.id}" %}
+        {% end %}
+        {% unless ir_args.size >= 3 && ir_args.size <= 5 %}
+          {% call.raise "SIMD kernel: store_lanes(destination, p0, p1[, p2[, p3]]) takes 2, 3 or 4 planes" %}
+        {% end %}
+        {% if ir_args.size == 4 && no_pshufb %}
+          {% call.raise "SIMD kernel: store_lanes of three planes#{pshufb_needed.id}" %}
+        {% end %}
+      {% end %}
+      {% if op == "store_trunc" || op == "store_sat" %}
+        {% narrow_dst = role_storage[dest_role] %}
+        {% unless narrow_dst %}{% call.raise "SIMD kernel: #{op.id} needs a narrower integer destination declared in params:" %}{% end %}
+        # SSE2 has no packusdw (dwords to unsigned words) and no pminud: a
+        # saturating store from UInt32, or from Int32 to Slice(UInt16), needs
+        # SSE4.1. The family's _sse2 entry runs the scalar projection.
+        {% if op == "store_sat" && isa == :sse2 && !sse41 && !scalar_only && (element_kind == :u32 || (element_kind == :i32 && narrow_dst[:bytes] == 2 && !narrow_dst[:signed])) %}
+          {% call.raise "SIMD kernel: store_sat from #{element_type} to #{narrow_dst[:scalar].id} requires SSE4.1 (packusdw/pminud): compile it for :sse41 or :avx2" %}
+        {% end %}
+      {% end %}
+      {% meta = (op == "param" || op == "const_lit") ? nil : catalog[op] %}
+      {% unless meta %}
+        {% float_ops = ["add_float", "sub_float", "mul_float", "mul_add_float", "mul_sub_float", "neg_mul_add_float", "div_float", "min_float", "max_float", "sqrt_float", "rsqrt_float", "abs_float", "neg_float", "floor_float", "ceil_float", "round_float", "trunc_float", "cmp_lt_float", "cmp_le_float", "cmp_gt_float", "cmp_ge_float", "cmp_eq_float", "cmp_ne_float", "sum_float", "dot_float", "store_round"] %}
+        {% suggest_alias = {
+             "add"        => "integer addition must specify overflow behavior: use add_wrap or add_sat (or add_float for floats)",
+             "sub"        => "integer subtraction must specify overflow behavior: use sub_wrap or sub_sat (or sub_float for floats)",
+             "mul"        => "use mul_wrap (or mul_high for 16-bit high product, or mul_float for floats)",
+             "min"        => "use min_value for lane-wise minimum or min_reduce for horizontal reduction (or min_float for floats)",
+             "max"        => "use max_value for lane-wise maximum or max_reduce for horizontal reduction (or max_float for floats)",
+             "sum"        => "use sum_widen (full-width UInt64/Int64) or sum_wrap (lane-width wrapping, or sum_float for floats)",
+             "dot"        => "use dot_widen (or dot_float for floats)",
+             "abs"        => "use abs_wrap (signed integers) or abs_float (Float32/Float64)",
+             "neg"        => "use neg_wrap (integers) or neg_float (Float32/Float64)",
+             "and_not"    => "use bit_and_not (vectors) or mask_and_not (masks)",
+             "bit_andnot" => "use bit_and_not (vectors) or mask_and_not (masks)",
+           } %}
+        {% if float_ops.includes?(op) %}
+          {% call.raise "SIMD kernel: #{error.id}: unknown operation #{op.id}\n  help: #{op.id} is a Float32/Float64 operation; pass element_type: Float32 or element_type: Float64" %}
+        {% elsif suggest_alias[op] %}
+          {% call.raise "SIMD kernel: #{error.id}: unknown operation #{op.id}\n  help: #{suggest_alias[op].id}" %}
+        {% else %}
+          {% call.raise "SIMD kernel: #{error.id}: unknown operation #{op.id}\n  help: see docs/OPS.md for supported operations" %}
+        {% end %}
+      {% end %}
+      {% arg_shapes = meta[:args] %}
+      {% if op == "store_lanes" %}
+        {% arg_shapes = [:destination] %}
+        {% for _r68 in 1...ir_args.size %}{% arg_shapes << :vector %}{% end %}
+      {% end %}
+      {% unless ir_args.size == arg_shapes.size %}
+        {% call.raise "SIMD kernel: #{error.id}: #{op.id} expects #{meta[:args].size} arguments" %}
+      {% end %}
+      {% is_store = ::SIMD::KernelCompiler::STORE_OPS.includes?(op) %}
+      {% is_terminal = ::SIMD::KernelCompiler::TERMINAL_OPS.includes?(op) %}
+      # R65: a graph may end with several stores (to distinct destinations)
+      # and then one optional reduction: after the first store come only
+      # stores and the reduction, so every load precedes every store. A
+      # packed store is the graph's only store.
+      {% if (packed && is_store) || (op == "store_packed" && stored) %}
+        {% call.raise "SIMD kernel: #{error.id}: invalid operation ordering for #{op.id}: store_packed must be the graph's only store" %}
+      {% end %}
+      {% if assigned == meta[:effect] || terminal_seen || (stored && !is_terminal && !is_store) %}
+        {% call.raise "SIMD kernel: #{error.id}: invalid operation ordering for #{op.id}#{(stored && !is_terminal && !is_store ? ": after the first store come only stores and one final reduction" : "").id}" %}
+      {% end %}
+      {% key = assigned ? ir[:target] : "effect_#{nodes.size}" %}
+      {% if assigned && names[key] %}{% call.raise "SIMD kernel: duplicate virtual value #{key.id}" %}{% end %}
+      {% inputs = [] of Nil %}
+      {% op_params = [] of Nil %}

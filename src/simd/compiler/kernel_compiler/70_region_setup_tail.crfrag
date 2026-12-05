@@ -1,0 +1,140 @@
+
+    # 5. Region control and one ordered LLVM operand authority. No backend
+    # rule knows a numeric LLVM operand index. Packed output has no size input.
+    {% init = isa == :neon ? "mov @offset@, xzr" : "xorq @offset@, @offset@" %}
+    {% init += (isa == :neon ? "\nmov @first@, #-1" : "\nmovq $$-1, @first@") if terminal == "first_match" %}
+    {% if isa != :neon %}
+      {% init += "\nxorq @count@, @count@" if terminal == "count_match" %}
+      {% init += "\nxorq @widen_sum@, @widen_sum@" if terminal == "sum_widen" %}
+      {% init += "\nxorl @aggregate:k@, @aggregate:k@" if terminal == "any_match" %}
+      {% init += (vector_bytes == 64 ? "\nmovq $$-1, @aggregate@" : (vector_bytes == 32 ? "\nmovl $$-1, @aggregate:k@" : "\nmovl $$65535, @aggregate:k@")) if terminal == "all_match" %}
+    {% end %}
+    {% increment = "" %}
+    {% neon_increment = "" %}
+    {% if packed %}
+      {% if isa == :neon %}
+        {% init += "\nmov @packed_offset@, xzr" %}
+        {% neon_increment += "\nadd @packed_offset@, @packed_offset@, ##{shape[:lanes] // 8}" %}
+      {% else %}
+        {% init += "\nxorq @packed_offset@, @packed_offset@" %}
+        {% increment = "addq $$#{shape[:lanes] // 8}, @packed_offset@\n" %}
+      {% end %}
+    {% end %}
+    # R61: the narrow offsets advance with @offset@.
+    {% increment2 = "" %}
+    {% for k in noff_shifts %}
+      {% init += (isa == :neon ? "\nmov @noff#{k}@, xzr" : "\nxorq @noff#{k}@, @noff#{k}@") %}
+      {% increment += "addq $$#{stride // (k == 1 ? 2 : 4)}, @noff#{k}@\n" %}
+      {% increment2 += "addq $$#{2 * stride // (k == 1 ? 2 : 4)}, @noff#{k}@\n" %}
+      {% neon_increment += "\nadd @noff#{k}@, @noff#{k}@, ##{stride // (k == 1 ? 2 : 4)}" %}
+    {% end %}
+    # R66: x86 cannot scale an index by 3, so three-lane sources are
+    # addressed by @ioff3@ (3 * @offset@); NEON reads each interleaved
+    # source through its own post-incremented pointer @lp_<role>@.
+    # R68: interleaving stores (store_lanes) use the same index and pointers.
+    {% if isa == :neon %}
+      {% for role, count in ilv_roles %}{% init += "\nmov @lp_#{role.id}@, @#{role.id}@" %}{% end %}
+    {% elsif ilv_roles.values.includes?(3) %}
+      {% init += "\nxorq @ioff3@, @ioff3@" %}
+      {% increment += "addq $$#{3 * stride}, @ioff3@\n" %}
+      {% increment2 += "addq $$#{6 * stride}, @ioff3@\n" %}
+    {% end %}
+    # R51: an AVX-512 integer kernel finishes the last partial vector in
+    # the same asm region with byte-masked loads and stores (k2, from the
+    # @tail@ byte mask; masked-off lanes never fault), terminal bits ANDed
+    # with k2 (all_match ORs in its complement) and reduction inputs zeroed
+    # past the end. Packed stores and min/max keep the scalar tail.
+    #
+    # The masked block costs about as much as a full one, so it runs only
+    # when the tail holds enough elements to beat the scalar loop (measured,
+    # docs/R51-MASKED-TAILS.md): 6 for a mask terminal, 8 for a reduction
+    # whose main loop ran (20 for a byte dot) and 8 per source stream for a
+    # store. A store whose minimum reaches a full vector never gets a tail.
+    # `masked_tail: N` forces a minimum of N elements; `false` turns it off.
+    # R52: a vnni dot product runs its tail at any length, also without a
+    # main loop: a lone masked block beats the scalar loop from about 28
+    # bytes, and a minimum check costs about 0.5 ns on every call, so the
+    # family's Auto sends shorter inputs to the R51 kernel instead
+    # (docs/R52-VNNI.md).
+    # R66, R68: an interleaved load or store cannot be byte-masked per
+    # output element, so deinterleaving and interleaving kernels keep the
+    # scalar tail.
+    {% tail_mode = avx512 && masked_tail && !packed && !reduce_minmax && lane_roles.empty? && store_lane_roles.empty? %}
+    {% tail_min = 0 %}
+    {% tail_needs_loop = false %}
+    {% if tail_mode %}
+      {% if masked_tail.is_a?(NumberLiteral) %}
+        {% tail_min = masked_tail %}
+      {% elsif vnni %}
+        {% tail_min = 1 %}
+      {% elsif ["first_match", "count_match", "any_match", "all_match"].includes?(terminal) %}
+        {% tail_min = element_bytes == 8 ? 2 : 6 %}
+      {% elsif ["sum_wrap", "sum_widen", "dot_widen"].includes?(terminal) %}
+        {% tail_min = element_bytes == 8 ? 2 : (terminal == "dot_widen" && element_bytes == 1 ? 20 : 8) %}
+        {% tail_needs_loop = true %}
+      {% else %}
+        {% tail_min = element_bytes == 8 ? (2 * sources.size < 6 ? 2 * sources.size : 6) : 8 * sources.size %}
+      {% end %}
+      {% tail_mode = false if tail_min >= shape[:lanes] %}
+    {% end %}
+    {% tail_body = "" %}
+    {% unless tail_mode %}
+      {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
+    {% end %}
+    {% if tail_mode %}
+      {% tail_lines = [] of StringLiteral %}
+      # Registers known zero past the end (a masked load's destination, not
+      # overwritten since), so a reduction input needs no second zeroing.
+      {% tail_zeroed = [] of StringLiteral %}
+      {% tail_src = instructions.join("\n").split("@DISP@").join("").split("@DISP1@").join("").split("@DISP2@").join("").split("@DISP3@").join("").split("@DISPK2@").join("").split("@DISPK4@").join("") %}
+      {% for line in (tail_src + "\n" + increment + "addq " + "$" + "$" + "#{stride}, @offset@").split("\n") %}
+        {% if line.starts_with?("#TZ# ") %}
+          {% r = line[5..-1] %}
+          {% unless tail_zeroed.includes?(r) %}
+            {% tail_lines << "vmovdqu8 #{r.id}, #{r.id}{%k2}{z}" %}
+            {% tail_zeroed << r %}
+          {% end %}
+        {% elsif line =~ /^vmovdqu64 \((@\w+@),@offset@\), (%zmm\d+)$/ %}
+          {% tail_lines << "vmovdqu8 #{line[10..-1].id}{%k2}{z}" %}
+          {% tail_zeroed << line.split(", ").last %}
+        {% elsif line =~ /^vmovdqu(?:8|16) \(@\w+@,@noff[12]@\), %[xy]mm\d+$/ %}
+          # R61: a narrow load masks by element (k3, from @tail_e@).
+          {% tail_lines << line + "{%k3}{z}" %}
+          {% tail_zeroed << line.split(", ").last %}
+        {% elsif line =~ /^vmovdqu(?:8|16) %[xy]mm\d+, \(@dst(?:_[a-z0-9_]+)?@,@noff[12]@\)$/ %}
+          {% tail_lines << line + "{%k3}" %}
+        {% elsif line =~ /^vpmov[sz]x(?:bw|bd|wd) %[xy]mm(\d+), %zmm\d+$/ && tail_zeroed.includes?(line.split(", ")[0].split(" ")[1]) && line.split(", ")[0].split("mm")[1] == line.split(", ")[1].split("mm")[1] %}
+          # Extending zeros gives zeros: the wide register stays zeroed.
+          {% tail_lines << line %}
+          {% tail_zeroed << line.split(", ").last %}
+        {% elsif line =~ /^vmovdqu64 (%zmm\d+), \((@dst(?:_[a-z0-9_]+)?@),@offset@\)$/ %}
+          {% tail_lines << "vmovdqu8 #{line[10..-1].id}{%k2}" %}
+        {% elsif line == "kmovq %k1, @bits@" %}
+          {% tail_lines << (terminal == "all_match" ? "knotq %k1, %k1\nkandq %k2, %k1, %k1\nknotq %k1, %k1" : "kandq %k2, %k1, %k1") %}
+          {% tail_lines << line %}
+        {% else %}
+          {% tail_lines << line %}
+          {% unless line.starts_with?("#") %}
+            {% dest = line.split(" # ")[0].strip.split(", ").last.split("{")[0] %}
+            {% if dest =~ /^%[xyz]mm\d+$/ %}
+              {% dest_num = dest.split("mm")[1] %}
+              {% tail_zeroed = tail_zeroed.reject { |z| z == dest || (z =~ /^%[xyz]mm\d+$/ && z.split("mm")[1] == dest_num) } %}
+            {% else %}
+              {% tail_zeroed = tail_zeroed.reject { |z| z == dest } %}
+            {% end %}
+          {% end %}
+        {% end %}
+      {% end %}
+      {% for line in tail_lines %}
+        {% if line.includes?(",@offset@)") && !line.starts_with?("vmovdqu8 ") %}
+          {% raise "SIMD kernel: masked tail cannot mask memory operand in `#{line.id}`" %}
+        {% end %}
+        {% if (line.includes?(",@noff1@)") || line.includes?(",@noff2@)")) && !line.includes?("{%k3}") %}
+          {% raise "SIMD kernel: masked tail cannot mask memory operand in `#{line.id}`" %}
+        {% end %}
+      {% end %}
+      {% tail_body = "\n5:\ntestq @tail@, @tail@\njz 6f\nkmovq @tail@, %k2\n" + (noff_shifts.empty? ? "" : "kmovq @tail_e@, %k3\n") + tail_lines.join("\n").split("#ACC#").join("#{prefix.id}#{sum_acc}") + "\n6:" %}
+      {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
+    {% end %}
+    {% clean_insns = instructions.join("\n").split("@DISP@").join("").split("@DISP1@").join("").split("@DISP2@").join("").split("@DISP3@").join("").split("@DISPK2@").join("").split("@DISPK4@").join("") %}
+    {% loop_guard = tail_mode ? "\ncmpq @limit@, @offset@\njae 5f" : "" %}

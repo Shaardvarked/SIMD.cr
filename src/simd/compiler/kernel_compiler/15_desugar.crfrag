@@ -1,0 +1,293 @@
+    # R77/R78: Single-source Expression Sugar & Hash-IR Front-End shared by
+    # compile (:int), compile_float (:float), and compile_family (:int/:float).
+    # Reads `block_stmts`, `desugar_mode`, `signed_kind`, and `fuse_fma`; emits `ir_stmts`.
+    # Flat SSA statements take a zero-worklist fast path; nested expressions and
+    # whitelisted operators flatten iteratively (max depth 8) with original
+    # ASTNode `:source` preservation and `a & ~b` / `~b & a` auto-fusion.
+    {% desugar_prefix = desugar_mode == :float ? "SIMD float kernel" : "SIMD kernel" %}
+    {% _dpre_store_ir = [] of Nil %}
+    {% _dpost_store_ir = [] of Nil %}
+    {% _dseen_store = false %}
+    {% _dhoist_open = true %}
+    {% _dstore_ops = desugar_mode == :float ? ["store", "store_trunc", "store_round", "store_sat"] : ["store", "store_packed", "store_trunc", "store_sat", "store_lanes"] %}
+    {% _dterminal_ops = desugar_mode == :float ? ["sum_float", "dot_float", "count_match", "any_match", "first_match", "all_match"] : ["first_match", "count_match", "any_match", "all_match", "sum_wrap", "sum_widen", "dot_widen", "min_reduce", "max_reduce"] %}
+    {% _dnon_hoist_ops = (desugar_mode == :float ? ["load"] : ["load", "load_lane"]) + _dstore_ops + _dterminal_ops %}
+    {% _dknown_ops = desugar_mode == :float ? ["load", "add_float", "sub_float", "mul_float", "mul_add_float", "mul_sub_float", "neg_mul_add_float", "div_float", "min_float", "max_float", "clamp", "sqrt_float", "rsqrt_float", "abs_float", "neg_float", "floor_float", "ceil_float", "round_float", "trunc_float", "cmp_lt_float", "cmp_le_float", "cmp_gt_float", "cmp_ge_float", "cmp_eq_float", "cmp_ne_float", "mask_and", "mask_or", "mask_xor", "mask_not", "choose", "store", "store_trunc", "store_round", "store_sat", "sum_float", "dot_float", "count_match", "any_match", "first_match", "all_match"] : ["load", "load_lane", "between", "mask_or", "mask_and", "mask_xor", "mask_and_not", "choose", "store", "store_packed", "store_trunc", "store_sat", "store_lanes", "add_wrap", "sub_wrap", "mul_wrap", "mul_high", "add_sat", "sub_sat", "avg_round", "byte_swap", "lookup16", "lookup16_high", "lookup64", "popcount", "bit_and", "bit_or", "bit_xor", "bit_not", "bit_and_not", "neg_wrap", "abs_wrap", "mask_not", "min_value", "max_value", "clamp_value", "clamp", "shl_const", "shr_const", "sar_const", "shl_var", "shr_var", "sar_var", "rotl_const", "rotr_const", "rotl_var", "rotr_var", "lzcnt", "tzcnt", "cmp_eq", "cmp_ne", "cmp_le_unsigned", "cmp_ge_unsigned", "cmp_le_signed", "cmp_ge_signed", "cmp_lt_unsigned", "cmp_gt_unsigned", "cmp_lt_signed", "cmp_gt_signed", "first_match", "count_match", "any_match", "all_match", "sum_wrap", "sum_widen", "dot_widen", "min_reduce", "max_reduce"] %}
+    {% desugar_temp_seq = 0 %}
+    {% for _dstmt in block_stmts %}
+      {% _dstmt_ir = [] of Nil %}
+      {% _dassigned = _dstmt.is_a?(Assign) %}
+      {% _dfast = false %}
+      {% if (_dassigned && _dstmt.target.is_a?(Var) && _dstmt.value.is_a?(Call)) || (!_dassigned && _dstmt.is_a?(Call)) %}
+        {% _dcall = _dassigned ? _dstmt.value : _dstmt %}
+        {% if !_dcall.global? && _dcall.receiver.nil? && _dcall.block.nil? && _dcall.block_arg.nil? && (_dcall.named_args.nil? || _dcall.named_args.empty?) && _dcall.name.stringify != "clamp" %}
+          {% _dfast = true %}
+          {% for _da in _dcall.args %}
+            {% if _da.is_a?(StringLiteral) && _da.starts_with?(".simd_t_") %}
+              {% _da.raise "#{desugar_prefix.id}: reserved internal temporary name #{_da} is not a valid kernel operand" %}
+            {% end %}
+            {% unless _da.is_a?(Var) || _da.is_a?(SymbolLiteral) || _da.is_a?(NumberLiteral) || (desugar_mode == :int && (_da.is_a?(CharLiteral) || _da.is_a?(ArrayLiteral))) || (_da.is_a?(Call) && _da.name.stringify == "-" && _da.args.empty? && !_da.receiver.nil? && _da.receiver.is_a?(NumberLiteral)) %}
+              {% _dfast = false %}
+            {% end %}
+          {% end %}
+          {% if _dfast %}
+            {% _dstmt_ir << {:assigned => _dassigned, :target => (_dassigned ? _dstmt.target.stringify : ""), :op => _dcall.name.stringify, :args => _dcall.args, :source => _dcall} %}
+          {% end %}
+        {% end %}
+      {% end %}
+      {% unless _dfast %}
+        {% if _dassigned %}
+          {% unless _dstmt.target.is_a?(Var) %}
+            {% _dstmt.raise "#{desugar_prefix.id}: only SSA assignments and operation calls are allowed" %}
+          {% end %}
+          {% _droot = _dstmt.value %}
+          {% _droot_target = _dstmt.target.stringify %}
+        {% else %}
+          {% _droot = _dstmt %}
+          {% _droot_target = "" %}
+        {% end %}
+        {% for _du in 0...8 %}
+          {% if _droot.is_a?(Expressions) && _droot.expressions.size == 1 %}
+            {% _droot = _droot.expressions[0] %}
+          {% end %}
+        {% end %}
+        {% if _droot.is_a?(And) || _droot.is_a?(Or) %}
+          {% _droot.raise "#{desugar_prefix.id}: unsupported assignment or operand shape: use & or | for lane-wise mask logic instead of && or ||" %}
+        {% end %}
+        {% unless _droot.is_a?(Call) || _droot.is_a?(Not) %}
+          {% _dstmt.raise "#{desugar_prefix.id}: only SSA assignments and operation calls are allowed" %}
+        {% end %}
+        {% _dframes = [{:expr => _droot, :target => _droot_target, :assigned => _dassigned, :depth => 0, :expanded => false, :op => "", :raw_children => [] of Nil, :resolved_args => [] of Nil, :next_idx => 0, :source => _droot}] %}
+        {% for _dstep in 0...128 %}
+          {% unless _dframes.empty? %}
+            {% _df = _dframes[_dframes.size - 1] %}
+            {% if !_df[:expanded] %}
+              {% _de = _df[:expr] %}
+              {% for _du in 0...8 %}
+                {% if _de.is_a?(Expressions) && _de.expressions.size == 1 %}
+                  {% _de = _de.expressions[0] %}
+                {% end %}
+              {% end %}
+              {% if _de.is_a?(And) || _de.is_a?(Or) %}
+                {% _de.raise "#{desugar_prefix.id}: unsupported assignment or operand shape: use & or | for lane-wise mask logic instead of && or ||" %}
+              {% end %}
+              {% _derr_shape = _df[:assigned] ? "unsupported assignment or operand shape" : "unsupported statement or operand shape" %}
+              {% _dop = "" %}
+              {% _dchildren = [] of Nil %}
+              {% _dcustom_expanded = false %}
+              {% if _de.is_a?(Not) %}
+                {% _dop = "mask_not" %}
+                {% _dchildren = [_de.exp] %}
+              {% elsif _de.is_a?(Call) %}
+                {% unless !_de.global? && _de.block.nil? && _de.block_arg.nil? && (_de.named_args.nil? || _de.named_args.empty?) %}
+                  {% if desugar_mode == :float %}
+                    {% _de.raise "SIMD float kernel: receiver, block and named arguments are not supported" %}
+                  {% else %}
+                    {% _de.raise "SIMD kernel: #{_derr_shape.id}: receiver, block and named arguments are not supported" %}
+                  {% end %}
+                {% end %}
+                {% _dcname = _de.name.stringify %}
+                {% if _de.receiver.nil? && _dcname == "clamp" %}
+                  {% unless _de.args.size == 3 %}
+                    {% _de.raise "#{desugar_prefix.id}: clamp expects 3 arguments (x, lo, hi)" %}
+                  {% end %}
+                  {% if desugar_mode == :int %}
+                    {% _dop = "clamp_value" %}
+                    {% _dchildren = _de.args %}
+                  {% else %}
+                    {% if _df[:depth] >= 8 %}
+                      {% _de.raise "#{desugar_prefix.id}: expression nesting exceeds maximum depth of 8" %}
+                    {% end %}
+                    {% _dtname = ".simd_t_#{desugar_temp_seq}" %}
+                    {% desugar_temp_seq = desugar_temp_seq + 1 %}
+                    {% _df[:op] = "min_float" %}
+                    {% _df[:raw_children] = [_de.args[2]] %}
+                    {% _df[:resolved_args] = [_dtname] %}
+                    {% _df[:next_idx] = 0 %}
+                    {% _df[:source] = _de %}
+                    {% _df[:expanded] = true %}
+                    {% _dframes << {:expr => _de, :target => _dtname, :assigned => true, :depth => _df[:depth] + 1, :expanded => true, :op => "max_float", :raw_children => [_de.args[0], _de.args[1]], :resolved_args => [] of Nil, :next_idx => 0, :source => _de} %}
+                    {% _dcustom_expanded = true %}
+                  {% end %}
+                {% elsif _de.receiver.nil? %}
+                  {% _dop = _dcname %}
+                  {% _dchildren = _de.args %}
+                {% elsif desugar_mode == :int %}
+                  {% if _de.args.size == 1 && ["+", "-", "*"].includes?(_dcname) %}
+                    {% _de.raise "SIMD kernel: integer graphs have no checked #{_dcname.id}\n  help: use &#{_dcname.id} (wrapping) or add_sat/sub_sat (saturating)" %}
+                  {% elsif _de.args.size == 0 && _dcname == "-" %}
+                    {% _de.raise "SIMD kernel: integer graphs have no checked -\n  help: use &- (wrapping negation, neg_wrap)" %}
+                  {% elsif _de.args.size == 0 && _dcname == "~" %}
+                    {% _dop = "_sugar_not" %}
+                    {% _dchildren = [_de.receiver] %}
+                  {% elsif _de.args.size == 0 && _dcname == "&-" %}
+                    {% _dop = "neg_wrap" %}
+                    {% _dchildren = [_de.receiver] %}
+                  {% elsif _de.args.size == 1 && _dcname == "&+" %}
+                    {% _dop = "add_wrap" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "&-" %}
+                    {% _dop = "sub_wrap" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "&*" %}
+                    {% _dop = "mul_wrap" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "&" %}
+                    {% _dlhs = _de.receiver %}{% _drhs = _de.args[0] %}
+                    {% for _du in 0...8 %}
+                      {% if _dlhs.is_a?(Expressions) && _dlhs.expressions.size == 1 %}{% _dlhs = _dlhs.expressions[0] %}{% end %}
+                      {% if _drhs.is_a?(Expressions) && _drhs.expressions.size == 1 %}{% _drhs = _drhs.expressions[0] %}{% end %}
+                    {% end %}
+                    {% if _drhs.is_a?(Call) && _drhs.name.stringify == "~" && _drhs.args.empty? && !_drhs.receiver.nil? && !_drhs.global? && _drhs.block.nil? && _drhs.block_arg.nil? && (_drhs.named_args.nil? || _drhs.named_args.empty?) %}
+                      {% _dop = "_sugar_and_not" %}{% _dchildren = [_dlhs, _drhs.receiver] %}
+                    {% elsif _drhs.is_a?(Not) %}
+                      {% _dop = "mask_and_not" %}{% _dchildren = [_dlhs, _drhs.exp] %}
+                    {% elsif _dlhs.is_a?(Call) && _dlhs.name.stringify == "~" && _dlhs.args.empty? && !_dlhs.receiver.nil? && !_dlhs.global? && _dlhs.block.nil? && _dlhs.block_arg.nil? && (_dlhs.named_args.nil? || _dlhs.named_args.empty?) %}
+                      {% _dop = "_sugar_and_not" %}{% _dchildren = [_drhs, _dlhs.receiver] %}
+                    {% elsif _dlhs.is_a?(Not) %}
+                      {% _dop = "mask_and_not" %}{% _dchildren = [_drhs, _dlhs.exp] %}
+                    {% else %}
+                      {% _dop = "_sugar_and" %}{% _dchildren = [_dlhs, _drhs] %}
+                    {% end %}
+                  {% elsif _de.args.size == 1 && _dcname == "|" %}
+                    {% _dop = "_sugar_or" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "^" %}
+                    {% _dop = "_sugar_xor" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "==" %}
+                    {% _dop = "cmp_eq" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "!=" %}
+                    {% _dop = "cmp_ne" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "<" %}
+                    {% _dop = signed_kind ? "cmp_lt_signed" : "cmp_lt_unsigned" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "<=" %}
+                    {% _dop = signed_kind ? "cmp_le_signed" : "cmp_le_unsigned" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == ">" %}
+                    {% _dop = signed_kind ? "cmp_gt_signed" : "cmp_gt_unsigned" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == ">=" %}
+                    {% _dop = signed_kind ? "cmp_ge_signed" : "cmp_ge_unsigned" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "<<" %}
+                    {% _dop = "shl_const" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == ">>" %}
+                    {% _dop = signed_kind ? "sar_const" : "shr_const" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% else %}
+                    {% _de.raise "SIMD kernel: #{_derr_shape.id}: receiver, block and named arguments are not supported" %}
+                  {% end %}
+                {% else %}
+                  {% if _de.args.size == 0 && _dcname == "-" %}
+                    {% _dop = "neg_float" %}{% _dchildren = [_de.receiver] %}
+                  {% elsif _de.args.size == 0 && _dcname == "~" %}
+                    {% _dop = "mask_not" %}{% _dchildren = [_de.receiver] %}
+                  {% elsif _de.args.size == 1 && (_dcname == "+" || _dcname == "-") %}
+                    {% _dlhs = _de.receiver %}{% _drhs = _de.args[0] %}
+                    {% for _du in 0...8 %}
+                      {% if _dlhs.is_a?(Expressions) && _dlhs.expressions.size == 1 %}{% _dlhs = _dlhs.expressions[0] %}{% end %}
+                      {% if _drhs.is_a?(Expressions) && _drhs.expressions.size == 1 %}{% _drhs = _drhs.expressions[0] %}{% end %}
+                    {% end %}
+                    {% _dlhs_mul = fuse_fma && _dlhs.is_a?(Call) && !_dlhs.global? && _dlhs.block.nil? && _dlhs.block_arg.nil? && (_dlhs.named_args.nil? || _dlhs.named_args.empty?) && ((_dlhs.name.stringify == "*" && _dlhs.args.size == 1 && !_dlhs.receiver.nil?) || (_dlhs.name.stringify == "mul_float" && _dlhs.args.size == 2 && _dlhs.receiver.nil?)) %}
+                    {% _drhs_mul = fuse_fma && !_dlhs_mul && _drhs.is_a?(Call) && !_drhs.global? && _drhs.block.nil? && _drhs.block_arg.nil? && (_drhs.named_args.nil? || _drhs.named_args.empty?) && ((_drhs.name.stringify == "*" && _drhs.args.size == 1 && !_drhs.receiver.nil?) || (_drhs.name.stringify == "mul_float" && _drhs.args.size == 2 && _drhs.receiver.nil?)) %}
+                    {% if _dlhs_mul %}
+                      {% _dm_a = _dlhs.receiver.nil? ? _dlhs.args[0] : _dlhs.receiver %}
+                      {% _dm_b = _dlhs.receiver.nil? ? _dlhs.args[1] : _dlhs.args[0] %}
+                      {% _dop = _dcname == "+" ? "mul_add_float" : "mul_sub_float" %}
+                      {% _dchildren = [_dm_a, _dm_b, _drhs] %}
+                    {% elsif _drhs_mul %}
+                      {% _dm_a = _drhs.receiver.nil? ? _drhs.args[0] : _drhs.receiver %}
+                      {% _dm_b = _drhs.receiver.nil? ? _drhs.args[1] : _drhs.args[0] %}
+                      {% _dop = _dcname == "+" ? "mul_add_float" : "neg_mul_add_float" %}
+                      {% _dchildren = [_dm_a, _dm_b, _dlhs] %}
+                    {% else %}
+                      {% _dop = _dcname == "+" ? "add_float" : "sub_float" %}
+                      {% _dchildren = [_dlhs, _drhs] %}
+                    {% end %}
+                  {% elsif _de.args.size == 1 && _dcname == "*" %}
+                    {% _dop = "mul_float" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "/" %}
+                    {% _dop = "div_float" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "==" %}
+                    {% _dop = "cmp_eq_float" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "!=" %}
+                    {% _dop = "cmp_ne_float" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "<" %}
+                    {% _dop = "cmp_lt_float" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "<=" %}
+                    {% _dop = "cmp_le_float" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == ">" %}
+                    {% _dop = "cmp_gt_float" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == ">=" %}
+                    {% _dop = "cmp_ge_float" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "&" %}
+                    {% _dop = "mask_and" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "|" %}
+                    {% _dop = "mask_or" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% elsif _de.args.size == 1 && _dcname == "^" %}
+                    {% _dop = "mask_xor" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
+                  {% else %}
+                    {% _de.raise "SIMD float kernel: receiver, block and named arguments are not supported" %}
+                  {% end %}
+                {% end %}
+              {% else %}
+                {% _de.raise "#{desugar_prefix.id}: only SSA assignments and operation calls are allowed" %}
+              {% end %}
+              {% unless _dcustom_expanded %}
+                {% _df[:op] = _dop %}
+                {% _df[:raw_children] = _dchildren %}
+                {% _df[:source] = _de %}
+                {% _df[:expanded] = true %}
+                {% _df[:next_idx] = 0 %}
+                {% _df[:resolved_args] = [] of Nil %}
+              {% end %}
+            {% elsif _df[:next_idx] < _df[:raw_children].size %}
+              {% _dchild = _df[:raw_children][_df[:next_idx]] %}
+              {% for _du in 0...8 %}
+                {% if _dchild.is_a?(Expressions) && _dchild.expressions.size == 1 %}
+                  {% _dchild = _dchild.expressions[0] %}
+                {% end %}
+              {% end %}
+              {% if _dchild.is_a?(And) || _dchild.is_a?(Or) %}
+                {% _dchild.raise "#{desugar_prefix.id}: unsupported assignment or operand shape: use & or | for lane-wise mask logic instead of && or ||" %}
+              {% end %}
+              {% _dis_neg_lit = _dchild.is_a?(Call) && _dchild.name.stringify == "-" && _dchild.args.empty? && !_dchild.receiver.nil? && _dchild.receiver.is_a?(NumberLiteral) %}
+              {% _dis_undef_var = _dchild.is_a?(Call) && _dchild.receiver.nil? && _dchild.args.empty? && !_dchild.global? && _dchild.block.nil? && _dchild.block_arg.nil? && (_dchild.named_args.nil? || _dchild.named_args.empty?) && !_dknown_ops.includes?(_dchild.name.stringify) %}
+              {% if (_dchild.is_a?(Call) || _dchild.is_a?(Not)) && !_dis_neg_lit && !_dis_undef_var %}
+                {% if _df[:depth] >= 8 %}
+                  {% _dchild.raise "#{desugar_prefix.id}: expression nesting exceeds maximum depth of 8" %}
+                {% end %}
+                {% _dtname = ".simd_t_#{desugar_temp_seq}" %}
+                {% desugar_temp_seq = desugar_temp_seq + 1 %}
+                {% _df[:resolved_args] << _dtname %}
+                {% _df[:next_idx] = _df[:next_idx] + 1 %}
+                {% _dframes << {:expr => _dchild, :target => _dtname, :assigned => true, :depth => _df[:depth] + 1, :expanded => false, :op => "", :raw_children => [] of Nil, :resolved_args => [] of Nil, :next_idx => 0, :source => _dchild} %}
+              {% elsif _dchild.is_a?(StringLiteral) && _dchild.starts_with?(".simd_t_") %}
+                {% _dchild.raise "#{desugar_prefix.id}: reserved internal temporary name #{_dchild} is not a valid kernel operand" %}
+              {% else %}
+                {% _df[:resolved_args] << _dchild %}
+                {% _df[:next_idx] = _df[:next_idx] + 1 %}
+              {% end %}
+            {% else %}
+              {% _dstmt_ir << {:assigned => _df[:assigned], :target => _df[:target], :op => _df[:op], :args => _df[:resolved_args], :source => _df[:source]} %}
+              {% _dframes = _dframes[0...-1] %}
+            {% end %}
+          {% end %}
+        {% end %}
+        {% unless _dframes.empty? %}
+          {% _dstmt.raise "#{desugar_prefix.id}: expression is too large to desugar (exceeds 128 steps)" %}
+        {% end %}
+      {% end %}
+      {% if !_dstmt_ir.empty? %}
+        {% _droot_ir = _dstmt_ir[_dstmt_ir.size - 1] %}
+        {% _dtemps = _dstmt_ir[0...-1] %}
+        {% if !_dseen_store %}
+          {% if !_droot_ir[:assigned] && _dstore_ops.includes?(_droot_ir[:op]) %}
+            {% for _dt in _dtemps %}{% _dpre_store_ir << _dt %}{% end %}
+            {% _dpost_store_ir << _droot_ir %}
+            {% _dseen_store = true %}
+          {% else %}
+            {% for _di in _dstmt_ir %}{% _dpre_store_ir << _di %}{% end %}
+          {% end %}
+        {% elsif _dhoist_open && !_droot_ir[:assigned] && (_dstore_ops.includes?(_droot_ir[:op]) || _dterminal_ops.includes?(_droot_ir[:op])) && !_dtemps.any? { |_dt| _dnon_hoist_ops.includes?(_dt[:op]) || (_dt[:op] == "choose" && _dt[:args].any? { |_da| _da.is_a?(SymbolLiteral) && ([:input, :yes, :no].includes?(_da) || _da.id.stringify.starts_with?("src_")) }) } %}
+          {% for _dt in _dtemps %}{% _dpre_store_ir << _dt %}{% end %}
+          {% _dpost_store_ir << _droot_ir %}
+        {% else %}
+          {% _dhoist_open = false %}
+          {% for _di in _dstmt_ir %}{% _dpost_store_ir << _di %}{% end %}
+        {% end %}
+      {% end %}
+    {% end %}
+    {% ir_stmts = _dpre_store_ir + _dpost_store_ir %}

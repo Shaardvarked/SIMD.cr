@@ -1,0 +1,228 @@
+    # 5. One asm block: whole 128-byte blocks, then (R56) the masked tail.
+    {% operands = [] of Nil %}
+    {% clobbers = [] of Nil %}
+    {% body = "" %}
+    {% unless scalar_only %}
+    {% if neon %}
+      {% body = "mov @offset@, xzr" %}
+      {% body += "\nmov @found@, xzr" if output_kind == "any" %}
+      {% body += "\nmov @mismatch@, xzr" if output_kind == "all" %}
+      {% body += "\nmov @first@, #-1" if output_kind == "first" %}
+      {% if acc_mode == "registers" %}
+        {% for k in 0...chunks %}
+          {% body += "\nmovi v#{k}.16b, #0" %}
+        {% end %}
+      {% end %}
+      {% for h, k in hoisted %}
+        {% r = win_hregs[h] %}
+        {% if h.starts_with?("param_") || h.starts_with?("lit_") || (f64 && (h == "i32_lo" || h == "i32_hi")) %}
+          {% off = 0 %}
+          {% for item, j in ppar_items %}{% off = j if item[:key] == h %}{% end %}
+          {% if f64 %}
+            {% body += "\nldr d#{r}, [@params@, ##{off * 8}]\ndup v#{r}.2d, v#{r}.d[0]" %}
+          {% else %}
+            {% body += "\nldr s#{r}, [@params@, ##{off * 4}]\ndup v#{r}.4s, v#{r}.s[0]" %}
+          {% end %}
+        {% elsif h == "zero" %}
+          {% body += "\nmovi v#{r}.16b, #0" %}
+        {% elsif h == "one" %}
+          {% body += "\nfmov v#{r}.#{neon_lanes.id}, #1.0" %}
+        {% elsif h == "u8_max" %}
+          {% body += "\nmovi v#{r}.4s, #0xff\nscvtf v#{r}.4s, v#{r}.4s" %}
+        {% elsif h == "i16_min" %}
+          {% body += "\nmovi v#{r}.4s, #0xc7, lsl #24" %}
+        {% elsif h == "i16_max" %}
+          {% body += "\nmovi v#{r}.16b, #0xff\nushr v#{r}.4s, v#{r}.4s, #17\nscvtf v#{r}.4s, v#{r}.4s" %}
+        {% elsif h == "i32_min_bits" %}
+          {% body += "\nmovi v#{r}.4s, #0x80, lsl #24" %}
+        {% elsif h == "i32_lo" %}
+          {% body += "\nmovi v#{r}.4s, #0xcf, lsl #24" %}
+        {% elsif h == "i32_hi" %}
+          {% body += "\nmovi v#{r}.4s, #0x4f, lsl #24" %}
+        {% end %}
+      {% end %}
+      {% body += "\n1:" %}
+      {% for k in 0...chunks %}
+        {% for insn in insns %}
+          {% line = insn.split("@OFF@").join("#{k * vector_bytes}").split("@ACC@").join("v#{k}") %}
+          {% body += "\n" + line %}
+        {% end %}
+        {% body += "\nadd @offset@, @offset@, #1" %}
+      {% end %}
+      {% body += "\ncmp @offset@, @limit@\nb.lo 1b" %}
+      {% if acc_mode == "registers" %}
+        {% for k in 0...chunks %}
+          {% body += "\nstr q#{k}, [@partials@, ##{k * vector_bytes}]" %}
+        {% end %}
+      {% end %}
+      {% body += "\n7:" if early_match %}
+    {% else %}
+    {% body = "xorq @offset@, @offset@" %}
+    {% body += "\nxorq @found@, @found@" if output_kind == "any" %}
+    {% body += "\nxorq @mismatch@, @mismatch@" if output_kind == "all" %}
+    {% body += "\nmovq $$-1, @first@" if output_kind == "first" %}
+    {% if acc_mode == "registers" %}
+      {% for k in 0...chunks %}
+        {% body += (vex ? "\nvxorps #{prefix.id}#{k}, #{prefix.id}#{k}, #{prefix.id}#{k}" : "\nxorps %xmm#{k}, %xmm#{k}") %}
+      {% end %}
+    {% end %}
+    {% for h, k in hoisted %}
+      {% r = "#{prefix.id}#{win_hregs[h]}" %}
+      {% if h.starts_with?("param_") || h.starts_with?("lit_") %}
+        {% off = 0 %}
+        {% for item, j in ppar_items %}{% off = j if item[:key] == h %}{% end %}
+        {% if vex %}
+          {% body += "\nvbroadcasts#{f64 ? "d".id : "s".id} #{off * element_bytes}(@params@), #{r.id}" %}
+        {% elsif f64 %}
+          {% body += "\nmovsd #{off * element_bytes}(@params@), #{r.id}\nunpcklpd #{r.id}, #{r.id}" %}
+        {% else %}
+          {% body += "\nmovss #{off * element_bytes}(@params@), #{r.id}\nshufps $$0, #{r.id}, #{r.id}" %}
+        {% end %}
+      {% elsif h == "zero" %}
+        {% body += (avx512 ? "\nvpxord #{r.id}, #{r.id}, #{r.id}" : (vex ? "\nvpxor #{r.id}, #{r.id}, #{r.id}" : "\npxor #{r.id}, #{r.id}")) %}
+      {% else %}
+        {% body += (avx512 ? "\nvpternlogd $$0xFF, #{r.id}, #{r.id}, #{r.id}" : (vex ? "\nvpcmpeqd #{r.id}, #{r.id}, #{r.id}" : "\npcmpeqd #{r.id}, #{r.id}")) %}
+        # R48: 255, 32767 and -32768 as Float32 from shifted all-ones.
+        {% shift = {"u8_max" => "psrld $$24", "i16_max" => "psrld $$17", "i16_min" => "pslld $$15"}[h] %}
+        {% if shift %}
+          {% body += (vex ? "\nv#{shift.id}, #{r.id}, #{r.id}\nvcvtdq2ps #{r.id}, #{r.id}" : "\n#{shift.id}, #{r.id}\ncvtdq2ps #{r.id}, #{r.id}") %}
+        {% end %}
+        {% if h == "one" %}
+          # R72: 1.0 from all-ones: keep the exponent's low bits, then shift
+          # the top two zeros in (0x3F800000, or 0x3FF0000000000000).
+          {% up = element_bytes == 8 ? 54 : 25 %}
+          {% body += (vex ? "\nvpsll#{lane_suffix.id} $$#{up}, #{r.id}, #{r.id}\nvpsrl#{lane_suffix.id} $$2, #{r.id}, #{r.id}" : "\npsll#{lane_suffix.id} $$#{up}, #{r.id}\npsrl#{lane_suffix.id} $$2, #{r.id}") %}
+        {% elsif h == "abs_mask" %}
+          {% body += (vex ? "\nvpsrl#{lane_suffix.id} $$1, #{r.id}, #{r.id}" : "\npsrl#{lane_suffix.id} $$1, #{r.id}") %}
+        {% elsif h == "sign_mask" %}
+          {% body += (vex ? "\nvpsll#{lane_suffix.id} $$#{element_bytes * 8 - 1}, #{r.id}, #{r.id}" : "\npsll#{lane_suffix.id} $$#{element_bytes * 8 - 1}, #{r.id}") %}
+        {% end %}
+      {% end %}
+    {% end %}
+    {% body += "\ncmpq @limit@, @offset@\njae 5f" if tail_mode %}
+    {% body += "\n1:" %}
+    {% chunk_lanes = vector_bytes // element_bytes %}
+    {% full_mask = (1 << chunk_lanes) - 1 %}
+    {% for k in 0...chunks %}
+      {% for insn in insns %}
+        {% line = insn.split("@OFF@").join("#{k * vector_bytes}").split("@ACC@").join("#{prefix.id}#{k}").split("@KM@").join("").split("@CHUNK_OFF@").join("#{k * chunk_lanes}").split("@TAIL_MASK@").join("").split("@TAIL_ALL@").join("").split("@MAIN_ALL@").join("xorl $$#{full_mask}, @mismatch:k@\n") %}
+        {% for sb in [1, 2, 4, 8] %}
+          {% line = line.split("@OFF#{sb}@").join("#{k * chunk_lanes * sb}") %}
+        {% end %}
+        {% body += "\n" + line %}
+      {% end %}
+    {% end %}
+    {% body += "\naddq $$#{block_lanes}, @offset@\ncmpq @limit@, @offset@\njb 1b" %}
+    {% if tail_mode %}
+      # R56: the tail block. @tail@ holds one bit per remaining element (fewer
+      # than a block); chunk k runs under k2 (k = 0) or k3 (k = 1, the bits
+      # shifted down by one chunk's lanes). Loads zero the lanes past the end
+      # and never fault there, stores and converting stores write only the
+      # live lanes, and the accumulator add merges, so a partial sum or count
+      # lane past the end keeps its value exactly (adding 0.0 would turn
+      # -0.0 into +0.0). Everything else runs on the zeroed lanes unmasked
+      # and is never stored. The offset stays at the limit; the Crystal side
+      # skips its loop when the tail ran.
+      {% km_sfx = f64 ? "b" : "w" %}
+      {% body += "\n5:\ntestq @tail@, @tail@\njz 6f\nkmovq @tail@, %k2\nkshiftrq $$#{chunk_lanes}, %k2, %k3" %}
+      {% for k in 0...chunks %}
+        {% km = k == 0 ? "%k2" : "%k3" %}
+        {% body += "\nkortestq %k3, %k3\njz 6f" if k == 1 %}
+        {% for insn in insns %}
+          {% for raw in insn.split("\n") %}
+            {% line = raw.split("@OFF@").join("#{k * vector_bytes}").split("@ACC@").join("#{prefix.id}#{k}").split("@KM@").join("{#{km.id}}").split("@CHUNK_OFF@").join("#{k * chunk_lanes}").split("@TAIL_MASK@").join("kand#{km_sfx.id} #{km.id}, %k1, %k1\n").split("@TAIL_ALL@").join("knot#{km_sfx.id} %k1, %k1\nkand#{km_sfx.id} #{km.id}, %k1, %k1\n").split("@MAIN_ALL@").join("") %}
+            {% for sb in [1, 2, 4, 8] %}
+              {% line = line.split("@OFF#{sb}@").join("#{k * chunk_lanes * sb}") %}
+            {% end %}
+            {% if line =~ /^v\S+ -?\d+\(@(?!partials@|params@)\w+@,@offset@,\d\), %zmm\d+$/ %}
+              {% line = line + "{#{km.id}}{z}" %}
+            {% elsif line =~ /^v\S+ %[xyz]mm\d+, -?\d+\(@dst@,@offset@,\d\)$/ %}
+              {% if line.starts_with?("vmovdqu32 ") %}
+                {% dtb = storage_bytes[stype["dst"]] %}
+                {% tail_store_op = dtb == 1 ? "vmovdqu8" : (dtb == 2 ? "vmovdqu16" : "vmovdqu32") %}
+                {% line = "#{tail_store_op.id} #{line[10..-1].id}{#{km.id}}" %}
+              {% else %}
+                {% line = line + "{#{km.id}}" %}
+              {% end %}
+            {% end %}
+            {% if line =~ /\(@(?!partials@|params@)\w+@/ && !line.includes?("{%k") && !line.starts_with?("leaq ") %}
+              {% raise "SIMD float kernel: masked tail cannot mask memory operand in `#{line.id}`" %}
+            {% end %}
+            {% body += "\n" + line %}
+          {% end %}
+        {% end %}
+      {% end %}
+      {% body += "\n6:" %}
+    {% end %}
+    {% if acc_mode == "registers" %}
+      {% for k in 0...chunks %}
+        {% body += "\n#{v.id}movu#{ps.id} #{prefix.id}#{k}, #{k * vector_bytes}(@partials@)" %}
+      {% end %}
+    {% end %}
+    {% body += "\n7:" if early_match %}
+    {% body += "\nvzeroupper" if vex %}
+    {% end %}
+    {% operands << {"offset", "=&r", "_simd_offset"} %}
+    {% operands << {"found", "=&r", "_simd_found"} if output_kind == "any" %}
+    {% operands << {"mismatch", "=&r", "_simd_mismatch"} if output_kind == "all" %}
+    {% if output_kind == "first" %}
+      {% operands << {"first", "=&r", "_simd_first"} %}
+      {% operands << {"bits", "=&r", "_simd_bits"} %}
+    {% end %}
+    {% for role in sources %}{% operands << {role, "r", "_simd_#{role.id}"} %}{% end %}
+    {% operands << {"dst", "r", "_simd_dst"} if output_kind == "store" %}
+    {% operands << {"limit", "r", "_simd_limit"} %}
+    {% operands << {"partials", "r", "_simd_pp"} if summing %}
+    {% operands << {"params", "r", "_simd_ppar"} unless ppar_items.empty? %}
+    {% operands << {"tail", "r", "_simd_tail"} if tail_mode %}
+    {% gpr_limit = neon ? 26 : 15 %}
+    {% if operands.size > gpr_limit %}
+      {% fixed_gprs = operands.size - sources.size - (ppar_items.empty? ? 0 : 1) %}
+      {% raise "SIMD float kernel: #{operands.size} general-purpose register operands (#{sources.size} source slices, #{fixed_gprs} fixed#{tail_mode ? " including masked_tail".id : "".id}#{ppar_items.empty? ? "".id : ", 1 scalar params pointer".id}) exceed the #{gpr_limit} #{neon ? "AArch64".id : "x86-64".id} GPRs available (at most #{gpr_limit - fixed_gprs} source/params slots; pass masked_tail: false or split the graph)" %}
+    {% end %}
+    {% for operand, index in operands %}
+      {% token = "@#{operand[0].id}@" %}
+      {% k_tok = "@#{operand[0].id}:k@" %}
+      {% w_tok = "@#{operand[0].id}:w@" %}
+      {% unless body.includes?(token) || body.includes?(k_tok) || body.includes?(w_tok) %}{% raise "SIMD float kernel: unreferenced operand #{operand[0].id}" %}{% end %}
+      {% body = body.split(token).join("$#{index}").split(k_tok).join("${#{index}:k}").split(w_tok).join("${#{index}:w}") %}
+      {% if trace %}{% allocation << "operand #{index} #{operand[0].id} #{operand[1].id} expression=#{operand[2].id}" %}{% end %}
+    {% end %}
+    {% if body.includes?("@") %}{% raise "SIMD float kernel: unresolved logical asm operand" %}{% end %}
+    {% if avx512 && env("SIMD_TEST_HIGH_REGISTERS") == "1" %}
+      {% for k in 0...32 %}
+        {% r = 31 - k %}
+        {% for w in ["x", "y", "z"] %}
+          {% body = body.split("%#{w.id}mm#{r}").join("%#{w.id}mmR#{(r + 16) % 32}") %}
+        {% end %}
+      {% end %}
+      {% body = body.split("mmR").join("mm") %}
+      {% used = used.map { |r| (r + 16) % 32 } %}
+      {% if trace %}
+        {% _renumbered_alloc = [] of Nil %}
+        {% for _al in allocation %}
+          {% for k in 0...32 %}
+            {% _r = 31 - k %}
+            {% _al = _al.split("%zmm#{_r}").join("%zmmR#{(_r + 16) % 32}") %}
+          {% end %}
+          {% _renumbered_alloc << _al.split("mmR").join("mm") %}
+        {% end %}
+        {% allocation = _renumbered_alloc %}
+      {% end %}
+    {% end %}
+    {% if neon %}
+      {% for r in 0...nregs %}
+        {% clobbers << "v#{r}" if used.includes?(r) %}
+      {% end %}
+    {% else %}
+      {% for r in 0...nregs %}
+        {% if (vex && r < 16) || used.includes?(r) %}{% clobbers << "#{(avx512 ? "zmm" : (isa == :avx2 ? "ymm" : "xmm")).id}#{r}" %}{% end %}
+      {% end %}
+    {% end %}
+    {% clobbers << "k1" if uses_k1 %}
+    {% if tail_mode %}{% clobbers << "k2" %}{% clobbers << "k3" %}{% end %}
+    {% clobbers << "cc" %}{% clobbers << "memory" %}
+    {% end %}
+    {% if trace %}
+      {{ puts "SIMD ALLOCATION #{name.id} #{isa_label}\n" + (optimized + allocation).join("\n") + "\nclobbers #{scalar_only ? "none".id : clobbers.join(",").id}\nEND SIMD ALLOCATION" }}
+    {% end %}

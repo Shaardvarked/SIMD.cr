@@ -1,0 +1,185 @@
+        {% elsif op == "dot_widen" %}
+          # R36: exact widened products summed into 64-bit lanes of the
+          # reserved accumulator. Neither input register is written before
+          # both have been read, so dot_widen(x, x) (one register) is legal.
+          {% s = "#{prefix.id}#{scratch}" %}{% t = "#{prefix.id}#{scratch2}" %}
+          {% acc = "#{prefix.id}#{sum_acc}" %}
+          {% same = args[0] == args[1] %}
+          {% if vnni && mixed_dot %}
+            # R58: vpdpbusd's own operand types: unsigned a, signed b.
+            {% instructions << "#{(avx512 ? "" : "{vex} ").id}vpdpbusd #{b.id}, #{a.id}, #ACC#" %}
+          {% elsif vnni && element_kind == :i8 %}
+            # R58: (a + 128) * b, summed; S collects b + 128 per byte, and
+            # 128 * (S - 128 * offset) is removed after the loop.
+            {% z = "#{prefix.id}#{widen_zero}" %}
+            {% instructions << "#{pxor_op.id} #{prefix.id}#{vnni_bias}, #{a.id}, #{s.id}\n#{(avx512 ? "" : "{vex} ").id}vpdpbusd #{b.id}, #{s.id}, #ACC#\n#{pxor_op.id} #{prefix.id}#{vnni_bias}, #{b.id}, #{s.id}\nvpsadbw #{z.id}, #{s.id}, #{s.id}\nvpaddq #{s.id}, #{prefix.id}#{vnni_s}, #{prefix.id}#{vnni_s}" %}
+          {% elsif vnni %}
+            {% z = "#{prefix.id}#{widen_zero}" %}
+            {% instructions << "#{pxor_op.id} #{prefix.id}#{vnni_bias}, #{b.id}, #{s.id}\n#{(avx512 ? "" : "{vex} ").id}vpdpbusd #{s.id}, #{a.id}, #ACC#\nvpsadbw #{z.id}, #{a.id}, #{s.id}\nvpaddq #{s.id}, #{prefix.id}#{vnni_s}, #{prefix.id}#{vnni_s}" %}
+          {% elsif isa == :avx2 %}
+            {% if element_bytes == 1 && (mixed_dot || element_kind == :i8) %}
+              # R58: signed bytes are sign-extended to words (unpack with
+              # themselves, then an arithmetic shift), UInt8 a zero-extended.
+              # Four products per dword lie within +-2^17; the dwords are
+              # sign-extended to qwords before the 64-bit accumulator.
+              {% z = "#{prefix.id}#{widen_zero}" %}
+              {% if mixed_dot %}
+                {% instructions << "vpunpcklbw #{z.id}, #{a.id}, #{s.id}\nvpunpckhbw #{z.id}, #{a.id}, #{a.id}" %}
+              {% else %}
+                {% instructions << "vpunpcklbw #{a.id}, #{a.id}, #{s.id}\nvpsraw $$8, #{s.id}, #{s.id}\nvpunpckhbw #{a.id}, #{a.id}, #{a.id}\nvpsraw $$8, #{a.id}, #{a.id}" %}
+              {% end %}
+              {% if same %}
+                {% instructions << "vpmaddwd #{s.id}, #{s.id}, #{s.id}\nvpmaddwd #{a.id}, #{a.id}, #{a.id}" %}
+              {% else %}
+                {% instructions << "vpunpcklbw #{b.id}, #{b.id}, #{t.id}\nvpsraw $$8, #{t.id}, #{t.id}\nvpmaddwd #{t.id}, #{s.id}, #{s.id}\nvpunpckhbw #{b.id}, #{b.id}, #{t.id}\nvpsraw $$8, #{t.id}, #{t.id}\nvpmaddwd #{t.id}, #{a.id}, #{a.id}" %}
+              {% end %}
+              {% instructions << "vpaddd #{s.id}, #{a.id}, #{a.id}\nvpsrad $$31, #{a.id}, #{t.id}\nvpunpckldq #{t.id}, #{a.id}, #{s.id}\nvpunpckhdq #{t.id}, #{a.id}, #{a.id}\nvpaddq #{s.id}, #{a.id}, #{a.id}\nvpaddq #{a.id}, #{acc.id}, #{acc.id}" %}
+            {% elsif element_kind == :u8 %}
+              # Zero-extended bytes are non-negative words, so pmaddwd pair
+              # sums are exact; four products per dword stay below 2^19.
+              {% z = "#{prefix.id}#{widen_zero}" %}
+              {% instructions << "vpunpcklbw #{z.id}, #{a.id}, #{s.id}\nvpunpckhbw #{z.id}, #{a.id}, #{a.id}" %}
+              {% if same %}
+                {% instructions << "vpmaddwd #{s.id}, #{s.id}, #{s.id}\nvpmaddwd #{a.id}, #{a.id}, #{a.id}" %}
+              {% else %}
+                {% instructions << "vpunpcklbw #{z.id}, #{b.id}, #{t.id}\nvpmaddwd #{t.id}, #{s.id}, #{s.id}\nvpunpckhbw #{z.id}, #{b.id}, #{t.id}\nvpmaddwd #{t.id}, #{a.id}, #{a.id}" %}
+              {% end %}
+              {% instructions << "vpaddd #{s.id}, #{a.id}, #{a.id}\nvpsrlq $$32, #{a.id}, #{s.id}\nvpaddd #{s.id}, #{a.id}, #{a.id}#{(avx512 ? "\nvpsllq $$32, #{a.id}, #{a.id}\nvpsrlq $$32, #{a.id}, #{a.id}" : "\nvpblendd $$0xaa, #{z.id}, #{a.id}, #{a.id}").id}\nvpaddq #{a.id}, #{acc.id}, #{acc.id}" %}
+            {% elsif element_kind == :i16 && dot_bias >= 0 %}
+              {% bb = "#{prefix.id}#{dot_bias}" %}{% h = "#{prefix.id}#{dot_corr}" %}
+              {% instructions << "vpmaddwd #{b.id}, #{a.id}, #{a.id}\nvpaddd #{bb.id}, #{a.id}, #{a.id}\nvpsrlq $$32, #{a.id}, #{s.id}\nvpaddq #{a.id}, #{acc.id}, #{acc.id}\nvpaddq #{s.id}, #{h.id}, #{h.id}" %}
+            {% elsif element_kind == :i16 %}
+              # pmaddwd overflows only for (-32768)^2 + (-32768)^2 = 2^31,
+              # which reads as INT32_MIN; its sign word is forced to zero.
+              {% instructions << "vpmaddwd #{b.id}, #{a.id}, #{a.id}\nvpslld $$1, #{a.id}, #{s.id}\n#{pxor_op.id} #{t.id}, #{t.id}, #{t.id}\nvpcmpeqd #{t.id}, #{s.id}, #{s.id}\nvpsrad $$31, #{a.id}, #{t.id}\n#{pandn_op.id} #{t.id}, #{s.id}, #{s.id}" %}
+              {% instructions << "vpunpckldq #{s.id}, #{a.id}, #{t.id}\nvpunpckhdq #{s.id}, #{a.id}, #{a.id}\nvpaddq #{t.id}, #{a.id}, #{a.id}\nvpaddq #{a.id}, #{acc.id}, #{acc.id}" %}
+            {% elsif element_kind == :u16 %}
+              {% instructions << "vpmulhuw #{b.id}, #{a.id}, #{t.id}\nvpmullw #{b.id}, #{a.id}, #{s.id}\nvpunpcklwd #{t.id}, #{s.id}, #{a.id}\nvpunpckhwd #{t.id}, #{s.id}, #{s.id}" %}
+              # Each product qword reads lo + 2^32 hi; the high dwords are
+              # summed separately and the excess removed after the loop.
+              {% h = "#{prefix.id}#{dot_corr}" %}
+              {% instructions << "vpaddq #{a.id}, #{acc.id}, #{acc.id}\nvpaddq #{s.id}, #{acc.id}, #{acc.id}\nvpsrlq $$32, #{a.id}, #{a.id}\nvpsrlq $$32, #{s.id}, #{s.id}\nvpaddq #{s.id}, #{a.id}, #{a.id}\nvpaddq #{a.id}, #{h.id}, #{h.id}" %}
+            {% else %}
+              {% mul = element_kind == :i32 ? "vpmuldq" : "vpmuludq" %}
+              {% instructions << "#{mul.id} #{b.id}, #{a.id}, #{s.id}\nvpsrlq $$32, #{a.id}, #{t.id}\nvpsrlq $$32, #{b.id}, #{a.id}\n#{mul.id} #{a.id}, #{t.id}, #{t.id}\nvpaddq #{t.id}, #{s.id}, #{s.id}\nvpaddq #{s.id}, #{acc.id}, #{acc.id}" %}
+            {% end %}
+          {% else %}
+            {% if element_bytes == 1 && (mixed_dot || element_kind == :i8) %}
+              {% z = "#{prefix.id}#{widen_zero}" %}
+              {% if mixed_dot %}
+                {% instructions << "movdqa #{a.id}, #{s.id}\npunpcklbw #{z.id}, #{a.id}\npunpckhbw #{z.id}, #{s.id}" %}
+              {% else %}
+                {% instructions << "movdqa #{a.id}, #{s.id}\npunpcklbw #{a.id}, #{a.id}\npsraw $$8, #{a.id}\npunpckhbw #{s.id}, #{s.id}\npsraw $$8, #{s.id}" %}
+              {% end %}
+              {% if same %}
+                {% instructions << "pmaddwd #{a.id}, #{a.id}\npmaddwd #{s.id}, #{s.id}" %}
+              {% else %}
+                {% instructions << "movdqa #{b.id}, #{t.id}\npunpcklbw #{t.id}, #{t.id}\npsraw $$8, #{t.id}\npmaddwd #{t.id}, #{a.id}\nmovdqa #{b.id}, #{t.id}\npunpckhbw #{t.id}, #{t.id}\npsraw $$8, #{t.id}\npmaddwd #{t.id}, #{s.id}" %}
+              {% end %}
+              {% instructions << "paddd #{s.id}, #{a.id}\nmovdqa #{a.id}, #{t.id}\npsrad $$31, #{t.id}\nmovdqa #{a.id}, #{s.id}\npunpckldq #{t.id}, #{a.id}\npunpckhdq #{t.id}, #{s.id}\npaddq #{s.id}, #{a.id}\npaddq #{a.id}, #{acc.id}" %}
+            {% elsif element_kind == :u8 %}
+              {% z = "#{prefix.id}#{widen_zero}" %}
+              {% instructions << "movdqa #{a.id}, #{s.id}\npunpcklbw #{z.id}, #{a.id}\npunpckhbw #{z.id}, #{s.id}" %}
+              {% if same %}
+                {% instructions << "pmaddwd #{a.id}, #{a.id}\npmaddwd #{s.id}, #{s.id}" %}
+              {% else %}
+                {% instructions << "movdqa #{b.id}, #{t.id}\npunpcklbw #{z.id}, #{t.id}\npmaddwd #{t.id}, #{a.id}\nmovdqa #{b.id}, #{t.id}\npunpckhbw #{z.id}, #{t.id}\npmaddwd #{t.id}, #{s.id}" %}
+              {% end %}
+              {% instructions << "paddd #{s.id}, #{a.id}\nmovdqa #{a.id}, #{s.id}\npsrlq $$32, #{s.id}\npaddd #{s.id}, #{a.id}\npsllq $$32, #{a.id}\npsrlq $$32, #{a.id}\npaddq #{a.id}, #{acc.id}" %}
+            {% elsif element_kind == :i16 && dot_bias >= 0 %}
+              {% bb = "#{prefix.id}#{dot_bias}" %}{% h = "%xmm#{dot_corr}" %}
+              {% instructions << "pmaddwd #{b.id}, #{a.id}\npaddd #{bb.id}, #{a.id}\nmovdqa #{a.id}, #{s.id}\npsrlq $$32, #{s.id}\npaddq #{a.id}, #{acc.id}\npaddq #{s.id}, #{h.id}" %}
+            {% elsif element_kind == :i16 %}
+              {% instructions << "pmaddwd #{b.id}, #{a.id}\nmovdqa #{a.id}, #{s.id}\npslld $$1, #{s.id}\npxor #{t.id}, #{t.id}\npcmpeqd #{t.id}, #{s.id}\nmovdqa #{a.id}, #{t.id}\npsrad $$31, #{t.id}\npandn #{t.id}, #{s.id}" %}
+              {% instructions << "movdqa #{a.id}, #{t.id}\npunpckldq #{s.id}, #{a.id}\npunpckhdq #{s.id}, #{t.id}\npaddq #{t.id}, #{a.id}\npaddq #{a.id}, #{acc.id}" %}
+            {% elsif element_kind == :u16 %}
+              # High halves first: the low multiply overwrites the first input.
+              {% instructions << "movdqa #{a.id}, #{s.id}\npmulhuw #{b.id}, #{s.id}\npmullw #{b.id}, #{a.id}\nmovdqa #{a.id}, #{t.id}\npunpcklwd #{s.id}, #{a.id}\npunpckhwd #{s.id}, #{t.id}" %}
+              {% h = "%xmm#{dot_corr}" %}
+              {% instructions << "paddq #{a.id}, #{acc.id}\npaddq #{t.id}, #{acc.id}\npsrlq $$32, #{a.id}\npsrlq $$32, #{t.id}\npaddq #{t.id}, #{a.id}\npaddq #{a.id}, #{h.id}" %}
+            {% else %}
+              {% if element_kind == :i32 && sse41 %}
+                # R43: SSE4.1 pmuldq multiplies the signed low dword of each
+                # qword, so the products are exact and need no correction.
+                {% instructions << "movdqa #{a.id}, #{s.id}\nmovdqa #{b.id}, #{t.id}\npmuldq #{b.id}, #{a.id}\npsrlq $$32, #{s.id}\npsrlq $$32, #{t.id}\npmuldq #{t.id}, #{s.id}\npaddq #{s.id}, #{a.id}\npaddq #{a.id}, #{acc.id}" %}
+              {% elsif element_kind == :i32 %}
+                # SSE2 has only the unsigned pmuludq. Modulo 2^64 the signed
+                # product is the unsigned one minus 2^32 * ([x<0] y + [y<0] x).
+                {% c = "%xmm#{dot_corr}" %}
+                {% instructions << "movdqa #{a.id}, #{s.id}\npsrad $$31, #{s.id}\npand #{b.id}, #{s.id}\nmovdqa #{b.id}, #{t.id}\npsrad $$31, #{t.id}\npand #{a.id}, #{t.id}\npaddd #{s.id}, #{c.id}\npaddd #{t.id}, #{c.id}" %}
+              {% end %}
+              {% instructions << "movdqa #{a.id}, #{s.id}\nmovdqa #{b.id}, #{t.id}\npmuludq #{b.id}, #{a.id}\npsrlq $$32, #{s.id}\npsrlq $$32, #{t.id}\npmuludq #{t.id}, #{s.id}\npaddq #{s.id}, #{a.id}\npaddq #{a.id}, #{acc.id}" unless element_kind == :i32 && sse41 %}
+            {% end %}
+          {% end %}
+        {% elsif op == "sum_widen" %}
+          {% s = "#{prefix.id}#{scratch}" %}
+          {% if element_bytes == 1 %}
+            {% z = "#{prefix.id}#{widen_zero}" %}
+            {% if element_kind == :i8 %}
+              {% bias = "#{prefix.id}#{widen_bias}" %}
+              {% instructions << (isa == :avx2 ? "#{pxor_op.id} #{bias.id}, #{a.id}, #{a.id}" : "pxor #{bias.id}, #{a.id}") %}
+            {% end %}
+            {% instructions << (isa == :avx2 ? "vpsadbw #{z.id}, #{a.id}, #{a.id}\nvpaddq #{a.id}, #ACC#, #ACC#" : "psadbw #{z.id}, #{a.id}\npaddq #{a.id}, #ACC#") %}
+          {% elsif !widen_vec && (element_kind == :i16 || element_kind == :u16) %}
+            {% ones = "#{prefix.id}#{widen_ones}" %}
+            {% if element_kind == :u16 %}
+              {% bias = "#{prefix.id}#{widen_bias}" %}
+              {% instructions << (isa == :avx2 ? "#{pxor_op.id} #{bias.id}, #{a.id}, #{a.id}" : "pxor #{bias.id}, #{a.id}") %}
+            {% end %}
+            {% if isa == :avx2 %}
+              {% instructions << "vpmaddwd #{ones.id}, #{a.id}, #{a.id}" %}
+              {% instructions << "vextracti64x4 $$1, #{a.id}, %ymm#{scratch}\nvpaddd %ymm#{scratch}, %ymm#{a_reg}, %ymm#{a_reg}" if avx512 %}
+              {% instructions << "vextracti128 $$1, %ymm#{a_reg}, %xmm#{scratch}\nvpaddd %xmm#{scratch}, %xmm#{a_reg}, %xmm#{a_reg}" %}
+              {% for shift in [8, 4] %}
+                {% instructions << "vpsrldq $$#{shift}, %xmm#{a_reg}, %xmm#{scratch}\nvpaddd %xmm#{scratch}, %xmm#{a_reg}, %xmm#{a_reg}" %}
+              {% end %}
+              {% instructions << "vmovd %xmm#{a_reg}, @widen_chunk:k@" %}
+            {% else %}
+              {% instructions << "pmaddwd #{ones.id}, #{a.id}" %}
+              {% for shift in [8, 4] %}
+                {% instructions << "movdqa #{a.id}, #{s.id}\npsrldq $$#{shift}, #{s.id}\npaddd #{s.id}, #{a.id}" %}
+              {% end %}
+              {% instructions << "movd #{a.id}, @widen_chunk:k@" %}
+            {% end %}
+            {% instructions << "movslq @widen_chunk:k@, @widen_chunk@" %}
+          {% elsif !widen_vec && isa == :avx2 %}
+            {% extend_opcode = element_kind == :i32 ? "vpmovsxdq" : "vpmovzxdq" %}
+            {% if avx512 %}
+              {% x = a_reg %}
+              {% instructions << "vextracti64x4 $$1, %zmm#{x}, %ymm#{scratch}\n#{extend_opcode.id} %ymm#{scratch}, %zmm#{scratch}\n#{extend_opcode.id} %ymm#{x}, %zmm#{x}\nvpaddq %zmm#{scratch}, %zmm#{x}, %zmm#{x}\nvextracti64x4 $$1, %zmm#{x}, %ymm#{scratch}\nvpaddq %ymm#{scratch}, %ymm#{x}, %ymm#{x}\nvextracti128 $$1, %ymm#{x}, %xmm#{scratch}\nvpaddq %xmm#{scratch}, %xmm#{x}, %xmm#{x}\nvpsrldq $$8, %xmm#{x}, %xmm#{scratch}\nvpaddq %xmm#{scratch}, %xmm#{x}, %xmm#{x}\nvmovq %xmm#{x}, @widen_chunk@" %}
+            {% else %}
+              {% instructions << "vextracti128 $$1, #{a.id}, %xmm#{scratch}\n#{extend_opcode.id} %xmm#{scratch}, #{s.id}\n#{extend_opcode.id} %xmm#{a_reg}, #{a.id}\nvpaddq #{s.id}, #{a.id}, #{a.id}\nvextracti128 $$1, #{a.id}, %xmm#{scratch}\nvpaddq %xmm#{scratch}, %xmm#{a_reg}, %xmm#{a_reg}\nvpsrldq $$8, %xmm#{a_reg}, %xmm#{scratch}\nvpaddq %xmm#{scratch}, %xmm#{a_reg}, %xmm#{a_reg}\nvmovq %xmm#{a_reg}, @widen_chunk@" %}
+            {% end %}
+          {% elsif !widen_vec && element_kind == :u32 %}
+            {% z = "%xmm#{widen_zero}" %}
+            {% instructions << "movdqa #{a.id}, #{s.id}\npunpckldq #{z.id}, #{a.id}\npunpckhdq #{z.id}, #{s.id}\npaddq #{s.id}, #{a.id}\nmovdqa #{a.id}, #{s.id}\npsrldq $$8, #{s.id}\npaddq #{s.id}, #{a.id}\nmovq #{a.id}, @widen_chunk@" %}
+          {% elsif !widen_vec %}
+            {% t = "%xmm#{scratch2}" %}
+            {% instructions << "movdqa #{a.id}, #{s.id}\npxor #{t.id}, #{t.id}\npcmpgtd #{a.id}, #{t.id}\npunpckldq #{t.id}, #{a.id}\npunpckhdq #{t.id}, #{s.id}\npaddq #{s.id}, #{a.id}\nmovdqa #{a.id}, #{s.id}\npsrldq $$8, #{s.id}\npaddq #{s.id}, #{a.id}\nmovq #{a.id}, @widen_chunk@" %}
+          {% else %}
+            {% h = "#{prefix.id}#{widen_hi}" %}
+            {% if element_bytes == 2 %}
+              {% ones = "#{prefix.id}#{widen_ones}" %}
+              {% if element_kind == :u16 %}
+                {% bias = "#{prefix.id}#{widen_bias}" %}
+                {% instructions << (isa == :avx2 ? "#{pxor_op.id} #{bias.id}, #{a.id}, #{a.id}" : "pxor #{bias.id}, #{a.id}") %}
+              {% end %}
+              {% instructions << (isa == :avx2 ? "vpmaddwd #{ones.id}, #{a.id}, #{a.id}" : "pmaddwd #{ones.id}, #{a.id}") %}
+            {% end %}
+            {% if element_bytes == 2 %}
+              {% ones = "#{prefix.id}#{widen_ones}" %}
+              {% instructions << (isa == :avx2 ? "vpaddd #{ones.id}, #{a.id}, #{a.id}" : "paddd #{ones.id}, #{a.id}") %}
+            {% elsif element_kind == :i32 %}
+              {% bias = "#{prefix.id}#{widen_bias}" %}
+              {% instructions << (isa == :avx2 ? "#{pxor_op.id} #{bias.id}, #{a.id}, #{a.id}" : "pxor #{bias.id}, #{a.id}") %}
+            {% end %}
+            {% if isa == :avx2 %}
+              {% instructions << "vpsrlq $$32, #{a.id}, #{s.id}\nvpaddq #{a.id}, #ACC#, #ACC#\nvpaddq #{s.id}, #{h.id}, #{h.id}" %}
+            {% else %}
+              {% instructions << "movdqa #{a.id}, #{s.id}\npsrlq $$32, #{s.id}\npaddq #{a.id}, #ACC#\npaddq #{s.id}, #{h.id}" %}
+            {% end %}
+          {% end %}
+          {% instructions << "addq @widen_chunk@, @widen_sum@" unless widen_vec %}
+          {% if element_kind == :u16 && !widen_vec %}
+            {% instructions << "addq $$#{shape[:lanes] * 32768}, @widen_sum@" %}
+          {% end %}

@@ -1,0 +1,411 @@
+require "../src/simd/quant"
+require "./spec_helper"
+
+private def quant_active_backends : Array(SIMD::Backend)
+  list = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
+  {% if flag?(:x86_64) %}
+    list << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
+    list << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
+  {% elsif flag?(:aarch64) %}
+    list << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
+  {% end %}
+  list
+end
+
+private def ref_dot_u8_i8(a : Slice(UInt8), b : Slice(Int8)) : Int32
+  acc = 0_i32
+  a.size.times do |i|
+    acc = acc &+ (a[i].to_i32 &* b[i].to_i32)
+  end
+  acc
+end
+
+private def ref_dot_i8_i8(a : Slice(Int8), b : Slice(Int8)) : Int32
+  acc = 0_i32
+  a.size.times do |i|
+    acc = acc &+ (a[i].to_i32 &* b[i].to_i32)
+  end
+  acc
+end
+
+private def make_u8_data(n : Int32, seed : UInt32) : Slice(UInt8)
+  state = seed
+  Slice(UInt8).new(n) do
+    state = state &* 1664525_u32 &+ 1013904223_u32
+    (state >> 24).to_u8
+  end
+end
+
+private def make_i8_data(n : Int32, seed : UInt32) : Slice(Int8)
+  state = seed
+  Slice(Int8).new(n) do
+    state = state &* 1664525_u32 &+ 1013904223_u32
+    ((state >> 24).to_i32 - 128).to_i8
+  end
+end
+
+private def make_quant_f32_data(n : Int32, seed : Int32) : Slice(Float32)
+  Slice(Float32).new(n) do |i|
+    (((i * 37 + seed * 19) % 257) - 128).to_f32 * 0.03125_f32
+  end
+end
+
+describe SIMD::Quant do
+  describe "dot_u8_i8" do
+    it "matches exact reference across lengths and unaligned offsets on all backends" do
+      lengths = [0, 1, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 191, 192, 193, 257, 513]
+
+      lengths.each do |n|
+        a_full = make_u8_data(n + 7, 0x1122_3344_u32 &+ n.to_u32)
+        b_full = make_i8_data(n + 7, 0x5566_7788_u32 &+ n.to_u32)
+
+        [0, 1, 3, 7].each do |off|
+          a = a_full[off, n]
+          b = b_full[off, n]
+          expected = ref_dot_u8_i8(a, b)
+
+          quant_active_backends.each do |backend|
+            SIMD::Quant.dot_u8_i8(a, b, backend: backend).should eq(expected)
+          end
+        end
+      end
+    end
+
+    it "has zero Int16 saturation bugs at extreme 255 * -128 and 255 * 127 pairs" do
+      [2, 8, 16, 32, 64, 128, 193].each do |n|
+        a_max = Slice(UInt8).new(n, 255_u8)
+        b_min = Slice(Int8).new(n, -128_i8)
+        b_max = Slice(Int8).new(n, 127_i8)
+        exp_neg = (n.to_i64 * 255_i64 * -128_i64).to_i32!
+        exp_pos = (n.to_i64 * 255_i64 * 127_i64).to_i32!
+
+        quant_active_backends.each do |backend|
+          SIMD::Quant.dot_u8_i8(a_max, b_min, backend: backend).should eq(exp_neg)
+          SIMD::Quant.dot_u8_i8(a_max, b_max, backend: backend).should eq(exp_pos)
+        end
+      end
+    end
+
+    it "wraps Int32 identically across all backends on large accumulations" do
+      n = 100_003
+      a = Slice(UInt8).new(n, 255_u8)
+      b = Slice(Int8).new(n, 127_i8)
+      expected = ref_dot_u8_i8(a, b)
+      expected.should be < 0 # confirms wrapping occurred
+
+      quant_active_backends.each do |backend|
+        SIMD::Quant.dot_u8_i8(a, b, backend: backend).should eq(expected)
+      end
+    end
+
+    it "accepts read-only inputs and raises on length mismatch" do
+      a = Slice(UInt8).new(Pointer(UInt8).malloc(16, 10_u8), 16, read_only: true)
+      b = Slice(Int8).new(Pointer(Int8).malloc(16, -3_i8), 16, read_only: true)
+      quant_active_backends.each do |backend|
+        SIMD::Quant.dot_u8_i8(a, b, backend: backend).should eq(-480_i32)
+      end
+
+      expect_raises(ArgumentError) do
+        SIMD::Quant.dot_u8_i8(Slice(UInt8).new(4, 1_u8), Slice(Int8).new(5, 1_i8))
+      end
+    end
+  end
+
+  describe "dot_i8_i8" do
+    it "matches exact reference across lengths and unaligned offsets on all backends" do
+      lengths = [0, 1, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 191, 192, 193, 257, 513]
+
+      lengths.each do |n|
+        a_full = make_i8_data(n + 7, 0xCAFE_BABE_u32 &+ n.to_u32)
+        b_full = make_i8_data(n + 7, 0xDEAD_BEEF_u32 &+ n.to_u32)
+
+        [0, 1, 3, 7].each do |off|
+          a = a_full[off, n]
+          b = b_full[off, n]
+          expected = ref_dot_i8_i8(a, b)
+
+          quant_active_backends.each do |backend|
+            SIMD::Quant.dot_i8_i8(a, b, backend: backend).should eq(expected)
+          end
+        end
+      end
+    end
+
+    it "has zero saturation or bias bugs at -128 * -128, -128 * 127, and 127 * 127" do
+      [2, 8, 16, 32, 64, 128, 193].each do |n|
+        v_min = Slice(Int8).new(n, -128_i8)
+        v_max = Slice(Int8).new(n, 127_i8)
+
+        exp_mm = (n.to_i64 * -128_i64 * -128_i64).to_i32!
+        exp_mp = (n.to_i64 * -128_i64 * 127_i64).to_i32!
+        exp_pp = (n.to_i64 * 127_i64 * 127_i64).to_i32!
+
+        quant_active_backends.each do |backend|
+          SIMD::Quant.dot_i8_i8(v_min, v_min, backend: backend).should eq(exp_mm)
+          SIMD::Quant.dot_i8_i8(v_min, v_max, backend: backend).should eq(exp_mp)
+          SIMD::Quant.dot_i8_i8(v_max, v_min, backend: backend).should eq(exp_mp)
+          SIMD::Quant.dot_i8_i8(v_max, v_max, backend: backend).should eq(exp_pp)
+        end
+      end
+    end
+
+    it "wraps Int32 identically across all backends on large accumulations" do
+      n = 200_005
+      a = Slice(Int8).new(n, -128_i8)
+      b = Slice(Int8).new(n, -128_i8)
+      expected = ref_dot_i8_i8(a, b)
+      expected.should be < 0 # confirms wrapping occurred
+
+      quant_active_backends.each do |backend|
+        SIMD::Quant.dot_i8_i8(a, b, backend: backend).should eq(expected)
+      end
+    end
+
+    it "raises on length mismatch" do
+      expect_raises(ArgumentError) do
+        SIMD::Quant.dot_i8_i8(Slice(Int8).new(3, 1_i8), Slice(Int8).new(4, 1_i8))
+      end
+    end
+  end
+
+  describe "quantize_sym_f32_to_i8" do
+    it "matches scalar reference bit-for-bit across lengths with canary protection" do
+      canary = 0x5A_i8
+      lengths = [0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129]
+
+      lengths.each do |n|
+        src = make_quant_f32_data(n, n + 7)
+        ref_dst = Slice(Int8).new(n, 0_i8)
+        ref_scale = SIMD::Quant.quantize_sym_f32_to_i8(ref_dst, src, backend: SIMD::Backend::Scalar)
+
+        quant_active_backends.each do |backend|
+          buf = Slice(Int8).new(n + 1, canary)
+          dst = buf[0, n]
+          scale = SIMD::Quant.quantize_sym_f32_to_i8(dst, src, backend: backend)
+          buf[n].should eq(canary)
+          scale.unsafe_as(UInt32).should eq(ref_scale.unsafe_as(UInt32))
+          n.times do |i|
+            dst[i].should eq(ref_dst[i])
+            dst[i].should be >= -127_i8
+            dst[i].should be <= 127_i8
+          end
+        end
+      end
+    end
+
+    it "uses round-to-nearest-even consistently across all backends" do
+      # With max_abs = 127.0_f32, inv_scale = 1.0_f32 exactly, so half-way ties are exact.
+      src = Slice(Float32).new(32, 0.0_f32)
+      vals = [127.0_f32, -127.0_f32, 0.5_f32, 1.5_f32, 2.5_f32, 3.5_f32, -0.5_f32, -1.5_f32, -2.5_f32, -3.5_f32]
+      vals.each_with_index { |v, i| src[i] = v }
+      expected = [127_i8, -127_i8, 0_i8, 2_i8, 2_i8, 4_i8, 0_i8, -2_i8, -2_i8, -4_i8]
+
+      quant_active_backends.each do |backend|
+        dst = Slice(Int8).new(32, 99_i8)
+        scale = SIMD::Quant.quantize_sym_f32_to_i8(dst, src, backend: backend)
+        scale.should eq(1.0_f32)
+        expected.each_with_index do |exp, i|
+          dst[i].should eq(exp)
+        end
+      end
+    end
+
+    it "handles all-zero and negative-zero inputs by filling dst with 0_i8 and returning 0.0_f32" do
+      [1, 16, 33].each do |n|
+        src = Slice(Float32).new(n) { |i| i.even? ? 0.0_f32 : -0.0_f32 }
+        quant_active_backends.each do |backend|
+          dst = Slice(Int8).new(n, 77_i8)
+          scale = SIMD::Quant.quantize_sym_f32_to_i8(dst, src, backend: backend)
+          scale.should eq(0.0_f32)
+          dst.each { |v| v.should eq(0_i8) }
+        end
+      end
+    end
+
+    it "handles subnormal inputs without overflowing inv_scale" do
+      src = Slice(Float32).new(19, 1.0e-42_f32)
+      src[0] = -1.0e-42_f32
+      src[18] = 0.0_f32
+      quant_active_backends.each do |backend|
+        dst = Slice(Int8).new(19, 0_i8)
+        scale = SIMD::Quant.quantize_sym_f32_to_i8(dst, src, backend: backend)
+        scale.finite?.should be_true
+        dst[0].should eq(-127_i8)
+        dst[1].should eq(127_i8)
+        dst[18].should eq(0_i8)
+      end
+    end
+
+    it "raises ArgumentError on NaN, +Inf, and -Inf at any lane position" do
+      [Float32::NAN, Float32::INFINITY, -Float32::INFINITY].each do |bad|
+        [0, 5, 15, 16, 33].each do |pos|
+          src = Slice(Float32).new(35, 1.0_f32)
+          src[pos] = bad
+          dst = Slice(Int8).new(35, 0_i8)
+
+          quant_active_backends.each do |backend|
+            expect_raises(ArgumentError, /non-finite/) do
+              SIMD::Quant.quantize_sym_f32_to_i8(dst, src, backend: backend)
+            end
+          end
+        end
+      end
+    end
+
+    it "validates writable empty dst, length mismatch, and overlapping buffers" do
+      ro_empty = Slice(Int8).new(Pointer(Int8).null, 0, read_only: true)
+      empty_f32 = Slice(Float32).empty
+      expect_raises(ArgumentError) { SIMD::Quant.quantize_sym_f32_to_i8(ro_empty, empty_f32) }
+
+      expect_raises(ArgumentError) do
+        SIMD::Quant.quantize_sym_f32_to_i8(Slice(Int8).new(4, 0_i8), Slice(Float32).new(5, 1.0_f32))
+      end
+
+      raw = Bytes.new(64, 0_u8)
+      src = Slice(Float32).new(raw.to_unsafe.as(Pointer(Float32)), 16)
+      dst_same = Slice(Int8).new(raw.to_unsafe.as(Pointer(Int8)), 16)
+      dst_partial = Slice(Int8).new((raw.to_unsafe + 32).as(Pointer(Int8)), 16)
+      expect_raises(ArgumentError) { SIMD::Quant.quantize_sym_f32_to_i8(dst_same, src) }
+      expect_raises(ArgumentError) { SIMD::Quant.quantize_sym_f32_to_i8(dst_partial, src) }
+    end
+  end
+
+  describe "dequantize_sym_i8_to_f32" do
+    it "matches exact Float32 product across all 256 Int8 values and lengths with canary" do
+      canary = 0x5A5A_5A5A_u32.unsafe_as(Float32)
+      lengths = [0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 256, 259]
+      scales = [0.0_f32, 1.0_f32, -0.5_f32, 0.03125_f32, 1.0_f32 / 127.0_f32]
+
+      lengths.each do |n|
+        src = Slice(Int8).new(n) { |i| ((i % 256) - 128).to_i8 }
+        scales.each do |scale|
+          quant_active_backends.each do |backend|
+            buf = Slice(Float32).new(n + 1, canary)
+            dst = buf[0, n]
+            SIMD::Quant.dequantize_sym_i8_to_f32(dst, src, scale, backend: backend)
+            buf[n].unsafe_as(UInt32).should eq(canary.unsafe_as(UInt32))
+            n.times do |i|
+              expected = src[i].to_f32 * scale
+              dst[i].unsafe_as(UInt32).should eq(expected.unsafe_as(UInt32))
+            end
+          end
+        end
+      end
+    end
+
+    it "round-trips with quantize_sym_f32_to_i8 within half-step error" do
+      n = 97
+      src = make_quant_f32_data(n, 42)
+      quant_active_backends.each do |backend|
+        q = Slice(Int8).new(n, 0_i8)
+        deq = Slice(Float32).new(n, 0.0_f32)
+        scale = SIMD::Quant.quantize_sym_f32_to_i8(q, src, backend: backend)
+        SIMD::Quant.dequantize_sym_i8_to_f32(deq, q, scale, backend: backend)
+        bound = scale * 0.5_f32 + 1.0e-5_f32
+        n.times do |i|
+          (deq[i] - src[i]).abs.should be <= bound
+        end
+      end
+    end
+
+    it "validates writable empty dst, length mismatch, and overlapping buffers" do
+      ro_empty = Slice(Float32).new(Pointer(Float32).null, 0, read_only: true)
+      empty_i8 = Slice(Int8).empty
+      expect_raises(ArgumentError) { SIMD::Quant.dequantize_sym_i8_to_f32(ro_empty, empty_i8, 1.0_f32) }
+
+      expect_raises(ArgumentError) do
+        SIMD::Quant.dequantize_sym_i8_to_f32(Slice(Float32).new(4, 0.0_f32), Slice(Int8).new(5, 0_i8), 1.0_f32)
+      end
+
+      raw = Bytes.new(64, 0_u8)
+      dst = Slice(Float32).new(raw.to_unsafe.as(Pointer(Float32)), 16)
+      src_overlap = Slice(Int8).new((raw.to_unsafe + 16).as(Pointer(Int8)), 16)
+      expect_raises(ArgumentError) { SIMD::Quant.dequantize_sym_i8_to_f32(dst, src_overlap, 1.0_f32) }
+    end
+  end
+
+  describe "gemv_u8_i8_i32" do
+    it "matches exact row-wise dot_u8_i8 across shapes with canary protection" do
+      canary = 0x1357_2468_i32
+      shapes = [
+        {0, 0},
+        {0, 17},
+        {5, 0},
+        {1, 1},
+        {1, 65},
+        {3, 33},
+        {4, 7},
+        {4, 8},
+        {4, 16},
+        {4, 32},
+        {4, 64},
+        {4, 65},
+        {5, 129},
+        {7, 130},
+        {9, 63},
+        {12, 193},
+      ]
+
+      shapes.each do |m, k|
+        a = make_u8_data(m * k, 0xA5A5_0001_u32 &+ (m * 31 + k).to_u32)
+        x = make_i8_data(k, 0x5A5A_0002_u32 &+ k.to_u32)
+        expected = Array(Int32).new(m) do |r|
+          k == 0 ? 0_i32 : ref_dot_u8_i8(a[r * k, k], x)
+        end
+
+        quant_active_backends.each do |backend|
+          buf = Slice(Int32).new(m + 1, canary)
+          y = buf[0, m]
+          SIMD::Quant.gemv_u8_i8_i32(y, a, x, m, k, backend: backend)
+          buf[m].should eq(canary)
+          m.times do |r|
+            y[r].should eq(expected[r])
+          end
+        end
+      end
+    end
+
+    it "has zero Int16 saturation bugs in 4-row micro-kernel and tail rows" do
+      m = 7
+      k = 131
+      a = Slice(UInt8).new(m * k, 255_u8)
+      x = Slice(Int8).new(k, -128_i8)
+      expected = (k.to_i64 * 255_i64 * -128_i64).to_i32!
+
+      quant_active_backends.each do |backend|
+        y = Slice(Int32).new(m, 0_i32)
+        SIMD::Quant.gemv_u8_i8_i32(y, a, x, m, k, backend: backend)
+        m.times { |r| y[r].should eq(expected) }
+      end
+    end
+
+    it "validates writable empty y, negative/overflow dimensions, and overlapping buffers" do
+      ro_empty = Slice(Int32).new(Pointer(Int32).null, 0, read_only: true)
+      expect_raises(ArgumentError) do
+        SIMD::Quant.gemv_u8_i8_i32(ro_empty, Slice(UInt8).empty, Slice(Int8).empty, 0, 0)
+      end
+
+      y = Slice(Int32).new(4, 0_i32)
+      a = Slice(UInt8).new(16, 1_u8)
+      x = Slice(Int8).new(4, 1_i8)
+
+      expect_raises(ArgumentError) { SIMD::Quant.gemv_u8_i8_i32(y, a, x, -1, 4) }
+      expect_raises(ArgumentError) { SIMD::Quant.gemv_u8_i8_i32(y, a, x, 4, -1) }
+      expect_raises(ArgumentError) { SIMD::Quant.gemv_u8_i8_i32(y, a, x, 4, 5) }
+      expect_raises(ArgumentError) { SIMD::Quant.gemv_u8_i8_i32(y, a, x, 3, 4) }
+
+      # Int64-guarded dimension overflow (100_000 * 100_000 overflows Int32)
+      expect_raises(ArgumentError) do
+        SIMD::Quant.gemv_u8_i8_i32(Slice(Int32).new(100_000, 0_i32), a, Slice(Int8).new(100_000, 0_i8), 100_000, 100_000)
+      end
+
+      # Overlap y with a and y with x
+      raw = Bytes.new(64, 0_u8)
+      y_ov = Slice(Int32).new(raw.to_unsafe.as(Pointer(Int32)), 4)
+      a_ov = Slice(UInt8).new(raw.to_unsafe, 16)
+      x_ov = Slice(Int8).new(raw.to_unsafe.as(Pointer(Int8)), 4)
+      expect_raises(ArgumentError) { SIMD::Quant.gemv_u8_i8_i32(y_ov, a_ov, x, 4, 4) }
+      expect_raises(ArgumentError) { SIMD::Quant.gemv_u8_i8_i32(y_ov, a, x_ov, 4, 4) }
+    end
+  end
+end

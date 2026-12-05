@@ -1,0 +1,91 @@
+# Changelog
+
+All notable changes to `crystal-simd-native` are documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.2.0] - 2026-12-03
+
+### Breaking Changes
+- **`compile_family` defaults to `private_kernels: true`:** Generated per-tier helper methods (`<name>_scalar`, `<name>_sse2`, `<name>_sse41`, `<name>_avx2`, `<name>_avx512`, `<name>_neon`, etc.) are now `private` by default so only the checked public dispatcher `self.<name>` is exposed in user modules and `crystal docs`. Pass `private_kernels: false` to opt out and export per-tier helpers publicly.
+- **Migration codemod (`tools/migrate_private_kernels.mjs`):** Added `--check` and `--apply` codemod to scan `compile_family` declarations for direct external tier calls and automatically insert `private_kernels: false`.
+- **Unconditional read-only destination rejection:** All mutating APIs now unconditionally raise `ArgumentError` on read-only destination slices even when `dst.size == 0`, matching Crystal stdlib `Slice#fill` / `Slice#copy_from`.
+
+### Added
+- **Track 4 ML & scientific expansion:**
+  - Vectorized `Float32`/`Float64` distances in `simd/distances`: `SIMD.dot_f32/f64`, `l2_squared_f32/f64`, `l2_f32/f64`, `cosine_similarity_f32/f64`, and `cosine_distance_f32/f64` (AVX-512F+FMA, AVX2+FMA, AVX2, SSE2, AArch64 NEON, Scalar).
+  - Native IEEE-754 binary16 arithmetic in `simd/half_float`: `SIMD::FP16.add`, `sub`, `mul`, `div`, and `fma` using native AVX-512FP16 (`vaddph`/`vsubph`/`vmulph`/`vdivph`/`vfmadd213ph`) with AVX2+F16C, F16C-128, AArch64 NEON, and single-rounded Scalar fallbacks.
+  - Vectorized `Float64` transcendentals in `simd/math`: `SIMD::Math.exp_f64`, `log_f64`, `sin_f64`, `cos_f64`, `sincos_f64`, `tanh_f64`, and `sigmoid_f64` (`<= 2–3 ULP`) across AVX-512, AVX2+FMA, AVX2, SSE2, AArch64 NEON, and Scalar.
+  - Native BFloat16 arithmetic in `simd/half_float`: `SIMD::BF16.add`, `sub`, `mul`, `div`, and `fma` using AVX-512BF16 (`vcvtneps2bf16`) with exact FTZ+RNE+NaN-quieting AVX2, SSE2, AArch64 NEON, and Scalar fallbacks.
+  - Vectorized ML activations in `simd/math`: zero-allocation `SIMD::Math.softmax_f32/f64`, `gelu_f32/f64`, `rmsnorm_f32/f64`, and `layernorm_f32/f64` (also available standalone via `require "simd/norm"`) across AVX-512, AVX2, SSE2, AArch64 NEON, and Scalar.
+  - Pure-Crystal dense linear algebra (`require "simd/linalg"`): `SIMD::LinAlg.axpy_f32/f64`, 4-row-tiled `gemv_f32/f64`, and cache-blocked register-tiled `gemm_f32/f64` across AVX-512F+FMA, AVX2+FMA, AVX2, SSE2, AArch64 NEON, and Scalar.
+  - Quantized INT8 inference (`require "simd/quant"`): `SIMD::Quant.dot_u8_i8`, `dot_i8_i8`, `quantize_sym_f32_to_i8`, `dequantize_sym_i8_to_f32`, and 4-row-tiled `gemv_u8_i8_i32` with live AVX-512 VNNI (`vpdpbusd`) and AVX-VNNI acceleration.
+  - Macro compiler global type-path normalization: `compile_family`, `compile`, and `compile_float` now accept top-level `::`-qualified type paths (`::UInt8`, `::Bytes`, `::Slice(::Float32)`).
+- **Granular domain entrypoints & `src/simd/core.cr`:** Extracted core types, CPU detection, and buffer validation into `src/simd/core.cr` so downstream shards can require individual domains (`simd/core`, `simd/utf8`, `simd/base64`, `simd/json`, `simd/clmul`, `simd/compress`, `simd/half_float`, `simd/math`, `simd/distances`, `simd/complex`, `simd/compiler`) without pulling in the entire library.
+- **NEON bank-aware 32-register allocator:** Upgraded AArch64 NEON register allocation to utilize the full 32-register `v0`–`v31` bank with bank-aware live-range tracking and scratch management.
+- **CI guardrails:** Added automated checks for `shard.yml` YAML validity, GFM Markdown link/anchor integrity across docs, `crystal docs --format=json` internal-API leak detection (0 leaks), `examples/*.cr` `--no-codegen` verification, and live execution of all Crystal code blocks in `README.md` and `docs/COOKBOOK.md`.
+- **Documentation suite:** Added comprehensive `README.md`, `docs/OPS.md` compiler DSL reference, and `docs/COOKBOOK.md` end-to-end recipes.
+
+### Changed
+- **Track 4 architecture split:** Split Track 4 domains (FP16/BF16, transcendentals, bit/byte distances, and complex arithmetic) into dedicated per-architecture x86, ARM64, and scalar implementation modules for cleaner compilation and maintenance.
+
+## [0.1.0] - 2026-12-02
+
+First minor release of `crystal-simd-native`: pure Crystal inline-assembly SIMD kernels and a compile-time macro kernel compiler with zero C/FFI or runtime dependencies (Crystal >= 1.20.0).
+
+### Added
+- **Track 1 — Native AArch64 NEON float, DotProd, & I8MM:**
+  - Native NEON `Float32` and `Float64` codegen in `SIMD::KernelCompiler` (`compile_float` / `compile_family`) including fused multiply-add, early-exit float matches, converting stores, and pairwise reductions.
+  - AArch64 DotProd (`udot`/`sdot`) and I8MM (`usdot`) `dot_widen` tiers with runtime `SIMD::CPU.dotprod?` / `SIMD::CPU.i8mm?` dispatch and native ARM64 CI jobs (`ubuntu-24.04-arm`, `macos-15`).
+- **Track 2 — 64-bit integer compiler, bit/shift/rotate ops, & `SIMD.compress`/`expand`:**
+  - `Int64` and `UInt64` graph support in `SIMD::KernelCompiler` alongside per-lane variable shifts (`shl_var`, `shr_var`, `sar_var`), constant and variable rotates (`rotl_const`, `rotr_const`, `rotl_var`, `rotr_var`), and leading/trailing zero counts (`lzcnt`, `tzcnt`) with AVX-512CD and AVX-512VBMI2 tiers.
+  - Ready-made `SIMD.compress` and `SIMD.expand` masked stream compaction/expansion across 8/16/32/64-bit integer and `Float32`/`Float64` slices (including Zen 4-safe register-destination AVX-512 compress/expand and BMI2/NEON paths).
+- **Track 3 — Carry-less/GF(2), CRC32C, UTF-8, Base64, & JSON structural indexing:**
+  - `SIMD.clmul64`, `SIMD.prefix_xor`, `SIMD.crc32c`, `SIMD.gf2p8affine`, and `SIMD.bit_reverse_bytes` with runtime-gated PCLMULQDQ/VPCLMULQDQ, GFNI, and ARM64 PMULL backends.
+  - `SIMD::UTF8` (`valid?`, `SIMD.valid_utf8?`), `SIMD::Base64` (`encode`/`decode`, URL-safe variants, `encode_to_string`/`decode_to_bytes`), and `SIMD::JSON` (`index_structural`, `index_structural_copy`).
+- **Track 4 — FP16/BF16, transcendentals, bit/byte distances, & complex arithmetic:**
+  - `SIMD::FP16` and `SIMD::BF16` conversions (`to_f32`, `from_f32`) and fused `Float32`-accumulated `dot_f32` / `l2_squared_f32` reductions (F16C, AVX-512BF16, ARM64 `arm_fp16`/`arm_bf16`).
+  - `SIMD::Math` `Float32` transcendentals (`exp_f32`, `log_f32`, `sin_f32`, `cos_f32`, `sincos_f32`, `tanh_f32`, `sigmoid_f32`), bit/byte distances (`hamming_bits`, `hamming_bytes`, `jaccard_bits`, `tanimoto_distance_bits`), and `SIMD::Complex` interleaved `Float32`/`Float64` multiplication, conjugate multiplication, and squared magnitude.
+- **DSL ergonomics & expression sugar:**
+  - Automatic `element_type` inference in `SIMD::KernelCompiler.compile_family` for homogeneous `Bytes`/`Slice(T)`/`T` parameter tuples and `u8 × i8` `dot_widen` graphs.
+  - Unified runtime scalar parameters and inline numeric/ASCII `Char` literals directly in kernel operations.
+  - Expression sugar across integer graphs (`&+`, `&-`, `&*`, unary `&-`, `&`, `|`, `^`, `~`, `!`, auto-fused `a & ~b`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `clamp(x, lo, hi)`) and float graphs (`+`, `-`, unary `-`, `*`, `/`, comparisons, mask `&`/`|`/`^`/`~`/`!`, `clamp(x, lo, hi)`), plus `bit_and_not`, `neg_wrap`, `abs_wrap`, and float `mask_xor`.
+  - Visibility and tracing controls: `private_kernels: true` and `trace: :family` on `compile_family`, and `visibility: :private` on direct `compile` / `compile_float` kernels.
+- **Float match, `clamp`, & opt-in FMA:**
+  - Float early-exit reductions (`any_match`, `first_match`, `all_match`) for `Float32` and `Float64` across Scalar, SSE2, AVX2, AVX-512 (including `masked_tail:`), and NEON.
+  - Native `mul_sub_float` and `neg_mul_add_float` FMA3/NEON lowering and opt-in `fuse_fma: true` contraction of `(a * b) ± c` and `c ± (a * b)`.
+- **Vectorized `SIMD.find_any_of` & `String` byte-search overloads:**
+  - `SIMD.find_any_of` across `Bytes`/`String` combinations with fast paths for 1–4 unique needles, exact SSSE3/AVX2 nibble-LUT for 5–8 unique needles, and verified nibble-LUT + 256-bit bitmap for 9–255 unique needles.
+  - Zero-copy `String` overloads (`String#to_slice`, raw UTF-8 byte semantics) for `find_byte`, `count_byte`, `first_non_ascii`, `find_any2`, `find_any3`, `find_any_of`, `first_mismatch`, `equal_bytes?`, `find_byte_range`, `count_byte_range`, `find_byte_class`, and `count_byte_class`.
+- **Public API isolation & metadata:**
+  - `# :nodoc:` isolation on internal backend modules (`SIMD::Scalar`, `SIMD::X86::*`, `SIMD::ARM::*`, `SIMD::FloatRoundEven`, `SIMD::HalfFloatDetail`), internal macros in `SIMD::Math`, internal helpers (`SIMD::UTF8.valid_scalar`, `validate_*`), usage docstrings on `compile`, `compile_float`, and `compile_family`, and `shard.yml` package description.
+- **Adversarial hardening & verification suite:**
+  - Five rounds of adversarial hardening covering inline-assembly register clobbers, CPU feature-mask dispatch, `PROT_NONE` guard-page boundaries (`tools/r44_r72_guard_pages.cr` and `tools/run_r44_r72_guards.mjs` with must-fault negative control), XMM/ZMM/opmask register-poisoning and canary-buffer spec utilities, and a seeded 80-graph macro differential fuzzer (`tools/fuzz_macro_graphs.cr`).
+
+### Changed
+- **Unified single-source desugarer & modularized compiler fragments:** Consolidated expression desugaring into `src/simd/kernel_compiler/15_desugar.crfrag` shared by `compile`, `compile_float`, and `compile_family`, and modularized compiler/family sources into ordered `.crfrag` fragments verified by `tools/kernel_compiler_fragments.mjs --check` (including macro-nesting balance verification).
+- **Cross-platform & CI verification parity:** Upgraded `tools/verify_consumer.sh` for both `require "simd"` and `require "simd/compiler"` (integer + float FMA/`rsqrt_float`), redirected build outputs to temporary directories away from tracked `docs/evidence/`, hardened `tools/verify_checkpoint.mjs` for non-Git tarball checkouts, and verified Node 18 compatibility across tooling.
+
+## [0.0.26] - R75–R78
+
+### Added
+- **Float early-exit reductions (R78):** `any_match`, `first_match`, and `all_match` in `Float32` and `Float64` macro graphs across Scalar, SSE2, AVX2, and AVX-512 (including `masked_tail: 1`).
+- **`clamp` sugar and opt-in `fuse_fma: true` (R78):** `clamp(x, lo, hi)` expression sugar across integer and float graphs, native `mul_sub_float` / `neg_mul_add_float` FMA3 lowering, and opt-in `fuse_fma: true` contraction of `(a * b) ± c` and `c ± (a * b)`.
+- **Multi-needle byte search and `String` overloads (R78):** `SIMD.find_any_of` across `Bytes`/`String` combinations (fast paths for 1–4 needles, exact SSSE3/AVX2 nibble-LUT for 5–8 unique needles, and verified nibble-LUT + 256-bit bitmap for 9–255 unique needles) plus zero-copy `String` overloads for `SIMD.first_mismatch` and `SIMD.equal_bytes?`.
+- **DSL ergonomics (R75–R77):** Unified runtime scalar parameters and inline compile-time literals, `visibility: :private` / `private_kernels: true` isolation, `bit_and_not`, `neg_wrap`, `abs_wrap`, float `mask_xor`, and expression sugar (`&+`, `&-`, `&*`, `a & ~b`, comparisons, shifts, and post-store multi-output sugar).
+- **Permanent R75–R78 verification coverage:** Expanded `tools/fuzz_macro_graphs.cr` from 61 to 72 graphs (`g62`–`g72`) and extended `tools/r44_r72_guard_pages.cr` with `PROT_NONE` head/tail boundary coverage for R75–R78 kernels and `SIMD.find_any_of`.
+
+## [0.0.24] - Checkpoint 78 (through R73)
+
+Development release with no C, FFI, or runtime dependencies (requires Crystal >= 1.20.0 for `@[TargetFeature]`).
+
+### Ready-made Operations (`require "simd"`)
+- **Byte search, counting, and comparison:** `find_byte`, `count_byte`, `first_non_ascii`, `find_any2`, `find_any3`, `first_mismatch`, `equal_bytes?`, `xor!`, and ASCII byte-class helpers.
+- **Integer and float arithmetic:** wrapping `add`/`sub`/`bit_and`/`bit_or`/`bit_xor` across `Int8`–`UInt64`, saturating `add_saturating`/`sub_saturating` (`Int8`/`UInt8`/`Int16`/`UInt16`/`Int32`/`UInt32`), wrapping 16-bit `mul`, and `Float32`/`Float64` `add`/`sub`/`mul`/`div`, `sqrt`, IEEE sign-bit ops, and ordered extrema/clamps.
+- **Predicates, shifts, and packed masks:** integer min/max, comparisons, uniform and variable shifts/rotations, fused byte-range selection (`select_byte_range`), and native bit-packed Boolean mask production, algebra, expansion, and selection.
+- **Backends and runtime dispatch:** Scalar reference oracle, SSE2, SSSE3/SSE4.1, AVX2, and AArch64 NEON backends with runtime `SIMD::CPU` detection and explicit `backend:` selection (`Auto`, `Scalar`, `SSE2`, `AVX2`, `NEON`).
+
+### Compile-time Kernel Compiler (`require "simd/compiler"`)
+- **Macro graph compilers:** `SIMD::KernelCompiler.compile_family` (checked multi-tier dispatch with scalar fallback), `compile` (direct single-tier integer/routing kernel), and `compile_float` (direct single-tier float kernel).
+- **Integer graphs (`UInt8`, `Int8`, `UInt16`, `Int16`, `UInt32`, `Int32`):** wrapping and saturating arithmetic, multiplies, averages, bitwise ops, shifts, `popcount`, `byte_swap`, 16- and 64-entry table lookups (`lookup64`), comparisons/masks, `choose`, clamps, mixed-width widening loads and truncating/saturating stores, multiple destination stores, interleaved `load_lane`/`store_lanes`, and reductions (`sum_wrap`, `sum_widen`, `dot_widen` including VNNI and `u8 × i8`, `min_reduce`, `max_reduce`, `first_match`, `count_match`, `any_match`, `all_match`).
+- **Float graphs (`Float32`, `Float64`):** exact IEEE arithmetic (`add_float`, `sub_float`, `mul_float`, `div_float`, `sqrt_float`, `rsqrt_float`, `mul_add_float` FMA, `min_float`, `max_float`, `abs_float`, `neg_float`, `round_float`), comparisons/masks/`choose`, converting loads and stores (`store_sat`, `store_round`), and deterministic 128-byte pairwise `sum_float`, `dot_float`, and `count_match`.
+- **Target tiers:** SSE2, SSE4.1, AVX2, AVX-512 (32 registers and masked tails), and AArch64 NEON integer codegen (cross-compiled), with compile-time fragment verification and full documentation through R73.

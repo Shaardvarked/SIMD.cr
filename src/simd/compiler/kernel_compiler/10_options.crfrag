@@ -1,0 +1,113 @@
+  # Compiles a single unchecked SIMD kernel for one ISA tier (`:sse2`, `:sse41`, `:avx2`, `:avx512`, or `:neon`).
+  #
+  # Usage: prefer `compile_family` for checked multi-tier dispatch. Supports integer element types (`UInt8`, `Int8`, `UInt16`, `Int16`, `UInt32`, `Int32`, `UInt64`, `Int64`) and routes `Float32`/`Float64` graphs to `compile_float`. Use `scalar_only: true` to emit the reference scalar loop, `masked_tail:` to control AVX-512 tail masking, and `vnni:`/`vbmi:`/`vpopcnt:` to enable optional ISA extensions.
+  #
+  # Direct native contract: caller validates lengths, writability, ranges,
+  # exact/non-overlapping aliases and CPU/OS ISA availability before calling.
+  # In particular, `range_lowering: :minmax` requires the caller to uphold
+  # `lo <= hi` (on SSE2/SSE4.1/AVX2, `min(max(x, lo), hi) == x` evaluates to
+  # `true` at `x == hi` if `lo > hi`; use `compile_family` for checked range
+  # validation).
+  # A named-tuple params: declaration pins the generated positional ABI.
+  # Legacy calls retain first-live-use bound ordering for R06/R07 compatibility.
+  # trace: true prints the actual IR/allocation/operand trace at compile time.
+  macro compile(name, isa, trace = false, params = nil, range_lowering = :saturating, element_type = UInt8, scalar_only = false, fold_linear = true, masked_tail = true, vnni = false, vbmi = false, vpopcnt = false, cd = false, vbmi2 = false, dotprod = false, i8mm = false, visibility = :public, fuse_fma = false, &block)
+    {% element_type_norm = element_type.stringify.gsub(/^::/, "") %}
+    # R44: Float32/Float64 graphs have their own pipeline (float_kernel_compiler.cr).
+    {% if element_type_norm == "Float32" || element_type_norm == "Float64" %}
+      {% unless fold_linear.is_a?(BoolLiteral) %}{% fold_linear.raise "SIMD kernel: fold_linear must be a Boolean literal" %}{% end %}
+      {% unless range_lowering == :saturating || range_lowering == :minmax %}{% range_lowering.raise "SIMD kernel: range_lowering must be :saturating or :minmax" %}{% end %}
+      {% unless vnni.is_a?(BoolLiteral) %}{% vnni.raise "SIMD kernel: vnni must be a Boolean literal" %}{% end %}
+      {% unless vbmi.is_a?(BoolLiteral) %}{% vbmi.raise "SIMD kernel: vbmi must be a Boolean literal" %}{% end %}
+      {% unless vpopcnt.is_a?(BoolLiteral) %}{% vpopcnt.raise "SIMD kernel: vpopcnt must be a Boolean literal" %}{% end %}
+      {% unless dotprod.is_a?(BoolLiteral) %}{% dotprod.raise "SIMD kernel: dotprod must be a Boolean literal" %}{% end %}
+      {% unless i8mm.is_a?(BoolLiteral) %}{% i8mm.raise "SIMD kernel: i8mm must be a Boolean literal" %}{% end %}
+      {% unless cd.is_a?(BoolLiteral) %}{% cd.raise "SIMD kernel: cd must be a Boolean literal" %}{% end %}
+      {% unless vbmi2.is_a?(BoolLiteral) %}{% vbmi2.raise "SIMD kernel: vbmi2 must be a Boolean literal" %}{% end %}
+      {% if vnni %}{% vnni.raise "SIMD kernel: vnni is only supported for integer dot_widen graphs" %}{% end %}
+      {% if vbmi %}{% vbmi.raise "SIMD kernel: vbmi is only supported for integer AVX-512 lookup64 graphs" %}{% end %}
+      {% if vpopcnt %}{% vpopcnt.raise "SIMD kernel: vpopcnt is only supported for integer AVX-512 popcount graphs" %}{% end %}
+      {% if cd %}{% cd.raise "SIMD kernel: cd is only supported for integer AVX-512 lzcnt graphs" %}{% end %}
+      {% if vbmi2 %}{% vbmi2.raise "SIMD kernel: vbmi2 is only supported for integer AVX-512 16-bit rotate graphs" %}{% end %}
+      {% if dotprod %}{% dotprod.raise "SIMD kernel: dotprod is only supported for integer NEON dot_widen graphs" %}{% end %}
+      {% if i8mm %}{% i8mm.raise "SIMD kernel: i8mm is only supported for integer NEON dot_widen graphs" %}{% end %}
+      {% unless block && block.args.empty? && !block.body.is_a?(Nop) %}
+        {% if block %}
+          {% block.body.raise "SIMD kernel: expected a sequence of operations without block arguments" %}
+        {% else %}
+          {% name.raise "SIMD kernel: expected a sequence of operations without block arguments" %}
+        {% end %}
+      {% end %}
+      SIMD::KernelCompiler.compile_float({{name}}, {{isa}}, trace: {{trace}}, params: {{params}}, element_type: {{element_type}}, scalar_only: {{scalar_only}}, masked_tail: {{masked_tail}}, visibility: {{visibility}}, fuse_fma: {{fuse_fma}}) do
+        {{block.body}}
+      end
+    {% else %}
+    {% unless name.is_a?(SymbolLiteral) %}
+      {% name.raise "SIMD kernel: expected symbol name and isa :sse2, :sse41, :avx2, :avx512 or :neon" %}
+    {% end %}
+    {% unless isa == :sse2 || isa == :sse41 || isa == :avx2 || isa == :avx512 || isa == :neon %}
+      {% isa.raise "SIMD kernel: expected symbol name and isa :sse2, :sse41, :avx2, :avx512 or :neon" %}
+    {% end %}
+    # R43: :sse41 is the SSE2 kernel (16-byte xmm registers, same allocator,
+    # loop and tail) with the SSE4.1 instructions pmulld, pmuldq and
+    # pmin/pmax{uw,sd,ud} where an operation has them. Every other decision
+    # below sees isa == :sse2; `sse41` selects the few lowerings that differ.
+    # The caller must check SSE4.1 support (SIMD::CPU.sse41?) before calling.
+    {% isa_label = isa %}
+    {% sse41 = isa == :sse41 %}
+    {% isa = :sse2 if sse41 %}
+    # R50: :avx512 is the AVX2 kernel on 64-byte zmm registers. Every
+    # decision below sees isa == :avx2; `avx512` selects the lowerings that
+    # differ (opmask terminals, packed stores, the 512-bit horizontal fold),
+    # and a final pass rewrites VEX-only forms into their EVEX equivalents.
+    {% avx512 = isa == :avx512 %}
+    {% isa = :avx2 if avx512 %}
+    {% unless name.id.stringify =~ /^[a-z][a-z0-9_]*$/ %}
+      {% name.raise "SIMD kernel: invalid method name or trace option\n  note: method name #{name} does not match /^[a-z][a-z0-9_]*$/\n  help: use a lower-case symbol starting with a letter (e.g. :my_kernel)" %}
+    {% end %}
+    {% unless trace.is_a?(BoolLiteral) %}
+      {% trace.raise "SIMD kernel: invalid method name or trace option\n  note: trace was #{trace}\n  help: pass trace: true or trace: false" %}
+    {% end %}
+    {% unless scalar_only.is_a?(BoolLiteral) %}{% scalar_only.raise "SIMD kernel: scalar_only must be a Boolean literal" %}{% end %}
+    {% unless fold_linear.is_a?(BoolLiteral) %}{% fold_linear.raise "SIMD kernel: fold_linear must be a Boolean literal" %}{% end %}
+    {% unless masked_tail.is_a?(BoolLiteral) || (masked_tail.is_a?(NumberLiteral) && [:i8, :i16, :i32, :i64, :i128, :u8, :u16, :u32, :u64, :u128].includes?(masked_tail.kind) && masked_tail >= 1) %}{% masked_tail.raise "SIMD kernel: masked_tail must be a Boolean literal or a positive integer literal" %}{% end %}
+    {% unless vnni.is_a?(BoolLiteral) %}{% vnni.raise "SIMD kernel: vnni must be a Boolean literal" %}{% end %}
+    {% unless vbmi.is_a?(BoolLiteral) %}{% vbmi.raise "SIMD kernel: vbmi must be a Boolean literal" %}{% end %}
+    {% unless vpopcnt.is_a?(BoolLiteral) %}{% vpopcnt.raise "SIMD kernel: vpopcnt must be a Boolean literal" %}{% end %}
+    {% unless cd.is_a?(BoolLiteral) %}{% cd.raise "SIMD kernel: cd must be a Boolean literal" %}{% end %}
+    {% unless vbmi2.is_a?(BoolLiteral) %}{% vbmi2.raise "SIMD kernel: vbmi2 must be a Boolean literal" %}{% end %}
+    {% unless dotprod.is_a?(BoolLiteral) %}{% dotprod.raise "SIMD kernel: dotprod must be a Boolean literal" %}{% end %}
+    {% unless i8mm.is_a?(BoolLiteral) %}{% i8mm.raise "SIMD kernel: i8mm must be a Boolean literal" %}{% end %}
+    {% if dotprod && isa != :neon && !scalar_only %}{% dotprod.raise "SIMD kernel: dotprod: true requires :neon" %}{% end %}
+    {% if i8mm && isa != :neon && !scalar_only %}{% i8mm.raise "SIMD kernel: i8mm: true requires :neon" %}{% end %}
+    {% if dotprod && i8mm && !scalar_only %}{% i8mm.raise "SIMD kernel: dotprod and i8mm cannot both be true on the same graph" %}{% end %}
+    {% unless visibility == :public || visibility == :private %}{% name.raise "SIMD kernel: visibility must be :public or :private" %}{% end %}
+    {% unless fuse_fma.is_a?(BoolLiteral) %}{% fuse_fma.raise "SIMD kernel: fuse_fma must be a Boolean literal" %}{% end %}
+    {% if fuse_fma %}{% fuse_fma.raise "SIMD kernel: fuse_fma is only supported for Float32 and Float64 graphs" %}{% end %}
+    {% unless block && block.args.empty? && !block.body.is_a?(Nop) %}
+      {% if block %}
+        {% block.body.raise "SIMD kernel: expected a sequence of operations without block arguments" %}
+      {% else %}
+        {% name.raise "SIMD kernel: expected a sequence of operations without block arguments" %}
+      {% end %}
+    {% end %}
+    {% block_stmts = block.body.is_a?(Expressions) ? block.body.expressions : [block.body] %}
+    {% unless range_lowering == :saturating || range_lowering == :minmax %}
+      {% range_lowering.raise "SIMD kernel: range_lowering must be :saturating or :minmax" %}
+    {% end %}
+    # A single typed element shape governs this invocation's logical vector,
+    # canonical all-ones predicate lanes, physical vector and scalar tail.
+    # It is not inferred from expressions or the runtime type checker.
+    {% unless element_type_norm == "UInt8" || element_type_norm == "Int8" || element_type_norm == "UInt16" || element_type_norm == "Int16" || element_type_norm == "UInt32" || element_type_norm == "Int32" || element_type_norm == "UInt64" || element_type_norm == "Int64" %}
+      {% element_type.raise "SIMD kernel: element_type must be UInt8, Int8, UInt16, Int16, UInt32, Int32, UInt64 or Int64\n  help: for floating-point graphs, pass element_type: Float32 or element_type: Float64" %}
+    {% end %}
+    {% element_kind = element_type_norm == "Int64" ? :i64 : (element_type_norm == "UInt64" ? :u64 : (element_type_norm == "Int32" ? :i32 : (element_type_norm == "UInt32" ? :u32 : (element_type_norm == "UInt16" ? :u16 : (element_type_norm == "Int16" ? :i16 : (element_type_norm == "Int8" ? :i8 : :u8)))))) %}
+    {% element_bytes = (element_kind == :u64 || element_kind == :i64) ? 8 : (element_kind == :u8 || element_kind == :i8 ? 1 : (element_kind == :u32 || element_kind == :i32 ? 4 : 2)) %}
+    # R58/Track 2: Int8 and Int64 join Int16/Int32 as signed element types.
+    {% signed_kind = element_kind == :i8 || element_kind == :i16 || element_kind == :i32 || element_kind == :i64 %}
+    {% vector_bytes = avx512 ? 64 : (isa == :avx2 ? 32 : 16) %}
+    {% if isa == :neon && !scalar_only && !flag?(:aarch64) %}{% isa.raise "SIMD kernel: NEON generated kernels require AArch64" %}{% end %}
+    {% if isa != :neon && !scalar_only && !flag?(:x86_64) %}{% isa.raise "SIMD kernel: SSE2/AVX2 generated kernels require x86-64" %}{% end %}
+    {% shape = {element_bytes: element_bytes, vector_bytes: vector_bytes, lanes: vector_bytes // element_bytes} %}
+    {% source_type = element_kind == :i64 ? "Slice(Int64)" : (element_kind == :u64 ? "Slice(UInt64)" : (element_kind == :i32 ? "Slice(Int32)" : (element_kind == :u32 ? "Slice(UInt32)" : (element_kind == :u16 ? "Slice(UInt16)" : (element_kind == :i16 ? "Slice(Int16)" : (element_kind == :i8 ? "Slice(Int8)" : "Bytes")))))) %}
+    {% desugar_mode = :int %}

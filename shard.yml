@@ -1,0 +1,8 @@
+name: simd
+version: 0.2.0
+description: Native Crystal SIMD kernels and a compile-time macro kernel compiler using inline assembly with zero C/FFI dependencies.
+crystal: '>= 1.20.0'
+license: MIT
+
+authors:
+  - Crystal SIMD contributors

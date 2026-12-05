@@ -1,0 +1,405 @@
+          {% for id in order %}
+            {% node = nodes[id] %}
+            {% if ok && node[:op] != "param" %}
+              {% inputs = node[:inputs] %}
+              {% iop = node[:op] %}
+              {% d = -1 %}
+              {% if neon %}
+                {% if iop == "load" %}
+                  {% if free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% st = stype[node[:role]] %}
+                    {% role = node[:role] %}
+                    {% if st == type_name %}
+                      {% insns << "ldr q#{d}, [@#{role.id}@, @offset@, lsl #4]" %}
+                    {% elsif f64 && st == "Float32" %}
+                      {% insns << "ldr d#{d}, [@#{role.id}@, @offset@, lsl #3]\nfcvtl v#{d}.2d, v#{d}.2s" %}
+                    {% elsif f64 %}
+                      {% insns << "ldr d#{d}, [@#{role.id}@, @offset@, lsl #3]\nsshll v#{d}.2d, v#{d}.2s, #0\nscvtf v#{d}.2d, v#{d}.2d" %}
+                    {% elsif st == "Int32" %}
+                      {% insns << "ldr q#{d}, [@#{role.id}@, @offset@, lsl #4]\nscvtf v#{d}.4s, v#{d}.4s" %}
+                    {% elsif st == "Int16" %}
+                      {% insns << "ldr d#{d}, [@#{role.id}@, @offset@, lsl #3]\nsshll v#{d}.4s, v#{d}.4h, #0\nscvtf v#{d}.4s, v#{d}.4s" %}
+                    {% elsif st == "UInt16" %}
+                      {% insns << "ldr d#{d}, [@#{role.id}@, @offset@, lsl #3]\nushll v#{d}.4s, v#{d}.4h, #0\nscvtf v#{d}.4s, v#{d}.4s" %}
+                    {% else %}
+                      {% insns << "ldr s#{d}, [@#{role.id}@, @offset@, lsl #2]\nushll v#{d}.8h, v#{d}.8b, #0\nushll v#{d}.4s, v#{d}.4h, #0\nscvtf v#{d}.4s, v#{d}.4s" %}
+                    {% end %}
+                  {% end %}
+                {% elsif iop == "choose" %}
+                  {% m = regs[inputs[0]] %}{% y = regs[inputs[1]] %}{% n = regs[inputs[2]] %}
+                  {% m_dies = nodes[inputs[0]][:last] == id %}
+                  {% y_dies = nodes[inputs[1]][:last] == id && nodes[inputs[1]][:op] != "param" %}
+                  {% n_dies = nodes[inputs[2]][:last] == id && nodes[inputs[2]][:op] != "param" %}
+                  {% text = "" %}
+                  {% if m_dies %}
+                    {% d = m %}
+                  {% elsif free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% text = "mov v#{d}.16b, v#{m}.16b\n" %}
+                  {% end %}
+                  {% if ok %}
+                    {% insns << text + "bsl v#{d}.16b, v#{y}.16b, v#{n}.16b" %}
+                    {% to_free = [] of Nil %}
+                    {% to_free << y if y_dies && y != d %}
+                    {% to_free << n if n_dies && n != d && n != y %}
+                    {% unless to_free.empty? %}
+                      {% new_free = [] of Nil %}
+                      {% for rr in reg_order %}{% new_free << rr if to_free.includes?(rr) || free.includes?(rr) %}{% end %}
+                      {% free = new_free %}
+                    {% end %}
+                  {% end %}
+                {% elsif iop == "mul_add_float" || iop == "neg_mul_add_float" %}
+                  {% a = regs[inputs[0]] %}{% b = regs[inputs[1]] %}{% c = regs[inputs[2]] %}
+                  {% a_dies = nodes[inputs[0]][:last] == id && nodes[inputs[0]][:op] != "param" %}
+                  {% b_dies = nodes[inputs[1]][:last] == id && nodes[inputs[1]][:op] != "param" %}
+                  {% c_dies = nodes[inputs[2]][:last] == id && nodes[inputs[2]][:op] != "param" %}
+                  {% text = "" %}
+                  {% if c_dies %}
+                    {% d = c %}
+                  {% elsif free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% text = "mov v#{d}.16b, v#{c}.16b\n" %}
+                  {% end %}
+                  {% if ok %}
+                    {% fma_mnem = iop == "mul_add_float" ? "fmla" : "fmls" %}
+                    {% insns << text + "#{fma_mnem.id} v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}, v#{b}.#{neon_lanes.id}" %}
+                    {% to_free = [] of Nil %}
+                    {% to_free << a if a_dies && a != d %}
+                    {% to_free << b if b_dies && b != d && b != a %}
+                    {% to_free << c if c_dies && c != d && c != a && c != b %}
+                    {% unless to_free.empty? %}
+                      {% new_free = [] of Nil %}
+                      {% for rr in reg_order %}{% new_free << rr if to_free.includes?(rr) || free.includes?(rr) %}{% end %}
+                      {% free = new_free %}
+                    {% end %}
+                  {% end %}
+                {% elsif iop == "mul_sub_float" %}
+                  {% a = regs[inputs[0]] %}{% b = regs[inputs[1]] %}{% c = regs[inputs[2]] %}
+                  {% a_dies = nodes[inputs[0]][:last] == id && nodes[inputs[0]][:op] != "param" %}
+                  {% b_dies = nodes[inputs[1]][:last] == id && nodes[inputs[1]][:op] != "param" %}
+                  {% c_dies = nodes[inputs[2]][:last] == id && nodes[inputs[2]][:op] != "param" %}
+                  {% if c_dies && c != a && c != b %}
+                    {% d = c %}
+                  {% elsif free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                  {% end %}
+                  {% if ok %}
+                    {% insns << "fneg v#{d}.#{neon_lanes.id}, v#{c}.#{neon_lanes.id}\nfmla v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}, v#{b}.#{neon_lanes.id}" %}
+                    {% to_free = [] of Nil %}
+                    {% to_free << a if a_dies && a != d %}
+                    {% to_free << b if b_dies && b != d && b != a %}
+                    {% to_free << c if c_dies && c != d && c != a && c != b %}
+                    {% unless to_free.empty? %}
+                      {% new_free = [] of Nil %}
+                      {% for rr in reg_order %}{% new_free << rr if to_free.includes?(rr) || free.includes?(rr) %}{% end %}
+                      {% free = new_free %}
+                    {% end %}
+                  {% end %}
+                {% elsif inputs.size == 1 %}
+                  {% a = regs[inputs[0]] %}
+                  {% a_dies = nodes[inputs[0]][:last] == id && nodes[inputs[0]][:op] != "param" %}
+                  {% if a_dies %}
+                    {% new_free = [] of Nil %}
+                    {% for rr in reg_order %}{% new_free << rr if rr == a || free.includes?(rr) %}{% end %}
+                    {% free = new_free %}
+                  {% end %}
+                  {% if free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% if iop == "sqrt_float" %}
+                      {% insns << "fsqrt v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}" %}
+                    {% elsif iop == "rsqrt_float" %}
+                      {% insns << "fsqrt v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}\nfdiv v#{d}.#{neon_lanes.id}, v#{hregs["one"]}.#{neon_lanes.id}, v#{d}.#{neon_lanes.id}" %}
+                    {% elsif iop == "abs_float" %}
+                      {% insns << "fabs v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}" %}
+                    {% elsif iop == "neg_float" %}
+                      {% insns << "fneg v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}" %}
+                    {% elsif iop == "mask_not" %}
+                      {% insns << "mvn v#{d}.16b, v#{a}.16b" %}
+                    {% else %}
+                      {% rmnem = {"round_float" => "frintn", "floor_float" => "frintm", "ceil_float" => "frintp", "trunc_float" => "frintz"}[iop] %}
+                      {% insns << "#{rmnem.id} v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}" %}
+                    {% end %}
+                  {% end %}
+                {% elsif iop == "min_float" || iop == "max_float" %}
+                  # Bit-exact x86 minps/maxps (a < b ? a : b, a > b ? a : b):
+                  # allocate d before freeing a/b so d != a && d != b.
+                  {% a = regs[inputs[0]] %}{% b = regs[inputs[1]] %}
+                  {% a_dies = nodes[inputs[0]][:last] == id && nodes[inputs[0]][:op] != "param" %}
+                  {% b_dies = nodes[inputs[1]][:last] == id && nodes[inputs[1]][:op] != "param" %}
+                  {% if free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% if iop == "min_float" %}
+                      {% insns << "fcmgt v#{d}.#{neon_lanes.id}, v#{b}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}\nbsl v#{d}.16b, v#{a}.16b, v#{b}.16b" %}
+                    {% else %}
+                      {% insns << "fcmgt v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}, v#{b}.#{neon_lanes.id}\nbsl v#{d}.16b, v#{a}.16b, v#{b}.16b" %}
+                    {% end %}
+                    {% to_free = [] of Nil %}
+                    {% to_free << a if a_dies %}
+                    {% to_free << b if b_dies && b != a %}
+                    {% unless to_free.empty? %}
+                      {% new_free = [] of Nil %}
+                      {% for rr in reg_order %}{% new_free << rr if to_free.includes?(rr) || free.includes?(rr) %}{% end %}
+                      {% free = new_free %}
+                    {% end %}
+                  {% end %}
+                {% else %}
+                  {% a = regs[inputs[0]] %}{% b = regs[inputs[1]] %}
+                  {% a_dies = nodes[inputs[0]][:last] == id && nodes[inputs[0]][:op] != "param" %}
+                  {% b_dies = nodes[inputs[1]][:last] == id && nodes[inputs[1]][:op] != "param" %}
+                  {% to_free = [] of Nil %}
+                  {% to_free << a if a_dies %}
+                  {% to_free << b if b_dies && b != a %}
+                  {% unless to_free.empty? %}
+                    {% new_free = [] of Nil %}
+                    {% for rr in reg_order %}{% new_free << rr if to_free.includes?(rr) || free.includes?(rr) %}{% end %}
+                    {% free = new_free %}
+                  {% end %}
+                  {% if free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% if iop == "add_float" || iop == "sub_float" || iop == "mul_float" || iop == "div_float" %}
+                      {% bmnem = {"add_float" => "fadd", "sub_float" => "fsub", "mul_float" => "fmul", "div_float" => "fdiv"}[iop] %}
+                      {% insns << "#{bmnem.id} v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}, v#{b}.#{neon_lanes.id}" %}
+                    {% elsif iop == "cmp_eq_float" %}
+                      {% insns << "fcmeq v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}, v#{b}.#{neon_lanes.id}" %}
+                    {% elsif iop == "cmp_lt_float" %}
+                      {% insns << "fcmgt v#{d}.#{neon_lanes.id}, v#{b}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}" %}
+                    {% elsif iop == "cmp_le_float" %}
+                      {% insns << "fcmge v#{d}.#{neon_lanes.id}, v#{b}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}" %}
+                    {% elsif iop == "cmp_ne_float" %}
+                      {% insns << "fcmeq v#{d}.#{neon_lanes.id}, v#{a}.#{neon_lanes.id}, v#{b}.#{neon_lanes.id}\nmvn v#{d}.16b, v#{d}.16b" %}
+                    {% else %}
+                      {% mmnem = {"mask_and" => "and", "mask_or" => "orr", "mask_xor" => "eor"}[iop] %}
+                      {% insns << "#{mmnem.id} v#{d}.16b, v#{a}.16b, v#{b}.16b" %}
+                    {% end %}
+                  {% end %}
+                {% end %}
+              {% elsif iop == "load" %}
+                {% if free.empty? %}
+                  {% ok = false %}
+                {% else %}
+                  {% d = free[0] %}{% free = free[1..-1] %}
+                  # R48: the offset counts elements; each slice is scaled by
+                  # its own storage size, and a load converts to the element
+                  # type (exactly, except Int32 to Float32, which rounds to
+                  # nearest even like Int32#to_f32).
+                  {% st = stype[node[:role]] %}
+                  {% sb = storage_bytes[st] %}
+                  {% mem = "@OFF#{sb}@(@#{node[:role].id}@,@offset@,#{sb})" %}
+                  {% r = "#{prefix.id}#{d}" %}
+                  {% if st == type_name %}
+                    {% insns << "#{v.id}movu#{ps.id} #{mem.id}, #{r.id}" %}
+                  {% elsif f64 %}
+                    {% insns << "#{v.id}cvt#{(st == "Float32" ? "ps" : "dq").id}2pd #{mem.id}, #{r.id}" %}
+                  {% elsif vex %}
+                    {% widen = {"Int32" => "", "UInt8" => "vpmovzxbd", "UInt16" => "vpmovzxwd", "Int16" => "vpmovsxwd"}[st] %}
+                    {% insns << (widen == "" ? "vcvtdq2ps #{mem.id}, #{r.id}" : "#{widen.id} #{mem.id}, #{r.id}\nvcvtdq2ps #{r.id}, #{r.id}") %}
+                  {% else %}
+                    {% z = "#{prefix.id}#{hregs["zero"]}" %}
+                    {% widen = {"Int32" => "movdqu #{mem.id}, #{r.id}", "UInt8" => "movd #{mem.id}, #{r.id}\npunpcklbw #{z.id}, #{r.id}\npunpcklwd #{z.id}, #{r.id}", "UInt16" => "movq #{mem.id}, #{r.id}\npunpcklwd #{z.id}, #{r.id}", "Int16" => "movq #{mem.id}, #{r.id}\npunpcklwd #{r.id}, #{r.id}\npsrad $$16, #{r.id}"}[st] %}
+                    {% insns << "#{widen.id}\ncvtdq2ps #{r.id}, #{r.id}" %}
+                  {% end %}
+                {% end %}
+              {% elsif iop == "choose" %}
+                # (m & yes) | (~m & no): vblendv on AVX2, and/andn/or on SSE2.
+                {% m = regs[inputs[0]] %}{% y = regs[inputs[1]] %}{% n = regs[inputs[2]] %}
+                {% m_dies = nodes[inputs[0]][:last] == id %}
+                {% y_dies = nodes[inputs[1]][:last] == id && nodes[inputs[1]][:op] != "param" %}
+                {% n_dies = nodes[inputs[2]][:last] == id && nodes[inputs[2]][:op] != "param" %}
+                {% if avx512 %}
+                  # vpternlogd 0xCA: A ? B : C with A the mask (overwritten),
+                  # B yes, C no; the mask is copied first when it lives on.
+                  {% text = "" %}
+                  {% if m_dies %}
+                    {% d = m %}
+                  {% elsif free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% text = "vmovdqa64 #{prefix.id}#{m}, #{prefix.id}#{d}\n" %}
+                  {% end %}
+                  {% if ok %}
+                    {% insns << text + "vpternlogd $$0xCA, #{prefix.id}#{n}, #{prefix.id}#{y}, #{prefix.id}#{d}" %}
+                    {% free = (free + [y]).sort if y_dies %}
+                    {% free = (free + [n]).sort if n_dies %}
+                  {% end %}
+                {% elsif isa == :avx2 %}
+                  {% free = (free + [m]).sort if m_dies %}
+                  {% free = (free + [y]).sort if y_dies %}
+                  {% free = (free + [n]).sort if n_dies %}
+                  {% if free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% insns << "vblendv#{ps.id} #{prefix.id}#{m}, #{prefix.id}#{y}, #{prefix.id}#{n}, #{prefix.id}#{d}" %}
+                  {% end %}
+                {% else %}
+                  {% text = "" %}
+                  {% if y_dies %}
+                    {% d = y %}
+                  {% elsif free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% text = "mova#{ps.id} #{prefix.id}#{y}, #{prefix.id}#{d}\n" %}
+                  {% end %}
+                  {% if ok %}
+                    {% text += "and#{ps.id} #{prefix.id}#{m}, #{prefix.id}#{d}" %}
+                    {% if m_dies %}
+                      {% t = m %}
+                    {% elsif free.empty? %}
+                      {% ok = false %}
+                    {% else %}
+                      {% t = free[0] %}{% free = free[1..-1] %}
+                      {% text += "\nmova#{ps.id} #{prefix.id}#{m}, #{prefix.id}#{t}" %}
+                    {% end %}
+                  {% end %}
+                  {% if ok %}
+                    {% used << t unless used.includes?(t) %}
+                    {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
+                    {% insns << text + "\nandn#{ps.id} #{prefix.id}#{n}, #{prefix.id}#{t}\nor#{ps.id} #{prefix.id}#{t}, #{prefix.id}#{d}" %}
+                    {% free = (free + [t]).sort %}
+                    {% free = (free + [n]).sort if n_dies %}
+                  {% end %}
+                {% end %}
+              {% elsif iop == "mul_add_float" || iop == "mul_sub_float" || iop == "neg_mul_add_float" %}
+                # R57/R78: FMA3 overwrites one operand. vf*231 writes c
+                # (c = ±a*b ± c), vf*213 writes its middle operand
+                # (x = ±y*x ± c); take whichever input dies, else a copy of a.
+                {% fma_op = iop == "mul_add_float" ? "vfmadd" : (iop == "mul_sub_float" ? "vfmsub" : "vfnmadd") %}
+                {% a = regs[inputs[0]] %}{% b = regs[inputs[1]] %}{% c = regs[inputs[2]] %}
+                {% a_dies = nodes[inputs[0]][:last] == id && nodes[inputs[0]][:op] != "param" %}
+                {% b_dies = nodes[inputs[1]][:last] == id && nodes[inputs[1]][:op] != "param" %}
+                {% c_dies = nodes[inputs[2]][:last] == id && nodes[inputs[2]][:op] != "param" %}
+                {% if c_dies %}
+                  {% d = c %}
+                  {% insns << "#{fma_op.id}231#{ps.id} #{prefix.id}#{b}, #{prefix.id}#{a}, #{prefix.id}#{d}" %}
+                  {% free = (free + [a]).sort if a_dies && a != c %}
+                  {% free = (free + [b]).sort if b_dies && b != a && b != c %}
+                {% elsif a_dies %}
+                  {% d = a %}
+                  {% insns << "#{fma_op.id}213#{ps.id} #{prefix.id}#{c}, #{prefix.id}#{b}, #{prefix.id}#{d}" %}
+                  {% free = (free + [b]).sort if b_dies && b != a %}
+                {% elsif b_dies %}
+                  {% d = b %}
+                  {% insns << "#{fma_op.id}213#{ps.id} #{prefix.id}#{c}, #{prefix.id}#{a}, #{prefix.id}#{d}" %}
+                {% elsif free.empty? %}
+                  {% ok = false %}
+                {% else %}
+                  {% d = free[0] %}{% free = free[1..-1] %}
+                  {% insns << "vmovaps #{prefix.id}#{a}, #{prefix.id}#{d}\n#{fma_op.id}213#{ps.id} #{prefix.id}#{c}, #{prefix.id}#{b}, #{prefix.id}#{d}" %}
+                {% end %}
+              {% elsif inputs.size == 1 %}
+                # Unary: sqrt, rsqrt (R72) and the R62 roundings read their source directly; abs, neg and mask_not
+                # combine it with a hoisted bit mask.
+                {% a = regs[inputs[0]] %}
+                {% a_dies = nodes[inputs[0]][:last] == id && nodes[inputs[0]][:op] != "param" %}
+                {% round_mode = {"round_float" => 8, "floor_float" => 9, "ceil_float" => 10, "trunc_float" => 11}[iop] %}
+                {% if iop == "sqrt_float" || iop == "rsqrt_float" || round_mode != nil %}
+                  {% form = "sqrt" %}{% c = -1 %}
+                {% else %}
+                  {% form = iop == "abs_float" ? "and" : "xor" %}
+                  {% c = hregs[iop == "abs_float" ? "abs_mask" : (iop == "neg_float" ? "sign_mask" : "all_ones")] %}
+                {% end %}
+                {% if vex || form == "sqrt" %}
+                  {% free = (free + [a]).sort if a_dies %}
+                  {% if free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% if round_mode != nil %}
+                      # R62: imm 8 | mode (0 nearest even, 1 down, 2 up, 3
+                      # toward zero); bit 3 suppresses the inexact exception.
+                      {% insns << "#{(avx512 ? "vrndscale" : "#{v.id}round").id}#{ps.id} $$#{round_mode}, #{prefix.id}#{a}, #{prefix.id}#{d}" %}
+                    {% elsif iop == "rsqrt_float" && vex %}
+                      # R72: exact 1.0 / sqrt(x), two correctly rounded steps
+                      # (no rsqrtps or vrsqrt14 estimate).
+                      {% insns << "vsqrt#{ps.id} #{prefix.id}#{a}, #{prefix.id}#{d}\nvdiv#{ps.id} #{prefix.id}#{d}, #{prefix.id}#{hregs["one"]}, #{prefix.id}#{d}" %}
+                    {% elsif iop == "rsqrt_float" %}
+                      # SSE divides in place, so the root goes to a scratch
+                      # register and 1.0 is copied into d first.
+                      {% if free.empty? %}
+                        {% ok = false %}
+                      {% else %}
+                        {% t = free[0] %}
+                        {% used << t unless used.includes?(t) %}
+                        {% peak = nregs - accs - free.size + 1 if nregs - accs - free.size + 1 > peak %}
+                        {% insns << "sqrt#{ps.id} #{prefix.id}#{a}, #{prefix.id}#{t}\nmova#{ps.id} #{prefix.id}#{hregs["one"]}, #{prefix.id}#{d}\ndiv#{ps.id} #{prefix.id}#{t}, #{prefix.id}#{d}" %}
+                      {% end %}
+                    {% elsif form == "sqrt" %}
+                      {% insns << "#{v.id}sqrt#{ps.id} #{prefix.id}#{a}, #{prefix.id}#{d}" %}
+                    {% else %}
+                      {% insns << "v#{form.id}#{ps.id} #{prefix.id}#{c}, #{prefix.id}#{a}, #{prefix.id}#{d}" %}
+                    {% end %}
+                  {% end %}
+                {% elsif a_dies %}
+                  {% d = a %}
+                  {% insns << "#{form.id}#{ps.id} #{prefix.id}#{c}, #{prefix.id}#{d}" %}
+                {% elsif free.empty? %}
+                  {% ok = false %}
+                {% else %}
+                  {% d = free[0] %}{% free = free[1..-1] %}
+                  {% insns << "mova#{ps.id} #{prefix.id}#{a}, #{prefix.id}#{d}\n#{form.id}#{ps.id} #{prefix.id}#{c}, #{prefix.id}#{d}" %}
+                {% end %}
+              {% else %}
+                {% mnemonic = {"add_float" => "add", "sub_float" => "sub", "mul_float" => "mul", "div_float" => "div", "min_float" => "min", "max_float" => "max", "mask_and" => "and", "mask_or" => "or", "mask_xor" => "xor"}[iop] %}
+                {% pred = {"cmp_eq_float" => 0, "cmp_lt_float" => 1, "cmp_le_float" => 2, "cmp_ne_float" => 4}[iop] %}
+                {% mnemonic = "cmp" if pred != nil %}
+                {% imm = pred != nil ? "$$#{pred}, " : "" %}
+                {% a = regs[inputs[0]] %}{% b = regs[inputs[1]] %}
+                {% a_dies = nodes[inputs[0]][:last] == id && nodes[inputs[0]][:op] != "param" %}
+                {% b_dies = nodes[inputs[1]][:last] == id && nodes[inputs[1]][:op] != "param" %}
+                {% swaps = commutative.includes?(iop) %}
+                {% if vex %}
+                  {% free = (free + [a]).sort if a_dies %}
+                  {% free = (free + [b]).sort if b_dies && b != a %}
+                  {% if free.empty? %}
+                    {% ok = false %}
+                  {% else %}
+                    {% d = free[0] %}{% free = free[1..-1] %}
+                    {% if avx512 && pred != nil %}
+                      # EVEX compares write an opmask; vpmovm2d/q turns it
+                      # back into an all-ones/zero lane mask.
+                      {% uses_k1 = true %}
+                      {% insns << "vcmp#{ps.id} #{imm.id}#{prefix.id}#{b}, #{prefix.id}#{a}, %k1\nvpmovm2#{lane_suffix.id} %k1, #{prefix.id}#{d}" %}
+                    {% else %}
+                      {% insns << "v#{mnemonic.id}#{ps.id} #{imm.id}#{prefix.id}#{b}, #{prefix.id}#{a}, #{prefix.id}#{d}" %}
+                    {% end %}
+                  {% end %}
+                {% elsif a_dies %}
+                  {% d = a %}
+                  {% free = (free + [b]).sort if b_dies && b != a %}
+                  {% insns << "#{mnemonic.id}#{ps.id} #{imm.id}#{prefix.id}#{b}, #{prefix.id}#{d}" %}
+                {% elsif swaps && b_dies %}
+                  {% d = b %}
+                  {% insns << "#{mnemonic.id}#{ps.id} #{imm.id}#{prefix.id}#{a}, #{prefix.id}#{d}" %}
+                {% elsif free.empty? %}
+                  {% ok = false %}
+                {% else %}
+                  {% d = free[0] %}{% free = free[1..-1] %}
+                  {% insns << "mova#{ps.id} #{prefix.id}#{a}, #{prefix.id}#{d}\n#{mnemonic.id}#{ps.id} #{imm.id}#{prefix.id}#{b}, #{prefix.id}#{d}" %}
+                  {% free = (free + [b]).sort if b_dies %}
+                {% end %}
+              {% end %}
+              {% if ok %}
+                {% regs[id] = d %}
+                {% used << d unless used.includes?(d) %}
+                {% live_now = nregs - accs - free.size %}
+                {% peak = live_now if live_now > peak %}
+              {% end %}
+            {% end %}
+          {% end %}

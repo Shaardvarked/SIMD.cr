@@ -1,0 +1,163 @@
+
+    # R42 linear folding. Wrapping add/sub is arithmetic modulo 2^bits, so
+    # every add_wrap/sub_wrap value is a linear combination of the non-add/sub
+    # values ("leaves") it reads, with coefficients modulo 2^bits. Each value
+    # that leaves an add/sub chain (read by any other operation, store or
+    # terminal) is rebuilt from its combination: |c| * leaf by doubling, then
+    # positive terms added and negative terms subtracted. The rewrite is kept
+    # only when it leaves strictly fewer live add/sub operations and no more
+    # simultaneously live values; otherwise the authored graph is used
+    # unchanged. Exact for every element type. `fold_linear: false` opts out.
+    {% if fold_linear && element_bytes < 8 %}
+      {% lin_bits = element_bytes * 8 %}
+      {% lin_mod = 1_i64 << lin_bits %}
+      {% lin_half = 1_i64 << (lin_bits - 1) %}
+      {% lin_forms = {} of Nil => Nil %}
+      {% lin_any = {} of Nil => Nil %}
+      {% for node in nodes %}
+        {% if node[:op] == "add_wrap" || node[:op] == "sub_wrap" %}
+          {% fa = lin_forms.has_key?(node[:inputs][0]) ? lin_forms[node[:inputs][0]] : {node[:inputs][0] => 1_i64} %}
+          {% fb = lin_forms.has_key?(node[:inputs][1]) ? lin_forms[node[:inputs][1]] : {node[:inputs][1] => 1_i64} %}
+          {% sign = node[:op] == "add_wrap" ? 1_i64 : -1_i64 %}
+          {% form = {} of Nil => Nil %}
+          {% for leaf, c in fa %}{% form[leaf] = c %}{% end %}
+          {% for leaf, c in fb %}
+            {% v = ((form.has_key?(leaf) ? form[leaf] : 0_i64) + sign * c) % lin_mod %}
+            {% v += lin_mod if v < 0 %}
+            {% v -= lin_mod if v > lin_half %}
+            {% form[leaf] = v %}
+          {% end %}
+          {% clean = {} of Nil => Nil %}
+          {% for leaf in form.keys.sort %}{% clean[leaf] = form[leaf] if form[leaf] != 0_i64 %}{% end %}
+          {% lin_forms[node[:id]] = clean %}
+          {% lin_any[node[:id]] = lin_any.has_key?(node[:inputs][0]) ? lin_any[node[:inputs][0]] : node[:inputs][0] %}
+        {% end %}
+      {% end %}
+      {% unless lin_forms.empty? %}
+        {% new_nodes = [] of Nil %}
+        {% remap = {} of Nil => Nil %}
+        {% made = {} of Nil => Nil %}
+        {% sigs = {} of Nil => Nil %}
+        {% for node in nodes %}
+          {% unless lin_forms.has_key?(node[:id]) %}
+            {% new_inputs = [] of Nil %}
+            {% for input in node[:inputs] %}
+              {% if lin_forms.has_key?(input) && made.has_key?(input) %}
+                {% new_inputs << made[input] %}
+              {% elsif lin_forms.has_key?(input) %}
+                # Plan the rebuild with symbolic references: "n<id>" is a
+                # node of the new graph, "p<k>" the k-th planned operation.
+                {% plan = [] of Nil %}
+                {% positives = [] of Nil %}
+                {% negatives = [] of Nil %}
+                {% for leaf, c in lin_forms[input] %}
+                  {% m = c < 0 ? -c : c %}
+                  {% base = "n#{remap[leaf]}" %}
+                  {% acc = base %}
+                  {% top = 0 %}
+                  {% for bit in 0...lin_bits %}{% top = bit if ((m >> bit) & 1_i64) == 1_i64 %}{% end %}
+                  {% for step in 0...top %}
+                    {% bit = top - 1 - step %}
+                    {% plan << {"add_wrap", acc, acc} %}{% acc = "p#{plan.size - 1}" %}
+                    {% if ((m >> bit) & 1_i64) == 1_i64 %}
+                      {% plan << {"add_wrap", acc, base} %}{% acc = "p#{plan.size - 1}" %}
+                    {% end %}
+                  {% end %}
+                  {% if c > 0 %}{% positives << acc %}{% else %}{% negatives << acc %}{% end %}
+                {% end %}
+                {% if positives.empty? %}
+                  # A zero start: v - v of any leaf of the original chain.
+                  {% zero_leaf = "n#{remap[lin_any[input]]}" %}
+                  {% plan << {"sub_wrap", zero_leaf, zero_leaf} %}
+                  {% result = "p#{plan.size - 1}" %}
+                {% else %}
+                  {% result = positives[0] %}
+                  {% for term in positives[1..-1] %}
+                    {% plan << {"add_wrap", result, term} %}{% result = "p#{plan.size - 1}" %}
+                  {% end %}
+                {% end %}
+                {% for term in negatives %}
+                  {% plan << {"sub_wrap", result, term} %}{% result = "p#{plan.size - 1}" %}
+                {% end %}
+                {% planned = [] of Nil %}
+                {% for entry in plan %}
+                  {% refs = [] of Nil %}
+                  {% for ref in [entry[1], entry[2]] %}
+                    {% refs << (ref.starts_with?("p") ? planned[ref[1..-1].to_i] : ref[1..-1].to_i) %}
+                  {% end %}
+                  {% sig_refs = entry[0] == "add_wrap" && refs[0] > refs[1] ? [refs[1], refs[0]] : refs %}
+                  {% sig = "#{entry[0].id}:#{sig_refs.join(",")}" %}
+                  {% if sigs.has_key?(sig) %}
+                    {% planned << sigs[sig] %}
+                  {% else %}
+                    {% nid = new_nodes.size %}
+                    {% new_nodes << {:id => nid, :name => "#{nodes[input][:name].id}_lin#{nid}", :op => entry[0], :kind => :vector, :element => element_kind, :inputs => refs, :params => [] of Nil, :source => nodes[input][:source], :live => false, :uses => [] of Nil, :last => -1, :reg => -1} %}
+                    {% sigs[sig] = nid %}{% planned << nid %}
+                  {% end %}
+                {% end %}
+                {% made[input] = result.starts_with?("p") ? planned[result[1..-1].to_i] : result[1..-1].to_i %}
+                {% new_inputs << made[input] %}
+              {% else %}
+                {% new_inputs << remap[input] %}
+              {% end %}
+            {% end %}
+            {% nid = new_nodes.size %}
+            # Copy every key (a narrow load's :storage, R61, among them) and
+            # replace only what the rewrite changes.
+            {% rebuilt = {} of Nil => Nil %}
+            {% for key, value in node %}{% rebuilt[key] = value %}{% end %}
+            {% rebuilt[:id] = nid %}
+            {% rebuilt[:inputs] = new_inputs %}
+            {% rebuilt[:uses] = [] of Nil %}
+            {% rebuilt[:last] = -1 %}
+            {% rebuilt[:reg] = -1 %}
+            {% new_nodes << rebuilt %}
+            {% remap[node[:id]] = nid %}
+          {% end %}
+        {% end %}
+        # Count live add/sub operations in both graphs (effects are roots).
+        {% counts = [] of Nil %}
+        {% for graph in [nodes, new_nodes] %}
+          {% reach = {} of Nil => Nil %}
+          {% for reverse in 0...graph.size %}
+            {% gnode = graph[graph.size - 1 - reverse] %}
+            {% if gnode[:live] || reach[gnode[:id]] %}
+              {% for input in gnode[:inputs] %}{% reach[input] = true %}{% end %}
+            {% end %}
+          {% end %}
+          {% count = 0 %}
+          {% for gnode in graph %}
+            {% count += 1 if reach[gnode[:id]] && (gnode[:op] == "add_wrap" || gnode[:op] == "sub_wrap") %}
+          {% end %}
+          {% counts << count %}
+          # Peak number of simultaneously live values, so the rewrite never
+          # needs more registers than the authored graph (rebuilt values read
+          # their leaves where they are consumed, which can extend a range).
+          {% last = {} of Nil => Nil %}
+          {% for gnode in graph %}
+            {% if gnode[:live] || reach[gnode[:id]] %}
+              {% for input in gnode[:inputs] %}{% last[input] = gnode[:id] %}{% end %}
+            {% end %}
+          {% end %}
+          {% delta = {} of Nil => Nil %}
+          {% for gnode in graph %}
+            {% if reach[gnode[:id]] && gnode[:kind] != :effect && gnode[:op] != "param" && gnode[:op] != "const_lit" %}
+              {% delta[gnode[:id]] = (delta.has_key?(gnode[:id]) ? delta[gnode[:id]] : 0) + 1 %}
+              {% stop = last[gnode[:id]] + 1 %}
+              {% delta[stop] = (delta.has_key?(stop) ? delta[stop] : 0) - 1 %}
+            {% end %}
+          {% end %}
+          {% running = 0 %}
+          {% peak = 0 %}
+          {% for at in 0..graph.size %}
+            {% running += delta[at] if delta.has_key?(at) %}
+            {% peak = running if running > peak %}
+          {% end %}
+          {% counts << peak %}
+        {% end %}
+        {% if counts[2] < counts[0] && counts[3] <= counts[1] %}
+          {% nodes = new_nodes %}
+          {% optimized << "linear fold: #{counts[0]} add/sub operations -> #{counts[2]}, peak live values #{counts[1]} -> #{counts[3]}" %}
+        {% end %}
+      {% end %}
+    {% end %}

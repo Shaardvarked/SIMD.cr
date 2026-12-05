@@ -1,0 +1,162 @@
+    # 6. Method. The remaining elements and the fold are the same Crystal
+    # code for every backend; scalar_only runs this loop for all elements.
+    {% partial_type = output_kind == "count" ? bits_type : type_name %}
+    {% if avx512 && !scalar_only %}@[TargetFeature("+avx2,+avx512f,+avx512bw,+avx512dq,+avx512vl{% if uses_fma %},+fma{% end %}")]{% elsif isa == :avx2 && !scalar_only %}@[TargetFeature({{uses_fma ? "+avx2,+fma" : "+avx2"}})]{% elsif isa_label == :sse41 && !scalar_only %}@[TargetFeature("+sse4.1")]{% end %}
+    {% if visibility == :private %}private {% end %}def self.{{name.id}}({% for p, i in declared %}{{",".id if i > 0}}{{p.id}} : {{ptypes[p]}}{% end %}) : {% if output_kind == "count" %}Int32{% elsif output_kind == "any" || output_kind == "all" %}Bool{% elsif output_kind == "first" %}Int32?{% elsif summing %}{{element_type}}{% else %}Nil{% end %}
+      {% for role in sources %}
+        {{"_simd_#{role.id}".id}} = {{role.id}}.to_unsafe
+      {% end %}
+      {% if output_kind == "store" %}_simd_dst = dst.to_unsafe{% end %}
+      _simd_n = input.size
+      {% if summing %}
+        _simd_partials = StaticArray({{partial_type.id}}, {{block_lanes}}).new({{partial_type.id}}.zero)
+        _simd_pp = _simd_partials.to_unsafe
+      {% end %}
+      {% if output_kind == "count" %}_simd_count = 0_i64{% end %}
+      {% if output_kind == "any" %}_simd_found = 0_u64{% end %}
+      {% if output_kind == "all" %}_simd_mismatch = 0_u64{% end %}
+      {% if output_kind == "first" %}_simd_first = UInt64::MAX; _simd_bits = 0_u64{% end %}
+      _simd_offset = 0_u64
+      {% unless scalar_only %}
+        {% unless ppar_items.empty? %}
+          _simd_params = StaticArray({{element_type}}, {{ppar_items.size}}).new({{element_type}}.zero)
+          {% for item, k in ppar_items %}
+            _simd_params[{{k}}] = {{item[:expr].id}}
+          {% end %}
+          _simd_ppar = _simd_params.to_unsafe
+        {% end %}
+        {% if neon %}
+          _simd_limit = (_simd_n.to_u64 // {{block_lanes}}) &* {{chunks}}
+        {% else %}
+          _simd_limit = (_simd_n.to_u64 // {{block_lanes}}) &* {{block_lanes}}
+        {% end %}
+        {% if tail_mode %}
+          # R56: one bit per element after the last block (fewer than 64).
+          _simd_rest = _simd_n.to_u64 &- _simd_limit
+          _simd_tail = _simd_rest < {{tail_min}} ? 0_u64 : 1_u64.unsafe_shl(_simd_rest) &- 1
+        {% end %}
+        if _simd_limit > 0{% if tail_mode %} || _simd_tail != 0{% end %}
+          asm({{body}} : {% for operand, i in operands.select { |o| o[1].starts_with?("=") } %}{{",".id if i > 0}}{{operand[1]}}({{operand[2].id}}){% end %}
+            : {% for operand, i in operands.select { |o| !o[1].starts_with?("=") } %}{{",".id if i > 0}}{{operand[1]}}({{operand[2].id}}){% end %}
+            : {% for clobber, i in clobbers %}{{",".id if i > 0}}{{clobber}}{% end %} : "volatile")
+          {% if output_kind == "any" %}return true if _simd_found != 0{% end %}
+          {% if output_kind == "all" %}return false if _simd_mismatch != 0{% end %}
+          {% if output_kind == "first" %}return _simd_first.to_i32 if _simd_first != UInt64::MAX{% end %}
+          {% if neon %}_simd_offset = _simd_limit &* {{vector_bytes // element_bytes}}{% end %}
+          {% if tail_mode %}_simd_offset = _simd_n.to_u64 if _simd_tail != 0{% end %}
+        end
+      {% end %}
+      {% unless tail_mode && tail_min == 1 && !scalar_only %}
+      _simd_i = _simd_offset.to_i
+      while _simd_i < _simd_n
+        {% for id in order %}
+          {% node = nodes[id] %}
+          {% d = "_simd_v_#{id}".id %}
+          {% iop = node[:op] %}
+          {% a = node[:inputs].size > 0 ? "_simd_v_#{node[:inputs][0]}".id : nil %}
+          {% b = node[:inputs].size > 1 ? "_simd_v_#{node[:inputs][1]}".id : nil %}
+          {% if iop == "load" && stype[node[:role]] == type_name %}
+            {{d}} = {{"_simd_#{node[:role].id}".id}}[_simd_i]
+          {% elsif iop == "load" %}
+            {{d}} = {{"_simd_#{node[:role].id}".id}}[_simd_i].to_{{(f64 ? "f64!" : "f32!").id}}
+          {% elsif iop == "param" %}
+            {{d}} = {{(node[:lit_expr] != nil ? node[:lit_expr] : node[:role]).id}}
+          {% elsif iop == "sqrt_float" %}
+            {{d}} = ::Math.sqrt({{a}})
+          {% elsif iop == "rsqrt_float" %}
+            {{d}} = {{(f64 ? "1.0" : "1.0_f32").id}} / ::Math.sqrt({{a}})
+          {% elsif iop == "floor_float" %}
+            {{d}} = {{a}}.floor
+          {% elsif iop == "ceil_float" %}
+            {{d}} = {{a}}.ceil
+          {% elsif iop == "round_float" %}
+            {{d}} = SIMD::FloatRoundEven.call({{a}})
+          {% elsif iop == "trunc_float" %}
+            {{d}} = {{a}}.trunc
+          {% elsif iop == "abs_float" %}
+            {{d}} = ({{a}}.unsafe_as({{bits_type.id}}) & {{bits_type.id}}::MAX.unsafe_shr(1)).unsafe_as({{element_type}})
+          {% elsif iop == "neg_float" %}
+            {{d}} = ({{a}}.unsafe_as({{bits_type.id}}) ^ ({{bits_type.id}}::MAX.unsafe_shr(1) ^ {{bits_type.id}}::MAX)).unsafe_as({{element_type}})
+          {% elsif iop == "mask_not" %}
+            {{d}} = !{{a}}
+          {% elsif iop == "min_float" %}
+            {{d}} = {{a}} < {{b}} ? {{a}} : {{b}}
+          {% elsif iop == "max_float" %}
+            {{d}} = {{a}} > {{b}} ? {{a}} : {{b}}
+          {% elsif iop == "choose" %}
+            {{d}} = {{a}} ? {{b}} : {{"_simd_v_#{node[:inputs][2]}".id}}
+          {% elsif iop == "mul_add_float" %}
+            {{d}} = ::Math.fma({{a}}, {{b}}, {{"_simd_v_#{node[:inputs][2]}".id}})
+          {% elsif iop == "mul_sub_float" %}
+            {{d}} = ::Math.fma({{a}}, {{b}}, -({{"_simd_v_#{node[:inputs][2]}".id}}))
+          {% elsif iop == "neg_mul_add_float" %}
+            {{d}} = ::Math.fma(-({{a}}), {{b}}, {{"_simd_v_#{node[:inputs][2]}".id}})
+          {% else %}
+            {{d}} = {{a}} {{({"add_float" => "+", "sub_float" => "-", "mul_float" => "*", "div_float" => "/", "cmp_lt_float" => "<", "cmp_le_float" => "<=", "cmp_eq_float" => "==", "cmp_ne_float" => "!=", "mask_and" => "&", "mask_or" => "|", "mask_xor" => "^"}[iop]).id}} {{b}}
+          {% end %}
+        {% end %}
+        {% sv = "_simd_v_#{output_input}".id %}
+        {% if store_op == "store" %}
+          _simd_dst[_simd_i] = {{sv}}
+        {% elsif store_op == "store_round" && stype["dst"] == "Float32" %}
+          _simd_dst[_simd_i] = {{sv}}.to_f32!
+        {% elsif store_op == "store_trunc" %}
+          # cvttps2dq/cvttpd2dq: Int32::MIN when NaN or out of range.
+          _simd_w = {{sv}}.to_f64
+          _simd_dst[_simd_i] = _simd_w > -2147483649.0 && _simd_w < 2147483648.0 ? {{sv}}.to_i32! : Int32::MIN
+        {% elsif store_op == "store_round" %}
+          # cvtps2dq/cvtpd2dq: nearest, ties to even; Int32::MIN when NaN or
+          # out of range.
+          _simd_r = SIMD::FloatRoundEven.call({{sv}})
+          _simd_w = _simd_r.to_f64
+          _simd_dst[_simd_i] = _simd_w >= -2147483648.0 && _simd_w < 2147483648.0 ? _simd_r.to_i32! : Int32::MIN
+        {% elsif store_op == "store_sat" %}
+          # maxps(v, lo) then minps(., hi): NaN becomes lo; then nearest even.
+          {% lo = stype["dst"] == "UInt8" ? "0_f32" : "-32768_f32" %}
+          {% hi = stype["dst"] == "UInt8" ? "255_f32" : "32767_f32" %}
+          _simd_c = {{sv}} > {{lo.id}} ? {{sv}} : {{lo.id}}
+          _simd_c = _simd_c < {{hi.id}} ? _simd_c : {{hi.id}}
+          _simd_dst[_simd_i] = SIMD::FloatRoundEven.call(_simd_c).to_{{(stype["dst"] == "UInt8" ? "u8!" : "i16!").id}}
+        {% elsif output_kind == "count" %}
+          _simd_count &+= ({{"_simd_v_#{output_input}".id}} ? 1_i64 : 0_i64)
+        {% elsif output_kind == "any" %}
+          return true if {{sv}}
+        {% elsif output_kind == "all" %}
+          return false unless {{sv}}
+        {% elsif output_kind == "first" %}
+          return _simd_i if {{sv}}
+        {% else %}
+          _simd_lane = _simd_i & {{block_lanes - 1}}
+          _simd_pp[_simd_lane] = _simd_pp[_simd_lane] + {{"_simd_v_#{output_input}".id}}
+        {% end %}
+        _simd_i += 1
+      end
+      {% end %}
+      {% if output_kind == "count" %}
+        # Vector lanes counted in the partials; the tail in _simd_count.
+        {% for j in 0...block_lanes %}
+          _simd_count += _simd_pp[{{j}}].to_i64
+        {% end %}
+        _simd_count.to_i32
+      {% elsif output_kind == "any" %}
+        false
+      {% elsif output_kind == "all" %}
+        true
+      {% elsif output_kind == "first" %}
+        nil
+      {% elsif summing %}
+        {% h = block_lanes // 2 %}
+        {% for level in 0...6 %}
+          {% if h > 0 %}
+            {% for j in 0...h %}
+              _simd_pp[{{j}}] = _simd_pp[{{j}}] + _simd_pp[{{j + h}}]
+            {% end %}
+            {% h = h // 2 %}
+          {% end %}
+        {% end %}
+        _simd_pp[0]
+      {% else %}
+        nil
+      {% end %}
+    end
+  end

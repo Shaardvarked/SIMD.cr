@@ -1,0 +1,41 @@
+    # 4. Registers for one vector chunk. Every chunk of a block runs the same
+    # code with its own displacement and accumulator. Accumulators take the
+    # lowest registers, hoisted values the next; if the graph then runs out,
+    # the accumulators live in memory.
+    {% allocation = [] of Nil %}
+    {% insns = [] of Nil %}
+    {% acc_mode = "none" %}
+    {% peak = 0 %}
+    {% used = [] of Nil %}
+    {% hoist_base = 0 %}
+    {% win_hregs = {} of Nil => Nil %}
+    {% unless scalar_only %}
+      {% modes = summing ? ["registers", "memory"] : ["none"] %}
+      {% done = false %}
+      {% for mode in modes %}
+        {% unless done %}
+          {% accs = mode == "registers" ? chunks : 0 %}
+          {% base = accs + hoisted.size %}
+          {% regs = {} of Nil => Nil %}
+          {% hregs = {} of Nil => Nil %}
+          {% free = [] of Nil %}
+          {% used = [] of Nil %}
+          {% reg_order = [] of Nil %}
+          {% if neon %}
+            # AAPCS64: v0..v7 and v16..v31 are caller-saved; v8..v15 are callee-saved.
+            {% for r in 0...8 %}{% reg_order << r %}{% end %}
+            {% for r in 16...32 %}{% reg_order << r %}{% end %}
+            {% for r in 8...16 %}{% reg_order << r %}{% end %}
+            {% for h, k in hoisted %}{% hregs[h] = reg_order[accs + k] %}{% end %}
+            {% for i in base...nregs %}{% free << reg_order[i] %}{% end %}
+            {% for i in 0...base %}{% used << reg_order[i] %}{% end %}
+          {% else %}
+            {% for r in base...nregs %}{% free << r %}{% end %}
+            {% for h, k in hoisted %}{% hregs[h] = accs + k %}{% end %}
+            {% for r in 0...base %}{% used << r %}{% end %}
+          {% end %}
+          {% for item in ppar_items %}{% regs[item[:node_id]] = hregs[item[:key]] if item[:node_id] != nil %}{% end %}
+          {% insns = [] of Nil %}
+          {% ok = base < nregs %}
+          {% live_now = 0 %}
+          {% peak = 0 %}

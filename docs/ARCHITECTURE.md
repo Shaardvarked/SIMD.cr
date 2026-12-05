@@ -1,0 +1,259 @@
+# Architecture (`crystal-simd-native`)
+
+`crystal-simd-native` is a pure-Crystal SIMD shard built directly on inline assembly (`asm(...)`) and `@[TargetFeature]` — with no C libraries, no FFI, and no runtime dependencies. For the complete compiler DSL catalog and tier-routing rules, see [OPS.md](OPS.md).
+
+## Table of Contents
+
+1. [Modular `require` Dependency Graph](#modular-require-dependency-graph)
+2. [`.crfrag` Compile-Time Macro Compiler Pipeline](#crfrag-compile-time-macro-compiler-pipeline)
+   - [Why `.crfrag` Fragments Exist](#why-crfrag-fragments-exist)
+   - [Integer, Float & Family Pipelines](#integer-float--family-pipelines)
+   - [Debugging & Validating Fragments (`kernel_compiler_fragments.mjs`)](#debugging--validating-fragments-kernel_compiler_fragmentsmjs)
+3. [Runtime CPU Detection & `SIMD_DISABLE_FEATURES` Cascading](#runtime-cpu-detection--simd_disable_features-cascading)
+4. [ABI, Register Allocation & Memory Safety](#abi-register-allocation--memory-safety)
+   - [x86-64 ABI, Win64 `xmm6..xmm15`, and `vzeroupper`](#x86-64-abi-win64-xmm6xmm15-and-vzeroupper)
+   - [AArch64 NEON Bank-Aware 32-Register Allocator](#aarch64-neon-bank-aware-32-register-allocator)
+   - [Pre-Write Atomic Validation](#pre-write-atomic-validation)
+5. [Multi-Layer Verification Strategy](#multi-layer-verification-strategy)
+
+## Modular `require` Dependency Graph
+
+The shard is organized around a tiny zero-kernel core (`src/simd/core.cr`), independent standalone domain entrypoints, an isolated opt-in macro compiler (`src/simd/compiler.cr`), and a 100% backward-compatible umbrella (`src/simd.cr`).
+
+```text
+                       +--------------------------------------+
+                       |          src/simd/core.cr            |
+                       | VERSION, Backend, ByteClass,         |
+                       | # :nodoc: shells (Scalar/X86/ARM)    |
+                       |  ├── ./cpu.cr   (CPUID/auxv/sysctl)  |
+                       |  └── ./validation.cr (overlap/RO)    |
+                       +------------------+-------------------+
+                                          |
+          +-------------------------------+-------------------------------+
+          |                               |                               |
+          v                               v                               v
++-------------------+         +-----------------------+         +-------------------+
+| Standalone Domain |         |    src/simd.cr        |         | src/simd/         |
+| Entrypoints       |         |   (Umbrella API)      |         |   compiler.cr     |
+| (import a la      |         |                       |         | (Opt-in DSL; NOT  |
+|  carte, no full   |         |  ├── scalar + scalar/*|         |  loaded by        |
+|  shard compile):  |         |  ├── x86/* or arm/*   |         |  require "simd")  |
+|  • compress.cr    |         |  ├── numeric, search, |         |  ├── kernel_      |
+|  • clmul.cr       |         |  │   shift_reduce,    |         |  │   compiler.cr  |
+|  • utf8.cr        |         |  │   lookup, logical, |         |  ├── float_kernel |
+|  • base64.cr      |         |  │   predicates, etc. |         |  │   _compiler.cr |
+|  • json.cr ──┐    |         |  ├── packed_masks.cr  |         |  ├── family_      |
+|  • half_float│    |         |  └── requires all     |         |  │   validation.cr|
+|  • math.cr   │    |         |      standalone       |         |  ├── kernel_      |
+|  • distances │    |         |      domains          |         |  │   family.cr    |
+|  • complex.cr│    |         +-----------------------+         |  └── x86/generated|
+|  (json ->    v    |                                           |      _composition |
+|   utf8 + clmul)   |  Each standalone domain loads its own     +-------------------+
+|  (each loads      |  arch-guarded x86/<name>.cr (on x86_64)
+|   x86/* or        |  or arm/neon_<name>.cr (on aarch64).
+|   arm/neon_*)     |
++-------------------+
+```
+
+### Standalone Domain Arch-Guarded Backend Layout
+
+Both Track 3 (`clmul.cr`, `utf8.cr`, `base64.cr`, `json.cr`) and Track 4 (`half_float.cr`, `math.cr`, `distances.cr`, `complex.cr`) — as well as `compress.cr` — follow the same arch-guarded split, loading only the active architecture's backend via `{% if flag?(:x86_64) %}` / `{% elsif flag?(:aarch64) %}`:
+
+| Domain Entrypoint        | Track   | x86-64 Backend                        | AArch64 Backend                            |
+| ------------------------ | ------- | ------------------------------------- | ------------------------------------------ |
+| `src/simd/compress.cr`   | Track 2 | `src/simd/backends/x86/compress.cr`   | `src/simd/backends/arm/neon_compress.cr`   |
+| `src/simd/clmul.cr`      | Track 3 | `src/simd/backends/x86/clmul.cr`      | `src/simd/backends/arm/neon_clmul.cr`      |
+| `src/simd/utf8.cr`       | Track 3 | `src/simd/backends/x86/utf8.cr`       | `src/simd/backends/arm/neon_utf8.cr`       |
+| `src/simd/base64.cr`     | Track 3 | `src/simd/backends/x86/base64.cr`     | `src/simd/backends/arm/neon_base64.cr`     |
+| `src/simd/json.cr`       | Track 3 | `src/simd/backends/x86/json.cr`       | `src/simd/backends/arm/neon_json.cr`       |
+| `src/simd/half_float.cr` | Track 4 | `src/simd/backends/x86/half_float.cr` | `src/simd/backends/arm/neon_half_float.cr` |
+| `src/simd/math.cr`       | Track 4 | `src/simd/backends/x86/math.cr`       | `src/simd/backends/arm/neon_math.cr`       |
+| `src/simd/distances.cr`  | Track 4 | `src/simd/backends/x86/distances.cr`  | `src/simd/backends/arm/neon_distances.cr`  |
+| `src/simd/complex.cr`    | Track 4 | `src/simd/backends/x86/complex.cr`    | `src/simd/backends/arm/neon_complex.cr`    |
+
+### Namespace Isolation & Compile-Time Footprint
+- `src/simd/core.cr` declares `# :nodoc:` shells for `SIMD::Scalar`, `SIMD::X86`, and `SIMD::ARM`. Because every standalone domain requires `./core` first, reopening those internal namespaces never leaks implementation details into `crystal docs`.
+- `src/simd/runtime/validation.cr` houses `SIMD::Validation` (`bytesize_u64`, `regions_overlap?`, `validate_writable!`) plus the shared `packed_byte_count` and `validate_packed_mask!` helpers used by `packed_masks.cr` and standalone `compress.cr`.
+- `src/simd/compiler.cr` requires `./core` (never `../simd`), keeping compiler-only consumers free of the ready-made kernel suite and ensuring `require "simd"` never parses the macro compiler.
+
+## `.crfrag` Compile-Time Macro Compiler Pipeline
+
+### Why `.crfrag` Fragments Exist
+
+Crystal macros execute as a single lexical expansion unit and cannot share rich mutable compile-time IR hashes across separate macro calls. Putting the entire integer compiler in one file would create a ~4,500-line monolith, while splitting it into `.cr` files would break `crystal tool format` and `require` globs because individual phases open `{% for %}` / `{% if %}` blocks that later phases close.
+
+Instead, each compiler stub (`src/simd/compiler/kernel_compiler.cr`, `src/simd/compiler/float_kernel_compiler.cr`, `src/simd/compiler/kernel_family.cr`) concatenates ordered `*.crfrag` files at read time with:
+
+```crystal
+{{ %w(...).map { |part| read_file("#{__DIR__}/.../#{part.id}.crfrag") }.join("").id }}
+```
+
+Crystal sees one contiguous macro definition — character-for-character identical to a single-file macro — while `crystal tool format` and `require` globs ignore `.crfrag` files cleanly.
+
+### Integer, Float & Family Pipelines
+
+#### Integer Pipeline (`src/simd/compiler/kernel_compiler.cr` — 26 fragments)
+
+```text
+  10_options ──▶ 15_desugar (shared) ──▶ 18_scan ──▶ 20_op_tables
+                                                           │
+  ┌────────────────────────────────────────────────────────┘
+  ▼
+  30_parse_ops ──▶ 31_parse_args ──▶ 32_parse_cse ──▶ 35_linear_fold
+                                                           │
+  ┌────────────────────────────────────────────────────────┘
+  ▼
+  40_liveness ──▶ 50_hoist_invariants ──▶ 52_pressure_est ──▶ 54_alloc_fixed
+                                                                   │
+  ┌────────────────────────────────────────────────────────────────┘
+  ▼
+  60_lower_setup ──┬──▶ 61_lower_neon (AArch64)
+                   └──▶ 62_lower_x86_vector ──▶ 62b_lower_x86_bitops
+                        ──▶ 63_lower_x86_compare_mask ──▶ 64_lower_x86_outputs
+                        ──▶ 65_lower_x86_dot_sum
+                                     │
+  ┌──────────────────────────────────┴──▶ 66_lower_finish
+  ▼
+  70_region_setup_tail ──▶ 72_region_loops ──▶ 74_region_folds ──▶ 75_evex
+                                                                      │
+  ┌───────────────────────────────────────────────────────────────────┘
+  ▼
+  80_operands (GPR budget + clobbers) ──▶ 90_method (Crystal method + scalar tail)
+```
+
+- **Key passes**:
+  - `15_desugar`: Single-source iterative desugarer (max depth 8, 128 steps) shared by all three macros; flat SSA bypasses the worklist.
+  - `32_parse_cse` / `35_linear_fold`: Pure value numbering / algebraic CSE and optional compile-time linear-expression folding (`fold_linear: true`).
+  - `50_hoist_invariants` / `52_pressure_est` / `54_alloc_fixed`: Packs live scalars and inline literals into a single `_simd_ppar` `StaticArray(UInt64, N)`, hoists shuffle/sign/zero/bias constants, estimates peak register pressure, and reserves fixed reduction accumulators.
+  - `75_evex`: Rewrites VEX-only AVX2 idioms into EVEX AVX-512 forms (`vpternlogd`, `vpcmp*` -> `k1` -> `vpmovm2*` with dead round-trip elimination, `vextracti32x4`/`vmovd`/`vmovq` for `zmm16..zmm31`) and fails compilation if any unmapped VEX-only mnemonic survives.
+
+#### Float Pipeline (`src/simd/compiler/float_kernel_compiler.cr` — 8 fragments + shared `15_desugar`)
+
+```text
+  10_options ──▶ 15_desugar (shared) ──▶ 20_parse (CSE + identities + ISA checks)
+       ──▶ 30_liveness ──▶ 40_registers (register vs memory accumulator fallback)
+       ──▶ 45_lower_ops ──▶ 48_lower_outputs ──▶ 50_region_tail ──▶ 60_method
+```
+
+Unlike the integer pipeline, the float pipeline is structured around a fixed **128-byte canonical block** (`32` `Float32` or `16` `Float64` lanes) so `sum_float` and `dot_float` return bit-identical results across every ISA. In `40_registers`, if holding all `128 / vector_bytes` partial-sum accumulators in registers exceeds the vector register budget, the allocator automatically retries in `"memory"` accumulator mode rather than failing immediately.
+
+#### Family Wrapper Pipeline (`src/simd/compiler/kernel_family.cr` — 3 fragments + shared `15_desugar`)
+
+```text
+  10_options_infer (validate options, infer element_type)
+       ──▶ 15_desugar (shared, so tier detection sees sugar/nested ops)
+       ──▶ 20_tier_detect (SSE2/SSE4.1/AVX2/AVX-512/Ext/VNNI/NEON traits & cutoffs)
+       ──▶ 30_emit_dispatch (emit per-tier compile calls + checked self.<name>)
+```
+
+### Debugging & Validating Fragments (`kernel_compiler_fragments.mjs`)
+
+`tools/kernel_compiler_fragments.mjs` maintains fragment hygiene and maps Crystal macro error line numbers back to source fragments:
+
+- `node tools/kernel_compiler_fragments.mjs --check`: Verifies every listed fragment exists, no unlisted or stray files exist, fragments are in sorted order, end with LF (no CRLF), have balanced `{% ... %}` / `{% end %}` nesting across each compiler, and no `*.crfrag` directory exists outside the three compiler folders.
+- `node tools/kernel_compiler_fragments.mjs --locate integer|float|family LINE`: Translates a Crystal compile error's expanded line number (`"Which expanded to:"`, 1-based from the first fragment) directly to `src/simd/.../<frag>.crfrag:<line>`.
+- `node tools/kernel_compiler_fragments.mjs --join OUT_DIR`: Writes the concatenated single-file forms of all three compilers into `OUT_DIR` for grepping, reading, or diffing without modifying `src/`.
+- `node tools/kernel_compiler_fragments.mjs --compare REV`: Compares joined output byte-for-byte against a historical Git revision.
+
+## Runtime CPU Detection & `SIMD_DISABLE_FEATURES` Cascading
+
+`src/simd/runtime/cpu.cr` (`SIMD::CPU`) probes hardware **and OS** support once at startup, storing immutable constants `HARDWARE_FEATURES`, `FEATURES` (after `ENV["SIMD_DISABLE_FEATURES"]?`), and `L1D_BYTES` (clamped to `16–256 KiB`; defaults to `64 KiB` on AArch64, `32 KiB` elsewhere).
+
+```text
+  Process Startup (src/simd/runtime/cpu.cr)
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ 1. Hardware + OS Probe -> HARDWARE_FEATURES & L1D_BYTES             │
+  │    x86-64:                                                          │
+  │      • SSE2 baseline; CPUID(1,0) & CPUID(7,0) -> SSSE3, SSE41,      │
+  │        POPCNT, PCLMULQDQ, BMI2, legacy GFNI                         │
+  │      • AVX + OSXSAVE + xgetbv(0)&0x6==0x6 -> FMA, F16C, AVX2,       │
+  │        VPCLMULQDQ, CPUID(7,1) AVXVNNI                               │
+  │      • AVX2 + AVX512(F/DQ/BW/VL) + OS ZMM state (xgetbv&0xE6==0xE6  │
+  │        or macOS sysctl hw.optional.avx512f==1) -> AVX512,           │
+  │        AVX512VNNI, AVX512VBMI, AVX512POPCNT (BITALG+VPOPCNTDQ),     │
+  │        AVX512CD, AVX512VBMI2, AVX512BF16, AVX512FP16                │
+  │      • L1d: CPUID leaf 4 (Intel) / 0x8000001D (AMD)                 │
+  │    AArch64:                                                         │
+  │      • NEON baseline; Linux getauxval(AT_HWCAP/2) or macOS          │
+  │        sysctlbyname("hw.optional.arm.FEAT_*") -> PMULL, DOTPROD,    │
+  │        I8MM, FP16, BF16 (+ SVE/SVE2 on Linux)                       │
+  │      • L1d: /sys/devices/system/cpu/cpu0/cache (Linux) or           │
+  │        hw.l1dcachesize (macOS)                                      │
+  └───────────────────────────────┬─────────────────────────────────────┘
+                                  ▼
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ 2. Monotonic Masking (ENV["SIMD_DISABLE_FEATURES"]?) -> FEATURES    │
+  │    (Can only clear bits; unknown token raises ArgumentError)        │
+  │                                                                     │
+  │    all ──▶ Feature::None                                            │
+  │    sse2 ──▶ clears SSE2, SSSE3, SSE41, AVX2, FMA, F16C, PCLMULQDQ,  │
+  │             VPCLMULQDQ, GFNI, AVXVNNI, all AVX512*                  │
+  │             (preserves independent GPR features: POPCNT, BMI2)      │
+  │    ssse3 ──▶ clears SSSE3, SSE41 (does NOT cascade to AVX2/AVX512)  │
+  │    avx2  ──▶ clears AVX2, FMA, AVXVNNI, VPCLMULQDQ, all AVX512*     │
+  │    fma   ──▶ clears FMA, all AVX512* (AVX-512F implies FMA3)        │
+  │    avx512 ─▶ clears AVX512 + VNNI/VBMI/POPCNT/CD/VBMI2/BF16/FP16    │
+  │    pclmulqdq ─▶ clears PCLMULQDQ, VPCLMULQDQ                        │
+  │    neon  ──▶ clears NEON, DOTPROD, I8MM, SVE, SVE2, PMULL, FP16,BF16│
+  │    sve   ──▶ clears SVE, SVE2                                       │
+  └───────────────────────────────┬─────────────────────────────────────┘
+                                  ▼
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ 3. Runtime Dispatch (SIMD::CPU.resolve & family dispatcher)         │
+  │    • Explicit Backend -> validate!(backend) -> exact tier (no promo)│
+  │    • Backend::Auto    -> size & L1d thresholds + CPU.* predicates   │
+  └─────────────────────────────────────────────────────────────────────┘
+```
+
+## ABI, Register Allocation & Memory Safety
+
+### x86-64 ABI, Win64 `xmm6..xmm15`, and `vzeroupper`
+
+- **Target-feature isolation**: Every optional-ISA kernel is placed in a `@[TargetFeature(...)]` method called only behind a runtime `SIMD::CPU.*` guard so baseline code never emits unguarded instructions.
+- **Unaligned-safe SSE2**: SSE2 kernels use `movdqu`/`movups`/`movupd` rather than alignment-trapping memory operands.
+- **`vzeroupper` & clobbers**: Every AVX2 and AVX-512 kernel executes `vzeroupper` before returning to avoid AVX-SSE transition penalties. In `80_operands.crfrag`, AVX2/AVX-512 kernels always declare `ymm0..ymm15` / `zmm0..zmm15` in the asm clobber list (plus any used `zmm16..zmm31` and opmasks `k1..k3`, `"cc"`, `"memory"`).
+- **Win64 callee-saved vector registers (`xmm6..xmm15`)**: Because every used `xmm`/`ymm`/`zmm` register is explicitly listed in the asm clobber list, LLVM automatically saves and restores the low 128 bits of `xmm6..xmm15` in the Win64 prologue/epilogue and SEH unwind codes; native Windows execution (`r15-native-win64`) and Win64 `--no-codegen` target checks in `.github/workflows/ci.yml` verify Win64 compatibility continuously.
+- **AVX-512 32-register pool**: `:avx512` expands `nregs` from `16` to `32` (`zmm0..zmm31`). Setting `SIMD_TEST_HIGH_REGISTERS=1` at compile time rotates every register number `r -> (r + 16) % 32` in `75_evex.crfrag` so CI verifies that every emitted instruction has a valid EVEX encoding on `zmm16..zmm31`.
+- **Earlyclobber & GPR budgets**: All output GPRs written before inputs are fully consumed use `"=&r"`. Graphs exceeding `15` GPR operands on x86-64 (`26` on AArch64) fail with a readable compile-time error in `80_operands.crfrag` instead of crashing LLVM register allocation.
+
+### AArch64 NEON Bank-Aware 32-Register Allocator
+
+Under AAPCS64, `v0..v7` and `v16..v31` are caller-saved, while `v8..v15` are callee-saved (low 64 bits `d8..d15`). At the same time, multi-register NEON instructions (`tbl` for 64-byte `lookup64`, `ld2`/`ld3`/`ld4` for `load_lane`, and `st2`/`st3`/`st4` for `store_lanes`) require **physically consecutive** register numbers (e.g., `{v16.16b, v17.16b, v18.16b, v19.16b}`).
+
+Both `50_hoist_invariants.crfrag` / `60_lower_setup.crfrag` (integer) and `40_registers.crfrag` (float) implement a bank-aware 32-register allocation order:
+
+```text
+  Allocation preference order (reg_order):
+    Bank 1 (caller-saved):  v0..v7    (8 regs)   ─┐ 24 caller-saved regs
+    Bank 2 (caller-saved):  v16..v31  (16 regs)  ─┘ (zero callee-save spill)
+    Bank 3 (callee-saved):  v8..v15   (8 regs)      only used when live > 24
+```
+
+- Single-register allocations scan `reg_order` (`[0..7] -> [16..31] -> [8..15]`), keeping typical kernels completely off callee-saved `v8..v15`.
+- Multi-register NEON allocations (`lookup64`, `load_lane`, `store_lanes`) search `neon_banks = [{0, 7}, {16, 31}, {8, 15}]` in order so a contiguous `k`-register tuple **never straddles a bank boundary** (`7 -> 16` or `31 -> 8`).
+- When a high-pressure compiled kernel spills into `v8..v15`, those registers appear in the inline-asm clobber list so LLVM emits `stp`/`str` saves for `d8..d15`. Hand-written NEON kernels use only `v0..v7` and `v16..v31`, verified in CI by disassembly inspection.
+
+### Pre-Write Atomic Validation
+
+All public APIs and `compile_family` dispatchers (`src/simd/runtime/family_validation.cr`, `src/simd/runtime/validation.cr`) validate all preconditions **before any destination write or `empty?` early return**:
+
+- `SIMD::CPU.validate!(backend)` rejects unsupported explicit backends even on empty slices.
+- `validate_writable!(dst)` / `check_destination!` enforce Crystal's `Slice#read_only?` before raw pointer writes.
+- `regions_overlap?` uses `UInt64` byte-size arithmetic (`bytesize_u64`) to prevent 32-bit overflow, rejecting partial source/destination overlap, cross-width overlap, and overlapping multi-destinations while permitting exact same-width in-place aliasing (and same-lane-count interleaved in-place transforms).
+- `validate_packed_family_buffers!` verifies exact `ceil(n / 8)` byte length and rejects any source/destination overlap on packed bitmask outputs.
+
+## Multi-Layer Verification Strategy
+
+Verification is orchestrated locally by `tools/verify_checkpoint.mjs` and in GitHub Actions by `.github/workflows/ci.yml`:
+
+| Verification Layer                    | Mechanism / Tool                                                                                                                                                                                                                                                                                                                                                                                              | What It Catches                                                                                                               |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Fragment & Format Hygiene**         | `node tools/kernel_compiler_fragments.mjs --check`, `shards check`, `crystal tool format --check`                                                                                                                                                                                                                                                                                                             | Missing/unlisted `.crfrag` files, unbalanced macro `{% end %}` nesting, formatting drift, Node 18 compatibility.              |
+| **19 `SIMD_DISABLE_FEATURES` Masks**  | `tools/verify_checkpoint.mjs` runs the release spec binary under 19 feature masks (`""`, `avx512`, `vnni`, `avx2`, `sse41,avx2`, `ssse3,avx2`, `sse2`, `popcnt,avx2`, `sse41,popcnt,avx2`, `popcnt`, `fma`, `vbmi`, `vpopcnt`, `vbmi,vpopcnt`, `bmi2,avx512cd,avx512vbmi2`, `vpclmulqdq,gfni,avx512vbmi`, `pclmulqdq,gfni,avx2,ssse3`, `avx512bf16,avx512fp16,avx512vpopcntdq`, `f16c,fma,avx2,ssse3,popcnt`) | Mis-gated ISA dispatch, `SIGILL` on older CPUs, fallback divergence from scalar reference oracles.                            |
+| **Register Poisoning**                | `spec/support/register_poison.cr` (`poison_xmm` / `poison_zmm` fills `xmm0..xmm15` or `zmm0..zmm31` + `k1..k3` with all-ones / NaN without `vzeroupper` before kernel calls)                                                                                                                                                                                                                                  | Uninitialized register reads, stale upper lanes, missing opmask initialization, broken `zmm16..zmm31` clobbers.               |
+| **High-Register EVEX Stress**         | `SIMD_TEST_HIGH_REGISTERS=1` (shifts all AVX-512 registers by `+16 mod 32`)                                                                                                                                                                                                                                                                                                                                   | VEX-only instructions accidentally emitted on `zmm16..zmm31` where only EVEX is legal.                                        |
+| **`PROT_NONE` Guard Pages**           | `mmap` + `PROT_NONE` pages placed immediately before and after every input/output slice (`tools/p04b_guard_pages.cr`, `tools/r44_r72_guard_pages.cr`, `tools/r15_native_guard_pages.cr`, `tools/track2_guard_pages.cr`, `tools/track3_guard_pages.cr`, `tools/track4_guard_pages.cr`)                                                                                                                         | Any 1-byte over-read or over-write past logical slice bounds (including unaligned and masked tails).                          |
+| **Macro & Randomized DAG Fuzzers**    | 80-graph static macro fuzzer (`tools/fuzz_macro_graphs.cr --seed 42`) + 24-graph randomized DAG fuzzer (`tools/fuzz_random_dags.mjs`, normal & `--high-registers`)                                                                                                                                                                                                                                            | Register-allocator bugs, CSE/linear-fold semantic drift, backend disagreement across random graph topologies and edge values. |
+| **Disassembly & Cross-OS ABI Audits** | `llvm-objdump` checks in `.github/workflows/ci.yml` (Zen 4 zero memory-dest `vpcompress`, Track 4 x86-64/ARM64 instructions + unsaved `v8..v15` check) and Win64 `--no-codegen` target checks                                                                                                                                                                                                                 | Accidental LLVM regressions, Zen 4 slow-path instructions, Win64/AAPCS64 callee-saved register violations.                    |
+| **Native Multi-OS & Multi-Arch CI**   | `.github/workflows/ci.yml`: `verify` (`ubuntu-latest`, `macos-15` × Crystal `1.20.0`/`latest`), `r15-native-arm64` (`ubuntu-24.04-arm`, `macos-15` native ARM64 with DotProd/I8MM/PMULL/FP16/BF16/NEON masks), `r15-native-win64` (`windows-2025`), `r55-native-macos-x64` (`macos-15-intel` sysctl AVX-512)                                                                                                  | Real hardware & OS behavior across Linux, macOS (Apple Silicon & Intel), and Windows.                                         |
+| **Fresh Consumer & Granular Imports** | `tools/verify_consumer.sh` + standalone `--no-codegen` checks for every domain entrypoint                                                                                                                                                                                                                                                                                                                     | Accidental coupling between standalone domains or compiler leakage into `require "simd"`.                                     |

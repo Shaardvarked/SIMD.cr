@@ -1,0 +1,506 @@
+name: Crystal SIMD verification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+        crystal: [1.20.0, latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: ${{ matrix.crystal }}
+      - run: bash tools/verify.sh
+      - name: Check x86 vzeroupper and ymm clobbers
+        run: python3 tools/check_vzeroupper_clobbers.py
+      - name: Validate workflow YAML, docs links, and crystal docs isolation
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml')); yaml.safe_load(open('shard.yml'))"
+          python3 - << 'PYEOF'
+          import glob, os, re, sys
+
+          files = ["README.md", "CHANGELOG.md"] + sorted(glob.glob("docs/*.md"))
+
+          def strip_fenced_code(text):
+            out = []
+            in_fence = False
+            fence_char = None
+            for line in text.splitlines():
+              m = re.match(r'^\s*(`{3,}|~{3,})', line)
+              if m:
+                ch = m.group(1)[0]
+                if not in_fence:
+                  in_fence = True
+                  fence_char = ch
+                elif ch == fence_char:
+                  in_fence = False
+                  fence_char = None
+                out.append("")
+                continue
+              out.append("" if in_fence else line)
+            return "\n".join(out)
+
+          def gfm_slug(heading):
+            s = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', heading)
+            s = re.sub(r'<[^>]+>', '', s)
+            s = s.strip().lower()
+            s = re.sub(r'[^\w\s-]', '', s)
+            return s.replace(' ', '-')
+
+          def extract_anchors(path):
+            text = strip_fenced_code(open(path, encoding="utf-8").read())
+            anchors = set()
+            counts = {}
+            for line in text.splitlines():
+              m = re.match(r'^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$', line)
+              if m:
+                base = gfm_slug(m.group(1))
+                if base in counts:
+                  counts[base] += 1
+                  anchors.add(f"{base}-{counts[base]}")
+                else:
+                  counts[base] = 0
+                  anchors.add(base)
+              for am in re.finditer(r'<a\s+(?:id|name)=["\']([^"\']+)["\']', line):
+                anchors.add(am.group(1))
+            return anchors
+
+          anchor_cache = {os.path.normpath(p): extract_anchors(p) for p in files}
+          errors = []
+          link_count = 0
+
+          for f in files:
+            text = strip_fenced_code(open(f, encoding="utf-8").read())
+            text_no_code = re.sub(r'`[^`\n]+`', '', text)
+            for m in re.finditer(r'(?<!\!)\[[^\]]+\]\(([^)]+)\)', text_no_code):
+              raw_target = m.group(1).strip()
+              if raw_target.startswith(("http://", "https://", "mailto:", "tel:")):
+                continue
+              target = raw_target.split()[0] if " " in raw_target else raw_target
+              link_count += 1
+              if target.startswith("#"):
+                frag = target[1:]
+                if frag not in anchor_cache[os.path.normpath(f)]:
+                  errors.append(f"{f}: missing anchor #{frag}")
+              else:
+                path_part, _, frag = target.partition("#")
+                resolved = os.path.normpath(os.path.join(os.path.dirname(f), path_part))
+                if not os.path.exists(resolved):
+                  errors.append(f"{f}: missing target {target} (resolved: {resolved})")
+                elif frag:
+                  if resolved not in anchor_cache:
+                    anchor_cache[resolved] = extract_anchors(resolved)
+                  if frag not in anchor_cache[resolved]:
+                    errors.append(f"{f}: missing anchor #{frag} in {resolved}")
+
+          if errors:
+            for e in errors:
+              print(f"ERROR: {e}", file=sys.stderr)
+            sys.exit(1)
+          print(f"Docs link & GFM anchor check PASS ({link_count} links across {len(files)} files)")
+          PYEOF
+          DOCS_JSON="$(mktemp)"
+          trap 'rm -f "$DOCS_JSON"' EXIT
+          crystal docs --format=json src/simd.cr src/simd/compiler.cr > "$DOCS_JSON"
+          python3 - "$DOCS_JSON" << 'PYEOF'
+          import json, re, sys
+
+          idx = json.load(open(sys.argv[1], encoding="utf-8"))
+
+          def walk(node):
+            out = []
+            if isinstance(node, dict):
+              name = node.get("full_name") or node.get("name") or ""
+              args_str = node.get("args_string") or ""
+              if name:
+                out.append(name)
+                if args_str:
+                  out.append(f"{name}{args_str}")
+              for k in ("types", "class_methods", "instance_methods", "macros", "constants", "constructors"):
+                for item in node.get(k, []) or []:
+                  out.extend(walk(item))
+              if "program" in node:
+                out.extend(walk(node["program"]))
+            return out
+
+          names = walk(idx)
+          if not names:
+            print("ERROR: crystal docs --format=json produced 0 symbols", file=sys.stderr)
+            sys.exit(1)
+          leak_re = re.compile(r'(HalfFloatDetail|SIMD::Scalar|SIMD::X86|SIMD::ARM|define_|valid_scalar|Detail\b|find_escaped|_scalar\([^)]*Pointer)')
+          leaks = sorted({n for n in names if leak_re.search(n)})
+          if leaks:
+            for leak in leaks:
+              print(f"ERROR: crystal docs isolation leak: {leak}", file=sys.stderr)
+            sys.exit(1)
+          print(f"crystal docs isolation check PASS ({len(names)} symbols, 0 leaks)")
+          PYEOF
+      - name: Compile-check examples
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          examples=(examples/*.cr)
+          if [ "${#examples[@]}" -eq 0 ]; then
+            echo "ERROR: No examples/*.cr files found" >&2
+            exit 1
+          fi
+          for f in "${examples[@]}"; do
+            crystal build --no-codegen --warnings all --error-on-warnings "$f"
+          done
+          echo "Compile-check examples PASS (${#examples[@]} files)"
+      - name: Run README & COOKBOOK Crystal examples
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          export CRYSTAL_PATH="$PWD/src:$(crystal env CRYSTAL_PATH)"
+          python3 - << 'PYEOF'
+          import os, re, subprocess, sys, tempfile
+
+          sources = ["README.md", "docs/COOKBOOK.md"]
+          blocks = []
+          for src in sources:
+            text = open(src, encoding="utf-8").read()
+            for idx, m in enumerate(re.finditer(r'```crystal\n(.*?)\n```', text, re.S), 1):
+              blocks.append((src, idx, m.group(1)))
+
+          if not blocks:
+            print("ERROR: No ```crystal blocks found in README.md or docs/COOKBOOK.md", file=sys.stderr)
+            sys.exit(1)
+
+          with tempfile.TemporaryDirectory(prefix="simd-doc-examples-") as tmp:
+            for src, idx, code in blocks:
+              path = os.path.join(tmp, f"{os.path.basename(src)}_{idx}.cr")
+              with open(path, "w", encoding="utf-8") as f:
+                f.write(code + "\n")
+              res = subprocess.run(
+                ["crystal", "run", "--warnings", "all", "--error-on-warnings", path],
+                capture_output=True,
+                text=True,
+              )
+              if res.returncode != 0:
+                print(f"ERROR: {src} crystal block #{idx} failed (exit {res.returncode})", file=sys.stderr)
+                if res.stdout:
+                  print(res.stdout, file=sys.stderr)
+                if res.stderr:
+                  print(res.stderr, file=sys.stderr)
+                sys.exit(res.returncode)
+          print(f"README & COOKBOOK Crystal examples PASS ({len(blocks)} blocks across {len(sources)} files)")
+          PYEOF
+      - name: Run P04B PROT_NONE guard pages (release)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        env:
+          SIMD_P04B_BUILD: ${{ runner.temp }}/p04b-guards
+        run: node tools/run_p04b_guards.mjs --release
+      - name: Run R44-R72 PROT_NONE guard pages (release)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        env:
+          R44_R72_GUARDS_OUT: ${{ runner.temp }}/r44-r72-guards
+        run: node tools/run_r44_r72_guards.mjs --release
+      - name: Run Track 2 PROT_NONE guard pages (release)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        env:
+          TRACK2_GUARDS_OUT: ${{ runner.temp }}/track2-guards
+        run: node tools/run_track2_guards.mjs --release
+      - name: Run Track 3 PROT_NONE guard pages (release)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        env:
+          TRACK3_GUARDS_OUT: ${{ runner.temp }}/track3-guards
+        run: node tools/run_track3_guards.mjs --release
+      - name: Run Track 4 PROT_NONE guard pages (release)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        env:
+          TRACK4_GUARDS_OUT: ${{ runner.temp }}/track4-guards
+        run: node tools/run_track4_guards.mjs --release
+      - name: Check Track 4 x86-64 & ARM64 disassembly (fail-closed)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          LLVM_OBJDUMP="$(command -v llvm-objdump || true)"
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            cand="$(compgen -c llvm-objdump- 2>/dev/null | sort -rV | head -n 1 || true)"
+            if [ -n "$cand" ]; then
+              LLVM_OBJDUMP="$(command -v "$cand" || true)"
+            fi
+          fi
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            echo "ERROR: llvm-objdump (or llvm-objdump-*) is required for Track 4 x86-64/ARM64 --mattr=+bf16 disassembly and was not found in PATH" >&2
+            exit 1
+          fi
+          X86_DISASM="${{ runner.temp }}/track4-guards/guards.disasm"
+          "$LLVM_OBJDUMP" -d "${{ runner.temp }}/track4-guards/guards" > "$X86_DISASM"
+          for insn in vcvtph2ps vdpbf16ps vpopcntq vpopcntb vfmaddsub231ps vzeroupper; do
+            if ! grep -qE "\b${insn}\b" "$X86_DISASM"; then
+              echo "ERROR: Missing expected x86-64 Track 4 instruction: ${insn}" >&2
+              exit 1
+            fi
+          done
+          echo "Track 4 x86-64 disassembly check PASS"
+          ARM64_OBJ="${{ runner.temp }}/track4-guards/track4_arm64_probe"
+          crystal build --cross-compile --target aarch64-unknown-linux-gnu --warnings all --error-on-warnings \
+            tools/probes/track4_arm64/native_conformance.cr -o "$ARM64_OBJ"
+          ARM64_DISASM="${{ runner.temp }}/track4-guards/track4_arm64_probe.disasm"
+          "$LLVM_OBJDUMP" --mattr=+bf16 -d "${ARM64_OBJ}.o" > "$ARM64_DISASM"
+          for insn in fcvtl fcvtn shll bfcvtn bfdot cnt addp uzp1 fmls; do
+            if ! grep -qE "\b${insn}\b" "$ARM64_DISASM"; then
+              echo "ERROR: Missing expected ARM64 Track 4 instruction: ${insn}" >&2
+              exit 1
+            fi
+          done
+          python3 - "$ARM64_DISASM" << 'PYEOF'
+          import re, sys
+          asm = open(sys.argv[1]).read()
+          track4_re = re.compile(r'(HalfFloat|FP16|BF16|SIMD::Math|NEONDistances|NEONComplex|Distances|Complex)', re.I)
+          # Check inline-asm clobbers of callee-saved v8-v15 (d8-d15/q8-q15) without stp/str [sp save in Track 4 symbols
+          sym_blocks = re.split(r'\n(?=[0-9a-f]+ <[^>]+>:)', asm)
+          matched_symbols = 0
+          bad = []
+          for blk in sym_blocks:
+            m = re.match(r'[0-9a-f]+ <([^>]+)>:', blk)
+            if not m or not track4_re.search(m.group(1)):
+              continue
+            matched_symbols += 1
+            sym = m.group(1)
+            insns = [l.split('\t', 1)[1] for l in blk.splitlines()[1:] if '\t' in l]
+            saved = set()
+            for ins in insns:
+              if re.search(r'\b(stp|str)\b', ins) and re.search(r'\[sp\b', ins):
+                for r in re.findall(r'\b[dq](8|9|1[0-5])\b', ins.split('[sp', 1)[0]):
+                  saved.add(int(r))
+            for ins in insns:
+              touched = {int(r) for r in re.findall(r'\b[vqdshb](8|9|1[0-5])\b', ins)}
+              unsaved = sorted(touched - saved)
+              if unsaved:
+                bad.append((sym, unsaved, ins.strip()))
+          if matched_symbols == 0:
+            print("ERROR: Track 4 ARM64 disassembly matched 0 symbols", file=sys.stderr)
+            sys.exit(1)
+          if bad:
+            for s, u, l in bad[:10]:
+              print(f"ERROR: unsaved v8-v15 ({u}) touch in {s}: {l}", file=sys.stderr)
+            sys.exit(1)
+          print(f"Track 4 ARM64 disassembly & callee-saved v8-v15 check PASS ({matched_symbols} symbols)")
+          PYEOF
+      - name: Check Track 4 Win64 --no-codegen (5 specs + guard harness)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          for f in \
+            spec/track4_cpu_features_spec.cr \
+            spec/track4_half_float_spec.cr \
+            spec/track4_math_spec.cr \
+            spec/track4_distances_spec.cr \
+            spec/track4_complex_spec.cr \
+            tools/track4_guard_pages.cr; do
+            crystal build --no-codegen --target x86_64-pc-windows-msvc --warnings all --error-on-warnings "$f"
+          done
+      - name: Check Track 2 Zen 4 disassembly (zero memory-dest vpcompress)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          LLVM_OBJDUMP="$(command -v llvm-objdump || true)"
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            cand="$(compgen -c llvm-objdump- 2>/dev/null | sort -rV | head -n 1 || true)"
+            if [ -n "$cand" ]; then
+              LLVM_OBJDUMP="$(command -v "$cand" || true)"
+            fi
+          fi
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            echo "ERROR: llvm-objdump (or llvm-objdump-*) is required for Track 2 Zen 4 disassembly and was not found in PATH" >&2
+            exit 1
+          fi
+          DISASM="${{ runner.temp }}/track2-guards/guards.disasm"
+          COMP_LINES="${{ runner.temp }}/track2-guards/guards.compress"
+          "$LLVM_OBJDUMP" -d "${{ runner.temp }}/track2-guards/guards" > "$DISASM"
+          REG_RE='\b(vpcompress[bwdq]|vcompressp[sd])[[:space:]]+%[xyz]mm[0-9]+,[[:space:]]*%[xyz]mm[0-9]+([[:space:]]|\{|$)'
+          grep -Ev '(:|<[^>]*>)[[:space:]]*$' "$DISASM" | grep -E '\b(vpcompress[bwdq]|vcompressp[sd])\b' > "$COMP_LINES" || true
+          REG_COUNT=$(grep -Ec "$REG_RE" "$COMP_LINES" || true)
+          if [ "$REG_COUNT" -lt 1 ]; then
+            echo "ERROR: Expected >= 1 register-destination vpcompress/vcompress instruction in disassembly" >&2
+            exit 1
+          fi
+          if grep -Ev "$REG_RE" "$COMP_LINES"; then
+            echo "ERROR: Found non-register-destination vpcompress/vcompress (violates Zen 4 rule)" >&2
+            exit 1
+          fi
+          echo "Zen 4 disassembly check PASS: ${REG_COUNT} register-destination vpcompress/vcompress, zero memory-destination"
+      - name: Run static macro-graph fuzzer (80 graphs)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: crystal run --release --warnings all --error-on-warnings tools/fuzz_macro_graphs.cr -- --seed 42
+      - name: Run randomized DAG fuzzer (24 graphs)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: node tools/fuzz_random_dags.mjs --seed 42 --count 24 --release --out ${{ runner.temp }}/fuzz-random-dags
+      - name: Run feature-masked specs (AVX2 disabled)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: SIMD_DISABLE_FEATURES=avx2 SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings
+      - name: Run Track 2 feature-masked specs (BMI2/AVX512CD/AVX512VBMI2 disabled)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: SIMD_DISABLE_FEATURES=bmi2,avx512cd,avx512vbmi2 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track2_*.cr --warnings all --error-on-warnings
+      - name: Run Track 2 feature-masked specs (plain SSE2 fallback)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: SIMD_DISABLE_FEATURES=avx2,ssse3 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track2_*.cr --warnings all --error-on-warnings
+      - name: Run Track 3 feature-masked specs (VPCLMULQDQ/GFNI/AVX512VBMI disabled)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: SIMD_DISABLE_FEATURES=vpclmulqdq,gfni,avx512vbmi SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track3_*.cr --warnings all --error-on-warnings
+      - name: Run Track 3 feature-masked specs (PCLMULQDQ/GFNI/AVX2/SSSE3 disabled)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: SIMD_DISABLE_FEATURES=pclmulqdq,gfni,avx2,ssse3 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track3_*.cr --warnings all --error-on-warnings
+      - name: Run Track 4 feature-masked specs (AVX512BF16/FP16/VPOPCNTDQ disabled)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: SIMD_DISABLE_FEATURES=avx512bf16,avx512fp16,avx512vpopcntdq SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_*.cr --warnings all --error-on-warnings
+      - name: Run Track 4 feature-masked specs (POPCNT disabled)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: SIMD_DISABLE_FEATURES=popcnt SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_*.cr --warnings all --error-on-warnings
+      - name: Run Track 4 feature-masked specs (F16C/FMA/AVX2/SSSE3/POPCNT disabled)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: SIMD_DISABLE_FEATURES=f16c,fma,avx2,ssse3,popcnt SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_*.cr --warnings all --error-on-warnings
+      - name: Run high-register AVX-512 specs
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: SIMD_TEST_HIGH_REGISTERS=1 SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings
+
+  r15-native-arm64:
+    # These jobs execute on ARM64 hardware; cross-compilation receipts alone
+    # are not a native correctness gate. Keep the min compiler lane explicit.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            crystal: 1.20.0
+          - os: ubuntu-24.04-arm
+            crystal: latest
+          - os: macos-15
+            crystal: latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: ${{ matrix.crystal }}
+      - name: Verify real ARM64 runner
+        run: |
+          case "$(uname -m)" in
+            aarch64|arm64) ;;
+            *) echo "R15 requires native ARM64; refusing cross/emulated completion" >&2; exit 1 ;;
+          esac
+      - name: Check existing manual NEON kernels against independent scalar oracles
+        run: crystal run --release --warnings all --error-on-warnings tools/r15_manual_neon_conformance.cr
+      - name: Check manual NEON masked-feature fallback
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/r15_manual_neon_conformance.cr
+      - name: Compile and execute direct NEON, checked Auto, and Scalar
+        run: crystal run --warnings all --error-on-warnings tools/probes/r15_neon/native_conformance.cr
+      - name: Verify optimized native NEON execution
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/r15_neon/native_conformance.cr
+      - name: Verify disabled-NEON fallback in release
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/r15_neon/native_conformance.cr
+      - name: Verify native guarded-memory tails and must-fault control
+        if: runner.os == 'Linux'
+        run: node tools/run_r15_native_guards.mjs
+      - name: Measure matched native scalar, direct NEON and checked families
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/r15_neon/bench_native.cr > r15-arm64-benchmark.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r15-arm64-${{ matrix.os }}-${{ matrix.crystal }}
+          path: r15-arm64-benchmark.csv
+      - name: Verify ordinary manual NEON consumer
+        run: crystal run --release --warnings all --error-on-warnings examples/smoke.cr -- 1031
+      - name: R54 generated NEON ops and reductions against Scalar and oracles
+        run: crystal run --warnings all --error-on-warnings tools/probes/r54_neon/native_conformance.cr
+      - name: R54 optimized native NEON execution
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/r54_neon/native_conformance.cr
+      - name: R54 disabled-NEON fallback in release
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/r54_neon/native_conformance.cr
+      - name: R54 scalar vs NEON timings
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/r54_neon/bench_native.cr > r54-arm64-benchmark.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r54-arm64-${{ matrix.os }}-${{ matrix.crystal }}
+          path: r54-arm64-benchmark.txt
+      - name: Track 1 ARM64 conformance (default features)
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/track1_arm64/native_conformance.cr
+      - name: Track 1 ARM64 conformance (DotProd disabled)
+        run: SIMD_DISABLE_FEATURES=dotprod crystal run --release --warnings all --error-on-warnings tools/probes/track1_arm64/native_conformance.cr
+      - name: Track 1 ARM64 conformance (I8MM disabled)
+        run: SIMD_DISABLE_FEATURES=i8mm crystal run --release --warnings all --error-on-warnings tools/probes/track1_arm64/native_conformance.cr
+      - name: Track 1 ARM64 conformance (NEON disabled)
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/track1_arm64/native_conformance.cr
+      - name: Track 2 ARM64 conformance (default features)
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/track2_arm64/native_conformance.cr
+      - name: Track 2 ARM64 conformance (NEON disabled)
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/track2_arm64/native_conformance.cr
+      - name: Track 3 ARM64 conformance (default features)
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/track3_arm64/native_conformance.cr
+      - name: Track 3 ARM64 conformance (PMULL disabled)
+        run: SIMD_DISABLE_FEATURES=pmull crystal run --release --warnings all --error-on-warnings tools/probes/track3_arm64/native_conformance.cr
+      - name: Track 3 ARM64 conformance (NEON disabled)
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/track3_arm64/native_conformance.cr
+      - name: Track 4 ARM64 conformance (default features)
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
+      - name: Track 4 ARM64 conformance (FP16 disabled)
+        run: SIMD_DISABLE_FEATURES=arm_fp16 crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
+      - name: Track 4 ARM64 conformance (BF16 disabled)
+        run: SIMD_DISABLE_FEATURES=arm_bf16 crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
+      - name: Track 4 ARM64 conformance (NEON disabled)
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
+
+  r15-native-win64:
+    # Separate native execution from the Linux-to-COFF codegen/ABI audit.
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - name: Execute generated x86 family on native Windows
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = crystal env CRYSTAL_PATH
+          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
+          crystal run --release --warnings all --error-on-warnings tools/probes/r10_r13_consumer/generated.cr
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: AVX-512 detection and specs on native Windows (R55)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = crystal env CRYSTAL_PATH
+          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
+          crystal run --warnings all --error-on-warnings tools/probes/r55_os/cpu_probe.cr
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $specs = Get-Content tools/spec-partitions.txt |
+            ForEach-Object {
+              $t = $_.Trim()
+              if ($t -and -not $t.StartsWith('#')) { ($t -split '\s+')[1] }
+            }
+          $start = [Array]::IndexOf($specs, 'spec/r49_avx512_spec.cr')
+          if ($start -lt 0) { throw 'spec/r49_avx512_spec.cr not found in tools/spec-partitions.txt' }
+          crystal spec --warnings all --error-on-warnings @($specs[$start..($specs.Length - 1)])
+
+  r55-native-macos-x64:
+    # R55: runs the sysctl AVX-512 path on a real Intel Mac. The specs skip
+    # their AVX-512 kernels when the runner's CPU has none.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - run: sysctl hw.optional.avx512f || true
+      - run: crystal run --warnings all --error-on-warnings tools/probes/r55_os/cpu_probe.cr
+      - shell: bash
+        run: |
+          set -euo pipefail
+          specs=()
+          while IFS= read -r line; do
+            [ -n "$line" ] && specs+=("$line")
+          done < <(awk '!/^[[:space:]]*(#|$)/ { if ($2 == "spec/r49_avx512_spec.cr") on=1; if (on) print $2 }' tools/spec-partitions.txt)
+          test "${#specs[@]}" -gt 0
+          crystal spec --warnings all --error-on-warnings "${specs[@]}"
