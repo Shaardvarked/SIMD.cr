@@ -12,7 +12,7 @@ require "./core"
 {% if flag?(:x86_64) %}
   require "./backends/x86/quant"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_quant"
+  require "./backends/arm/neon/quant"
 {% end %}
 
 module SIMD::Quant

@@ -13,7 +13,7 @@ require "./core"
 {% if flag?(:x86_64) %}
   require "./backends/x86/clmul"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_clmul"
+  require "./backends/arm/neon/clmul"
 {% end %}
 
 module SIMD::Scalar

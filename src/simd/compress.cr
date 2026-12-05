@@ -8,7 +8,7 @@ require "./core"
 {% if flag?(:x86_64) %}
   require "./backends/x86/compress"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_compress"
+  require "./backends/arm/neon/compress"
 {% end %}
 
 module SIMD::Scalar

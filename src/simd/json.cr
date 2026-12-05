@@ -15,7 +15,7 @@ require "./clmul"
 {% if flag?(:x86_64) %}
   require "./backends/x86/json"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_json"
+  require "./backends/arm/neon/json"
 {% end %}
 
 module SIMD::JSON

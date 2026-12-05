@@ -9,7 +9,7 @@ require "./core"
 {% if flag?(:x86_64) %}
   require "./backends/x86/base64"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_base64"
+  require "./backends/arm/neon/base64"
 {% end %}
 
 module SIMD::Base64

@@ -23,7 +23,7 @@ require "./core"
 {% if flag?(:x86_64) %}
   require "./backends/x86/half_float"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_half_float"
+  require "./backends/arm/neon/half_float"
 {% end %}
 
 module SIMD::FP16

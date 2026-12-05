@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Per-call tier pinning for compiler kernels:** generated `compile_family` dispatchers pass `exact: true` to `SIMD::CPU.resolve` and gain `when .sse41?` / `when .avx512?` branches, running the highest kernel the graph emits at or below the requested tier instead of requiring a process-wide `SIMD_DISABLE_FEATURES` mask.
 
 ### Changed
+- **AArch64 backend layout:** the 15 `src/simd/backends/arm/neon_*.cr` files moved to `src/simd/backends/arm/neon/*.cr` with the `neon_` prefix dropped (`neon_math.cr` -> `neon/math.cr`), so a domain's AArch64 backend path now mirrors its x86-64 path (`backends/x86/math.cr` / `backends/arm/neon/math.cr`). The shared `arm/neon.cr` helpers stay in place. All `require`s are internal to this shard, so no consumer code changes; `docs/ARCHITECTURE.md` reflects the new layout.
 - **Ready-made dispatch is family-based:** the 80 `case backend` dispatch sites in the Track 2-4 domains now switch on `backend.family`, so an exact-tier request can no longer fall into an `else`/`ArgumentError` branch. Behavior for `Auto`, `Scalar`, `SSE2`, `AVX2`, and `NEON` is unchanged; `SSE41`/`AVX512` run the `SSE2`/`AVX2` family kernel.
 
 ### Documentation

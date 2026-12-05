@@ -21,7 +21,7 @@ require "./core"
 {% if flag?(:x86_64) %}
   require "./backends/x86/distances"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_distances"
+  require "./backends/arm/neon/distances"
 {% end %}
 
 module SIMD::Scalar::Distances

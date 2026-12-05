@@ -10,7 +10,7 @@ require "./core"
 {% if flag?(:x86_64) %}
   require "./backends/x86/norm"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_norm"
+  require "./backends/arm/neon/norm"
 {% end %}
 
 module SIMD::Math

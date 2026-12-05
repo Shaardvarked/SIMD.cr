@@ -10,7 +10,7 @@ require "./core"
 {% if flag?(:x86_64) %}
   require "./backends/x86/linalg"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_linalg"
+  require "./backends/arm/neon/linalg"
 {% end %}
 
 module SIMD::LinAlg

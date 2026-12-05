@@ -50,8 +50,8 @@ The shard is organized around a tiny zero-kernel core (`src/simd/core.cr`), inde
 |  (json ->    v    |                                           |      _composition |
 |   utf8 + clmul)   |  Each standalone domain loads its own     +-------------------+
 |  (each loads      |  arch-guarded x86/<name>.cr (on x86_64)
-|   x86/* or        |  or arm/neon_<name>.cr (on aarch64).
-|   arm/neon_*)     |
+|   x86/* or        |  or arm/neon/<name>.cr (on aarch64).
+|   arm/neon/*)     |
 +-------------------+
 ```
 
@@ -61,15 +61,15 @@ Both Track 3 (`clmul.cr`, `utf8.cr`, `base64.cr`, `json.cr`) and Track 4 (`half_
 
 | Domain Entrypoint        | Track   | x86-64 Backend                        | AArch64 Backend                            |
 | ------------------------ | ------- | ------------------------------------- | ------------------------------------------ |
-| `src/simd/compress.cr`   | Track 2 | `src/simd/backends/x86/compress.cr`   | `src/simd/backends/arm/neon_compress.cr`   |
-| `src/simd/clmul.cr`      | Track 3 | `src/simd/backends/x86/clmul.cr`      | `src/simd/backends/arm/neon_clmul.cr`      |
-| `src/simd/utf8.cr`       | Track 3 | `src/simd/backends/x86/utf8.cr`       | `src/simd/backends/arm/neon_utf8.cr`       |
-| `src/simd/base64.cr`     | Track 3 | `src/simd/backends/x86/base64.cr`     | `src/simd/backends/arm/neon_base64.cr`     |
-| `src/simd/json.cr`       | Track 3 | `src/simd/backends/x86/json.cr`       | `src/simd/backends/arm/neon_json.cr`       |
-| `src/simd/half_float.cr` | Track 4 | `src/simd/backends/x86/half_float.cr` | `src/simd/backends/arm/neon_half_float.cr` |
-| `src/simd/math.cr`       | Track 4 | `src/simd/backends/x86/math.cr`       | `src/simd/backends/arm/neon_math.cr`       |
-| `src/simd/distances.cr`  | Track 4 | `src/simd/backends/x86/distances.cr`  | `src/simd/backends/arm/neon_distances.cr`  |
-| `src/simd/complex.cr`    | Track 4 | `src/simd/backends/x86/complex.cr`    | `src/simd/backends/arm/neon_complex.cr`    |
+| `src/simd/compress.cr`   | Track 2 | `src/simd/backends/x86/compress.cr`   | `src/simd/backends/arm/neon/compress.cr`   |
+| `src/simd/clmul.cr`      | Track 3 | `src/simd/backends/x86/clmul.cr`      | `src/simd/backends/arm/neon/clmul.cr`      |
+| `src/simd/utf8.cr`       | Track 3 | `src/simd/backends/x86/utf8.cr`       | `src/simd/backends/arm/neon/utf8.cr`       |
+| `src/simd/base64.cr`     | Track 3 | `src/simd/backends/x86/base64.cr`     | `src/simd/backends/arm/neon/base64.cr`     |
+| `src/simd/json.cr`       | Track 3 | `src/simd/backends/x86/json.cr`       | `src/simd/backends/arm/neon/json.cr`       |
+| `src/simd/half_float.cr` | Track 4 | `src/simd/backends/x86/half_float.cr` | `src/simd/backends/arm/neon/half_float.cr` |
+| `src/simd/math.cr`       | Track 4 | `src/simd/backends/x86/math.cr`       | `src/simd/backends/arm/neon/math.cr`       |
+| `src/simd/distances.cr`  | Track 4 | `src/simd/backends/x86/distances.cr`  | `src/simd/backends/arm/neon/distances.cr`  |
+| `src/simd/complex.cr`    | Track 4 | `src/simd/backends/x86/complex.cr`    | `src/simd/backends/arm/neon/complex.cr`    |
 
 ### Namespace Isolation & Compile-Time Footprint
 - `src/simd/core.cr` declares `# :nodoc:` shells for `SIMD::Scalar`, `SIMD::X86`, and `SIMD::ARM`. Because every standalone domain requires `./core` first, reopening those internal namespaces never leaks implementation details into `crystal docs`.

@@ -24,7 +24,7 @@ require "./norm"
 {% if flag?(:x86_64) %}
   require "./backends/x86/math"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_math"
+  require "./backends/arm/neon/math"
 {% end %}
 
 # :nodoc:

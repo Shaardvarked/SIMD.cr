@@ -18,9 +18,9 @@ require "./simd/backends/scalar/byte_search"
   require "./simd/backends/x86/extended_integer"
 {% elsif flag?(:aarch64) %}
   require "./simd/backends/arm/neon"
-  require "./simd/backends/arm/neon_byte_search"
-  require "./simd/backends/arm/neon_numeric"
-  require "./simd/backends/arm/neon_packed_masks"
+  require "./simd/backends/arm/neon/byte_search"
+  require "./simd/backends/arm/neon/numeric"
+  require "./simd/backends/arm/neon/packed_masks"
 {% end %}
 
 module SIMD

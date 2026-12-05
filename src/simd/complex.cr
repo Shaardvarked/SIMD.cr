@@ -16,7 +16,7 @@ require "./core"
 {% if flag?(:x86_64) %}
   require "./backends/x86/complex"
 {% elsif flag?(:aarch64) %}
-  require "./backends/arm/neon_complex"
+  require "./backends/arm/neon/complex"
 {% end %}
 
 module SIMD::Scalar::Complex
