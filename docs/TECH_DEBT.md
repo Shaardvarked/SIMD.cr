@@ -11,16 +11,20 @@ assigns real reviewers, the role falls to whoever last touched the area, and a
 PR that changes an item below must update its entry in the same PR. The first
 open action is to replace these roles with actual handles.
 
-| # | Item | Owner role | Risk |
-| --- | --- | --- | --- |
-| 1 | `.crfrag` macro concatenation | compiler-fragments maintainer | High |
-| 2 | Hand-written asm per tier | backend maintainer | High |
-| 3 | Ready-made ops cannot pin AVX-512 | dispatch maintainer | Medium |
-| 4 | Validation order differs across dispatch styles | dispatch maintainer | Low |
-| 5 | `bytesize_u64` element-size inference | runtime maintainer | Low |
-| 6 | x86-only assertions run on ARM hosts | verification maintainer | Medium |
+This file records the debt; [TRIAGE.md](TRIAGE.md) sequences the work that
+retires it. Item 1 is the exception: it is a constraint with no exit, and the
+work queued against it buys legibility, not removal.
 
-## 1. The `.crfrag` compiler pipeline is a hand-rolled preprocessor
+| #   | Item                                            | Owner role                    | Risk   |
+| --- | ----------------------------------------------- | ----------------------------- | ------ |
+| 1   | `.crfrag` pipeline — forced by macro semantics   | compiler-fragments maintainer | High (legibility; no architectural fix) |
+| 2   | Hand-written asm per tier                       | backend maintainer            | High   |
+| 3   | Ready-made ops cannot pin AVX-512               | dispatch maintainer           | Medium |
+| 4   | Validation order differs across dispatch styles | dispatch maintainer           | Low    |
+| 5   | `bytesize_u64` element-size inference           | runtime maintainer            | Low    |
+| 6   | x86-only assertions run on ARM hosts            | verification maintainer       | Medium |
+
+## 1. The `.crfrag` pipeline is a language constraint, not a choice
 
 **What.** Each compiler stub (`src/simd/compiler/kernel_compiler.cr`,
 `float_kernel_compiler.cr`, `kernel_family.cr`) concatenates ordered
@@ -28,32 +32,51 @@ open action is to replace these roles with actual handles.
 26 + 9 + 4 fragments. Fragments are not valid Crystal on their own — one may
 open a `{% for %}` that a later one closes.
 
-**Why it is like this.** Crystal macros execute as a single lexical expansion
-unit and cannot share a mutable compile-time IR hash across macro calls. One
-file would be a ~4,500-line macro; splitting into `.cr` files breaks
-`crystal tool format` and `require` globs because blocks straddle file
-boundaries.
+**Why there is no alternative.** Crystal macros execute as a single lexical
+expansion unit and cannot share a mutable compile-time IR hash across macro
+calls. The pipeline (scan -> parse -> CSE -> liveness -> hoist -> pressure ->
+allocate -> lower -> regions -> operands -> method) needs that shared state, so
+it has to be one macro. As one file that is ~4,500 lines the formatter mangles
+and no editor can navigate; as `.cr` files it breaks `require` globs and
+formatting, because a `{% for %}` opened in one file is closed in another.
+Concatenation hands Crystal the single contiguous macro it requires while
+keeping author-sized files. This is the correct response to the constraint, not
+debt waiting to be repaid.
 
-**What it costs.** No jump-to-definition, no formatter, no per-fragment unit
-tests, and Crystal error lines must be mapped through
+**What it actually costs.** Knowledge concentration, not architecture: no
+jump-to-definition, no formatter, no per-fragment tests, and a Crystal error line
+only becomes meaningful through
 `node tools/kernel_compiler_fragments.mjs --locate integer|float|family LINE`.
-Debugging a mis-lowered op means reading joined output, not source.
+Concretely, 21 of the 37 fragments do not say what they read and emit.
+`15_desugar.crfrag` does (`block_stmts`, `desugar_mode`, `signed_kind`,
+`fuse_fma` in; `ir_stmts` out); most do not. A second maintainer currently has
+to hold the whole pipeline in their head.
 
-**Today's guardrails.** `--check` (existence, ordering, LF, balanced macro
-nesting), `--join` (grep/diff the joined form), `--compare REV` (byte-for-byte
-against a historical revision). Keep all three green; they are the only thing
-keeping the concatenation honest.
+**Guardrails that exist.** `--check` (existence, stub listing, sort order,
+LF-only, plus a string/comment-aware scan for unterminated `{%` tags and net
+nesting depth), `--join` (the single-file form, for grepping and diffing),
+`--compare REV` (byte-for-byte against a historical revision). These make the
+concatenation *safe*; they do not make it *legible*, which is what the queued
+work is for.
 
 **Interim rules.** Never reorder fragments. Add a fragment to the stub's list
 *before* adding the file. Do not add a `.crfrag` directory outside the three
 compiler folders — `--check` rejects it.
 
-**Exit path.** In increasing cost: (a) upstream a compile-time-IR primitive to
-Crystal and drop concatenation; (b) generate the compiler source from a single
-spec at build time, keeping the fragment split only as an authoring format;
-(c) reimplement the IR and codegen as ordinary Crystal code with a small
-runtime IR library. Trigger to start the work: a second regular contributor, or
-the first Crystal macro-semantics change that breaks concatenation.
+**What can actually be improved** — queued as P2-A in [TRIAGE.md](TRIAGE.md):
+declare each fragment's read/emit contract in a header comment; derive that
+contract automatically and fail `--check` when a fragment reads a variable no
+earlier fragment emits; treat `.crfrag` as Crystal in editors and publish
+`--join` output as a CI artifact; spike a per-fragment parse probe on top of the
+nesting depth `--check` already computes.
+
+**Rejected alternatives, and why.** Upstreaming a compile-time-IR primitive to
+Crystal would dissolve the problem, but it is not this project's to schedule —
+that is a hope, not a plan. Regenerating fragments from a Crystal-syntax source
+would trade a working compiler for a generator plus generated output, and stack
+traces would point at generated files instead of authored ones: strictly worse
+than today. Reimplementing the IR as ordinary runtime Crystal cannot work at
+all, because the entire point is that it runs during macro expansion.
 
 ## 2. Every operation is written by hand once per ISA tier
 

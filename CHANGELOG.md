@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Documentation
 - Documented the exact-tier contract in `README.md`, `docs/API.md`, and `docs/OPS.md`.
+- `docs/ARCHITECTURE.md` gained a "Backend Directory Layout" section recording where each ISA tier actually lives, including that AVX-512 is a method-level tier (103 `@[TargetFeature]` methods with `_avx512` suffixes) with no directory, no `SIMD::X86::AVX512` module, and no Track 1 coverage.
+- Added `docs/BENCHMARKS.md` (measured numbers with an environment header, methodology, and the LLVM auto-vectorization comparison), `docs/TECH_DEBT.md` (structural debt with owner roles, and exit paths where one exists — the `.crfrag` pipeline is recorded as a forced language constraint with no exit, only legibility work), and `docs/TRIAGE.md` (ordered work queue with reproduction commands, the known-red spec baseline, and the verification ladder).
 
 ## [0.2.0] - 2026-12-03
 

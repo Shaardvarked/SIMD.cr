@@ -217,15 +217,86 @@ token, and the README documents it next to `SIMD_DISABLE_FEATURES`.
 | `docs/BENCHMARKS.md` has no x86-64 numbers | Only an Apple M5 Pro environment header is recorded | Collect SSE2/AVX2/AVX-512 rows on real x86 hardware with the same header; P1-1 makes the AVX-512-vs-AVX2 comparison possible per call |
 | Owner roles are placeholders | `docs/TECH_DEBT.md` owner column | Add `.github/CODEOWNERS` with real handles and replace the role names |
 
+## P2-A — Make the `.crfrag` pipeline legible
+
+The concatenation itself is forced by Crystal macro semantics and is not up for
+redesign — see [TECH_DEBT.md](TECH_DEBT.md) item 1 for why no alternative exists.
+What *is* actionable is that 21 of the 37 fragments do not declare their
+interface, so the pipeline can only be understood by reading all of it.
+
+### P2-A1. Declare every fragment's read/emit contract
+
+**Evidence.** Only 16 of the 37 fragments begin with a comment:
+
+```sh
+for f in src/simd/compiler/*/*.crfrag; do head -1 "$f" | grep -q '^[[:space:]]*#' || echo "$f"; done
+```
+
+`15_desugar.crfrag` is the model: it names what it reads (`block_stmts`,
+`desugar_mode`, `signed_kind`, `fuse_fma`) and what it emits (`ir_stmts`).
+
+**Fix.** Give each fragment a header of that shape — one line of purpose, then
+`reads:` and `emits:` lists of the macro-local variables it consumes and
+produces. Extend `tools/kernel_compiler_fragments.mjs --check` to require the
+header. Do one compiler at a time (family: 4 fragments, float: 9, integer: 26);
+writing an accurate contract means reading the fragment, so this cannot be
+batched blindly.
+
+**Done when:** `--check` fails on a headerless fragment, and each `emits:` list
+matches what the fragment actually assigns.
+
+### P2-A2. Derive the contracts and fail on drift
+
+**Fix.** Add `--interfaces` to the same tool: scan each fragment's `{% ... %}`
+tags for assignments (`{% x = ... %}`, `{% x << ... %}`) versus reads, and print
+a producer/consumer table per compiler. Then have `--check` fail when a fragment
+reads a macro-local name that no earlier fragment emits and the stub does not
+declare. That is precisely the bug class concatenation hides today: a mis-spelled
+variable surfaces as a baffling expansion error hundreds of lines from its cause.
+
+**Caveat.** The scan is regex-based over macro tags, so expect false positives
+around string interpolation and `{% for %}` loop variables. Ship it as a warning
+first and promote it to an error once the noise is characterized.
+
+**Done when:** `--interfaces` prints a table for all three compilers, and a
+deliberately mis-spelled variable names both the reading and the producing
+fragment.
+
+### P2-A3. Editor and CI ergonomics
+
+**Fix.** Commit an editor association so `.crfrag` gets Crystal highlighting
+(`files.associations: {"*.crfrag": "crystal"}`), and publish `--join` output as
+a CI artifact so an expanded-line-number error can be grepped without a local
+checkout. A few lines each, no behavior change.
+
+**Done when:** a CI run publishes the three joined files, and a fragment opened
+in a fresh clone is highlighted.
+
+### P2-A4. Spike: per-fragment parse probe
+
+**Idea, not yet a plan.** `--check` already computes nesting depth per fragment
+with a string/comment-aware scan, so it knows how many `{% end %}` a fragment
+leaves open. Synthesizing a wrapper — openers for the depth it starts at, closers
+for what it leaves open — and running `crystal tool format` over it could catch a
+syntax error in one fragment instead of at the end of a 4,500-line expansion.
+
+**Risk.** Fragments reference loop variables bound by earlier fragments
+(`_dstmt`, `_df`), so a standalone parse may produce undefined-name noise rather
+than syntax errors, and the formatter may not parse macro bodies as strictly as
+this hopes. Time-box the spike; if it is noisy, drop it and record the negative
+result in `TECH_DEBT.md` item 1 so nobody retries it blind.
+
+**Done when:** either the probe runs clean across all 37 fragments and is wired
+into `--check`, or the spike's negative result is written down.
+
 ## P3 — Trigger-based, do not start early
 
 - **Generate per-tier kernels from one op spec** instead of hand-writing each
   (`TECH_DEBT.md` item 2). Trigger: adding AVX10 or SVE2, or a second LLVM
   encoding regression.
-- **Retire the `.crfrag` concatenation pipeline** (`TECH_DEBT.md` item 1).
-  Trigger: a second regular contributor, or a Crystal macro-semantics change
-  that breaks `read_file` joining. Until then the guardrails
-  (`kernel_compiler_fragments.mjs --check/--join/--compare`) are the mitigation.
+
+The `.crfrag` pipeline is deliberately *not* listed here. It has no exit path —
+only the legibility work in P2-A.
 
 ---
 
