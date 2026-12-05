@@ -102,7 +102,7 @@ module SIMD::FP16
     dptr = dst.to_unsafe
     sptr = src.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && n >= 16
@@ -170,7 +170,7 @@ module SIMD::FP16
     dptr = dst.to_unsafe
     sptr = src.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && n >= 16
@@ -236,7 +236,7 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && n >= 16
@@ -302,7 +302,7 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && n >= 16
@@ -433,7 +433,7 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_fp16? && n >= 32
@@ -502,7 +502,7 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_fp16? && n >= 32
@@ -571,7 +571,7 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_fp16? && n >= 32
@@ -640,7 +640,7 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_fp16? && n >= 32
@@ -710,7 +710,7 @@ module SIMD::FP16
     bptr = b.to_unsafe
     cptr = c.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_fp16? && n >= 32
@@ -909,7 +909,7 @@ module SIMD::BF16
     dptr = dst.to_unsafe
     sptr = src.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && n >= 16
@@ -981,7 +981,7 @@ module SIMD::BF16
     dptr = dst.to_unsafe
     sptr = src.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_bf16? && n >= 16
@@ -1057,7 +1057,7 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_bf16? && n >= 32
@@ -1135,7 +1135,7 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && n >= 16
@@ -1274,7 +1274,7 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_bf16? && n >= 16
@@ -1343,7 +1343,7 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_bf16? && n >= 16
@@ -1412,7 +1412,7 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_bf16? && n >= 16
@@ -1481,7 +1481,7 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_bf16? && n >= 16
@@ -1551,7 +1551,7 @@ module SIMD::BF16
     bptr = b.to_unsafe
     cptr = c.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_bf16? && n >= 16

@@ -410,7 +410,7 @@ module SIMD::Math
       s = src.to_unsafe
       len = dst.size
       done = 0
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 16
@@ -466,7 +466,7 @@ module SIMD::Math
       s = src.to_unsafe
       len = dst.size
       done = 0
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 16
@@ -526,7 +526,7 @@ module SIMD::Math
     s = src.to_unsafe
     len = src.size
     done = 0
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 16
@@ -661,7 +661,7 @@ module SIMD::Math
       s = src.to_unsafe
       len = dst.size
       done = 0
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 8
@@ -817,7 +817,7 @@ module SIMD::Math
       s = src.to_unsafe
       len = dst.size
       done = 0
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 8
@@ -871,7 +871,7 @@ module SIMD::Math
     s = src.to_unsafe
     len = src.size
     done = 0
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 8
@@ -919,7 +919,7 @@ module SIMD::Math
   private def self.softmax_max_f32_dispatch(s : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Float32
     done = 0
     max_val = -Float32::INFINITY
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 16
@@ -975,7 +975,7 @@ module SIMD::Math
 
   private def self.softmax_sub_f32_dispatch(d : Pointer(Float32), s : Pointer(Float32), len : Int32, max_val : Float32, backend : SIMD::Backend) : Nil
     done = 0
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 16
@@ -1015,7 +1015,7 @@ module SIMD::Math
   private def self.softmax_sum_f32_dispatch(d : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Float64
     done = 0
     sum = 0.0_f64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 16
@@ -1068,7 +1068,7 @@ module SIMD::Math
 
   private def self.softmax_scale_f32_dispatch(d : Pointer(Float32), len : Int32, inv_sum : Float32, backend : SIMD::Backend) : Nil
     done = 0
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 16
@@ -1133,7 +1133,7 @@ module SIMD::Math
   private def self.softmax_max_f64_dispatch(s : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Float64
     done = 0
     max_val = -Float64::INFINITY
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 8
@@ -1189,7 +1189,7 @@ module SIMD::Math
 
   private def self.softmax_sub_f64_dispatch(d : Pointer(Float64), s : Pointer(Float64), len : Int32, max_val : Float64, backend : SIMD::Backend) : Nil
     done = 0
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 8
@@ -1229,7 +1229,7 @@ module SIMD::Math
   private def self.softmax_sum_f64_dispatch(d : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Float64
     done = 0
     sum = 0.0_f64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 8
@@ -1282,7 +1282,7 @@ module SIMD::Math
 
   private def self.softmax_scale_f64_dispatch(d : Pointer(Float64), len : Int32, inv_sum : Float64, backend : SIMD::Backend) : Nil
     done = 0
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 8

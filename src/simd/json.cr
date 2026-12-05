@@ -223,7 +223,7 @@ module SIMD::JSON
   end
 
   private def self.select_tier(backend : Backend) : ClassifierTier
-    case backend
+    case backend.family
     when .scalar?
       ClassifierTier::Scalar
     when .auto?

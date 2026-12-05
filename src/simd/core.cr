@@ -10,6 +10,23 @@ module SIMD
     SSE2
     AVX2
     NEON
+    # Exact-tier requests. They are appended so the four family values keep
+    # their existing order; `family` maps each request onto the dispatch
+    # family that carries it.
+    SSE41
+    AVX512
+
+    # The dispatch family whose kernels can run this backend: `SSE41` runs on
+    # the SSE2 family and `AVX512` on the AVX2 family, so a `case backend`
+    # dispatcher keeps working without a branch per request. Identity for the
+    # family values.
+    def family : Backend
+      case self
+      when .sse41?  then Backend::SSE2
+      when .avx512? then Backend::AVX2
+      else               self
+      end
+    end
   end
 
   # Scanner-facing ASCII byte classes. Non-ASCII bytes never match.

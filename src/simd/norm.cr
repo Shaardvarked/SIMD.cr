@@ -65,7 +65,7 @@ module SIMD::Math
   private def self.norm_sum_f32_dispatch(src : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Float64
     done = 0
     sum = 0.0_f64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 8
@@ -120,7 +120,7 @@ module SIMD::Math
   private def self.norm_sum_f64_dispatch(src : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Float64
     done = 0
     sum = 0.0_f64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && len >= 8
@@ -175,7 +175,7 @@ module SIMD::Math
   private def self.norm_sum_sq_f32_dispatch(src : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Float64
     done = 0
     sum = 0.0_f64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
@@ -234,7 +234,7 @@ module SIMD::Math
   private def self.norm_sum_sq_f64_dispatch(src : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Float64
     done = 0
     sum = 0.0_f64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
@@ -293,7 +293,7 @@ module SIMD::Math
   private def self.norm_sum_centered_sq_f32_dispatch(src : Pointer(Float32), len : Int32, mean : Float64, backend : SIMD::Backend) : Float64
     done = 0
     sum = 0.0_f64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
@@ -352,7 +352,7 @@ module SIMD::Math
   private def self.norm_sum_centered_sq_f64_dispatch(src : Pointer(Float64), len : Int32, mean : Float64, backend : SIMD::Backend) : Float64
     done = 0
     sum = 0.0_f64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
@@ -416,7 +416,7 @@ module SIMD::Math
     done = 0
     if w_slice = weight
       w = w_slice.to_unsafe
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 8
@@ -453,7 +453,7 @@ module SIMD::Math
         i += 1
       end
     else
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 8
@@ -496,7 +496,7 @@ module SIMD::Math
     done = 0
     if w_slice = weight
       w = w_slice.to_unsafe
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 8
@@ -533,7 +533,7 @@ module SIMD::Math
         i += 1
       end
     else
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 8
@@ -591,7 +591,7 @@ module SIMD::Math
       w = w_slice.to_unsafe
       if b_slice = bias
         b = b_slice.to_unsafe
-        case backend
+        case backend.family
         when .auto?
           {% if flag?(:x86_64) %}
             if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
@@ -630,7 +630,7 @@ module SIMD::Math
           i += 1
         end
       else
-        case backend
+        case backend.family
         when .auto?
           {% if flag?(:x86_64) %}
             if SIMD::CPU.avx512? && len >= 8
@@ -669,7 +669,7 @@ module SIMD::Math
       end
     elsif b_slice = bias
       b = b_slice.to_unsafe
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 8
@@ -706,7 +706,7 @@ module SIMD::Math
         i += 1
       end
     else
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 8
@@ -760,7 +760,7 @@ module SIMD::Math
       w = w_slice.to_unsafe
       if b_slice = bias
         b = b_slice.to_unsafe
-        case backend
+        case backend.family
         when .auto?
           {% if flag?(:x86_64) %}
             if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
@@ -799,7 +799,7 @@ module SIMD::Math
           i += 1
         end
       else
-        case backend
+        case backend.family
         when .auto?
           {% if flag?(:x86_64) %}
             if SIMD::CPU.avx512? && len >= 8
@@ -838,7 +838,7 @@ module SIMD::Math
       end
     elsif b_slice = bias
       b = b_slice.to_unsafe
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
@@ -877,7 +877,7 @@ module SIMD::Math
         i += 1
       end
     else
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512? && len >= 8

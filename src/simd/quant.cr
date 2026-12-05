@@ -32,7 +32,7 @@ module SIMD::Quant
   private TIER_NEON = 6
 
   private def self.resolve_dot_tier(backend : SIMD::Backend) : Int32
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512_vnni?
@@ -75,7 +75,7 @@ module SIMD::Quant
   end
 
   private def self.resolve_f32_tier(backend : SIMD::Backend) : Int32
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?

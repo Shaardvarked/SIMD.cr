@@ -167,7 +167,7 @@ module SIMD
   # returning `{lo, hi}` where bit 127 (`hi >> 63`) is always 0.
   def self.clmul64(a : UInt64, b : UInt64, *, backend : Backend = Backend::Auto) : {UInt64, UInt64}
     CPU.validate!(backend)
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         CPU.pclmulqdq? ? X86::CLMUL.clmul64_pclmul(a, b) : Scalar.clmul64(a, b)
@@ -199,7 +199,7 @@ module SIMD
   # bit `i` of the result equals `XOR_{k=0..i} bit_k(mask)`.
   def self.prefix_xor(mask : UInt64, *, backend : Backend = Backend::Auto) : UInt64
     CPU.validate!(backend)
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         CPU.pclmulqdq? ? X86::CLMUL.prefix_xor_u64_pclmul(mask) : Scalar.prefix_xor(mask)
@@ -242,7 +242,7 @@ module SIMD
     src_ptr = src.to_unsafe
     len = src.size
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.vpclmulqdq_avx512?
@@ -312,7 +312,7 @@ module SIMD
     ptr = data.to_unsafe
     len = data.size
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if len >= 64 && CPU.vpclmulqdq_avx512?
@@ -394,7 +394,7 @@ module SIMD
     src_ptr = src.to_unsafe
     len = src.size
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.gfni_avx512?
@@ -469,7 +469,7 @@ module SIMD
     src_ptr = src.to_unsafe
     len = src.size
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.gfni_avx512?

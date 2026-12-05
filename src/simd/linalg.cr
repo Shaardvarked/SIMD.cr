@@ -28,7 +28,7 @@ module SIMD::LinAlg
   private TIER_NEON = 5
 
   private def self.resolve_tier(backend : SIMD::Backend) : Int32
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512? && SIMD::CPU.fma?

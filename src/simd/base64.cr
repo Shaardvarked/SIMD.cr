@@ -151,7 +151,7 @@ module SIMD::Base64
     s_idx = 0
     d_idx = 0
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_vbmi?
@@ -270,7 +270,7 @@ module SIMD::Base64
     d_idx = 0
     ok = true
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_vbmi?

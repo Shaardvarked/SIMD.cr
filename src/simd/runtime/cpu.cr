@@ -510,6 +510,8 @@ module SIMD::CPU
     when .sse2?   then FEATURES.sse2?
     when .avx2?   then FEATURES.avx2?
     when .neon?   then FEATURES.neon?
+    when .sse41?  then sse41?
+    when .avx512? then avx512?
     else               false
     end
   end
@@ -528,7 +530,13 @@ module SIMD::CPU
 
   # Auto is a size-dependent policy, while explicit backend values bypass
   # thresholds for differential testing and specialist consumers.
-  def self.resolve(requested : SIMD::Backend, length : Int32, minimum : Int32) : SIMD::Backend
+  #
+  # An explicit exact-tier request (`SSE41`, `AVX512`) is validated against the
+  # CPU and then reduced to `Backend#family`, so every ready-made operation
+  # keeps its existing SSE2/AVX2 dispatcher and runs the family kernel there.
+  # Generated compiler dispatchers pass `exact: true` to pin the request, which
+  # makes `case backend when .sse41? / .avx512?` reachable for them.
+  def self.resolve(requested : SIMD::Backend, length : Int32, minimum : Int32, *, exact : Bool = false) : SIMD::Backend
     raise ArgumentError.new("SIMD length must be non-negative (got #{length})") if length < 0
     raise ArgumentError.new("SIMD minimum must be non-negative (got #{minimum})") if minimum < 0
     if requested.auto?
@@ -541,7 +549,7 @@ module SIMD::CPU
       SIMD::Backend::Scalar
     else
       validate!(requested)
-      requested
+      exact ? requested : requested.family
     end
   end
 

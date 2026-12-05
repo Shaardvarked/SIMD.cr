@@ -153,7 +153,7 @@ module SIMD::Complex
     b_ptr = b.to_unsafe
     len = dst.size
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?
@@ -221,7 +221,7 @@ module SIMD::Complex
     b_ptr = b.to_unsafe
     len = dst.size
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?
@@ -284,7 +284,7 @@ module SIMD::Complex
     a_ptr = a.to_unsafe
     pairs = dst.size
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?
@@ -342,7 +342,7 @@ module SIMD::Complex
     b_ptr = b.to_unsafe
     len = dst.size
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?
@@ -409,7 +409,7 @@ module SIMD::Complex
     b_ptr = b.to_unsafe
     len = dst.size
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?
@@ -472,7 +472,7 @@ module SIMD::Complex
     a_ptr = a.to_unsafe
     pairs = dst.size
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?

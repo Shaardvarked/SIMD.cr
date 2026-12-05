@@ -93,7 +93,7 @@ module SIMD
       src_ptr = src.to_unsafe.as(Pointer({{raw_type}}))
       mask_ptr = mask.to_unsafe
 
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           {% if width == 8 %}
@@ -205,7 +205,7 @@ module SIMD
       src_ptr = src.to_unsafe.as(Pointer({{raw_type}}))
       mask_ptr = mask.to_unsafe
 
-      case backend
+      case backend.family
       when .auto?
         {% if flag?(:x86_64) %}
           {% if width == 8 || width == 16 %}

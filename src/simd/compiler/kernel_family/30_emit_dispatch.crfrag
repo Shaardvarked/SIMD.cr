@@ -119,14 +119,14 @@
         # kernels (1.5-4x there); a one- or two-element store is faster in
         # the scalar projection (docs/R57-FMA.md).
         {% fma_min = stores == 0 ? 1 : 3 %}
-        _simd_selected = backend.auto? && SIMD::CPU.fma? && {{n_expr.id}} >= {{fma_min}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+        _simd_selected = backend.auto? && SIMD::CPU.fma? && {{n_expr.id}} >= {{fma_min}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}}, exact: true)
       {% elsif flag?(:x86_64) && float_family && use_avx512 && float_early > 0 %}
         # R56: short inputs go to the AVX-512 kernel through the AVX2 branch.
-        _simd_selected = backend.auto? && SIMD::CPU.avx512? && {{n_expr.id}} >= {{float_early}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+        _simd_selected = backend.auto? && SIMD::CPU.avx512? && {{n_expr.id}} >= {{float_early}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}}, exact: true)
       {% elsif flag?(:x86_64) && sparse_lanes %}
-        _simd_selected = backend.auto? ? SIMD::Backend::Scalar : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+        _simd_selected = backend.auto? ? SIMD::Backend::Scalar : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}}, exact: true)
       {% else %}
-        _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+        _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}}, exact: true)
       {% end %}
       case _simd_selected
       when .scalar? then {{scalar_call}}({{call_args.id}})
@@ -141,6 +141,14 @@
         {% else %}
           when .sse2? then {{sse_call}}({{call_args.id}})
         {% end %}
+        # Exact-tier request: run the highest SSE2-family kernel this graph
+        # emits at or below SSE4.1.
+        when .sse41?
+          {% if use_sse41 %}
+            {{sse41_call}}({{call_args.id}})
+          {% else %}
+            {{sse_call}}({{call_args.id}})
+          {% end %}
         {% if use_vnni %}
           when .avx2?
             if backend.auto? && SIMD::CPU.avx512_vnni? && {{n_expr.id}} >= {{vnni_zmm_min}}
@@ -191,6 +199,16 @@
         {% else %}
           when .avx2? then {{avx_call}}({{call_args.id}})
         {% end %}
+        # Exact-tier request: run the highest AVX2-family kernel this graph
+        # emits at or below AVX-512.
+        when .avx512?
+          {% if use_vnni %}
+            {{avx512_vnni_call}}({{call_args.id}})
+          {% elsif use_avx512 %}
+            {{avx512_invoke.id}}
+          {% else %}
+            {{avx_call}}({{call_args.id}})
+          {% end %}
       {% elsif flag?(:aarch64) %}
         {% if use_neon_dotprod %}
           when .neon?

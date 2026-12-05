@@ -93,7 +93,7 @@ end
 
 module SIMD
   private def self.dispatch_hamming_bits(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, backend : Backend) : UInt64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_popcnt?
@@ -148,7 +148,7 @@ module SIMD
   end
 
   private def self.dispatch_bit_set_counts(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, backend : Backend) : {UInt64, UInt64}
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512_popcnt?
@@ -203,7 +203,7 @@ module SIMD
   end
 
   private def self.dispatch_hamming_bytes(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, backend : Backend) : UInt64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && CPU.popcnt?
@@ -423,7 +423,7 @@ end
 
 module SIMD
   private def self.dispatch_dot_f32(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend) : Float32
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && CPU.fma?
@@ -478,7 +478,7 @@ module SIMD
   end
 
   private def self.dispatch_dot_f64(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend) : Float64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && CPU.fma?
@@ -533,7 +533,7 @@ module SIMD
   end
 
   private def self.dispatch_l2_squared_f32(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend) : Float32
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && CPU.fma?
@@ -588,7 +588,7 @@ module SIMD
   end
 
   private def self.dispatch_l2_squared_f64(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend) : Float64
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && CPU.fma?
@@ -643,7 +643,7 @@ module SIMD
   end
 
   private def self.dispatch_cosine_parts_f32(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend) : {Float64, Float64, Float64}
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && CPU.fma?
@@ -698,7 +698,7 @@ module SIMD
   end
 
   private def self.dispatch_cosine_parts_f64(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend) : {Float64, Float64, Float64}
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && CPU.fma?

@@ -26,7 +26,7 @@ module SIMD::UTF8
 
     ptr = input.to_unsafe
 
-    case backend
+    case backend.family
     when .auto?
       {% if flag?(:x86_64) %}
         if CPU.avx512? && len >= 64
