@@ -293,6 +293,7 @@ The shipping shard has zero C or FFI dependencies.
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md)             | Measured numbers with an environment header, methodology, and the auto-vectorization comparison          |
 | [docs/TECH_DEBT.md](docs/TECH_DEBT.md)               | Known structural debt, owner roles, and exit paths                                                       |
 | [docs/TRIAGE.md](docs/TRIAGE.md)                     | Ordered work queue with reproduction commands, the known-red baseline, and the verification ladder        |
+| [docs/PLAN.md](docs/PLAN.md)                         | Decision-complete plan for the block in flight: exact edits, verification commands, commit boundaries     |
 | [CHANGELOG.md](CHANGELOG.md)                         | Release history and Track 1–4 feature highlights                                                          |
 | [tools/verify.sh](tools/verify.sh)                   | Local formatting, fragment integrity, debug/release spec, and consumer verification script                |
 | [.github/workflows/ci.yml](.github/workflows/ci.yml) | Native CI matrix across x86-64 Linux, ARM64 Linux/macOS, Windows, and Intel macOS                         |

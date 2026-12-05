@@ -5,6 +5,11 @@ records *why* structural compromises exist and what would retire them, this file
 sequences the concrete next actions: what to fix first, what evidence justifies
 the priority, and what "done" means for each item.
 
+The block currently in flight has a decision-complete implementation plan in
+[PLAN.md](PLAN.md) — exact edits, exact assembly, verification commands, and
+commit boundaries. Items move here first, get pulled into a plan when work
+starts, and are deleted from this queue when they land.
+
 **Rules for this queue**
 
 1. One item per PR. If a fix grows past one domain or one file family, split it
