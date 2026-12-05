@@ -1,3 +1,10 @@
+          # Lowers the float output node (store or reduction), then picks the tail mode and accumulator handling.
+          # reads: accs, allocation, avx512, block_bytes, block_lanes, chunks, early_match,
+          #   element_bytes, f64, free, hoisted, hregs, insns, isa, lane_suffix, mode, neon,
+          #   neon_lanes, nodes, nregs, ok, order, output_input, output_kind, peak, prefix, ps,
+          #   regs, storage_bytes, store_op, stype, type_name, used, v, vector_bytes, vex
+          # emits: acc_mode, insns, tail_min, tail_mode, used, uses_k1, win_hregs
+
           {% if ok %}
             {% value = regs[output_input] %}
             {% acc_op = output_kind == "count" ? "psub#{lane_suffix.id}" : "add#{ps.id}" %}

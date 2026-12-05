@@ -1,3 +1,8 @@
+    # Emits the post-loop folds that reduce the accumulators, per tier and terminal op.
+    # reads: accs, avx512, dot_bias, dot_corr, element_bytes, element_kind, isa, owners, prefix,
+    #   reduce_minmax, signed_kind, sse41, sum_acc, terminal, used, widen_hi, widen_vec
+    # emits: body
+
     {% if isa == :neon %}
       # NEON folds its accumulator in the NEON body above.
     {% elsif terminal == "sum_wrap" %}

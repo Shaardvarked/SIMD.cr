@@ -1,3 +1,9 @@
+        # x86 lowering chain, continued: store, store_lanes and the packed/narrowing output projections.
+        # reads: a, args, avx512, element_bytes, element_kind, id, instructions, isa, mov_u,
+        #   node, nodes, op, por_op, prefix, pxor_op, reduce_biased, role_storage, sat_const,
+        #   scratch, scratch2, signed_kind, sse41, store_scratch, unsigned_sign, vector_bytes
+        # emits: (none)
+
         {% elsif op == "store" %}
           {% instructions << "#{mov_u.id} #{a.id}, @DISP@(@#{node[:params][0].id}@,@offset@)" %}
         {% elsif op == "store_lanes" %}

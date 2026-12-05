@@ -1,3 +1,7 @@
+    # reads: allocation, avx512, element_bytes, element_kind, forms, isa, mixed_dot, narrow_dst,
+    #   need_zero, nodes, nregs, signed_kind, sse41, sum_acc, terminal
+    # emits: dot_bias_vec, widen_vec
+
     # R37: UInt8 and 32-bit sum_widen add whole 64-bit lanes into a vector
     # accumulator and fold it once after the loop (like dot_widen) instead of
     # reducing every block to a GPR. 16-bit keeps the per-block GPR fold.

@@ -8,6 +8,7 @@
 2. [`.crfrag` Compile-Time Macro Compiler Pipeline](#crfrag-compile-time-macro-compiler-pipeline)
    - [Why `.crfrag` Fragments Exist](#why-crfrag-fragments-exist)
    - [Integer, Float & Family Pipelines](#integer-float--family-pipelines)
+   - [Fragment Contracts: What Each Phase Reads and Emits](#fragment-contracts-what-each-phase-reads-and-emits)
    - [Debugging & Validating Fragments (`kernel_compiler_fragments.mjs`)](#debugging--validating-fragments-kernel_compiler_fragmentsmjs)
 3. [Runtime CPU Detection & `SIMD_DISABLE_FEATURES` Cascading](#runtime-cpu-detection--simd_disable_features-cascading)
 4. [ABI, Register Allocation & Memory Safety](#abi-register-allocation--memory-safety)
@@ -191,11 +192,33 @@ Unlike the integer pipeline, the float pipeline is structured around a fixed **1
        ──▶ 30_emit_dispatch (emit per-tier compile calls + checked self.<name>)
 ```
 
+### Fragment Contracts: What Each Phase Reads and Emits
+
+Every fragment opens with a machine-checked contract header:
+
+```text
+# reads: block_stmts, desugar_mode, signed_kind
+# emits: ir_stmts
+```
+
+- `reads:` names the macro-local variables this fragment consumes that an earlier fragment provides.
+- `emits:` names the variables it defines that a later fragment consumes.
+- `(none)` is the expected value for the first fragment's `reads:` and the last fragment's `emits:`.
+- Long lists wrap onto continuation lines: `#`, two or more spaces, then nothing but comma-separated names.
+- Macro parameters are omitted *unless a fragment reassigns them* — `isa` and `element_type` are listed because `10_options` normalizes both, so downstream fragments read the normalized value rather than the caller's argument.
+
+The header sits above the fragment's own prose, separated by a blank line, so it never becomes part of the `macro compile...` doc comment that `crystal docs` publishes.
+
+`node tools/kernel_compiler_fragments.mjs --interfaces` derives both lists instead of trusting them. It scans every `{% ... %}` and `{{ ... }}` body, stripping string, comment and regex literals while *keeping* `#{...}` interpolations (those hold real macro code); it separates assignment targets from right-hand-side reads, so `{% body = body.gsub(...) %}` still counts as reading `body`; it carries the `{% for %}` block stack across fragment boundaries, so a loop variable bound in `60_lower_setup` and consumed in `66_lower_finish` resolves to its binding site; and it attributes each read to the nearest earlier provider, so a fragment only claims an emit that a later fragment actually takes from it.
+
+`--check` then fails when a header is missing, when it omits a derived name, or when a fragment reads a name that nothing earlier defines and the macro signature does not declare. That last case is the point: a misspelled variable is caught at the fragment that misspells it, instead of surfacing as an expansion error hundreds of lines away. Declaring a name the scan cannot find is a *warning*, not an error — the scan is lexical, so it can miss a read behind an unusual spelling, and an over-declared header fails safe.
+
 ### Debugging & Validating Fragments (`kernel_compiler_fragments.mjs`)
 
 `tools/kernel_compiler_fragments.mjs` maintains fragment hygiene and maps Crystal macro error line numbers back to source fragments:
 
-- `node tools/kernel_compiler_fragments.mjs --check`: Verifies every listed fragment exists, no unlisted or stray files exist, fragments are in sorted order, end with LF (no CRLF), have balanced `{% ... %}` / `{% end %}` nesting across each compiler, and no `*.crfrag` directory exists outside the three compiler folders.
+- `node tools/kernel_compiler_fragments.mjs --check`: Verifies every listed fragment exists, no unlisted or stray files exist, fragments are in sorted order, end with LF (no CRLF), have balanced `{% ... %}` / `{% end %}` nesting across each compiler, no `*.crfrag` directory exists outside the three compiler folders, every fragment carries a `# reads:` / `# emits:` contract header covering what the scan derives, and no fragment reads a name that nothing earlier defines.
+- `node tools/kernel_compiler_fragments.mjs --interfaces [integer|float|family]`: Prints each fragment's derived contract (reads, emits, loop bindings left open) and any unresolved read. This is the report to read when `--check` flags header drift, and the data new headers are written from.
 - `node tools/kernel_compiler_fragments.mjs --locate integer|float|family LINE`: Translates a Crystal compile error's expanded line number (`"Which expanded to:"`, 1-based from the first fragment) directly to `src/simd/.../<frag>.crfrag:<line>`.
 - `node tools/kernel_compiler_fragments.mjs --join OUT_DIR`: Writes the concatenated single-file forms of all three compilers into `OUT_DIR` for grepping, reading, or diffing without modifying `src/`.
 - `node tools/kernel_compiler_fragments.mjs --compare REV`: Compares joined output byte-for-byte against a historical Git revision.

@@ -1,3 +1,7 @@
+    # reads: declared, element_bytes, element_kind, nodes, role_storage, stored_roles
+    # emits: bounds, ilv_roles, lane_bytes, lane_roles, lane_slots, lane_table_prefix,
+    #   live_lits, live_scalars, narrow_dst, selection_inputs, sources, store_lane_roles,
+    #   store_table_prefix
 
     # 2. Backward reachability, then forward uses/last-use. Stable IDs survive
     # dead-code elimination; effects never disappear or move across loads.

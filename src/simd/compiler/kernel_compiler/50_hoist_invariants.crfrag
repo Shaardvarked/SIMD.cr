@@ -1,3 +1,9 @@
+    # Hoists loop-invariant literals, broadcasts and shuffle constants into the prologue, and sizes the register file, spare budget and tail policy.
+    # reads: avx512, bounds, element_bytes, element_kind, isa, live_lits, live_scalars,
+    #   neon_lanes, neon_scalar, nodes, prefix, reduce_biased, shape, signed_kind, sse41
+    # emits: all_ones, allocation, bound_regs, instructions, need_unsigned_sign, need_zero,
+    #   neon_banks, nregs, owners, ppar_slots, prologue, reg_order, shuf_consts, shuf_regs,
+    #   spare_limit, sum_acc, unsigned_sign, used, zero
 
     {% shuf_consts = [] of Nil %}
     {% if scalar_only %}

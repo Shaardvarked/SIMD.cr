@@ -1,3 +1,7 @@
+  # reads: (none)
+  # emits: avx512, block_stmts, desugar_mode, element_bytes, element_kind, isa, isa_label,
+  #   shape, signed_kind, source_type, sse41, vector_bytes
+
   # Compiles a single unchecked SIMD kernel for one ISA tier (`:sse2`, `:sse41`, `:avx2`, `:avx512`, or `:neon`).
   #
   # Usage: prefer `compile_family` for checked multi-tier dispatch. Supports integer element types (`UInt8`, `Int8`, `UInt16`, `Int16`, `UInt32`, `Int32`, `UInt64`, `Int64`) and routes `Float32`/`Float64` graphs to `compile_float`. Use `scalar_only: true` to emit the reference scalar loop, `masked_tail:` to control AVX-512 tail masking, and `vnni:`/`vbmi:`/`vpopcnt:` to enable optional ISA extensions.

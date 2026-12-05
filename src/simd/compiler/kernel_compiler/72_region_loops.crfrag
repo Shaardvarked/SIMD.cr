@@ -1,3 +1,12 @@
+    # Emits the loop nests from the lowered instructions: NEON dot/i8mm variants, the main vector loop and its unrolled accumulators.
+    # reads: allocation, avx512, clean_insns, element_bytes, element_kind, increment,
+    #   increment2, init, instructions, isa, loop_guard, mixed_dot, mov_a, neon_dot_scratch,
+    #   neon_increment, neon_lanes, neon_scalar, noff_shifts, owners, packed, prefix, prologue,
+    #   pxor_op, reduce_minmax, reg_order, signed_kind, spare_limit, store_lane_roles, stored,
+    #   stored_roles, stride, sum_acc, tail_body, tail_mode, terminal, used, vector_bytes,
+    #   vnni_q, vnni_s, widen_vec
+    # emits: accs
+
     {% if isa == :neon %}
       {% neon_dot_ext = terminal == "dot_widen" && ((dotprod && !mixed_dot && (element_kind == :u8 || element_kind == :i8)) || (i8mm && mixed_dot)) %}
       {% if neon_dot_ext %}

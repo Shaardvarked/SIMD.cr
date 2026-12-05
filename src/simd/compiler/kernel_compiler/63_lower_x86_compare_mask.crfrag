@@ -1,3 +1,8 @@
+        # x86 lowering chain, continued: comparisons, including the SSE2 64-bit sequence and the AVX-512 mask forms.
+        # reads: a, args, avx512, b, d, element_bytes, id, instructions, isa, mov_a, nodes, op,
+        #   pand_op, pandn_op, por_op, prefix, pxor_op, scratch, scratch2, sse41, unsigned_sign
+        # emits: (none)
+
         {% elsif op == "cmp_eq" %}
           {% if element_bytes == 8 && isa == :sse2 && !sse41 %}
             {% s = "%xmm#{scratch}" %}

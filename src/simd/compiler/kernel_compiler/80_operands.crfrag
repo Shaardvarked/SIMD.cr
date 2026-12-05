@@ -1,3 +1,11 @@
+    # Builds the ordered LLVM operand authority: the asm operand list, output names and clobbers that @name@ placeholders resolve against.
+    # reads: allocation, avx512, body, bounds, element_bytes, element_kind, ilv_roles, isa,
+    #   isa_label, lane_roles, lane_table_prefix, need_unsigned_sign, nodes, noff_shifts,
+    #   optimized, packed, ppar_slots, reduce_minmax, shape, shuf_consts, sources,
+    #   store_lane_roles, store_table_prefix, stored_roles, tail_min, tail_mode,
+    #   tail_needs_loop, terminal, used, widen_bias, widen_ones
+    # emits: body, clobbers, operands, output_names
+
     {% operands = [] of Nil %}
     {% output_names = ["offset"] %}
     {% output_names << "first" if terminal == "first_match" %}

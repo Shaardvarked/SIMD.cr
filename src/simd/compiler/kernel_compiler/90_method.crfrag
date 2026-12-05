@@ -1,3 +1,11 @@
+    # reads: avx512, body, bounds, clobbers, declared, element_bytes, element_kind, ilv_roles,
+    #   isa, lane_bytes, lane_roles, lane_slots, lane_table_prefix, mixed_dot,
+    #   need_unsigned_sign, nodes, noff_shifts, operands, output_names, packed, ppar_slots,
+    #   reduce_biased, reduce_minmax, role_storage, scalar_type, selection_inputs, shape,
+    #   shuf_consts, signed_kind, sources, sse41, store_lane_roles, store_table_prefix, stored,
+    #   stored_roles, tail_min, tail_mode, tail_needs_loop, terminal, vector_bytes, widen_bias,
+    #   widen_ones
+    # emits: (none)
 
     {% int_suffix = {"UInt8" => "u8", "Int8" => "i8", "UInt16" => "u16", "Int16" => "i16", "UInt32" => "u32", "Int32" => "i32", "UInt64" => "u64", "Int64" => "i64"} %}
     # 6. Complete method emission. Scalar tails are a second projection of

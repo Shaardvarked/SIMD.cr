@@ -1,3 +1,8 @@
+    # reads: avx512, element_bytes, ilv_roles, instructions, isa, lane_roles, noff_shifts,
+    #   packed, prefix, reduce_minmax, shape, sources, store_lane_roles, stride, sum_acc,
+    #   terminal, vector_bytes
+    # emits: clean_insns, increment, increment2, init, instructions, loop_guard, neon_increment,
+    #   tail_body, tail_min, tail_mode, tail_needs_loop
 
     # 5. Region control and one ordered LLVM operand authority. No backend
     # rule knows a numeric LLVM operand index. Packed output has no size input.

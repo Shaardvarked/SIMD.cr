@@ -217,52 +217,19 @@ token, and the README documents it next to `SIMD_DISABLE_FEATURES`.
 | `docs/BENCHMARKS.md` has no x86-64 numbers | Only an Apple M5 Pro environment header is recorded | Collect SSE2/AVX2/AVX-512 rows on real x86 hardware with the same header; P1-1 makes the AVX-512-vs-AVX2 comparison possible per call |
 | Owner roles are placeholders | `docs/TECH_DEBT.md` owner column | Add `.github/CODEOWNERS` with real handles and replace the role names |
 
-## P2-A — Make the `.crfrag` pipeline legible
+## P2-A — Remaining `.crfrag` ergonomics
 
 The concatenation itself is forced by Crystal macro semantics and is not up for
 redesign — see [TECH_DEBT.md](TECH_DEBT.md) item 1 for why no alternative exists.
-What *is* actionable is that 21 of the 37 fragments do not declare their
-interface, so the pipeline can only be understood by reading all of it.
 
-### P2-A1. Declare every fragment's read/emit contract
+Contract headers and their automatic derivation have landed: all 37 fragments
+declare `# reads:` / `# emits:`, `--interfaces` prints the derived contract, and
+`--check` fails on a missing header, an omitted name, or a read that resolves to
+nothing. See
+[ARCHITECTURE.md](ARCHITECTURE.md#fragment-contracts-what-each-phase-reads-and-emits)
+for the derivation rules. What remains is navigation and editor ergonomics.
 
-**Evidence.** Only 16 of the 37 fragments begin with a comment:
-
-```sh
-for f in src/simd/compiler/*/*.crfrag; do head -1 "$f" | grep -q '^[[:space:]]*#' || echo "$f"; done
-```
-
-`15_desugar.crfrag` is the model: it names what it reads (`block_stmts`,
-`desugar_mode`, `signed_kind`, `fuse_fma`) and what it emits (`ir_stmts`).
-
-**Fix.** Give each fragment a header of that shape — one line of purpose, then
-`reads:` and `emits:` lists of the macro-local variables it consumes and
-produces. Extend `tools/kernel_compiler_fragments.mjs --check` to require the
-header. Do one compiler at a time (family: 4 fragments, float: 9, integer: 26);
-writing an accurate contract means reading the fragment, so this cannot be
-batched blindly.
-
-**Done when:** `--check` fails on a headerless fragment, and each `emits:` list
-matches what the fragment actually assigns.
-
-### P2-A2. Derive the contracts and fail on drift
-
-**Fix.** Add `--interfaces` to the same tool: scan each fragment's `{% ... %}`
-tags for assignments (`{% x = ... %}`, `{% x << ... %}`) versus reads, and print
-a producer/consumer table per compiler. Then have `--check` fail when a fragment
-reads a macro-local name that no earlier fragment emits and the stub does not
-declare. That is precisely the bug class concatenation hides today: a mis-spelled
-variable surfaces as a baffling expansion error hundreds of lines from its cause.
-
-**Caveat.** The scan is regex-based over macro tags, so expect false positives
-around string interpolation and `{% for %}` loop variables. Ship it as a warning
-first and promote it to an error once the noise is characterized.
-
-**Done when:** `--interfaces` prints a table for all three compilers, and a
-deliberately mis-spelled variable names both the reading and the producing
-fragment.
-
-### P2-A3. Editor and CI ergonomics
+### P2-A1. Editor and CI ergonomics
 
 **Fix.** Commit an editor association so `.crfrag` gets Crystal highlighting
 (`files.associations: {"*.crfrag": "crystal"}`), and publish `--join` output as
@@ -272,19 +239,23 @@ checkout. A few lines each, no behavior change.
 **Done when:** a CI run publishes the three joined files, and a fragment opened
 in a fresh clone is highlighted.
 
-### P2-A4. Spike: per-fragment parse probe
+### P2-A2. Spike: per-fragment parse probe
 
-**Idea, not yet a plan.** `--check` already computes nesting depth per fragment
-with a string/comment-aware scan, so it knows how many `{% end %}` a fragment
-leaves open. Synthesizing a wrapper — openers for the depth it starts at, closers
-for what it leaves open — and running `crystal tool format` over it could catch a
-syntax error in one fragment instead of at the end of a 4,500-line expansion.
+**Idea, not yet a plan.** The `--interfaces` scanner already carries the
+`{% for %}` / `{% if %}` block stack across fragment boundaries, so it knows both
+how many `{% end %}` a fragment leaves open and which loop variables are still
+bound when it ends — currently three of them: `ir` (opened by `30_parse_ops`),
+`node` (`60_lower_setup`) and `mode` (float `40_registers`).
+Synthesizing a wrapper — openers binding exactly those names for the depth a
+fragment starts at, closers for what it leaves open — and running
+`crystal tool format` over it could catch a syntax error in one fragment instead
+of at the end of a 4,500-line expansion.
 
-**Risk.** Fragments reference loop variables bound by earlier fragments
-(`_dstmt`, `_df`), so a standalone parse may produce undefined-name noise rather
-than syntax errors, and the formatter may not parse macro bodies as strictly as
-this hopes. Time-box the spike; if it is noisy, drop it and record the negative
-result in `TECH_DEBT.md` item 1 so nobody retries it blind.
+**Risk.** A synthesized opener binds a name with no real collection behind it, so
+the formatter may accept text that would not expand, and it is not yet clear that
+`crystal tool format` parses macro bodies strictly enough to be worth wiring in.
+Time-box the spike; if it is noisy, drop it and record the negative result in
+`TECH_DEBT.md` item 1 so nobody retries it blind.
 
 **Done when:** either the probe runs clean across all 37 fragments and is wired
 into `--check`, or the spike's negative result is written down.

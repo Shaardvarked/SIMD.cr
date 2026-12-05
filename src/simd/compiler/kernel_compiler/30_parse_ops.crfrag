@@ -1,3 +1,10 @@
+    # Initializes the symbol tables (names, loads, scalars, literals) and opens the per-statement loop that validates each op against the catalog.
+    # reads: catalog, element_bytes, element_kind, ir_stmts, isa, nodes, role_storage,
+    #   signed_kind, source_type, sse41
+    # emits: arg_shapes, assigned, call, const_lits, error, inputs, ir_args, is_store,
+    #   is_terminal, key, lane_groups, loads, max_graph_ops, meta, names, no_pshufb, op,
+    #   op_params, optimized, pshufb_needed, pure_values, scalar_params, stored_roles
+
     {% names = {} of Nil => Nil %}
     {% loads = {} of Nil => Nil %}
     {% scalar_params = {} of Nil => Nil %}

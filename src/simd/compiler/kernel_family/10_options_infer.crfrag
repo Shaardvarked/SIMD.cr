@@ -1,3 +1,8 @@
+  # reads: (none)
+  # emits: block_stmts, byte_mixed, desugar_mode, element_type, element_type_norm,
+  #   float_element, float_family, int_mixed, lane_counts, lane_picks, minmax_sse41, mixed,
+  #   param_types_norm, ranges, signed_kind, store_lane_counts
+
   # Compiles a checked multi-tier SIMD kernel family and generates a public
   # dispatcher method `self.<name>(..., *, backend : SIMD::Backend = SIMD::Backend::Auto)`.
   #

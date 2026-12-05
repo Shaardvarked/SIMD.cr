@@ -1,3 +1,6 @@
+    # reads: declared, f64, loads, neon, nodes, output_input, scalars, store_op, stype, vex
+    # emits: hoisted, order, ppar_items, sources
+
     # 3. Reachability and last use. Nodes are in topological order.
     {% nodes[output_input][:live] = true %}
     {% for k in 0...nodes.size %}

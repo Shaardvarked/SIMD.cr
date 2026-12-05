@@ -1,3 +1,8 @@
+        # x86 lowering chain, continued: per-lane variable shifts and the logical bit-ops.
+        # reads: a, avx512, b, d, element_bytes, instructions, isa, mov_a, node, op, pand_op,
+        #   pandn_op, por_op, prefix, pxor_op, scratch, scratch2, shuf_regs, sse41, zero
+        # emits: (none)
+
         {% elsif op == "shl_var" || op == "shr_var" || op == "sar_var" %}
           # Track 2 Wave 3: per-lane variable shifts (16/32/64-bit).
           {% if avx512 %}

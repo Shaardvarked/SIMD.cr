@@ -1,3 +1,8 @@
+      # reads: assigned, call, declared, element_bytes, element_kind, inputs, is_store,
+      #   is_terminal, key, max_graph_ops, meta, names, native_minmax, nodes, op, op_params,
+      #   optimized, pure_values, signed_kind, stored_roles
+      # emits: packed, stored
+
       # R27-R29: high-level pure operations are lowered into existing
       # canonical primitive SSA before liveness and physical allocation.
       # Each synthesized node uses an ordinary backend lowering; native

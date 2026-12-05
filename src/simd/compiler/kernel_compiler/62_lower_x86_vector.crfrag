@@ -1,3 +1,10 @@
+        # x86 lowering chain, continued: load_lane plus the arithmetic, shift, extrema and widen rules, emitted as VEX/SSE forms for 75_evex to rewrite.
+        # reads: a, all_ones, avx512, b, bound_regs, conv_zero, d, element_bytes, element_kind,
+        #   id, instructions, isa, lane_bytes, lane_leader, lane_scratch, mov_u, node, nodes,
+        #   op, pand_op, por_op, prefix, pxor_op, result, scratch, scratch2, shuf_regs,
+        #   signed_kind, sse41, unsigned_sign, vector_bytes, widen_zero, zero
+        # emits: (none)
+
         {% elsif op == "load_lane" %}
           # R66: the group leader loads and shuffles every live lane of an
           # interleaved source. A block of k lanes is k * vector_bytes input

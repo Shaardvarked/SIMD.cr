@@ -1,3 +1,5 @@
+    # reads: avx512, element_bytes, isa, sse41
+    # emits: catalog, forms, nodes
 
     # 1. Grammar, logical signatures and normalization. This is DSL typing,
     # not reflection over Crystal's inferred types or method call targets.

@@ -1,3 +1,9 @@
+        # reads: a, args, b, bound_regs, d, element_bytes, element_kind, id, instructions, isa,
+        #   lane_base, lane_leader, mixed_dot, neon_lanes, node, nodes, op, result,
+        #   role_storage, sat_const, scratch, scratch2, shuf_regs, signed_kind, store_base,
+        #   sum_acc
+        # emits: neon_dot_scratch
+
         # 4. Small instruction-family lowerings, independent of kernel names
         # and whole graph shapes. Only validated IR reaches this stage.
         {% if isa == :neon %}

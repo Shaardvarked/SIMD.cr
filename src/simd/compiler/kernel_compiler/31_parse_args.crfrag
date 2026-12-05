@@ -1,3 +1,9 @@
+      # Continues the per-statement loop: classifies every argument shape (destination, input, literal, scalar) and resolves it to a typed input.
+      # reads: arg_shapes, call, const_lits, declared, element_kind, error, inputs, ir_args,
+      #   lane_groups, loads, names, no_pshufb, nodes, op, op_params, pshufb_needed,
+      #   role_storage, scalar_params, signed_byte_roles, source_type, stored_roles
+      # emits: inputs, mixed_dot
+
       {% for arg_shape, a in arg_shapes %}
         {% arg = ir_args[a] %}
         {% if arg_shape == :destination %}

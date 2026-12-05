@@ -1,3 +1,8 @@
+        # Closes the lowering chain and the per-node loop: releases scratch registers and emits the copy-back finish.
+        # reads: allocation, args, id, inv_copy, lane_leader, lane_scratch, node, nodes, op,
+        #   owners, prefix, result, scratch, scratch2, store_scratch
+        # emits: (none)
+
         {% end %}
         {% if scratch >= 0 %}
           {% unless owners[scratch] == -3 %}{% node[:source].raise "SIMD kernel: internal scratch ownership collision" %}{% end %}

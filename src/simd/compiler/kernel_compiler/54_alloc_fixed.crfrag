@@ -1,3 +1,10 @@
+    # reads: allocation, avx512, dot_bias_vec, element_bytes, element_kind, isa, mixed_dot,
+    #   narrow_dst, need_zero, neon_lanes, nodes, nregs, owners, prefix, prologue,
+    #   reduce_biased, reduce_minmax, reg_order, role_storage, signed_kind, sse41, stored_roles,
+    #   terminal, used, widen_vec, zero
+    # emits: conv_zero, dot_bias, dot_corr, noff_shifts, sat_const, sum_acc, vnni_bias, vnni_q,
+    #   vnni_s, widen_bias, widen_hi, widen_ones, widen_zero
+
     # R54: NEON keeps every reduction in a vector accumulator, mask
     # terminals and sum_widen included (x86 folds those through GPRs).
     {% neon_acc = isa == :neon && ["count_match", "any_match", "all_match", "sum_widen"].includes?(terminal) %}

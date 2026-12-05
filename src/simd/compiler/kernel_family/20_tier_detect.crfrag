@@ -1,3 +1,16 @@
+    # reads: byte_mixed, element_type, element_type_norm, float_element, float_family,
+    #   int_mixed, ir_stmts, lane_counts, lane_picks, minmax_sse41, param_types_norm, ranges,
+    #   store_lane_counts
+    # emits: avx2_vnni_call, avx2_vnni_name, avx512_always, avx512_bytes, avx512_ext_name,
+    #   avx512_invoke, avx512_name, avx512_popcnt, avx512_vnni_call, avx512_vnni_name, avx_call,
+    #   avx_name, byte_cut, bytes_per_element, call_args, extra_dests, float_early, int_avx512,
+    #   lane_count, lanes_used, match_early, multi_dest, n_expr, neon_call, neon_dotprod_call,
+    #   neon_dotprod_name, neon_i8mm_call, neon_i8mm_name, neon_name, packed_store, scalar_call,
+    #   scalar_name, sparse_lanes, sse2_scalar, sse41_call, sse41_name, sse_call, sse_invoke,
+    #   sse_name, store4_narrow, stores, terminal, tier_trace, tier_vis, use_avx512, use_ext,
+    #   use_neon_dotprod, use_neon_i8mm, use_sse41, use_vnni, uses_cd, uses_fma, uses_lookup64,
+    #   uses_popcount, uses_vbmi2, vnni_min, vnni_ymm_min, vnni_zmm_min
+
     # The integer ops (kernel_compiler.cr) and the float compiler's.
     {% family_store_ops = float_element ? (::SIMD::KernelCompiler::STORE_OPS + ["store_round"]) : ::SIMD::KernelCompiler::STORE_OPS %}
     {% family_terminal_ops = ::SIMD::KernelCompiler::TERMINAL_OPS + ["sum_float", "dot_float"] %}

@@ -1,3 +1,6 @@
+    # reads: avx512, body, used
+    # emits: body, used
+
     # R50: EVEX pass. VEX-only forms become their AVX-512 equivalents:
     # compares write k1 and are expanded back to canonical lane masks
     # (an all-ones idiom becomes vpternlogd), vpblendvb selects through

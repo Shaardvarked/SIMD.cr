@@ -1,3 +1,9 @@
+          # Lowers each float node in allocation order to per-tier vector instructions.
+          # reads: accs, avx512, commutative, f64, free, hregs, insns, isa, lane_suffix, neon,
+          #   neon_lanes, nodes, nregs, ok, order, peak, prefix, ps, reg_order, regs,
+          #   storage_bytes, stype, type_name, used, v, vex
+          # emits: free, ok, peak
+
           {% for id in order %}
             {% node = nodes[id] %}
             {% if ok && node[:op] != "param" %}

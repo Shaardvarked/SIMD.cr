@@ -1,3 +1,17 @@
+    # Re-invokes the per-tier compilers to emit each kernel, then emits the checked public dispatcher that validates buffers and selects a tier.
+    # reads: avx2_vnni_call, avx2_vnni_name, avx512_always, avx512_bytes, avx512_ext_name,
+    #   avx512_invoke, avx512_name, avx512_popcnt, avx512_vnni_call, avx512_vnni_name, avx_call,
+    #   avx_name, byte_cut, byte_mixed, bytes_per_element, call_args, element_type,
+    #   element_type_norm, extra_dests, float_early, float_family, int_avx512, lane_count,
+    #   lane_counts, lanes_used, match_early, mixed, multi_dest, n_expr, neon_call,
+    #   neon_dotprod_call, neon_dotprod_name, neon_i8mm_call, neon_i8mm_name, neon_name,
+    #   packed_store, param_types_norm, ranges, scalar_call, scalar_name, sparse_lanes,
+    #   sse2_scalar, sse41_call, sse41_name, sse_call, sse_invoke, sse_name, store4_narrow,
+    #   store_lane_counts, stores, terminal, tier_trace, tier_vis, use_avx512, use_ext,
+    #   use_neon_dotprod, use_neon_i8mm, use_sse41, use_vnni, uses_cd, uses_fma, uses_lookup64,
+    #   uses_popcount, uses_vbmi2, vnni_min, vnni_ymm_min, vnni_zmm_min
+    # emits: (none)
+
     SIMD::KernelCompiler.compile {{scalar_name}}, {% if flag?(:aarch64) %}:neon{% else %}:sse2{% end %}, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% unless float_family %},
       range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, scalar_only: true, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
       {{block.body}}

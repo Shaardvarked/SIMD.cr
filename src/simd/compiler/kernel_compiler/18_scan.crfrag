@@ -1,3 +1,8 @@
+    # reads: avx512, element_bytes, element_kind, ir_stmts, isa, shape, signed_kind,
+    #   source_type, sse41
+    # emits: declared, native_minmax, neon_lanes, neon_scalar, prefix, reduce_biased,
+    #   reduce_minmax, role_storage, scalar_type, signed_byte_roles, stride, terminal
+
     # Packed output is always one bit per logical element, hence Bytes even
     # when the source is UInt16. Distinguish effect destination from readers.
     {% packed_dest = false %}

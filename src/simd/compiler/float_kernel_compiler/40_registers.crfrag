@@ -1,3 +1,6 @@
+    # reads: chunks, hoisted, neon, nregs, ppar_items, summing
+    # emits: accs, allocation, free, hregs, insns, mode, ok, peak, reg_order, regs, used
+
     # 4. Registers for one vector chunk. Every chunk of a block runs the same
     # code with its own displacement and accumulator. Accumulators take the
     # lowest registers, hoisted values the next; if the graph then runs out,

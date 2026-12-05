@@ -1,3 +1,9 @@
+    # reads: acc_mode, allocation, avx512, block_lanes, early_match, element_bytes, f64,
+    #   hoisted, insns, isa, isa_label, lane_suffix, neon, neon_lanes, optimized, output_kind,
+    #   ppar_items, prefix, ps, sources, storage_bytes, stype, summing, tail_mode, used,
+    #   uses_k1, v, vector_bytes, vex, win_hregs
+    # emits: body, clobbers, operands
+
     # 5. One asm block: whole 128-byte blocks, then (R56) the masked tail.
     {% operands = [] of Nil %}
     {% clobbers = [] of Nil %}

@@ -17,7 +17,7 @@ work queued against it buys legibility, not removal.
 
 | #   | Item                                            | Owner role                    | Risk   |
 | --- | ----------------------------------------------- | ----------------------------- | ------ |
-| 1   | `.crfrag` pipeline — forced by macro semantics   | compiler-fragments maintainer | High (legibility; no architectural fix) |
+| 1   | `.crfrag` pipeline — forced by macro semantics   | compiler-fragments maintainer | Medium (knowledge concentration; no architectural fix) |
 | 2   | Hand-written asm per tier                       | backend maintainer            | High   |
 | 3   | Ready-made ops cannot pin AVX-512               | dispatch maintainer           | Medium |
 | 4   | Validation order differs across dispatch styles | dispatch maintainer           | Low    |
@@ -47,28 +47,28 @@ debt waiting to be repaid.
 jump-to-definition, no formatter, no per-fragment tests, and a Crystal error line
 only becomes meaningful through
 `node tools/kernel_compiler_fragments.mjs --locate integer|float|family LINE`.
-Concretely, 21 of the 37 fragments do not say what they read and emit.
-`15_desugar.crfrag` does (`block_stmts`, `desugar_mode`, `signed_kind`,
-`fuse_fma` in; `ir_stmts` out); most do not. A second maintainer currently has
-to hold the whole pipeline in their head.
+Each fragment now declares a machine-checked `# reads:` / `# emits:` contract, so
+the data flow between phases is explicit and a misspelled variable fails at the
+fragment that misspells it; what is still missing is navigation — a reader has to
+open the files to follow the pipeline rather than click through it.
 
 **Guardrails that exist.** `--check` (existence, stub listing, sort order,
-LF-only, plus a string/comment-aware scan for unterminated `{%` tags and net
-nesting depth), `--join` (the single-file form, for grepping and diffing),
-`--compare REV` (byte-for-byte against a historical revision). These make the
-concatenation *safe*; they do not make it *legible*, which is what the queued
-work is for.
+LF-only, a string/comment-aware scan for unterminated `{%` tags and net nesting
+depth, contract-header coverage, and unresolved reads), `--interfaces` (the
+derived per-fragment contract and any read that resolves to nothing), `--join`
+(the single-file form, for grepping and diffing), `--compare REV` (byte-for-byte
+against a historical revision). See
+[ARCHITECTURE.md](ARCHITECTURE.md#fragment-contracts-what-each-phase-reads-and-emits)
+for how the contracts are derived and enforced.
 
 **Interim rules.** Never reorder fragments. Add a fragment to the stub's list
 *before* adding the file. Do not add a `.crfrag` directory outside the three
 compiler folders — `--check` rejects it.
 
-**What can actually be improved** — queued as P2-A in [TRIAGE.md](TRIAGE.md):
-declare each fragment's read/emit contract in a header comment; derive that
-contract automatically and fail `--check` when a fragment reads a variable no
-earlier fragment emits; treat `.crfrag` as Crystal in editors and publish
-`--join` output as a CI artifact; spike a per-fragment parse probe on top of the
-nesting depth `--check` already computes.
+**What can still be improved** — queued as P2-A in [TRIAGE.md](TRIAGE.md): treat
+`.crfrag` as Crystal in editors, publish `--join` output as a CI artifact, and
+spike a per-fragment parse probe on top of the nesting depth `--check` already
+computes. Declaring the contracts and deriving them automatically are done.
 
 **Rejected alternatives, and why.** Upstreaming a compile-time-IR primitive to
 Crystal would dissolve the problem, but it is not this project's to schedule —

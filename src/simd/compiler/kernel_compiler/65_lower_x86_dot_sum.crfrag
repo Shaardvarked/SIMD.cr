@@ -1,3 +1,10 @@
+        # x86 lowering chain, continued: dot_widen and sum reductions, VNNI forms and the widening bias corrections.
+        # reads: a, a_reg, args, avx512, b, dot_bias, dot_corr, element_bytes, element_kind,
+        #   instructions, isa, mixed_dot, op, pandn_op, prefix, pxor_op, scratch, scratch2,
+        #   shape, sse41, sum_acc, vnni_bias, vnni_s, widen_bias, widen_hi, widen_ones,
+        #   widen_vec, widen_zero
+        # emits: (none)
+
         {% elsif op == "dot_widen" %}
           # R36: exact widened products summed into 64-bit lanes of the
           # reserved accumulator. Neither input register is written before

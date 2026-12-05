@@ -1,3 +1,8 @@
+    # reads: declared, f64, ir_stmts, isa, isa_label, neon, scalars, slice_type, stype,
+    #   type_name, vex
+    # emits: commutative, early_match, loads, nodes, optimized, output_input, output_kind,
+    #   store_op, summing, uses_fma
+
     # 2. Grammar, typing, value numbering and normalization. Values are
     # :float (elements) or :mask (comparison results); a mask is only read by
     # mask_*, choose and count_match.

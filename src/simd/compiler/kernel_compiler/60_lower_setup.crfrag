@@ -1,3 +1,11 @@
+    # Opens the per-node lowering loop and binds the mnemonic helpers and scratch registers that every backend rule shares.
+    # reads: allocation, avx512, element_bytes, element_kind, forms, instructions, isa,
+    #   neon_banks, nodes, owners, packed, prefix, prologue, reduce_biased, reg_order, shape,
+    #   sse41, used
+    # emits: a, a_reg, args, b, d, id, inv_copy, lane_base, lane_leader, lane_scratch, mov_a,
+    #   mov_u, node, op, pand_op, pandn_op, por_op, prologue, pxor_op, result, scratch,
+    #   scratch2, store_base, store_scratch
+
     {% cached_mask = -1 %}
     # Direct EVEX/VEX/SSE mnemonic helpers (avoiding broad post-pass regex rewrites).
     {% mov_u = avx512 ? "vmovdqu64" : (isa == :avx2 ? "vmovdqu" : "movdqu") %}

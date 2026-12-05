@@ -1,3 +1,5 @@
+    # reads: element_bytes, element_kind, nodes, optimized
+    # emits: nodes
 
     # R42 linear folding. Wrapping add/sub is arithmetic modulo 2^bits, so
     # every add_wrap/sub_wrap value is a linear combination of the non-add/sub

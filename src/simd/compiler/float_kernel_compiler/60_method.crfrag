@@ -1,3 +1,9 @@
+    # reads: avx512, bits_type, block_lanes, body, chunks, clobbers, declared, element_bytes,
+    #   f64, isa, isa_label, neon, nodes, operands, order, output_input, output_kind,
+    #   ppar_items, ptypes, sources, store_op, stype, summing, tail_min, tail_mode, type_name,
+    #   uses_fma, vector_bytes
+    # emits: (none)
+
     # 6. Method. The remaining elements and the fold are the same Crystal
     # code for every backend; scalar_only runs this loop for all elements.
     {% partial_type = output_kind == "count" ? bits_type : type_name %}

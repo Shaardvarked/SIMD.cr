@@ -1,3 +1,9 @@
+  # reads: (none)
+  # emits: avx512, bits_type, block_bytes, block_lanes, block_stmts, chunks, declared,
+  #   desugar_mode, element_bytes, f64, isa, isa_label, lane_suffix, neon, neon_lanes, nregs,
+  #   prefix, ps, ptypes, scalars, signed_kind, slice_type, storage_bytes, stype, type_name, v,
+  #   vector_bytes, vex
+
   # Compiles a single unchecked `Float32` or `Float64` SIMD kernel for one ISA tier (`:sse2`, `:sse41`, `:avx2`, `:avx512`, or `:neon`).
   #
   # Usage: prefer `compile_family` for checked multi-tier dispatch. Direct kernels require the caller to validate slice lengths, writability, aliasing, and CPU/OS ISA support before calling. Pass `params:` as a named-tuple literal, `element_type: Float32` or `Float64`, `masked_tail:` (Boolean or minimum element count), `scalar_only: true` for the reference scalar loop, and `trace: true` to print compile-time IR and register allocation. Reductions (`sum_float`, `dot_float`) use deterministic 128-byte pairwise folding so every backend returns identical bits.
