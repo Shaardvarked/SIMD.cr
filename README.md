@@ -256,7 +256,7 @@ All **55** supported tokens from `src/simd/runtime/cpu.cr`:
 ## Contracts & Safety Invariants
 
 - **Bounds, writability & aliasing:** Length mismatches raise `ArgumentError` before any write. Read-only destinations are rejected. Where in-place operation is supported, `dst` may alias an input **exactly** or be disjoint; *partial* destination/input overlap is rejected before writing. Inputs may overlap each other freely.
-- **Unaligned-safe loads & CPU gating:** All x86-64 SSE2/AVX2/AVX-512 and AArch64 NEON kernels use unaligned-safe loads and never read past slice bounds (verified with `PROT_NONE` guard pages). Explicit `backend:` forces a tier (bypassing size thresholds) but never bypasses CPU/OS feature validation.
+- **Unaligned-safe loads & CPU gating:** All x86-64 SSE2/AVX2/AVX-512 and AArch64 NEON kernels use unaligned-safe loads and never read past slice bounds (verified with `PROT_NONE` guard pages). Explicit `backend:` forces a tier (bypassing size thresholds) but never bypasses CPU/OS feature validation. `SIMD::Backend::SSE41` and `SIMD::Backend::AVX512` request an exact tier: `compile_family` kernels pin it, and ready-made operations run it on their `SSE2`/`AVX2` family dispatcher (`SIMD::Backend#family`).
 - **Arithmetic & NaN contracts:** Integer `add`/`sub`/`mul` wrap modulo `2^bits`; saturating ops clamp to representable bounds. Non-NaN IEEE-754 float results match the scalar oracle bit-for-bit (including signed zero); NaN remains NaN.
 - **Internal namespaces:** `SIMD::X86::*`, `SIMD::ARM::*`, `SIMD::Scalar::*`, and `SIMD::HalfFloatDetail` are `# :nodoc:` internal details and must not be called directly without public CPU gates.
 
@@ -265,7 +265,7 @@ All **55** supported tokens from `src/simd/runtime/cpu.cr`:
 ## Verification
 
 ```sh
-crystal spec --warnings all --error-on-warnings                  # full spec suite (131 spec files)
+crystal spec --warnings all --error-on-warnings                  # full spec suite (143 spec files)
 bash tools/verify.sh                                             # format, fragments, debug/release specs, consumer
 node tools/migrate_private_kernels.mjs --check                   # audit direct per-tier calls for v0.2.0 private_kernels: true default
 node tools/verify_checkpoint.mjs --out /tmp/simd-gate            # full multi-mask checkpoint gate
@@ -273,9 +273,10 @@ node tools/run_p04b_guards.mjs --release                         # PROT_NONE byt
 node tools/run_r44_r72_guards.mjs --release                      # PROT_NONE compiler & find_any_of guard pages
 crystal run --release tools/fuzz_macro_graphs.cr -- --seed 42    # 80-graph macro differential fuzzer
 crystal run --release examples/benchmark_x86.cr
+crystal run --release tools/bench_vs_autovec.cr                  # kernels vs LLVM auto-vectorization
 ```
 
-> **Benchmark on target hardware:** Explicit SIMD is not universally faster than LLVM auto-vectorization for every small or memory-bound loop. Always measure on your target CPU and payload sizes.
+> **Benchmark on target hardware:** Explicit SIMD is not universally faster than LLVM auto-vectorization for every small or memory-bound loop. Always measure on your target CPU and payload sizes. Measured numbers for one Apple Silicon configuration are recorded in [docs/BENCHMARKS.md](docs/BENCHMARKS.md), including the cases where the kernel loses.
 
 The shipping shard has zero C or FFI dependencies.
 
@@ -289,6 +290,8 @@ The shipping shard has zero C or FFI dependencies.
 | [docs/OPS.md](docs/OPS.md)                           | Complete kernel compiler DSL operation matrix, expression sugar, options, and tier rules                  |
 | [docs/COOKBOOK.md](docs/COOKBOOK.md)                 | 7 practical, copy-pasteable recipes for scanning, UTF-8/Base64, imaging, FMA, compaction, ML, and testing |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)         | Module layout, granular entrypoints, `.crfrag` macro pipeline, CPU detection, and ABI invariants          |
+| [docs/BENCHMARKS.md](docs/BENCHMARKS.md)             | Measured numbers with an environment header, methodology, and the auto-vectorization comparison          |
+| [docs/TECH_DEBT.md](docs/TECH_DEBT.md)               | Known structural debt, owner roles, and exit paths                                                       |
 | [CHANGELOG.md](CHANGELOG.md)                         | Release history and Track 1–4 feature highlights                                                          |
 | [tools/verify.sh](tools/verify.sh)                   | Local formatting, fragment integrity, debug/release spec, and consumer verification script                |
 | [.github/workflows/ci.yml](.github/workflows/ci.yml) | Native CI matrix across x86-64 Linux, ARM64 Linux/macOS, Windows, and Intel macOS                         |

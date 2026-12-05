@@ -308,7 +308,8 @@ Let `lane_count = 16 / element_bytes` (`16` for 8-bit, `8` for 16-bit, `4` for 3
 - `n < lane_count`: **Scalar** (unless an early AVX-512, FMA, or `u8 × i8` VNNI route applies).
 - `lane_count <= n < 2 * lane_count`: **SSE2** (or **SSE4.1** if `use_sse41 && CPU.sse41?`) on x86-64; **NEON** on AArch64.
 - `n >= 2 * lane_count`: **AVX2** (or promoted AVX-512 / VNNI tier) on x86-64; **NEON** (or DotProd/I8MM) on AArch64.
-- **Explicit backends** (`Scalar`, `SSE2`, `AVX2`, `NEON`) bypass size thresholds and never silently promote to SSE4.1, AVX-512, VNNI, or DotProd/I8MM, while always enforcing `SIMD::CPU.validate!(backend)`.
+- **Explicit family backends** (`Scalar`, `SSE2`, `AVX2`, `NEON`) bypass size thresholds and never silently promote to SSE4.1, AVX-512, VNNI, or DotProd/I8MM, while always enforcing `SIMD::CPU.validate!(backend)`.
+- **Explicit exact-tier requests** (`SSE41`, `AVX512`) are validated the same way and then **pin** the generated kernel: `SSE41` runs `_sse41` when the graph emits it (else `_sse2`), and `AVX512` runs `_avx512_ext`, `_avx512_vnni`, or `_avx512` (else `_avx2`). Ready-made operations outside the compiler map the same requests onto their `SSE2`/`AVX2` family dispatcher through `SIMD::Backend#family`.
 
 ### 2. x86-64 SSE2 & SSE4.1 Rules
 

@@ -4,6 +4,7 @@
 /.crystal/
 *.o
 *.dSYM/
+.DS_Store
 /tools/simde_compare/build/
 __pycache__/
 *.pyc

@@ -3,6 +3,18 @@
 All notable changes to `crystal-simd-native` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- **Exact-tier backend requests:** `SIMD::Backend` gains `SSE41` and `AVX512` alongside `Auto`/`Scalar`/`SSE2`/`AVX2`/`NEON`. `SIMD::Backend#family` maps a request onto the dispatch family that carries it (`SSE41` -> `SSE2`, `AVX512` -> `AVX2`), so every existing dispatcher keeps its structure and all previously valid values behave exactly as before.
+- **Per-call tier pinning for compiler kernels:** generated `compile_family` dispatchers pass `exact: true` to `SIMD::CPU.resolve` and gain `when .sse41?` / `when .avx512?` branches, running the highest kernel the graph emits at or below the requested tier instead of requiring a process-wide `SIMD_DISABLE_FEATURES` mask.
+
+### Changed
+- **Ready-made dispatch is family-based:** the 80 `case backend` dispatch sites in the Track 2-4 domains now switch on `backend.family`, so an exact-tier request can no longer fall into an `else`/`ArgumentError` branch. Behavior for `Auto`, `Scalar`, `SSE2`, `AVX2`, and `NEON` is unchanged; `SSE41`/`AVX512` run the `SSE2`/`AVX2` family kernel.
+
+### Documentation
+- Documented the exact-tier contract in `README.md`, `docs/API.md`, and `docs/OPS.md`.
+
 ## [0.2.0] - 2026-12-03
 
 ### Breaking Changes
