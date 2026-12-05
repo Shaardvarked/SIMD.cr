@@ -71,6 +71,45 @@ Both Track 3 (`clmul.cr`, `utf8.cr`, `base64.cr`, `json.cr`) and Track 4 (`half_
 | `src/simd/distances.cr`  | Track 4 | `src/simd/backends/x86/distances.cr`  | `src/simd/backends/arm/neon/distances.cr`  |
 | `src/simd/complex.cr`    | Track 4 | `src/simd/backends/x86/complex.cr`    | `src/simd/backends/arm/neon/complex.cr`    |
 
+### Backend Directory Layout: Where Each ISA Tier Lives
+
+The three backend trees are organized differently because they carry different
+numbers of tiers per file:
+
+| Path | Organized by | Contents |
+| --- | --- | --- |
+| `backends/scalar/` | feature area | Reference oracle (`scalar.cr`, `numeric.cr`, `byte_search.cr`). Every differential test compares against this. |
+| `backends/arm/neon.cr` + `backends/arm/neon/<domain>.cr` | domain | AArch64 has one vector tier, so the folder *is* the tier. `neon.cr` holds the shared helpers. |
+| `backends/x86/sse2.cr` + `backends/x86/sse2/<area>.cr` | feature area | Track 1 SSE2 kernels (`numeric.cr`, `byte_search.cr`); `sse2.cr` holds the shared module. |
+| `backends/x86/avx2.cr` + `backends/x86/avx2/<area>.cr` | feature area | Track 1 AVX2 kernels (`numeric.cr`, `byte_search.cr`, `short_byte_search.cr`). |
+| `backends/x86/<domain>.cr` (12 files) | domain, all tiers inside | Tracks 2–4: `base64`, `clmul`, `complex`, `compress`, `distances`, `half_float`, `json`, `linalg`, `math`, `norm`, `quant`, `utf8`. Each defines one `SIMD::X86::<Domain>` module holding SSE2/SSSE3/SSE4.1/AVX2/AVX-512 kernels side by side. |
+| `backends/x86/<feature-area>.cr` (13 files) | feature area, tiers inside | Track 1 extensions that reopen `SIMD::X86::SSE2`/`SSSE3`/`SSE41`/`AVX2` directly: `shift_reduce`, `predicates`, `packed_*`, `logical`, `lookup`, `ordered_extrema`, `range_arithmetic`, `variable_shift`, `integer_helpers`, `extended_integer`, `float_extensions`, `composition`, `generated_composition`. |
+
+**AVX-512 has no directory and no module.** It is a *method-level* tier: 103
+`@[TargetFeature("+avx512...")]` methods live inside the 12 domain files above,
+named with an `_avx512` suffix (`SIMD::X86::Compress.compress_8_avx512`,
+`SIMD::X86::CLMUL.crc32c_avx512`, `SIMD::X86::Complex.mul_f32_avx512`). There is
+no `SIMD::X86::AVX512`, and the 15 distinct feature strings name the
+sub-extension each kernel needs (`+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma`,
+`+avx512vbmi2,+popcnt`, `+avx512vnni`, `+vpclmulqdq`, `+avx512bf16`,
+`+avx512fp16`, `+gfni`, ...). Call sites gate them with the matching
+`SIMD::CPU.avx512?` / `avx512_vbmi2?` / `avx512_bf16?` predicate, currently
+only inside each dispatcher's `when .auto?` branch (see
+[TECH_DEBT.md](TECH_DEBT.md) item 3).
+
+**Track 1 has no AVX-512 at all.** `SIMD.add`, `find_byte`, `count_byte`,
+min/max, shifts, and the packed-mask operations top out at 256-bit AVX2;
+AVX-512 exists only in the Track 2–4 domain files and in generated compiler
+kernels.
+
+**In the compiler, AVX-512 is a rewrite pass, not a separate kernel.**
+`62`–`65_lower_x86_*.crfrag` emit AVX2 (VEX) asm; `75_evex.crfrag` rewrites
+VEX-only idioms into EVEX (`vpternlogd`, `vpcmp*` -> `k1` -> `vpmovm2*` with
+dead round-trip elimination) and fails the compile if any unmapped VEX-only
+mnemonic survives. `20_tier_detect.crfrag` decides which of `_avx512`,
+`_avx512_ext` (VBMI/VPOPCNTDQ/CD/VBMI2), and `_avx512_vnni` are emitted, along
+with the L1-cache bounds that keep wide stores out of memory-bound sizes.
+
 ### Namespace Isolation & Compile-Time Footprint
 - `src/simd/core.cr` declares `# :nodoc:` shells for `SIMD::Scalar`, `SIMD::X86`, and `SIMD::ARM`. Because every standalone domain requires `./core` first, reopening those internal namespaces never leaks implementation details into `crystal docs`.
 - `src/simd/runtime/validation.cr` houses `SIMD::Validation` (`bytesize_u64`, `regions_overlap?`, `validate_writable!`) plus the shared `packed_byte_count` and `validate_packed_mask!` helpers used by `packed_masks.cr` and standalone `compress.cr`.

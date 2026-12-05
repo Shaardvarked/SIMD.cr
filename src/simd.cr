@@ -8,12 +8,12 @@ require "./simd/backends/scalar/byte_search"
 
 {% if flag?(:x86_64) %}
   require "./simd/backends/x86/sse2"
-  require "./simd/backends/x86/sse2_numeric"
-  require "./simd/backends/x86/sse2_byte_search"
+  require "./simd/backends/x86/sse2/numeric"
+  require "./simd/backends/x86/sse2/byte_search"
   require "./simd/backends/x86/avx2"
-  require "./simd/backends/x86/avx2_numeric"
-  require "./simd/backends/x86/avx2_byte_search"
-  require "./simd/backends/x86/avx2_short_byte_search"
+  require "./simd/backends/x86/avx2/numeric"
+  require "./simd/backends/x86/avx2/byte_search"
+  require "./simd/backends/x86/avx2/short_byte_search"
   require "./simd/backends/x86/shift_reduce"
   require "./simd/backends/x86/extended_integer"
 {% elsif flag?(:aarch64) %}
