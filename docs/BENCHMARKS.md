@@ -8,7 +8,7 @@ reported for a workload that returns the wrong answer.
 Reproduce with:
 
 ```sh
-crystal run --release examples/benchmark.cr      # per-size, per-backend kernels
+crystal run --release examples/benchmark.cr      # per-size, per-backend kernels (byte search, SIMD::Quant)
 crystal run --release tools/bench_vs_autovec.cr  # kernels vs a plain auto-vectorizable loop
 ```
 
@@ -38,6 +38,9 @@ making a decision, and record a new environment header when you do.
   timing runs; a mismatch raises instead of printing a number.
 - `examples/benchmark.cr` reports nanoseconds per call at 19 sizes; the table
   below keeps four sizes (sub-vector, one/two vectors, cache-resident, 1 MiB).
+  It runs the `SIMD::Quant` dot products at the same 19 sizes and
+  `gemv_u8_i8_i32` at four shapes; that table keeps the same four sizes plus 16
+  and 128 elements, either side of where `Auto` switches kernels.
 - `tools/bench_vs_autovec.cr` reports nanoseconds per element for a 4 KiB and a
   1 MiB buffer.
 - No CPU frequency pinning, no core isolation, no thread pinning: treat small
@@ -68,6 +71,73 @@ Two things this table shows on purpose:
 - **Throughput is flat from L1 to 1 MiB**, which is what a streaming kernel
   should look like: about 0.02 ns/byte for `count` (~48 GB/s) and 0.027 ns/byte
   for `find last` on this core.
+
+## 8-bit dot products and GEMV: DotProd and I8MM (`examples/benchmark.cr`)
+
+`SIMD::Quant.dot_u8_i8` and `dot_i8_i8` take `n` elements per operand.
+`gemv_u8_i8_i32` multiplies a 64-row `UInt8` matrix by an `Int8` vector of `k`
+columns; at `k = 16,384` the matrix is 1 MiB. Lower is better, ns per call.
+
+- **Auto before**: the parent commit, where `Auto` ran the widening
+  `uxtl`/`sxtl` + `smlal` kernels.
+- **Auto after**: `Auto` running FEAT_I8MM `usdot` (`dot_u8_i8`,
+  `gemv_u8_i8_i32`) or FEAT_DotProd `sdot` (`dot_i8_i8`) from 64 bytes (dot) or
+  32 columns (gemv) up, and the widening kernel below that.
+- **NEON (widening)** and **Scalar**: explicit backends in the *after* build.
+  An explicit `NEON` never promotes to DotProd/I8MM, so it still runs the
+  widening kernel and should match *Auto before*. *Scalar* is a plain loop
+  that LLVM vectorizes on its own.
+
+The before and after binaries were run alternately, five times each. Each
+cell is the median of those five runs, and each run reports a median of five
+samples.
+
+| Size | Op | Scalar | NEON (widening) | Auto before | Auto after | Speedup |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 15 elements | `dot_u8_i8` | 4.1 | 4.2 | 4.2 | 4.2 | 1.0x |
+| 16 elements | `dot_u8_i8` | 2.8 | 2.1 | 2.1 | 2.6 | 0.8x |
+| 64 elements | `dot_u8_i8` | 4.3 | 3.5 | 3.6 | 3.3 | 1.1x |
+| 128 elements | `dot_u8_i8` | 8.0 | 4.5 | 4.5 | 3.6 | 1.2x |
+| 1 Ki elements | `dot_u8_i8` | 60.5 | 55.9 | 55.5 | 13.5 | 4.1x |
+| 1 Mi elements | `dot_u8_i8` | 61,297 | 92,426 | 91,944 | 16,603 | 5.5x |
+| 15 elements | `dot_i8_i8` | 4.5 | 4.3 | 4.4 | 4.2 | 1.0x |
+| 16 elements | `dot_i8_i8` | 2.6 | 2.1 | 2.4 | 2.6 | 0.9x |
+| 64 elements | `dot_i8_i8` | 3.5 | 3.5 | 3.8 | 3.5 | 1.1x |
+| 128 elements | `dot_i8_i8` | 4.6 | 4.5 | 4.8 | 4.0 | 1.2x |
+| 1 Ki elements | `dot_i8_i8` | 30.6 | 55.6 | 55.7 | 13.2 | 4.2x |
+| 1 Mi elements | `dot_i8_i8` | 31,181 | 92,622 | 92,038 | 16,716 | 5.5x |
+| 64 x 15 | `gemv_u8_i8_i32` | 88.1 | 93.0 | 92.4 | 92.0 | 1.0x |
+| 64 x 64 | `gemv_u8_i8_i32` | 237.6 | 103.2 | 102.6 | 43.8 | 2.3x |
+| 64 x 1,024 | `gemv_u8_i8_i32` | 3,314 | 2,549 | 2,550 | 455.1 | 5.6x |
+| 64 x 16,384 | `gemv_u8_i8_i32` | 53,102 | 45,777 | 45,995 | 9,459 | 4.9x |
+
+What this table shows:
+
+- **From 1 Ki elements (or columns) up, `sdot`/`usdot` are 4.1-5.6x faster
+  than the widening kernels.** One instruction replaces two widenings and four `smlal` per 16
+  bytes, and four independent accumulators (two per row in gemv) keep
+  consecutive dot instructions from waiting on each other.
+- **The widening kernel lost to the plain loop for `Int8 x Int8`.** LLVM's own
+  vectorization of the scalar `dot_i8_i8` loop (the *Scalar* column) ran 1.8x
+  faster than the hand-written widening kernel at 1 KiB. The DotProd kernel is
+  2.3x faster than that loop, and the I8MM `dot_u8_i8` kernel 4.5x.
+- **Below 64 bytes the old kernel stays.** A `@[TargetFeature]` kernel cannot
+  be inlined into the baseline dispatcher, but the widening kernel can, so a
+  short call pays for the call. Measured against the widening kernel, the dot
+  kernels mostly lost below 48 bytes (down to 0.74x), were roughly even at
+  48-63, and won from 64 (1.1x and up). The gemv micro-kernel lost at 16
+  columns (0.92x) and won from 32. `Auto` switches at those points, so short
+  inputs run the same kernel as before.
+- **The 16-element rows are dispatcher code placement, not the new kernel**,
+  which they never reach. The effect is about two cycles and goes both ways: in
+  the same builds, explicit `NEON` running the unchanged widening kernel got
+  0.5 ns *faster* (2.6 to 2.1 ns for `dot_u8_i8`), and `Scalar` 0.7 ns faster.
+- **The fallback is the old kernel.** With `SIMD_DISABLE_FEATURES=dotprod,i8mm`,
+  the after build's `Auto` matched the before build within 0.97-1.04x from 128
+  elements up, over five more interleaved runs.
+- GitHub's `macos-15` runners (Apple M1) have DotProd but no I8MM: there
+  `dot_i8_i8` takes the `sdot` kernel, and `dot_u8_i8` and `gemv_u8_i8_i32`
+  keep the widening kernels.
 
 ## Kernels vs LLVM auto-vectorization (`tools/bench_vs_autovec.cr`)
 

@@ -41,3 +41,50 @@ BYTES.each do |size|
     puts "  %-7s count:     %10.1f" % [backend.to_s, ns]
   end
 end
+
+# SIMD::Quant 8-bit dot products: `size` elements per operand, so a row is
+# directly comparable with the byte-search row of the same size.
+BYTES.each do |size|
+  u8 = Slice(UInt8).new(size) { |i| ((i &* 73 &+ 19) & 0xff).to_u8 }
+  i8_a = Slice(Int8).new(size) { |i| (((i &* 151 &+ 7) & 0xff) - 128).to_i8 }
+  i8_b = Slice(Int8).new(size) { |i| (((i &* 29 &+ 101) & 0xff) - 128).to_i8 }
+  iterations = size < 64 ? 100_000 : size <= 4096 ? 4000 : 40
+  puts "\n#{size} elements, #{iterations} repetitions per sample (ns/call, median of 5)"
+  ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+    expected = SIMD::Quant.dot_u8_i8(u8, i8_b, backend: SIMD::Backend::Scalar)
+    raise "incorrect dot_u8_i8" unless SIMD::Quant.dot_u8_i8(u8, i8_b, backend: backend) == expected
+    ns = measure(size, iterations) { SIMD::Quant.dot_u8_i8(u8, i8_b, backend: backend) }
+    puts "  %-7s dot_u8_i8: %10.1f" % [backend.to_s, ns]
+  end
+  ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+    expected = SIMD::Quant.dot_i8_i8(i8_a, i8_b, backend: SIMD::Backend::Scalar)
+    raise "incorrect dot_i8_i8" unless SIMD::Quant.dot_i8_i8(i8_a, i8_b, backend: backend) == expected
+    ns = measure(size, iterations) { SIMD::Quant.dot_i8_i8(i8_a, i8_b, backend: backend) }
+    puts "  %-7s dot_i8_i8: %10.1f" % [backend.to_s, ns]
+  end
+end
+
+# SIMD::Quant.gemv_u8_i8_i32 over 64 rows (a multiple of the 4-row
+# micro-kernel); `k` takes the byte-table sizes and 16384 makes A 1 MiB.
+GEMV_ROWS = 64
+[15, 64, 1024, 16_384].each do |k|
+  m = GEMV_ROWS
+  a = Slice(UInt8).new(m * k) { |i| ((i &* 73 &+ 19) & 0xff).to_u8 }
+  x = Slice(Int8).new(k) { |i| (((i &* 29 &+ 101) & 0xff) - 128).to_i8 }
+  y = Slice(Int32).new(m, 0)
+  expected = Slice(Int32).new(m, 0)
+  SIMD::Quant.gemv_u8_i8_i32(expected, a, x, m, k, backend: SIMD::Backend::Scalar)
+  bytes = m * k
+  iterations = bytes < 64 ? 100_000 : bytes <= 4096 ? 4000 : bytes < 1_048_576 ? 400 : 40
+  puts "\ngemv #{m}x#{k} (#{bytes} bytes of A), #{iterations} repetitions per sample (ns/call, median of 5)"
+  ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+    y.fill(0)
+    SIMD::Quant.gemv_u8_i8_i32(y, a, x, m, k, backend: backend)
+    raise "incorrect gemv_u8_i8_i32" unless y == expected
+    ns = measure(bytes, iterations) do
+      SIMD::Quant.gemv_u8_i8_i32(y, a, x, m, k, backend: backend)
+      y[m - 1]
+    end
+    puts "  %-7s gemv_u8_i8_i32: %10.1f" % [backend.to_s, ns]
+  end
+end

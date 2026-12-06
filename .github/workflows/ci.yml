@@ -244,7 +244,7 @@ jobs:
             fi
           fi
           if [ -z "$LLVM_OBJDUMP" ]; then
-            echo "ERROR: llvm-objdump (or llvm-objdump-*) is required for Track 4 x86-64/ARM64 --mattr=+bf16 disassembly and was not found in PATH" >&2
+            echo "ERROR: llvm-objdump (or llvm-objdump-*) is required for Track 4 x86-64/ARM64 --mattr=+bf16,+dotprod,+i8mm disassembly and was not found in PATH" >&2
             exit 1
           fi
           X86_DISASM="${{ runner.temp }}/track4-guards/guards.disasm"
@@ -260,8 +260,10 @@ jobs:
           crystal build --cross-compile --target aarch64-unknown-linux-gnu --warnings all --error-on-warnings \
             tools/probes/track4_arm64/native_conformance.cr -o "$ARM64_OBJ"
           ARM64_DISASM="${{ runner.temp }}/track4-guards/track4_arm64_probe.disasm"
-          "$LLVM_OBJDUMP" --mattr=+bf16 -d "${ARM64_OBJ}.o" > "$ARM64_DISASM"
-          for insn in fcvtl fcvtn shll bfcvtn bfdot cnt addp uzp1 fmls; do
+          # +dotprod,+i8mm: without them llvm-objdump does not decode the
+          # SIMD::Quant sdot/usdot kernels.
+          "$LLVM_OBJDUMP" --mattr=+bf16,+dotprod,+i8mm -d "${ARM64_OBJ}.o" > "$ARM64_DISASM"
+          for insn in fcvtl fcvtn shll bfcvtn bfdot cnt addp uzp1 fmls sdot usdot; do
             if ! grep -qE "\b${insn}\b" "$ARM64_DISASM"; then
               echo "ERROR: Missing expected ARM64 Track 4 instruction: ${insn}" >&2
               exit 1
@@ -270,7 +272,7 @@ jobs:
           python3 - "$ARM64_DISASM" << 'PYEOF'
           import re, sys
           asm = open(sys.argv[1]).read()
-          track4_re = re.compile(r'(HalfFloat|FP16|BF16|SIMD::Math|NEONDistances|NEONComplex|Distances|Complex)', re.I)
+          track4_re = re.compile(r'(HalfFloat|FP16|BF16|SIMD::Math|NEONDistances|NEONComplex|NEONQuant|Distances|Complex|Quant)', re.I)
           # Check inline-asm clobbers of callee-saved v8-v15 (d8-d15/q8-q15) without stp/str [sp save in Track 4 symbols
           sym_blocks = re.split(r'\n(?=[0-9a-f]+ <[^>]+>:)', asm)
           matched_symbols = 0
@@ -411,6 +413,15 @@ jobs:
       - name: Native ARM64 Track 4 specs (FEAT_BF16 masked)
         if: runner.os == 'Linux'
         run: SIMD_DISABLE_FEATURES=arm_bf16 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_*.cr --warnings all --error-on-warnings
+      # Every ARM64 runner: macos-15 (Apple M1) has DotProd but no I8MM, so
+      # it is the only lane where dot_i8_i8 runs sdot while dot_u8_i8 and
+      # gemv_u8_i8_i32 fall back to the widening kernels.
+      - name: Native ARM64 quant specs (DotProd masked)
+        run: SIMD_DISABLE_FEATURES=dotprod SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_quant_spec.cr --warnings all --error-on-warnings
+      - name: Native ARM64 quant specs (I8MM masked)
+        run: SIMD_DISABLE_FEATURES=i8mm SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_quant_spec.cr --warnings all --error-on-warnings
+      - name: Native ARM64 quant specs (DotProd and I8MM masked)
+        run: SIMD_DISABLE_FEATURES=dotprod,i8mm SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_quant_spec.cr --warnings all --error-on-warnings
       - name: Check existing manual NEON kernels against independent scalar oracles
         run: crystal run --release --warnings all --error-on-warnings tools/r15_manual_neon_conformance.cr
       - name: Check manual NEON masked-feature fallback
@@ -468,6 +479,10 @@ jobs:
         run: SIMD_DISABLE_FEATURES=arm_fp16 crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
       - name: Track 4 ARM64 conformance (BF16 disabled)
         run: SIMD_DISABLE_FEATURES=arm_bf16 crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
+      - name: Track 4 ARM64 conformance (DotProd disabled)
+        run: SIMD_DISABLE_FEATURES=dotprod crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
+      - name: Track 4 ARM64 conformance (I8MM disabled)
+        run: SIMD_DISABLE_FEATURES=i8mm crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
       - name: Track 4 ARM64 conformance (NEON disabled)
         run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
 

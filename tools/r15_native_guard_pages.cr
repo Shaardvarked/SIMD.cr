@@ -1,5 +1,6 @@
-# Native Linux AArch64 protected-memory contract test for generated NEON.
-# Standalone executable: --negative-read must crash on PROT_NONE.
+# Native Linux AArch64 protected-memory contract test for generated NEON,
+# the manual NEON kernels, and the SIMD::Quant DotProd/I8MM and widening
+# NEON kernels. Standalone executable: --negative-read must crash on PROT_NONE.
 # This program is NOT an x86/Apple runtime correctness test.
 require "../src/simd"
 require "c/sys/mman"
@@ -45,6 +46,11 @@ require "./probes/r15_neon/graphs"
     SPACE = PAGE * 2
     TOTAL = SPACE + PAGE * 2
     SIZES = [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1023, 1024, 1025, 2048]
+    # Every length up to 80 covers the widening kernels below the 64-byte
+    # (dot) and 32-column (gemv) DotProd/I8MM thresholds, each 16-byte
+    # remainder count after one 64-byte iteration, and each 32/16/tail split
+    # of the I8MM gemv micro-kernel; the rest add longer main loops.
+    QUANT_SIZES = (0..80).to_a + [95, 96, 97, 111, 112, 113, 127, 128, 129, 255, 256, 257, 1023, 1024, 1025, 2048]
     @@checks = 0_i64
 
     def self.checked(condition : Bool, context : String)
@@ -284,6 +290,64 @@ require "./probes/r15_neon/graphs"
       end
     end
 
+    def self.oracle_dot(a : Slice(UInt8) | Slice(Int8), b : Slice(Int8)) : Int32
+      acc = 0_i32
+      a.size.times { |i| acc = acc &+ (a[i].to_i32 &* b[i].to_i32) }
+      acc
+    end
+
+    # Deterministic patterns with an extreme in the last element, which a
+    # scalar tail or the final 16-byte block reads next to the guard page.
+    def self.fill_u8(dst : Bytes, seed : Int32) : Nil
+      dst.size.times { |i| dst[i] = ((i &* 73 &+ seed) & 0xff).to_u8 }
+      dst[-1] = 255_u8 unless dst.empty?
+    end
+
+    def self.fill_i8(dst : Slice(Int8), seed : Int32) : Nil
+      dst.size.times { |i| dst[i] = (((i &* 29 &+ seed) & 0xff) - 128).to_i8 }
+      dst[-1] = -128_i8 unless dst.empty?
+    end
+
+    # SIMD::Quant ready-made kernels with every operand flush against a
+    # PROT_NONE page: the DotProd/I8MM tiers under Auto (when the CPU has
+    # them and they are not masked), the widening kernels under NEON, and the
+    # scalar oracle path under Scalar. gemv uses m = 4 (the micro-kernel's
+    # last row touches the guard) and m = 5 (the single-row tail does).
+    def self.test_quant(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
+      mapped(n, edge) do |u8|
+        mapped(n, edge) do |a_raw|
+          mapped(n, edge) do |b_raw|
+            a = Slice(Int8).new(a_raw.to_unsafe.as(Pointer(Int8)), n)
+            b = Slice(Int8).new(b_raw.to_unsafe.as(Pointer(Int8)), n)
+            fill_u8(u8, 19)
+            fill_i8(a, 7)
+            fill_i8(b, 101)
+            checked(SIMD::Quant.dot_u8_i8(u8, b, backend: backend) == oracle_dot(u8, b), "quant dot_u8_i8/#{n}/#{edge}/#{backend}")
+            checked(SIMD::Quant.dot_i8_i8(a, b, backend: backend) == oracle_dot(a, b), "quant dot_i8_i8/#{n}/#{edge}/#{backend}")
+          end
+        end
+      end
+
+      {4, 5}.each do |m|
+        next if m * n > SPACE
+        mapped(m * n, edge) do |mat|
+          mapped(n, edge) do |x_raw|
+            mapped(m * 4, edge) do |y_raw|
+              x = Slice(Int8).new(x_raw.to_unsafe.as(Pointer(Int8)), n)
+              y = Slice(Int32).new(y_raw.to_unsafe.as(Pointer(Int32)), m)
+              fill_u8(mat, 43)
+              fill_i8(x, 211)
+              y.fill(0x5A5A_5A5A)
+              SIMD::Quant.gemv_u8_i8_i32(y, mat, x, m, n, backend: backend)
+              m.times do |r|
+                checked(y[r] == oracle_dot(mat[r * n, n], x), "quant gemv #{m}x#{n} row #{r}/#{edge}/#{backend}")
+              end
+            end
+          end
+        end
+      end
+    end
+
     def self.run : Nil
       backends = [SIMD::Backend::Scalar, SIMD::Backend::Auto]
       backends << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
@@ -298,7 +362,12 @@ require "./probes/r15_neon/graphs"
           end
         end
       end
-      puts "R15 NATIVE GUARD PASS: #{@@checks} protected memory assertions"
+      QUANT_SIZES.each do |n|
+        [:left, :right].each do |edge|
+          backends.each { |backend| test_quant(n, edge, backend) }
+        end
+      end
+      puts "R15 NATIVE GUARD PASS: #{@@checks} protected memory assertions; dotprod=#{SIMD::CPU.dotprod?} i8mm=#{SIMD::CPU.i8mm?}"
     end
 
     def self.negative : Nil

@@ -3,6 +3,8 @@
 #   crystal run --release tools/probes/track4_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=arm_fp16 crystal run --release tools/probes/track4_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=arm_bf16 crystal run --release tools/probes/track4_arm64/native_conformance.cr
+#   SIMD_DISABLE_FEATURES=dotprod crystal run --release tools/probes/track4_arm64/native_conformance.cr
+#   SIMD_DISABLE_FEATURES=i8mm crystal run --release tools/probes/track4_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=neon crystal run --release tools/probes/track4_arm64/native_conformance.cr
 #
 # Also cross-compiled in local verification for aarch64-unknown-linux-gnu.
@@ -386,6 +388,120 @@ require "../../../src/simd"
         SIMD::Complex.mul_f32(a, a, a)
       end
     end
+
+    # Every length to 130 covers the switch from the widening kernels to
+    # DotProd/I8MM at 64 bytes (dot) and 32 columns (gemv), each 16-byte
+    # remainder count after one and two 64-byte iterations, and each
+    # 32/16/tail split of the I8MM gemv micro-kernel.
+    QUANT_SIZES  = (0..130).to_a + [191, 192, 193, 255, 256, 257, 1023, 1024, 1025, 4111]
+    QUANT_GEMV_K = [0, 1, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 80, 95, 96, 97, 129, 255, 257]
+
+    # Independent wrapping Int32 oracle; does not call SIMD::Quant.
+    def self.oracle_dot(a : Slice(UInt8) | Slice(Int8), b : Slice(Int8)) : Int32
+      acc = 0_i32
+      a.size.times { |i| acc = acc &+ (a[i].to_i32 &* b[i].to_i32) }
+      acc
+    end
+
+    private def self.make_i8(len : Int32, seed : UInt32) : Slice(Int8)
+      Slice(Int8).new(len) { |i| (((i.to_u32 &* 151_u32 &+ seed) & 0xff_u32).to_i32 - 128).to_i8 }
+    end
+
+    # SIMD::Quant 8-bit dot products and gemv on the DotProd (`sdot`) and
+    # I8MM (`usdot`) tiers under Auto, the widening kernels under NEON, and
+    # the scalar path, against an independent oracle. Run once unmasked and
+    # once each with `dotprod` and `i8mm` masked.
+    def self.run_quant : Nil
+      backends = [SIMD::Backend::Scalar] + active_backends
+      QUANT_SIZES.each do |n|
+        u8_full = make_bytes(n + 3, 5_u32)
+        a_full = make_i8(n + 3, 17_u32)
+        b_full = make_i8(n + 3, 91_u32)
+        {0, 3}.each do |off|
+          u8 = u8_full[off, n]
+          a = a_full[off, n]
+          b = b_full[off, n]
+          want_u8 = oracle_dot(u8, b)
+          want_i8 = oracle_dot(a, b)
+          backends.each do |bk|
+            check(SIMD::Quant.dot_u8_i8(u8, b, backend: bk), want_u8, "Quant.dot_u8_i8 n=#{n} off=#{off} #{bk}")
+            check(SIMD::Quant.dot_i8_i8(a, b, backend: bk), want_i8, "Quant.dot_i8_i8 n=#{n} off=#{off} #{bk}")
+          end
+        end
+
+        # Extremes 0/255 x -128/127 cycled with coprime periods.
+        u8_ext = Slice(UInt8).new(n) { |i| i % 3 == 0 ? 0_u8 : 255_u8 }
+        i8_ext = Slice(Int8).new(n) { |i| i % 5 < 2 ? -128_i8 : 127_i8 }
+        i8_ext2 = Slice(Int8).new(n) { |i| i % 7 < 3 ? 127_i8 : -128_i8 }
+        want_u8 = oracle_dot(u8_ext, i8_ext)
+        want_i8 = oracle_dot(i8_ext, i8_ext2)
+        backends.each do |bk|
+          check(SIMD::Quant.dot_u8_i8(u8_ext, i8_ext, backend: bk), want_u8, "Quant.dot_u8_i8 extremes n=#{n} #{bk}")
+          check(SIMD::Quant.dot_i8_i8(i8_ext, i8_ext2, backend: bk), want_i8, "Quant.dot_i8_i8 extremes n=#{n} #{bk}")
+        end
+      end
+
+      # Past 2^32 inside every 32-bit accumulator lane, plus a scalar tail.
+      big = 4_194_319
+      u8_max = Slice(UInt8).new(big, 255_u8)
+      i8_min = Slice(Int8).new(big, -128_i8)
+      backends.each do |bk|
+        check(SIMD::Quant.dot_u8_i8(u8_max, i8_min, backend: bk), (big.to_i64 * -32_640_i64).to_i32!, "Quant.dot_u8_i8 lane wrap #{bk}")
+        check(SIMD::Quant.dot_i8_i8(i8_min, i8_min, backend: bk), (big.to_i64 * 16_384_i64).to_i32!, "Quant.dot_i8_i8 lane wrap #{bk}")
+      end
+
+      canary = 0x1357_2468_i32
+      {1, 3, 4, 5, 8, 9}.each do |m|
+        QUANT_GEMV_K.each do |k|
+          mat = make_bytes(m * k, (m * 31 + k).to_u32)
+          x = make_i8(k, k.to_u32)
+          want = Array(Int32).new(m) { |r| oracle_dot(mat[r * k, k], x) }
+          backends.each do |bk|
+            buf = Slice(Int32).new(m + 1, canary)
+            SIMD::Quant.gemv_u8_i8_i32(buf[0, m], mat, x, m, k, backend: bk)
+            m.times { |r| check(buf[r], want[r], "Quant.gemv_u8_i8_i32 #{m}x#{k} row #{r} #{bk}") }
+            check(buf[m], canary, "Quant.gemv_u8_i8_i32 #{m}x#{k} canary #{bk}")
+          end
+        end
+      end
+
+      check_raises(ArgumentError, "Quant.dot_u8_i8 length mismatch") do
+        SIMD::Quant.dot_u8_i8(Bytes.new(4), Slice(Int8).new(5, 0_i8))
+      end
+
+      run_quant_direct_kernels
+    end
+
+    # `Auto` enters the DotProd/I8MM kernels only from 64 bytes (dot) and 32
+    # columns (gemv), so call them directly at every length too: their
+    # shorter paths stay correct if those thresholds change.
+    def self.run_quant_direct_kernels : Nil
+      QUANT_SIZES.each do |n|
+        u8 = make_bytes(n, 29_u32)
+        a = make_i8(n, 53_u32)
+        b = make_i8(n, 211_u32)
+        if SIMD::CPU.i8mm?
+          sum, done = SIMD::ARM::NEONQuant.dot_u8_i8_neon_i8mm(u8.to_unsafe, b.to_unsafe, n)
+          check(done, n & ~15, "NEONQuant.dot_u8_i8_neon_i8mm done n=#{n}")
+          check(sum, oracle_dot(u8[0, done], b[0, done]), "NEONQuant.dot_u8_i8_neon_i8mm n=#{n}")
+        end
+        if SIMD::CPU.dotprod?
+          sum, done = SIMD::ARM::NEONQuant.dot_i8_i8_neon_dotprod(a.to_unsafe, b.to_unsafe, n)
+          check(done, n & ~15, "NEONQuant.dot_i8_i8_neon_dotprod done n=#{n}")
+          check(sum, oracle_dot(a[0, done], b[0, done]), "NEONQuant.dot_i8_i8_neon_dotprod n=#{n}")
+        end
+      end
+
+      return unless SIMD::CPU.i8mm?
+      out4 = StaticArray(Int32, 4).new(0_i32)
+      (16..256).step(16).each do |k|
+        mat = make_bytes(4 * k, k.to_u32)
+        x = make_i8(k, (k * 7).to_u32)
+        p = mat.to_unsafe
+        SIMD::ARM::NEONQuant.gemv4_u8_i8_neon_i8mm(p, p + k, p + 2 * k, p + 3 * k, x.to_unsafe, k.to_i64, out4.to_unsafe)
+        4.times { |r| check(out4[r], oracle_dot(mat[r * k, k], x), "NEONQuant.gemv4_u8_i8_neon_i8mm k=#{k} row #{r}") }
+      end
+    end
   end
 
   Track4Arm64Check.run_wave2_half_float
@@ -393,7 +509,8 @@ require "../../../src/simd"
   Track4Arm64Check.run_wave3_math
   Track4Arm64Check.run_wave4_distances
   Track4Arm64Check.run_wave4_complex
-  puts "TRACK4 ARM64 NATIVE CONFORMANCE PASS: #{Track4Arm64Check.checks} checks; neon=#{SIMD::CPU.features.neon?} arm_fp16=#{SIMD::CPU.arm_fp16?} arm_bf16=#{SIMD::CPU.arm_bf16?}"
+  Track4Arm64Check.run_quant
+  puts "TRACK4 ARM64 NATIVE CONFORMANCE PASS: #{Track4Arm64Check.checks} checks; neon=#{SIMD::CPU.features.neon?} arm_fp16=#{SIMD::CPU.arm_fp16?} arm_bf16=#{SIMD::CPU.arm_bf16?} dotprod=#{SIMD::CPU.dotprod?} i8mm=#{SIMD::CPU.i8mm?}"
 {% else %}
   abort "Track 4 ARM64 native conformance requires aarch64"
 {% end %}

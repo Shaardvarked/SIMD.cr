@@ -44,6 +44,29 @@ private def make_i8_data(n : Int32, seed : UInt32) : Slice(Int8)
   end
 end
 
+# Lengths below, at and around every block size the NEON kernels use: the
+# 16-byte vector, the DotProd/I8MM 64-byte main loop (also the length where
+# `Auto` switches to it) and its 16-byte remainder blocks, and the I8MM gemv
+# 32-column loop, each with a scalar tail.
+private QUANT_DOT_LENGTHS = [
+  0, 1, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 79, 80, 81,
+  95, 96, 97, 111, 112, 113, 127, 128, 129, 191, 192, 193, 255, 256, 257, 513,
+]
+
+# Lengths with a non-empty scalar tail or a partial 64-byte block, for the
+# extreme-value cases.
+private QUANT_EXTREME_LENGTHS = [2, 8, 15, 16, 17, 31, 32, 33, 48, 63, 64, 65, 80, 112, 127, 128, 129, 193]
+
+# Cycles the UInt8 extremes 0 and 255 against the Int8 extremes -128 and 127
+# with periods 3 and 5, so every lane of every block sees every pairing.
+private def make_u8_extremes(n : Int32) : Slice(UInt8)
+  Slice(UInt8).new(n) { |i| i % 3 == 0 ? 0_u8 : 255_u8 }
+end
+
+private def make_i8_extremes(n : Int32, phase : Int32) : Slice(Int8)
+  Slice(Int8).new(n) { |i| (i + phase) % 5 < 2 ? -128_i8 : 127_i8 }
+end
+
 private def make_quant_f32_data(n : Int32, seed : Int32) : Slice(Float32)
   Slice(Float32).new(n) do |i|
     (((i * 37 + seed * 19) % 257) - 128).to_f32 * 0.03125_f32
@@ -53,9 +76,7 @@ end
 describe SIMD::Quant do
   describe "dot_u8_i8" do
     it "matches exact reference across lengths and unaligned offsets on all backends" do
-      lengths = [0, 1, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 191, 192, 193, 257, 513]
-
-      lengths.each do |n|
+      QUANT_DOT_LENGTHS.each do |n|
         a_full = make_u8_data(n + 7, 0x1122_3344_u32 &+ n.to_u32)
         b_full = make_i8_data(n + 7, 0x5566_7788_u32 &+ n.to_u32)
 
@@ -72,7 +93,7 @@ describe SIMD::Quant do
     end
 
     it "has zero Int16 saturation bugs at extreme 255 * -128 and 255 * 127 pairs" do
-      [2, 8, 16, 32, 64, 128, 193].each do |n|
+      QUANT_EXTREME_LENGTHS.each do |n|
         a_max = Slice(UInt8).new(n, 255_u8)
         b_min = Slice(Int8).new(n, -128_i8)
         b_max = Slice(Int8).new(n, 127_i8)
@@ -86,6 +107,19 @@ describe SIMD::Quant do
       end
     end
 
+    it "matches the reference on mixed 0 / 255 x -128 / 127 extremes in every lane" do
+      QUANT_EXTREME_LENGTHS.each do |n|
+        a = make_u8_extremes(n)
+        [0, 1, 2].each do |phase|
+          b = make_i8_extremes(n, phase)
+          expected = ref_dot_u8_i8(a, b)
+          quant_active_backends.each do |backend|
+            SIMD::Quant.dot_u8_i8(a, b, backend: backend).should eq(expected)
+          end
+        end
+      end
+    end
+
     it "wraps Int32 identically across all backends on large accumulations" do
       n = 100_003
       a = Slice(UInt8).new(n, 255_u8)
@@ -95,6 +129,20 @@ describe SIMD::Quant do
 
       quant_active_backends.each do |backend|
         SIMD::Quant.dot_u8_i8(a, b, backend: backend).should eq(expected)
+      end
+    end
+
+    it "wraps inside every 32-bit accumulator lane, not only in the final sum" do
+      # 2^22 + 15 elements: each of the 16 usdot lanes collects n / 16
+      # products of 255 * +-127/128, well past 2^32, plus a scalar tail.
+      n = 4_194_319
+      a = Slice(UInt8).new(n, 255_u8)
+      [127_i8, -128_i8].each do |v|
+        b = Slice(Int8).new(n, v)
+        expected = (n.to_i64 * 255_i64 * v.to_i64).to_i32!
+        quant_active_backends.each do |backend|
+          SIMD::Quant.dot_u8_i8(a, b, backend: backend).should eq(expected)
+        end
       end
     end
 
@@ -113,9 +161,7 @@ describe SIMD::Quant do
 
   describe "dot_i8_i8" do
     it "matches exact reference across lengths and unaligned offsets on all backends" do
-      lengths = [0, 1, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 191, 192, 193, 257, 513]
-
-      lengths.each do |n|
+      QUANT_DOT_LENGTHS.each do |n|
         a_full = make_i8_data(n + 7, 0xCAFE_BABE_u32 &+ n.to_u32)
         b_full = make_i8_data(n + 7, 0xDEAD_BEEF_u32 &+ n.to_u32)
 
@@ -132,7 +178,7 @@ describe SIMD::Quant do
     end
 
     it "has zero saturation or bias bugs at -128 * -128, -128 * 127, and 127 * 127" do
-      [2, 8, 16, 32, 64, 128, 193].each do |n|
+      QUANT_EXTREME_LENGTHS.each do |n|
         v_min = Slice(Int8).new(n, -128_i8)
         v_max = Slice(Int8).new(n, 127_i8)
 
@@ -158,6 +204,30 @@ describe SIMD::Quant do
 
       quant_active_backends.each do |backend|
         SIMD::Quant.dot_i8_i8(a, b, backend: backend).should eq(expected)
+      end
+    end
+
+    it "matches the reference on mixed -128 / 127 extremes in every lane" do
+      QUANT_EXTREME_LENGTHS.each do |n|
+        a = make_i8_extremes(n, 0)
+        [1, 2, 3].each do |phase|
+          b = make_i8_extremes(n, phase)
+          expected = ref_dot_i8_i8(a, b)
+          quant_active_backends.each do |backend|
+            SIMD::Quant.dot_i8_i8(a, b, backend: backend).should eq(expected)
+          end
+        end
+      end
+    end
+
+    it "wraps inside every 32-bit accumulator lane, not only in the final sum" do
+      # 2^22 + 15 elements of -128 * -128: each of the 16 sdot lanes collects
+      # n / 16 products of 16384, past 2^32, plus a scalar tail.
+      n = 4_194_319
+      a = Slice(Int8).new(n, -128_i8)
+      expected = (n.to_i64 * 16_384_i64).to_i32!
+      quant_active_backends.each do |backend|
+        SIMD::Quant.dot_i8_i8(a, a, backend: backend).should eq(expected)
       end
     end
 
@@ -336,13 +406,25 @@ describe SIMD::Quant do
         {3, 33},
         {4, 7},
         {4, 8},
+        {4, 15},
         {4, 16},
+        {4, 17},
+        {4, 31},
         {4, 32},
+        {4, 33},
+        {4, 47},
+        {4, 48},
+        {4, 49},
         {4, 64},
         {4, 65},
+        {6, 80},
+        {8, 96},
+        {5, 112},
         {5, 129},
         {7, 130},
         {9, 63},
+        {11, 255},
+        {4, 256},
         {12, 193},
       ]
 
@@ -372,6 +454,35 @@ describe SIMD::Quant do
       x = Slice(Int8).new(k, -128_i8)
       expected = (k.to_i64 * 255_i64 * -128_i64).to_i32!
 
+      quant_active_backends.each do |backend|
+        y = Slice(Int32).new(m, 0_i32)
+        SIMD::Quant.gemv_u8_i8_i32(y, a, x, m, k, backend: backend)
+        m.times { |r| y[r].should eq(expected) }
+      end
+    end
+
+    it "matches row-wise references on mixed 0 / 255 x -128 / 127 extremes" do
+      [{4, 16}, {4, 33}, {5, 48}, {7, 63}, {6, 97}, {9, 131}].each do |m, k|
+        # Shift the UInt8 pattern per row so the rows differ.
+        a = Slice(UInt8).new(m * k) { |i| (i // k + i % k) % 3 == 0 ? 0_u8 : 255_u8 }
+        x = make_i8_extremes(k, m)
+        expected = Array(Int32).new(m) { |r| ref_dot_u8_i8(a[r * k, k], x) }
+        quant_active_backends.each do |backend|
+          y = Slice(Int32).new(m, 0_i32)
+          SIMD::Quant.gemv_u8_i8_i32(y, a, x, m, k, backend: backend)
+          m.times { |r| y[r].should eq(expected[r]) }
+        end
+      end
+    end
+
+    it "wraps inside every 32-bit accumulator lane of the micro-kernel and tail row" do
+      # k = 2^20 + 15: each of a row's 8 usdot lanes collects k / 8 products
+      # of 255 * -128, past 2^32. Row 4 takes the single-row tail path.
+      m = 5
+      k = 1_048_591
+      a = Slice(UInt8).new(m * k, 255_u8)
+      x = Slice(Int8).new(k, -128_i8)
+      expected = (k.to_i64 * 255_i64 * -128_i64).to_i32!
       quant_active_backends.each do |backend|
         y = Slice(Int32).new(m, 0_i32)
         SIMD::Quant.gemv_u8_i8_i32(y, a, x, m, k, backend: backend)

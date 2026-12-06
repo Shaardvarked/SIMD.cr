@@ -127,24 +127,6 @@ into `--check`, or the spike's negative result is written down.
 
 ## P2-B — AArch64 extensions the hardware has but the library does not use
 
-### P2-B1. DotProd and I8MM in the ready-made `SIMD::Quant` NEON kernels
-
-`dot_u8_i8`, `dot_i8_i8` and `gemv_u8_i8_i32` on NEON widen with
-`uxtl`/`sxtl` + `smlal`, although `SIMD::CPU` already detects DotProd and I8MM
-and `compile_family` already emits `sdot`/`usdot` tiers for 8-bit `dot_widen`.
-Reproduction: `grep -nE 'sdot|udot|usdot' src/simd/backends/arm/neon/quant.cr`
-prints nothing.
-
-**Fix.** `sdot` (DotProd) for `dot_i8_i8`; `usdot` (I8MM) for `dot_u8_i8` and
-`gemv_u8_i8_i32`. Keep the current kernels as the fallback when a feature is
-absent or masked (`SIMD_DISABLE_FEATURES=dotprod` / `i8mm`). The results are
-wrapping `Int32` sums, which do not depend on summation order, so every path
-stays bit-exact with the scalar oracle.
-
-**Done when:** parity specs pass with each feature present and masked, the
-native guard-page runner and ARM64 conformance probe cover the new tails, and
-`docs/BENCHMARKS.md` records the Apple M5 Pro speedup.
-
 ### P2-B2. Spike: SME/SME2 for matrix-shaped operations
 
 **Idea, not yet a plan.** Measured on the Apple M5 Pro: FEAT_SME, SME2 and

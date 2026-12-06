@@ -26,6 +26,9 @@ for(const mask of ['', 'neon']){
  const match=/R15 NATIVE GUARD PASS: (\d+) protected memory assertions/.exec(q.r.stdout||'');
  if(q.r.status!==0||q.r.error||q.r.signal||!match||Number(match[1])===0)throw Error('R15 protected memory native run failed: '+label);
  q.info.checks=Number(match[1]);q.info.feature_mask=mask;
+ // Whether the SIMD::Quant DotProd/I8MM kernels ran under Auto in this run.
+ const ext=/dotprod=(true|false) i8mm=(true|false)/.exec(q.r.stdout||'');
+ q.info.dotprod=ext?.[1]==='true';q.info.i8mm=ext?.[2]==='true';
 }
 fs.writeFileSync(path.join(out,'results.json'),JSON.stringify({status:'pass',platform:process.platform,arch:process.arch,records},null,2)+'\n');
 console.log('R15 NATIVE GUARD PASS: Linux ARM64 with confirmed fault control and NEON suppression');
