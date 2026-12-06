@@ -90,7 +90,6 @@ token, and the README documents it next to `SIMD_DISABLE_FEATURES`.
 | Item | Evidence / location | Fix |
 | --- | --- | --- |
 | `supported_backends` omits the exact tiers while `supported?` accepts them | `src/simd/core.cr` | Document the asymmetry, or add `SIMD.supported_tiers` |
-| Version string lives in four places, only two are checked | `shard.yml`, `src/simd/core.cr`, `README.md`, `docs/API.md`; `spec/version_spec.cr` cross-checks only `shard.yml` | Extend the version spec to assert the README and API.md strings, so a release cannot ship stale docs |
 | `docs/BENCHMARKS.md` has no x86-64 numbers | Only an Apple M5 Pro environment header is recorded | Collect SSE2/AVX2/AVX-512 rows on real x86 hardware with the same header; P1-1 makes the AVX-512-vs-AVX2 comparison possible per call |
 | Owner roles are placeholders | `docs/TECH_DEBT.md` owner column | Add `.github/CODEOWNERS` with real handles and replace the role names |
 
