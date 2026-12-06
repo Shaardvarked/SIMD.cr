@@ -125,6 +125,50 @@ Time-box the spike; if it is noisy, drop it and record the negative result in
 **Done when:** either the probe runs clean across all 37 fragments and is wired
 into `--check`, or the spike's negative result is written down.
 
+## P2-B — AArch64 extensions the hardware has but the library does not use
+
+### P2-B1. DotProd and I8MM in the ready-made `SIMD::Quant` NEON kernels
+
+`dot_u8_i8`, `dot_i8_i8` and `gemv_u8_i8_i32` on NEON widen with
+`uxtl`/`sxtl` + `smlal`, although `SIMD::CPU` already detects DotProd and I8MM
+and `compile_family` already emits `sdot`/`usdot` tiers for 8-bit `dot_widen`.
+Reproduction: `grep -nE 'sdot|udot|usdot' src/simd/backends/arm/neon/quant.cr`
+prints nothing.
+
+**Fix.** `sdot` (DotProd) for `dot_i8_i8`; `usdot` (I8MM) for `dot_u8_i8` and
+`gemv_u8_i8_i32`. Keep the current kernels as the fallback when a feature is
+absent or masked (`SIMD_DISABLE_FEATURES=dotprod` / `i8mm`). The results are
+wrapping `Int32` sums, which do not depend on summation order, so every path
+stays bit-exact with the scalar oracle.
+
+**Done when:** parity specs pass with each feature present and masked, the
+native guard-page runner and ARM64 conformance probe cover the new tails, and
+`docs/BENCHMARKS.md` records the Apple M5 Pro speedup.
+
+### P2-B2. Spike: SME/SME2 for matrix-shaped operations
+
+**Idea, not yet a plan.** Measured on the Apple M5 Pro: FEAT_SME, SME2 and
+SME2p1 with a 512-bit streaming vector length, and no FEAT_SME_FA64, so NEON is
+illegal inside streaming mode and a kernel is pure streaming SVE + SME between
+`smstart`/`smstop`. The official Crystal builds bundle LLVM 15.0.7, which
+assembles SME but not SME2; Crystal linked against LLVM 23.1.4 assembled and
+ran an SME2 multi-vector `fmla`. Any SME2 code must therefore be gated on
+`compare_versions(Crystal::LLVM_VERSION, "16.0.0") >= 0` (or emitted as `.inst`
+words) so the shard still builds on LLVM 15.
+
+Candidates are matrix-shaped only: `LinAlg.gemm_f32`/`gemm_f64` (`fmopa`; the
+M5 Pro has SME_F64F64) and `Quant.gemv_u8_i8_i32` (8-bit outer products).
+
+**Risk.** No GitHub-hosted ARM runner has SME, so the kernels would be
+verified only on local hardware; `smstart`/`smstop` add a fixed cost per call;
+float results differ from the NEON kernels within tolerance because the
+accumulation order differs. A new tier also needs P1-2's tier reporting to
+show which path ran.
+
+**Done when:** one `fmopa` f32 `gemm` kernel has been measured against the NEON
+`gemm` at a few sizes and the decision, positive or negative, is recorded in
+`docs/BENCHMARKS.md` and `docs/TECH_DEBT.md`. Start after P2-B1.
+
 ## P3 — Trigger-based, do not start early
 
 - **Generate per-tier kernels from one op spec** instead of hand-writing each
