@@ -21,6 +21,7 @@ module SIMD
   # may overlap one another. All preconditions are checked before the first
   # write, including the writable destination and feature-gate check.
   def self.select_byte_range(dst : Bytes, input : Bytes, low : UInt8, high : UInt8, yes : Bytes, no : Bytes, *, backend : Backend = Backend::Auto) : Int32?
+    CPU.validate!(backend)
     raise ArgumentError.new("invalid byte range") if low > high
     unless dst.size == input.size && dst.size == yes.size && dst.size == no.size
       raise ArgumentError.new("length mismatch")

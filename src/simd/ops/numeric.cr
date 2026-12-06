@@ -80,6 +80,7 @@ module SIMD
   # P04-D: SSSE3/SSE4.1 are optional 128-bit x86 features, independent of
   # AVX2 eligibility. Explicit SSE2 always uses the SSE2-only reference path.
   def self.abs_wrapping(dst : Slice(Int16), src : Slice(Int16), *, backend : Backend = Backend::Auto) : Nil
+    CPU.validate!(backend)
     raise ArgumentError.new("length mismatch") unless dst.size == src.size
     validate_numeric_alias!(dst, src)
     selected = CPU.resolve(backend, dst.size, 8)
@@ -115,6 +116,7 @@ module SIMD
   macro extended_minmax_public(type)
     {% for name in [:min, :max] %}
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+        CPU.validate!(backend)
         validate_numeric!(dst, a, b)
         selected = CPU.resolve(backend, dst.size, 4)
         case selected

@@ -555,9 +555,14 @@ describe "Compiler compile-time diagnostics coverage" do
           expected: "unsupported register pressure: widened/byte zero invariant",
         }
       {% elsif flag?(:aarch64) %}
-        # NEON 54_alloc_fixed.crfrag:5 (7 hoisted params + 2 lookup64 tables = 7 + 9 = 16 -> sum_acc >= 16)
+        # NEON 54_alloc_fixed.crfrag (7 hoisted params + 6 lookup64 tables at 4 registers each
+        # plus 1 shared = 7 + 25 = 32 NEON registers -> no register left for sum_acc)
         t64_0 = DiagnosticProbe.lookup64_table(0)
         t64_1 = DiagnosticProbe.lookup64_table(1)
+        t64_2 = DiagnosticProbe.lookup64_table(2)
+        t64_3 = DiagnosticProbe.lookup64_table(3)
+        t64_4 = DiagnosticProbe.lookup64_table(4)
+        t64_5 = DiagnosticProbe.lookup64_table(5)
         cases << {
           tag: "pressure_alloc_fixed_neon_acc",
           src: <<-CR,
@@ -577,7 +582,11 @@ describe "Compiler compile-time diagnostics coverage" do
                 v6 = add_wrap(v5, :p6)
                 a = lookup64(v6, #{t64_0})
                 b = lookup64(a, #{t64_1})
-                sum_widen(b)
+                c = lookup64(b, #{t64_2})
+                d = lookup64(c, #{t64_3})
+                e = lookup64(d, #{t64_4})
+                f = lookup64(e, #{t64_5})
+                sum_widen(f)
               end
             end
           CR

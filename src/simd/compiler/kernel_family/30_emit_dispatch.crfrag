@@ -82,6 +82,10 @@
     # Author's ABI declaration is preserved verbatim, regardless of graph
     # reachability, node scheduling or selected backend.
     def self.{{name.id}}({% for param, type in params %}{{param.id}} : {{type}}, {% end %}*, backend : SIMD::Backend = SIMD::Backend::Auto) : {% if terminal == "first_match" %}Int32?{% elsif terminal == "count_match" %}Int32{% elsif terminal == "any_match" || terminal == "all_match" %}Bool{% elsif terminal == "sum_wrap" %}{{element_type}}{% elsif terminal == "sum_widen" || terminal == "dot_widen" %}{% if element_type_norm.starts_with?("Int") || byte_mixed %}Int64{% else %}UInt64{% end %}{% elsif terminal == "min_reduce" || terminal == "max_reduce" %}{{element_type}}?{% elsif terminal == "sum_float" || terminal == "dot_float" %}{{element_type}}{% else %}Nil{% end %}
+      # Rule 1 of the shared error contract (docs/API.md section 2): an
+      # unsupported explicit backend is rejected before any buffer check, so the
+      # precedence never depends on the graph's shape. Auto never raises here.
+      SIMD::CPU.validate!(backend)
       # The buffer arguments each validator checks, in declaration order:
       # destinations (dst and dst_<name>) and the extra sources read beside
       # input (every other Bytes or Slice parameter).

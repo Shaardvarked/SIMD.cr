@@ -110,7 +110,7 @@ Read once at process startup to suppress detected features for reproducible fall
 
 All public APIs perform **atomic pre-write validation** before mutating any destination byte (including on empty slices where applicable):
 
-- **Backend validation:** Selecting an unsupported explicit `backend` raises `ArgumentError` (even when input lengths are small or mismatched, such as in `equal_bytes?`).
+- **Backend validation:** Selecting an unsupported explicit `backend` raises `ArgumentError` before any argument check (even when input lengths are small or mismatched, such as in `equal_bytes?`).
 - **Length mismatches & negative lengths:** Negative slice lengths raise `ArgumentError`. Equal-length operations raise `ArgumentError` on length mismatch (except `equal_bytes?`, which returns `false`, and variable-output APIs such as `compress`, `expand`, `Base64.encode`/`decode`, `JSON.index_structural`, and `Complex.magnitude_sq_*` which enforce their documented capacity/ratio rules).
 - **Read-only destination slices:** All mutating APIs unconditionally raise `ArgumentError` (`"destination slice is read-only"`) when `dst.read_only? == true`, even when `dst.size == 0` (matching Crystal stdlib `Slice#fill` / `Slice#copy_from`).
 - **Aliasing & overlap rules:**

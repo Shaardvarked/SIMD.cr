@@ -193,7 +193,7 @@ private module R74Probe
       env = {"CRYSTAL_PATH" => "#{SRC_PATH}#{Process::PATH_DELIMITER}#{cp_io.to_s.strip}"}
       stdout = IO::Memory.new
       stderr = IO::Memory.new
-      status = Process.run("crystal", ["build", "--no-codegen", path], env: env, output: stdout, error: stderr)
+      status = Process.run("crystal", CompileProbe.args(["build", "--no-codegen", path]), env: env, output: stdout, error: stderr)
       {status.exit_code, stdout.to_s, stderr.to_s, path}
     ensure
       File.delete(path) if File.exists?(path)

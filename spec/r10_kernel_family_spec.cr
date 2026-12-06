@@ -54,8 +54,10 @@ describe "R10 checked generated SIMD families" do
       SIMD::X86::GeneratedFamily.r10_byte_union(destination, input, 200_u8, 10_u8, yes, no)
     end
     destination.all?(&.== 0x77_u8).should be_true
-    expect_raises(ArgumentError, /unsupported/) do
-      SIMD::X86::GeneratedFamily.r10_byte_union(destination, input, 10_u8, 200_u8, yes, no, backend: SIMD::Backend::NEON)
+    # NEON and the x86 tiers are mutually exclusive, so some tier is always unsupported.
+    unsupported = SIMD::Backend.values.find { |b| !SIMD::CPU.supported?(b) }.not_nil!
+    expect_raises(ArgumentError, /unsupported SIMD backend for this CPU/) do
+      SIMD::X86::GeneratedFamily.r10_byte_union(destination, input, 10_u8, 200_u8, yes, no, backend: unsupported)
     end
     destination.all?(&.== 0x77_u8).should be_true
     readonly = Slice(UInt8).new(destination.to_unsafe, destination.size, read_only: true)

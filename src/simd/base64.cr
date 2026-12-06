@@ -138,11 +138,11 @@ module SIMD::Base64
   end
 
   private def self.encode_impl(dst : Bytes, src : Bytes, *, urlsafe : Bool, padding : Bool, backend : Backend) : Int32
+    CPU.validate!(backend)
     SIMD::Validation.validate_writable!(dst)
     raise ArgumentError.new("destination must not overlap source") if SIMD::Validation.regions_overlap?(dst, src)
     req = encoded_size(src.size, padding: padding)
     raise ArgumentError.new("destination buffer too small (need #{req}, got #{dst.size})") if dst.size < req
-    CPU.validate!(backend)
     return 0 if src.empty?
 
     dst_ptr = dst.to_unsafe
@@ -256,9 +256,9 @@ module SIMD::Base64
   end
 
   private def self.decode_impl(dst : Bytes, src : Bytes, *, urlsafe : Bool, backend : Backend) : Int32
+    CPU.validate!(backend)
     SIMD::Validation.validate_writable!(dst)
     raise ArgumentError.new("destination must not overlap source") if SIMD::Validation.regions_overlap?(dst, src)
-    CPU.validate!(backend)
     return 0 if src.empty?
 
     full_body_len, tail_chars, out_len = parse_decode_layout(src)

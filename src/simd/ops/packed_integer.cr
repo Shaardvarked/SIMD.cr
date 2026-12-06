@@ -25,6 +25,7 @@ end
 module SIMD
   {% for type in [Int32, UInt32] %}
     def self.mul(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+      CPU.validate!(backend)
       validate_numeric!(dst, a, b)
       selected = CPU.resolve(backend, dst.size, 4)
       {% if flag?(:x86_64) %}
@@ -42,6 +43,7 @@ module SIMD
   {% for type, wide in {Int16 => Int32, UInt16 => UInt32} %}
     # High 16 bits of the exact signed/unsigned 32-bit product.
     def self.mul_high(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+      CPU.validate!(backend)
       validate_numeric!(dst, a, b)
       selected = CPU.resolve(backend, dst.size, 8)
       {% if flag?(:x86_64) %}
@@ -53,6 +55,7 @@ module SIMD
 
     # Exact products. Different-width output may not overlap either input.
     def self.mul_widened(dst : Slice({{wide}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+      CPU.validate!(backend)
       raise ArgumentError.new("length mismatch") unless dst.size == a.size && a.size == b.size
       validate_writable!(dst)
       raise ArgumentError.new("widening destination overlaps input") if regions_overlap?(dst, a) || regions_overlap?(dst, b)
@@ -68,6 +71,7 @@ module SIMD
   {% for source, target in {Int16 => Int8, UInt16 => UInt8} %}
     # Clamp to the destination range in logical input order. No alias is allowed.
     def self.narrow_saturating(dst : Slice({{target}}), src : Slice({{source}}), *, backend : Backend = Backend::Auto) : Nil
+      CPU.validate!(backend)
       raise ArgumentError.new("length mismatch") unless dst.size == src.size
       validate_writable!(dst)
       raise ArgumentError.new("narrowing destination overlaps input") if regions_overlap?(dst, src)

@@ -77,6 +77,7 @@ module SIMD
     # into `dst[0...selected]`. Leaves `dst[selected...]` strictly untouched (R8).
     # Exact in-place `dst.to_unsafe == src.to_unsafe` is supported; partial overlap raises.
     def self.compress(dst : Slice({{elem_type}}), src : Slice({{elem_type}}), mask : Bytes, *, backend : Backend = Backend::Auto) : Int32
+      CPU.validate!(backend)
       # R16: Atomic pre-write validation unconditionally before any empty? early return.
       validate_writable!(dst)
       validate_packed_mask!(mask, src.size)
@@ -86,7 +87,6 @@ module SIMD
       end
       selected = count_mask_bits(mask)
       raise ArgumentError.new("destination too small for compressed output") if dst.size < selected
-      CPU.validate!(backend)
       return 0 if src.size == 0 || selected == 0
 
       dst_ptr = dst.to_unsafe.as(Pointer({{raw_type}}))
@@ -179,8 +179,8 @@ module SIMD
 
     # Allocating convenience wrapper for `SIMD.compress`.
     def self.compress_copy(src : Slice({{elem_type}}), mask : Bytes, *, backend : Backend = Backend::Auto) : Slice({{elem_type}})
-      validate_packed_mask!(mask, src.size)
       CPU.validate!(backend)
+      validate_packed_mask!(mask, src.size)
       selected = count_mask_bits(mask)
       dst = Slice({{elem_type}}).new(selected, {{elem_type}}.zero)
       compress(dst, src, mask, backend: backend) if selected > 0
@@ -191,6 +191,7 @@ module SIMD
     # packed bit in `mask` is 1, deterministically writing `0` (`0.0`) to masked-off lanes.
     # Rejects any overlap between `dst` and `src` or `mask` (R16).
     def self.expand(dst : Slice({{elem_type}}), src : Slice({{elem_type}}), mask : Bytes, *, backend : Backend = Backend::Auto) : Int32
+      CPU.validate!(backend)
       # R16: Atomic pre-write validation unconditionally before any empty? early return.
       validate_writable!(dst)
       validate_packed_mask!(mask, dst.size)
@@ -198,7 +199,6 @@ module SIMD
       raise ArgumentError.new("destination must not overlap source") if regions_overlap?(dst, src)
       needed = count_mask_bits(mask)
       raise ArgumentError.new("source too small for expanded output") if src.size < needed
-      CPU.validate!(backend)
       return 0 if dst.size == 0
 
       dst_ptr = dst.to_unsafe.as(Pointer({{raw_type}}))
@@ -269,6 +269,7 @@ module SIMD
 
     # Allocating convenience wrapper for `SIMD.expand`.
     def self.expand_copy(src : Slice({{elem_type}}), mask : Bytes, size : Int32? = nil, *, backend : Backend = Backend::Auto) : Slice({{elem_type}})
+      CPU.validate!(backend)
       resolved_size = if size.nil?
                         raise ArgumentError.new("slice length must be non-negative") if mask.size < 0
                         total_bits = mask.size.to_i64 * 8_i64
@@ -283,7 +284,6 @@ module SIMD
       raise ArgumentError.new("slice length must be non-negative") if src.size < 0
       needed = count_mask_bits(mask)
       raise ArgumentError.new("source too small for expanded output") if src.size < needed
-      CPU.validate!(backend)
       dst = Slice({{elem_type}}).new(resolved_size, {{elem_type}}.zero)
       expand(dst, src, mask, backend: backend) if resolved_size > 0
       dst

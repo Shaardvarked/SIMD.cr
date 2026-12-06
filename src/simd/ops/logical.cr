@@ -14,6 +14,7 @@ end
 module SIMD
   {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] %}
     def self.bit_not(dst : Slice({{type}}), src : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+      CPU.validate!(backend)
       raise ArgumentError.new("length mismatch") unless dst.size == src.size
       validate_numeric_alias!(dst, src)
       selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
@@ -34,6 +35,7 @@ module SIMD
       Scalar.bit_not(dst, src)
     end
     def self.bit_andnot(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+      CPU.validate!(backend)
       validate_numeric!(dst, a, b)
       selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
       {% if flag?(:x86_64) %}

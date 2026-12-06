@@ -31,6 +31,7 @@ module SIMD
   {% for type, lanes in {Float32 => 4, Float64 => 2} %}
     {% for name in [:abs_bits, :negate_bits, :sqrt] %}
       def self.{{name.id}}(dst : Slice({{type}}), src : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+        CPU.validate!(backend)
         raise ArgumentError.new("length mismatch") unless dst.size == src.size
         validate_numeric_alias!(dst, src)
         selected = CPU.resolve(backend, dst.size, {{lanes}})
@@ -43,6 +44,7 @@ module SIMD
     {% end %}
 
     def self.copy_sign_bits(dst : Slice({{type}}), magnitude : Slice({{type}}), sign_source : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+      CPU.validate!(backend)
       validate_numeric!(dst, magnitude, sign_source)
       selected = CPU.resolve(backend, dst.size, {{lanes}})
       {% if flag?(:x86_64) %}

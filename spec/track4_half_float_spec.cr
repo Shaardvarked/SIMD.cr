@@ -290,24 +290,43 @@ describe SIMD::BF16 do
   end
 
   it "enforces hardware-aligned DAZ on BF16 subnormal inputs in dot_f32 across all backends (R5)" do
-    # 35 elements (> 32 for AVX-512BF16, > 8 for AVX2/NEON, > 4 for SSE2)
+    # 35 elements: indices 0..31 run in the vector body of every kernel (32 lanes for
+    # AVX-512BF16, 8 for AVX2/NEON, 4 for SSE2) and 32..34 in the scalar tail.
     n = 35
     a = Slice(UInt16).new(n, 0x3F80_u16) # 1.0
     b = Slice(UInt16).new(n, 0x3F80_u16) # 1.0
-    # Inject BF16 subnormals (0x007F and 0x807F) paired with huge normal 0x7F00 (~1.7e38):
-    # Without DAZ, subnormal * 1.7e38 would produce ~1.0; with DAZ it MUST contribute 0.0!
-    a[0] = 0x007F_u16
-    b[0] = 0x7F00_u16
-    a[15] = 0x807F_u16
-    b[15] = 0x7F00_u16
-    a[33] = 0x0040_u16
+    # Each BF16 subnormal is paired with a huge normal of the same sign, so without DAZ
+    # every product is a positive O(1) value and no two contributions can cancel.
+    a[0] = 0x007F_u16  # +subnormal
+    b[0] = 0x7F00_u16  # +2^127      -> +1.984375 without DAZ
+    a[15] = 0x807F_u16 # -subnormal
+    b[15] = 0xFF00_u16 # -2^127      -> +1.984375 without DAZ
+    a[20] = 0x0040_u16 # +subnormal
+    b[20] = 0x7F00_u16 # +2^127      -> +1.0 without DAZ
+    a[33] = 0x0040_u16 # tail
     b[33] = 0x7F00_u16
 
-    # Remaining 32 lanes are 1.0 * 1.0 = 32.0
-    expected = 32.0_f32
+    # With DAZ the four subnormal lanes contribute 0.0, leaving 31 lanes of 1.0 * 1.0.
+    expected = 31.0_f32
     active_half_float_backends.each do |backend|
       got = SIMD::BF16.dot_f32(a, b, backend: backend)
       got.should eq(expected), "BF16.dot_f32 DAZ backend=#{backend}"
+    end
+  end
+
+  it "keeps subnormal products in the scalar oracle and allows native BF16 dot instructions to flush them (R5)" do
+    # 0x0080 (2^-126) * 0x3F00 (0.5) = 2^-127, a subnormal product. Index 0 of 32 lanes is in
+    # every kernel's vector body. IEEE F32 accumulation keeps it; vdpbf16ps and bfdot flush it.
+    n = 32
+    a = Slice(UInt16).new(n, 0_u16)
+    b = Slice(UInt16).new(n, 0_u16)
+    a[0] = 0x0080_u16
+    b[0] = 0x3F00_u16
+    exact = 0x0040_0000_u32 # 2^-127
+    SIMD::BF16.dot_f32(a, b, backend: SIMD::Backend::Scalar).unsafe_as(UInt32).should eq(exact)
+    active_half_float_backends.each do |backend|
+      bits = SIMD::BF16.dot_f32(a, b, backend: backend).unsafe_as(UInt32)
+      [exact, 0x0000_0000_u32, 0x8000_0000_u32].should contain(bits), "BF16.dot_f32 subnormal product backend=#{backend} got=0x#{bits.to_s(16)}"
     end
   end
 

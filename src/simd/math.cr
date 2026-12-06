@@ -297,12 +297,43 @@ module SIMD::Math
     end
   end
 
+  # LLVM folds an adjacent `sin(x)` / `cos(x)` pair on the same argument into a
+  # single libm `sincos` call under `--release` (`__sincosf_stret` /
+  # `__sincos_stret` on macOS, `sincosf` / `sincos` on glibc). That combined
+  # routine is not bit-identical to separate `sin` / `cos`: for `x = 1e10_f32`,
+  # `__sincosf_stret` returns cos `0x3f5f84c5` while `cosf` returns `0x3f5f84c4`.
+  # The fused `sincos_*` scalar paths would then drift 1 ULP from `sin_*` /
+  # `cos_*`, whose scalar paths call `::Math.sin` / `::Math.cos` alone and are
+  # never folded. Routing each libm call through these `@[NoInline]` wrappers
+  # keeps the pair opaque to the folder, so `sincos_*` stays bit-for-bit equal to
+  # `sin_*` / `cos_*` at every optimization level and on every platform, without
+  # writing any process-global floating-point state.
+  @[NoInline]
+  private def self.libm_sin_f32(x : Float32) : Float32
+    ::Math.sin(x)
+  end
+
+  @[NoInline]
+  private def self.libm_cos_f32(x : Float32) : Float32
+    ::Math.cos(x)
+  end
+
+  @[NoInline]
+  private def self.libm_sin_f64(x : Float64) : Float64
+    ::Math.sin(x)
+  end
+
+  @[NoInline]
+  private def self.libm_cos_f64(x : Float64) : Float64
+    ::Math.cos(x)
+  end
+
   private def self.sincos_f32_scalar(sin_dst : Pointer(Float32), cos_dst : Pointer(Float32), src : Pointer(Float32), len : Int32) : Nil
     i = 0
     while i < len
       x = src[i]
-      s = ::Math.sin(x)
-      c = ::Math.cos(x)
+      s = libm_sin_f32(x)
+      c = libm_cos_f32(x)
       sin_dst[i] = s
       cos_dst[i] = c
       i += 1
@@ -385,8 +416,8 @@ module SIMD::Math
       stop = reached + width
       while j < stop
         x = src[j]
-        s = ::Math.sin(x)
-        c = ::Math.cos(x)
+        s = libm_sin_f32(x)
+        c = libm_cos_f32(x)
         sin_dst[j] = s
         cos_dst[j] = c
         j += 1
@@ -749,8 +780,8 @@ module SIMD::Math
         sin_dst[i] = q
         cos_dst[i] = q
       else
-        s = ::Math.sin(x)
-        c = ::Math.cos(x)
+        s = libm_sin_f64(x)
+        c = libm_cos_f64(x)
         sin_dst[i] = s
         cos_dst[i] = c
       end
@@ -795,8 +826,8 @@ module SIMD::Math
           sin_dst[j] = q
           cos_dst[j] = q
         else
-          s = ::Math.sin(x)
-          c = ::Math.cos(x)
+          s = libm_sin_f64(x)
+          c = libm_cos_f64(x)
           sin_dst[j] = s
           cos_dst[j] = c
         end

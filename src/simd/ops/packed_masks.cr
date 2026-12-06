@@ -81,6 +81,7 @@ module SIMD
   # range, returning its first set index. No intermediate full-lane mask.
   # Even exact dst/input overlap is rejected: the two shapes differ.
   def self.range_mask_packed(dst : Bytes, input : Bytes, low : UInt8, high : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    CPU.validate!(backend)
     raise ArgumentError.new("invalid byte range") if low > high
     raise ArgumentError.new("packed mask length mismatch") unless dst.size == packed_byte_count(input.size)
     validate_writable!(dst)
@@ -98,14 +99,10 @@ module SIMD
   # Convert canonical byte-lane masks (0x00 or 0xff) into packed bits. The
   # complete lane input is checked before a single destination write.
   def self.pack_mask(dst : Bytes, lanes : Bytes, *, backend : Backend = Backend::Auto) : Nil
+    CPU.validate!(backend)
     raise ArgumentError.new("packed mask length mismatch") unless dst.size == packed_byte_count(lanes.size)
     validate_writable!(dst)
     raise ArgumentError.new("packed mask must not overlap lanes") if regions_overlap?(dst, lanes)
-    # Preserve the previous error priority: a malformed mask is rejected
-    # before an explicitly unavailable backend, with no destination writes.
-    unless backend.auto? || CPU.supported?(backend)
-      lanes.each { |value| raise ArgumentError.new("noncanonical lane mask") unless value == 0_u8 || value == 0xff_u8 }
-    end
     selected = CPU.resolve(backend, lanes.size, 16)
     {% if flag?(:x86_64) %}
       if selected.avx2?
@@ -127,6 +124,7 @@ module SIMD
 
   # Expand canonical packed bits to all-ones/all-zeros UInt8 lane masks.
   def self.unpack_mask(dst : Bytes, packed : Bytes, *, backend : Backend = Backend::Auto) : Nil
+    CPU.validate!(backend)
     validate_packed_mask!(packed, dst.size)
     validate_writable!(dst)
     raise ArgumentError.new("packed mask must not overlap lanes") if regions_overlap?(dst, packed)
@@ -144,6 +142,7 @@ module SIMD
     # Boolean mask algebra, with caller-owned output and canonical tail bits.
     # Exact destination aliases with either input are supported.
     def self.{{name.id}}(dst : Bytes, a : Bytes, b : Bytes, length : Int32, *, backend : Backend = Backend::Auto) : Nil
+      CPU.validate!(backend)
       validate_packed_mask!(a, length)
       validate_packed_mask!(b, length)
       raise ArgumentError.new("packed mask length mismatch") unless dst.size == packed_byte_count(length)
@@ -153,6 +152,7 @@ module SIMD
   {% end %}
 
   def self.mask_not_packed(dst : Bytes, src : Bytes, length : Int32, *, backend : Backend = Backend::Auto) : Nil
+    CPU.validate!(backend)
     validate_packed_mask!(src, length)
     raise ArgumentError.new("packed mask length mismatch") unless dst.size == packed_byte_count(length)
     validate_packed_destination!(dst, {src})
@@ -166,6 +166,7 @@ module SIMD
   # Native packed-to-lane selection operates on whole 16/32-byte vectors.
   # The R04 fused producer remains useful when the packed mask need not persist.
   def self.select_mask_packed(dst : Bytes, packed : Bytes, yes : Bytes, no : Bytes, *, backend : Backend = Backend::Auto) : Nil
+    CPU.validate!(backend)
     raise ArgumentError.new("length mismatch") unless dst.size == yes.size && dst.size == no.size
     validate_packed_mask!(packed, dst.size)
     validate_writable!(dst)
@@ -188,12 +189,10 @@ module SIMD
   # Logical UInt16 mask lanes are 0x0000 or 0xffff; packed output is one
   # LSB-first bit per *element*, not one bit per byte of the input slice.
   def self.pack_mask_u16(dst : Bytes, lanes : Slice(UInt16), *, backend : Backend = Backend::Auto) : Nil
+    CPU.validate!(backend)
     raise ArgumentError.new("packed mask length mismatch") unless dst.size == packed_byte_count(lanes.size)
     validate_writable!(dst)
     raise ArgumentError.new("packed mask must not overlap lanes") if regions_overlap?(dst, lanes)
-    unless backend.auto? || CPU.supported?(backend)
-      lanes.each { |value| raise ArgumentError.new("noncanonical lane mask") unless value == 0_u16 || value == 0xffff_u16 }
-    end
     selected = CPU.resolve(backend, lanes.size, 8)
     {% if flag?(:x86_64) %}
       if selected.avx2?
@@ -216,6 +215,7 @@ module SIMD
   # Checked reference consumers. Native UInt16 selection is deliberately not
   # advertised; the packed format is independent of the consumer backend.
   def self.unpack_mask_u16(dst : Slice(UInt16), packed : Bytes, *, backend : Backend = Backend::Auto) : Nil
+    CPU.validate!(backend)
     validate_packed_mask!(packed, dst.size)
     validate_writable!(dst)
     raise ArgumentError.new("packed mask must not overlap lanes") if regions_overlap?(dst, packed)
@@ -224,6 +224,7 @@ module SIMD
   end
 
   def self.select_mask_packed_u16(dst : Slice(UInt16), packed : Bytes, yes : Slice(UInt16), no : Slice(UInt16), *, backend : Backend = Backend::Auto) : Nil
+    CPU.validate!(backend)
     raise ArgumentError.new("length mismatch") unless dst.size == yes.size && dst.size == no.size
     validate_packed_mask!(packed, dst.size)
     validate_writable!(dst)

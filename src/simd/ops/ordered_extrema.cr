@@ -40,6 +40,7 @@ module SIMD
   {% for type, lanes in {Float32 => 4, Float64 => 2} %}
     {% for name in [:min_num, :max_num] %}
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+        CPU.validate!(backend)
         validate_numeric!(dst, a, b)
         selected = CPU.resolve(backend, dst.size, {{lanes}})
         {% if flag?(:x86_64) %}

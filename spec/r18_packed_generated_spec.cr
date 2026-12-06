@@ -82,8 +82,11 @@ describe "R18 generated typed packed UInt16 output" do
     it "rejects unsafe packed-family calls before writes" do
       data = Slice(UInt16).new(17) { |i| (i * 101).to_u16 }
       dst = Bytes.new(3, 0x75_u8)
+      # The backend is validated before the arguments, so use one this CPU
+      # supports (AVX2 can be absent or masked): SSE2 is always there.
+      backend = SIMD::CPU.supported?(SIMD::Backend::AVX2) ? SIMD::Backend::AVX2 : SIMD::Backend::SSE2
       call = ->(outbuf : Bytes, src : Slice(UInt16), lo : UInt16, hi : UInt16) do
-        SIMD::X86::GeneratedFamily.r18_word_family_bits(outbuf, src, lo, hi, backend: SIMD::Backend::AVX2)
+        SIMD::X86::GeneratedFamily.r18_word_family_bits(outbuf, src, lo, hi, backend: backend)
       end
       expect_raises(ArgumentError, /packed destination length/) { call.call(Bytes.new(2), data, 0_u16, 100_u16) }
       expect_raises(ArgumentError, /invalid inclusive range/) { call.call(dst, data, 100_u16, 0_u16) }

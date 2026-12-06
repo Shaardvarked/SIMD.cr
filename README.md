@@ -276,6 +276,15 @@ crystal run --release examples/benchmark_x86.cr
 crystal run --release tools/bench_vs_autovec.cr                  # kernels vs LLVM auto-vectorization
 ```
 
+Compile probes — specs that spawn a nested `crystal build --no-codegen` and
+assert a compiler diagnostic — run in `crystal spec` and `tools/verify.sh` on
+every host. Probes that assert x86-64 diagnostics cross-target
+`x86_64-unknown-linux-gnu` elsewhere (`CompileProbe.args` in
+`spec/spec_helper.cr`), so they check the same thing on every machine.
+`SIMD_SKIP_COMPILE_PROBES=1` removes them from a run; CI's feature-masked jobs
+set it because the probes do not depend on runtime CPU features and would
+dominate those jobs' runtime.
+
 > **Benchmark on target hardware:** Explicit SIMD is not universally faster than LLVM auto-vectorization for every small or memory-bound loop. Always measure on your target CPU and payload sizes. Measured numbers for one Apple Silicon configuration are recorded in [docs/BENCHMARKS.md](docs/BENCHMARKS.md), including the cases where the kernel loses.
 
 The shipping shard has zero C or FFI dependencies.

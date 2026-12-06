@@ -107,9 +107,9 @@ module SIMD
   # Length mismatch is false, unlike first_mismatch which requires equal sizes.
   # Validate explicit ISA selections even for unequal lengths.
   def self.equal_bytes?(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Bool
+    CPU.validate!(backend)
     raise ArgumentError.new("SIMD length must be non-negative (got #{left.size})") if left.size < 0
     raise ArgumentError.new("SIMD length must be non-negative (got #{right.size})") if right.size < 0
-    CPU.validate!(backend) unless backend.auto?
     return false unless left.size == right.size
     first_mismatch(left, right, backend: backend).nil?
   end
@@ -123,6 +123,7 @@ module SIMD
   # Finds the earliest byte inside the inclusive unsigned byte range. Invalid
   # ranges are rejected instead of treated as wrapping classes.
   def self.find_byte_range(input : Bytes, low : UInt8, high : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    CPU.validate!(backend)
     raise ArgumentError.new("invalid byte range") if low > high
     selected = CPU.resolve(backend, input.size, 16)
     return nil if input.empty?
@@ -163,6 +164,7 @@ module SIMD
   # Int32, matching the shard's byte-count APIs and maximum supported slice
   # size in this development lane.
   def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8, *, backend : Backend = Backend::Auto) : Int32
+    CPU.validate!(backend)
     raise ArgumentError.new("invalid byte range") if low > high
     selected = CPU.resolve(backend, input.size, 16)
     return input.size if low == 0_u8 && high == UInt8::MAX
@@ -203,6 +205,7 @@ module SIMD
   # Finds the earliest byte in a scanner-facing ASCII class. Every class is
   # deliberately ASCII-only: bytes >= 0x80 never match.
   def self.find_byte_class(input : Bytes, byte_class : ByteClass, *, backend : Backend = Backend::Auto) : Int32?
+    CPU.validate!(backend)
     Scalar.validate_byte_class!(byte_class)
     selected = CPU.resolve(backend, input.size, 16)
     case selected
@@ -238,6 +241,7 @@ module SIMD
 
   # Counts bytes in a scanner-facing ASCII class.
   def self.count_byte_class(input : Bytes, byte_class : ByteClass, *, backend : Backend = Backend::Auto) : Int32
+    CPU.validate!(backend)
     Scalar.validate_byte_class!(byte_class)
     selected = CPU.resolve(backend, input.size, 16)
     case selected

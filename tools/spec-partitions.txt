@@ -177,3 +177,4 @@ phase4_guard_pages spec/phase4_guard_pages_spec.cr
 phase4_fallback_dispatch spec/phase4_fallback_dispatch_spec.cr
 phase4_compiler_diagnostics spec/phase4_compiler_diagnostics_spec.cr
 tier-selection spec/tier_selection_spec.cr
+validation-precedence spec/validation_precedence_spec.cr

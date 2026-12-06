@@ -157,6 +157,33 @@ require "../../../src/simd"
       end
     end
 
+    # R5 boundary inputs. Each is placed at every position of 8-, 16- and 17-element
+    # buffers, so it reaches every lane of the vector body as well as the scalar tail.
+    BF16_FTZ_BOUNDARIES = [
+      0x0000_0001_u32, 0x8000_0001_u32, # smallest subnormals
+      0x007F_FFFF_u32, 0x807F_FFFF_u32, # largest subnormals (round to 0x0080 without FTZ)
+      0x0040_0000_u32, 0x8040_0000_u32, # mid subnormals
+      0x0080_0000_u32, 0x8080_0000_u32, # smallest normals (preserved)
+    ]
+
+    def self.run_bf16_ftz_boundaries : Nil
+      BF16_FTZ_BOUNDARIES.each do |bits|
+        {8, 16, 17}.each do |n|
+          n.times do |pos|
+            src = make_f32(n, pos)
+            src[pos] = bits.unsafe_as(Float32)
+            want = Slice(UInt16).new(n, 0_u16)
+            SIMD::BF16.from_f32(want, src, backend: SIMD::Backend::Scalar)
+            active_backends.each do |bk|
+              got = Slice(UInt16).new(n, 0_u16)
+              SIMD::BF16.from_f32(got, src, backend: bk)
+              check(got, want, "BF16.from_f32 R5 boundary 0x#{bits.to_s(16)} n=#{n} pos=#{pos} #{bk}")
+            end
+          end
+        end
+      end
+    end
+
     def self.run_wave3_math : Nil
       sc = SIMD::Backend::Scalar
       extra = 13
@@ -362,6 +389,7 @@ require "../../../src/simd"
   end
 
   Track4Arm64Check.run_wave2_half_float
+  Track4Arm64Check.run_bf16_ftz_boundaries
   Track4Arm64Check.run_wave3_math
   Track4Arm64Check.run_wave4_distances
   Track4Arm64Check.run_wave4_complex

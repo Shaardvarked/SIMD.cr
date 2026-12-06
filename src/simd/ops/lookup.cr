@@ -13,6 +13,7 @@ module SIMD
   # Exact dst/indices alias is allowed. All dst/table overlap and partial
   # dst/indices overlap are rejected before mutation. Read-only inputs may alias.
   def self.lookup16_zero(dst : Bytes, table : Bytes, indices : Bytes, *, backend : Backend = Backend::Auto) : Nil
+    CPU.validate!(backend)
     raise ArgumentError.new("lookup table must contain exactly 16 bytes") unless table.size == 16
     raise ArgumentError.new("length mismatch") unless dst.size == indices.size
     raise ArgumentError.new("lookup destination overlaps table") if regions_overlap?(dst, table)

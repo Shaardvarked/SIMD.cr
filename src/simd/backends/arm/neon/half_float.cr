@@ -195,6 +195,11 @@ module SIMD::HalfFloatDetail
     end
   end
 
+  # R5: `bfcvtn` flushes subnormal inputs only when FPCR.FZ is set, and the
+  # default is FZ = 0. Each lane with |x| < FLT_MIN (zero or subnormal) is
+  # flushed to its signed zero before conversion, so the result matches the
+  # scalar oracle and `vcvtneps2bf16` whatever FPCR.FZ holds. FPCR is never
+  # written: it is process-global.
   @[TargetFeature("+bf16")]
   def self.bf16_from_f32_bf16(dst : Pointer(UInt16), src : Pointer(Float32), n : Int32) : Nil
     blocks = (n // 8).to_u64
@@ -202,8 +207,15 @@ module SIMD::HalfFloatDetail
     s = src
     c = blocks
     asm("cbz $2, 2f
+         movi v5.4s, #0x80, lsl #16
          1:
          ldp q0, q1, [$1]
+         facgt v3.4s, v5.4s, v0.4s
+         facgt v4.4s, v5.4s, v1.4s
+         ushr v3.4s, v3.4s, #1
+         ushr v4.4s, v4.4s, #1
+         bic v0.16b, v0.16b, v3.16b
+         bic v1.16b, v1.16b, v4.16b
          bfcvtn v2.4h, v0.4s
          bfcvtn2 v2.8h, v1.4s
          str q2, [$0]
@@ -214,7 +226,7 @@ module SIMD::HalfFloatDetail
          2:"
             : "=r"(d), "=r"(s), "=r"(c)
             : "0"(dst), "1"(src), "2"(blocks)
-            : "v0", "v1", "v2", "cc", "memory" : "volatile")
+            : "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 8
     while i < n
       dst[i] = SIMD::BF16.from_f32_scalar(src[i])

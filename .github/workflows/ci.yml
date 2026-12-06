@@ -391,6 +391,14 @@ jobs:
             aarch64|arm64) ;;
             *) echo "R15 requires native ARM64; refusing cross/emulated completion" >&2; exit 1 ;;
           esac
+      - name: Record ARM64 feature set
+        run: crystal eval 'require "./src/simd/core"; puts SIMD::CPU.features'
+      - name: Native ARM64 spec suite
+        if: runner.os == 'Linux'
+        run: SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings
+      - name: Native ARM64 Track 4 specs (FEAT_BF16 masked)
+        if: runner.os == 'Linux'
+        run: SIMD_DISABLE_FEATURES=arm_bf16 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_*.cr --warnings all --error-on-warnings
       - name: Check existing manual NEON kernels against independent scalar oracles
         run: crystal run --release --warnings all --error-on-warnings tools/r15_manual_neon_conformance.cr
       - name: Check manual NEON masked-feature fallback

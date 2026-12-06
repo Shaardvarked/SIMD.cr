@@ -35,6 +35,7 @@ end
 module SIMD
   {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32] %}
     def self.clamp(dst : Slice({{type}}), values : Slice({{type}}), low : Slice({{type}}), high : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+      CPU.validate!(backend)
       raise ArgumentError.new("length mismatch") unless dst.size == values.size && dst.size == low.size && dst.size == high.size
       validate_numeric_alias!(dst, values)
       validate_numeric_alias!(dst, low)
@@ -86,6 +87,7 @@ module SIMD
   {% for type in [Int32, UInt32] %}
     {% for name in [:add_saturating, :sub_saturating] %}
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
+        CPU.validate!(backend)
         validate_numeric!(dst, a, b)
         selected = CPU.resolve(backend, dst.size, 4)
         {% if flag?(:x86_64) %}

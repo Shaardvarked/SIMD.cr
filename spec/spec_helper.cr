@@ -1,6 +1,22 @@
 require "spec"
 require "../src/simd"
 
+# Nested compile probes assert x86-64 compiler diagnostics. Off x86-64 they
+# cross-target x86-64 Linux (every caller passes --no-codegen), so the same
+# assertions run on every host instead of stopping at the x86-64 guard. A
+# caller that names its own --target keeps it.
+module CompileProbe
+  X86_TARGET = ["--target", "x86_64-unknown-linux-gnu"]
+
+  def self.args(args : Array(String)) : Array(String)
+    {% if flag?(:x86_64) %}
+      args
+    {% else %}
+      args.includes?("--target") ? args : args + X86_TARGET
+    {% end %}
+  end
+end
+
 # Fixed-seed generation makes reproductions stable across debug/release builds.
 module Fixture
   def self.bytes(n : Int, seed = 0x13572468_u32) : Bytes

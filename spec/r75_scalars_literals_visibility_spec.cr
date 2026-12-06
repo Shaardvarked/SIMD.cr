@@ -477,7 +477,7 @@ private module R75Probe
     out_bin = File.join(dir, "#{tag}.bin")
     File.write(src, "require \"simd/compiler\"\n#{body}\n")
     stderr = IO::Memory.new
-    status = Process.run("crystal", ["build", "--no-codegen", "-o", out_bin, src], env: crystal_env, error: stderr)
+    status = Process.run("crystal", CompileProbe.args(["build", "--no-codegen", "-o", out_bin, src]), env: crystal_env, error: stderr)
     {status.exit_code, stderr.to_s}
   end
 end

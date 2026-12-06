@@ -120,7 +120,7 @@ describe "String zero-copy byte-scanner overloads" do
       repo_root = File.expand_path("..", __DIR__)
       out_io = IO::Memory.new
       err_io = IO::Memory.new
-      status = Process.run("crystal", ["docs", "--format=json"], chdir: repo_root, output: out_io, error: err_io)
+      status = Process.run("crystal", ["docs", "--format=json", "src/simd.cr", "src/simd/compiler.cr"], chdir: repo_root, output: out_io, error: err_io)
       status.success?.should be_true, err_io.to_s
 
       docs = JSON.parse(out_io.to_s)

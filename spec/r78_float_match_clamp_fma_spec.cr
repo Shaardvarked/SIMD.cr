@@ -267,7 +267,7 @@ private module R78Probe
       env = {"CRYSTAL_PATH" => "#{SRC_PATH}#{Process::PATH_DELIMITER}#{cp_io.to_s.strip}"}
       stdout = IO::Memory.new
       stderr = IO::Memory.new
-      status = Process.run("crystal", args + [path], env: env, output: stdout, error: stderr)
+      status = Process.run("crystal", CompileProbe.args(args + [path]), env: env, output: stdout, error: stderr)
       {status.exit_code, stdout.to_s, stderr.to_s}
     ensure
       File.delete?(path)

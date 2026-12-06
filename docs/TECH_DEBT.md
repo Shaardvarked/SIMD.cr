@@ -20,9 +20,7 @@ work queued against it buys legibility, not removal.
 | 1   | `.crfrag` pipeline — forced by macro semantics   | compiler-fragments maintainer | Medium (knowledge concentration; no architectural fix) |
 | 2   | Hand-written asm per tier                       | backend maintainer            | High   |
 | 3   | Ready-made ops cannot pin AVX-512               | dispatch maintainer           | Medium |
-| 4   | Validation order differs across dispatch styles | dispatch maintainer           | Low    |
 | 5   | `bytesize_u64` element-size inference           | runtime maintainer            | Low    |
-| 6   | x86-only assertions run on ARM hosts            | verification maintainer       | Medium |
 
 ## 1. The `.crfrag` pipeline is a language constraint, not a choice
 
@@ -119,20 +117,6 @@ guard-page case and a parity assertion at the new tier. Do one domain per PR.
 Trigger: the first user who needs per-call AVX-512 selection, or an AVX-512-only
 kernel that Auto gates too conservatively.
 
-## 4. Validation order differs between macro-generated and hand-written ops
-
-**What.** `define_numeric_operation` in `src/simd/ops/numeric.cr` calls
-`CPU.resolve` before `validate_numeric!`; hand-written entries such as
-`abs_wrapping` validate buffers first. Both raise `ArgumentError`, but which
-error wins depends on the op.
-
-**What it costs.** Error precedence for "bad lengths *and* unsupported backend"
-is inconsistent, which makes the message a test asserts on fragile.
-
-**Exit path.** One helper that validates buffers then resolves, used by both
-paths, plus a spec that pins the precedence for one macro-generated and one
-hand-written op.
-
 ## 5. `bytesize_u64(slice : Slice)` infers the element size from pointer arithmetic
 
 **What.** `src/simd/runtime/validation.cr` computes an element size as
@@ -145,26 +129,3 @@ overload resolution, so the non-generic path is rarely exercised.
 
 **Exit path.** Pass `sizeof(T)` explicitly at call sites and delete the
 overload, or document why the virtual `Slice` case cannot carry the type.
-
-## 6. x86-only assertions run (and fail) on ARM hosts
-
-**What.** Three spec failures on an aarch64 macOS box were confirmed to be
-host artifacts, not kernel bugs:
-
-- `spec/r10_kernel_family_spec.cr` expects `Backend::NEON` to be *unsupported*,
-  which is only true on x86.
-- `spec/dispatch_spec.cr` compiles `src/simd/backends/x86/generated_composition.cr`,
-  which cannot build for aarch64.
-- `spec/track4_half_float_spec.cr` (BF16 `from_f32`) reports the largest F32
-  subnormal (`0x007F_FFFF`) not flushing to zero through the `Auto`/NEON path on
-  an Apple M5 Pro. Not yet determined whether the expectation is Intel-specific
-  or the NEON path ignores the required FTZ.
-
-**What it costs.** `crystal spec` is not green on an ARM developer machine, so
-"the suite passes" needs a host qualifier, and a genuine ARM regression could
-hide behind the three known failures.
-
-**Exit path.** Gate the x86-only assertions with `flag?(:x86_64)`, then resolve
-the BF16 question against the Arm FPCR/rounding contract and either fix the
-kernel or scope the expectation. Until then, treat these three as known-red and
-compare against this list before calling a new failure "pre-existing".

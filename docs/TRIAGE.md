@@ -5,10 +5,7 @@ records *why* structural compromises exist and what would retire them, this file
 sequences the concrete next actions: what to fix first, what evidence justifies
 the priority, and what "done" means for each item.
 
-The block currently in flight has a decision-complete implementation plan in
-[PLAN.md](PLAN.md) — exact edits, exact assembly, verification commands, and
-commit boundaries. Items move here first, get pulled into a plan when work
-starts, and are deleted from this queue when they land.
+Each block of work gets a decision-complete implementation plan in [PLAN.md](PLAN.md) — exact edits, exact assembly, verification commands, and commit boundaries — which is rewritten when the next block starts. Items move here first, get pulled into a plan when work starts, and are deleted from this queue when they land.
 
 **Rules for this queue**
 
@@ -23,136 +20,13 @@ starts, and are deleted from this queue when they land.
 
 ## Known-red baseline
 
-`crystal spec` on an aarch64 macOS host currently reports **907 examples, 3
-failures**. All three are reproduced below and all three are P0. Until they are
-fixed, "the suite is green" requires a host qualifier, and a genuine regression
-can hide behind them.
-
-```sh
-SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings
-```
-
-| Spec | Host | Cause | Item |
-| --- | --- | --- | --- |
-| `spec/track4_half_float_spec.cr:250` | aarch64 **with** FEAT_BF16 | Native `bfcvtn` path does not flush F32 subnormal inputs | P0-1 |
-| `spec/dispatch_spec.cr:163` | aarch64 | `crystal docs` with no source args pulls in x86-only files | P0-2 |
-| `spec/r10_kernel_family_spec.cr:40` | aarch64 | Asserts `Backend::NEON` is unsupported, true only on x86 | P0-3 |
+The suite is green on aarch64 in both the masked and unmasked runs.
 
 ---
 
 ## P0 — Restore trustworthy signal
 
-### P0-1. BF16 `from_f32` diverges from the FTZ contract on FEAT_BF16 hardware
-
-**Severity: correctness.** Same public API, different bits, depending on CPU.
-
-Evidence — the failure disappears when the BF16 extension is masked off, which
-isolates it to the native kernel:
-
-```sh
-crystal spec spec/track4_half_float_spec.cr:250                            # FAILS
-SIMD_DISABLE_FEATURES=arm_bf16 crystal spec spec/track4_half_float_spec.cr:250   # passes
-SIMD_DISABLE_FEATURES=bf16     crystal spec spec/track4_half_float_spec.cr:250   # passes
-```
-
-Failing input: `0x007F_FFFF`, the largest F32 subnormal (~1.175e-38). The
-documented contract (and the scalar, emulated-AVX2, and `vcvtneps2bf16` paths)
-flush subnormal F32 inputs to signed zero, yielding BF16 `0x0000`. The native
-path instead converts it normally; ~1.175e-38 sits at BF16's smallest normal,
-so it rounds to `0x0080`.
-
-Root cause: `bf16_from_f32_bf16` in
-`src/simd/backends/arm/neon/half_float.cr` (`@[TargetFeature("+bf16")]`, the
-`bfcvtn v2.4h` / `bfcvtn2 v2.8h` loop) issues the conversion bare. Arm's
-`BFCVT`/`BFCVTN` flush subnormal inputs only when `FPCR.FZ` is set, and the
-default is `FZ = 0`. Intel's `vcvtneps2bf16` flushes unconditionally. The
-kernel inherits the Arm default and therefore the wrong contract.
-
-**Fix.** Pre-flush subnormal F32 inputs inside the kernel, preserving sign —
-do **not** touch `FPCR` (process-global, thread-unsafe). Per 4-lane vector,
-roughly: extract the exponent field (`and` with `0x7F80_0000`), test for zero
-(`cmeq`), select a sign-only word where the test matched (`and` with
-`0x8000_0000` then `bsl`), and feed the result to `bfcvtn`. Budget ~4 extra
-instructions per vector and re-measure; if the cost is material, keep a second
-non-flushing entry point for callers that opt into raw hardware semantics, but
-the default must match the scalar oracle.
-
-**Scope check before closing.** Audit every other `+bf16` kernel in that file
-(`add`, `sub`, `mul`, `div`, `fma`, `dot`) and the `+fp16` path for the same
-subnormal-input assumption, and add cases to `spec/track4_half_float_spec.cr`
-that run under both `bf16` and `arm_bf16` masks so the divergence cannot return
-silently.
-
-**Why CI missed it (hypothesis to confirm).** GitHub's `macos-15` runners are
-Apple M1, which does not implement FEAT_BF16, so the unmasked ARM job never
-takes the native path and the masked jobs pass by construction. Any BF16-capable
-machine — Apple M3 and later, Graviton3, Neoverse V1/V2 — hits it. Confirm the
-runner CPU before relying on this explanation, and consider adding a
-BF16-capable ARM runner or a self-hosted job.
-
-**Done when:** the spec passes with and without `bf16`/`arm_bf16` masks on
-FEAT_BF16 hardware, and the BF16 arithmetic ops have explicit subnormal cases.
-
-### P0-2. `dispatch_spec` docs probe cannot build on aarch64
-
-Evidence:
-
-```sh
-crystal spec spec/dispatch_spec.cr:163
-```
-
-`spec/dispatch_spec.cr:167` runs `crystal docs --format=json` with `chdir:` set
-to the repo root and **no source arguments**, so Crystal pulls in
-`src/simd/backends/x86/generated_composition.cr`, which fails to compile off
-x86-64 (`SIMD kernel: SSE2/AVX2 generated kernels require x86-64`). The
-assertion that fails is `status.success?`, not the leak check itself.
-
-**Fix.** Pass explicit sources, matching what CI already does in
-`.github/workflows/ci.yml`: `crystal docs --format=json src/simd.cr
-src/simd/compiler.cr`. That keeps the internal-API-leak assertions intact and
-makes the probe architecture-independent. Do not gate the whole example behind
-`flag?(:x86_64)` — the leak check is valuable on every host.
-
-**Done when:** the example passes on aarch64 and x86-64, and still fails if an
-internal constant leaks into `crystal docs`.
-
-### P0-3. `r10` family spec asserts an x86-only backend contract
-
-Evidence:
-
-```sh
-crystal spec spec/r10_kernel_family_spec.cr:40
-```
-
-`spec/r10_kernel_family_spec.cr:57` expects `ArgumentError` matching
-`/unsupported/` when calling a generated family with `backend:
-SIMD::Backend::NEON`. On aarch64 NEON *is* supported and the family emits a NEON
-kernel, so nothing raises. The expectation is only true where NEON is absent.
-
-**Fix.** Make the expectation conditional on the tier actually being
-unsupported: assert the raise when `SIMD::CPU.supported?(SIMD::Backend::NEON)`
-is false, and otherwise assert the call succeeds and matches the scalar oracle.
-Prefer that over an `flag?(:x86_64)` guard so the example still exercises
-something on ARM.
-
-**Done when:** the example passes on both architectures and still catches a
-family that accepts an unsupported tier.
-
-### P0-4. Decide the compile-probe policy in `tools/verify.sh`
-
-`tools/verify.sh` runs the full suite twice (debug and release) without
-`SIMD_SKIP_COMPILE_PROBES=1`, while the masked jobs in `.github/workflows/ci.yml`
-do set it. Compile probes spawn nested `crystal build` processes and assert on
-x86-specific diagnostics, so they are slow and host-sensitive.
-
-**Fix.** Pick one policy and write it down in `docs/OPS.md` or the verification
-section of the README: either `verify.sh` exports `SIMD_SKIP_COMPILE_PROBES=1`
-and a dedicated CI job runs the probes on x86-64 only, or the probes become
-architecture-aware (see P0-3 for the pattern). The current split means local
-`verify.sh` and CI verify different things.
-
-**Done when:** `bash tools/verify.sh` on a clean aarch64 checkout exits 0, and
-the probe coverage still runs somewhere in CI.
+No P0 items are open.
 
 ---
 
@@ -215,7 +89,6 @@ token, and the README documents it next to `SIMD_DISABLE_FEATURES`.
 
 | Item | Evidence / location | Fix |
 | --- | --- | --- |
-| Validation order differs by dispatch style | `define_numeric_operation` in `src/simd/ops/numeric.cr` resolves before validating; `abs_wrapping` validates first | One shared validate-then-resolve helper; pin precedence with a spec for each style |
 | `bytesize_u64(slice : Slice)` infers element size by pointer arithmetic | `src/simd/runtime/validation.cr:13` | Pass `sizeof(T)` explicitly, or delete the overload if unreachable |
 | `supported_backends` omits the exact tiers while `supported?` accepts them | `src/simd/core.cr` | Document the asymmetry, or add `SIMD.supported_tiers` |
 | Version string lives in four places, only two are checked | `shard.yml`, `src/simd/core.cr`, `README.md`, `docs/API.md`; `spec/version_spec.cr` cross-checks only `shard.yml` | Extend the version spec to assert the README and API.md strings, so a release cannot ship stale docs |

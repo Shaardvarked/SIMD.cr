@@ -6,8 +6,10 @@
 #
 # Enforces Track 4 v2 invariants:
 # - R4: `FP16.to_f32_scalar` subnormal normalization uses `e = 113_u32` (0/65,536 mismatches vs hardware).
-# - R5: `BF16.from_f32` enforces FTZ on F32 subnormals + RNE + NaN quieting across all backends;
-#   `BF16.dot_f32` enforces DAZ on BF16 subnormal inputs across all backends to match `vdpbf16ps`/`bfdot`.
+# - R5: `BF16.from_f32` enforces FTZ on F32 subnormals + RNE + NaN quieting, bit-exact on all backends.
+#   `BF16.dot_f32` enforces DAZ on BF16 subnormal inputs, bit-exact on all backends. Its result is
+#   otherwise specified to a tolerance: summation order differs by backend, and native
+#   `vdpbf16ps`/`bfdot` also flush subnormal intermediate results to zero.
 # - R3/R13: Baseline AArch64 NEON uses `fcvtl`/`fcvtl2`/`fcvtn`/`fcvtn2`/`shll`/`shll2` (never `ushll #16`)
 #   with no `@[TargetFeature]`; ARM BF16 uses `@[TargetFeature("+bf16")]` (`bfcvtn`/`bfcvtn2`/`bfdot`).
 # - R13/ABI: Exact x86-64 `@[TargetFeature]` annotations, full Win64 xmm/ymm/zmm clobbers, `vzeroupper`
@@ -887,8 +889,9 @@ module SIMD::BF16
     (h.to_u32 << 16).unsafe_as(Float32)
   end
 
-  # Float32 -> BFloat16 scalar oracle (R5: hardware-aligned FTZ on F32 subnormals + RNE + NaN quieting).
-  # Matches Intel `vcvtneps2bf16` and ARM `bfcvtn` bit-for-bit.
+  # Float32 -> BFloat16 scalar oracle (R5: FTZ on F32 subnormals + RNE + NaN quieting).
+  # Matches Intel `vcvtneps2bf16` bit-for-bit. ARM `bfcvtn` flushes only when FPCR.FZ is set,
+  # so the native AArch64 kernel pre-flushes subnormal inputs to match.
   def self.from_f32_scalar(v : Float32) : UInt16
     u = v.unsafe_as(UInt32)
     return ((u >> 16) & 0x8000_u32).to_u16 if (u & 0x7F80_0000_u32) == 0_u32
