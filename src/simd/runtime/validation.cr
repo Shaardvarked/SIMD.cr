@@ -7,6 +7,11 @@ module SIMD
       slice.size.to_u64 * sizeof(T).to_u64
     end
 
+    # Union-typed slices (e.g. `Slice(Float32) | Bytes`, the block variable when
+    # family validation iterates a mixed-type Tuple) cannot bind the `T` above:
+    # Crystal rejects the union instead of dispatching per member. Pointer
+    # arithmetic is an instance call, so it does dispatch per member and yields
+    # each runtime element size; `sizeof` of the union type would not.
     def self.bytesize_u64(slice : Slice) : UInt64
       raise ArgumentError.new("slice length must be non-negative") if slice.size < 0
       return 0_u64 if slice.empty?

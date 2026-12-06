@@ -266,6 +266,17 @@ describe "SIMD::CPU Track 3 features and SIMD::Validation" do
     end
   end
 
+  it "computes SIMD::Validation.bytesize_u64 from the runtime element size, including for union-typed slices" do
+    SIMD::Validation.bytesize_u64(Bytes.new(3)).should eq(3_u64)
+    SIMD::Validation.bytesize_u64(Slice(Float64).new(5)).should eq(40_u64)
+    SIMD::Validation.bytesize_u64(Slice(UInt16).new(0)).should eq(0_u64)
+
+    # A union-typed slice has no single T (family validation iterates mixed-type
+    # Tuples); each member must still count its own element size.
+    slices = [Bytes.new(7), Slice(Int32).new(7), Slice(Float64).new(3), Slice(Int32).new(0)] of Bytes | Slice(Int32) | Slice(Float64)
+    slices.map { |s| SIMD::Validation.bytesize_u64(s) }.should eq([7_u64, 28_u64, 24_u64, 0_u64])
+  end
+
   it "exposes public SIMD::Validation.validate_writable! for writable and read-only slices" do
     # Writable non-empty slices pass.
     writable_bytes = Bytes.new(16, 0_u8)

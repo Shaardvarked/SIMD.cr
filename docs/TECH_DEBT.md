@@ -20,7 +20,6 @@ work queued against it buys legibility, not removal.
 | 1   | `.crfrag` pipeline — forced by macro semantics   | compiler-fragments maintainer | Medium (knowledge concentration; no architectural fix) |
 | 2   | Hand-written asm per tier                       | backend maintainer            | High   |
 | 3   | Ready-made ops cannot pin AVX-512               | dispatch maintainer           | Medium |
-| 5   | `bytesize_u64` element-size inference           | runtime maintainer            | Low    |
 
 ## 1. The `.crfrag` pipeline is a language constraint, not a choice
 
@@ -116,16 +115,3 @@ into the `.avx2?` branch guarded by `backend.auto? || backend.avx512?`), plus a
 guard-page case and a parity assertion at the new tier. Do one domain per PR.
 Trigger: the first user who needs per-call AVX-512 selection, or an AVX-512-only
 kernel that Auto gates too conservatively.
-
-## 5. `bytesize_u64(slice : Slice)` infers the element size from pointer arithmetic
-
-**What.** `src/simd/runtime/validation.cr` computes an element size as
-`(slice.to_unsafe + 1).address - slice.to_unsafe.address` for the non-generic
-`Slice` overload.
-
-**What it costs.** It is correct but opaque, and it reads like something a
-future cleanup would "simplify" into a bug. The generic overload usually wins
-overload resolution, so the non-generic path is rarely exercised.
-
-**Exit path.** Pass `sizeof(T)` explicitly at call sites and delete the
-overload, or document why the virtual `Slice` case cannot carry the type.
