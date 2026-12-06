@@ -132,11 +132,12 @@ into `--check`, or the spike's negative result is written down.
 **Idea, not yet a plan.** Measured on the Apple M5 Pro: FEAT_SME, SME2 and
 SME2p1 with a 512-bit streaming vector length, and no FEAT_SME_FA64, so NEON is
 illegal inside streaming mode and a kernel is pure streaming SVE + SME between
-`smstart`/`smstop`. The official Crystal builds bundle LLVM 15.0.7, which
-assembles SME but not SME2; Crystal linked against LLVM 23.1.4 assembled and
-ran an SME2 multi-vector `fmla`. Any SME2 code must therefore be gated on
-`compare_versions(Crystal::LLVM_VERSION, "16.0.0") >= 0` (or emitted as `.inst`
-words) so the shard still builds on LLVM 15.
+`smstart`/`smstop`. SME2 needs LLVM 16 or later: the official macOS Crystal
+tarball bundles LLVM 15.0.7, which assembles SME but rejects `+sme2`, while
+Homebrew's Crystal on LLVM 23.1.4 assembled and ran an SME2 multi-vector
+`fmla` (the official Windows builds use LLVM 23.1.1). The shard is unreleased,
+so develop on a current LLVM; if LLVM 15 is still a target at the first
+release, gate SME2 code on `compare_versions(Crystal::LLVM_VERSION, "16.0.0") >= 0`.
 
 Candidates are matrix-shaped only: `LinAlg.gemm_f32`/`gemm_f64` (`fmopa`; the
 M5 Pro has SME_F64F64) and `Quant.gemv_u8_i8_i32` (8-bit outer products).
@@ -149,7 +150,39 @@ show which path ran.
 
 **Done when:** one `fmopa` f32 `gemm` kernel has been measured against the NEON
 `gemm` at a few sizes and the decision, positive or negative, is recorded in
-`docs/BENCHMARKS.md` and `docs/TECH_DEBT.md`. Start after P2-B1.
+`docs/BENCHMARKS.md` and `docs/TECH_DEBT.md`.
+
+### P2-B3. AArch64 feature detection on Windows
+
+`SIMD::CPU` detects DotProd, I8MM, PMULL, FP16 and BF16 only on Linux (HWCAP)
+and macOS (sysctl); other AArch64 OSes keep baseline NEON. Crystal ships
+official Windows ARM64 builds, so there the shard runs NEON-only kernels: no
+PMULL CRC32C, no native BF16, no `sdot`/`usdot` quant. Reproduction:
+`grep -n 'Windows / BSD' src/simd/runtime/cpu.cr`.
+
+**Fix.** Query `IsProcessorFeaturePresent` (e.g.
+`PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE` for DotProd); a feature Windows exposes
+no flag for stays off. Add a Windows ARM64 runner to CI.
+
+**Done when:** a Windows ARM64 CI job runs the suite and records the detected
+features, as the Linux and macOS ARM64 jobs do.
+
+### P2-B4. `dot_u8_i8` and `gemv_u8_i8_i32` on chips without I8MM
+
+Without I8MM (Apple M1, which is also GitHub's `macos-15` runner) both ops keep
+the widening NEON kernel, and on the M5 Pro that kernel is slower than the
+`Scalar` backend's compiled loop at large sizes: `dot_u8_i8` at 1 Mi took
+97,410 ns on explicit `NEON` against 62,860 ns on `Scalar`. Reproduction:
+`SIMD_DISABLE_FEATURES=i8mm crystal run --release examples/benchmark.cr` and
+compare the `Auto` and `Scalar` rows.
+
+**Fix.** On DotProd-only chips use `sdot` with a bias: flip each `UInt8` lane's
+top bit (`x ^ 0x80` is `x - 128` as `Int8`), then add `128 * sum(b)` back, so
+the result stays the exact wrapping `Int32` sum. Re-measure the widening kernel
+against `Scalar` afterwards and drop it where the compiled loop wins.
+
+**Done when:** with `i8mm` masked, `Auto` is at least as fast as `Scalar` at
+every benchmarked size, and parity specs pass with each feature masked.
 
 ## P3 — Trigger-based, do not start early
 
