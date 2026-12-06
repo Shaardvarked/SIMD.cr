@@ -6,20 +6,19 @@ that a second maintainer does not have to rediscover the constraints — most of
 them are load-bearing, and "simplifying" one without the exit path is how this
 project regresses.
 
-**Owner policy:** each item names a role, not a person. Until `.github/CODEOWNERS`
-assigns real reviewers, the role falls to whoever last touched the area, and a
-PR that changes an item below must update its entry in the same PR. The first
-open action is to replace these roles with actual handles.
+**Owner policy:** `.github/CODEOWNERS` assigns every path to @Shaardvarked for
+now, so each item below is owned there until more maintainers join. A PR that
+changes an item below must update its entry in the same PR.
 
 This file records the debt; [TRIAGE.md](TRIAGE.md) sequences the work that
 retires it. Item 1 is the exception: it is a constraint with no exit, and the
 work queued against it buys legibility, not removal.
 
-| #   | Item                                            | Owner role                    | Risk   |
+| #   | Item                                            | Owner                         | Risk   |
 | --- | ----------------------------------------------- | ----------------------------- | ------ |
-| 1   | `.crfrag` pipeline — forced by macro semantics   | compiler-fragments maintainer | Medium (knowledge concentration; no architectural fix) |
-| 2   | Hand-written asm per tier                       | backend maintainer            | High   |
-| 3   | Ready-made ops cannot pin AVX-512               | dispatch maintainer           | Medium |
+| 1   | `.crfrag` pipeline — forced by macro semantics   | @Shaardvarked                 | Medium (knowledge concentration; no architectural fix) |
+| 2   | Hand-written asm per tier                       | @Shaardvarked                 | High   |
+| 3   | Ready-made ops cannot pin AVX-512               | @Shaardvarked                 | Medium |
 
 ## 1. The `.crfrag` pipeline is a language constraint, not a choice
 

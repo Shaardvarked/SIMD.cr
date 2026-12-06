@@ -90,7 +90,6 @@ token, and the README documents it next to `SIMD_DISABLE_FEATURES`.
 | Item | Evidence / location | Fix |
 | --- | --- | --- |
 | `docs/BENCHMARKS.md` has no x86-64 numbers | Only an Apple M5 Pro environment header is recorded | Collect SSE2/AVX2/AVX-512 rows on real x86 hardware with the same header; P1-1 makes the AVX-512-vs-AVX2 comparison possible per call |
-| Owner roles are placeholders | `docs/TECH_DEBT.md` owner column | Add `.github/CODEOWNERS` with real handles and replace the role names |
 
 ## P2-A — Remaining `.crfrag` ergonomics
 
