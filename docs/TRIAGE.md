@@ -102,17 +102,8 @@ declare `# reads:` / `# emits:`, `--interfaces` prints the derived contract, and
 `--check` fails on a missing header, an omitted name, or a read that resolves to
 nothing. See
 [ARCHITECTURE.md](ARCHITECTURE.md#fragment-contracts-what-each-phase-reads-and-emits)
-for the derivation rules. What remains is navigation and editor ergonomics.
-
-### P2-A1. Editor and CI ergonomics
-
-**Fix.** Commit an editor association so `.crfrag` gets Crystal highlighting
-(`files.associations: {"*.crfrag": "crystal"}`), and publish `--join` output as
-a CI artifact so an expanded-line-number error can be grepped without a local
-checkout. A few lines each, no behavior change.
-
-**Done when:** a CI run publishes the three joined files, and a fragment opened
-in a fresh clone is highlighted.
+for the derivation rules. The editor association and the `--join` CI artifact
+have landed too; what remains is the parse-probe spike below.
 
 ### P2-A2. Spike: per-fragment parse probe
 

@@ -62,10 +62,11 @@ for how the contracts are derived and enforced.
 *before* adding the file. Do not add a `.crfrag` directory outside the three
 compiler folders — `--check` rejects it.
 
-**What can still be improved** — queued as P2-A in [TRIAGE.md](TRIAGE.md): treat
-`.crfrag` as Crystal in editors, publish `--join` output as a CI artifact, and
-spike a per-fragment parse probe on top of the nesting depth `--check` already
-computes. Declaring the contracts and deriving them automatically are done.
+**What can still be improved** — queued as P2-A in [TRIAGE.md](TRIAGE.md): spike
+a per-fragment parse probe on top of the nesting depth `--check` already
+computes. Declaring the contracts, deriving them automatically, highlighting
+`.crfrag` as Crystal in VS Code, and publishing `--join` output as the
+`joined-compilers` CI artifact are done.
 
 **Rejected alternatives, and why.** Upstreaming a compile-time-IR primitive to
 Crystal would dissolve the problem, but it is not this project's to schedule —
