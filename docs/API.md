@@ -54,7 +54,7 @@ Or require standalone domain entrypoints directly (each pulls in `simd/core` aut
 | Signature                                  | Behavior                                                                                                |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `SIMD.backend : Backend`                   | Returns the highest supported baseline backend (`SIMD::CPU.best`: `AVX2` > `SSE2` > `NEON` > `Scalar`). |
-| `SIMD.supported_backends : Array(Backend)` | Returns all supported concrete backends among `[Scalar, SSE2, AVX2, NEON]`.                             |
+| `SIMD.supported_backends : Array(Backend)` | Returns the supported dispatch families among `[Scalar, SSE2, AVX2, NEON]`. The exact-tier requests `SSE41` and `AVX512` are never listed, even when `SIMD::CPU.supported?` accepts them: ready-made operations run them on their family's kernels (`Backend#family`). Test an exact tier with `SIMD::CPU.supported?`. |
 
 ### CPU Feature Detection & Dispatch (`SIMD::CPU`)
 

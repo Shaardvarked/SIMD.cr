@@ -23,6 +23,16 @@ describe "SIMD exact-tier backend requests" do
     SIMD::Backend::NEON.family.should eq(SIMD::Backend::NEON)
   end
 
+  it "lists exactly the supported dispatch families in SIMD.supported_backends, never exact tiers" do
+    families = [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::NEON]
+    SIMD.supported_backends.should eq(families.select { |b| SIMD::CPU.supported?(b) })
+    # Exact tiers stay out even where supported? accepts them: ready-made ops run
+    # them on their family's kernels, so listing them would only repeat a family.
+    SIMD.supported_backends.should_not contain(SIMD::Backend::SSE41)
+    SIMD.supported_backends.should_not contain(SIMD::Backend::AVX512)
+    SIMD.supported_backends.should_not contain(SIMD::Backend::Auto)
+  end
+
   it "reports exact-tier support from the CPU feature predicates" do
     SIMD::CPU.supported?(SIMD::Backend::SSE41).should eq(SIMD::CPU.sse41?)
     SIMD::CPU.supported?(SIMD::Backend::AVX512).should eq(SIMD::CPU.avx512?)

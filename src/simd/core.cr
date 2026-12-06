@@ -61,6 +61,12 @@ module SIMD
     CPU.best
   end
 
+  # The dispatch families this CPU/OS can run: `Scalar` plus whichever of
+  # `SSE2`, `AVX2` and `NEON` it supports. The exact-tier requests `SSE41` and
+  # `AVX512` are never listed, even where `CPU.supported?` accepts them: a
+  # ready-made operation runs them on their family's kernels (`Backend#family`),
+  # so differential tests iterating this list would only repeat a family. Test
+  # an exact tier with `CPU.supported?`.
   def self.supported_backends : Array(Backend)
     [Backend::Scalar, Backend::SSE2, Backend::AVX2, Backend::NEON].select do |value|
       CPU.supported?(value)
