@@ -56,7 +56,7 @@ Work is concentrated, so do it highest-density first, one domain per PR:
 | `backends/x86/avx512/math.cr` | 20 | `backends/x86/complex.cr` | 6 |
 | `backends/x86/norm.cr` | 18 | `backends/x86/quant.cr` | 6 |
 | `backends/x86/avx512/half_float.cr` | 18 | `backends/x86/clmul.cr` | 3 |
-| `backends/x86/distances.cr` | 10 | `backends/x86/avx512/base64.cr` | 2 |
+| `backends/x86/avx512/distances.cr` | 10 | `backends/x86/avx512/base64.cr` | 2 |
 | `backends/x86/linalg.cr` | 10 | `backends/x86/avx512/json.cr` | 1 |
 | `backends/x86/compress.cr` | 8 | `backends/x86/avx512/utf8.cr` | 1 |
 

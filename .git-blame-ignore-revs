@@ -11,3 +11,5 @@
 e6456422311a71a19b1aee22692b604e1002ebef
 # refactor: split the x86 math backend by tier
 2bdd3e966dacfa24bc595b8a10d8ddd93c286b15
+# refactor: split the x86 half_float backend by tier
+85eb50ce050058eba81ffeb9e9002d00b3dd7b1a

@@ -20,6 +20,9 @@ require "./core"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/distances"
+  require "./backends/x86/sse2/distances"
+  require "./backends/x86/avx2/distances"
+  require "./backends/x86/avx512/distances"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/distances"
 {% end %}
