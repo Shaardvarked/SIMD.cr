@@ -8,6 +8,9 @@ require "./core"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/base64"
+  require "./backends/x86/sse2/base64"
+  require "./backends/x86/avx2/base64"
+  require "./backends/x86/avx512/base64"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/base64"
 {% end %}
