@@ -1,14 +1,14 @@
 # Current Execution Plan: x86 tier layout and explicit-tier dispatch
 
-> **Status: revised after audit. No step has started.** Drafted on
-> 2026-12-07 against `main` at `fd28cc3`, revised the same day with the owner's
-> answers (the shard has no users, Q4; the Gemini sandbox is the only AVX-512
-> host, Q6; CI time is to be cut, Q10), then audited at `1b40442` by an
-> independent agent. Every audit finding was re-checked against the source
-> before it changed this plan; the re-check also found four things the audit
-> did not (N1–N4). [Audit record](#audit-record) lists each finding and what
-> changed. Facts under [Current state](#current-state) carry the command that
-> reproduces them.
+> **Status: revised after an audit and its recheck. No step has started.**
+> Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
+> the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
+> only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
+> independent agent, revised at `6aee83a`, and rechecked there by the same
+> agent. Every finding was re-checked against the source before it changed
+> this plan; the re-checks also found five things the audits did not (N1–N5).
+> [Audit record](#audit-record) lists each finding and what changed. Facts
+> under [Current state](#current-state) carry the command that reproduces them.
 
 The executable plan for the next block. [TRIAGE.md](TRIAGE.md) is the queue it
 is drawn from; [TECH_DEBT.md](TECH_DEBT.md) records why the structures it
@@ -18,9 +18,10 @@ record outcomes in `CHANGELOG.md`, not here.
 ## How to read this plan
 
 The executing agent is the author. Before each PR, re-read the decision the PR
-implements (D1–D11) and its procedure (Phase A or Phase B). A second audit is
-welcome; the highest-value targets are D4 (what an explicit backend means),
-D5 (how that is tested) and D6 (how a move is proven pure). Report findings as:
+implements (D1–D11) and its procedure (Phase A or Phase B). Another audit is
+welcome; the parts this revision rewrote are the highest-value targets: D5
+(the rung table), D8 (event semantics) and [Phase B step 2](#phase-b--per-domain-procedure)
+(the control-flow forms). Report findings as:
 the section, what is wrong or missing, the evidence, and the change you
 propose.
 
@@ -61,6 +62,41 @@ numeric's promotions are Auto-only; Complex's guarded lengths; the
 `r15_native_guard_pages.cr` match; the ML-activations spec; 18 other x86 files,
 not 17).
 
+**Recheck of `6aee83a`.** Verdict: substantially improved, not ready to execute
+unchanged. Each finding was re-checked:
+
+| ID | Finding (recheck severity) | Re-check | Change in this revision |
+| --- | --- | --- | --- |
+| R1 | D5 predicted Auto as "the first supported rung" at a long length, but generated families cap AVX-512 by size (a `Float32` sum uses it only up to 2,048 elements, a plain store only within L1), send some graphs to Scalar under Auto at every size, and detour short byte reductions to SSE; the oracle also ignored D9's FP16 floor (Blocker) | Confirmed: `avx512_bound`, `sparse_lanes`, `byte_cut` and `store4_narrow` in `20_tier_detect.crfrag` and `30_emit_dispatch.crfrag` | D5's rung table now records each rung's Auto length window, the site's shape, Auto-only detours and explicit floors; lengths straddle every boundary; Auto rows must pass on the unconverted code first ([Size policies](#size-policies)) |
+| R2 | D8 derived `done` from kernel returns, but the UTF-8 pilot returns `Bool`, searches return indices, counts and reductions return the answer, and a `Nil` kernel can do everything in its scalar tail (Blocker) | Confirmed: `valid_avx512` returns `Bool`; `fp16_to_f32_avx512` with `n = 1` runs no vector block | D8: `ran` is the selection; `done` is `nil` unless the kernel's return value is its processed count; event semantics for passes, helpers and early exits; the oracle checks every event against the ceiling, with a helper-level negative control |
+| R3 | Phase B's "exactly these edits" did not cover Quant's AArch64 resolver (a negated predicate that returns Scalar, then an unconditional NEON fallback, which explicit `Scalar` would reach) or generated families' upper bounds and Auto-only detours (Major) | Confirmed; today's explicit `Scalar` is correct, the recipe was incomplete | Phase B step 2 is a table of 13 control-flow forms, each with its edit; an unlisted form stops the PR; targeted Auto and Scalar checks |
+| R4 | `compile_family`'s explicit `AVX512` branch runs a `count_match` kernel's `popcntq` without `SIMD::CPU.popcnt?`, which Auto checks; the `popcnt` mask leaves AVX-512 on (Major) | Confirmed; the scan below found no third unchecked feature | B2 fixes both N1 and R4 as one defect (the explicit branch skips the rung's predicate), with a required-feature table for every generated kernel |
+| R5 | D6 and D11 extended IR identity to other consumers and targets from `require` order and the absence of `flag?`; that is an argument, not a proof (Major) | Confirmed as a limit; no failing move | D6 separates structural, code-generation and execution evidence and lists what each misses; each move also runs TRIAGE's Cross-arch and Consumer rungs; D11 no longer claims tip CI covers intermediate commits |
+
+Smaller corrections from the recheck, fixed in place: base64 defines four
+table-building macros, not two; half_float's explicit `SSE2` runs F16C
+arithmetic (tier 3) in five operations, which the promotion inventory missed;
+adding `avx512vnni` makes the release matrix 20 masks, not 19.
+
+Found while re-checking the recheck:
+
+| ID | Finding | Evidence | Change |
+| --- | --- | --- | --- |
+| N5 | README documents `require "simd/norm"`, `"simd/linalg"` and `"simd/quant"` as standalone entry points, but `tools/verify_consumer.sh` checks the other nine domains only; and on an AArch64 host its checks never compile x86 code | `for d in norm linalg quant; do grep -c "require \"simd/$d\"" tools/verify_consumer.sh; done` → 0 0 0 | A0 adds the three; Phase A runs the consumer check under Rosetta |
+
+A scan for other feature-gated instructions in generated kernels found none
+unchecked: VBMI, VPOPCNTDQ/BITALG, CD and VBMI2 are used only in `_avx512_ext`
+kernels behind `ext_check`; `vpdpbusd` only in VNNI kernels (N1); FMA only in
+graphs with `mul_add_float`, whose AVX2 branch checks `fma?` and whose AVX-512
+kernels need AVX-512F, which the `fma` mask removes.
+
+```sh
+grep -n 'avx512_popcnt' src/simd/compiler/kernel_family/*.crfrag
+grep -n 'popcntq' src/simd/compiler/kernel_compiler/64_lower_x86_outputs.crfrag
+grep -n 'when .avx512?' -A8 src/simd/compiler/kernel_family/30_emit_dispatch.crfrag
+grep -n 'ext_check =' src/simd/compiler/kernel_family/20_tier_detect.crfrag
+```
+
 ## Scope
 
 In scope:
@@ -74,7 +110,7 @@ In scope:
   AVX-512 kernels (P1-1); `SSE2` stops promoting; `SSE41` gains the SSSE3 and
   SSE4.1 kernels Auto uses; `AVX2` and `NEON` take the same extensions in every
   domain and in `compile_family`. Make the selected kernel observable through a
-  dispatch trace (P1-2), enforce the rule with a spec (D5), and fix N1.
+  dispatch trace (P1-2), enforce the rule with a spec (D5), and fix N1 and R4.
 
 Out of scope for this block, planned under [Later blocks](#later-blocks):
 TRIAGE P2 x86-64 benchmark rows, P2-B4 (biased `sdot`), P2-B3 (Windows ARM64
@@ -207,17 +243,35 @@ done
 grep -c 'TargetFeature("[^"]*avx512' src/simd/backends/x86/*.cr | grep -v ':0'
 ```
 
-### No AVX-512 size cap exists in ready-made domains
+### Size policies
 
 TRIAGE P1-1's **Constraint** says Auto "restricts AVX-512 to L1-resident sizes"
 and that an explicit request must bypass that size threshold. In the 12
 ready-made domains no such cap exists (the audit re-ran this): Auto gates
-AVX-512 on a *minimum* length only. The L1-cache bounds live in the kernel
-compiler's `20_tier_detect.crfrag` and apply to `compile_family`. B3 corrects
-TRIAGE.
+AVX-512 on a *minimum* length only. B3 corrects TRIAGE.
+
+Generated families (`compile_family`) have richer policies, decided at macro
+time per graph (R1). An oracle that knows only predicates and tier order
+mispredicts them:
+
+| Policy | Graphs | Auto's behaviour | Source |
+| --- | --- | --- | --- |
+| AVX-512 upper bound, fixed | float sums | AVX-512 up to 8 KiB of input (2,048 `Float32`), AVX2 beyond | `avx512_bytes = 8192` |
+| AVX-512 upper bound, cache | integer and float plain stores | AVX-512 while the call's data fits in L1 (`SIMD::CPU.l1d_bytes`), AVX2 beyond | `avx512_bound` |
+| Early AVX-512 | float sums, dots and integer-converting stores; counts and searches | AVX-512 from 1, 4, or the masked-tail minimum (2 or 6 elements) | `float_early`, `match_early` |
+| Lower detour | byte reductions and byte dots | SSE2/SSE4.1 below 128 elements (dots below 64 unless AVX512-VNNI runs them) | `byte_cut` |
+| Lower detour above L1 | four-plane interleaving stores from plain sources | the 16-byte kernel once data exceeds L1 | `store4_narrow` |
+| Scalar at every size | graphs reading one lane of 2- or 4-lane interleaved sources | Scalar | `sparse_lanes` |
+| VNNI windows | byte dots | AVX512-VNNI from 28 elements (16 for u8×i8), AVX-VNNI from 128 | `vnni_zmm_min`, `vnni_ymm_min`, `vnni_min` |
+| FMA floor | graphs with `mul_add_float` | the FMA kernel from 1 element (reductions) or 3 (stores) | `fma_min` |
+
+All of these are speed policies (each comment cites the measurement), so D4
+has explicit requests skip them.
 
 ```sh
-grep -rnE 'avx512[a-z_]*\?[^#]*(<=|< )[^<]' src --include=*.cr | grep -v '<<'   # no output
+grep -rnE 'avx512[a-z_]*\?[^#]*(<=|< )[^<]' src --include=*.cr | grep -v '<<'   # no output: no cap in ready-made domains
+grep -nE 'avx512_bytes|avx512_bound|float_early|match_early|byte_cut|store4_narrow|sparse_lanes|vnni_(zmm|ymm)_min|fma_min' \
+  src/simd/compiler/kernel_family/{20_tier_detect,30_emit_dispatch}.crfrag
 ```
 
 ### Explicit backends today
@@ -226,19 +280,23 @@ The four layers disagree, and several domains disagree with each other:
 
 | Layer | `SSE2` | `SSE41` | `AVX2` | `AVX512` | `NEON` |
 | --- | --- | --- | --- | --- | --- |
-| 12 ready-made domains | promotes to SSSE3/SSE4.1/POPCNT/PCLMULQDQ kernels in some domains | = `SSE2` (via `family`) | FMA and F16C when present; never AVX-VNNI (Quant) | = `AVX2` (P1-1) | BF16 (keeping Auto's `n >= 8` floor) and PMULL when present; never DotProd/I8MM (Quant, by documented contract) |
+| 12 ready-made domains | promotes to SSSE3/SSE4.1/POPCNT/PCLMULQDQ/GFNI kernels in some domains, and to F16C (tier 3) in half_float | = `SSE2` (via `family`) | FMA and F16C when present; never AVX-VNNI (Quant) | = `AVX2` (P1-1) | BF16 (keeping Auto's `n >= 8` floor) and PMULL when present; never DotProd/I8MM (Quant, by documented contract) |
 | Track 1 (`ops/*.cr`) | exact; SSSE3 in `find_any_nibble_*` | = `SSE2`: misses the SSSE3/SSE4.1 kernels Auto uses (`abs_wrapping`, `min`/`max`, `lookup16_zero`, Int32/UInt32 `mul`) | AVX2 kernels | = `AVX2` | NEON |
-| `compile_family` (`docs/OPS.md`) | exact | `_sse41` if emitted | FMA when present; never VNNI | `_avx512_ext`/`_avx512_vnni`/`_avx512`, **the VNNI call unchecked (N1)** | never DotProd/I8MM |
+| `compile_family` (`docs/OPS.md`) | exact | `_sse41` if emitted | FMA when present; never VNNI | `_avx512_ext`/`_avx512_vnni`/`_avx512`, **the VNNI call unchecked (N1), and a counting kernel's POPCNT unchecked (R4)** | never DotProd/I8MM |
 
-Explicit `SSE2` branches that today run a higher-tier kernel, by a `grep -A4`
-heuristic (each Phase B PR re-derives its domain's sites exactly): math 3,
-distances 5, compress 2, clmul 8, base64 2, json 1, utf8 1,
-`ops/byte_search.cr` 2. Numeric's two hits are guarded by `backend.auto?` and
-are not promotions (F6).
+Explicit `SSE2` branches that today run a higher-tier kernel, counted as
+`when .sse2?` branches whose body names a feature predicate outside a
+`backend.auto?` guard (each Phase B PR re-derives its domain's sites exactly):
+math 3, half_float 5 (F16C, tier 3), distances 3, compress 2, clmul 6,
+base64 2, json 1, utf8 1, `ops/byte_search.cr` 2. Numeric's promotions are
+guarded by `backend.auto?` (F6).
 
 ```sh
 for f in src/simd/ops/*.cr src/simd/{math,norm,half_float,distances,linalg,compress,complex,quant,clmul,base64,json,utf8}.cr; do
-  printf '%s sse2=%s\n' $f $(grep -A4 'when .sse2?' $f | grep -cE 'ssse3\?|sse41\?|popcnt\?|pclmul')
+  awk -v F="$f" '/when \.sse2\?/ { if (s && h) n++; s = 1; h = 0; next }
+    s { if ($0 ~ /when \.|^    end/) { if (h) n++; s = 0; h = 0; next }
+        if ($0 ~ /(ssse3|sse41|popcnt|pclmulqdq|f16c|fma|gfni|bmi2|avx2)\?/ && $0 !~ /backend\.auto\?/) h = 1 }
+    END { if (s && h) n++; if (n) print F, n }' "$f"
 done
 grep -rn 'backend.auto? && CPU\.' src/simd/ops/           # Auto-only promotions in Track 1
 grep -n 'arm_bf16?\|pmull?' src/simd/half_float.cr src/simd/clmul.cr | head
@@ -318,7 +376,7 @@ Track 1), so the `require` order is the same for every program.
 | `complex.cr` | 983 | 8 sign/index tables |
 | `quant.cr` | 981 | none found |
 | `clmul.cr` | 709 | 7 constants |
-| `base64.cr` | 552 | alphabets, decode LUTs, 2 table-building macros |
+| `base64.cr` | 552 | alphabets, decode LUTs, 4 table-building macros (2 AVX-512 shuffle builders, 2 decode-LUT builders) |
 | `utf8.cr` | 372 | 3 constants |
 | `json.cr` | 242 | 1 macro invocation |
 
@@ -503,8 +561,8 @@ AVX2 section sitting above the last AVX-512 kernel.
 
 ### D3. Phase A order: pilot small, then largest first
 
-Base64 (pilot: tier-specific constants and two table macros, already
-prototyped), json, utf8, then by size: math, half_float, distances, linalg,
+Base64 (pilot: tier-specific constants and four table-building macros; the
+move was prototyped), json, utf8, then by size: math, half_float, distances, linalg,
 norm, compress, complex, quant, clmul.
 
 ### D4. One rule for every explicit backend: a tier ceiling
@@ -532,22 +590,27 @@ optional extensions; placing those by encoding is this project's choice.
 
 **The rule.** A call with backend X runs, at any input length, the first rung
 of the operation's dispatch ladder whose tier is at most X's and whose own CPU
-predicate holds. Auto walks the same ladder with its size thresholds. The
+predicate holds. Auto walks the same ladder with its size policies. The
 tiers only cap; every rung keeps its own predicate, so a kernel never runs
-without the features it needs, whatever the mask or CPU.
+without the features it needs, whatever the mask or CPU. A rung's predicate is
+the kernel's **complete** feature requirement, not its tier's: a generated
+AVX-512 counting kernel needs `avx512? && popcnt?` (R4), a VNNI kernel
+`avx512_vnni?` (N1).
 
 1. **The ceiling covers the whole call.** It applies to every handwritten
    kernel a call runs, including helpers such as `count_mask_bits` (F7).
    `Scalar` (tier 0) runs no handwritten kernel. The ceiling does not
    constrain code LLVM generates from plain Crystal for the consumer's target
    CPU; the baseline build (`--mcpu x86-64`) keeps that at SSE2.
-2. **Explicit requests drop length thresholds, not eligibility.** A length
-   guard that exists for speed is ignored by an explicit request; a condition
-   that decides whether a kernel can handle the input (`!byte_class.ascii_digit?`,
-   an input class) is kept. Every kernel must be safe at every length; the
-   guard pages at every explicit tier check that (D7). One exception: rungs
-   whose kernels no available machine can execute (AVX512-FP16, D9) keep
-   Auto's length floor until verified.
+2. **Explicit requests drop speed policies, not eligibility.** Every
+   condition that exists for speed is ignored by an explicit request: length
+   floors, length ceilings (the AVX-512 bounds of [Size policies](#size-policies)),
+   and Auto-only detours to a lower tier or to Scalar. A condition that decides
+   whether a kernel can handle the input (`!byte_class.ascii_digit?`, an input
+   class) is kept. Every kernel must be safe at every length; the guard pages
+   at every explicit tier check that (D7). One exception: rungs whose kernels
+   no available machine can execute (AVX512-FP16, D9) keep Auto's length floor
+   until verified.
 3. **Validation is unchanged.** `validate!(X)` raises before argument checks
    when `supported?(X)` is false. A supported backend runs every operation;
    where an operation has no kernel at X's tier, a lower tier's runs. The
@@ -571,7 +634,10 @@ masks; AArch64 CI: `dotprod`, `i8mm`, `dotprod,i8mm`, `arm_bf16`, `pmull`).
 1. **`AVX512` runs AVX-512 kernels** wherever their predicate holds (P1-1);
    otherwise the best tier-3 rung.
 2. **`SSE2` becomes exact.** The promotions listed under
-   [Explicit backends today](#explicit-backends-today) move to `SSE41`.
+   [Explicit backends today](#explicit-backends-today) move to the tier of
+   the features they use: SSSE3, SSE4.1, POPCNT, PCLMULQDQ and legacy GFNI to
+   `SSE41`; half_float's F16C arithmetic to `AVX2`. On a CPU with F16C but
+   no AVX2 (Ivy Bridge), only Auto then runs those F16C kernels.
 3. **`SSE41` gains its tier's kernels**, including Track 1's Auto-only SSSE3
    and SSE4.1 paths (`abs_wrapping`, `min`/`max`, `lookup16_zero`, Int32/UInt32
    `mul`), which today run SSE2 code or, for `lookup16_zero`, scalar.
@@ -610,32 +676,87 @@ says what changed under **Changed**.
 
 ### D5. The rule is enforced by a spec with an independent oracle
 
-`spec/explicit_tier_spec.cr` (and its partition) holds, for each converted
-operation, a **rung table written in the spec**, independent of the dispatch
-code: the operation's rungs in Auto's order, each with its kernel suffix, tier,
-and CPU predicate, plus a short length (1, and one element below the smallest
-rung's vector width) and a long length (above the operation's largest Auto
-threshold: 4096+ for `count_byte_class`, not a fixed 64; F4), and an input
-that meets every eligibility condition.
+`spec/explicit_tier_spec.cr` (split into partitions if it grows) holds, for
+each converted operation, a **rung table written in the spec** from the site's
+documented policy, never generated from the dispatch code. Proposal:
 
-For each backend in `[Auto] + explicit_backends` (D7), the spec calls the
-operation in-process inside `SIMD::CPU.capture_dispatch { … }` (D8) and
-asserts:
+```crystal
+OpRow.new(
+  op: "Math.exp_f32",
+  shape: :fall_through, # or :select_then_guard, with its short result
+  rungs: [
+    # suffix, tier, complete predicate (D4), block width W in elements,
+    # Auto window (nil = unbounded), explicit floor (nil except D9's FP16
+    # exception), auto_only (an Auto detour, skipped by explicit requests)
+    Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, w: 16, auto_min: 16),
+    Rung.new("avx2_fma", 3, -> { SIMD::CPU.fma? }, w: 8, auto_min: 8),
+    # … every rung, in the dispatcher's order, Auto detours included
+  ],
+  call: ->(n : Int32, backend : SIMD::Backend) { … }, # eligible input of length n
+)
+```
 
-- the reported kernel **equals** the expected one: for explicit X, the first
-  rung with tier ≤ X whose predicate holds; for Auto at the long length, the
-  first rung whose predicate holds. Equality, not "at or below", so a
-  regression to a lower tier fails (F4);
-- at the long length, a vector rung reports `done > 0` (D8), so vector work
-  happened.
+**Expected selection**, computed by one function from the row, the length
+`n`, the backend and the live CPU predicates (so every mask is covered). Let
+`t` be the backend's tier (Auto: the architecture's top); candidates are the
+rungs with tier ≤ `t` whose predicate holds, in table order:
 
-It asserts nothing about Auto relative to the explicit tiers, so feature sets
-that are not nested (F16C with AVX2 masked; Ivy Bridge's F16C without AVX2) are
-handled by construction. The predicates are read at run time, so the same table
-checks every mask in the x86 release matrix and CI's masked runs. A kernel
-suffix missing from the tier table fails the spec. The pilot domain PR (B3)
-records a **negative control**: swapping two rungs in the dispatcher must fail
-the spec.
+- **Auto, fall-through:** the first candidate, detours included, whose Auto
+  window contains `n`; otherwise `scalar`.
+- **Auto, select-then-guard:** the first candidate regardless of `n`; if `n`
+  is outside its window, the row's short result (Quant: `scalar`, because the
+  scalar tail does everything).
+- **Explicit:** the first candidate that is not `auto_only` and whose explicit
+  floor, if any, is at most `n`; windows are ignored (D4.2); otherwise
+  `scalar`.
+
+**Lengths.** 0, 1, each rung's window edges (`min − 1`, `min`, `max`,
+`max + 1`; runtime bounds such as `SIMD::CPU.l1d_bytes // bytes_per_element`
+are evaluated at run time), and a long length of at least twice the largest
+`W` and above every `min`. Both sides of every boundary are tested (R1).
+
+**Assertions**, for each backend in `[Auto] + explicit_backends` (D7) and each
+length, with the call inside `SIMD::CPU.capture_dispatch { … }` (D8):
+
+1. **Selection.** The `ran` of the event named by the row's `op` **equals**
+   the expected kernel (a multi-pass operation has one row per pass, D8).
+   Equality, not "at or below", so a regression to a lower tier fails (F4).
+2. **Ceiling over the whole call.** Every event the call emits, helpers
+   included (D8), names a kernel whose tier, from the spec's suffix→tier
+   table, is at most the requested backend's. A suffix missing from that
+   table fails the spec.
+3. **Progress, only where measured.** If the selected event has a `done`
+   (D8), it is at least `W` at the long length. Where `done` is `nil` the
+   spec claims selection only; that the kernel's vector loop runs at the long
+   length rests on its structure (`n // W ≥ 2` blocks), which the row cites
+   and the reviewer checks against the kernel (R2).
+4. **Scalar.** Explicit `Scalar` emits exactly one event, `scalar`, at every
+   length (R3).
+
+**Independence, and its limit.** The table restates each site's policy, so a
+wrong table could pull the dispatcher toward it and change Auto (R1). Two
+rules stop that: each domain PR runs its Auto rows against the **unconverted**
+dispatcher (with only trace calls added) before converting, and they must pass
+there ([Phase B step 2](#phase-b--per-domain-procedure)); and when an Auto row
+disagrees with the dispatcher, today's dispatcher wins: fix the table, never
+Auto, unless a separate PR changes Auto with its own measurement.
+
+The spec asserts nothing about Auto relative to the explicit tiers, so feature
+sets that are not nested (F16C with AVX2 masked; Ivy Bridge's F16C without
+AVX2) are handled by construction.
+
+**Negative controls**, each recorded in the PR that adds it: B1 feeds the
+checker synthetic events (an over-tier helper event; a lower-tier primary),
+and both must fail; the pilot (B3) swaps two rungs in the dispatcher and the
+spec must fail; the compress PR drops the tier argument from
+`count_mask_bits`, and the spec must fail at explicit `Scalar` and `SSE2` on
+a POPCNT host (F7's helper).
+
+**`compile_family` rows** (B2, B16): at least one row per policy in
+[Size policies](#size-policies) and per generated kernel kind (`_sse41`,
+`_avx512`, counting `_avx512`, `_avx512_ext`, `_avx512_vnni`, `_avx2_vnni`,
+`_neon_dotprod`, `_neon_i8mm`), on graphs from the existing compiler fixtures,
+each row stating its graph's policy facts.
 
 No child processes and no compiles, so the CI cost is the examples' own run
 time (F12).
@@ -651,8 +772,10 @@ time (F12).
    original order reproduces the original body byte for byte. It also fails on
    a `flag?` in a moved file (the gate builds one target), on two definitions
    with the same signature in the domain's files (redefinition order would
-   then matter), and on a macro invoked before its definition in the new
-   `require` order.
+   then matter), on a macro invoked before its definition in the new
+   `require` order, and on any token whose meaning depends on the file it
+   sits in (`__FILE__`, `__DIR__`, `__LINE__`, `__END_LINE__`, `read_file`,
+   `run`; none of the 12 files uses one today).
 2. **IR identity, per commit** (F2). `tools/ir_identity.mjs COMMIT` checks
    out `COMMIT^` into a fixed scratch worktree path, writes a file requiring
    every spec partition, cross-builds release LLVM IR (`--cross-compile
@@ -673,14 +796,22 @@ time (F12).
 5. **Clobber checker counts.** The recursive checker (A0) prints files and
    asm blocks checked; the block count before and after a move must match.
 
-**Scope of the proof.** Identical IR proves the same program for this
-compiler, target and flags, for every reached method. It covers other
-programs because every consumer requires the moved files through one domain
-file, in one order. It covers other x86 targets because the moved files have
-no `flag?` (the tool enforces this). It does not cover debug builds (debug
-metadata names files and lines, so it must differ); CI builds and runs those.
-Rosetta (R0) executes the moved SSE2–AVX2 kernels on the host; CI and the
-remote run execute the rest.
+**What the evidence shows, and what it does not** (R5). Three kinds, none a
+proof of equivalence on its own:
+
+| Evidence | Shows | Does not cover |
+| --- | --- | --- |
+| Partition proof and its lints (structural) | Every byte of the old file is in exactly one new file, in original order within each; no file-dependent token, `flag?`, duplicate signature or use-before-definition macro | Whether the compiler gives the reordered text the same meaning; that is argued (same module, lexical lookup, definitions before use), not proven |
+| IR identity (code generation, bounded) | The same LLVM IR for one compiler and LLVM version, one target (`x86_64-unknown-linux-gnu`, `--mcpu x86-64`), release flags, and the methods the spec suite instantiates | Methods nothing instantiates (Crystal type-checks a method only when it is called, so those are only parsed); other compilers, LLVM versions and targets; debug builds (their metadata names files and lines, so they must differ); a program that requires one domain on its own |
+| Execution | Rosetta (R0) runs the moved SSE2–AVX2 kernels on each commit; CI and the remote run execute the rest on the stack tip | Intermediate commits on native x86, Windows, macOS x86-64 and debug x86 builds |
+
+So each move also runs TRIAGE's verification-ladder rungs for a `require`-path
+change: **Cross-arch** (`crystal build --no-codegen --target
+x86_64-unknown-linux-gnu examples/demo.cr`) and **Consumer**
+(`tools/verify_consumer.sh`), the latter under Rosetta (R0), so that its
+consumer programs build and run as x86-64 and its standalone
+`require "simd/<domain>"` programs type-check the x86 code (`--no-codegen`).
+A0 adds the three standalone checks the consumer script lacks (N5).
 
 **Alternatives rejected.** Disassembly comparison of the linked binary
 (addresses shift; noisier than IR, though useful for instruction spot checks).
@@ -709,35 +840,40 @@ Spec runs alone (would miss a moved kernel no spec reaches).
   `dot_u8_i8`, `dot_i8_i8`, `gemv_u8_i8_i32`, `quantize_sym_f32_to_i8` and
   `dequantize_sym_i8_to_f32`, at lengths `0..68` plus 127, 128, 129, 257.
 - **Masks.** The Quant PR adds `avx512vnni` to the release matrix (`vnni`
-  already masks both) so the AVX-VNNI rung runs on hosts with both.
+  already masks both) so the AVX-VNNI rung runs on hosts with both; the
+  matrix grows from 19 masks to 20, and one more release run lands on the
+  `checkpoint (release)` shard, which the budget below covers.
 - **Remote checks** (`tools/remote_check.mjs`, B0): a `--release` flag for
   `avx512`, `spec:` and `suite`; the report lists every requested check, and a
   SKIP counts as not run in the verdict.
 - **CI budget.** B0 measures the `gates` shard before and after the guard tools
-  gain exact tiers. Budget: the whole CI run stays at or below its current
-  wall time, i.e. no shard becomes longer than `checkpoint (release)`. If it
-  would, split the guard steps across another shard rather than drop tiers.
+  gain exact tiers; the Quant PR measures `checkpoint (release)` with the 20th
+  mask. Budget: the whole CI run's wall time stays at or below its value when
+  the CI stack lands (12.4 minutes in run 47766306680) plus one release mask's
+  run time. If a change would exceed it, split the work across another shard
+  rather than drop tiers or masks.
 
 ### D8. P1-2 trace: a sink, one env token, per-site calls
 
 **Proposal.** In `src/simd/runtime/cpu.cr`:
 
 ```crystal
-# A dispatch event: op name, input length, requested backend, kernel suffix,
-# and how many elements that kernel reported handling.
-alias DispatchSink = Proc(String, Int32, SIMD::Backend, String, Int32, Nil)
+# A dispatch event: which kernel a selection point chose for one call.
+# `done` is the number of elements that kernel reported processing, or nil
+# where its return value is not that count.
+record DispatchEvent, op : String, n : Int32, requested : SIMD::Backend, ran : String, done : Int32?
 
-record DispatchEvent, op : String, n : Int32, requested : SIMD::Backend, ran : String, done : Int32
+alias DispatchSink = Proc(DispatchEvent, Nil)
 
-# SIMD_TRACE_DISPATCH=1 installs a sink that prints one line per call on STDERR.
+# SIMD_TRACE_DISPATCH=1 installs a sink that prints one line per event on STDERR.
 @@dispatch_sink : DispatchSink? = ENV["SIMD_TRACE_DISPATCH"]? == "1" ? print_sink : nil
 
 def self.trace? : Bool
   !@@dispatch_sink.nil?
 end
 
-# :nodoc: Called by converted dispatch sites, only when trace? is true.
-def self.trace_dispatch(op : String, n : Int, requested : SIMD::Backend, ran : String, done : Int) : Nil
+# :nodoc: Called by converted selection points, only when trace? is true.
+def self.trace_dispatch(op : String, n : Int, requested : SIMD::Backend, ran : String, done : Int? = nil) : Nil
 
 # :nodoc: Spec helper: records the events of the block instead of printing them.
 # Not thread-safe; specs run on one fiber.
@@ -748,15 +884,38 @@ A converted site:
 
 ```crystal
 SIMD::CPU.trace_dispatch("Math.exp_f32", len, backend, ran, done) if SIMD::CPU.trace?
+SIMD::CPU.trace_dispatch("UTF8.valid?", len, backend, ran) if SIMD::CPU.trace?
 ```
 
 The line format is `simd: <op> n=<n> backend=<requested> ran=<suffix>
-done=<count>`, diagnostic and not a stable interface (the README says so).
-`ran` names the **selected** kernel. `done` is the count the kernel returned;
-kernels that return `Nil` and handle the whole range (the half-float
-conversions) report `n`; the scalar path reports 0. That defines the trace
-honestly (F4): `ran` proves selection, and `done > 0` from a count-returning
-kernel proves it processed data.
+done=<count or ->`, diagnostic and not a stable interface (the README says
+so). `DispatchEvent` is a struct, so an event allocates nothing.
+
+**What an event means** (R2):
+
+- **`ran` is the selection**: the kernel the selection point called, or
+  `scalar`. It says nothing about how much of the input that kernel handled.
+- **`done` is reported only where it is measured**: where the kernel's
+  return value is the number of elements it processed before the caller's
+  scalar tail (math's `done = …_f32_avx512(d, s, len)` pattern). Everywhere
+  else it is `nil`, printed `-`: kernels returning `Bool` (UTF-8 validation),
+  an index (searches, `first_match`), a match count, a reduction value, or
+  `Nil`. A `Nil` kernel does not report `n`, because it may handle a short
+  input entirely in its own scalar tail (`fp16_to_f32_avx512` with `n = 1`
+  runs no vector block).
+- **One event per selection point a call passes through.** A multi-pass
+  operation emits one per pass, named `<op>/<pass>`, in order. A helper that
+  selects a kernel by CPU predicate (`count_mask_bits`) emits its own event.
+  A selection inside a kernel that can only choose a kernel at or below that
+  kernel's tier (`fp16_to_f32_avx512`'s `f16c_avx2?` tail) emits none: it
+  cannot break the ceiling, and Phase B's inventory lists it. One that could
+  choose a higher tier is converted as a helper.
+- **Emitted after the kernel returns**, so `done` is known. An early exit
+  inside the kernel (an invalid UTF-8 byte, a found match) still returns
+  normally and still emits; the event does not say where the kernel stopped.
+
+So the trace proves selection, at every point that selects, and progress only
+where a kernel measures it. D5 builds its assertions on exactly that.
 
 Cost when off: a class-variable load and a nil check per call; `op` is a
 literal, so nothing allocates. It is measured in the pilot domain PR (B3), not
@@ -783,8 +942,8 @@ SKIP fails the requirement):
 - `avx512` (debug; both register files),
 - `--release spec:<the converted domains' spec files>,spec/explicit_tier_spec.cr`,
 - `checkpoint:guards:*`,
-- `checkpoint:release` (the 19-mask release matrix, including the guarded
-  specs).
+- `checkpoint:release` (the release mask matrix, 19 masks, 20 after the Quant
+  PR, including the guarded specs).
 
 The report covers the stack as a whole. The completion report says, for each
 PR, whether its own commit or only a later tip ran on AVX-512.
@@ -806,7 +965,8 @@ routes, chosen before the half_float PR:
 ### D10. Order
 
 1. **R0, then Phase A** (A0, A1–A12), on the host with Rosetta.
-2. **Phase B harness in parallel:** B0 (harness), B1 (trace), B2 (N1 fix).
+2. **Phase B harness in parallel:** B0 (harness), B1 (trace), B2 (N1 and R4
+   fix).
 3. **Phase B domains after Phase A has landed:** B3 pilot (utf8: one site, a
    plain `avx512?` rung, guarded by the track3 tool), then math, norm,
    half_float, distances, linalg, compress, complex, quant, clmul, base64,
@@ -819,10 +979,13 @@ Keep `main` linear: fast-forward it to a stack's tip once the tip's CI is green
 (`git push origin <sha>:main`); GitHub records each PR as merged. Evidence per
 commit, stated in each PR body:
 
-- **Phase A:** the partition proof, the IR gate and the layout lint run on
-  **each** commit locally; the Rosetta x86 suite on each commit; CI on the
-  stack tip. Identical IR to its parent makes each intermediate commit's
-  program the parent's, so tip CI plus per-commit gates cover every commit.
+- **Phase A:** on **each** commit, locally: the partition proof and its
+  lints, the IR gate, the Cross-arch and Consumer rungs (the Consumer rung
+  under Rosetta), the host AArch64 suite and the Rosetta x86 suite. CI on the
+  stack tip adds native Linux, macOS and Windows x86-64, debug x86 builds and
+  the release mask matrix. Those are **not** run on intermediate commits; the
+  per-commit evidence makes a failure there unlikely but does not exclude it
+  (D6's table says what each check misses). The completion report says so.
 - **Phase B:** the host AArch64 suite and the Rosetta x86 suite on each
   commit; CI and the remote report on the stack tip. Intermediate Phase B
   commits are not independently run on native x86 or AVX-512; the completion
@@ -835,12 +998,12 @@ compatible with this method: the pushed head is the tip CI ran on.
 
 | # | PR | Needs | Verified on |
 | --- | --- | --- | --- |
-| R0 | `tools/rosetta-x86`: `tools/rosetta_spec.sh` (runs `crystal spec` as x86-64 under Rosetta with `CC="cc -arch x86_64"`, `ROSETTA_ADVERTISE_AVX=1`, its own cache dir, `SIMD_SKIP_COMPILE_PROBES=1`, passing through `SIMD_DISABLE_FEATURES` and spec arguments); a known-differences list (`tools/rosetta_known.txt`: spec location, reason, reproducer; N4 is the first entry) so a listed failure is reported as known and any other failure fails the run, and a listed example that passes is reported for removal; tries one guard tool under Rosetta and records whether guard pages work there; docs (ARCHITECTURE verification section) | — | host |
-| A0 | `tools/backend-layout`: layout tool (`--plan`, `--apply`, `--check`, partition proof; Crystal); `tools/ir_identity.mjs` with its negative controls; recursive clobber checker with counts; `.git-blame-ignore-revs`; layout lint in `tools/verify.sh` | — | host |
+| R0 | `tools/rosetta-x86`: `tools/rosetta_x86.sh CMD…` (runs any command with a `crystal` shim first on `PATH` that execs the real compiler as x86-64 under Rosetta with `CC="cc -arch x86_64"`, `ROSETTA_ADVERTISE_AVX=1` and its own cache dir, so scripts such as `tools/verify_consumer.sh` run unchanged); `tools/rosetta_spec.sh` (`crystal spec` through it, with `SIMD_SKIP_COMPILE_PROBES=1`, passing through `SIMD_DISABLE_FEATURES` and spec arguments); a known-differences list (`tools/rosetta_known.txt`: spec location, reason, reproducer; N4 is the first entry) so a listed failure is reported as known and any other failure fails the run, and a listed example that passes is reported for removal; tries one guard tool under Rosetta and records whether guard pages work there; docs (ARCHITECTURE verification section) | — | host |
+| A0 | `tools/backend-layout`: layout tool (`--plan`, `--apply`, `--check`, partition proof and its lints; Crystal); `tools/ir_identity.mjs` with its negative controls; recursive clobber checker with counts; standalone `require "simd/norm"`, `"simd/linalg"` and `"simd/quant"` checks in `tools/verify_consumer.sh` (N5); `.git-blame-ignore-revs`; layout lint in `tools/verify.sh` | R0 | host + Rosetta |
 | A1–A12 | `refactor/x86-tiers-<domain>`, D3 order; stop point after A1 | A0, R0 | host (gates + Rosetta) + CI |
 | B0 | `test/exact-tier-harness`: `explicit_backends`; guard tools take exact tiers (CI time measured); Quant guarded specs; `remote_check --release` and SKIP handling | — | host + Rosetta + CI + remote |
-| B1 | `feat/trace-dispatch`: sink, token, `capture_dispatch`, `CPU.tier`, README; `spec/explicit_tier_spec.cr` with the tier table and no operation yet; removes the stale `verify_r62` comment (N3) | — | host + Rosetta + CI |
-| B2 | `fix/compile-family-avx512-vnni` (N1): explicit `AVX512` checks `avx512_vnni?`, else `_avx512`/`_avx2`; trace calls in the generated dispatcher; a regression spec in `explicit_tier_spec.cr` under `SIMD_DISABLE_FEATURES=avx512vnni`; TRIAGE entry | B1 | host + Rosetta + CI + remote |
+| B1 | `feat/trace-dispatch`: `DispatchEvent`, sink, token, `capture_dispatch`, `CPU.tier`, README; `spec/explicit_tier_spec.cr` with the suffix→tier table, the expected-selection function and the ceiling checker, its synthetic-event negative controls, and no operation yet; removes the stale `verify_r62` comment (N3) | — | host + Rosetta + CI |
+| B2 | `fix/compile-family-explicit-predicates` (N1, R4; one defect: the explicit `AVX512` branch skips the rung's own predicate): explicit `AVX512` runs `_avx512_vnni` only when `avx512_vnni?` and a counting `_avx512` only when `popcnt?`, else the next rung down; a required-feature table for every generated kernel kind, written into `docs/OPS.md`; trace calls in the generated dispatcher; `compile_family` rows for the affected kernels in `explicit_tier_spec.cr`, which fail before the fix under the release matrix's existing `vnni` and `popcnt` masks on an AVX-512 host; TRIAGE entry | B1 | host + Rosetta + CI + remote |
 | B3 | `feat/explicit-tiers-utf8` (Phase B pilot: negative control, trace cost) | A12, B0, B1 | all, + remote |
 | B4–B14 | `feat/explicit-tiers-<domain>`, D10 order | B3 | all, + remote per stack (D9) |
 | B15 | `feat/explicit-tiers-track1`: `ops/numeric.cr`, `ops/byte_search.cr`, `ops/lookup.cr`, `ops/packed_integer.cr`, and any other `ops/` site the inventory finds | B3 | host + Rosetta + CI |
@@ -875,8 +1038,11 @@ For domain `D`, on a branch from the previous PR:
 7. **Commit.** Then `node tools/ir_identity.mjs HEAD` → must print the two tree
    hashes and `IR IDENTICAL` (and the unreached-method list, informational).
 8. `crystal spec` on the host (AArch64; shows the new `require` lines did not
-   break that build) and `tools/rosetta_spec.sh` (executes the moved SSE2–AVX2
-   kernels).
+   break that build), `tools/rosetta_spec.sh` (executes the moved SSE2–AVX2
+   kernels), the Cross-arch rung (`crystal build --no-codegen --target
+   x86_64-unknown-linux-gnu examples/demo.cr`) and
+   `tools/rosetta_x86.sh bash tools/verify_consumer.sh` (the standalone
+   `require "simd/D"` program, among others, built as x86-64; D6).
 9. Add the previous Phase A commit's hash to `.git-blame-ignore-revs` (a
    commit cannot contain its own; F14). The last one goes in B3.
 10. Push; after a rebase, re-run steps 5, 7 and 8 on the rebased commit. Land
@@ -892,28 +1058,57 @@ ARCHITECTURE describes the new layout.
 
 For domain `D`, after A12, B0 and B1:
 
-1. **Inventory.** List every `SIMD::CPU.*?` predicate in `src/simd/D.cr`
-   and in every helper its public operations call, and every length or
-   eligibility condition beside them. Classify each condition as feature,
-   speed threshold, or eligibility (D4.2). The list goes in the PR body.
-2. **Convert by substitution, keeping each site's shape** (F3). Starting from
-   the site's Auto code as it is today, make exactly these edits:
-   - conjoin `t >= T` to each predicate guarding a tier-T kernel, where
-     `t = SIMD::CPU.tier(backend)` (`SIMD::CPU.avx512?` →
-     `t >= 4 && SIMD::CPU.avx512?`);
-   - replace each speed threshold `len >= k` with `(exact || len >= k)`, where
-     `exact = !backend.auto?`; leave eligibility conditions as they are;
-   - replace `backend.auto? &&` promotion guards (Track 1, `compile_family`,
-     Quant NEON) with the `t >= T &&` of the kernel's tier;
-   - pass `t` to helpers that select kernels (`count_mask_bits`);
-   - delete the explicit `when` branches, so every backend walks the Auto code;
-   - add the trace call.
+1. **Inventory.** List every selection point a public operation of `D` passes
+   through: its dispatch sites in `src/simd/D.cr`, the helpers they call, and
+   selections inside kernels. For each, list every `SIMD::CPU.*?` predicate
+   and every length or input condition, and classify each by the form table
+   in step 2. The list goes in the PR body.
+2. **Instrument, check Auto, then convert.**
+   1. **Instrument only.** Assign `ran` (and `done` where D8 allows) in every
+      branch of today's code and add the trace calls; change no condition.
+   2. **Check Auto against today's code.** Add the domain's rows to
+      `spec/explicit_tier_spec.cr` (step 4) and run their Auto rows on the
+      host and under Rosetta, unmasked and with `SIMD_DISABLE_FEATURES=avx2`,
+      `ssse3` and `all`. They must pass before any condition changes; a
+      failure means the table is wrong (D5). Record the run in the PR body.
+   3. **Convert by substitution, keeping each site's shape** (F3, R3). Let
+      `t = SIMD::CPU.tier(backend)` and `exact = !backend.auto?`. Starting
+      from today's Auto code, change each condition according to its form:
 
-   For Auto, `t` is the architecture's top tier, so every `t >= T` is true and
-   every `exact ||` is false: each condition is equivalent to today's, and
-   Auto's choice cannot change. The reviewer checks that every changed
-   condition has one of those forms. Select-then-guard sites stay
-   select-then-guard; a site that calls `CPU.resolve` keeps calling it for Auto.
+   | # | Form in today's Auto code | Example | Edit |
+   | ---: | --- | --- | --- |
+   | 1 | Positive predicate guarding a tier-T kernel | `CPU.avx512?` | `t >= T && CPU.avx512?` |
+   | 2 | A rung for a tier-T kernel with no predicate | a NEON rung `if len >= 16` | `t >= T && …` |
+   | 3 | Speed floor | `len >= k` | `(exact \|\| len >= k)` |
+   | 4 | Speed ceiling | `n <= SIMD::CPU.l1d_bytes // 4` | `(exact \|\| n <= …)` |
+   | 5 | Auto-only detour to a lower tier or Scalar | `backend.auto? && n < byte_cut` → SSE; `sparse_lanes` → Scalar; `store4_narrow` | unchanged: it stays Auto-only, so explicit requests skip it |
+   | 6 | Auto-only promotion to a higher tier | `backend.auto? && SIMD::CPU.avx512?` inside `when .avx2?` | `t >= T && SIMD::CPU.avx512?` |
+   | 7 | Eligibility condition | `!byte_class.ascii_digit?` | unchanged |
+   | 8 | Negated support predicate that selects a lower tier | Quant AArch64: `if !supported?(NEON)` → `TIER_SCALAR` | `if t < T \|\| !supported?(NEON)` (a scalar short-circuit) |
+   | 9 | Unconditional fallback to a tier-T kernel | Quant AArch64: final `else TIER_NEON` | unchanged when a form-8 short-circuit precedes it; otherwise guard it with `t >= T` and add a scalar `else` |
+   | 10 | Select-then-guard | Quant `resolve_dot_tier`, then `if len >= 64` | the selector gets forms 1, 6, 8, 9; the guard gets form 3 |
+   | 11 | `CPU.resolve` site | Track 1, `compile_family` | Auto keeps calling it; each exact-tier `when` branch merges into its family's (`when .avx2?, .avx512?`), whose body gets forms 1–6 |
+   | 12 | Helper that selects a kernel | `count_mask_bits` | takes `t`; its rungs get form 1; it emits its own event (D8) |
+   | 13 | Selection inside a kernel | `fp16_to_f32_avx512`'s tail calls `fp16_to_f32_avx2_f16c` if `f16c_avx2?` | unchanged if it can only reach its kernel's tier or lower (listed in the inventory); otherwise form 12 |
+
+   Then delete the explicit `when` branches of `case backend.family`, so
+   every backend walks the converted Auto code.
+
+   **A form not in the table stops the PR**: add it here with its edit and
+   the argument that Auto is unchanged, in the same PR, for review.
+
+   **Why Auto cannot change.** For Auto, `t` is the architecture's top tier
+   and `exact` is false: forms 1, 2 and 6 reduce to today's conditions, 3 and
+   4 to today's thresholds, 8's `t < T` is false, and 5, 7, 9 and 13 are
+   untouched; form 11 never receives an exact tier from Auto's `resolve`. The
+   reviewer checks that every changed condition has one of these forms, and
+   step 2.2's Auto rows re-run after conversion.
+
+   **Why Scalar runs no kernel.** For `Scalar`, `t = 0`: forms 1, 2 and 6 are
+   false, form 8 short-circuits, form 9 is guarded, helpers receive `t = 0`,
+   and a kernel's inner selection (form 13) never runs. D5's Scalar assertion
+   checks it at every length.
+
    Abridged example (math `define_unary_public`, a fall-through site):
 
    ```crystal
@@ -939,8 +1134,9 @@ For domain `D`, after A12, B0 and B1:
    tolerance the file already uses. For a backend the host lacks, assert
    `expect_raises(ArgumentError)`. Switch the domain's guarded specs to the
    shared list (D7), and add guard coverage for any operation without it.
-4. **Oracle rows**: add the domain's operations to `spec/explicit_tier_spec.cr`
-   (D5).
+4. **Oracle rows** (D5), written in step 2.2: the domain's rows in
+   `spec/explicit_tier_spec.cr`, covering every selection point the
+   inventory found. After conversion every row passes, Auto and explicit.
 5. **Docs**: `docs/API.md`, the domain's backend column (which tier runs for
    each explicit backend); `docs/TRIAGE.md`, the domain's P1-1 row removed;
    CHANGELOG **Changed**, listing only what changed for that domain.
@@ -951,7 +1147,7 @@ For domain `D`, after A12, B0 and B1:
 **Done when** (TRIAGE P1-1 and P1-2, generalised by D4): in all 12 domains,
 Track 1 and `compile_family`, every explicit backend follows D4, shown by
 `spec/explicit_tier_spec.cr` on the AVX-512 sandbox, CI's x86 and AArch64
-runners and under Rosetta; N1 is fixed; each converted site reports its kernel
+runners and under Rosetta; N1 and R4 are fixed; each converted selection point reports its kernel
 under `SIMD_TRACE_DISPATCH=1`; API.md states the rule and the tier table; the
 README documents the token next to `SIMD_DISABLE_FEATURES`; the FP16 route
 (D9) is recorded; TECH_DEBT item 3 is retired.
@@ -962,9 +1158,10 @@ README documents the token next to `SIMD_DISABLE_FEATURES`; the FP16 route
 | --- | --- | --- | --- | --- |
 | Partition proof, IR identity (Phase A) | yes | — | — | — |
 | Layout lint, clobber checker | yes | — | yes | — |
+| Consumer rung, standalone requires (D6) | AArch64 code only | yes (x86-64 build) | yes | — |
 | AArch64 suite, masked and unmasked | yes | — | arm64 jobs | — |
 | x86 suite, debug | compile only | yes (SSE2–AVX2) | yes | `avx512` |
-| x86 suite, release, 19 masks | — | — | `checkpoint (release)` | `checkpoint:release` |
+| x86 suite, release, mask matrix (19; 20 after Quant) | — | — | `checkpoint (release)` | `checkpoint:release` |
 | AVX-512 kernels executed | no | no | by chance | yes (no FP16) |
 | Guard pages at exact tiers | no | R0 decides | up to AVX2 | `checkpoint:guards:*` |
 | Explicit-tier oracle (D5) | NEON | SSE2–AVX2 | AVX2 | AVX-512 |
@@ -975,7 +1172,10 @@ README documents the token next to `SIMD_DISABLE_FEATURES`; the FP16 route
 | --- | --- | --- |
 | A kernel misclassified into the wrong tier folder | medium | Layout lint (D2); placement has no codegen effect, so the IR gate cannot see it |
 | A kernel is unsafe below one vector once explicit requests drop length floors | low–medium | Guard pages at every explicit tier before each domain converts (D7); a failure is fixed in its own PR first |
-| A substitution edit changes Auto | low | Every changed condition has one of two mechanical forms (Phase B step 2); the oracle checks Auto's kernel at the long length under every mask |
+| A substitution edit changes Auto | low | Every changed condition has one of the table's forms (Phase B step 2); the Auto rows pass on the unconverted code first and again after, at both sides of every boundary, under every mask |
+| The rung table misstates a policy | medium | Its Auto rows must pass against today's dispatcher before conversion; on disagreement the dispatcher wins (D5) |
+| A dispatch site has a control-flow form the table lacks | medium | The PR stops and adds the form with its Auto argument (Phase B step 2) |
+| A generated kernel needs a feature its explicit rung does not check (as N1, R4) | low after B2 | B2's required-feature table; `compile_family` rows under the release matrix's masks |
 | Float specs fail at explicit `AVX512` because their tolerance assumed AVX2 accumulation order | medium | Use the tolerance already used for Auto on AVX-512 hosts; widen only with a stated reason |
 | Rosetta mistranslates or differs from native x86 | observed once (N4) | Rosetta is development evidence; CI and the sandbox stay the authority. A Rosetta-only failure gets a minimal reproducer and a `tools/rosetta_known.txt` entry only after native x86 passes the same example; a known entry hides that whole example under Rosetta, so native CI must stay green on it |
 | Remote sandbox unavailable or slow | medium | One run per stack tip (D9); the checkpoint subset took ~53 minutes on 2 vCPU |
@@ -996,8 +1196,9 @@ README documents the token next to `SIMD_DISABLE_FEATURES`; the FP16 route
 - **A guard or parity check fails at an explicit tier:** a kernel bug the old
   dispatch hid. Fix it in its own PR before the domain converts, with a
   regression case.
-- **The oracle disagrees with the dispatcher:** decide which is wrong from D4,
-  fix that one, and say which in the PR.
+- **The oracle disagrees with the dispatcher:** for an Auto row, today's
+  dispatcher wins: fix the table (D5). For an explicit row, decide which is
+  wrong from D4, fix that one, and say which in the PR.
 - **Remote run fails for infrastructure reasons:** rerun; if it fails twice,
   land Phase A work only and leave Phase B PRs open.
 - **CI red on an unrelated job:** follow TRIAGE's known-red procedure.
@@ -1014,7 +1215,8 @@ Per PR, as listed in each procedure, plus:
   B-PR; the L1 constraint corrected in B3; N1 recorded and closed in B2;
   P1-1/P1-2 deleted in B17.
 - `docs/TECH_DEBT.md`: item 2's line count; item 3 retired in B17.
-- `docs/OPS.md`: the `compile_family` explicit-backend rules (B16).
+- `docs/OPS.md`: the generated kernels' required-feature table (B2); the
+  `compile_family` explicit-backend rules (B16).
 - `docs/API.md`: per-domain backend columns (B3–B15); the rule, the tier table
   and `supported_backends` (B17).
 - `README.md`: `SIMD_TRACE_DISPATCH` beside `SIMD_DISABLE_FEATURES` (B1).
