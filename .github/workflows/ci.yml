@@ -4,8 +4,18 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push to the same branch supersedes the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every job carries `if: github.event_name != 'pull_request' ||
+# github.event.pull_request.head.repo.full_name != github.repository`: a
+# branch of this repository already gets a push run on the same commit, which
+# its pull request shows, so only pull requests from forks need their own run.
 jobs:
   verify:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -211,26 +221,14 @@ jobs:
                 sys.exit(res.returncode)
           print(f"README & COOKBOOK Crystal examples PASS ({len(blocks)} blocks across {len(sources)} files)")
           PYEOF
-      - name: Run P04B PROT_NONE guard pages (release)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        env:
-          SIMD_P04B_BUILD: ${{ runner.temp }}/p04b-guards
-        run: node tools/run_p04b_guards.mjs --release
-      - name: Run R44-R72 PROT_NONE guard pages (release)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        env:
-          R44_R72_GUARDS_OUT: ${{ runner.temp }}/r44-r72-guards
-        run: node tools/run_r44_r72_guards.mjs --release
+      # These two guard runs stay here, although the checkpoint shards run
+      # them too: they build the binaries the disassembly checks below read
+      # ($RUNNER_TEMP/track{2,4}-guards/guards).
       - name: Run Track 2 PROT_NONE guard pages (release)
         if: runner.os == 'Linux' && matrix.crystal == 'latest'
         env:
           TRACK2_GUARDS_OUT: ${{ runner.temp }}/track2-guards
         run: node tools/run_track2_guards.mjs --release
-      - name: Run Track 3 PROT_NONE guard pages (release)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        env:
-          TRACK3_GUARDS_OUT: ${{ runner.temp }}/track3-guards
-        run: node tools/run_track3_guards.mjs --release
       - name: Run Track 4 PROT_NONE guard pages (release)
         if: runner.os == 'Linux' && matrix.crystal == 'latest'
         env:
@@ -350,43 +348,11 @@ jobs:
             exit 1
           fi
           echo "Zen 4 disassembly check PASS: ${REG_COUNT} register-destination vpcompress/vcompress, zero memory-destination"
-      - name: Run static macro-graph fuzzer (80 graphs)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: crystal run --release --warnings all --error-on-warnings tools/fuzz_macro_graphs.cr -- --seed 42
-      - name: Run randomized DAG fuzzer (24 graphs)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: node tools/fuzz_random_dags.mjs --seed 42 --count 24 --release --out ${{ runner.temp }}/fuzz-random-dags
-      - name: Run feature-masked specs (AVX2 disabled)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: SIMD_DISABLE_FEATURES=avx2 SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings
-      - name: Run Track 2 feature-masked specs (BMI2/AVX512CD/AVX512VBMI2 disabled)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: SIMD_DISABLE_FEATURES=bmi2,avx512cd,avx512vbmi2 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track2_*.cr --warnings all --error-on-warnings
-      - name: Run Track 2 feature-masked specs (plain SSE2 fallback)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: SIMD_DISABLE_FEATURES=avx2,ssse3 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track2_*.cr --warnings all --error-on-warnings
-      - name: Run Track 3 feature-masked specs (VPCLMULQDQ/GFNI/AVX512VBMI disabled)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: SIMD_DISABLE_FEATURES=vpclmulqdq,gfni,avx512vbmi SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track3_*.cr --warnings all --error-on-warnings
-      - name: Run Track 3 feature-masked specs (PCLMULQDQ/GFNI/AVX2/SSSE3 disabled)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: SIMD_DISABLE_FEATURES=pclmulqdq,gfni,avx2,ssse3 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track3_*.cr --warnings all --error-on-warnings
-      - name: Run Track 4 feature-masked specs (AVX512BF16/FP16/VPOPCNTDQ disabled)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: SIMD_DISABLE_FEATURES=avx512bf16,avx512fp16,avx512vpopcntdq SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_*.cr --warnings all --error-on-warnings
-      - name: Run Track 4 feature-masked specs (POPCNT disabled)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: SIMD_DISABLE_FEATURES=popcnt SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_*.cr --warnings all --error-on-warnings
-      - name: Run Track 4 feature-masked specs (F16C/FMA/AVX2/SSSE3/POPCNT disabled)
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: SIMD_DISABLE_FEATURES=f16c,fma,avx2,ssse3,popcnt SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_*.cr --warnings all --error-on-warnings
-      - name: Run high-register AVX-512 specs
-        if: runner.os == 'Linux' && matrix.crystal == 'latest'
-        run: SIMD_TEST_HIGH_REGISTERS=1 SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings
 
   r15-native-arm64:
     # These jobs execute on ARM64 hardware; cross-compilation receipts alone
     # are not a native correctness gate. Keep the min compiler lane explicit.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -492,6 +458,7 @@ jobs:
 
   r15-native-win64:
     # Separate native execution from the Linux-to-COFF codegen/ABI audit.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
@@ -525,7 +492,15 @@ jobs:
 
   r55-native-macos-x64:
     # R55: runs the sysctl AVX-512 path on a real Intel Mac. The specs skip
-    # their AVX-512 kernels when the runner's CPU has none.
+    # their AVX-512 kernels when the runner's CPU has none. Its compile probes
+    # are the only ones on x86-64 macOS (14 allocatable GPRs), so they stay;
+    # the spec list is split across two runners instead.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1]
+    name: r55-native-macos-x64 (part ${{ matrix.part }} of 2)
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
@@ -540,17 +515,30 @@ jobs:
           specs=()
           while IFS= read -r line; do
             [ -n "$line" ] && specs+=("$line")
-          done < <(awk '!/^[[:space:]]*(#|$)/ { if ($2 == "spec/r49_avx512_spec.cr") on=1; if (on) print $2 }' tools/spec-partitions.txt)
+          done < <(awk -v part=${{ matrix.part }} '!/^[[:space:]]*(#|$)/ { if ($2 == "spec/r49_avx512_spec.cr") on=1; if (on && (n++ % 2) == part) print $2 }' tools/spec-partitions.txt)
           test "${#specs[@]}" -gt 0
           crystal spec --warnings all --error-on-warnings "${specs[@]}"
 
   checkpoint:
     # tools/verify_checkpoint.mjs runs only on x86-64 (its release matrix
     # builds with --mcpu x86-64). Several of its gates run nowhere else in
-    # CI: the 19-mask --release matrix, the per-partition --no-codegen
-    # checks, the debug-mode guard runs and the high-register DAG fuzz. It
-    # repeats some of the verify job's work; that is the cost of covering
-    # those gates.
+    # CI: the 19-mask --release matrix, the masked debug specs, the
+    # per-partition --no-codegen checks, the guard runs and the fuzzers.
+    # Three runners share the gates; the verify job already runs
+    # tools/verify.sh, so its `verify` step is left out. The `gates` shard
+    # takes everything not named by the others, so a new step runs somewhere.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: release
+            select: --only release
+          - shard: debug
+            select: --only debug
+          - shard: gates
+            select: --except verify,release,debug
+    name: checkpoint (${{ matrix.shard }})
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -559,9 +547,9 @@ jobs:
           crystal: latest
       - name: Record CPU feature set
         run: crystal eval 'require "./src/simd/core"; puts SIMD::CPU.features'
-      - run: node tools/verify_checkpoint.mjs --out "$RUNNER_TEMP/checkpoint"
+      - run: node tools/verify_checkpoint.mjs --out "$RUNNER_TEMP/checkpoint" ${{ matrix.select }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: checkpoint-logs
+          name: checkpoint-logs-${{ matrix.shard }}
           path: ${{ runner.temp }}/checkpoint
