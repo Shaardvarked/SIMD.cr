@@ -78,7 +78,7 @@ all, because the entire point is that it runs during macro expansion.
 ## 2. Every operation is written by hand once per ISA tier
 
 **What.** ~30.5k lines in `src/simd/backends/**` with 679 inline-`asm(` blocks.
-`src/simd/backends/x86/math.cr` alone is 4,283 lines.
+The x86 math backend alone is 4,283 lines (split by tier across `src/simd/backends/x86/{sse2,avx2,avx512}/math.cr` since Phase A).
 
 **Why.** Intrinsics are not available; each tier's register widths, masking,
 and tail handling differ, and the kernels are the product.

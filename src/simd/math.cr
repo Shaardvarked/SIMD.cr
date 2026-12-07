@@ -23,6 +23,9 @@ require "./norm"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/math"
+  require "./backends/x86/sse2/math"
+  require "./backends/x86/avx2/math"
+  require "./backends/x86/avx512/math"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/math"
 {% end %}
