@@ -581,6 +581,7 @@ describe "Track 4 Expansion · Lane 3: SIMD::BF16 arithmetic" do
         status = Process.run(
           "crystal",
           ["build", "--no-debug", "-o", bin_path, src_path],
+          env: CompileProbe.crystal_path_env,
           output: build_out,
           error: build_err
         )

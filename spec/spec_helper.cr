@@ -15,6 +15,18 @@ module CompileProbe
       args.includes?("--target") ? args : args + X86_TARGET
     {% end %}
   end
+
+  # Environment for a nested `crystal build` of a program written to a temp
+  # directory: CRYSTAL_PATH resolves `require "simd"` to this checkout's
+  # `src/`, so the probe does not depend on a `lib/simd` symlink, which a
+  # fresh clone (and CI) does not have. Joined with the platform's path
+  # delimiter (";" on Windows).
+  def self.crystal_path_env : Hash(String, String)
+    @@crystal_path_env ||= begin
+      base = `crystal env CRYSTAL_PATH`.strip
+      {"CRYSTAL_PATH" => "#{File.expand_path("../src", __DIR__)}#{Process::PATH_DELIMITER}#{base}"}
+    end
+  end
 end
 
 # Fixed-seed generation makes reproductions stable across debug/release builds.

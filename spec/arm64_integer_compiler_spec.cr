@@ -134,7 +134,7 @@ private module Arm64IntegerRejectProbe
       cp_io = IO::Memory.new
       Process.run("crystal", ["env", "CRYSTAL_PATH"], output: cp_io)
       repo_root = File.expand_path("..", __DIR__)
-      "#{File.join(repo_root, "src")}:#{cp_io.to_s.strip}"
+      "#{File.join(repo_root, "src")}#{Process::PATH_DELIMITER}#{cp_io.to_s.strip}"
     end
   end
 
