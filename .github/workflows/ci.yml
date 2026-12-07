@@ -17,6 +17,10 @@ jobs:
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: ${{ matrix.crystal }}
+      # Which tiers this runner executes natively (the rest only skip or
+      # compile-check): hosted runners change hardware without notice.
+      - name: Record CPU feature set
+        run: crystal eval 'require "./src/simd/core"; puts SIMD::CPU.features'
       # Published before verify.sh so it exists when a compiler macro fails: a
       # Crystal error's expanded line number can then be grepped in the joined
       # file without a local checkout. The output is OS-independent, so one
@@ -553,6 +557,8 @@ jobs:
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
+      - name: Record CPU feature set
+        run: crystal eval 'require "./src/simd/core"; puts SIMD::CPU.features'
       - run: node tools/verify_checkpoint.mjs --out "$RUNNER_TEMP/checkpoint"
       - uses: actions/upload-artifact@v7
         if: failure()
