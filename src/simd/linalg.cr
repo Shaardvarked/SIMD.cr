@@ -9,6 +9,9 @@ require "./core"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/linalg"
+  require "./backends/x86/sse2/linalg"
+  require "./backends/x86/avx2/linalg"
+  require "./backends/x86/avx512/linalg"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/linalg"
 {% end %}
