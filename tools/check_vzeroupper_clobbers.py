@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Static CI gate for x86 inline-asm vzeroupper and ymm/zmm clobber hygiene.
 
-Scans src/simd/backends/x86/*.cr (or an optional directory/file argument) and fails
+Scans src/simd/backends/x86/**/*.cr, tier folders included (or an optional
+directory/file argument, searched recursively), and fails
 non-zero if:
   1. Any AVX-512 `vzeroupper` asm block omits any of `zmm0..zmm15`;
   2. Any AVX2 `vzeroupper` asm block omits any of `ymm0..ymm15`
@@ -668,7 +669,7 @@ def collect_files(targets):
         if p.is_file():
             files.append(p)
         elif p.is_dir():
-            files.extend(sorted(p.glob("*.cr")))
+            files.extend(sorted(p.rglob("*.cr")))
         else:
             print(f"ERROR: path does not exist: {t}", file=sys.stderr)
             sys.exit(1)

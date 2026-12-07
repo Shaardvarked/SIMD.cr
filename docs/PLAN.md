@@ -425,6 +425,17 @@ None of these runs was reproduced by the audit; A0 repeats them as recorded
 negative controls. Crystal compiles only reachable methods, so the gate proves
 nothing about methods no spec calls.
 
+**A0's dry run (Crystal 1.22.2, LLVM 15).** `tools/x86_backend_layout.cr`
+split all 12 domains at once, on a local commit, and every split passed the
+partition proof. `tools/ir_identity.mjs` built both trees at one path, 189 MB
+of IR each in about 3 minutes: with constants following rule 5, the IR
+differed only in constant order (above); with D2 rule 6 as revised, it was
+**byte-identical**, with no normalisation. 25 of the 284 methods defined in
+the moved files have no definition of their own in the IR. They are called
+(e.g. `dot_f32_sse2` from `distances.cr`), but a release build inlines small
+private methods into their callers, so the list cannot tell an inlined method
+from one nothing instantiates; it stays informational.
+
 ### Checkers that read the x86 backend directory
 
 `tools/check_vzeroupper_clobbers.py` (CI's "Check x86 vzeroupper and ymm
@@ -491,7 +502,7 @@ change.
 **Proposal.** For each of the 12 domains:
 
 ```
-src/simd/backends/x86/<domain>.cr          shared: unannotated tables, macros and helpers used by more than one tier
+src/simd/backends/x86/<domain>.cr          shared: every constant (D2 rule 6), the macros they use, helpers used by more than one tier
 src/simd/backends/x86/sse2/<domain>.cr     tier 1–2 kernels (SSE2, SSSE3, SSE4.1, legacy-encoded extensions)
 src/simd/backends/x86/avx2/<domain>.cr     tier 3 kernels (VEX: AVX, AVX2, FMA, F16C, AVX-VNNI, VEX VPCLMULQDQ/GFNI)
 src/simd/backends/x86/avx512/<domain>.cr   tier 4 kernels (any AVX-512 feature)
@@ -549,14 +560,26 @@ Apply in order; the first rule that matches decides.
    `sse2/`; baseline SSE2 kernels carry no annotation). With no suffix, if
    every reference to it comes from items of one tier, it goes to that tier;
    otherwise the shared file.
-6. Constants follow rule 5's reference test.
+6. Constants stay in the shared file, in their original order (revised in
+   A0). Crystal initialises constants in `__crystal_main` in definition
+   order, so moving one past another changes the program's startup code.
+   A0 measured it: with constants following rule 5, splitting all 12 domains
+   moved compress's SSSE3 tables ahead of its AVX2 tables, and the IR differed
+   there and only there (the same globals and functions, reordered, and the
+   initialisation block moved in `__crystal_main`). With constants shared, the
+   same split gave byte-identical IR. The macros those constants use stay
+   shared by rule 7's reference test.
 7. A macro *definition* used by one tier moves there; used by more, it stays
    shared. A macro *invocation* goes where the methods it generates belong:
    the tool reads the `@[TargetFeature]` strings inside the macro body after
    substituting the invocation's literal arguments (`define_avx2_kernels(suffix,
    target_feat, use_fma)` passes its feature string as an argument). If the
    generated methods span tiers, or the tool cannot decide, it stops and asks
-   for a reviewed exception entry in the tool.
+   for a reviewed exception entry in the tool. An invocation whose expansion
+   has no `@[TargetFeature]` (the baseline SSE2 macros) goes by its macro's
+   name, as in rule 5. A top-level `{% %}` block goes by the
+   `@[TargetFeature]` strings inside it, else by the names of the defs it
+   holds (A0 found both forms in math).
 
 Comments directly above an item belong to it. A section banner (`# ====`
 style) is checked by eye, since the base64 prototype showed a banner for the
@@ -772,7 +795,13 @@ time (F12).
    comment lines above it. It checks that the ranges tile the body exactly,
    that each output file is the original module opener, its items in their
    original relative order, and `end`, and that concatenating every item in
-   original order reproduces the original body byte for byte. It also fails on
+   original order reproduces the original body byte for byte, with one
+   normalisation: `crystal tool format` re-aligns `=` across neighbouring
+   constants and adds or removes blank lines, and a moved item's neighbours
+   change, so an item may differ from the original in horizontal whitespace
+   and blank lines only, and then only if it parses to the same syntax tree
+   (so whitespace inside a literal cannot change). The check reports how many
+   items are byte-identical and how many were re-spaced. It also fails on
    a `flag?` in a moved file (the gate builds one target), on two definitions
    with the same signature in the domain's files (redefinition order would
    then matter), on a macro invoked before its definition in the new
@@ -792,10 +821,16 @@ time (F12).
 3. **Negative controls** (run once in A0, recorded in its PR): a docs-only
    commit gives identical IR with no normalisation (testing the same-path
    assumption); a one-register change differs; swapping the order of two
-   same-signature definitions differs.
+   same-signature definitions differs when the swap changes what the program
+   computes. (Run in A0: all three as stated. A first version of the third,
+   whose spec checked only `> 0` of a value that was 1 or 2, gave identical
+   IR, correctly: the comparison folded to a constant, so both programs were
+   the same.)
 4. **Reachability, informational.** The tool lists the domain's defined
-   methods missing from the IR. Those rely on the partition proof and
-   compilation alone.
+   methods with no definition of their own in the IR. A release build
+   inlines small private methods into their callers, so the list cannot tell
+   an inlined method from an unreached one; neither is compared directly, and
+   both rely on the partition proof, on their callers' IR and on compilation.
 5. **Clobber checker counts.** The recursive checker (A0) prints files and
    asm blocks checked; the block count before and after a move must match.
 

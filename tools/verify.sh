@@ -11,6 +11,7 @@ crystal tool format --check
 if [ -f "$root/tools/verify_spec_inventory.sh" ]; then
   bash "$root/tools/verify_spec_inventory.sh"
 fi
+crystal run "$root/tools/x86_backend_layout.cr" -- --lint
 if command -v node >/dev/null 2>&1; then
   node "$root/tools/kernel_compiler_fragments.mjs" --check
 elif [ "${SIMD_ALLOW_SKIP_NODE:-0}" = "1" ]; then

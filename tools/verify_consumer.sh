@@ -191,6 +191,20 @@ require "simd/complex"
 dst = Slice(Float32).new(2, 0.0_f32)
 SIMD::Complex.mul_f32(dst, dst, dst)
 EOF2
+cat > "$consumer/src/standalone_norm.cr" <<'EOF2'
+require "simd/norm"
+dst = Slice(Float32).new(4, 1.0_f32)
+SIMD::Math.rmsnorm_f32(dst, dst)
+EOF2
+cat > "$consumer/src/standalone_linalg.cr" <<'EOF2'
+require "simd/linalg"
+y = Slice(Float32).new(4, 1.0_f32)
+SIMD::LinAlg.axpy_f32(y, 2.0_f32, y)
+EOF2
+cat > "$consumer/src/standalone_quant.cr" <<'EOF2'
+require "simd/quant"
+_ = SIMD::Quant.dot_u8_i8(Slice(UInt8).new(4, 1_u8), Slice(Int8).new(4, 1_i8))
+EOF2
 cat > "$consumer/src/standalone_compiler.cr" <<'EOF2'
 require "simd/compiler"
 module StandaloneCompilerProbe
@@ -238,7 +252,7 @@ crystal run --warnings all --error-on-warnings src/main.cr
 crystal run --warnings all --error-on-warnings --release src/main.cr
 crystal run --warnings all --error-on-warnings src/compiler_main.cr
 crystal run --warnings all --error-on-warnings --release src/compiler_main.cr
-for probe in standalone_core standalone_compress standalone_clmul standalone_utf8 standalone_base64 standalone_json standalone_half_float standalone_math standalone_distances standalone_complex standalone_compiler standalone_int_compiler standalone_float_compiler; do
+for probe in standalone_core standalone_compress standalone_clmul standalone_utf8 standalone_base64 standalone_json standalone_half_float standalone_math standalone_distances standalone_complex standalone_norm standalone_linalg standalone_quant standalone_compiler standalone_int_compiler standalone_float_compiler; do
   crystal build --no-codegen --warnings all --error-on-warnings "src/${probe}.cr"
 done
 echo "STANDALONE GRANULAR IMPORTS PASS"
