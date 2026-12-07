@@ -1166,7 +1166,7 @@ README documents the token next to `SIMD_DISABLE_FEATURES`; the FP16 route
 | x86 suite, debug | compile only | yes (SSE2–AVX2) | yes | `avx512` |
 | x86 suite, release, mask matrix (19; 20 after Quant) | — | — | `checkpoint (release)` | `checkpoint:release` |
 | AVX-512 kernels executed | no | no | by chance | yes (no FP16) |
-| Guard pages at exact tiers | no | R0 decides | up to AVX2 | `checkpoint:guards:*` |
+| Guard pages at exact tiers | guarded specs (AArch64) | guarded specs only; the standalone guard tools require Linux (R0) | up to AVX2 | `checkpoint:guards:*` |
 | Explicit-tier oracle (D5) | NEON | SSE2–AVX2 | AVX2 | AVX-512 |
 
 ## Risks

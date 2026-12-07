@@ -1,0 +1,19 @@
+# Known differences between Rosetta 2 and native x86-64, read by
+# tools/rosetta_spec.sh. A failure listed here is reported as known; any other
+# failure fails the run.
+#
+# One example per line: <spec file>:<line>  <id>  <reason>
+#
+# Add an entry only after native x86-64 (CI, or tools/remote_check.mjs) passes
+# the same example, and only with a reproducer under tools/probes/rosetta/. An
+# entry hides that whole example under Rosetta, so native CI must stay green on
+# it. Remove an entry once a full unmasked run no longer fails it.
+#
+# N4: Rosetta translates AVX2 vpsrlvq/vpsllvq using only the low 32 bits of
+# each 64-bit count, so a count of 0x1_0000_0000 leaves the lane unshifted
+# where x86 shifts every bit out. Reproducer:
+#   tools/rosetta_x86.sh crystal run tools/probes/rosetta/variable_shift.cr
+spec/track2_bitops_shifts_spec.cr:508  N4  variable 64-bit shifts with counts of 2**32 and above
+# The norm example's child process re-runs every example named "matches..." in
+# the same binary; in a whole-suite run that includes the N4 example above.
+spec/track4_norm_spec.cr:714  N4  child re-runs track2_bitops_shifts_spec.cr:508 in whole-suite runs
