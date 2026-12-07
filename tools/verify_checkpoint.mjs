@@ -1,6 +1,10 @@
 // One-command checkpoint verification over active CI/verification gates with a bounded job pool.
 //
-//   node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated]
+//   node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated] [--only NAMES] [--list]
+//
+// --only runs a subset: a comma-separated list of step names, where a name
+// ending in * matches every step with that prefix (--only 'guards:*,release').
+// --list prints the step names and exits.
 //
 // Active gates (every one must pass):
 //   format              shards check + crystal tool format --check
@@ -31,15 +35,21 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 let out = path.join(os.tmpdir(), 'crystal-simd-checkpoint');
 let isolated = false;
+let only = null;
+let list = false;
 let jobs = Math.max(1, Math.min(os.cpus().length, Math.floor(os.totalmem() / (1.5 * 2 ** 30))));
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--out' && args[i + 1]) out = path.resolve(args[++i]);
   else if (args[i] === '--jobs' && args[i + 1]) jobs = Number(args[++i]);
   else if (args[i] === '--isolated') isolated = true;
-  else throw Error('Usage: node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated]');
+  else if (args[i] === '--only' && args[i + 1]) only = args[++i].split(',').map(s => s.trim()).filter(Boolean);
+  else if (args[i] === '--list') list = true;
+  else throw Error('Usage: node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated] [--only NAMES] [--list]');
 }
 if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 64) throw Error('jobs must be 1..64');
+// Listing still builds the step table, which creates directories under out.
+if (list) out = fs.mkdtempSync(path.join(os.tmpdir(), 'simd-checkpoint-list-'));
 
 const rows = fs
   .readFileSync(path.join(root, 'tools/spec-partitions.txt'), 'utf8')
@@ -208,6 +218,20 @@ if (isolated) {
   });
 }
 
+if (list) {
+  for (const s of [...steps, ...finalSteps]) console.log(s.name);
+  fs.rmSync(out, {recursive: true, force: true});
+  process.exit(0);
+}
+if (only) {
+  const matches = (o, name) => (o.endsWith('*') ? name.startsWith(o.slice(0, -1)) : name === o);
+  const unmatched = only.filter(o => ![...steps, ...finalSteps].some(s => matches(o, s.name)));
+  if (unmatched.length) throw Error(`--only matched no step: ${unmatched.join(', ')} (see --list)`);
+  const keep = list => list.splice(0, list.length, ...list.filter(s => only.some(o => matches(o, s.name))));
+  keep(steps);
+  keep(finalSteps);
+}
+
 const before = fingerprint();
 const gitRev = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'});
 const hasGit = !gitRev.error && gitRev.status === 0;
@@ -231,6 +255,7 @@ const evidence = {
   compiler: spawnSync('crystal', ['--version'], {encoding: 'utf8'}).stdout,
   jobs,
   isolated,
+  only,
   status: 'running',
   steps: [],
 };

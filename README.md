@@ -273,12 +273,16 @@ crystal run --release examples/benchmark_x86.cr                  # Scalar/SSE2/A
 
 # x86-64 hosts only (CI runs these on ubuntu-latest):
 node tools/verify_checkpoint.mjs --out /tmp/simd-gate            # full multi-mask checkpoint gate
+node tools/verify_checkpoint.mjs --only 'guards:*'               # a subset of its gates; --list names them
 node tools/run_p04b_guards.mjs --release                         # PROT_NONE byte-search guard pages
 node tools/run_r44_r72_guards.mjs --release                      # PROT_NONE compiler & find_any_of guard pages
 crystal run --release tools/fuzz_macro_graphs.cr -- --seed 42    # 80-graph macro differential fuzzer
 
 # AArch64 Linux only (CI runs it on ubuntu-24.04-arm):
 node tools/run_r15_native_guards.mjs                             # PROT_NONE native NEON guard pages
+
+# On another machine, e.g. one with AVX-512 (no CI runner has it); paste back its report:
+node tools/remote_check.mjs avx512 'checkpoint:guards:*'         # checks are listed by --list
 ```
 
 Compile probes — specs that spawn a nested `crystal build --no-codegen` and

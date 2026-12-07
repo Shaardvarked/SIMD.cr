@@ -214,6 +214,7 @@ other hosts they are covered at push time.
 | Full | `bash tools/verify.sh` | Before push or release, on any host |
 | Full, x86-64 only | `node tools/verify_checkpoint.mjs`, which also runs the five x86 guard-page runners (`tools/run_{p04b,r44_r72,track2,track3,track4}_guards.mjs`, built with `--mcpu x86-64`) and `tools/fuzz_macro_graphs.cr` (its SSE2/AVX2 kernels refuse to compile elsewhere) | Before a release, on an x86-64 host; CI's `checkpoint` job runs it on `ubuntu-latest` |
 | Full, AArch64 Linux only | `node tools/run_r15_native_guards.mjs` | After a NEON kernel change; CI's `ubuntu-24.04-arm` job runs it |
+| Remote | `node tools/remote_check.mjs CHECK...` on another machine | A change whose code only hardware neither CI nor your host has can run, chiefly AVX-512; paste back the report it prints |
 
 ## Definition of done for any change here
 
