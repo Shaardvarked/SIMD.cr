@@ -1,7 +1,8 @@
-// Run named checks on a machine with hardware that CI cannot be relied on for
-// and your own host lacks, chiefly AVX-512 (only some GitHub-hosted
-// ubuntu-latest runners have it, and which one a job gets varies), and write
-// one short report to paste back.
+// Run named checks on a machine with hardware your own host lacks, chiefly
+// AVX-512, and write one short report to paste back. CI runs the `avx512`
+// specs and the guard runners on AVX-512, mostly under Intel SDE, an
+// emulator; this runs them, and the checkpoint's mask matrix, on real
+// hardware.
 //
 //   node tools/remote_check.mjs [--out DIR] [--timeout-min N] [--env KEY=VALUE]... CHECK...
 //   node tools/remote_check.mjs --list
@@ -9,7 +10,8 @@
 // Every run starts with the environment: commit, host, CPU, toolchain and
 // SIMD::CPU.features. Checks:
 //
-//   avx512              every spec that mentions AVX-512, debug build, run twice:
+//   avx512              every spec that names AVX-512 (tools/avx512_specs.mjs),
+//                       debug build, run twice:
 //                       as is, then with SIMD_TEST_HIGH_REGISTERS=1 (zmm16-zmm31).
 //                       Skipped when SIMD::CPU.features lacks AVX512.
 //   spec:FILE[,FILE]    those spec files, debug build
@@ -28,19 +30,13 @@ import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {sourceCommit, describeCommit} from './source_commit.mjs';
+import {avx512Specs} from './avx512_specs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const usage =
   'Usage: node tools/remote_check.mjs [--out DIR] [--timeout-min N] [--env KEY=VALUE]... CHECK...\n' +
   '       node tools/remote_check.mjs --list\n' +
   'Checks: avx512 | spec:FILE[,FILE] | suite | checkpoint | checkpoint:NAMES';
-
-const avx512Specs = () =>
-  fs
-    .readdirSync(path.join(root, 'spec'))
-    .filter(f => f.endsWith('_spec.cr') && /avx512/i.test(fs.readFileSync(path.join(root, 'spec', f), 'utf8')))
-    .sort()
-    .map(f => 'spec/' + f);
 
 // ---- arguments -------------------------------------------------------------
 const args = process.argv.slice(2);

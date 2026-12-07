@@ -976,10 +976,13 @@ forced the spec to spawn a child per backend.
 
 ### D9. AVX-512 evidence per stack tip
 
-CI cannot be relied on to execute AVX-512. Every Phase B stack therefore lands
-only with a `tools/remote_check.mjs` report from the AVX-512 sandbox for the
-**exact tip commit** (the bundle names its commit). Required, each PASS (a
-SKIP fails the requirement):
+No hosted runner is sure to have AVX-512, so CI's `avx512` job runs it on
+every push, natively on a runner that has every AVX-512 extension the
+kernels use and under Intel SDE (below) on any other; the sandbox is the
+only AVX-512 hardware on demand. Every Phase B stack therefore lands only
+with a passing `avx512` job on its tip and a `tools/remote_check.mjs` report from the AVX-512 sandbox
+for the **exact tip commit** (the bundle names its commit). Required, each
+PASS (a SKIP fails the requirement):
 
 - `avx512` (debug; both register files),
 - `--release spec:<the converted domains' spec files>,spec/explicit_tier_spec.cr`,
@@ -988,10 +991,11 @@ SKIP fails the requirement):
   PR, including the guarded specs).
 
 The report covers the stack as a whole. The completion report says, for each
-PR, whether its own commit or only a later tip ran on AVX-512.
+PR, whether its own commit or only a later tip ran on AVX-512 hardware; every
+pushed commit runs the `avx512` job.
 
-**AVX512-FP16** (F10). The sandbox lacks it, and CI gets it only by chance. Two
-routes, chosen before the half_float PR:
+**AVX512-FP16** (F10). The sandbox lacks it, and CI hardware has it only by
+chance. Two routes, chosen before the half_float PR:
 
 - **Intel SDE** (Q12: the owner approved it on 2026-12-07; it is free for
   any use under the Intel Simplified Software License, and is downloaded where
@@ -1003,6 +1007,26 @@ routes, chosen before the half_float PR:
   If all pass, FP16 rungs follow D4 fully. If SDE also runs the AVX-512 specs
   in acceptable time, a CI job under SDE gives every stack tip deterministic
   AVX-512 coverage, and D9's sandbox requirement can be revisited.
+
+  **Passed** (CI runs 47881859276 and 47887162146, on `ubuntu-latest` hosts
+  with AVX2 only, Crystal `latest`, SDE 10.13.1 `-spr`). `SIMD::CPU.features`
+  under SDE lists `AVX512FP16` with every other AVX-512 extension the kernels
+  use (VNNI, VBMI, VBMI2, VPOPCNTDQ, CD, BF16) and GFNI and VPCLMULQDQ. The
+  FP16 and half-float specs pass (27 examples, 57 s). The track4 guard
+  runner's three must-fault controls fault (Crystal's handler, exit 11), then
+  its 31,240 guarded assertions pass. Every spec that names AVX-512 passes
+  (481 examples): 23 minutes in a debug build, 7 in release (plus 2 to
+  build). Of the 23, 9.4 were `track4_norm_spec`'s fallback-tier child
+  rerunning every spec file's "matches" examples, a leak now fixed; alone
+  that file takes 10 seconds. So **FP16 rungs follow D4 fully**, and CI
+  gains the `avx512` job: on every push it runs those specs in release with
+  both register files and in debug in two shards of about 7 minutes
+  (`tools/avx512_specs.mjs`), and the seven guard runs with all their
+  masks, each part within the rest of CI's time, under SDE unless its runner
+  has every extension natively. What SDE does not replace is
+  `checkpoint:release` (19 masks over the whole suite would take hours under
+  emulation) and the check on real hardware; whether the sandbox report
+  should keep its `avx512` and `checkpoint:guards:*` items is Q13.
 - **Otherwise, an exception.** FP16 rungs keep Auto's length floor for explicit
   requests, so explicit `AVX512` runs FP16 kernels only at lengths Auto already
   runs them. The PR, the completion report and TRIAGE record FP16 explicit
@@ -1200,7 +1224,7 @@ README documents the token next to `SIMD_DISABLE_FEATURES`; the FP16 route
 
 ## Verification matrix
 
-| Check | Host (AArch64) | Host, Rosetta (x86 up to AVX2) | CI x86 (AVX2; AVX-512 by chance) | Remote AVX-512 |
+| Check | Host (AArch64) | Host, Rosetta (x86 up to AVX2) | CI x86 (AVX2 hardware; the `avx512` job) | Remote AVX-512 |
 | --- | --- | --- | --- | --- |
 | Partition proof, IR identity (Phase A) | yes | — | — | — |
 | Layout lint, clobber checker | yes | — | yes | — |
@@ -1208,9 +1232,9 @@ README documents the token next to `SIMD_DISABLE_FEATURES`; the FP16 route
 | AArch64 suite, masked and unmasked | yes | — | arm64 jobs | — |
 | x86 suite, debug | compile only | yes (SSE2–AVX2) | yes | `avx512` |
 | x86 suite, release, mask matrix (19; 20 after Quant) | — | — | `checkpoint (release)` | `checkpoint:release` |
-| AVX-512 kernels executed | no | no | by chance | yes (no FP16) |
-| Guard pages at exact tiers | guarded specs (AArch64) | guarded specs only; the standalone guard tools require Linux (R0) | up to AVX2 | `checkpoint:guards:*` |
-| Explicit-tier oracle (D5) | NEON | SSE2–AVX2 | AVX2 | AVX-512 |
+| AVX-512 kernels executed | no | no | every push, `avx512` job (under SDE unless the runner has them; FP16 included) | yes (no FP16) |
+| Guard pages at exact tiers | guarded specs (AArch64) | guarded specs only; the standalone guard tools require Linux (R0) | up to AVX2; AVX-512 in the `avx512` job | `checkpoint:guards:*` |
+| Explicit-tier oracle (D5) | NEON | SSE2–AVX2 | AVX2; AVX-512 in the `avx512` job | AVX-512 |
 
 ## Risks
 
@@ -1225,7 +1249,7 @@ README documents the token next to `SIMD_DISABLE_FEATURES`; the FP16 route
 | Float specs fail at explicit `AVX512` because their tolerance assumed AVX2 accumulation order | medium | Use the tolerance already used for Auto on AVX-512 hosts; widen only with a stated reason |
 | Rosetta mistranslates or differs from native x86 | observed once (N4) | Rosetta is development evidence; CI and the sandbox stay the authority. A Rosetta-only failure gets a minimal reproducer and a `tools/rosetta_known.txt` entry only after native x86 passes the same example; a known entry hides that whole example under Rosetta, so native CI must stay green on it |
 | Remote sandbox unavailable or slow | medium | One run per stack tip (D9); the checkpoint subset took ~53 minutes on 2 vCPU |
-| No AVX512-FP16 hardware on demand | high | D9: the SDE route (approved, Q12); the recorded exception if SDE fails its acceptance test |
+| No AVX512-FP16 hardware on demand | high | D9: the SDE route (approved, Q12), which passed its acceptance test; CI's `avx512` job runs FP16 kernels on every push |
 | Trace call sites add overhead | low | Measured in B3 against a budget (D8) |
 | The guard tools' exact tiers lengthen CI | medium | Measured in B0 against the budget (D7) |
 | IR gate false difference | low | Same path; consistent renaming only; negative controls in A0 |
@@ -1336,6 +1360,10 @@ Open, for the owner:
 
 - **Q7.** Protect `main`, requiring the CI checks? The audit recommends it;
   so does the author. It works with D11's fast-forward landing.
+- **Q13.** CI's `avx512` job now runs the sandbox report's `avx512` and
+  `checkpoint:guards:*` items on every push, mostly under emulation (D9). Keep them
+  in the report too? The author's recommendation: keep them, since the report
+  is the only run on real AVX-512 hardware.
 
 ## Completion report
 

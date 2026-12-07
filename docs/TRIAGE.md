@@ -78,9 +78,11 @@ validation.
 **Hardware.** GitHub's `ubuntu-latest` runners vary per job. In run 47733417558
 both `verify` jobs landed on AVX-512 machines (one with AVX512FP16, one
 without) and the `checkpoint` job on one with AVX2 only; every job prints
-`SIMD::CPU.features` first. CI therefore executes these kernels only by chance.
-For a deterministic run, use `node tools/remote_check.mjs avx512` on a known
-AVX-512 machine.
+`SIMD::CPU.features` first. CI's hardware therefore executes these kernels
+only by chance; its `avx512` job runs them on every push, under Intel SDE
+when the runner lacks them.
+For a run on real hardware, use `node tools/remote_check.mjs avx512` on a
+known AVX-512 machine.
 
 **Done when:** `backend: SIMD::Backend::AVX512` runs an AVX-512 kernel for every
 op in the domain, verified by disassembly or by a tier-reporting hook (P1-2).

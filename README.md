@@ -281,7 +281,7 @@ crystal run --release tools/fuzz_macro_graphs.cr -- --seed 42    # 80-graph macr
 # AArch64 Linux only (CI runs it on ubuntu-24.04-arm):
 node tools/run_r15_native_guards.mjs                             # PROT_NONE native NEON guard pages
 
-# On a machine you choose, e.g. one with AVX-512 (CI gets it only on some runners); paste back its report:
+# On a machine you choose, e.g. one with AVX-512 (CI's runners mostly lack it and emulate it with Intel SDE); paste back its report:
 node tools/remote_check.mjs avx512 'checkpoint:guards:*'         # checks are listed by --list
 ```
 

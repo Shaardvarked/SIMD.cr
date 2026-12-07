@@ -559,3 +559,90 @@ jobs:
           name: checkpoint-logs-${{ matrix.shard }}
           path: ${{ runner.temp }}/checkpoint
           retention-days: 7
+  avx512:
+    # AVX-512 on every push (docs/PLAN.md D9). A runner that has every AVX-512
+    # extension the kernels use runs the parts natively; any other, which is
+    # most, runs them under Intel SDE emulating Sapphire Rapids (`-spr`:
+    # AVX-512 with VNNI, VBMI2, BF16 and FP16). The owner accepted Intel's
+    # licence (the Intel Simplified Software License) on 2026-12-07; SDE is
+    # downloaded only when needed, checked against its SHA-256, and never
+    # committed. The spec parts run what tools/remote_check.mjs's `avx512`
+    # check runs, every spec that names AVX-512, in release with both register
+    # files and in debug in two shards. Compile probes are skipped: they run
+    # no kernel, and the verify jobs run them.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [release, release high-registers, debug 1/2, debug 2/2, guards]
+    name: avx512 (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SIMD_SKIP_COMPILE_PROBES: '1'
+      SDE_URL: https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-lin.tar.xz
+      SDE_SHA256: 94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
+      NEEDED: AVX512 AVX512VNNI AVX512VBMI AVX512VBMI2 AVX512POPCNT AVX512CD AVX512BF16 AVX512FP16 GFNI VPCLMULQDQ
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      # Sets RUN_UNDER for the steps below: empty to run natively, or the SDE
+      # command. Under SDE it also fails unless SDE exposes every extension,
+      # so a change in SDE cannot leave the AVX-512 paths unrun while every
+      # spec still passes on the lower tiers.
+      - name: Run natively if this runner has every AVX-512 extension, else under SDE
+        run: |
+          printf 'require "./src/simd/core"\nputs SIMD::CPU.features\n' > avx512_features.cr
+          crystal build -o "$RUNNER_TEMP/features" avx512_features.cr
+          missing() { for f in $NEEDED; do case " | $1 | " in *" | $f | "*) ;; *) echo "$f" ;; esac; done; }
+          host=$("$RUNNER_TEMP/features")
+          grep -m1 'model name' /proc/cpuinfo
+          echo "host: $host"
+          if [ -z "$(missing "$host")" ]; then
+            echo "Running natively: this runner has every AVX-512 extension the kernels use."
+            echo "RUN_UNDER=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "Running under Intel SDE 10.13.1; this runner lacks: $(missing "$host" | tr '\n' ' ')"
+          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/sde.tar.xz" "$SDE_URL"
+          echo "$SDE_SHA256  $RUNNER_TEMP/sde.tar.xz" | sha256sum --check -
+          mkdir "$RUNNER_TEMP/sde"
+          tar -xJf "$RUNNER_TEMP/sde.tar.xz" -C "$RUNNER_TEMP/sde" --strip-components=1
+          echo "$RUNNER_TEMP/sde" >> "$GITHUB_PATH"
+          emulated=$("$RUNNER_TEMP/sde/sde64" -spr -- "$RUNNER_TEMP/features")
+          echo "under SDE: $emulated"
+          if [ -n "$(missing "$emulated")" ]; then
+            echo "SDE does not expose: $(missing "$emulated" | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "RUN_UNDER=sde64 -spr --" >> "$GITHUB_ENV"
+      - name: Build the AVX-512 specs
+        if: matrix.part != 'guards'
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          flags=--release
+          shard=
+          case "$PART" in
+            'release high-registers') export SIMD_TEST_HIGH_REGISTERS=1 ;;
+            debug*) flags= ; shard="--shard ${PART#debug }" ;;
+          esac
+          files=$(node tools/avx512_specs.mjs $shard)
+          echo "$files"
+          crystal build $flags -o "$RUNNER_TEMP/avx512_specs" $files
+      - name: Run them
+        if: matrix.part != 'guards'
+        run: $RUN_UNDER "$RUNNER_TEMP/avx512_specs" --no-color
+      - name: Guard runners (must-fault controls, then every mask)
+        if: matrix.part == 'guards'
+        run: |
+          export SIMD_GUARD_EXEC="$RUN_UNDER"
+          node tools/run_p04b_guards.mjs --debug
+          node tools/run_p04b_guards.mjs --release
+          node tools/run_r44_r72_guards.mjs
+          node tools/run_r44_r72_guards.mjs --release
+          node tools/run_track2_guards.mjs --release
+          node tools/run_track3_guards.mjs --release
+          node tools/run_track4_guards.mjs --release

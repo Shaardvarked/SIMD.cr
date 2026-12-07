@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
+import {guardCommand} from './guard_exec.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -54,7 +55,7 @@ try {
   evidence.must_fault = {};
   for (const flag of ['--negative-read', '--negative-left', '--negative-write']) {
     const label = 'negative-control' + flag.replace('--negative', '');
-    const neg = run(label, binary, [flag]);
+    const neg = run(label, ...guardCommand(binary, [flag]));
     if (neg.error || !(neg.signal === 'SIGSEGV' || (neg.status === 11 && /signal 11/.test(neg.stderr || '')))) {
       throw Error(`missing SIGSEGV negative control (${flag}): ` + (neg.stderr || neg.error || neg.signal || ''));
     }
@@ -80,7 +81,7 @@ try {
   ];
   for (const mask of masks) {
     const label = 'feature-' + (mask ? mask.replaceAll(',', '-') : 'unmasked');
-    const result = run(label, binary, [], {SIMD_DISABLE_FEATURES: mask});
+    const result = run(label, ...guardCommand(binary, []), {SIMD_DISABLE_FEATURES: mask});
     const match = /TRACK4 GUARD PASS: (\d+) protected-memory assertions/.exec(result.stdout || '');
     if (result.error || result.signal || result.status !== 0 || !match || Number(match[1]) < 1000) {
       throw Error(label + ' failed: ' + (result.stderr || result.stdout || result.error || '').slice(-1500));
