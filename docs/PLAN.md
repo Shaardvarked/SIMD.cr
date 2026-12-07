@@ -1,6 +1,9 @@
 # Current Execution Plan: x86 tier layout and explicit-tier dispatch
 
-> **Status: revised after an audit and its recheck. No step has started.**
+> **Status: executing. R0, A0 and Phase A are done on branches, not yet
+> landed: all 12 domains split by tier, each move a pure move (partition
+> proof, LLVM IR byte-identical to its parent's) with D11's local evidence;
+> CI runs on the stack tip. Phase B is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
