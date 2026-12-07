@@ -1,10 +1,14 @@
 // One-command checkpoint verification over active CI/verification gates with a bounded job pool.
 //
-//   node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated] [--only NAMES] [--list]
+//   node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated]
+//                                    [--only NAMES] [--except NAMES] [--list]
 //
-// --only runs a subset: a comma-separated list of step names, where a name
-// ending in * matches every step with that prefix (--only 'guards:*,release').
-// --list prints the step names and exits.
+// --only runs a subset and --except leaves one out. NAMES is a comma-separated
+// list; each entry matches a step by its full name, by a group prefix (`release`
+// matches every `release:` step), or by a prefix ending in * (`guards:track*`).
+// --only also runs whatever the chosen steps depend on (a release mask needs
+// release:build). CI shards the gates across jobs this way. --list prints the
+// step names and exits.
 //
 // Active gates (every one must pass):
 //   format              shards check + crystal tool format --check
@@ -13,8 +17,14 @@
 //   verify              tools/verify.sh (shards check, format, spec inventory,
 //                       fragments, debug + release specs, smoke, consumer)
 //   debug:high-registers crystal spec with SIMD_TEST_HIGH_REGISTERS=1 (zmm16-zmm31)
-//   release             all specs in one `--release --mcpu x86-64` build across 19
-//                       SIMD_DISABLE_FEATURES feature masks
+//   debug:mask-*        debug specs under SIMD_DISABLE_FEATURES masks (the full
+//                       suite with AVX2 off, and the Track 2-4 specs under the
+//                       masks their kernels branch on)
+//   release:build       all specs in one `--release --mcpu x86-64` build
+//   release:<mask>      that binary under one of 19 SIMD_DISABLE_FEATURES masks
+//                       (`+` joins features); they run in parallel once the build
+//                       passes. Only release:unmasked runs the compile probes:
+//                       they check the compiler, which no runtime mask changes
 //   standalone:*        each spec partition type-checked independently (--no-codegen)
 //   guards:p04b-*       tools/run_p04b_guards.mjs (debug + release PROT_NONE guards)
 //   guards:r44-r72-*    tools/run_r44_r72_guards.mjs (debug + release PROT_NONE guards)
@@ -37,6 +47,7 @@ const args = process.argv.slice(2);
 let out = path.join(os.tmpdir(), 'crystal-simd-checkpoint');
 let isolated = false;
 let only = null;
+let except = null;
 let list = false;
 // The full-suite --release builds (release, verify) peak near 2.7 GiB each
 // (x86-64, LLVM 23); most steps need far less. In a container os.totalmem()
@@ -50,8 +61,9 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '--jobs' && args[i + 1]) jobs = Number(args[++i]);
   else if (args[i] === '--isolated') isolated = true;
   else if (args[i] === '--only' && args[i + 1]) only = args[++i].split(',').map(s => s.trim()).filter(Boolean);
+  else if (args[i] === '--except' && args[i + 1]) except = args[++i].split(',').map(s => s.trim()).filter(Boolean);
   else if (args[i] === '--list') list = true;
-  else throw Error('Usage: node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated] [--only NAMES] [--list]');
+  else throw Error('Usage: node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated] [--only NAMES] [--except NAMES] [--list]');
 }
 if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 64) throw Error('jobs must be 1..64');
 // Listing still builds the step table, which creates directories under out.
@@ -140,10 +152,20 @@ const releaseMasks = [
   'f16c,fma,avx2,ssse3,popcnt',
 ];
 
+// A step runs once every step in `deps` has passed; if one fails, the step is
+// reported as failed without running. Higher weights start first.
 const steps = [];
-const step = (name, weight, commands) => steps.push({name, weight, commands});
+const step = (name, weight, commands, deps = []) => steps.push({name, weight, commands, deps});
 const cmd = (bin, argv, env = {}, expect = null) => ({bin, argv, env, expect});
 const tool = (name, weight, script, argv, env) => step(name, weight, [cmd('node', [script, ...argv], env)]);
+// Step names joined by commas would split --only's list, so masks use `+`.
+const maskLabel = mask => mask.replace(/,/g, '+');
+const specGlob = prefix =>
+  fs
+    .readdirSync(path.join(root, 'spec'))
+    .filter(f => f.startsWith(prefix) && f.endsWith('.cr'))
+    .sort()
+    .map(f => 'spec/' + f);
 
 step('format', 1, [cmd('shards', ['check']), cmd('crystal', ['tool', 'format', '--check'])]);
 tool('fragments', 1, 'tools/kernel_compiler_fragments.mjs', ['--check'], {});
@@ -156,14 +178,44 @@ step('debug:high-registers', 15, [
     / 0 failures, 0 errors/
   ),
 ]);
-step('release', 75, [
+// Debug specs under masks. The masked release runs below cover the same
+// masks optimised; these keep the -O0 build of each fallback path covered.
+const debugMasks = [
+  ['', 'avx2', 10],
+  ['track2_', 'bmi2,avx512cd,avx512vbmi2', 2],
+  ['track2_', 'avx2,ssse3', 2],
+  ['track3_', 'vpclmulqdq,gfni,avx512vbmi', 2],
+  ['track3_', 'pclmulqdq,gfni,avx2,ssse3', 2],
+  ['track4_', 'avx512bf16,avx512fp16,avx512vpopcntdq', 3],
+  ['track4_', 'popcnt', 3],
+  ['track4_', 'f16c,fma,avx2,ssse3,popcnt', 3],
+];
+for (const [prefix, mask, weight] of debugMasks) {
+  const name = `debug:mask-${prefix ? prefix.replace(/_$/, '') + '-' : ''}${maskLabel(mask)}`;
+  step(name, weight, [
+    cmd(
+      'crystal',
+      ['spec', '--warnings', 'all', '--error-on-warnings', ...(prefix ? specGlob(prefix) : [])],
+      {CRYSTAL_CACHE_DIR: dir(name.replace(/[^\w.-]+/g, '_') + '-cache'), SIMD_DISABLE_FEATURES: mask, SIMD_SKIP_COMPILE_PROBES: '1'},
+      / 0 failures, 0 errors/
+    ),
+  ]);
+}
+step('release:build', 75, [
   cmd(
     'crystal',
     ['build', '--release', '--mcpu', 'x86-64', '--warnings', 'all', '--error-on-warnings', '--error-trace', combined, '-o', binary],
     {CRYSTAL_CACHE_DIR: dir('release-cache')}
   ),
-  ...releaseMasks.map(mask => cmd(binary, [], {SIMD_DISABLE_FEATURES: mask}, / 0 failures, 0 errors, 0 pending/)),
 ]);
+for (const mask of releaseMasks) {
+  step(
+    'release:' + (mask ? maskLabel(mask) : 'unmasked'),
+    mask ? 3 : 6,
+    [cmd(binary, [], mask ? {SIMD_DISABLE_FEATURES: mask, SIMD_SKIP_COMPILE_PROBES: '1'} : {SIMD_DISABLE_FEATURES: ''}, / 0 failures, 0 errors, 0 pending/)],
+    ['release:build']
+  );
+}
 
 for (const [name, file] of rows) {
   step('standalone:' + name, 2, [
@@ -229,11 +281,43 @@ if (list) {
   fs.rmSync(out, {recursive: true, force: true});
   process.exit(0);
 }
-if (only) {
-  const matches = (o, name) => (o.endsWith('*') ? name.startsWith(o.slice(0, -1)) : name === o);
-  const unmatched = only.filter(o => ![...steps, ...finalSteps].some(s => matches(o, s.name)));
-  if (unmatched.length) throw Error(`--only matched no step: ${unmatched.join(', ')} (see --list)`);
-  const keep = list => list.splice(0, list.length, ...list.filter(s => only.some(o => matches(o, s.name))));
+{
+  const all = [...steps, ...finalSteps];
+  const byName = new Map(all.map(s => [s.name, s]));
+  for (const s of steps) {
+    for (const d of s.deps) if (!byName.has(d)) throw Error(`step ${s.name} depends on unknown step ${d}`);
+  }
+  const matches = (o, name) => (o.endsWith('*') ? name.startsWith(o.slice(0, -1)) : name === o || name.startsWith(o + ':'));
+  const check = (flag, names) => {
+    const unmatched = names.filter(o => !all.some(s => matches(o, s.name)));
+    if (unmatched.length) throw Error(`${flag} matched no step: ${unmatched.join(', ')} (see --list)`);
+  };
+  let chosen = new Set(all.map(s => s.name));
+  if (only) {
+    check('--only', only);
+    chosen = new Set(all.filter(s => only.some(o => matches(o, s.name))).map(s => s.name));
+    // A chosen step brings the steps it depends on.
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const name of [...chosen]) {
+        for (const d of byName.get(name).deps ?? []) {
+          if (!chosen.has(d)) {
+            chosen.add(d);
+            grew = true;
+          }
+        }
+      }
+    }
+  }
+  if (except) {
+    check('--except', except);
+    for (const s of all) if (except.some(o => matches(o, s.name))) chosen.delete(s.name);
+    for (const s of steps) {
+      const missing = s.deps.filter(d => !chosen.has(d));
+      if (chosen.has(s.name) && missing.length) throw Error(`--except removes ${missing.join(', ')}, which ${s.name} needs`);
+    }
+  }
+  const keep = list => list.splice(0, list.length, ...list.filter(s => chosen.has(s.name)));
   keep(steps);
   keep(finalSteps);
 }
@@ -265,6 +349,7 @@ const evidence = {
   jobs,
   isolated,
   only,
+  except,
   status: 'running',
   steps: [],
 };
@@ -351,15 +436,46 @@ async function runStep(s) {
   evidence.steps.push(result);
   save();
   console.log(`${ok ? 'PASS' : 'FAIL'} ${s.name} (${result.seconds.toFixed(1)} s)`);
+  return ok;
 }
 
+// Up to `jobs` steps run at once, heaviest first among those whose
+// dependencies have passed. A step whose dependency failed is reported as a
+// failure without running.
+const outcome = new Map();
 const queue = [...steps].sort((a, b) => b.weight - a.weight);
 const wallStarted = Date.now();
-await Promise.all(
-  Array.from({length: Math.min(jobs, queue.length)}, async () => {
-    while (!cancelled && queue.length) await runStep(queue.shift());
-  })
-);
+await new Promise(resolve => {
+  let running = 0;
+  const pump = () => {
+    for (let i = 0; i < queue.length; ) {
+      const s = queue[i];
+      const failed = s.deps.find(d => outcome.get(d) === false);
+      if (!failed) {
+        i++;
+        continue;
+      }
+      queue.splice(i, 1);
+      outcome.set(s.name, false);
+      evidence.steps.push({name: s.name, ok: false, seconds: 0, log: null, skipped: `${failed} failed`});
+      save();
+      console.log(`FAIL ${s.name} (not run: ${failed} failed)`);
+    }
+    while (!cancelled && running < jobs) {
+      const i = queue.findIndex(s => s.deps.every(d => outcome.get(d) === true));
+      if (i < 0) break;
+      const [s] = queue.splice(i, 1);
+      running++;
+      runStep(s).then(ok => {
+        outcome.set(s.name, ok);
+        running--;
+        pump();
+      });
+    }
+    if (running === 0) resolve();
+  };
+  pump();
+});
 for (const s of finalSteps) {
   if (!cancelled) await runStep(s);
 }
