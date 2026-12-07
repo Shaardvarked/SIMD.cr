@@ -1,9 +1,13 @@
-// Native Linux/AArch64-only guarded-memory runner. Never used as cross evidence.
+// Linux/AArch64-only guarded-memory runner. Never used as cross evidence.
+// SIMD_GUARD_EXEC (tools/guard_exec.mjs) runs the guard binary, not its
+// build, under a command: CI's `sve` job sets `qemu-aarch64 -cpu max,...` to
+// run it at SVE vector lengths the runner lacks (docs/PLAN.md D12).
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {guardCommand} from './guard_exec.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 if(os.arch()!=='arm64'||os.platform()!=='linux')throw Error('R15 native guards NOT RUN: Linux AArch64 execution required');
 const out=path.resolve(process.env.SIMD_R15_NATIVE_GUARDS||path.join(os.tmpdir(),'simd-r15-native-guards'));
@@ -17,12 +21,14 @@ function invoke(label,cmd,args,extraEnv={}){
 }
 let q=invoke('build','crystal',['build','--release','--warnings','all','--error-on-warnings','tools/r15_native_guard_pages.cr','-o',exe]);
 if(q.r.status!==0||q.r.error||q.r.signal)throw Error('R15 native guard build failed');
-q=invoke('must-fault',exe,['--negative-read']);
+q=invoke('must-fault',...guardCommand(exe,['--negative-read']));
 const fault=q.r.signal==='SIGSEGV'||(q.r.status===11&&/Invalid memory access \(signal 11\)/.test(q.r.stderr||''));
 if(!fault||q.r.error)throw Error('R15 must-fault control did not fault as expected');
 q.info.intentional_fault=true;
-for(const mask of ['', 'neon']){
- const label='conformance-'+(mask||'all');q=invoke(label,exe,[],{SIMD_DISABLE_FEATURES:mask});
+// `sve2` masks SVE2 and `sve` both; on a host without SVE they repeat the
+// unmasked run.
+for(const mask of ['', 'sve2', 'sve', 'neon']){
+ const label='conformance-'+(mask||'all');q=invoke(label,...guardCommand(exe,[]),{SIMD_DISABLE_FEATURES:mask});
  const match=/R15 NATIVE GUARD PASS: (\d+) protected memory assertions/.exec(q.r.stdout||'');
  if(q.r.status!==0||q.r.error||q.r.signal||!match||Number(match[1])===0)throw Error('R15 protected memory native run failed: '+label);
  q.info.checks=Number(match[1]);q.info.feature_mask=mask;

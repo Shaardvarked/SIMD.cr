@@ -15,15 +15,19 @@ module SIMD
     # family that carries it.
     SSE41
     AVX512
+    # AArch64's second tier (docs/PLAN.md D12): SVE and SVE2 kernels, and
+    # NEON's where an operation has none.
+    SVE
 
     # The dispatch family whose kernels can run this backend: `SSE41` runs on
-    # the SSE2 family and `AVX512` on the AVX2 family, so a `case backend`
-    # dispatcher keeps working without a branch per request. Identity for the
-    # family values.
+    # the SSE2 family, `AVX512` on the AVX2 family and `SVE` on the NEON
+    # family, so a `case backend` dispatcher keeps working without a branch
+    # per request. Identity for the family values.
     def family : Backend
       case self
       when .sse41?  then Backend::SSE2
       when .avx512? then Backend::AVX2
+      when .sve?    then Backend::NEON
       else               self
       end
     end
@@ -62,11 +66,11 @@ module SIMD
   end
 
   # The dispatch families this CPU/OS can run: `Scalar` plus whichever of
-  # `SSE2`, `AVX2` and `NEON` it supports. The exact-tier requests `SSE41` and
-  # `AVX512` are never listed, even where `CPU.supported?` accepts them: a
-  # ready-made operation runs them on their family's kernels (`Backend#family`),
-  # so differential tests iterating this list would only repeat a family. Test
-  # an exact tier with `CPU.supported?`.
+  # `SSE2`, `AVX2` and `NEON` it supports. The exact-tier requests `SSE41`,
+  # `AVX512` and `SVE` are never listed, even where `CPU.supported?` accepts
+  # them: a ready-made operation runs them on their family's kernels
+  # (`Backend#family`), so differential tests iterating this list would only
+  # repeat a family. Test an exact tier with `CPU.supported?`.
   def self.supported_backends : Array(Backend)
     [Backend::Scalar, Backend::SSE2, Backend::AVX2, Backend::NEON].select do |value|
       CPU.supported?(value)

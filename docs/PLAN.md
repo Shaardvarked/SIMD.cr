@@ -23,7 +23,7 @@ record outcomes in `CHANGELOG.md`, not here.
 ## How to read this plan
 
 The executing agent is the author. Before each PR, re-read the decision the PR
-implements (D1–D11) and its procedure (Phase A or Phase B). Another audit is
+implements (D1–D12) and its procedure (Phase A or Phase B). Another audit is
 welcome; the parts this revision rewrote are the highest-value targets: D5
 (the rung table), D8 (event semantics) and [Phase B step 2](#phase-b--per-domain-procedure)
 (the control-flow forms). Report findings as:
@@ -1087,6 +1087,62 @@ chance. Two routes, chosen before the half_float PR:
   runs them. The PR, the completion report and TRIAGE record FP16 explicit
   selection as verified by reading and by CI's occasional FP16 runner only.
 
+### D12. SVE and SVE2: a second AArch64 tier
+
+The owner's decisions (2026-12-07), after a survey found the one other
+general Crystal SIMD shard has SVE/SVE2 backends and this one has none:
+
+1. **`Backend::SVE`, tier 2 on AArch64.** It allows everything NEON's tier
+   allows, plus SVE, SVE2 and SVE2's optional extensions; each kernel's
+   predicate names what it needs (`sve?`, `sve2?`). `supported?(SVE)` is
+   `sve?`: Linux reports it (HWCAP), macOS has no SVE (Apple implements SME,
+   whose streaming SVE is the separate P2-B2 spike), and Windows waits for
+   P2-B3. `Auto` on AArch64 becomes tier 2. Explicit `NEON` stays NEON-only;
+   explicit `SVE` runs the best kernel at or below tier 2 whose predicate
+   holds, an SVE kernel where one exists and NEON's otherwise (D4).
+   `family(SVE)` is `NEON`, so unconverted dispatchers run NEON for it, as
+   `AVX512` ran AVX2; `compile_family`'s `when .neon?` also takes `.sve?`.
+   SVE2 is not a backend of its own: it is to SVE what VNNI is to AVX-512.
+2. **Foundation and pilot now, then per domain.** S0 adds the backend and
+   its verification, S1 a pilot with a measured go/no-go per operation;
+   after that each Phase B domain PR adds SVE rungs where S1's method shows
+   a gain.
+3. **Test hosts.** CI's `ubuntu-24.04-arm` runners report SVE and SVE2 with
+   128-bit vectors (Neoverse N2 class), so `r15-native-arm64` runs every spec
+   at explicit `SVE` natively. The `sve` job runs other lengths under
+   `qemu-aarch64 -cpu max`, as the `avx512` job uses Intel SDE:
+   - the whole release suite at 256, 512 and 2048 bits, and natively at 128;
+   - the whole debug suite at 2048 bits;
+   - the explicit-tier oracle under the `sve2` and `sve` masks;
+   - the AArch64 guard runner (`tools/run_r15_native_guards.mjs`, through
+     `SIMD_GUARD_EXEC`) at each length.
+
+   It runs the whole suite, not a list of files like
+   `tools/avx512_specs.mjs`'s, because a domain spec reaches explicit `SVE`
+   through `explicit_backends` without naming it. QEMU costs 2.4 times native
+   in release (34 s against 14 s for the suite, in an arm64 container on the
+   M5 Pro) and 8 times in debug (198 s against 25 s), hence debug at one
+   length. Locally (no SVE on the M5 Pro), `tools/sve_spec.sh` runs specs in
+   that container under QEMU at chosen lengths.
+
+**Kernels.** Vector-length agnostic: `whilelt`-predicated loops with no
+scalar tail, correct at every multiple of 128 bits up to 2048.
+`@[TargetFeature("+sve")]` (or `"+sve2"`), every `z`/`p` register named in
+the clobbers. Predicated loads do not fault on inactive lanes, so the guard
+pages hold by construction; a guard runner checks it at each length. The
+AArch64 one covers `compile_family` and quant; `tools/track4_guard_pages.cr`
+builds on Linux x86-64 only, so S1 extends it to AArch64 for its math
+kernels.
+
+**Auto policy.** `Auto` takes an SVE rung only at lengths where it measured
+at least as fast as NEON on real SVE hardware. The only such hardware is
+CI's 128-bit runner, where SVE's arithmetic is NEON's width, so the gain has
+to come from predicated tails or instructions NEON lacks (`MATCH`,
+`COMPACT`, `HISTCNT`, gathers, first-fault loads). A rung with no measured
+gain is explicit-only: the oracle's `Rung#explicit_only` keeps `Auto` off
+it, and explicit `SVE` still runs it. Wider hardware (Graviton3: 256-bit) is
+unmeasured until the owner provides one.
+
 ### D10. Order
 
 1. **R0, then Phase A** (A0, A1–A12), on the host with Rosetta.
@@ -1133,6 +1189,8 @@ compatible with this method: the pushed head is the tip CI ran on.
 | B4–B14 | `feat/explicit-tiers-<domain>`, D10 order | B3 | all, + remote per stack (D9) |
 | B15 | `feat/explicit-tiers-track1`: `ops/numeric.cr`, `ops/byte_search.cr`, `ops/lookup.cr`, `ops/packed_integer.cr`, and any other `ops/` site the inventory finds | B3 | host + Rosetta + CI |
 | B16 | `feat/explicit-tiers-compile-family`: explicit `AVX2` takes AVX-VNNI, explicit `NEON` takes DotProd/I8MM; `docs/OPS.md` rule rewritten | B2 | host + Rosetta + CI + remote |
+| S0 | `feat/sve-backend` (D12): `Backend::SVE` (tier 2, family `NEON`, `supported?` is `sve?`, `Auto`'s top tier on AArch64 becomes 2); `compile_family` and Track 1 route `SVE` as `NEON`; `explicit_backends` and the guard tools gain it; the oracle's `explicit_only` rungs and `sve`/`sve2` suffixes; `tools/sve_spec.sh` (Docker + QEMU at chosen lengths); `run_r15_native_guards.mjs` honours `SIMD_GUARD_EXEC` and masks `sve2` and `sve`; a CI `sve` job (the whole suite natively and under QEMU at 256, 512 and 2048 bits, the oracle under the SVE masks, the AArch64 guard runner at each length); docs | B4 | host + Rosetta + local QEMU + CI |
+| S1 | `feat/sve-pilot` (D12): SVE kernels for `Math.exp_f32` and softmax's four `f32` passes, rungs in their converted ladders; `tools/track4_guard_pages.cr` and its runner on AArch64, run by the `sve` job at each length; release benchmarks against NEON on CI's runner at 16, 256 and 4096 elements; each rung's `Auto` window set from them, or explicit-only; the go/no-go per operation recorded here | S0 | host + local QEMU + CI (native + QEMU) |
 | B17 | `refactor/explicit-backends-final` (F13): `supported_backends` lists every supported explicit backend (its doc comment and `tier_selection_spec.cr` rewritten); `CPU.resolve`'s `exact:` and `Backend#family` removed if nothing uses them; API.md states D4's rule and tier table; TRIAGE P1-1/P1-2 deleted; TECH_DEBT item 3 retired | B3–B16 | host + Rosetta + CI |
 
 ## Phase A — per-domain procedure

@@ -32,7 +32,7 @@ describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
       SIMD.valid_utf8?("", backend: backend).should be_true
     end
 
-    [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON].each do |backend|
+    [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE].each do |backend|
       next if SIMD::CPU.supported?(backend)
       expect_raises(ArgumentError) { SIMD::UTF8.valid?(empty, backend: backend) }
       expect_raises(ArgumentError) { SIMD.valid_utf8?(empty, backend: backend) }

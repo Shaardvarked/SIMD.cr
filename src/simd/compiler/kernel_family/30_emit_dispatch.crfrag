@@ -269,7 +269,7 @@
           {% end %}
       {% elsif flag?(:aarch64) %}
         {% if use_neon_dotprod %}
-          when .neon?
+          when .neon?, .sve?
             if backend.auto? && SIMD::CPU.dotprod?
               _simd_ran = "neon_dotprod"
               {{neon_dotprod_call}}({{call_args.id}})
@@ -278,7 +278,7 @@
               {{neon_call}}({{call_args.id}})
             end
         {% elsif use_neon_i8mm %}
-          when .neon?
+          when .neon?, .sve?
             if backend.auto? && SIMD::CPU.i8mm?
               _simd_ran = "neon_i8mm"
               {{neon_i8mm_call}}({{call_args.id}})
@@ -287,7 +287,7 @@
               {{neon_call}}({{call_args.id}})
             end
         {% else %}
-          when .neon?
+          when .neon?, .sve?
             _simd_ran = "neon"
             {{neon_call}}({{call_args.id}})
         {% end %}

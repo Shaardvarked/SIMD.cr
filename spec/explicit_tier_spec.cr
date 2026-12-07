@@ -25,6 +25,8 @@ module ExplicitTier
     "neon"         => 1,
     "neon_dotprod" => 1,
     "neon_i8mm"    => 1,
+    "sve"          => 2,
+    "sve2"         => 2,
   }
 
   # One kernel of a dispatch ladder; a row lists them in the dispatcher's
@@ -33,10 +35,14 @@ module ExplicitTier
   # check. `auto_min`/`auto_max` bound the lengths at which Auto takes it (nil:
   # unbounded on that side). `explicit_min` is a floor kept for explicit
   # requests (nil except D9's FP16 exception). An `auto_only` rung is an Auto
-  # detour to a lower tier or to Scalar, which explicit requests skip.
+  # detour to a lower tier or to Scalar, which explicit requests skip. An
+  # `explicit_only` rung is one Auto never takes, because it measured no
+  # faster than the rung below it (D12's SVE rungs).
   record Rung, suffix : String, tier : Int32, predicate : Proc(Bool), w : Int32,
-    auto_min : Int32? = nil, auto_max : Int32? = nil, explicit_min : Int32? = nil, auto_only : Bool = false do
+    auto_min : Int32? = nil, auto_max : Int32? = nil, explicit_min : Int32? = nil, auto_only : Bool = false,
+    explicit_only : Bool = false do
     def auto_window?(n : Int32) : Bool
+      return false if explicit_only
       if min = auto_min
         return false if n < min
       end
@@ -369,10 +375,11 @@ describe "explicit-tier oracle" do
       SIMD::CPU.tier(SIMD::Backend::AVX2).should eq(3)
       SIMD::CPU.tier(SIMD::Backend::AVX512).should eq(4)
       SIMD::CPU.tier(SIMD::Backend::NEON).should eq(1)
+      SIMD::CPU.tier(SIMD::Backend::SVE).should eq(2)
       {% if flag?(:x86_64) %}
         SIMD::CPU.tier(SIMD::Backend::Auto).should eq(4)
       {% elsif flag?(:aarch64) %}
-        SIMD::CPU.tier(SIMD::Backend::Auto).should eq(1)
+        SIMD::CPU.tier(SIMD::Backend::Auto).should eq(2)
       {% end %}
     end
   end
@@ -465,6 +472,19 @@ describe "explicit-tier oracle" do
       ExplicitTier.expected(row, 8, SIMD::Backend::AVX512).should eq("avx2")
       ExplicitTier.expected(row, 32, SIMD::Backend::AVX512).should eq("avx512")
       ExplicitTier.expected(row, 8, SIMD::Backend::AVX2).should eq("avx2")
+    end
+  end
+
+  describe "Rung#explicit_only" do
+    it "keeps Auto off the rung and lets an explicit backend at its tier take it" do
+      row = ExplicitTier::OpRow.new("Synthetic.op", [
+        ExplicitTier::Rung.new("sve", 2, ALWAYS, 16, auto_min: 16, explicit_only: true),
+        ExplicitTier::Rung.new("neon", 1, ALWAYS, 4, auto_min: 4),
+      ], noop_call)
+      ExplicitTier.expected(row, 64, SIMD::Backend::Auto).should eq("neon")
+      ExplicitTier.expected(row, 3, SIMD::Backend::Auto).should eq("scalar")
+      ExplicitTier.expected(row, 3, SIMD::Backend::SVE).should eq("sve")
+      ExplicitTier.expected(row, 64, SIMD::Backend::NEON).should eq("neon")
     end
   end
 

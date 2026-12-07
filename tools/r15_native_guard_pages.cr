@@ -353,7 +353,7 @@ require "./probes/r15_neon/graphs"
       # (docs/PLAN.md D7; specs use `explicit_backends` from spec_helper).
       backends = [SIMD::Backend::Auto] + [
         SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::SSE41,
-        SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON,
+        SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE,
       ].select { |b| SIMD::CPU.supported?(b) }
       SIZES.each do |n|
         [:left, :right].each do |edge|

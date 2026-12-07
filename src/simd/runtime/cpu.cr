@@ -512,6 +512,7 @@ module SIMD::CPU
     when .neon?   then FEATURES.neon?
     when .sse41?  then sse41?
     when .avx512? then avx512?
+    when .sve?    then sve?
     else               false
     end
   end
@@ -558,20 +559,22 @@ module SIMD::CPU
   end
 
   # The tier of `backend`: `Scalar` 0; `SSE2` 1, `SSE41` 2, `AVX2` 3 and
-  # `AVX512` 4 on x86-64; `NEON` 1 on AArch64. `Auto` is the highest tier of
-  # the architecture this code was built for. An explicit backend caps a
-  # converted operation at its tier: the operation runs its best kernel whose
-  # tier is at most this one and whose own CPU requirement holds.
+  # `AVX512` 4 on x86-64; `NEON` 1 and `SVE` 2 on AArch64. `Auto` is the
+  # highest tier of the architecture this code was built for. An explicit
+  # backend caps a converted operation at its tier: the operation runs its
+  # best kernel whose tier is at most this one and whose own CPU requirement
+  # holds.
   def self.tier(backend : SIMD::Backend) : Int32
     case backend
     in .auto?
-      {% if flag?(:x86_64) %} 4 {% elsif flag?(:aarch64) %} 1 {% else %} 0 {% end %}
+      {% if flag?(:x86_64) %} 4 {% elsif flag?(:aarch64) %} 2 {% else %} 0 {% end %}
     in .scalar? then 0
     in .sse2?   then 1
     in .sse41?  then 2
     in .avx2?   then 3
     in .avx512? then 4
     in .neon?   then 1
+    in .sve?    then 2
     end
   end
 

@@ -659,3 +659,94 @@ jobs:
           node tools/run_track2_guards.mjs --release
           node tools/run_track3_guards.mjs --release
           node tools/run_track4_guards.mjs --release
+  sve:
+    # SVE and SVE2 at vector lengths beyond the runner's (docs/PLAN.md D12).
+    # ubuntu-24.04-arm has 128-bit SVE2, so r15-native-arm64 already runs
+    # every spec at explicit SVE natively; this job runs the suite and the
+    # AArch64 guard runner under QEMU user-mode emulation (`qemu-aarch64 -cpu
+    # max`) at 256, 512 and 2048 bits, plus 128 bits natively, or under QEMU
+    # on a runner without SVE. The whole suite runs, not a list of files: in
+    # release it takes about 2.5 times as long under QEMU as natively. Debug
+    # runs at 2048 bits only, because QEMU runs it about 8 times slower.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [release, debug, guards]
+    name: sve (${{ matrix.part }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      SIMD_SKIP_COMPILE_PROBES: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - name: Install QEMU user-mode emulation
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user >/dev/null
+          qemu-aarch64 --version | head -1
+      # Sets SVE_RUNS for the steps below: `native` when the runner has SVE,
+      # else 128, then 256, 512 and 2048 (bits, run under QEMU). It fails
+      # unless SIMD::CPU detects SVE and SVE2 under QEMU, so a change in QEMU
+      # cannot leave the SVE paths unrun while every spec still passes.
+      - name: Choose the runs; check QEMU exposes SVE and SVE2
+        run: |
+          printf 'require "./src/simd/core"\nputs SIMD::CPU.features\n' > sve_features.cr
+          crystal build -o "$RUNNER_TEMP/features" sve_features.cr
+          has() { case " | $1 | " in *" | $2 | "*) return 0 ;; esac; return 1; }
+          host=$("$RUNNER_TEMP/features")
+          echo "host: $host"
+          emulated=$(qemu-aarch64 -cpu max,sve-default-vector-length=32 "$RUNNER_TEMP/features")
+          echo "under QEMU: $emulated"
+          for f in SVE SVE2; do has "$emulated" $f || { echo "QEMU does not expose $f"; exit 1; }; done
+          if has "$host" SVE; then runs=native; else runs=128; echo "This runner has no SVE: 128 bits run under QEMU."; fi
+          echo "SVE_RUNS=$runs 256 512 2048" >> "$GITHUB_ENV"
+      - name: Build the spec suite
+        if: matrix.part != 'guards'
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          flags=()
+          [ "$PART" = release ] && flags=(--release)
+          crystal build "${flags[@]}" -o "$RUNNER_TEMP/specs" spec/*_spec.cr
+      - name: Run it
+        if: matrix.part != 'guards'
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          runs=$SVE_RUNS
+          [ "$PART" = debug ] && runs=2048
+          status=0
+          for vl in $runs; do
+            run=; [ "$vl" = native ] || run="qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8))"
+            echo "::group::SVE vector length: $vl"
+            $run "$RUNNER_TEMP/specs" --no-color || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+      # The masks that take SVE2, then SVE, away: the oracle checks that
+      # explicit SVE then runs the next kernel down.
+      - name: Explicit-tier oracle under the sve2 and sve masks (512 bits)
+        if: matrix.part == 'release'
+        run: |
+          status=0
+          for mask in sve2 sve; do
+            echo "SIMD_DISABLE_FEATURES=$mask"
+            SIMD_DISABLE_FEATURES=$mask qemu-aarch64 -cpu max,sve-default-vector-length=64 "$RUNNER_TEMP/specs" --no-color -e "explicit-tier oracle" || status=1
+          done
+          exit $status
+      - name: AArch64 guard runner (must-fault control, then every mask) at each length
+        if: matrix.part == 'guards'
+        run: |
+          status=0
+          for vl in $SVE_RUNS; do
+            [ "$vl" = native ] && continue  # r15-native-arm64 runs it natively
+            echo "::group::SVE vector length: $vl bits"
+            SIMD_GUARD_EXEC="qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8))" \
+              SIMD_R15_NATIVE_GUARDS="$RUNNER_TEMP/guards-$vl" node tools/run_r15_native_guards.mjs || status=1
+            echo "::endgroup::"
+          done
+          exit $status

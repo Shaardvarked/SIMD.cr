@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Runs specs as AArch64 Linux with SVE and SVE2 under QEMU, at one or more
+# vector lengths, in a throwaway arm64 Docker container (docs/PLAN.md D12).
+# The host needs no SVE: `qemu-aarch64 -cpu max` emulates it, and reports
+# SVE/SVE2 through HWCAP, so SIMD::CPU detects them. Spec files and
+# directories in the arguments are built (default: spec/); every other
+# argument goes to the spec runner.
+#
+#   tools/sve_spec.sh
+#   SIMD_SVE_VL="256 2048" tools/sve_spec.sh spec/explicit_tier_spec.cr -e "Math"
+#   SIMD_DISABLE_FEATURES=sve2 tools/sve_spec.sh spec/track3_utf8_spec.cr
+#
+# Environment:
+#   SIMD_SVE_VL            vector lengths in bits, multiples of 128 up to 2048
+#                          (default "128 256 512 2048")
+#   SIMD_SVE_RELEASE=1     build the specs with --release
+#   SIMD_SVE_BASE_IMAGE    the Crystal image the runner image is built from
+#                          (default crystallang/crystal:1.22.3)
+#   SIMD_DISABLE_FEATURES  passed through to the specs
+#
+# The runner image (`simd-sve-dev:<base tag>`, the base plus qemu-user) is
+# built on first use; the Crystal cache lives in the `simd-sve-cache` volume.
+# Exit status: 0 when every length passes, 1 otherwise, 2 on a setup error.
+set -uo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+base=${SIMD_SVE_BASE_IMAGE:-crystallang/crystal:1.22.3}
+image="simd-sve-dev:${base##*:}"
+lengths=${SIMD_SVE_VL:-128 256 512 2048}
+
+command -v docker >/dev/null || { echo "sve_spec: docker is required" >&2; exit 2; }
+for vl in $lengths; do
+  if ! [[ $vl =~ ^[0-9]+$ ]] || ((vl < 128 || vl > 2048 || vl % 128 != 0)); then
+    echo "sve_spec: vector length $vl is not a multiple of 128 between 128 and 2048" >&2
+    exit 2
+  fi
+done
+
+files=()
+runner_args=()
+for arg in "$@"; do
+  if [[ $arg == *.cr || -d $root/$arg ]]; then files+=("$arg"); else runner_args+=("$arg"); fi
+done
+if ((${#files[@]} == 0)); then files=(spec); fi
+
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  echo "sve_spec: building $image from $base (once)" >&2
+  printf 'FROM %s\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user >/dev/null && rm -rf /var/lib/apt/lists/*\n' "$base" |
+    docker build --platform linux/arm64 -q -t "$image" - >/dev/null || { echo "sve_spec: image build failed" >&2; exit 2; }
+fi
+
+build_flags=()
+[[ ${SIMD_SVE_RELEASE:-} == 1 ]] && build_flags+=(--release)
+
+# Inside the container: build once, then run the binary under QEMU at each
+# length. A directory argument expands to its *_spec.cr files.
+docker run --rm --platform linux/arm64 \
+  -v "$root:/src" -w /src -v simd-sve-cache:/cache -e CRYSTAL_CACHE_DIR=/cache \
+  -e SIMD_SKIP_COMPILE_PROBES=1 -e SIMD_DISABLE_FEATURES="${SIMD_DISABLE_FEATURES:-}" \
+  -e SVE_LENGTHS="$lengths" "$image" bash -c '
+    set -uo pipefail
+    inputs=()
+    for f in "$@"; do
+      [[ $f == -- ]] && { shift; break; }
+      if [[ -d $f ]]; then inputs+=("$f"/*_spec.cr); else inputs+=("$f"); fi
+      shift
+    done
+    crystal build '"${build_flags[*]:-}"' --no-color "${inputs[@]}" -o /tmp/sve_specs || exit 2
+    status=0
+    for vl in $SVE_LENGTHS; do
+      echo "== SVE vector length $vl bits"
+      qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)) /tmp/sve_specs --no-color "$@" || status=1
+    done
+    exit $status
+  ' sve_spec "${files[@]}" -- "${runner_args[@]+"${runner_args[@]}"}"
