@@ -13,7 +13,7 @@ jobs:
         crystal: [1.20.0, latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: ${{ matrix.crystal }}
@@ -24,7 +24,7 @@ jobs:
       - name: Join the .crfrag compilers into single files
         if: matrix.os == 'ubuntu-latest' && matrix.crystal == 'latest'
         run: node tools/kernel_compiler_fragments.mjs --join "$RUNNER_TEMP/joined-compilers"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.os == 'ubuntu-latest' && matrix.crystal == 'latest'
         with:
           name: joined-compilers
@@ -395,7 +395,7 @@ jobs:
             crystal: latest
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: ${{ matrix.crystal }}
@@ -437,7 +437,7 @@ jobs:
         run: node tools/run_r15_native_guards.mjs
       - name: Measure matched native scalar, direct NEON and checked families
         run: crystal run --release --warnings all --error-on-warnings tools/probes/r15_neon/bench_native.cr > r15-arm64-benchmark.csv
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: r15-arm64-${{ matrix.os }}-${{ matrix.crystal }}
           path: r15-arm64-benchmark.csv
@@ -451,7 +451,7 @@ jobs:
         run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/r54_neon/native_conformance.cr
       - name: R54 scalar vs NEON timings
         run: crystal run --release --warnings all --error-on-warnings tools/probes/r54_neon/bench_native.cr > r54-arm64-benchmark.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: r54-arm64-${{ matrix.os }}-${{ matrix.crystal }}
           path: r54-arm64-benchmark.txt
@@ -490,7 +490,7 @@ jobs:
     # Separate native execution from the Linux-to-COFF codegen/ABI audit.
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
@@ -524,7 +524,7 @@ jobs:
     # their AVX-512 kernels when the runner's CPU has none.
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
@@ -549,12 +549,12 @@ jobs:
     # those gates.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
       - run: node tools/verify_checkpoint.mjs --out "$RUNNER_TEMP/checkpoint"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: checkpoint-logs
