@@ -25,6 +25,13 @@ CI job passes as of run 47734628416: x86-64 Linux (one `verify` job on an
 AVX-512 machine, the other and `checkpoint` on AVX2 only), macOS on Apple
 Silicon (M1) and Intel, Windows x86-64, and AArch64 Linux.
 
+On a dedicated AVX-512 machine (AMD EPYC 9B45, Zen 5, with VBMI2, VNNI,
+BF16 and VP2INTERSECT; Crystal 1.22.3, LLVM 22.1.3), `tools/remote_check.mjs`
+at 61c1187 plus the r18 fix (0c52b0e) also passes: `avx512` with both
+register sets (495 examples each), and the checkpoint's `release` (all 19
+feature masks), `debug:high-registers`, `fuzz:random-dags-high-reg` and every
+`guards:*` step.
+
 ---
 
 ## P0 — Restore trustworthy signal
