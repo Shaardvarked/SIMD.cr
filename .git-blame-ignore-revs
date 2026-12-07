@@ -23,3 +23,5 @@ a015a78c5492f104e43f3a31ade2fcb5ae6e5fbf
 e89ae9a1f1a7ff916107b7da62cc688fb1b66697
 # refactor: split the x86 complex backend by tier
 ee8f67949f90ae5a138b69420122914f3194285f
+# refactor: split the x86 quant backend by tier
+70766c24019ffd622a90b5b006aca0d1a8149b41

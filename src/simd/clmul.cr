@@ -12,6 +12,9 @@ require "./core"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/clmul"
+  require "./backends/x86/sse2/clmul"
+  require "./backends/x86/avx2/clmul"
+  require "./backends/x86/avx512/clmul"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/clmul"
 {% end %}
