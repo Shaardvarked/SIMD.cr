@@ -1,666 +1,834 @@
-# Current Execution Plan: P0 Signal Restoration
+# Current Execution Plan: x86 tier layout and per-call AVX-512
 
-> **Status: complete.** This block has landed; its outcomes are in the `### Fixed` section of `CHANGELOG.md`. Rewrite this file when the next block starts.
+> **Status: draft for audit. No step has started.** Written on 2026-12-07
+> against `main` at `fd28cc3`. Every fact under [Current state](#current-state)
+> was checked against that tree and carries the command that reproduces it.
+> Decisions under [Proposed decisions](#proposed-decisions) are proposals: each
+> names the alternatives considered and why it was not chosen. An auditor should
+> start at [How to audit this plan](#how-to-audit-this-plan).
 
-The executable plan for the block in flight: exact edits, commands, expected
-results, and commit boundaries. [TRIAGE.md](TRIAGE.md) is the queue the block is
-drawn from. When the block lands, rewrite this file for the next block; record
-outcomes in `CHANGELOG.md`, not here.
+The executable plan for the next block. [TRIAGE.md](TRIAGE.md) is the queue it
+is drawn from; [TECH_DEBT.md](TECH_DEBT.md) records why the structures it
+touches exist. When the block lands, rewrite this file for the next one and
+record outcomes in `CHANGELOG.md`, not here.
+
+## How to audit this plan
+
+The author is the agent that will carry it out, so the most valuable audit
+attacks what that agent could not see from inside the repo. In priority order:
+
+1. **Challenge the decisions.** For each of D1–D11, check that the rejected
+   alternatives are rejected for the stated reason, and look for an alternative
+   not listed. D1 (whether to split the files at all), D4 (what an explicit
+   `AVX512` request means), and D6 (how the move is proven pure) carry the most
+   risk.
+2. **Re-derive the facts.** Run the commands under
+   [Current state](#current-state) and report any number that differs.
+3. **Look for missing work.** Anything the [Definition of done](TRIAGE.md#definition-of-done-for-any-change-here)
+   requires that no step produces; any doc, tool, spec or CI file that names a
+   path the plan moves; any consumer-visible behaviour change not in
+   [Bookkeeping](#bookkeeping).
+4. **Check the order.** [Sequence](#sequence) claims Phase A and Phase B are
+   independent. Look for a dependency that breaks that claim.
+5. **Answer the open questions** in [Questions for the auditor](#questions-for-the-auditor).
+
+Report findings as: the section, what is wrong or missing, the evidence, and
+the change you propose.
 
 ## Scope
 
-In scope: TRIAGE items P0-1, P0-2, P0-3 and P0-4.
+In scope:
 
-Out of scope:
+- **Phase A — x86 tier layout.** Split the 12 Track 2–4 x86 domain backend
+  files by tier into `backends/x86/{sse2,avx2,avx512}/<domain>.cr`, as pure
+  moves, one domain per PR, each proven by an LLVM IR identity gate.
+- **Phase B — TRIAGE P1-1 and P1-2.** Make `backend: SIMD::Backend::AVX512`
+  run the AVX-512 kernel in each of the 12 domains, and make the selected
+  kernel observable through an opt-in trace, one domain per PR, after the
+  harness work that lets those PRs be verified.
 
-- P1 per-call AVX-512 for ready-made ops. On this host those kernels can only be
-  compile-checked via `--target`, never executed; that work needs AVX-512
-  hardware.
-- Native kernels' remaining dependence on `FPCR`. `bfcvtn` still honours
-  `FPCR.RMode` and `FPCR.DN`, and `bfdot` honours `FPCR.EBF` on FEAT_EBF16
-  hosts.
-- The three release-only `SIMD::Math` failures listed under
-  [Current state](#current-state). D records them in TRIAGE.md as P0-5; this
-  block does not fix them.
-- P2-A1 (`.crfrag` editor association and `--join` CI artifact). It may ride
-  along in any commit; no change requires it.
+Out of scope for this block, planned under [Later blocks](#later-blocks):
+
+- TRIAGE P2 x86-64 benchmark rows, P2-B4 (biased `sdot`), P2-B3 (Windows ARM64
+  detection), P2-B2 (SME spike), P2-A2 (fragment parse probe).
+
+Out of scope, not planned:
+
+- **Making explicit `SSE2` and `AVX2` exact for ready-made operations.** They
+  currently promote within their family (see
+  [Explicit backends are not uniform](#explicit-backends-are-not-uniform)).
+  Changing that alters float results for existing callers; D5 records it as
+  debt instead.
+- **AVX-512 for Track 1** (`SIMD.add`, `find_byte`, packed masks). No TRIAGE
+  item asks for it and nothing measures a need.
+- **The `compile_family` compiler.** It already pins exact tiers.
+- **AArch64 backend layout.** `arm/neon/<domain>.cr` is already tier-first.
+
+## Why this block, and why in this order
+
+**P1-1 is the oldest open correctness wart in the queue.** `backend: AVX512`
+is accepted, validated, and then runs the AVX2 kernel in every ready-made
+domain (TECH_DEBT item 3). A caller who asks for AVX-512 to A/B it against AVX2
+gets two AVX2 runs and no error. TRIAGE ranks it P1 because it is a lie in the
+public interface, not because it is slow.
+
+**P1-2 is what makes P1-1 verifiable.** Without a way to see which kernel ran,
+"the AVX-512 kernel ran" can only be shown by disassembly or by timing, and the
+author's host cannot execute x86 code at all (see
+[Hardware available](#hardware-available)). TRIAGE already says to ship P1-2
+inside the P1-1 PRs; this plan adds a small central piece first so each domain
+PR only adds call sites.
+
+**Phase A is hygiene that pays off later, not a prerequisite for Phase B.**
+The owner asked whether the AVX-512 code could live in its own folders. It can,
+cleanly (see D1). An earlier answer to the owner said the split makes P1-1
+easier to review; that was only partly right. P1-1 edits the *dispatch* files
+(`src/simd/<domain>.cr`), and the split moves the *kernel* files
+(`src/simd/backends/x86/<domain>.cr`), so the split does not shorten P1-1's
+diffs. What it does buy: AVX-512 coverage becomes visible as files
+(`ls backends/x86/avx512/`), a reviewer of an AVX-512 kernel change sees only
+AVX-512 code, the 4,283-line `math.cr` shrinks to four files, and the x86 tree
+matches the AArch64 tree's `arm/neon/<domain>.cr` shape.
+
+**The two phases can run side by side.** Phase A is verifiable on any host
+(the IR gate cross-compiles), while Phase B needs AVX-512 hardware for every
+domain, which means a remote run. Interleaving lets Phase A proceed while a
+remote run is pending. They touch disjoint files except docs.
 
 ## Precedence
 
-1. The settled decisions below are fixed. Do not reopen them during
-   implementation.
-2. Where [TRIAGE.md](TRIAGE.md) proposes a different fix for P0-1 to P0-4,
-   follow this plan.
-3. Line numbers refer to the tree at commit `b14794a`. Locate every edit by its
-   quoted text; treat line numbers as hints.
-4. Apply code blocks verbatim. Each was applied to the tree at `b14794a` and run
-   on the reference host; the results quoted in this file come from those runs.
-
-## Prerequisites and assumptions
-
-- Host: aarch64. Change C additionally requires FEAT_BF16: the output of
-  `crystal eval 'require "./src/simd/core"; puts SIMD::CPU.features'` must
-  include `BF16`.
-- Tools: Crystal 1.20.0 or later (the CI minimum) and `node` in `PATH`
-  (`tools/verify.sh` requires it).
-- Reference host for every expected result: Apple M5 Pro,
-  `hw.optional.arm.FEAT_BF16: 1`, `hw.optional.arm.FEAT_EBF16: 1`, Crystal
-  1.22.2 / LLVM 15.0.7.
-- `FPCR` is at its default (`RMode` = round to nearest, `DN` = 0, `FZ` = 0,
-  `EBF` = 0). The library never writes it. C1 is correct for either value of
-  `FZ`.
-- The R5 contract in `src/simd/half_float.cr`, as C2 states it, is the
-  cross-backend truth. Making hardware behavior win over the scalar oracle
-  would change Intel paths too and is out of scope.
+1. Facts under [Current state](#current-state) are checked against `fd28cc3`.
+   If the tree differs when work starts, re-run the commands and update this
+   file before editing code.
+2. Where TRIAGE.md proposes a different fix for P1-1 or P1-2, follow this plan
+   and correct TRIAGE in the same PR (this plan corrects one TRIAGE claim; see
+   [No AVX-512 size cap exists](#no-avx-512-size-cap-exists-in-ready-made-domains)).
+3. Code blocks in this file are **proposals**, not yet applied or run, unless
+   the text says they were run. Each PR must make its own code compile and pass
+   before it lands.
+4. Locate every edit by quoted text; line numbers are hints.
 
 ## Current state
 
-On aarch64 the suite is red in both configurations:
+### Backend model
 
-| Run | Command | Result |
-| --- | --- | --- |
-| Masked | `SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings` | 907 examples, 3 failures |
-| Unmasked | `crystal spec --warnings all --error-on-warnings` (what `tools/verify.sh` runs) | 958 examples, 31 failures |
+`SIMD::Backend` has seven values: `Auto`, `Scalar`, `SSE2`, `AVX2`, `NEON`, and
+the exact-tier requests `SSE41` and `AVX512`. `Backend#family` maps `SSE41` to
+`SSE2` and `AVX512` to `AVX2`; every other value maps to itself
+(`src/simd/core.cr`).
 
-`SIMD_SKIP_COMPILE_PROBES=1` removes the compile-probe examples entirely (the
-variable wraps their `it` definitions), so the masked run has 51 fewer examples
-and hides 28 of the failures.
+`SIMD::CPU.supported?(AVX512)` is `CPU.avx512?`, which is
+`FEATURES.avx512? && FEATURES.avx2?`, where the `AVX512` feature means
+F + BW + DQ + VL with OS state enabled (`src/simd/runtime/cpu.cr`,
+`def self.avx512?`). It does **not** imply VNNI, VBMI, VBMI2, VPOPCNTDQ, BF16,
+FP16, VPCLMULQDQ or GFNI; each has its own predicate
+(`avx512_vnni?`, `avx512_vbmi?`, `avx512_vbmi2?`, `avx512_popcnt?`,
+`avx512_bf16?`, `avx512_fp16?`, `vpclmulqdq_avx512?`, `gfni_avx512?`).
 
-| Cause | Failing examples | Change |
-| --- | --- | --- |
-| Native BF16 conversion skips FTZ on FEAT_BF16 hardware (correctness bug) | `spec/track4_half_float_spec.cr:250` | C |
-| `r10` asserts NEON is unsupported, true only on x86-64 | `spec/r10_kernel_family_spec.cr:40` | B |
-| `crystal docs` with no source arguments compiles x86-only files | `spec/dispatch_spec.cr:163`, `spec/p04b_byte_search_spec.cr:119` | A |
-| Compile probes assert x86-64 diagnostics but stop at the "require x86-64" guard | 26 examples: `spec/r74_ergonomics_spec.cr` (11), `spec/r75_scalars_literals_visibility_spec.cr` (6), `spec/r76_core_ops_spec.cr` (1), `spec/r77_expression_sugar_spec.cr` (6), `spec/r78_float_match_clamp_fma_spec.cr` (2) | D |
-| NEON register-pressure probe sized for 16 registers; NEON allocates 32 | `spec/compiler_diagnostics_coverage_spec.cr:105` | D |
-
-Separately, `crystal spec --release` (the second suite run in
-`tools/verify.sh`) fails three examples that pass in debug. Each is a 1-ULP
-mismatch, between `sincos` and separate `sin`/`cos` or against `::Math.cos`.
-They reproduce on the untouched tree at `b14794a`:
+`SIMD::CPU.validate!(backend)` raises `ArgumentError` unless `supported?`.
+`SIMD.supported_backends` lists only `[Scalar, SSE2, AVX2, NEON]` that the CPU
+supports, never `SSE41` or `AVX512`; `spec/tier_selection_spec.cr` pins that.
 
 ```sh
-crystal spec --release spec/track4_math_f64_spec.cr spec/track4_math_spec.cr   # 29 examples, 3 failures
-crystal spec spec/track4_math_f64_spec.cr spec/track4_math_spec.cr             # 29 examples, 0 failures
+sed -n 1,30p src/simd/core.cr
+grep -n 'def self.avx512?' -A3 src/simd/runtime/cpu.cr
+grep -n 'def self.supported?' -A12 src/simd/runtime/cpu.cr
 ```
 
-| Failing example (release only) | Assertion |
+### How the 12 domains dispatch
+
+Each domain's public entry points live in `src/simd/<domain>.cr` and dispatch
+with `case backend.family`. Every AVX-512 kernel call sits inside the
+`when .auto?` branch; the `when .avx2?` branch never checks for AVX-512. An
+explicit `AVX512` request reaches `when .avx2?` through `family` and runs the
+AVX2 kernel. Representative site, `define_unary_public` in `src/simd/math.cr`:
+
+```crystal
+case backend.family
+when .auto?
+  {% if flag?(:x86_64) %}
+    if SIMD::CPU.avx512? && len >= 16
+      done = {{name.id}}_f32_avx512(d, s, len)
+    elsif SIMD::CPU.fma? && len >= 8
+      done = {{name.id}}_f32_avx2_fma(d, s, len)
+    # ... AVX2, SSE4.1, SSE2
+  {% end %}
+when .avx2?
+  {% if flag?(:x86_64) %}
+    done = SIMD::CPU.fma? ? {{name.id}}_f32_avx2_fma(d, s, len) : {{name.id}}_f32_avx2(d, s, len)
+  {% end %}
+```
+
+AVX-512 gates per domain, with the predicates they use (86 gates, 103
+`@[TargetFeature("+avx512…")]` methods):
+
+| Domain | Dispatch file | `case backend` sites | AVX-512 gates and predicates | AVX-512 methods |
+| --- | --- | ---: | --- | ---: |
+| math | `src/simd/math.cr` | 14 | `avx512?` ×14 | 20 |
+| norm | `src/simd/norm.cr` | 18 | `avx512?` ×18 | 18 |
+| half_float | `src/simd/half_float.cr` | 18 | `avx512_bf16?` ×7, `avx512_fp16?` ×5, `avx512?` ×6 | 18 |
+| distances | `src/simd/distances.cr` | 9 | `avx512?` ×9, `avx512_popcnt?` ×2 | 10 |
+| linalg | `src/simd/linalg.cr` | 1 (`resolve_tier`) | `avx512?` ×1 (`TIER_AVX512_FMA`) | 10 |
+| compress | `src/simd/compress.cr` | 2 | `avx512?` ×5, `avx512_vbmi2?` ×3 | 8 |
+| complex | `src/simd/complex.cr` | 6 | `avx512?` ×6 | 6 |
+| quant | `src/simd/quant.cr` | 2 (`resolve_dot_tier`, …) | `avx512_vnni?` ×1, `avx512?` ×1 | 6 |
+| clmul | `src/simd/clmul.cr` | 6 | `vpclmulqdq_avx512?` ×2, `gfni_avx512?` ×2 | 3 |
+| base64 | `src/simd/base64.cr` | 2 | `avx512_vbmi?` ×2 | 2 |
+| json | `src/simd/json.cr` | 1 | `avx512?` ×1 | 1 |
+| utf8 | `src/simd/utf8.cr` | 1 | `avx512?` ×1 | 1 |
+
+```sh
+for f in math norm half_float distances linalg compress complex quant clmul base64 json utf8; do
+  printf '%s: ' $f
+  grep -ohE 'CPU\.(avx512[a-z_0-9]*|vpclmulqdq_avx512|gfni_avx512)\?' src/simd/$f.cr | sort | uniq -c | tr '\n' ' '
+  echo
+done
+grep -c 'TargetFeature("[^"]*avx512' src/simd/backends/x86/*.cr | grep -v ':0'
+```
+
+### No AVX-512 size cap exists in ready-made domains
+
+TRIAGE P1-1's **Constraint** says Auto "restricts AVX-512 to L1-resident sizes"
+and that an explicit request must bypass that size threshold. In the 12
+ready-made domains no such cap exists: Auto gates AVX-512 on a *minimum* length
+only (`len >= 16`, `len >= 8`, or none). The L1-cache bounds live in the kernel
+compiler's `20_tier_detect.crfrag` and apply to `compile_family`, which already
+pins exact tiers. The constraint is therefore vacuous for P1-1; the PR that
+lands the first domain corrects TRIAGE.
+
+```sh
+grep -rnE 'avx512[a-z_]*\?[^#]*(<=|< )[^<]' src --include=*.cr | grep -v '<<'   # no output
+sed -n 112,118p docs/ARCHITECTURE.md                                           # where the L1 bounds live
+```
+
+### Explicit backends are not uniform
+
+For ready-made operations an explicit *family* backend is not an exact tier,
+and the domains disagree about how far it promotes:
+
+| Request | Math (`exp_f32`) | Distances (`hamming_bits`) | Quant (`resolve_dot_tier`) |
+| --- | --- | --- | --- |
+| `SSE2` | SSE4.1 kernel if `CPU.sse41?`, else SSE2 | SSSE3 kernel if `CPU.ssse3?` | `TIER_SSE2` |
+| `AVX2` | AVX2+FMA kernel if `CPU.fma?`, else AVX2 | AVX2 (FMA variants elsewhere) | `TIER_AVX2`; never AVX-VNNI |
+
+`compile_family` is stricter: per `docs/OPS.md` ("Tier Selection & Dispatch
+Rules"), explicit family backends "never silently promote to SSE4.1, AVX-512,
+VNNI, or DotProd/I8MM". `docs/API.md` (`SIMD.supported_backends` row) says only
+that ready-made operations run exact tiers "on their family's kernels". No doc
+states the ready-made promotion rule.
+
+```sh
+grep -n 'when .sse2?' -A3 src/simd/math.cr | head
+grep -n 'when .avx2?' -A3 src/simd/quant.cr
+grep -n 'never silently promote' docs/OPS.md
+```
+
+### Guard-page coverage of x86 kernels
+
+The guard tools run each kernel against `PROT_NONE` pages at many lengths. They
+build their backend list as `[Auto] + SIMD.supported_backends`, so they never
+pass `AVX512` or `SSE41`; AVX-512 kernels are reached only through `Auto` on
+AVX-512 hardware, and only above Auto's minimum length.
+
+| Domain | x86 guard tool | Notes |
+| --- | --- | --- |
+| math, half_float (FP16/BF16), distances, complex | `tools/track4_guard_pages.cr` | lengths `0..68` plus 127, 128, 129, 257 |
+| compress | `tools/track2_guard_pages.cr` | |
+| clmul, base64, json, utf8 | `tools/track3_guard_pages.cr` | |
+| quant | **none on x86** | `tools/r15_native_guard_pages.cr` runs only under `flag?(:linux) && flag?(:aarch64)` |
+| norm (`layernorm_*`, `rmsnorm_*`) | **none** | |
+| linalg (`axpy_*`, `gemv_*`, `gemm_*`) | **none** | |
+
+```sh
+grep -n 'backends = \[SIMD::Backend::Auto\]' -A3 tools/track4_guard_pages.cr
+grep -n 'flag?' tools/r15_native_guard_pages.cr | head -2
+for n in layernorm rmsnorm axpy gemv gemm; do grep -l "$n" tools/*guard_pages.cr; done   # no output
+```
+
+### Specs per domain
+
+| Domain | Spec files |
 | --- | --- |
-| `spec/track4_math_f64_spec.cr:457` | line 480: `sincos_f64` sine bits differ from `sin_f64` by 1 |
-| `spec/track4_math_spec.cr:228` | line 266: `sincos_f32` cosine bits differ from `cos_f32` by 1 |
-| `spec/track4_math_spec.cr:273` | line 326: `sincos_f32` cosine is 1 ULP from `::Math.cos` |
+| math | `track4_math_spec.cr`, `track4_math_f64_spec.cr` |
+| norm | `track4_norm_spec.cr` |
+| half_float | `track4_half_float_spec.cr`, `track4_fp16_arith_spec.cr`, `track4_bf16_arith_spec.cr` |
+| distances | `track4_distances_spec.cr`, `track4_float_distances_spec.cr` |
+| linalg | `track4_linalg_spec.cr` |
+| compress | `track2_compress_expand_spec.cr` |
+| complex | `track4_complex_spec.cr` |
+| quant | `track4_quant_spec.cr` |
+| clmul | `track3_clmul_gfni_spec.cr` |
+| base64 / json / utf8 | `track3_base64_spec.cr` / `track3_json_spec.cr` / `track3_utf8_spec.cr` |
 
-No change in this block touches `SIMD::Math`. Because of these failures,
-`tools/verify.sh` exits 1 at its release stage until P0-5 is fixed.
+`node tools/remote_check.mjs avx512` runs every spec whose *text* mentions
+AVX-512 (case-insensitive), so a spec that adds a `Backend::AVX512` case is
+picked up with no tool change.
 
-## Settled decisions
+### Backend file anatomy
 
-1. **`BF16.from_f32` is bit-exact FTZ on every backend, through one path.** The
-   native FEAT_BF16 kernel pre-flushes subnormal inputs. Do not add a
-   non-flushing entry point. Never write `FPCR`: it is process-global.
-2. **`BF16.dot_f32` guarantees input DAZ bit-exactly; the rest of its result is
-   specified to a tolerance.** Native `vdpbf16ps` and `bfdot` flush subnormal
-   results to zero (Intel SDM: "Output denormals are always flushed to zero";
-   Arm ARM: "Flushes denormalized inputs and results to zero" unless FEAT_EBF16
-   is implemented and `FPCR.EBF` is 1). The scalar oracle and emulated kernels
-   keep them. Document and test that difference; do not change
-   `bf16_dot_f32_bf16`. Reason: dot products already differ across backends by
-   summation order, a flushed result moves the sum by less than 2⁻¹²⁶, and
-   bit-exact agreement with hardware flush points is unreachable.
-3. **The flushed native conversion kernel must beat the emulated NEON kernel.**
-   That is the only performance acceptance test. The unflushed kernel is wrong
-   and is not a baseline. Reference numbers, 1 MiB of `Float32` input:
-   unflushed 8.8 µs, flushed 15.5 µs, emulated 51.4 µs. Do not widen the loop
-   to recover cost: 16 lanes per iteration measured the same 15.5 µs, because
-   the loop is bound by SIMD throughput.
-4. **`r10` asserts against an unsupported tier chosen at runtime**, matched on
-   the CPU-validation message, so it tests something on every host.
-5. **Docs probes keep their leak assertions and pass explicit sources**, the
-   two CI documents at `.github/workflows/ci.yml:113`. Do not gate them by
-   architecture.
-6. **x86-64 compile probes cross-target `x86_64-unknown-linux-gnu` on other
-   hosts.** They already build with `--no-codegen`, so the cross target yields
-   the real x86 diagnostic on aarch64. Do not gate them or mark them pending.
-   `tools/verify.sh` keeps running them; `SIMD_SKIP_COMPILE_PROBES=1` stays the
-   fast path for CI's feature-masked jobs. A probe file that already picks its
-   ISA per host, or a call that passes its own `--target`, keeps its target.
+All 12 files open one module each (`SIMD::X86::<Domain>`, except
+`SIMD::Math` for math and `SIMD::HalfFloatDetail` for half_float;
+`distances.cr` opens its module twice). Almost every top-level item belongs to
+exactly one tier family. The template macros that generate several kernels
+stay within one family: `define_avx2_kernels(suffix, target_feat, use_fma)`
+generates AVX2 with and without FMA, `define_sse_kernels(suffix, use_sse41)`
+generates SSE2 and SSE4.1. The genuinely cross-tier items found so far:
 
-## Workflow
+| File | Lines | Cross-tier items (stay in the shared file) |
+| --- | ---: | --- |
+| `math.cr` | 4,283 | 4 top-level `{% %}` blocks (≈10 lines); `SIMD::MathDetail` tables live in `src/simd/math.cr` |
+| `half_float.cr` | 2,757 | two tables; the `fp16_*_f16c_128` 128-bit F16C tail helpers (to be confirmed by caller analysis) |
+| `distances.cr` | 2,157 | `LUT_POPCNT_4BIT_32`, `MASK_0F_32`, `popcnt64_hw`, `hamming_bits_popcnt` |
+| `linalg.cr` | 2,118 | none found |
+| `norm.cr` | 1,758 | none found |
+| `compress.cr` | 1,535 | 5 constants and 5 macro invocations |
+| `complex.cr` | 983 | 8 sign/index tables |
+| `quant.cr` | 981 | none found |
+| `clmul.cr` | 709 | 7 constants |
+| `base64.cr` | 552 | alphabets, decode LUTs, 2 table-building macros |
+| `utf8.cr` | 372 | 3 constants |
+| `json.cr` | 242 | 1 macro invocation |
 
-Process the changes in this order: **B → A → D → C → E**. For each change:
+This table comes from a throwaway outline script used while drafting, which
+classifies items by name and annotation; A0 replaces it with a checked
+inventory tool, and A-phase PRs must not rely on this table.
 
-1. Apply the edits in its section.
-2. Run the commands in [Verification](#verification), plus the change's own
-   checks.
-3. Confirm the suite results equal that change's row in the expected-results
-   table exactly. If not, follow [Failure handling](#failure-handling).
-4. Apply [Bookkeeping](#bookkeeping) for the change.
-5. Commit: one commit per change.
+Crystal allows the split: a module reopened in another file sees the first
+file's `private` constants, `private` class methods and macros, provided the
+defining file is required first. Verified with a two-file program on
+Crystal 1.22.2 (a `private` constant, a `private def self.` and a macro defined
+in `a.cr`, used from `sub/b.cr`; it compiled with `--warnings all
+--error-on-warnings` and printed the expected value).
 
-After E, run the final gate in [Verification](#verification), then write the
-[Completion report](#completion-report).
+### The IR identity gate (prototyped)
 
-## Change B — `r10` unsupported-tier assertion
+A move that changes no code should leave the compiled program unchanged. Run
+during drafting, on Crystal 1.22.1 / LLVM 23:
 
-`spec/r10_kernel_family_spec.cr:57-59` expects `ArgumentError` for
-`backend: SIMD::Backend::NEON`. On aarch64 NEON is supported, so nothing raises.
+1. Two `--release --no-debug --emit llvm-ir` cross-builds
+   (`--cross-compile --target x86_64-unknown-linux-gnu --mcpu x86-64`) of a
+   small program using `simd/math` and `simd/base64`, from the same tree, were
+   byte-identical.
+2. The whole spec suite (one file requiring every `tools/spec-partitions.txt`
+   entry, 180 MB of IR) was built from an unchanged tree and from a tree with
+   base64's two AVX-512 kernels moved into a new
+   `backends/x86/avx512/base64.cr` (plus one `require`). The two were
+   **identical** once two path-derived differences were normalised; the trees
+   sat in different directories, which is what produced them: absolute spec
+   file paths in string constants, and the hash in macro temporaries
+   (`%__temp_<hash>_1`). Building before and after at the same path, as D6
+   prescribes, should remove both; that is untested.
+3. Changing one register in one AVX-512 instruction (`vpermb %zmm6, %zmm0,
+   %zmm0` to `… %zmm1`) produced a diff at that instruction.
 
-Replace those three lines (the `expect_raises` block; keep the
-`destination.all?` check after it):
+The gate only proves what the build reaches: Crystal compiles only methods
+that are called. A0 adds a reachability check (D6).
 
-```crystal
-    # NEON and the x86 tiers are mutually exclusive, so some tier is always unsupported.
-    unsupported = SIMD::Backend.values.find { |b| !SIMD::CPU.supported?(b) }.not_nil!
-    expect_raises(ArgumentError, /unsupported SIMD backend for this CPU/) do
-      SIMD::X86::GeneratedFamily.r10_byte_union(destination, input, 10_u8, 200_u8, yes, no, backend: unsupported)
-    end
+### Hardware available
+
+| Where | x86 execution | AVX-512 | Notes |
+| --- | --- | --- | --- |
+| Author's host (Apple Silicon) | none | none | Can cross-compile x86-64 and run the IR gate; can run the AArch64 suite. Rosetta is untested (Q5). |
+| CI `ubuntu-latest` | yes | by chance | Some jobs land on AVX-512 machines, others AVX2-only; every job prints `SIMD::CPU.features`. |
+| CI `windows-2025`, `macos-15-intel` | yes | no | AVX2. |
+| Gemini sandbox via `tools/remote_check.mjs` | yes | yes | AMD EPYC 9B45 (Zen 5), full AVX-512 incl. VBMI2, VNNI, BF16, VP2INTERSECT; 2 vCPU, 7.8 GiB; Crystal 1.22.3, LLVM 22.1.3. Passed `avx512` and the checkpoint subset at `61c1187`. No AVX512-FP16. |
+
+CI's `checkpoint` job takes about 72 minutes (runs 47734628416, 47742945857).
+
+## Proposed decisions
+
+### D1. Split the 12 domain files by tier, tier-first
+
+**Proposal.** For each of the 12 domains:
+
+```
+src/simd/backends/x86/<domain>.cr          shared: tables, macros and helpers used by more than one tier
+src/simd/backends/x86/sse2/<domain>.cr     SSE2, SSSE3, SSE3, SSE4.1 (legacy-encoded) kernels
+src/simd/backends/x86/avx2/<domain>.cr     AVX, AVX2, FMA, F16C, AVX-VNNI (VEX-encoded) kernels
+src/simd/backends/x86/avx512/<domain>.cr   every kernel whose @[TargetFeature] names an AVX-512 feature
 ```
 
-Keep the full regex. It names the message from `SIMD::CPU.validate!`
-(`src/simd/runtime/cpu.cr:557`). The generated dispatcher's fall-through arm
-raises a different message ("SIMD family: unsupported backend for this
-architecture"), so a bare `/unsupported/` still passes when CPU validation is
-deleted. `destination` must stay `0x77`: the following lines build a read-only
-slice over it.
+Every file reopens the same module as today; no module, method, constant or
+macro is renamed. `src/simd/<domain>.cr` requires the shared file first, then
+`sse2/`, `avx2/`, `avx512/`. A domain with no kernels in a tier gets no file
+for it.
 
-**Done when:** the example passes on aarch64, and fails when
-`validate!(requested)` is removed from `SIMD::CPU.resolve` (reference result:
-"got ArgumentError with message: SIMD family: unsupported backend for this
-architecture"). Restore `validate!` after the check.
+**Why tier-first.** It matches both existing precedents: AArch64's
+`arm/neon/<domain>.cr` (folder = tier, file = domain) and Track 1's
+`x86/sse2/numeric.cr` / `x86/avx2/numeric.cr`. It makes AVX-512 coverage a
+directory listing.
 
-## Change A — docs probes
+**Alternatives rejected.**
 
-`spec/dispatch_spec.cr:167` and `spec/p04b_byte_search_spec.cr:123` run
-`crystal docs --format=json` with `chdir: repo_root` and no source arguments.
-Crystal then requires all of `src/`, including
-`src/simd/backends/x86/generated_composition.cr`, which cannot compile off
-x86-64, and `status.success?` fails before the docs assertions run.
+- *Domain-first* (`x86/math/{shared,sse2,avx2,avx512}.cr`): keeps a domain's
+  tiers together, which helps an edit that touches one op at every tier, but
+  breaks the tier-first convention both other trees use and gives no
+  per-tier view.
+- *Leave the files whole*, as the CHANGELOG entry for the Track 1 move
+  recorded ("they hold several tiers per file"): zero churn, but the cost it
+  avoids is small (the IR gate makes the move cheap to prove), and the owner
+  asked for the split.
+- *Split only AVX-512 out*: half the churn, but leaves SSE and AVX2 mixed in a
+  file named for neither.
 
-In both files, replace the start of the `Process.run` call with:
+**Costs accepted.** Fixing one op at every tier now touches three files
+instead of one block. `git blame` attributes moved lines to the move commit
+unless run with `-C -C`; A-phase PRs add their commits to a
+`.git-blame-ignore-revs` file (GitHub honours it). The ARCHITECTURE sentence
+"AVX-512 has no directory and no module" becomes "no module".
+
+**Not split:** the 17 smaller x86 files (45–398 lines, no AVX-512; Track 1
+feature-area extensions and `shift_reduce`, `range_arithmetic`, …). Splitting
+them would produce files of a few dozen lines.
+
+### D2. Which folder a kernel goes in
+
+Apply in order; the first rule that matches decides.
+
+1. Its `@[TargetFeature]` string names any `avx512*` feature → `avx512/`.
+2. Its string names `avx`, `avx2`, `fma`, `f16c` or `avxvnni` (VEX encoding;
+   this includes `vpclmulqdq` or `gfni` combined with `avx`/`avx2`) →
+   `avx2/`.
+3. Its string names only legacy-SSE features (`sse*`, `ssse3`, `pclmulqdq`,
+   `popcnt`, `gfni` alone) → `sse2/`.
+4. A method with no annotation: its name's tier suffix decides (`_avx512*` →
+   `avx512/`; `_avx2*`, `_fma`, `_avx_vnni` → `avx2/`; `_sse*`, `_ssse3` →
+   `sse2/`; baseline SSE2 kernels carry no annotation because SSE2 is the
+   x86-64 baseline). With no suffix, if every reference to it inside the
+   backend file comes from items of one tier, it goes to that tier; otherwise
+   the shared file.
+5. Constants and macros follow rule 4's reference test. A macro moves with its
+   invocations; a macro invoked from two tiers stays shared.
+
+A comment block directly above an item moves with it. A section banner
+(`# ====` style) that introduces a run of items moves with the first item of
+the run and is re-checked by hand, since the base64 prototype showed a banner
+for the AVX2 section sitting above the last AVX-512 kernel.
+
+The A0 inventory tool encodes rules 1–5 and fails if a file under `avx512/`
+holds a kernel without an AVX-512 feature, or a file outside `avx512/` holds
+one with it. Wired into `tools/verify.sh`, it keeps the layout from drifting.
+
+### D3. Phase A order: pilot small, then largest first
+
+Order: base64 (pilot: tier-specific constants and two table macros, already
+prototyped), json, utf8, then by size: math, half_float, distances, linalg,
+norm, compress, complex, quant, clmul. The pilot shakes out the tooling on a
+552-line file before it meets a 4,283-line one.
+
+### D4. What an explicit `AVX512` request means for a ready-made operation
+
+**Proposal.** "Run the best AVX-512 kernel this CPU can run for this
+operation; if the operation has none the CPU can run, run the same kernel an
+explicit `AVX2` request runs." Concretely:
+
+1. Within the AVX-512 tier, follow the same feature ladder Auto follows (for
+   example half_float: FP16 kernel if `avx512_fp16?`, else the AVX-512F kernel).
+2. **Bypass Auto's minimum-length gate**, as explicit `AVX2` already does: call
+   the AVX-512 kernel at every length and let it return 0 when the input is
+   shorter than one vector. This makes the kernel the one that ran, so a
+   differential test at length 15 tests it. It requires every AVX-512 kernel to
+   be safe at every length from 0, which the guard tools verify (D7).
+3. Where an operation's AVX-512 kernels all need a sub-feature the CPU lacks
+   (`avx512_vbmi2?` for compress, `avx512_vbmi?` for base64,
+   `avx512_vnni?` for part of quant, `vpclmulqdq_avx512?`/`gfni_avx512?` for
+   clmul, `avx512_popcnt?` for part of distances, BF16/FP16 for part of
+   half_float), fall back to the explicit-`AVX2` kernel. Do not raise:
+   `validate!(AVX512)` already accepted the request, and raising per operation
+   would make one backend value valid for some operations and invalid for
+   others on the same CPU.
+4. The trace (D8) reports which kernel ran, so the fallback in 3 is visible.
+
+**Alternatives rejected.**
+
+- *Raise `ArgumentError` when the sub-feature is missing:* honest, but
+  per-operation validity contradicts `CPU.supported?(AVX512)` and `docs/API.md`
+  section 2's validation order (backend first, then arguments). It would also
+  turn a working caller on a Skylake-X (AVX-512F without VBMI2) into a raising
+  one.
+- *Keep Auto's minimum length for explicit requests:* safer if some kernel is
+  not length-safe, but makes `AVX512` the one explicit tier that honours a size
+  threshold, contradicting `SIMD::CPU.resolve`'s documented contract
+  ("explicit backend values bypass thresholds"). If a kernel turns out not to
+  be length-safe, fix the kernel or gate that one site, and record it.
+- *Re-validate inside each domain* (`raise unless CPU.avx512_vbmi2?`): same
+  objection as the first.
+
+**Consumer-visible change.** A caller passing `AVX512` today gets AVX2 results;
+after its domain converts it gets AVX-512 results. Integer and byte operations
+must be bit-identical (their specs already compare against the scalar oracle
+exactly). Float operations may differ within each spec's existing tolerance,
+because accumulation order differs between 8- and 16-lane kernels. The
+CHANGELOG entry for each domain says so under **Changed**.
+
+### D5. Leave explicit `SSE2`/`AVX2` semantics alone; write them down
+
+Making explicit family backends exact would change float results for existing
+callers (no FMA under explicit `AVX2`) and is not what P1-1 asks. Instead, the
+P1-0 PR documents the ready-made rule in `docs/API.md` next to the
+`supported_backends` row: "An explicit family backend runs the best kernel of
+that family the CPU supports, which may use FMA, SSSE3 or SSE4.1; it never
+runs AVX-512. `AVX512` runs the AVX-512 kernel (D4). `SSE41` runs the `SSE2`
+family's kernel, which already uses SSE4.1 where available." It also records
+the cross-domain inconsistency (Quant's explicit `AVX2` never uses AVX-VNNI;
+Math's uses FMA) as a new TECH_DEBT item with its own exit path. See Q2.
+
+### D6. Prove each Phase A move pure, three ways
+
+1. **IR identity.** `tools/ir_identity.mjs BASE HEAD` (added in A0) checks out
+   `BASE` into a fixed scratch worktree path, writes a file requiring every
+   spec partition, cross-builds release LLVM IR for x86-64 Linux with
+   `--no-debug`, saves it, checks out `HEAD` **at the same path**, rebuilds,
+   and compares byte for byte. Same path removes both path-derived differences;
+   the tool still normalises `__temp_<hash>_` as a fallback and reports when it
+   had to.
+2. **Reachability.** The same tool lists every method defined in the domain's
+   backend files (from the A0 inventory) and fails if one does not appear in
+   the IR. Unreached methods are proven only by rule 3.
+3. **Text identity.** The multiset of non-blank, non-`module`/`end` lines
+   across the shared and tier files equals the original file's, and within each
+   tier file the items keep their original relative order.
+
+Plus the normal gates: the suite on the host, CI on the PR, and the checkpoint.
+
+**Alternatives rejected.** Disassembly comparison of the linked binary
+(addresses shift; noisier than IR). Spec runs alone (would miss a moved kernel
+that no spec reaches, and AVX-512 kernels never run on CI's AVX2-only jobs).
+
+### D7. Build the verification harness before converting any domain
+
+- **Guard tools accept exact tiers.** In each of `tools/track2_guard_pages.cr`,
+  `track3_guard_pages.cr`, `track4_guard_pages.cr` (and `p04b`/`r44_r72`
+  where they pass backends), append `SIMD::Backend::SSE41` and
+  `SIMD::Backend::AVX512` to the backend list when `SIMD::CPU.supported?`
+  accepts them. Before a domain converts, those runs repeat the family kernel
+  (harmless); after, they exercise the exact tier at every guarded length,
+  including lengths below Auto's minimum, which is what D4 point 2 needs.
+- **x86 guard coverage for norm, linalg and quant.** A new
+  `tools/track5_guard_pages.cr` (and `run_track5_guards.mjs`, wired into
+  `verify_checkpoint.mjs` as `guards:track5-release`) covering
+  `layernorm_f32/f64`, `rmsnorm_f32/f64`, `axpy_f32/f64`, `gemv_f32/f64`,
+  `gemm_f32/f64` (small `m`, `n`, `k` so the arenas stay small), and
+  `Quant.dot_u8_i8`, `dot_i8_i8`, `gemv_u8_i8_i32`,
+  `quantize_sym_f32_to_i8`, `dequantize_sym_i8_to_f32`. Same
+  shape as track4: lengths `0..68` plus 127, 128, 129, 257; must-fault negative
+  controls; feature masks matching track4's.
+- **Spec helper.** A shared `each_exact_backend` in `spec/spec_helper.cr`
+  yielding the backends the CPU supports including `SSE41`/`AVX512`, so domain
+  specs can loop over them without repeating the list.
+
+### D8. P1-2 trace: one env token, one helper, per-site calls
+
+**Proposal.** In `src/simd/runtime/cpu.cr`, beside `FEATURES`:
 
 ```crystal
-Process.run("crystal", ["docs", "--format=json", "src/simd.cr", "src/simd/compiler.cr"], chdir: repo_root,
-```
+# SIMD_TRACE_DISPATCH=1 makes converted ready-made operations report, on
+# STDERR, which kernel each call ran. Read once at startup.
+TRACE_DISPATCH = ENV["SIMD_TRACE_DISPATCH"]? == "1"
 
-Reference results with these sources: `crystal docs` exits 0 and writes nothing
-to `docs/` (`--format=json` goes to stdout); `SIMD::CPU` exposes `features`,
-`hardware_features` and `l1d_bytes` and hides `FEATURES`, `HARDWARE_FEATURES`
-and `L1D_BYTES`; `SIMD` has all 16 `String` overloads across the 14 methods
-p04b expects.
-
-**Done when:** both examples pass on aarch64, and the dispatch_spec example
-fails when the `# :nodoc:` line above `FEATURES` (`src/simd/runtime/cpu.cr:338`)
-is deleted. Restore the line after the check.
-
-## Change D — compile probes on every host
-
-### D1. Cross-target the x86-64 diagnostic probes
-
-Add to `spec/spec_helper.cr`, after `require "../src/simd"`:
-
-```crystal
-# Nested compile probes assert x86-64 compiler diagnostics. Off x86-64 they
-# cross-target x86-64 Linux (every caller passes --no-codegen), so the same
-# assertions run on every host instead of stopping at the x86-64 guard. A
-# caller that names its own --target keeps it.
-module CompileProbe
-  X86_TARGET = ["--target", "x86_64-unknown-linux-gnu"]
-
-  def self.args(args : Array(String)) : Array(String)
-    {% if flag?(:x86_64) %}
-      args
-    {% else %}
-      args.includes?("--target") ? args : args + X86_TARGET
-    {% end %}
-  end
+# :nodoc:
+def self.trace_dispatch(op : String, n : Int, requested : SIMD::Backend, ran : String) : Nil
+  STDERR.puts "simd: #{op} n=#{n} backend=#{requested} ran=#{ran}"
 end
 ```
 
-In each helper below, replace the argument array of the nested
-`Process.run("crystal", ...)` build with the `CompileProbe.args(...)` form:
+Each converted site calls it behind the constant:
 
-| File | Line | Replace with |
+```crystal
+SIMD::CPU.trace_dispatch("Math.exp_f32", len, backend, "avx512") if SIMD::CPU::TRACE_DISPATCH
+```
+
+`ran` is the kernel suffix (`avx512`, `avx512_vnni`, `avx2_fma`, `sse41`,
+`neon`, `neon_dotprod`, `scalar`). When a vector kernel processes a prefix and
+the scalar tail finishes, `ran` names the vector kernel. The format is
+diagnostic, not a stable interface; the README says so.
+
+Cost when off: one load and branch per call. `op` is a literal, so nothing
+allocates. Cover both architectures in each converted domain so the same token
+serves P2-B4 and the SME spike later.
+
+**Alternatives rejected.** A central hook inside `CPU.resolve` cannot see the
+per-op sub-feature choices (TRIAGE P1-2 already notes this). A per-call
+`trace:` argument would change every public signature. A compile-time flag
+(`-Dsimd_trace`) would make the trace unavailable in the binary a user is
+debugging.
+
+### D9. Every Phase B domain PR carries an AVX-512 report
+
+CI cannot be relied on to execute AVX-512 (some jobs get it by chance). Each
+domain PR therefore lands only with a `tools/remote_check.mjs` report from an
+AVX-512 machine, pasted into the PR, for the commit the PR lands or a later
+commit that contains it. Since `tools/archive-commit-id`, a zip bundle made
+with `git archive` names its commit in the report, so one remote run on a stack
+tip can cover several domain PRs.
+
+Required checks: `avx512` (every spec that mentions AVX-512, both register
+files), and `checkpoint:guards:*` (all guard steps, including the new
+`guards:track5-release`). Optionally `checkpoint:release` when the PR changes
+anything beyond dispatch.
+
+### D10. Phase B order follows TRIAGE's density order, after the harness
+
+P1-0 harness and docs → P1-2 core → then one domain per PR: math, norm,
+half_float, distances, linalg, compress, complex, quant, clmul, base64, json,
+utf8. Norm, linalg and quant cannot start before `track5` lands (D7).
+
+### D11. Landing mechanics
+
+Keep `main` linear, as it has always been: for each PR, fast-forward `main` to
+the PR's head once CI is green (`git push origin <sha>:main`), which GitHub
+records as a merge of the PR. Stack dependent PRs and let the tip's CI run
+cover the stack, as the 23-PR stack that preceded this plan did. Branch
+protection is off; whether to enable it is Q7.
+
+## Sequence
+
+| # | PR | Phase | Needs | Verifiable on |
+| --- | --- | --- | --- | --- |
+| A0 | `tools/backend-layout`: inventory and layout lint (`tools/x86_backend_layout.mjs --check`), `tools/ir_identity.mjs`, `.git-blame-ignore-revs` | A | — | host |
+| A1–A12 | `refactor/x86-tiers-<domain>`, D3 order | A | A0 | host (IR gate) + CI |
+| B0 | `test/exact-tier-harness`: guard tools take `SSE41`/`AVX512`; `each_exact_backend`; API.md wording (D5); TECH_DEBT entry for the promotion inconsistency | B | — | CI + remote |
+| B1 | `test/track5-guards`: norm, linalg, quant x86 guard coverage | B | B0 | CI + remote |
+| B2 | `feat/trace-dispatch`: `TRACE_DISPATCH`, `trace_dispatch`, README | B | — | host + CI |
+| B3–B14 | `feat/avx512-<domain>`, D10 order | B | B0, B2 (and B1 for norm, linalg, quant) | CI + remote (D9) |
+| B15 | `docs/retire-p1`: delete P1-1/P1-2 from TRIAGE, retire TECH_DEBT item 3, final API.md pass | B | B3–B14 | — |
+
+A and B touch disjoint source files (`backends/x86/**` vs `src/simd/<domain>.cr`,
+`tools/*guard*`, `spec/**`). They share `CHANGELOG.md`, `docs/ARCHITECTURE.md`
+and `docs/TRIAGE.md`; rebase conflicts there are textual.
+
+## Phase A — per-domain procedure
+
+For domain `D`, on a branch from the previous PR:
+
+1. `node tools/x86_backend_layout.mjs --plan D` prints every top-level item of
+   `src/simd/backends/x86/D.cr` with its destination under D2. Read it; fix any
+   misclassification by adjusting the rule or adding a reviewed exception to the
+   tool, never by hand-moving around the tool.
+2. `node tools/x86_backend_layout.mjs --apply D` writes the shared and tier
+   files, each wrapped in the original module line, and adds the `require`s to
+   `src/simd/D.cr` in the order shared, `sse2`, `avx2`, `avx512`.
+3. Review section banners and comments (D2) by eye; move a misplaced banner by
+   hand.
+4. `crystal tool format src/simd/backends/x86` and
+   `crystal tool format --check src spec examples tools`.
+5. `node tools/x86_backend_layout.mjs --check` (layout lint).
+6. `node tools/ir_identity.mjs <previous-PR-sha> HEAD` → must print
+   `IR IDENTICAL` and `reachability: all N methods reached` (or list the
+   unreached methods, each then checked by D6 rule 3).
+7. `crystal spec` on the host. On AArch64 this does not compile the moved
+   files at all (they are behind `flag?(:x86_64)`); it only shows the new
+   `require` lines did not break the AArch64 build. The x86 build is proven by
+   step 6, and executed by CI.
+8. Docs: `docs/ARCHITECTURE.md` (the layout table and the "Backend Directory
+   Layout" table and the AVX-512 paragraph), `docs/TRIAGE.md` P1-1 table paths,
+   `docs/TECH_DEBT.md` item 2's `math.cr` line count when math moves.
+9. CHANGELOG `[Unreleased]` → **Changed**: "x86-64 `<domain>` backend split by
+   tier into `backends/x86/{sse2,avx2,avx512}/<domain>.cr`; no code changed
+   (LLVM IR identical)."
+10. Add the commit to `.git-blame-ignore-revs` in the same PR (amend after the
+    commit exists, or in the next PR).
+11. Push; CI green; land (D11).
+
+**Done when** all 12 domains are split, the layout lint runs in `verify.sh`,
+and ARCHITECTURE describes the new layout.
+
+## Phase B — per-domain procedure
+
+For domain `D`, after B0, B2 (and B1 where D7 requires it):
+
+1. In `src/simd/D.cr`, at every site in the domain table above, make the
+   explicit-`AVX512` path reach the AVX-512 kernel (D4). Pattern for a site
+   whose AVX-512 kernel needs only `avx512?`:
+
+   ```crystal
+   when .avx2?
+     {% if flag?(:x86_64) %}
+       if backend.avx512?
+         # validate!(AVX512) already proved CPU.avx512?; no length gate (D4.2).
+         done = {{name.id}}_f32_avx512(d, s, len)
+         SIMD::CPU.trace_dispatch("Math.{{name.id}}_f32", len, backend, "avx512") if SIMD::CPU::TRACE_DISPATCH
+       else
+         done = SIMD::CPU.fma? ? {{name.id}}_f32_avx2_fma(d, s, len) : {{name.id}}_f32_avx2(d, s, len)
+         # trace with "avx2_fma" / "avx2"
+       end
+     {% end %}
+   ```
+
+   For a site gated on a sub-feature, the condition is
+   `backend.avx512? && SIMD::CPU.<subfeature>?`, falling through to the same
+   ladder Auto uses inside AVX-512 (D4.1), then to the explicit-`AVX2` kernel
+   (D4.3). Tier-number dispatchers (`linalg.resolve_tier`,
+   `quant.resolve_dot_tier`) gain the branch in the resolver:
+   `when .avx2?` returns `TIER_AVX512_FMA` (or `TIER_AVX512_VNNI` /
+   `TIER_AVX512`) when `backend.avx512?` and the predicate holds.
+   Add trace calls to every branch of every converted site, both architectures.
+2. Specs, in the domain's existing spec file: for each converted operation,
+   `if SIMD::CPU.avx512?` compare explicit `AVX512` against the scalar oracle at
+   lengths `0..(2 * lanes + 1)` and one large length, with the same tolerance
+   the file already uses for that operation; `else` assert
+   `expect_raises(ArgumentError)` for explicit `AVX512` (validation precedence,
+   API.md section 2).
+3. A trace spec: run a child process with `SIMD_TRACE_DISPATCH=1` (the specs
+   already spawn `crystal` children through `CompileProbe`) that calls one
+   converted operation with `len = 64`, and assert on its stderr:
+   - on an AVX-512 host, `backend: AVX512` reports `ran=avx512`;
+   - on any x86-64 host, `backend: AVX2` reports `ran=avx2` or
+     `ran=avx2_fma`;
+   - on AArch64, `backend: Auto` reports a `neon` suffix.
+   With `SIMD_DISABLE_FEATURES=avx512`, `backend: AVX512` raises
+   `ArgumentError` before any trace line, which step 2 already covers.
+4. `docs/API.md`: the domain's backend column now lists `AVX512` as a tier the
+   operation runs; `README.md` gains nothing per domain (B2 documents the
+   token).
+5. `docs/TRIAGE.md`: remove the domain's row from the P1-1 table.
+6. CHANGELOG **Changed**: "`backend: SIMD::Backend::AVX512` now runs the
+   AVX-512 kernel in `<domain>` (previously the AVX2 kernel); float results may
+   differ from AVX2 within the documented tolerance."
+7. Verify: host suite (AArch64); `crystal build --cross-compile --target
+   x86_64-unknown-linux-gnu src/simd/D.cr` (compile check); CI; then the D9
+   remote report.
+
+**Done when** (TRIAGE P1-1, P1-2): `backend: SIMD::Backend::AVX512` runs an
+AVX-512 kernel for every operation in all 12 domains, shown by the trace on an
+AVX-512 machine; each converted domain reports its tier under
+`SIMD_TRACE_DISPATCH=1`; the README documents the token next to
+`SIMD_DISABLE_FEATURES`; TECH_DEBT item 3 is retired.
+
+## Verification matrix
+
+| Check | Host (AArch64) | CI x86 (AVX2, AVX-512 by chance) | Remote AVX-512 |
+| --- | --- | --- | --- |
+| IR identity (Phase A) | yes | — | — |
+| Layout lint | yes | yes (`verify.sh`) | — |
+| AArch64 suite, masked and unmasked | yes | arm64 jobs | — |
+| x86 suite, debug and release | compile only | yes | `remote_check suite` |
+| AVX-512 kernels executed | no | by chance | `remote_check avx512` |
+| Guard pages at exact tiers | no | AVX2 / SSE41 | `checkpoint:guards:*` |
+| Trace output | NEON | AVX2 | AVX-512 |
+
+## Risks
+
+| Risk | Likelihood | Mitigation |
 | --- | --- | --- |
-| `spec/r74_ergonomics_spec.cr` | 196 | `CompileProbe.args(["build", "--no-codegen", path])` |
-| `spec/r75_scalars_literals_visibility_spec.cr` | 480 | `CompileProbe.args(["build", "--no-codegen", "-o", out_bin, src])` |
-| `spec/r76_core_ops_spec.cr` | 277 | `CompileProbe.args(["build", "--no-codegen", "-o", out_bin, src])` |
-| `spec/r77_expression_sugar_spec.cr` | 190 | `CompileProbe.args(args + [path])` |
-| `spec/r78_float_match_clamp_fma_spec.cr` | 270 | `CompileProbe.args(args + [path])` |
-
-Every caller of the r77 and r78 helpers passes `--no-codegen`. The r77 example
-at line 516 passes `--target aarch64-linux-gnu`; `CompileProbe.args` keeps it.
-
-Do not change the helper in `spec/compiler_diagnostics_coverage_spec.cr`. That
-file picks its ISA per host (`TARGET_ISA`, line 26) and mixes NEON cases into
-one batch; an x86 target turns them into "NEON generated kernels require
-AArch64".
-
-### D2. Resize the NEON register-pressure probe
-
-`pressure_alloc_fixed_neon_acc` in `spec/compiler_diagnostics_coverage_spec.cr`
-(lines 558-584) expects "unsupported register pressure: reduction accumulator",
-but its graph counts 16 registers and NEON allocates 32
-(`src/simd/compiler/kernel_compiler/50_hoist_invariants.crfrag:33`), so the
-compile succeeds. Use exactly 7 params and 6 lookup64 tables: on the reference
-host, 8 params fail first on "shuffle constant" and 7 tables fail on the table
-cap of `(32 - 8) // 4 = 6`.
-
-Replace the comment and table definitions:
-
-```crystal
-        # NEON 54_alloc_fixed.crfrag (7 hoisted params + 6 lookup64 tables at 4 registers each
-        # plus 1 shared = 7 + 25 = 32 NEON registers -> no register left for sum_acc)
-        t64_0 = DiagnosticProbe.lookup64_table(0)
-        t64_1 = DiagnosticProbe.lookup64_table(1)
-        t64_2 = DiagnosticProbe.lookup64_table(2)
-        t64_3 = DiagnosticProbe.lookup64_table(3)
-        t64_4 = DiagnosticProbe.lookup64_table(4)
-        t64_5 = DiagnosticProbe.lookup64_table(5)
-```
-
-Replace the tail of the kernel body:
-
-```crystal
-                a = lookup64(v6, #{t64_0})
-                b = lookup64(a, #{t64_1})
-                c = lookup64(b, #{t64_2})
-                d = lookup64(c, #{t64_3})
-                e = lookup64(d, #{t64_4})
-                f = lookup64(e, #{t64_5})
-                sum_widen(f)
-```
-
-### D3. Record the policy
-
-Do not change `tools/verify.sh`. Add this paragraph to the `## Verification`
-section of `README.md`, after its command block:
-
-> Compile probes — specs that spawn a nested `crystal build --no-codegen` and
-> assert a compiler diagnostic — run in `crystal spec` and `tools/verify.sh` on
-> every host. Probes that assert x86-64 diagnostics cross-target
-> `x86_64-unknown-linux-gnu` elsewhere (`CompileProbe.args` in
-> `spec/spec_helper.cr`), so they check the same thing on every machine.
-> `SIMD_SKIP_COMPILE_PROBES=1` removes them from a run; CI's feature-masked jobs
-> set it because the probes do not depend on runtime CPU features and would
-> dominate those jobs' runtime.
-
-**Done when:** the unmasked suite reports 958 examples, 1 failure
-(`spec/track4_half_float_spec.cr:250`), 0 pending; and `tools/verify.sh` does
-not set `SIMD_SKIP_COMPILE_PROBES`.
-
-## Change C — BF16 FTZ on FEAT_BF16 hardware
-
-Requires a FEAT_BF16 host (see [Prerequisites](#prerequisites-and-assumptions)).
-
-### Root cause
-
-`bf16_from_f32_bf16` (`src/simd/backends/arm/neon/half_float.cr:198-223`,
-`@[TargetFeature("+bf16")]`) issues `bfcvtn v2.4h, v0.4s` / `bfcvtn2 v2.8h,
-v1.4s` with no flush. `bfcvtn` flushes subnormal inputs only when `FPCR.FZ` is
-1, and the default is 0. Intel's `vcvtneps2bf16` flushes unconditionally.
-
-Reference results through the public API: `BF16.from_f32` (Auto) returns
-`0x0080` for `0x007F_FFFF`, `0x8080` for `0x807F_FFFF` and `0x0040` for
-`0x0040_0000`; the contract value for all three is the signed zero. The scalar
-tail (lines 218-222) calls `BF16.from_f32_scalar`, which flushes, so only lanes
-in the vector body diverge.
-
-### C1. Flush in the kernel
-
-Replace lines 198-217 (the annotation through the `asm` clobber list) with:
-
-```crystal
-  # R5: `bfcvtn` flushes subnormal inputs only when FPCR.FZ is set, and the
-  # default is FZ = 0. Each lane with |x| < FLT_MIN (zero or subnormal) is
-  # flushed to its signed zero before conversion, so the result matches the
-  # scalar oracle and `vcvtneps2bf16` whatever FPCR.FZ holds. FPCR is never
-  # written: it is process-global.
-  @[TargetFeature("+bf16")]
-  def self.bf16_from_f32_bf16(dst : Pointer(UInt16), src : Pointer(Float32), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    d = dst
-    s = src
-    c = blocks
-    asm("cbz $2, 2f
-         movi v5.4s, #0x80, lsl #16
-         1:
-         ldp q0, q1, [$1]
-         facgt v3.4s, v5.4s, v0.4s
-         facgt v4.4s, v5.4s, v1.4s
-         ushr v3.4s, v3.4s, #1
-         ushr v4.4s, v4.4s, #1
-         bic v0.16b, v0.16b, v3.16b
-         bic v1.16b, v1.16b, v4.16b
-         bfcvtn v2.4h, v0.4s
-         bfcvtn2 v2.8h, v1.4s
-         str q2, [$0]
-         add $1, $1, #32
-         add $0, $0, #16
-         subs $2, $2, #1
-         b.ne 1b
-         2:"
-            : "=r"(d), "=r"(s), "=r"(c)
-            : "0"(dst), "1"(src), "2"(blocks)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory" : "volatile")
-```
-
-Keep the scalar tail after the `asm` unchanged.
-
-How the sequence works:
-
-- `movi v5.4s, #0x80, lsl #16` loads `FLT_MIN` (`0x0080_0000`) once, before the
-  loop.
-- `facgt v3, v5, v0` is all-ones where `|x| < FLT_MIN` (zeros and subnormals)
-  and false for normals, infinities and NaN, which pass through untouched.
-- `ushr #1` turns all-ones into `0x7FFF_FFFF`; `bic` clears the magnitude and
-  keeps the sign, producing `±0.0`. With `FPCR.FZ` = 1 a subnormal compares as
-  zero, which is still below `FLT_MIN`.
-
-Do not replace the masks with `and` immediates: AdvSIMD `AND` has no immediate
-form, and `and v3.4s, v0.4s, #0x7f800000` fails to assemble with "invalid
-operand for instruction".
-
-Reference result: compared with `BF16.from_f32_scalar` over all 2³² `Float32`
-bit patterns, 0 mismatches.
-
-### C2. State the contract
-
-In `src/simd/half_float.cr`, replace R5 (lines 9-10) with:
-
-```crystal
-# - R5: `BF16.from_f32` enforces FTZ on F32 subnormals + RNE + NaN quieting, bit-exact on all backends.
-#   `BF16.dot_f32` enforces DAZ on BF16 subnormal inputs, bit-exact on all backends. Its result is
-#   otherwise specified to a tolerance: summation order differs by backend, and native
-#   `vdpbf16ps`/`bfdot` also flush subnormal intermediate results to zero.
-```
-
-Replace the oracle's comment (lines 890-891) with:
-
-```crystal
-  # Float32 -> BFloat16 scalar oracle (R5: FTZ on F32 subnormals + RNE + NaN quieting).
-  # Matches Intel `vcvtneps2bf16` bit-for-bit. ARM `bfcvtn` flushes only when FPCR.FZ is set,
-  # so the native AArch64 kernel pre-flushes subnormal inputs to match.
-```
-
-### C3. Make the DAZ spec able to fail on the vector path
-
-The example at `spec/track4_half_float_spec.cr:292` cannot detect a vector
-kernel that skips DAZ: its two vector-body subnormals contribute +1.984375 and
-−1.984375 without DAZ, which cancel exactly, and its third (index 33) reaches
-only the scalar tail. Replace its input setup and expected value:
-
-```crystal
-    # 35 elements: indices 0..31 run in the vector body of every kernel (32 lanes for
-    # AVX-512BF16, 8 for AVX2/NEON, 4 for SSE2) and 32..34 in the scalar tail.
-    n = 35
-    a = Slice(UInt16).new(n, 0x3F80_u16) # 1.0
-    b = Slice(UInt16).new(n, 0x3F80_u16) # 1.0
-    # Each BF16 subnormal is paired with a huge normal of the same sign, so without DAZ
-    # every product is a positive O(1) value and no two contributions can cancel.
-    a[0] = 0x007F_u16  # +subnormal
-    b[0] = 0x7F00_u16  # +2^127      -> +1.984375 without DAZ
-    a[15] = 0x807F_u16 # -subnormal
-    b[15] = 0xFF00_u16 # -2^127      -> +1.984375 without DAZ
-    a[20] = 0x0040_u16 # +subnormal
-    b[20] = 0x7F00_u16 # +2^127      -> +1.0 without DAZ
-    a[33] = 0x0040_u16 # tail
-    b[33] = 0x7F00_u16
-
-    # With DAZ the four subnormal lanes contribute 0.0, leaving 31 lanes of 1.0 * 1.0.
-    expected = 31.0_f32
-```
-
-### C4. Pin the allowed outcomes for a subnormal product
-
-Add this example directly after the DAZ example:
-
-```crystal
-  it "keeps subnormal products in the scalar oracle and allows native BF16 dot instructions to flush them (R5)" do
-    # 0x0080 (2^-126) * 0x3F00 (0.5) = 2^-127, a subnormal product. Index 0 of 32 lanes is in
-    # every kernel's vector body. IEEE F32 accumulation keeps it; vdpbf16ps and bfdot flush it.
-    n = 32
-    a = Slice(UInt16).new(n, 0_u16)
-    b = Slice(UInt16).new(n, 0_u16)
-    a[0] = 0x0080_u16
-    b[0] = 0x3F00_u16
-    exact = 0x0040_0000_u32 # 2^-127
-    SIMD::BF16.dot_f32(a, b, backend: SIMD::Backend::Scalar).unsafe_as(UInt32).should eq(exact)
-    active_half_float_backends.each do |backend|
-      bits = SIMD::BF16.dot_f32(a, b, backend: backend).unsafe_as(UInt32)
-      [exact, 0x0000_0000_u32, 0x8000_0000_u32].should contain(bits), "BF16.dot_f32 subnormal product backend=#{backend} got=0x#{bits.to_s(16)}"
-    end
-  end
-```
-
-Reference results: the native `bfdot` path returns `0x0000_0000`; the Scalar
-and emulated NEON kernels return `0x0040_0000`; with
-`SIMD_DISABLE_FEATURES=arm_bf16` every backend returns `0x0040_0000`.
-
-### C5. Boundary cases in the ARM64 probe
-
-`tools/probes/track4_arm64/native_conformance.cr` checks `BF16.from_f32` only
-with `make_f32` inputs, which are never subnormal. Add inside
-`Track4Arm64Check`, before `def self.run_wave3_math`:
-
-```crystal
-    # R5 boundary inputs. Each is placed at every position of 8-, 16- and 17-element
-    # buffers, so it reaches every lane of the vector body as well as the scalar tail.
-    BF16_FTZ_BOUNDARIES = [
-      0x0000_0001_u32, 0x8000_0001_u32, # smallest subnormals
-      0x007F_FFFF_u32, 0x807F_FFFF_u32, # largest subnormals (round to 0x0080 without FTZ)
-      0x0040_0000_u32, 0x8040_0000_u32, # mid subnormals
-      0x0080_0000_u32, 0x8080_0000_u32, # smallest normals (preserved)
-    ]
-
-    def self.run_bf16_ftz_boundaries : Nil
-      BF16_FTZ_BOUNDARIES.each do |bits|
-        {8, 16, 17}.each do |n|
-          n.times do |pos|
-            src = make_f32(n, pos)
-            src[pos] = bits.unsafe_as(Float32)
-            want = Slice(UInt16).new(n, 0_u16)
-            SIMD::BF16.from_f32(want, src, backend: SIMD::Backend::Scalar)
-            active_backends.each do |bk|
-              got = Slice(UInt16).new(n, 0_u16)
-              SIMD::BF16.from_f32(got, src, backend: bk)
-              check(got, want, "BF16.from_f32 R5 boundary 0x#{bits.to_s(16)} n=#{n} pos=#{pos} #{bk}")
-            end
-          end
-        end
-      end
-    end
-```
-
-Add this call after `Track4Arm64Check.run_wave2_half_float` at the bottom of
-the file:
-
-```crystal
-  Track4Arm64Check.run_bf16_ftz_boundaries
-```
-
-Reference results: against the unflushed kernel the section fails with
-"BF16.from_f32 R5 boundary 0x7fffff n=8 pos=0 NEON: got … 128 …, want … 0 …";
-with C1 it passes.
-
-### C6. Measure
-
-Save this outside the repository as `bf16_bench.cr`:
-
-```crystal
-require "simd"
-n = 256 * 1024 # 1 MiB of Float32
-src = Slice(Float32).new(n) { |i| ((i.to_u64 * 2654435761_u64) & 0xFFFFFFFF_u64).to_u32.unsafe_as(Float32) }
-dst = Slice(UInt16).new(n)
-best = (1..7).min_of { t = Time.instant; 2000.times { SIMD::BF16.from_f32(dst, src) }; (Time.instant - t).total_microseconds / 2000 }
-puts "BF16.from_f32 1 MiB: #{best.round(2)} us arm_bf16=#{SIMD::CPU.arm_bf16?}"
-```
-
-Run from the repository root:
-
-```sh
-export CRYSTAL_PATH="$PWD/src:$(crystal env CRYSTAL_PATH)"
-crystal run --release /path/to/bf16_bench.cr
-SIMD_DISABLE_FEATURES=arm_bf16 crystal run --release /path/to/bf16_bench.cr
-```
-
-The first time must be lower than the second (settled decision 3). Put both
-lines of output in the commit message. Reference: 16.2 µs and 50.1 µs.
-
-### Scope of C
-
-`bf16_from_f32_bf16` and `bf16_dot_f32_bf16` are the only
-`@[TargetFeature("+bf16")]` kernels in `src/`; only the first changes. The BF16
-arithmetic ops (`BF16.add`, `sub`, `mul`, `div`, `fma`) have no `+bf16` kernel,
-so the BF16 masks do not change their path, and their explicit subnormal cases
-already exist in `spec/track4_bf16_arith_spec.cr:229` with n = 64, which
-reaches the vector body. Do not edit them.
-
-**Done when**, on FEAT_BF16 hardware:
-
-- `spec/track4_half_float_spec.cr` passes unmasked, with
-  `SIMD_DISABLE_FEATURES=arm_bf16`, with `SIMD_DISABLE_FEATURES=bf16`, and with
-  `--release`;
-- the ARM64 probe passes unmasked and with `SIMD_DISABLE_FEATURES=arm_bf16`;
-- C6 shows the flushed native kernel faster than the emulated kernel.
-
-## Change E — ARM64 CI coverage
-
-The `r15-native-arm64` job (`.github/workflows/ci.yml:369`) runs probe scripts,
-never `crystal spec`. On ARM64 the suite runs only in the `verify` job's
-`macos-15` entry, which is expected to be an Apple M1 without FEAT_BF16. E
-records each runner's actual feature set. The job's existing Track 4 probe
-steps run C5's boundary section with no further edits.
-
-Insert after the job's `Verify real ARM64 runner` step:
-
-```yaml
-      - name: Record ARM64 feature set
-        run: crystal eval 'require "./src/simd/core"; puts SIMD::CPU.features'
-      - name: Native ARM64 spec suite
-        if: runner.os == 'Linux'
-        run: SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings
-      - name: Native ARM64 Track 4 specs (FEAT_BF16 masked)
-        if: runner.os == 'Linux'
-        run: SIMD_DISABLE_FEATURES=arm_bf16 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_*.cr --warnings all --error-on-warnings
-```
-
-The spec steps are Linux-only because the `verify` job already runs the full
-suite on `macos-15`. On the reference host the feature-record command prints
-`NEON | DOTPROD | I8MM | PMULL | FP16 | BF16`.
-
-**Done when:** the three steps are in the workflow. After the first CI run, if
-neither `ubuntu-24.04-arm` nor `macos-15` reports `BF16`, add a P1 item to
-[TRIAGE.md](TRIAGE.md) stating that CI cannot exercise the native BF16 path and
-needs a BF16-capable runner.
-
-## Verification
-
-Run after every change:
-
-```sh
-crystal tool format --check src spec examples tools
-node tools/kernel_compiler_fragments.mjs --check
-crystal build --no-codegen examples/demo.cr
-crystal build --no-codegen --target x86_64-unknown-linux-gnu examples/demo.cr
-SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings
-crystal spec --warnings all --error-on-warnings
-```
-
-Expected suite results on aarch64 after each commit (0 pending in every row):
-
-| After | Masked run | Unmasked run |
-| --- | --- | --- |
-| (start) | 907 examples, 3 failures | 958 examples, 31 failures |
-| B | 907 examples, 2 failures | 958 examples, 30 failures |
-| A | 907 examples, 1 failure | 958 examples, 28 failures |
-| D | 907 examples, 1 failure | 958 examples, 1 failure |
-| C | 908 examples, 0 failures | 959 examples, 0 failures |
-| E | 908 examples, 0 failures | 959 examples, 0 failures |
-
-C4 is the only new example.
-
-C's own checks:
-
-```sh
-SIMD_DISABLE_FEATURES=arm_bf16 crystal spec spec/track4_half_float_spec.cr
-SIMD_DISABLE_FEATURES=bf16 crystal spec spec/track4_half_float_spec.cr
-crystal spec --release spec/track4_half_float_spec.cr
-crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
-SIMD_DISABLE_FEATURES=arm_bf16 crystal run --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr
-```
-
-Run the `--release` spec for C: inline-assembly clobber and register-allocation
-errors often appear only under optimization.
-
-Final gate, after E. `tools/verify.sh` stops at its first failing stage, and
-its release stage fails on the three P0-5 examples, so run its stages directly:
-
-```sh
-shards check
-bash tools/verify_spec_inventory.sh
-crystal spec --warnings all --error-on-warnings --error-trace
-crystal spec --release --warnings all --error-on-warnings --error-trace
-crystal run --release --warnings all --error-on-warnings examples/smoke.cr -- 1031
-bash tools/verify_consumer.sh
-```
-
-Expected: every command exits 0 except the release suite, which must report
-959 examples with exactly the three P0-5 failures. Reference results: debug
-959 examples, 0 failures; release 959 examples, those 3 failures;
-`SMOKE PASS: 1031 elements on NEON`; `FRESH COMPILER CONSUMER PASS` and
-`STANDALONE GRANULAR IMPORTS PASS`; 143 spec files covered exactly once.
-
-x86-64 results come from CI's `verify` job on `ubuntu-latest`. On x86-64,
-`CompileProbe.args` returns its argument unchanged and C1 is not compiled, so
-only B and A change x86-64 behavior.
-
-## Bookkeeping
-
-Include in each change's commit:
-
-- [TRIAGE.md](TRIAGE.md): delete the change's item (B: P0-3, A: P0-2, D: P0-4,
-  E: P0-1) and update the "Known-red baseline" section to the masked result
-  after the commit. When no failures remain, replace that section's body with
-  one line stating the suite is green on aarch64 in both runs. C leaves P0-1 in
-  place, because P0-1 includes confirming which CI runners exercise the native
-  BF16 path, which E does.
-- `CHANGELOG.md`: add one line under `## [Unreleased]`, in a `### Fixed`
-  section placed after `### Changed` (create it in the first commit that needs
-  it), naming the user-visible effect. C's line states that `BF16.from_f32` now
-  flushes subnormal inputs on FEAT_BF16 hardware and that `BF16.dot_f32`'s
-  contract names the native result flush.
-- D only: the `README.md` paragraph from D3, and a new TRIAGE item **P0-5.
-  Release-only `SIMD::Math` sin/cos ULP divergence on aarch64**, placed after
-  P0-4. Give it the reproduction commands and failure table from
-  [Current state](#current-state), and the done-when "the release suite passes
-  and `bash tools/verify.sh` exits 0 on aarch64". That done-when replaces
-  P0-4's `verify.sh` criterion, which this block cannot meet.
+| A kernel misclassified into the wrong tier folder | medium | Layout lint (D2), IR gate cannot see it (placement has no codegen effect), so the lint is the guard |
+| An AVX-512 kernel is unsafe below one vector once D4.2 removes the length gate | low–medium | Guard tools at explicit `AVX512` for lengths `0..68` (D7) before each domain converts; if one fails, gate that site and record it |
+| Float specs fail at explicit `AVX512` because their tolerance assumed AVX2 accumulation order | medium | Use the tolerance already used for `Auto` on AVX-512 hosts, where those kernels already run; widen only with a stated reason |
+| Remote sandbox unavailable or slow | medium | Batch domain PRs into one stack tip per remote run (D9); the checkpoint subset takes ~53 min on 2 vCPU |
+| No AVX512-FP16 hardware on demand | high | The FP16 kernels (`avx512_fp16?`, 5 gates in half_float) need Sapphire Rapids-class Intel; the Gemini machine (Zen 5) lacks FP16. CI landed on such a runner once (run 47733417558, one `verify` job), so they run by chance. Record them in the PR as verified only when a run's `SIMD::CPU.features` line shows `AVX512FP16` |
+| Trace call sites add overhead | low | Constant check per call; measure one tight op (`exp_f32`, n=16) before and after B2 |
+| IR gate false difference | low | Same worktree path; `__temp` normalisation fallback; report the first differing function |
 
 ## Failure handling
 
-- **Quoted text not found:** stop the change. Report the file and the text that
-  is missing. Do not write an equivalent edit from scratch.
-- **Suite result differs from the expected row:** do not commit. Identify each
-  unexpected failing example. Fix it only if the cause is inside the current
-  change's edits; otherwise stop and report the example, the error message,
-  and the command that produced it. Never edit the expected-results table to
-  match an observed result.
-- **Example count differs from the expected row:** an example was deleted,
-  gated or duplicated. Stop and find it before continuing.
-- **Host lacks FEAT_BF16:** complete B, A and D, then stop and report that C
-  needs a FEAT_BF16 host.
-- **C6 fails** (native time not lower than emulated): keep the flush, do not
-  commit C, and report both numbers.
-- **A final-gate command fails other than with the three P0-5 failures:** stop
-  and report the command and its output. Do not edit `tools/verify.sh`, and do
-  not fix P0-5 in this block.
+- **IR gate reports a difference:** do not land. Find the first differing
+  function; if it is path- or hash-derived, fix the tool; otherwise the move
+  changed code (a dropped line, a duplicated definition whose last copy now
+  wins, a macro now expanded before its definition). Fix the move.
+- **Layout lint and D2 disagree on an item:** stop and decide the rule, then
+  update D2 in this file; do not add a silent exception.
+- **A guard or parity check fails at explicit `AVX512`:** that is a kernel bug
+  the old dispatch hid (or a length-safety gap). Fix it in its own PR before the
+  domain converts, with a regression case in the guard tool.
+- **Remote run fails for infrastructure reasons:** rerun; if it fails twice,
+  land Phase A work only and leave Phase B PRs open.
+- **CI red on an unrelated job:** follow the existing known-red procedure in
+  TRIAGE (new failures block; pre-existing ones are recorded there).
+
+## Bookkeeping
+
+Per PR, as listed in each procedure, plus:
+
+- `docs/ARCHITECTURE.md`: "Backend Directory Layout" table (new rows for
+  `x86/avx512/`), the arch-guarded layout table (paths), the "AVX-512 has no
+  directory and no module" paragraph, the verification section (IR gate,
+  layout lint, `track5` guards).
+- `docs/TRIAGE.md`: P1-1 table paths after each A-PR; rows removed after each
+  B-PR; the L1 constraint corrected in B0; P1-1/P1-2 deleted in B15.
+- `docs/TECH_DEBT.md`: item 2's line count; item 3 retired in B15; a new item
+  for the explicit-family inconsistency (D5).
+- `docs/API.md`: the `supported_backends` row and the exact-tier wording (B0),
+  per-domain backend columns (B3–B14).
+- `README.md`: `SIMD_TRACE_DISPATCH` beside `SIMD_DISABLE_FEATURES` (B2).
+- `tools/spec-partitions.txt`: any new spec file (the inventory check enforces it).
+- `.github/workflows/ci.yml`: nothing required; `guards:track5-release` runs
+  inside the existing `checkpoint` job.
+
+## Later blocks
+
+Ordered by the author's recommendation; each becomes its own plan.
+
+1. **x86-64 benchmarks (TRIAGE P2).** Needs Phase B, so AVX-512 and AVX2 can be
+   compared per call. Run `examples/benchmark_x86.cr` (and `benchmark.cr`) with
+   explicit `AVX2` and `AVX512` on the same machine, recording the environment
+   header `docs/BENCHMARKS.md` already uses. A 2-vCPU cloud sandbox gives
+   ratios, not absolute numbers; report the median of several runs and the
+   spread, and label the machine. A dedicated x86 machine is better (Q6).
+2. **P2-B4: biased `sdot` for `dot_u8_i8`/`gemv_u8_i8_i32` on DotProd-only
+   chips.** The concrete performance bug on M1 and CI's `macos-15` runner.
+   Kernel: `u ^ 0x80` reinterpreted as `Int8` is `u - 128`, so
+   `sum(u * b) = sdot(u ^ 0x80, b) + 128 * sum(b)`, exact in wrapping `Int32`
+   arithmetic because both sides are congruent mod 2^32. `sum(b)` comes from
+   `sdot(b, ones)`. For `gemv`, `128 * sum(x)` is the same for every row: compute
+   it once per call. Verify bit-exact against the scalar oracle at extremes
+   (`u = 255`, `b = -128`), lengths `0..67` and large, with `i8mm` masked on
+   `ubuntu-24.04-arm` (which has I8MM) and natively on `macos-15` (M1). Measure
+   with `SIMD_DISABLE_FEATURES=i8mm crystal run --release examples/benchmark.cr`;
+   done when `Auto` is at least as fast as `Scalar` at every size.
+3. **P2-B3: AArch64 feature detection on Windows.** Bind
+   `IsProcessorFeaturePresent` (kernel32) and map `PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE`
+   (43) → DotProd, `PF_ARM_V82_I8MM_INSTRUCTIONS_AVAILABLE` (66) → I8MM,
+   `PF_ARM_V82_FP16_INSTRUCTIONS_AVAILABLE` (67) → FP16,
+   `PF_ARM_V86_BF16_INSTRUCTIONS_AVAILABLE` (68) → BF16,
+   `PF_ARM_SVE_INSTRUCTIONS_AVAILABLE` (46) / `PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE`
+   (47) → SVE/SVE2, and `PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE` (30) → PMULL.
+   Windows documents 30 as "AES, SHA1 and SHA2" without naming PMULL; treating
+   it as PMULL is an assumption to confirm (Q8). Flags 46–68 exist only on
+   Windows 11 24H2 / Server 2025 and later; older Windows returns 0, leaving the
+   feature off, which is safe. Add a `windows-11-arm` CI job if GitHub offers it
+   to this repo and `crystal-lang/install-crystal` supports it (Q9).
+4. **P2-B2: SME/SME2 spike.** As TRIAGE describes; it needs B2's trace to show
+   which path ran. Time-boxed; the outcome is a measurement, positive or
+   negative.
+5. **P2-A2: fragment parse-probe spike.** As TRIAGE describes; independent of
+   everything here.
+
+## Questions for the auditor
+
+- **Q1 (D1).** Is the split worth its cost at all, given TECH_DEBT item 2's
+  exit path (generate per-tier kernels from one op spec) would replace these
+  files if it ever triggers? The author's answer: yes, because that trigger
+  (AVX10/SVE2, or a second LLVM encoding regression) has not fired, the split
+  is cheap to prove, and it does not make the generator harder.
+- **Q2 (D5).** Should the ready-made explicit-family semantics be made uniform
+  now (for example, Quant's explicit `AVX2` using AVX-VNNI like Math's uses
+  FMA), or only documented? The plan documents and defers.
+- **Q3 (D4).** Is falling back to the AVX2 kernel when a sub-feature is missing
+  the right call, or should the trace be complemented by a query API
+  (`SIMD::CPU.exact_tier?(op)`) so callers can know in advance?
+- **Q4.** Do any downstream users pass `backend: AVX512` today and depend on
+  getting AVX2 results? The author knows of none; the shard has no published
+  dependents list.
+- **Q5.** Does Rosetta 2 on the author's macOS host run x86-64 Crystal binaries
+  that use AVX2? If so, the host could execute the AVX2 and SSE paths locally.
+  Untested.
+- **Q6.** Is there a dedicated x86 machine (ideally with AVX512-FP16) for
+  benchmarks and the FP16 kernels?
+- **Q7 (D11).** Should `main` get branch protection requiring CI now that work
+  lands through PRs?
+- **Q8.** Does any Windows-on-ARM device report
+  `PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE` without implementing `PMULL`?
+  (LLVM's and Rust's Windows detection are worth checking for how they map it.)
+- **Q9.** Are `windows-11-arm` runners available to this repository, and does
+  Crystal ship a Windows ARM64 toolchain `install-crystal` can install?
+- **Q10.** CI's `checkpoint` job takes about 72 minutes. With roughly 30 PRs in
+  this block, is stacking PRs and testing tips (as done so far) acceptable, or
+  should the checkpoint job run only on `main` and on demand?
 
 ## Completion report
 
-After the final gate, or when stopping early, report:
-
-- each commit made: hash, change letter, and its masked and unmasked suite
-  results;
-- C6's two numbers;
-- each final-gate command's result;
-- any change not made, with the failure-handling rule that stopped it.
+When the block lands, report: the PRs in landing order with their CI run IDs;
+for Phase A, each domain's IR gate output line and reachability count; for
+Phase B, each domain's remote report (machine, commit, `avx512` and guard
+results) and one trace line per converted operation family; anything
+deferred, with the reason; and the TRIAGE, TECH_DEBT and API.md changes made.
