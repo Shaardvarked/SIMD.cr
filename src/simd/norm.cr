@@ -9,6 +9,9 @@ require "./core"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/norm"
+  require "./backends/x86/sse2/norm"
+  require "./backends/x86/avx2/norm"
+  require "./backends/x86/avx512/norm"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/norm"
 {% end %}

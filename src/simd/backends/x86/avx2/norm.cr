@@ -1,0 +1,707 @@
+# x86-64 norm kernels for the avx2 tier, moved unchanged from
+# backends/x86/norm.cr by tools/x86_backend_layout.cr (see
+# docs/ARCHITECTURE.md, "Backend Directory Layout").
+module SIMD::X86::Norm
+  @[TargetFeature("+avx2")]
+  def self.sum_f32_avx2(src : Pointer(Float32), len : Int32) : Float64
+    vec_limit = (len & ~3).to_i64
+    return 0.0_f64 if vec_limit == 0
+    out_val = 0.0_f64
+    out_ptr = pointerof(out_val)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vxorpd %ymm0, %ymm0, %ymm0
+         1:
+         vmovups ($1, $0, 4), %xmm1
+         vcvtps2pd %xmm1, %ymm1
+         vaddpd %ymm1, %ymm0, %ymm0
+         addq $$4, $0
+         cmpq $2, $0
+         jl 1b
+         vextractf128 $$1, %ymm0, %xmm1
+         vaddpd %xmm1, %xmm0, %xmm0
+         vunpckhpd %xmm0, %xmm0, %xmm1
+         vaddsd %xmm1, %xmm0, %xmm0
+         vmovsd %xmm0, ($3)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(src), "r"(vec_limit), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.sum_f64_avx2(src : Pointer(Float64), len : Int32) : Float64
+    vec_limit = (len & ~3).to_i64
+    return 0.0_f64 if vec_limit == 0
+    out_val = 0.0_f64
+    out_ptr = pointerof(out_val)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vxorpd %ymm0, %ymm0, %ymm0
+         1:
+         vaddpd ($1, $0, 8), %ymm0, %ymm0
+         addq $$4, $0
+         cmpq $2, $0
+         jl 1b
+         vextractf128 $$1, %ymm0, %xmm1
+         vaddpd %xmm1, %xmm0, %xmm0
+         vunpckhpd %xmm0, %xmm0, %xmm1
+         vaddsd %xmm1, %xmm0, %xmm0
+         vmovsd %xmm0, ($3)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(src), "r"(vec_limit), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx2,+fma")]
+  def self.sum_sq_f32_avx2_fma(src : Pointer(Float32), len : Int32) : Float64
+    vec_limit = (len & ~3).to_i64
+    return 0.0_f64 if vec_limit == 0
+    out_val = 0.0_f64
+    out_ptr = pointerof(out_val)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vxorpd %ymm0, %ymm0, %ymm0
+         1:
+         vmovups ($1, $0, 4), %xmm1
+         vcvtps2pd %xmm1, %ymm1
+         vfmadd231pd %ymm1, %ymm1, %ymm0
+         addq $$4, $0
+         cmpq $2, $0
+         jl 1b
+         vextractf128 $$1, %ymm0, %xmm1
+         vaddpd %xmm1, %xmm0, %xmm0
+         vunpckhpd %xmm0, %xmm0, %xmm1
+         vaddsd %xmm1, %xmm0, %xmm0
+         vmovsd %xmm0, ($3)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(src), "r"(vec_limit), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.sum_sq_f32_avx2(src : Pointer(Float32), len : Int32) : Float64
+    vec_limit = (len & ~3).to_i64
+    return 0.0_f64 if vec_limit == 0
+    out_val = 0.0_f64
+    out_ptr = pointerof(out_val)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vxorpd %ymm0, %ymm0, %ymm0
+         1:
+         vmovups ($1, $0, 4), %xmm1
+         vcvtps2pd %xmm1, %ymm1
+         vmulpd %ymm1, %ymm1, %ymm1
+         vaddpd %ymm1, %ymm0, %ymm0
+         addq $$4, $0
+         cmpq $2, $0
+         jl 1b
+         vextractf128 $$1, %ymm0, %xmm1
+         vaddpd %xmm1, %xmm0, %xmm0
+         vunpckhpd %xmm0, %xmm0, %xmm1
+         vaddsd %xmm1, %xmm0, %xmm0
+         vmovsd %xmm0, ($3)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(src), "r"(vec_limit), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx2,+fma")]
+  def self.sum_sq_f64_avx2_fma(src : Pointer(Float64), len : Int32) : Float64
+    vec_limit = (len & ~3).to_i64
+    return 0.0_f64 if vec_limit == 0
+    out_val = 0.0_f64
+    out_ptr = pointerof(out_val)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vxorpd %ymm0, %ymm0, %ymm0
+         1:
+         vmovupd ($1, $0, 8), %ymm1
+         vfmadd231pd %ymm1, %ymm1, %ymm0
+         addq $$4, $0
+         cmpq $2, $0
+         jl 1b
+         vextractf128 $$1, %ymm0, %xmm1
+         vaddpd %xmm1, %xmm0, %xmm0
+         vunpckhpd %xmm0, %xmm0, %xmm1
+         vaddsd %xmm1, %xmm0, %xmm0
+         vmovsd %xmm0, ($3)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(src), "r"(vec_limit), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.sum_sq_f64_avx2(src : Pointer(Float64), len : Int32) : Float64
+    vec_limit = (len & ~3).to_i64
+    return 0.0_f64 if vec_limit == 0
+    out_val = 0.0_f64
+    out_ptr = pointerof(out_val)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vxorpd %ymm0, %ymm0, %ymm0
+         1:
+         vmovupd ($1, $0, 8), %ymm1
+         vmulpd %ymm1, %ymm1, %ymm1
+         vaddpd %ymm1, %ymm0, %ymm0
+         addq $$4, $0
+         cmpq $2, $0
+         jl 1b
+         vextractf128 $$1, %ymm0, %xmm1
+         vaddpd %xmm1, %xmm0, %xmm0
+         vunpckhpd %xmm0, %xmm0, %xmm1
+         vaddsd %xmm1, %xmm0, %xmm0
+         vmovsd %xmm0, ($3)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(src), "r"(vec_limit), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx2,+fma")]
+  def self.sum_centered_sq_f32_avx2_fma(src : Pointer(Float32), len : Int32, mean : Float64) : Float64
+    vec_limit = (len & ~3).to_i64
+    return 0.0_f64 if vec_limit == 0
+    m = mean
+    m_ptr = pointerof(m)
+    out_val = 0.0_f64
+    out_ptr = pointerof(out_val)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vxorpd %ymm0, %ymm0, %ymm0
+         vbroadcastsd ($3), %ymm2
+         1:
+         vmovups ($1, $0, 4), %xmm1
+         vcvtps2pd %xmm1, %ymm1
+         vsubpd %ymm2, %ymm1, %ymm1
+         vfmadd231pd %ymm1, %ymm1, %ymm0
+         addq $$4, $0
+         cmpq $2, $0
+         jl 1b
+         vextractf128 $$1, %ymm0, %xmm1
+         vaddpd %xmm1, %xmm0, %xmm0
+         vunpckhpd %xmm0, %xmm0, %xmm1
+         vaddsd %xmm1, %xmm0, %xmm0
+         vmovsd %xmm0, ($4)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(src), "r"(vec_limit), "r"(m_ptr), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.sum_centered_sq_f32_avx2(src : Pointer(Float32), len : Int32, mean : Float64) : Float64
+    vec_limit = (len & ~3).to_i64
+    return 0.0_f64 if vec_limit == 0
+    m = mean
+    m_ptr = pointerof(m)
+    out_val = 0.0_f64
+    out_ptr = pointerof(out_val)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vxorpd %ymm0, %ymm0, %ymm0
+         vbroadcastsd ($3), %ymm2
+         1:
+         vmovups ($1, $0, 4), %xmm1
+         vcvtps2pd %xmm1, %ymm1
+         vsubpd %ymm2, %ymm1, %ymm1
+         vmulpd %ymm1, %ymm1, %ymm1
+         vaddpd %ymm1, %ymm0, %ymm0
+         addq $$4, $0
+         cmpq $2, $0
+         jl 1b
+         vextractf128 $$1, %ymm0, %xmm1
+         vaddpd %xmm1, %xmm0, %xmm0
+         vunpckhpd %xmm0, %xmm0, %xmm1
+         vaddsd %xmm1, %xmm0, %xmm0
+         vmovsd %xmm0, ($4)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(src), "r"(vec_limit), "r"(m_ptr), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx2,+fma")]
+  def self.sum_centered_sq_f64_avx2_fma(src : Pointer(Float64), len : Int32, mean : Float64) : Float64
+    vec_limit = (len & ~3).to_i64
+    return 0.0_f64 if vec_limit == 0
+    m = mean
+    m_ptr = pointerof(m)
+    out_val = 0.0_f64
+    out_ptr = pointerof(out_val)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vxorpd %ymm0, %ymm0, %ymm0
+         vbroadcastsd ($3), %ymm2
+         1:
+         vmovupd ($1, $0, 8), %ymm1
+         vsubpd %ymm2, %ymm1, %ymm1
+         vfmadd231pd %ymm1, %ymm1, %ymm0
+         addq $$4, $0
+         cmpq $2, $0
+         jl 1b
+         vextractf128 $$1, %ymm0, %xmm1
+         vaddpd %xmm1, %xmm0, %xmm0
+         vunpckhpd %xmm0, %xmm0, %xmm1
+         vaddsd %xmm1, %xmm0, %xmm0
+         vmovsd %xmm0, ($4)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(src), "r"(vec_limit), "r"(m_ptr), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.sum_centered_sq_f64_avx2(src : Pointer(Float64), len : Int32, mean : Float64) : Float64
+    vec_limit = (len & ~3).to_i64
+    return 0.0_f64 if vec_limit == 0
+    m = mean
+    m_ptr = pointerof(m)
+    out_val = 0.0_f64
+    out_ptr = pointerof(out_val)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vxorpd %ymm0, %ymm0, %ymm0
+         vbroadcastsd ($3), %ymm2
+         1:
+         vmovupd ($1, $0, 8), %ymm1
+         vsubpd %ymm2, %ymm1, %ymm1
+         vmulpd %ymm1, %ymm1, %ymm1
+         vaddpd %ymm1, %ymm0, %ymm0
+         addq $$4, $0
+         cmpq $2, $0
+         jl 1b
+         vextractf128 $$1, %ymm0, %xmm1
+         vaddpd %xmm1, %xmm0, %xmm0
+         vunpckhpd %xmm0, %xmm0, %xmm1
+         vaddsd %xmm1, %xmm0, %xmm0
+         vmovsd %xmm0, ($4)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(src), "r"(vec_limit), "r"(m_ptr), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.rmsnorm_scale_f32_avx2(dst : Pointer(Float32), src : Pointer(Float32), len : Int32, inv_rms : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    sc = inv_rms
+    sc_ptr = pointerof(sc)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($4), %ymm1
+         1:
+         vmovups ($2, $0, 4), %xmm0
+         vcvtps2pd %xmm0, %ymm0
+         vmulpd %ymm1, %ymm0, %ymm0
+         vcvtpd2ps %ymm0, %xmm0
+         vmovups %xmm0, ($1, $0, 4)
+         addq $$4, $0
+         cmpq $3, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(vec_limit), "r"(sc_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.rmsnorm_scale_w_f32_avx2(dst : Pointer(Float32), src : Pointer(Float32), weight : Pointer(Float32), len : Int32, inv_rms : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    sc = inv_rms
+    sc_ptr = pointerof(sc)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($5), %ymm1
+         1:
+         vmovups ($2, $0, 4), %xmm0
+         vcvtps2pd %xmm0, %ymm0
+         vmulpd %ymm1, %ymm0, %ymm0
+         vcvtpd2ps %ymm0, %xmm0
+         vmulps ($3, $0, 4), %xmm0, %xmm0
+         vmovups %xmm0, ($1, $0, 4)
+         addq $$4, $0
+         cmpq $4, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(weight), "r"(vec_limit), "r"(sc_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.rmsnorm_scale_f64_avx2(dst : Pointer(Float64), src : Pointer(Float64), len : Int32, inv_rms : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    sc = inv_rms
+    sc_ptr = pointerof(sc)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($4), %ymm1
+         1:
+         vmovupd ($2, $0, 8), %ymm0
+         vmulpd %ymm1, %ymm0, %ymm0
+         vmovupd %ymm0, ($1, $0, 8)
+         addq $$4, $0
+         cmpq $3, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(vec_limit), "r"(sc_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.rmsnorm_scale_w_f64_avx2(dst : Pointer(Float64), src : Pointer(Float64), weight : Pointer(Float64), len : Int32, inv_rms : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    sc = inv_rms
+    sc_ptr = pointerof(sc)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($5), %ymm1
+         1:
+         vmovupd ($2, $0, 8), %ymm0
+         vmulpd %ymm1, %ymm0, %ymm0
+         vmulpd ($3, $0, 8), %ymm0, %ymm0
+         vmovupd %ymm0, ($1, $0, 8)
+         addq $$4, $0
+         cmpq $4, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(weight), "r"(vec_limit), "r"(sc_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.layernorm_affine_f32_avx2(dst : Pointer(Float32), src : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    m = mean
+    s = inv_std
+    m_ptr = pointerof(m)
+    s_ptr = pointerof(s)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($4), %ymm1
+         vbroadcastsd ($5), %ymm2
+         1:
+         vmovups ($2, $0, 4), %xmm0
+         vcvtps2pd %xmm0, %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vmulpd %ymm2, %ymm0, %ymm0
+         vcvtpd2ps %ymm0, %xmm0
+         vmovups %xmm0, ($1, $0, 4)
+         addq $$4, $0
+         cmpq $3, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(vec_limit), "r"(m_ptr), "r"(s_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.layernorm_affine_w_f32_avx2(dst : Pointer(Float32), src : Pointer(Float32), weight : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    m = mean
+    s = inv_std
+    m_ptr = pointerof(m)
+    s_ptr = pointerof(s)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($5), %ymm1
+         vbroadcastsd ($6), %ymm2
+         1:
+         vmovups ($2, $0, 4), %xmm0
+         vcvtps2pd %xmm0, %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vmulpd %ymm2, %ymm0, %ymm0
+         vcvtpd2ps %ymm0, %xmm0
+         vmulps ($3, $0, 4), %xmm0, %xmm0
+         vmovups %xmm0, ($1, $0, 4)
+         addq $$4, $0
+         cmpq $4, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(weight), "r"(vec_limit), "r"(m_ptr), "r"(s_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.layernorm_affine_b_f32_avx2(dst : Pointer(Float32), src : Pointer(Float32), bias : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    m = mean
+    s = inv_std
+    m_ptr = pointerof(m)
+    s_ptr = pointerof(s)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($5), %ymm1
+         vbroadcastsd ($6), %ymm2
+         1:
+         vmovups ($2, $0, 4), %xmm0
+         vcvtps2pd %xmm0, %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vmulpd %ymm2, %ymm0, %ymm0
+         vcvtpd2ps %ymm0, %xmm0
+         vaddps ($3, $0, 4), %xmm0, %xmm0
+         vmovups %xmm0, ($1, $0, 4)
+         addq $$4, $0
+         cmpq $4, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(bias), "r"(vec_limit), "r"(m_ptr), "r"(s_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2,+fma")]
+  def self.layernorm_affine_wb_f32_avx2_fma(dst : Pointer(Float32), src : Pointer(Float32), weight : Pointer(Float32), bias : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    params = StaticArray[mean, inv_std]
+    p_ptr = params.to_unsafe
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($6), %ymm1
+         vbroadcastsd 8($6), %ymm2
+         1:
+         vmovups ($2, $0, 4), %xmm0
+         vcvtps2pd %xmm0, %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vmulpd %ymm2, %ymm0, %ymm0
+         vcvtpd2ps %ymm0, %xmm0
+         vmovups ($3, $0, 4), %xmm3
+         vfmadd213ps ($4, $0, 4), %xmm3, %xmm0
+         vmovups %xmm0, ($1, $0, 4)
+         addq $$4, $0
+         cmpq $5, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(weight), "r"(bias), "r"(vec_limit), "r"(p_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.layernorm_affine_wb_f32_avx2(dst : Pointer(Float32), src : Pointer(Float32), weight : Pointer(Float32), bias : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    params = StaticArray[mean, inv_std]
+    p_ptr = params.to_unsafe
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($6), %ymm1
+         vbroadcastsd 8($6), %ymm2
+         1:
+         vmovups ($2, $0, 4), %xmm0
+         vcvtps2pd %xmm0, %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vmulpd %ymm2, %ymm0, %ymm0
+         vcvtpd2ps %ymm0, %xmm0
+         vmulps ($3, $0, 4), %xmm0, %xmm0
+         vaddps ($4, $0, 4), %xmm0, %xmm0
+         vmovups %xmm0, ($1, $0, 4)
+         addq $$4, $0
+         cmpq $5, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(weight), "r"(bias), "r"(vec_limit), "r"(p_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.layernorm_affine_f64_avx2(dst : Pointer(Float64), src : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    m = mean
+    s = inv_std
+    m_ptr = pointerof(m)
+    s_ptr = pointerof(s)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($4), %ymm1
+         vbroadcastsd ($5), %ymm2
+         1:
+         vmovupd ($2, $0, 8), %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vmulpd %ymm2, %ymm0, %ymm0
+         vmovupd %ymm0, ($1, $0, 8)
+         addq $$4, $0
+         cmpq $3, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(vec_limit), "r"(m_ptr), "r"(s_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.layernorm_affine_w_f64_avx2(dst : Pointer(Float64), src : Pointer(Float64), weight : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    m = mean
+    s = inv_std
+    m_ptr = pointerof(m)
+    s_ptr = pointerof(s)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($5), %ymm1
+         vbroadcastsd ($6), %ymm2
+         1:
+         vmovupd ($2, $0, 8), %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vmulpd %ymm2, %ymm0, %ymm0
+         vmulpd ($3, $0, 8), %ymm0, %ymm0
+         vmovupd %ymm0, ($1, $0, 8)
+         addq $$4, $0
+         cmpq $4, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(weight), "r"(vec_limit), "r"(m_ptr), "r"(s_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2,+fma")]
+  def self.layernorm_affine_b_f64_avx2_fma(dst : Pointer(Float64), src : Pointer(Float64), bias : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    m = mean
+    s = inv_std
+    m_ptr = pointerof(m)
+    s_ptr = pointerof(s)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($5), %ymm1
+         vbroadcastsd ($6), %ymm2
+         1:
+         vmovupd ($2, $0, 8), %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vfmadd213pd ($3, $0, 8), %ymm2, %ymm0
+         vmovupd %ymm0, ($1, $0, 8)
+         addq $$4, $0
+         cmpq $4, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(bias), "r"(vec_limit), "r"(m_ptr), "r"(s_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.layernorm_affine_b_f64_avx2(dst : Pointer(Float64), src : Pointer(Float64), bias : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    m = mean
+    s = inv_std
+    m_ptr = pointerof(m)
+    s_ptr = pointerof(s)
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($5), %ymm1
+         vbroadcastsd ($6), %ymm2
+         1:
+         vmovupd ($2, $0, 8), %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vmulpd %ymm2, %ymm0, %ymm0
+         vaddpd ($3, $0, 8), %ymm0, %ymm0
+         vmovupd %ymm0, ($1, $0, 8)
+         addq $$4, $0
+         cmpq $4, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(bias), "r"(vec_limit), "r"(m_ptr), "r"(s_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2,+fma")]
+  def self.layernorm_affine_wb_f64_avx2_fma(dst : Pointer(Float64), src : Pointer(Float64), weight : Pointer(Float64), bias : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    params = StaticArray[mean, inv_std]
+    p_ptr = params.to_unsafe
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($6), %ymm1
+         vbroadcastsd 8($6), %ymm2
+         1:
+         vmovupd ($2, $0, 8), %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vmulpd %ymm2, %ymm0, %ymm0
+         vmovupd ($3, $0, 8), %ymm3
+         vfmadd213pd ($4, $0, 8), %ymm3, %ymm0
+         vmovupd %ymm0, ($1, $0, 8)
+         addq $$4, $0
+         cmpq $5, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(weight), "r"(bias), "r"(vec_limit), "r"(p_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.layernorm_affine_wb_f64_avx2(dst : Pointer(Float64), src : Pointer(Float64), weight : Pointer(Float64), bias : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64) : Int32
+    vec_limit = (len & ~3).to_i64
+    return 0 if vec_limit == 0
+    params = StaticArray[mean, inv_std]
+    p_ptr = params.to_unsafe
+    idx = 0_i64
+    asm("xorq $0, $0
+         vbroadcastsd ($6), %ymm1
+         vbroadcastsd 8($6), %ymm2
+         1:
+         vmovupd ($2, $0, 8), %ymm0
+         vsubpd %ymm1, %ymm0, %ymm0
+         vmulpd %ymm2, %ymm0, %ymm0
+         vmulpd ($3, $0, 8), %ymm0, %ymm0
+         vaddpd ($4, $0, 8), %ymm0, %ymm0
+         vmovupd %ymm0, ($1, $0, 8)
+         addq $$4, $0
+         cmpq $5, $0
+         jl 1b
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(dst), "r"(src), "r"(weight), "r"(bias), "r"(vec_limit), "r"(p_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    vec_limit.to_i32
+  end
+end

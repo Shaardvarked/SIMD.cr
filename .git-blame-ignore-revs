@@ -15,3 +15,5 @@ e6456422311a71a19b1aee22692b604e1002ebef
 85eb50ce050058eba81ffeb9e9002d00b3dd7b1a
 # refactor: split the x86 distances backend by tier
 a015a78c5492f104e43f3a31ade2fcb5ae6e5fbf
+# refactor: split the x86 linalg backend by tier
+914589b8b7c480c83caa68205c8f68f9ddf941e3
