@@ -956,7 +956,12 @@ require "../spec/support/compiler_fixtures/r09_graphs"
 
     def self.run : Nil
       raise "unexpected page size" if PAGE_SIZE <= 0 || (PAGE_SIZE & (PAGE_SIZE - 1)) != 0
-      backends = [SIMD::Backend::Scalar, SIMD::Backend::Auto, SIMD::Backend::SSE2, SIMD::Backend::AVX2].select { |backend| SIMD::CPU.supported?(backend) }
+      # `Auto` and every explicit backend this CPU/OS accepts, in tier order
+      # (docs/PLAN.md D7; specs use `explicit_backends` from spec_helper).
+      backends = [SIMD::Backend::Auto] + [
+        SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::SSE41,
+        SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON,
+      ].select { |b| SIMD::CPU.supported?(b) }
       LENGTHS.each do |size|
         [:left, :right].each do |edge|
           with_slice(size, edge) do |input|

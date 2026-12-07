@@ -43,3 +43,20 @@ module Fixture
     Slice(Float32).new(n) { |i| (((i * 31 + offset) % 307) - 153).to_f32 / 19.0_f32 }
   end
 end
+
+# Every explicit backend this CPU/OS accepts, in tier order: `Scalar`, then
+# `SSE2`, `SSE41`, `AVX2` and `AVX512` on x86-64, or `NEON` on AArch64
+# (docs/PLAN.md D7). Specs that cover every backend iterate
+# `[SIMD::Backend::Auto] + explicit_backends`. Until a domain's dispatcher
+# converts to per-call tiers, its `SSE41` and `AVX512` requests run the
+# `SSE2` and `AVX2` family kernels again.
+def explicit_backends : Array(SIMD::Backend)
+  [
+    SIMD::Backend::Scalar,
+    SIMD::Backend::SSE2,
+    SIMD::Backend::SSE41,
+    SIMD::Backend::AVX2,
+    SIMD::Backend::AVX512,
+    SIMD::Backend::NEON,
+  ].select { |backend| SIMD::CPU.supported?(backend) }
+end

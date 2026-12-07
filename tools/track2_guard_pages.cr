@@ -225,10 +225,12 @@ require "../src/simd/compiler"
       a_mask = GuardArena.new(1)
       a_b = GuardArena.new(1)
 
-      backends = [SIMD::Backend::Auto]
-      SIMD.supported_backends.each do |b|
-        backends << b unless backends.includes?(b)
-      end
+      # `Auto` and every explicit backend this CPU/OS accepts, in tier order
+      # (docs/PLAN.md D7; specs use `explicit_backends` from spec_helper).
+      backends = [SIMD::Backend::Auto] + [
+        SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::SSE41,
+        SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON,
+      ].select { |b| SIMD::CPU.supported?(b) }
 
       lengths = (0..131).to_a
 

@@ -4,26 +4,31 @@
 // emulator; this runs them, and the checkpoint's mask matrix, on real
 // hardware.
 //
-//   node tools/remote_check.mjs [--out DIR] [--timeout-min N] [--env KEY=VALUE]... CHECK...
+//   node tools/remote_check.mjs [--out DIR] [--timeout-min N] [--release] [--env KEY=VALUE]... CHECK...
 //   node tools/remote_check.mjs --list
 //
 // Every run starts with the environment: commit, host, CPU, toolchain and
 // SIMD::CPU.features. Checks:
 //
 //   avx512              every spec that names AVX-512 (tools/avx512_specs.mjs),
-//                       debug build, run twice:
-//                       as is, then with SIMD_TEST_HIGH_REGISTERS=1 (zmm16-zmm31).
-//                       Skipped when SIMD::CPU.features lacks AVX512.
-//   spec:FILE[,FILE]    those spec files, debug build
-//   suite               the whole suite, debug build, SIMD_SKIP_COMPILE_PROBES=1
+//                       run twice: as is, then with SIMD_TEST_HIGH_REGISTERS=1
+//                       (zmm16-zmm31). Skipped when SIMD::CPU.features lacks
+//                       AVX512.
+//   spec:FILE[,FILE]    those spec files
+//   suite               the whole suite, SIMD_SKIP_COMPILE_PROBES=1
 //   checkpoint          tools/verify_checkpoint.mjs, every gate (x86-64 only)
 //   checkpoint:NAMES    only those gates, in its --only syntax, e.g.
 //                       checkpoint:guards:*,release (see its --list)
 //
+// avx512, spec: and suite build in debug, or in release with --release.
 // --env applies to every check, e.g. --env SIMD_DISABLE_FEATURES=avx512.
 // The report is OUT/report.md and is also printed between BEGIN/END markers;
-// full logs are in OUT/logs. Exit status: 0 every check passed, 1 a check
-// failed, 2 blocked (bad usage, no crystal, or nothing ran).
+// full logs are in OUT/logs. It lists every requested check, and the verdict
+// is PASS only when every one of them passed: a skipped check (a host without
+// AVX-512, a checkpoint off x86-64) was not run, so it makes the verdict
+// INCOMPLETE. Exit status: 0 every check passed, 1 a check failed, 2 blocked
+// (bad usage, no crystal, or nothing ran), 3 incomplete (no check failed, but
+// one was skipped).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,7 +39,7 @@ import {avx512Specs} from './avx512_specs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const usage =
-  'Usage: node tools/remote_check.mjs [--out DIR] [--timeout-min N] [--env KEY=VALUE]... CHECK...\n' +
+  'Usage: node tools/remote_check.mjs [--out DIR] [--timeout-min N] [--release] [--env KEY=VALUE]... CHECK...\n' +
   '       node tools/remote_check.mjs --list\n' +
   'Checks: avx512 | spec:FILE[,FILE] | suite | checkpoint | checkpoint:NAMES';
 
@@ -42,12 +47,14 @@ const usage =
 const args = process.argv.slice(2);
 let out = null;
 let timeoutMin = 60;
+let release = false;
 const extraEnv = {};
 const checks = [];
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === '--out' && args[i + 1]) out = path.resolve(args[++i]);
   else if (a === '--timeout-min' && args[i + 1]) timeoutMin = Number(args[++i]);
+  else if (a === '--release') release = true;
   else if (a === '--env' && args[i + 1] && args[i + 1].includes('=')) {
     const kv = args[++i];
     extraEnv[kv.slice(0, kv.indexOf('='))] = kv.slice(kv.indexOf('=') + 1);
@@ -173,12 +180,13 @@ report.push(
   `- crystal: ${crystalVersion ? crystalVersion.split(/\r?\n/).filter(l => l.trim()).slice(0, 2).join('; ') : 'NOT FOUND'}`,
   `- node: ${process.version}`,
   `- SIMD::CPU.features: ${features ?? 'n/a'}`,
+  `- spec builds: ${release ? 'release (--release)' : 'debug'}`,
   ...(Object.keys(extraEnv).length ? [`- extra env: ${Object.entries(extraEnv).map(([k, v]) => `${k}=${v}`).join(' ')}`] : []),
   ''
 );
 
 // ---- checks ----------------------------------------------------------------
-const specArgs = ['spec', '--warnings', 'all', '--error-on-warnings'];
+const specArgs = ['spec', ...(release ? ['--release'] : []), '--warnings', 'all', '--error-on-warnings'];
 
 async function specCheck(name, files, env = {}) {
   const log = path.join(out, 'logs', name.replace(/[^\w.-]+/g, '_') + '.log');
@@ -248,8 +256,15 @@ if (!crystalVersion) {
 }
 
 // ---- report ----------------------------------------------------------------
+// Every requested check appears in the table, run or not.
+for (const c of checks) {
+  if (!results.some(r => r.name === c || r.name.startsWith(c + ':'))) {
+    results.push({name: c, status: 'NOT RUN', seconds: 0, detail: crystalVersion ? 'no result' : 'crystal not found'});
+  }
+}
 const failed = results.filter(r => r.status === 'FAIL');
 const passed = results.filter(r => r.status === 'PASS');
+const unrun = results.filter(r => r.status !== 'PASS' && r.status !== 'FAIL');
 report.push('| check | result | time | detail |', '| --- | --- | ---: | --- |');
 for (const r of results) report.push(`| ${r.name} | ${r.status} | ${r.seconds.toFixed(0)} s | ${r.detail} |`);
 report.push('');
@@ -259,11 +274,13 @@ const verdict = !crystalVersion || !passed.length && !failed.length
   ? 'BLOCKED'
   : failed.length
     ? `FAIL (${failed.map(r => r.name).join(', ')})`
-    : 'PASS';
-report.push(`RESULT: ${verdict}; ${passed.length} passed, ${failed.length} failed, ${results.length - passed.length - failed.length} skipped`);
+    : unrun.length
+      ? `INCOMPLETE (not run: ${unrun.map(r => r.name).join(', ')})`
+      : 'PASS';
+report.push(`RESULT: ${verdict}; ${passed.length} passed, ${failed.length} failed, ${unrun.length} not run`);
 
 const text = report.join('\n') + '\n';
 fs.writeFileSync(path.join(out, 'report.md'), text);
 console.log('=== BEGIN SIMD.cr REMOTE REPORT ===\n' + text + '=== END SIMD.cr REMOTE REPORT ===');
 console.log(`(report: ${path.join(out, 'report.md')}; logs: ${path.join(out, 'logs')})`);
-process.exitCode = verdict === 'PASS' ? 0 : verdict === 'BLOCKED' ? 2 : 1;
+process.exitCode = verdict === 'PASS' ? 0 : verdict === 'BLOCKED' ? 2 : verdict.startsWith('INCOMPLETE') ? 3 : 1;

@@ -828,9 +828,12 @@
     end
 
     def self.run : Nil
-      backends = [SIMD::Backend::Auto]
-      backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-      backends << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
+      # `Auto` and every explicit backend this CPU/OS accepts, in tier order
+      # (docs/PLAN.md D7; specs use `explicit_backends` from spec_helper).
+      backends = [SIMD::Backend::Auto] + [
+        SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::SSE41,
+        SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON,
+      ].select { |b| SIMD::CPU.supported?(b) }
       arenas = Array.new(5) { GuardArena.new }
       begin
         LENGTHS.each do |n|

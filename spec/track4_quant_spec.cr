@@ -1,5 +1,6 @@
 require "../src/simd/quant"
 require "./spec_helper"
+require "./support/guard_page"
 
 private def quant_active_backends : Array(SIMD::Backend)
   list = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
@@ -65,6 +66,18 @@ end
 
 private def make_i8_extremes(n : Int32, phase : Int32) : Slice(Int8)
   Slice(Int8).new(n) { |i| (i + phase) % 5 < 2 ? -128_i8 : 127_i8 }
+end
+
+# Guard-page lengths (docs/PLAN.md D7): every tail of every vector width, and
+# both sides of the 64- and 128-element blocks.
+private QUANT_GUARD_LENGTHS = (0..68).to_a + [127, 128, 129, 257]
+
+# A slice of `n` elements against a PROT_NONE page: starting at `start`, the
+# first byte after the page before it, or ending at `finish`, the first byte
+# of the page after it.
+private def quant_guarded(edge : Symbol, start : UInt8*, finish : UInt8*, n : Int32, type : T.class) : Slice(T) forall T
+  ptr = edge == :start ? start : finish - n * sizeof(T)
+  Slice(T).new(ptr.as(T*), n)
 end
 
 private def make_quant_f32_data(n : Int32, seed : Int32) : Slice(Float32)
@@ -517,6 +530,116 @@ describe SIMD::Quant do
       x_ov = Slice(Int8).new(raw.to_unsafe.as(Pointer(Int8)), 4)
       expect_raises(ArgumentError) { SIMD::Quant.gemv_u8_i8_i32(y_ov, a_ov, x, 4, 4) }
       expect_raises(ArgumentError) { SIMD::Quant.gemv_u8_i8_i32(y_ov, a, x_ov, 4, 4) }
+    end
+  end
+
+  # Every operation at every backend, with each buffer against a PROT_NONE
+  # page on one side and then the other, so a read or write outside it faults.
+  describe "guard pages" do
+    it "keeps dot_u8_i8 and dot_i8_i8 inside their inputs" do
+      SIMDTestSupport.with_guarded_start do |a_start|
+        SIMDTestSupport.with_guarded_end do |a_end|
+          SIMDTestSupport.with_guarded_start do |b_start|
+            SIMDTestSupport.with_guarded_end do |b_end|
+              QUANT_GUARD_LENGTHS.each do |n|
+                u8 = make_u8_data(n, 0x0D07_0001_u32 &+ n.to_u32)
+                i8 = make_i8_data(n, 0x0D07_0002_u32 &+ n.to_u32)
+                rhs = make_i8_data(n, 0x0D07_0003_u32 &+ n.to_u32)
+                expected_u8 = ref_dot_u8_i8(u8, rhs)
+                expected_i8 = ref_dot_i8_i8(i8, rhs)
+                [:start, :end].each do |edge|
+                  ga = quant_guarded(edge, a_start, a_end, n, UInt8)
+                  gb = quant_guarded(edge, b_start, b_end, n, Int8)
+                  u8.copy_to(ga)
+                  rhs.copy_to(gb)
+                  ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+                    SIMD::Quant.dot_u8_i8(ga, gb, backend: backend).should eq(expected_u8)
+                  end
+                  gi = quant_guarded(edge, a_start, a_end, n, Int8)
+                  i8.copy_to(gi)
+                  ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+                    SIMD::Quant.dot_i8_i8(gi, gb, backend: backend).should eq(expected_i8)
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    it "keeps quantize_sym_f32_to_i8 and dequantize_sym_i8_to_f32 inside their buffers" do
+      SIMDTestSupport.with_guarded_start do |d_start|
+        SIMDTestSupport.with_guarded_end do |d_end|
+          SIMDTestSupport.with_guarded_start do |s_start|
+            SIMDTestSupport.with_guarded_end do |s_end|
+              QUANT_GUARD_LENGTHS.each do |n|
+                src = make_quant_f32_data(n, n + 11)
+                ref_q = Slice(Int8).new(n, 0_i8)
+                ref_scale = SIMD::Quant.quantize_sym_f32_to_i8(ref_q, src, backend: SIMD::Backend::Scalar)
+                scale = 0.03125_f32
+                [:start, :end].each do |edge|
+                  gsrc = quant_guarded(edge, s_start, s_end, n, Float32)
+                  gdst = quant_guarded(edge, d_start, d_end, n, Int8)
+                  src.copy_to(gsrc)
+                  ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+                    gdst.fill(0x5A_i8)
+                    got = SIMD::Quant.quantize_sym_f32_to_i8(gdst, gsrc, backend: backend)
+                    got.unsafe_as(UInt32).should eq(ref_scale.unsafe_as(UInt32))
+                    gdst.should eq(ref_q)
+                  end
+
+                  gq = quant_guarded(edge, s_start, s_end, n, Int8)
+                  gf = quant_guarded(edge, d_start, d_end, n, Float32)
+                  ref_q.copy_to(gq)
+                  ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+                    gf.fill(-1.0_f32)
+                    SIMD::Quant.dequantize_sym_i8_to_f32(gf, gq, scale, backend: backend)
+                    n.times do |i|
+                      gf[i].unsafe_as(UInt32).should eq((ref_q[i].to_f32 * scale).unsafe_as(UInt32))
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    it "keeps gemv_u8_i8_i32 inside y, A and x" do
+      SIMDTestSupport.with_guarded_start do |y_start|
+        SIMDTestSupport.with_guarded_end do |y_end|
+          SIMDTestSupport.with_guarded_start do |a_start|
+            SIMDTestSupport.with_guarded_end do |a_end|
+              SIMDTestSupport.with_guarded_start do |x_start|
+                SIMDTestSupport.with_guarded_end do |x_end|
+                  # One row, the 4-row micro-kernel, and 4 rows plus one.
+                  [1, 4, 5].each do |m|
+                    QUANT_GUARD_LENGTHS.each do |k|
+                      a = make_u8_data(m * k, 0x0E07_0001_u32 &+ (m * 31 + k).to_u32)
+                      x = make_i8_data(k, 0x0E07_0002_u32 &+ k.to_u32)
+                      expected = Array(Int32).new(m) { |r| k == 0 ? 0_i32 : ref_dot_u8_i8(a[r * k, k], x) }
+                      [:start, :end].each do |edge|
+                        gy = quant_guarded(edge, y_start, y_end, m, Int32)
+                        ga = quant_guarded(edge, a_start, a_end, m * k, UInt8)
+                        gx = quant_guarded(edge, x_start, x_end, k, Int8)
+                        a.copy_to(ga)
+                        x.copy_to(gx)
+                        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+                          gy.fill(0x1357_2468_i32)
+                          SIMD::Quant.gemv_u8_i8_i32(gy, ga, gx, m, k, backend: backend)
+                          gy.to_a.should eq(expected)
+                        end
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
     end
   end
 end
