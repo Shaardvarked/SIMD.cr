@@ -15,6 +15,9 @@ require "./core"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/complex"
+  require "./backends/x86/sse2/complex"
+  require "./backends/x86/avx2/complex"
+  require "./backends/x86/avx512/complex"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/complex"
 {% end %}

@@ -19,3 +19,5 @@ a015a78c5492f104e43f3a31ade2fcb5ae6e5fbf
 914589b8b7c480c83caa68205c8f68f9ddf941e3
 # refactor: split the x86 norm backend by tier
 2075d67bc4a69be2a3fcb422fabf42a8883f071b
+# refactor: split the x86 compress backend by tier
+e89ae9a1f1a7ff916107b7da62cc688fb1b66697
