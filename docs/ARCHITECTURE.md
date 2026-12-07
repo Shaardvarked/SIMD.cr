@@ -103,9 +103,11 @@ no `SIMD::X86::AVX512`, and the 15 distinct feature strings name the
 sub-extension each kernel needs (`+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma`,
 `+avx512vbmi2,+popcnt`, `+avx512vnni`, `+vpclmulqdq`, `+avx512bf16`,
 `+avx512fp16`, `+gfni`, ...). Call sites gate them with the matching
-`SIMD::CPU.avx512?` / `avx512_vbmi2?` / `avx512_bf16?` predicate, currently
-only inside each dispatcher's `when .auto?` branch (see
-[TECH_DEBT.md](TECH_DEBT.md) item 3).
+`SIMD::CPU.avx512?` / `avx512_vbmi2?` / `avx512_bf16?` predicate. Most
+dispatchers still gate them inside their `when .auto?` branch (see
+[TECH_DEBT.md](TECH_DEBT.md) item 3); a domain converted to per-call tiers
+(UTF-8 so far; [PLAN.md](PLAN.md) Phase B) runs them for `Auto` and explicit
+`AVX512` alike.
 
 **Track 1 has no AVX-512 at all.** `SIMD.add`, `find_byte`, `count_byte`,
 min/max, shifts, and the packed-mask operations top out at 256-bit AVX2;

@@ -4,7 +4,9 @@
 # - x86-64: AVX-512BW (64B/iter) -> AVX2 (32B/iter) -> SSSE3 (16B/iter) -> Scalar RFC 3629
 # - AArch64: NEON (16B/iter) -> Scalar RFC 3629
 #
-# Enforces R16: `CPU.validate!(backend)` runs unconditionally before empty-input early return.
+# Auto takes a kernel from one block of input; an explicit backend caps the
+# call at its tier (SSSE3 is tier SSE41) and runs that kernel at every length.
+# Enforces R16: `CPU.validate!(backend)` runs unconditionally, empty input included.
 require "./core"
 
 {% if flag?(:x86_64) %}
@@ -25,68 +27,50 @@ module SIMD::UTF8
     CPU.validate!(backend)
     len = input.size
     raise ArgumentError.new("slice length must be non-negative") if len < 0
-    return true if len == 0
+    return valid_traced(input.to_unsafe, len, backend) if CPU.trace?
+    valid_by_tier(input.to_unsafe, len, backend) { }
+  end
 
-    ptr = input.to_unsafe
+  # `valid?` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path keeps nothing alive
+  # across its kernel call, which stays a tail call.
+  @[NoInline]
+  private def self.valid_traced(ptr : Pointer(UInt8), len : Int32, backend : Backend) : Bool
+    ran = "scalar"
+    valid = valid_by_tier(ptr, len, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("UTF8.valid?", len, backend, ran)
+    valid
+  end
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && len >= 64
-          X86::UTF8.valid_avx512(ptr, len)
-        elsif CPU.supported?(Backend::AVX2) && len >= 32
-          X86::UTF8.valid_avx2(ptr, len)
-        elsif CPU.ssse3? && len >= 16
-          X86::UTF8.valid_ssse3(ptr, len)
-        else
-          valid_scalar(ptr, len)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON) && len >= 16
-          ARM::NEONUTF8.valid_neon(ptr, len)
-        else
-          valid_scalar(ptr, len)
-        end
-      {% else %}
+  # Auto takes each kernel from one block of input; an explicit backend runs
+  # its best kernel at or below its tier at every length, 0 included
+  # (docs/PLAN.md D4). Yields the suffix of the kernel it is about to call.
+  private def self.valid_by_tier(ptr : Pointer(UInt8), len : Int32, backend : Backend, &) : Bool
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && (exact || len >= 64)
+        yield "avx512"
+        X86::UTF8.valid_avx512(ptr, len)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2) && (exact || len >= 32)
+        yield "avx2"
+        X86::UTF8.valid_avx2(ptr, len)
+      elsif t >= 2 && CPU.ssse3? && (exact || len >= 16)
+        yield "ssse3"
+        X86::UTF8.valid_ssse3(ptr, len)
+      else
         valid_scalar(ptr, len)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 32
-          X86::UTF8.valid_avx2(ptr, len)
-        elsif CPU.ssse3? && len >= 16
-          X86::UTF8.valid_ssse3(ptr, len)
-        else
-          valid_scalar(ptr, len)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.ssse3? && len >= 16
-          X86::UTF8.valid_ssse3(ptr, len)
-        else
-          valid_scalar(ptr, len)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 16
-          ARM::NEONUTF8.valid_neon(ptr, len)
-        else
-          valid_scalar(ptr, len)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON) && (exact || len >= 16)
+        yield "neon"
+        ARM::NEONUTF8.valid_neon(ptr, len)
+      else
+        valid_scalar(ptr, len)
+      end
+    {% else %}
       valid_scalar(ptr, len)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   # Strict RFC 3629 UTF-8 validation over a `String`'s raw byte slice (`input.to_slice`).

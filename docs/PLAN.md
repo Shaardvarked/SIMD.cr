@@ -1,9 +1,9 @@
 # Current Execution Plan: x86 tier layout and explicit-tier dispatch
 
-> **Status: executing. R0, A0 and Phase A are done on branches, not yet
-> landed: all 12 domains split by tier, each move a pure move (partition
-> proof, LLVM IR byte-identical to its parent's) with D11's local evidence;
-> CI runs on the stack tip. Phase B is next.**
+> **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
+> pure move) and B0–B2 are on `main`. B3, the utf8 pilot, is done on its
+> branch; it changed D8's call-site pattern (the trace runs out of line).
+> B4 (math) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -922,12 +922,50 @@ def self.trace_dispatch(op : String, n : Int, requested : SIMD::Backend, ran : S
 def self.capture_dispatch(& : ->) : Array(DispatchEvent)
 ```
 
-A converted site:
+A converted site (B3's pattern). The ladder is a yielding method that yields
+the suffix of the kernel it is about to call; the public method checks
+`trace?` before the ladder and, while a sink is installed, runs an out-of-line
+copy that records the suffix and reports after the kernel returns:
 
 ```crystal
-SIMD::CPU.trace_dispatch("Math.exp_f32", len, backend, ran, done) if SIMD::CPU.trace?
-SIMD::CPU.trace_dispatch("UTF8.valid?", len, backend, ran) if SIMD::CPU.trace?
+def self.valid?(input : Bytes, *, backend : Backend = Backend::Auto) : Bool
+  CPU.validate!(backend)
+  # … argument checks
+  return valid_traced(input.to_unsafe, len, backend) if CPU.trace?
+  valid_by_tier(input.to_unsafe, len, backend) { }
+end
+
+@[NoInline]
+private def self.valid_traced(ptr : Pointer(UInt8), len : Int32, backend : Backend) : Bool
+  ran = "scalar"
+  valid = valid_by_tier(ptr, len, backend) { |kernel| ran = kernel }
+  CPU.trace_dispatch("UTF8.valid?", len, backend, ran)
+  valid
+end
+
+private def self.valid_by_tier(ptr : Pointer(UInt8), len : Int32, backend : Backend, &) : Bool
+  # the converted ladder (Phase B step 2); each rung yields its suffix, then
+  # calls its kernel; the scalar path yields nothing
+end
 ```
+
+A site whose kernels report `done` has its traced copy report and return
+`done`, and the scalar tail after it is shared:
+`done = SIMD::CPU.trace? ? exp_f32_traced(d, s, len, backend) : exp_f32_by_tier(d, s, len, backend) { }`.
+
+**Why out of line** (measured in B3, `UTF8.valid?` at `n = 16`): with the
+report after the kernel in the same method, the kernel call is no longer a
+tail call, and the method keeps `len`, `backend` and `ran` in callee-saved
+registers on every call, traced or not (four extra pushes on x86-64). On CI's
+runners that cost 1.25 ns per call on x86-64 (AMD EPYC 7763: 7.80 ns before
+conversion, 9.05 after) and 0.24 ns on AArch64 (4.87 to 5.11 ns); 2 ns under
+Rosetta. Two inline copies of the ladder behind one `trace?` check, and a
+report before each kernel call, kept the pushes: LLVM saves the registers on
+entry whenever the method can reach a trace call. With the out-of-line copy
+the untraced path saves the same registers as before conversion (on x86-64
+only the frame pointer, and every kernel call is a tail call): 7.80 ns on
+x86-64 and 4.83 ns on AArch64. (The conversion alone
+ran at 7.18 and 4.42 ns; the `trace?` check takes that gain back.)
 
 The line format is `simd: <op> n=<n> backend=<requested> ran=<suffix>
 done=<count or ->`, diagnostic and not a stable interface (the README says
@@ -959,11 +997,12 @@ so). `DispatchEvent` is a struct, so an event allocates nothing.
 So the trace proves selection, at every point that selects, and progress only
 where a kernel measures it. D5 builds its assertions on exactly that.
 
-Cost when off: a class-variable load and a nil check per call; `op` is a
-literal, so nothing allocates. It is measured in the pilot domain PR (B3), not
-in B1, which adds no call site: a release micro-benchmark of a short op
-(`n = 16`) before and after, natively (NEON) and under Rosetta (x86). Budget:
-within run-to-run noise; the numbers go in the PR.
+Cost when off: a class-variable load and a nil check per call, before the
+ladder; `op` is a literal, so nothing allocates. Each domain PR checks it with
+a release micro-benchmark of a short op (`n = 16`) before and after, natively
+(NEON), under Rosetta, and on CI's x86-64 and AArch64 runners when the host is
+loaded. Budget: within run-to-run noise; the numbers go in the PR (B3's: in
+the `feat/explicit-tiers-utf8` PR).
 
 Cover both architectures in each converted domain, so the same token serves
 P2-B4 and the SME spike later.
@@ -1182,20 +1221,26 @@ For domain `D`, after A12, B0 and B1:
    Abridged example (math `define_unary_public`, a fall-through site):
 
    ```crystal
-   done, ran = 0, "scalar"
-   {% if flag?(:x86_64) %}
-     t = SIMD::CPU.tier(backend)
-     exact = !backend.auto?
-     if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 16)
-       done, ran = {{name.id}}_f32_avx512(d, s, len), "avx512"
-     elsif t >= 3 && SIMD::CPU.fma? && (exact || len >= 8)
-       done, ran = {{name.id}}_f32_avx2_fma(d, s, len), "avx2_fma"
-     # … each remaining rung of today's Auto ladder, edited the same way
-     end
-   {% elsif flag?(:aarch64) %}
-     # NEON rungs edited the same way (t is 0 for Scalar, 1 otherwise)
-   {% end %}
-   SIMD::CPU.trace_dispatch("Math.{{name.id}}_f32", len, backend, ran, done) if SIMD::CPU.trace?
+   # The ladder, in D8's pattern: the public method calls it with `{ }`, its
+   # out-of-line traced copy with `{ |kernel| ran = kernel }`.
+   private def self.{{name.id}}_f32_by_tier(d, s, len, backend, &) : Int32
+     {% if flag?(:x86_64) %}
+       t = SIMD::CPU.tier(backend)
+       exact = !backend.auto?
+       if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 16)
+         yield "avx512"
+         {{name.id}}_f32_avx512(d, s, len)
+       elsif t >= 3 && SIMD::CPU.fma? && (exact || len >= 8)
+         yield "avx2_fma"
+         {{name.id}}_f32_avx2_fma(d, s, len)
+       # … each remaining rung of today's Auto ladder, edited the same way
+       else
+         0
+       end
+     {% elsif flag?(:aarch64) %}
+       # NEON rungs edited the same way (t is 0 for Scalar, 1 otherwise)
+     {% end %}
+   end
    ```
 
 3. **Specs**, in the domain's existing spec files, for each converted operation

@@ -1,11 +1,10 @@
 require "./spec_helper"
 
+# Auto and every explicit backend this CPU accepts. An explicit backend runs
+# its tier's kernel at every length (docs/PLAN.md D4), so the short lengths
+# below reach each kernel's tail block.
 private def utf8_available_backends : Array(SIMD::Backend)
-  backends = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
-  backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-  backends << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
-  backends << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
-  backends
+  [SIMD::Backend::Auto] + explicit_backends
 end
 
 private def utf8_oracle(bytes : Bytes) : Bool
@@ -24,7 +23,7 @@ private def assert_all_backends(bytes : Bytes, expected : Bool, label : String =
 end
 
 describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
-  it "validates backend unconditionally before empty early return (R16)" do
+  it "validates the backend first, empty input included (R16)" do
     empty = Bytes.empty
     utf8_available_backends.each do |backend|
       SIMD::UTF8.valid?(empty, backend: backend).should be_true
@@ -33,7 +32,7 @@ describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
       SIMD.valid_utf8?("", backend: backend).should be_true
     end
 
-    [SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::NEON].each do |backend|
+    [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON].each do |backend|
       next if SIMD::CPU.supported?(backend)
       expect_raises(ArgumentError) { SIMD::UTF8.valid?(empty, backend: backend) }
       expect_raises(ArgumentError) { SIMD.valid_utf8?(empty, backend: backend) }
@@ -243,9 +242,14 @@ describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
         pair[1] = b1.to_u8
         expected = utf8_oracle(pair)
 
-        # Standalone 2-byte check (Scalar / short path)
-        SIMD::UTF8.valid?(pair, backend: SIMD::Backend::Auto).should eq(expected)
-        SIMD::UTF8.valid?(pair, backend: SIMD::Backend::Scalar).should eq(expected)
+        # Standalone 2-byte check: Auto and Scalar run the scalar path, each
+        # explicit SIMD backend its kernel's zero-padded tail block.
+        utf8_available_backends.each do |backend|
+          got = SIMD::UTF8.valid?(pair, backend: backend)
+          if got != expected
+            fail "standalone 2-byte pair [0x#{b0.to_s(16)}, 0x#{b1.to_s(16)}] mismatch on #{backend}: got #{got}, expected #{expected}"
+          end
+        end
 
         # Embedded at offset 0 of 64B (tests AVX-512BW, AVX2, SSSE3, NEON)
         padded_64[0] = b0.to_u8

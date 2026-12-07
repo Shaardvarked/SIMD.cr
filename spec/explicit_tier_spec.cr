@@ -14,6 +14,7 @@ module ExplicitTier
   SUFFIX_TIERS = {
     "scalar"       => 0,
     "sse2"         => 1,
+    "ssse3"        => 2,
     "sse41"        => 2,
     "avx2"         => 3,
     "avx2_vnni"    => 3,
@@ -163,11 +164,13 @@ module ExplicitTier
     found
   end
 
-  # Runs `row` at each of its lengths with Auto and every explicit backend
-  # this CPU accepts, and returns every violation.
-  def self.check(row : OpRow) : Array(String)
+  # Runs `row` at each of its lengths with each of `backends` (by default
+  # Auto and every explicit backend this CPU accepts), and returns every
+  # violation. A domain's Auto rows run alone against its unconverted
+  # dispatcher before any condition changes (docs/PLAN.md, Phase B step 2).
+  def self.check(row : OpRow, backends : Array(SIMD::Backend) = [SIMD::Backend::Auto] + explicit_backends) : Array(String)
     found = [] of String
-    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+    backends.each do |backend|
       lengths(row).each do |n|
         events = SIMD::CPU.capture_dispatch { row.call.call(n, backend) }
         found.concat(violations(row, n, backend, events))
@@ -238,6 +241,25 @@ private def oracle_count_row : ExplicitTier::OpRow
     ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 16, auto_min: 16),
   ], ->(n : Int32, backend : SIMD::Backend) {
     ExplicitTierFamilies.oracle_count_between(ORACLE_A[0, n], 40_u8, 200_u8, backend: backend)
+    nil
+  })
+end
+
+# UTF-8 validation (src/simd/utf8.cr header, docs/API.md): Auto runs
+# AVX-512BW from 64 bytes, AVX2 from 32, SSSE3 from 16 and NEON from 16, else
+# Scalar. Each kernel returns a Bool, so its event has no `done` (D8); each
+# runs `len // w` full blocks and then its zero-padded tail block, so at the
+# long length every kernel runs at least two full blocks.
+private UTF8_ORACLE_INPUT = Bytes.new(512) { |i| (i % 95 + 0x20).to_u8 }
+
+private def utf8_row : ExplicitTier::OpRow
+  ExplicitTier::OpRow.new("UTF8.valid?", [
+    ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 64, auto_min: 64),
+    ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 32, auto_min: 32),
+    ExplicitTier::Rung.new("ssse3", 2, -> { SIMD::CPU.ssse3? }, 16, auto_min: 16),
+    ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 16, auto_min: 16),
+  ], ->(n : Int32, backend : SIMD::Backend) {
+    SIMD::UTF8.valid?(UTF8_ORACLE_INPUT[0, n], backend: backend)
     nil
   })
 end
@@ -475,6 +497,16 @@ describe "explicit-tier oracle" do
       found = ExplicitTier.check(ignores)
       found.should contain("Synthetic.ignores n=0 backend=Scalar: ran avx2, expected scalar")
       found.any?(&.includes?("above Scalar (tier 0)")).should be_true
+    end
+  end
+
+  describe "UTF8.valid?" do
+    it "runs today's Auto ladder" do
+      ExplicitTier.check(utf8_row, [SIMD::Backend::Auto]).should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      ExplicitTier.check(utf8_row, explicit_backends).should be_empty
     end
   end
 

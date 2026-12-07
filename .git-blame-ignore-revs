@@ -25,3 +25,5 @@ e89ae9a1f1a7ff916107b7da62cc688fb1b66697
 ee8f67949f90ae5a138b69420122914f3194285f
 # refactor: split the x86 quant backend by tier
 70766c24019ffd622a90b5b006aca0d1a8149b41
+# refactor: split the x86 clmul backend by tier
+d4a6b5cdef3acbb1748f03f30009e028214cfe0a

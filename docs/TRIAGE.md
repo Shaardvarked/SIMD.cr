@@ -45,9 +45,11 @@ No P0 items are open.
 ### P1-1. Per-call AVX-512 for ready-made operations
 
 Today `Backend::AVX512` on a ready-made op resolves to the AVX2 *family* and
-runs the AVX2 kernel, because all 103 `@[TargetFeature("+avx512...")]` methods
-are gated inside each dispatcher's `when .auto?` branch. Accepted, validated,
-silently downgraded — the wart documented in [TECH_DEBT.md](TECH_DEBT.md) item 3.
+runs the AVX2 kernel, because 102 of the 103 `@[TargetFeature("+avx512...")]`
+methods are gated inside each dispatcher's `when .auto?` branch. Accepted,
+validated, silently downgraded — the wart documented in
+[TECH_DEBT.md](TECH_DEBT.md) item 3. UTF-8 validation, the Phase B pilot, no
+longer does: its explicit backends run their own tier's kernel.
 
 Work is concentrated, so do it highest-density first, one domain per PR:
 
@@ -58,22 +60,21 @@ Work is concentrated, so do it highest-density first, one domain per PR:
 | `backends/x86/avx512/half_float.cr` | 18 | `backends/x86/avx512/clmul.cr` | 3 |
 | `backends/x86/avx512/distances.cr` | 10 | `backends/x86/avx512/base64.cr` | 2 |
 | `backends/x86/avx512/linalg.cr` | 10 | `backends/x86/avx512/json.cr` | 1 |
-| `backends/x86/avx512/compress.cr` | 8 | `backends/x86/avx512/utf8.cr` | 1 |
+| `backends/x86/avx512/compress.cr` | 8 | | |
 
-The first five domains cover 76 of 103 methods.
+The first five domains cover 76 of the remaining 102 methods.
 
-**Per-domain fix.** Add a `when .avx512?` branch (or promote the existing
-`CPU.avx512?` check into the `.avx2?` branch guarded by
-`backend.auto? || backend.avx512?`) in the domain's dispatch entrypoint, then
-add: a parity assertion against the scalar oracle at the new tier, and a
-guard-page case in the matching `tools/*_guard_pages.cr` so the AVX-512 tail
-handling is checked for over-read. Update `docs/API.md`'s backend column for the
-op and remove the domain from this table as it lands.
+**Per-domain fix.** [PLAN.md](PLAN.md)'s Phase B procedure: every explicit
+backend runs the best kernel at or below its tier, at every length (D4),
+checked by `spec/explicit_tier_spec.cr` and the domain's specs and guard
+runners at every explicit backend. Update `docs/API.md`'s backend column for
+the op and remove the domain from this table as it lands.
 
-**Constraint.** Preserve the cache-bound policy: where `Auto` restricts AVX-512
-to L1-resident sizes, an explicit `AVX512` request should bypass the *size*
-threshold (that is what explicit means) but must not bypass CPU/OS feature
-validation.
+**Constraint.** An explicit request skips `Auto`'s length conditions, which
+exist for speed, but never CPU/OS feature validation. In the ready-made
+domains those conditions are minimum lengths only: no domain caps AVX-512 at
+L1-resident sizes, as this entry once said. Upper bounds exist only in
+`compile_family` policies (PLAN.md, "Size policies").
 
 **Hardware.** GitHub's `ubuntu-latest` runners vary per job. In run 47733417558
 both `verify` jobs landed on AVX-512 machines (one with AVX512FP16, one
