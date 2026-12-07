@@ -255,7 +255,8 @@
     # (below that one masked block is slower than R51's scalar loop) and the
     # AVX2 one from 128 elements, where it stops losing to plain AVX2 on
     # short inputs (docs/R52-VNNI.md). `vnni: false` keeps
-    # R51's kernels only. Explicit backends never select a VNNI kernel.
+    # R51's kernels only. Of the explicit backends, only AVX512 selects a VNNI
+    # kernel: the AVX512-VNNI one, where the CPU has it.
     {% use_vnni = vnni && int_avx512 && terminal == "dot_widen" && (element_type_norm == "UInt8" || element_type_norm == "Int8") %}
     {% use_neon_dotprod = vnni && !float_family && terminal == "dot_widen" && (element_type_norm == "UInt8" || element_type_norm == "Int8") && !byte_mixed %}
     {% use_neon_i8mm = vnni && !float_family && terminal == "dot_widen" && byte_mixed %}
@@ -295,7 +296,7 @@
     # R62: a lookup64 or popcount graph also gets an _avx512_ext kernel with
     # vpermb (AVX512-VBMI) and vpopcntb/w/d (AVX512-BITALG, -VPOPCNTDQ).
     # Auto calls it wherever it would call the _avx512 kernel and the CPU
-    # has the features (docs/R62-SMALL-OPS.md); explicit backends never do.
+    # has the features (docs/R62-SMALL-OPS.md), and so does explicit AVX512.
     {% use_ext = int_avx512 && (uses_lookup64 || uses_popcount || uses_cd || uses_vbmi2) %}
     # A lookup64 store is shuffle-bound (four pshufb per vector, or one
     # vpermb), so its AVX-512 kernels win beyond L1 too: 1.25x (plain) and
@@ -307,8 +308,9 @@
     {% ext_check = [uses_lookup64 ? "SIMD::CPU.avx512_vbmi?" : nil, uses_popcount ? "SIMD::CPU.avx512_popcnt?" : nil, uses_cd ? "SIMD::CPU.avx512_cd?" : nil, uses_vbmi2 ? "SIMD::CPU.avx512_vbmi2?" : nil].reject { |c| c == nil }.join(" && ") %}
     # Auto's SSE call where a wider kernel is not worth it: the SSE4.1 kernel
     # when there is one and the CPU has it.
-    {% sse_invoke = use_sse41 ? "SIMD::CPU.sse41? ? #{sse41_call}(#{call_args.id}) : #{sse_call}(#{call_args.id})" : "#{sse_call}(#{call_args.id})" %}
-    {% avx512_invoke = use_ext ? "(#{ext_check.id} ? #{avx512_ext_call}(#{call_args.id}) : #{avx512_call}(#{call_args.id}))" : "#{avx512_call}(#{call_args.id})" %}
+    # Each call also records its kernel in `_simd_ran` for SIMD_TRACE_DISPATCH.
+    {% sse_invoke = use_sse41 ? "(SIMD::CPU.sse41? ? (_simd_ran = \"sse41\"; #{sse41_call}(#{call_args.id})) : (_simd_ran = \"sse2\"; #{sse_call}(#{call_args.id})))" : "(_simd_ran = \"sse2\"; #{sse_call}(#{call_args.id}))" %}
+    {% avx512_invoke = use_ext ? "(#{ext_check.id} ? (_simd_ran = \"avx512_ext\"; #{avx512_ext_call}(#{call_args.id})) : (_simd_ran = \"avx512\"; #{avx512_call}(#{call_args.id})))" : "(_simd_ran = \"avx512\"; #{avx512_call}(#{call_args.id}))" %}
     {% tier_trace = trace == true %}
     {% tier_vis = private_kernels ? :private : :public %}
     {% if trace == true || trace == :family %}

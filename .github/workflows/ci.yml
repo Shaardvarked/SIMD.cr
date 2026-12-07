@@ -635,6 +635,19 @@ jobs:
       - name: Run them
         if: matrix.part != 'guards'
         run: $RUN_UNDER "$RUNNER_TEMP/avx512_specs" --no-color
+      # The masks that remove one feature an AVX-512 kernel needs beyond the
+      # tier (docs/PLAN.md D4, N1 and R4): the oracle checks that explicit
+      # AVX512 then runs the next kernel down. The release mask matrix runs
+      # them on hardware runners, which rarely have AVX-512.
+      - name: Explicit-tier oracle under the vnni and popcnt masks
+        if: matrix.part == 'release'
+        run: |
+          status=0
+          for mask in vnni popcnt; do
+            echo "SIMD_DISABLE_FEATURES=$mask"
+            SIMD_DISABLE_FEATURES=$mask $RUN_UNDER "$RUNNER_TEMP/avx512_specs" --no-color -e "explicit-tier oracle" || status=1
+          done
+          exit $status
       - name: Guard runners (must-fault controls, then every mask)
         if: matrix.part == 'guards'
         run: |

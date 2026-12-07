@@ -113,18 +113,28 @@
       {% for pair in ranges %}
         raise ArgumentError.new("SIMD family: invalid inclusive range") if {{pair[0].id}} > {{pair[1].id}}
       {% end %}
+      # The kernel this call runs, which SIMD_TRACE_DISPATCH reports once it
+      # returns (docs/PLAN.md D8): every branch below that calls a kernel
+      # sets it. The event names the module that defines this family; that
+      # string is built only while tracing.
+      _simd_ran = "scalar"
       {% if flag?(:x86_64) && (match_early > 0 || (byte_mixed && use_vnni)) %}
         # R59: routes below two vector widths, where the general selection
         # below would run the scalar projection or SSE2.
         if backend.auto?
           {% if match_early > 0 %}
             if {{n_expr.id}} >= {{match_early}} && SIMD::CPU.avx512?{% if avx512_popcnt %} && SIMD::CPU.popcnt?{% end %}
-              return {{avx512_invoke.id}}
+              _simd_result = {{avx512_invoke.id}}
+              SIMD::CPU.trace_dispatch("#{self}.{{name.id}}", {{n_expr.id}}, backend, _simd_ran) if SIMD::CPU.trace?
+              return _simd_result
             end
           {% end %}
           {% if byte_mixed && use_vnni %}
             if {{n_expr.id}} >= {{vnni_min}} && SIMD::CPU.avx512_vnni?
-              return {{avx512_vnni_call}}({{call_args.id}})
+              _simd_ran = "avx512_vnni"
+              _simd_result = {{avx512_vnni_call}}({{call_args.id}})
+              SIMD::CPU.trace_dispatch("#{self}.{{name.id}}", {{n_expr.id}}, backend, _simd_ran) if SIMD::CPU.trace?
+              return _simd_result
             end
           {% end %}
         end
@@ -146,30 +156,37 @@
       {% else %}
         _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}}, exact: true)
       {% end %}
-      case _simd_selected
+      _simd_result = case _simd_selected
       when .scalar? then {{scalar_call}}({{call_args.id}})
       {% if flag?(:x86_64) %}
         {% if use_sse41 %}
           when .sse2?
             if backend.auto? && SIMD::CPU.sse41?
+              _simd_ran = "sse41"
               {{sse41_call}}({{call_args.id}})
             else
+              _simd_ran = "sse2"
               {{sse_call}}({{call_args.id}})
             end
         {% else %}
-          when .sse2? then {{sse_call}}({{call_args.id}})
+          when .sse2?
+            _simd_ran = "sse2"
+            {{sse_call}}({{call_args.id}})
         {% end %}
         # Exact-tier request: run the highest SSE2-family kernel this graph
         # emits at or below SSE4.1.
         when .sse41?
           {% if use_sse41 %}
+            _simd_ran = "sse41"
             {{sse41_call}}({{call_args.id}})
           {% else %}
+            _simd_ran = "sse2"
             {{sse_call}}({{call_args.id}})
           {% end %}
         {% if use_vnni %}
           when .avx2?
             if backend.auto? && SIMD::CPU.avx512_vnni? && {{n_expr.id}} >= {{vnni_zmm_min}}
+              _simd_ran = "avx512_vnni"
               {{avx512_vnni_call}}({{call_args.id}})
             {% if byte_cut > 0 %}
             elsif backend.auto? && {{n_expr.id}} < {{byte_cut}}
@@ -179,8 +196,10 @@
             elsif backend.auto? && SIMD::CPU.avx512?
               {{avx512_invoke.id}}
             elsif backend.auto? && SIMD::CPU.avx_vnni? && {{n_expr.id}} >= {{vnni_ymm_min}}
+              _simd_ran = "avx2_vnni"
               {{avx2_vnni_call}}({{call_args.id}})
             else
+              _simd_ran = "avx2"
               {{avx_call}}({{call_args.id}})
             end
         {% elsif use_avx512 %}
@@ -198,11 +217,13 @@
             elsif backend.auto? && SIMD::CPU.avx512?{% else %}if backend.auto? && SIMD::CPU.avx512?{% end %}{% if avx512_popcnt %} && SIMD::CPU.popcnt?{% end %}{{avx512_bound.id}}
               {{avx512_invoke.id}}
             else
+              _simd_ran = "avx2"
               {{avx_call}}({{call_args.id}})
             end
         {% elsif uses_fma %}
           when .avx2?
             if SIMD::CPU.fma?
+              _simd_ran = "avx2"
               {{avx_call}}({{call_args.id}})
             else
               {{scalar_call}}({{call_args.id}})
@@ -212,42 +233,69 @@
             if backend.auto? && {{n_expr.id}} > SIMD::CPU.l1d_bytes // {{bytes_per_element}}
               {{sse_invoke.id}}
             else
+              _simd_ran = "avx2"
               {{avx_call}}({{call_args.id}})
             end
         {% else %}
-          when .avx2? then {{avx_call}}({{call_args.id}})
+          when .avx2?
+            _simd_ran = "avx2"
+            {{avx_call}}({{call_args.id}})
         {% end %}
-        # Exact-tier request: run the highest AVX2-family kernel this graph
-        # emits at or below AVX-512.
+        # Exact-tier request (docs/PLAN.md D4): the first kernel of this
+        # graph's AVX-512 ladder whose complete CPU requirement holds, at any
+        # length. Validation checked only AVX-512 F/BW/DQ/VL, so the VNNI
+        # kernel needs AVX512-VNNI (N1) and a counting kernel's popcntq needs
+        # POPCNT (R4); without them the next kernel down runs.
         when .avx512?
           {% if use_vnni %}
-            {{avx512_vnni_call}}({{call_args.id}})
+            if SIMD::CPU.avx512_vnni?
+              _simd_ran = "avx512_vnni"
+              {{avx512_vnni_call}}({{call_args.id}})
+            else
+              {{avx512_invoke.id}}
+            end
+          {% elsif use_avx512 && avx512_popcnt %}
+            if SIMD::CPU.popcnt?
+              {{avx512_invoke.id}}
+            else
+              _simd_ran = "avx2"
+              {{avx_call}}({{call_args.id}})
+            end
           {% elsif use_avx512 %}
             {{avx512_invoke.id}}
           {% else %}
+            _simd_ran = "avx2"
             {{avx_call}}({{call_args.id}})
           {% end %}
       {% elsif flag?(:aarch64) %}
         {% if use_neon_dotprod %}
           when .neon?
             if backend.auto? && SIMD::CPU.dotprod?
+              _simd_ran = "neon_dotprod"
               {{neon_dotprod_call}}({{call_args.id}})
             else
+              _simd_ran = "neon"
               {{neon_call}}({{call_args.id}})
             end
         {% elsif use_neon_i8mm %}
           when .neon?
             if backend.auto? && SIMD::CPU.i8mm?
+              _simd_ran = "neon_i8mm"
               {{neon_i8mm_call}}({{call_args.id}})
             else
+              _simd_ran = "neon"
               {{neon_call}}({{call_args.id}})
             end
         {% else %}
-          when .neon? then {{neon_call}}({{call_args.id}})
+          when .neon?
+            _simd_ran = "neon"
+            {{neon_call}}({{call_args.id}})
         {% end %}
       {% end %}
       else
         raise ArgumentError.new("SIMD family: unsupported backend for this architecture")
       end
+      SIMD::CPU.trace_dispatch("#{self}.{{name.id}}", {{n_expr.id}}, backend, _simd_ran) if SIMD::CPU.trace?
+      _simd_result
     end
   end

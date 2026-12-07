@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "../src/simd/compiler"
 
 # The explicit-tier oracle (docs/PLAN.md D5). For each converted operation, a
 # row restates the ladder of kernels its dispatcher may run, written from the
@@ -174,6 +175,71 @@ module ExplicitTier
     end
     found
   end
+end
+
+# compile_family graphs with the shapes of the R52 and R24 fixtures, one per
+# policy the B2 fix touches: a UInt8 dot product, which has AVX512-VNNI and
+# AVX-VNNI kernels (N1), and a byte count, whose AVX-512 kernel uses popcntq
+# (R4).
+module ExplicitTierFamilies
+  SIMD::KernelCompiler.compile_family :oracle_dot_u8, params: {input: Bytes, src_b: Bytes} do
+    x = load(:input)
+    y = load(:src_b)
+    dot_widen(x, y)
+  end
+
+  SIMD::KernelCompiler.compile_family :oracle_count_between, params: {input: Bytes, low: UInt8, high: UInt8} do
+    values = load(:input)
+    count_match(between(values, :low, :high))
+  end
+end
+
+private ORACLE_A = Bytes.new(512) { |i| (i &* 37 &+ 11).to_u8! }
+private ORACLE_B = Bytes.new(512) { |i| (i &* 101 &+ 7).to_u8! }
+
+# Byte families route by `CPU.resolve` with 16 lanes: Scalar below 16
+# elements, the AVX2 branch from 32 where the CPU has AVX2, the SSE2 branch
+# (or NEON) otherwise. These rows restate each graph's ladder from the R49,
+# R52, R59 and R62 policies in kernel_family/20_tier_detect.crfrag.
+private def oracle_sse2_rung : ExplicitTier::Rung
+  # The SSE2 branch: Auto reaches it from 16 elements, and only up to 31
+  # where the AVX2 branch takes over.
+  ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, 16, auto_min: 16, auto_max: SIMD::CPU.features.avx2? ? 31 : nil)
+end
+
+private def oracle_dot_row : ExplicitTier::OpRow
+  ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_dot_u8", [
+    # R52: AVX512-VNNI from 28 elements, so from the AVX2 branch's 32.
+    ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? }, 64, auto_min: 32),
+    # R59: below 64 elements, a byte dot without AVX512-VNNI runs SSE2.
+    ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.avx2? }, 16, auto_min: 32, auto_max: 63, auto_only: true),
+    ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 64, auto_min: 32),
+    # R52: AVX-VNNI from 128 elements; explicit AVX2 does not take it yet
+    # (B16 changes that).
+    ExplicitTier::Rung.new("avx2_vnni", 3, -> { SIMD::CPU.avx_vnni? }, 32, auto_min: 128, auto_only: true),
+    ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 32, auto_min: 32),
+    oracle_sse2_rung,
+    # Auto's DotProd kernel; explicit NEON does not take it yet (B16).
+    ExplicitTier::Rung.new("neon_dotprod", 1, -> { SIMD::CPU.dotprod? }, 16, auto_min: 16, auto_only: true),
+    ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 16, auto_min: 16),
+  ], ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTierFamilies.oracle_dot_u8(ORACLE_A[0, n], ORACLE_B[0, n], backend: backend)
+    nil
+  })
+end
+
+private def oracle_count_row : ExplicitTier::OpRow
+  ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_count_between", [
+    # R59: a count runs its AVX-512 kernel from the masked tail's minimum,
+    # 6 elements; R49/R50: a counting kernel also needs POPCNT.
+    ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.popcnt? }, 64, auto_min: 6),
+    ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 32, auto_min: 32),
+    oracle_sse2_rung,
+    ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 16, auto_min: 16),
+  ], ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTierFamilies.oracle_count_between(ORACLE_A[0, n], 40_u8, 200_u8, backend: backend)
+    nil
+  })
 end
 
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
@@ -409,6 +475,19 @@ describe "explicit-tier oracle" do
       found = ExplicitTier.check(ignores)
       found.should contain("Synthetic.ignores n=0 backend=Scalar: ran avx2, expected scalar")
       found.any?(&.includes?("above Scalar (tier 0)")).should be_true
+    end
+  end
+
+  # B2 (N1, R4): explicit AVX512 runs a generated kernel only where the
+  # kernel's own CPU requirement holds. Before the fix, an AVX-512 host under
+  # SIMD_DISABLE_FEATURES=vnni or =popcnt fails these rows.
+  describe "compile_family" do
+    it "runs a UInt8 dot product's kernels by tier, AVX512-VNNI only where the CPU has it" do
+      ExplicitTier.check(oracle_dot_row).should be_empty
+    end
+
+    it "runs a byte count's AVX-512 kernel only where the CPU also has POPCNT" do
+      ExplicitTier.check(oracle_count_row).should be_empty
     end
   end
 end
