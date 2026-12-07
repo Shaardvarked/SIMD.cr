@@ -70,11 +70,12 @@
       {% operands << {:name => "ppar", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "_simd_ppar".id} %}
     {% end %}
     # x86-64 inline asm has 15 allocatable general registers (16 less the
-    # stack pointer); AArch64 has more. Any graph (single-destination,
+    # stack pointer), and 14 on macOS, whose ABI keeps rbp as the frame
+    # pointer; AArch64 has more. Any graph (single-destination,
     # multi-destination, or reduction-only) that exceeds the GPR budget fails
     # here with a readable macro error rather than crashing LLVM register
-    # allocation.
-    {% gpr_limit = isa == :neon ? 26 : 15 %}
+    # allocation ("inline assembly requires more registers than available").
+    {% gpr_limit = isa == :neon ? 26 : (flag?(:darwin) ? 14 : 15) %}
     {% if operands.size > gpr_limit %}
       {% raise "SIMD kernel: #{operands.size} pointer/counter operands (#{sources.size} sources, #{dest_roles.size} destinations) exceed the #{gpr_limit} general registers available: split the graph" %}
     {% end %}

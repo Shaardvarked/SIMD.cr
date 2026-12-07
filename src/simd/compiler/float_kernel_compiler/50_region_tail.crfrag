@@ -181,7 +181,8 @@
     {% operands << {"partials", "r", "_simd_pp"} if summing %}
     {% operands << {"params", "r", "_simd_ppar"} unless ppar_items.empty? %}
     {% operands << {"tail", "r", "_simd_tail"} if tail_mode %}
-    {% gpr_limit = neon ? 26 : 15 %}
+    # 15 x86-64 GPRs (16 less rsp), 14 on macOS where rbp is the frame pointer.
+    {% gpr_limit = neon ? 26 : (flag?(:darwin) ? 14 : 15) %}
     {% if operands.size > gpr_limit %}
       {% fixed_gprs = operands.size - sources.size - (ppar_items.empty? ? 0 : 1) %}
       {% raise "SIMD float kernel: #{operands.size} general-purpose register operands (#{sources.size} source slices, #{fixed_gprs} fixed#{tail_mode ? " including masked_tail".id : "".id}#{ppar_items.empty? ? "".id : ", 1 scalar params pointer".id}) exceed the #{gpr_limit} #{neon ? "AArch64".id : "x86-64".id} GPRs available (at most #{gpr_limit - fixed_gprs} source/params slots; pass masked_tail: false or split the graph)" %}

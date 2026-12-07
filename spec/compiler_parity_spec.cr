@@ -694,89 +694,92 @@ describe "Dual-compiler parity (compile, compile_float, compile_family)" do
     end
   end
 
-  # Axis 7: 15-GPR boundary enforcement (x86-64 only)
+  # Axis 7: x86-64 GPR boundary enforcement: 15 registers, 14 on macOS,
+  # whose ABI keeps rbp as the frame pointer (x86-64 only)
   {% if flag?(:x86_64) %}
-    describe "Axis 7: 15-GPR boundary enforcement" do
+    describe "Axis 7: x86-64 GPR boundary enforcement" do
       if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-        it "accepts 15 GPR operands and rejects 16 GPR operands across compile, compile_float, and compile_family" do
-          p15_int, b15_int = CompilerParityProbe.gpr_graph(12, "UInt8", "add_wrap")
-          c15_int, _, e15_int = CompilerParityProbe.run("gpr15_int", <<-CR)
-            module Gpr15Int
-              SIMD::KernelCompiler.compile :k15, :avx2, params: #{p15_int} do
-              #{b15_int}
+        it "accepts the GPR budget and rejects one operand more across compile, compile_float, and compile_family" do
+          # The probes compile for this x86-64 host; gpr_graph(n) needs n + 3 GPRs.
+          budget = {% if flag?(:darwin) %}14{% else %}15{% end %}
+          pfit_int, bfit_int = CompilerParityProbe.gpr_graph(budget - 3, "UInt8", "add_wrap")
+          cfit_int, _, efit_int = CompilerParityProbe.run("gprfit_int", <<-CR)
+            module GprFitInt
+              SIMD::KernelCompiler.compile :kfit, :avx2, params: #{pfit_int} do
+              #{bfit_int}
               end
             end
           CR
-          c15_int.should eq(0), e15_int
+          cfit_int.should eq(0), efit_int
 
-          p16_int, b16_int = CompilerParityProbe.gpr_graph(13, "UInt8", "add_wrap")
-          c16_int, _, e16_int = CompilerParityProbe.run("gpr16_int", <<-CR)
-            module Gpr16Int
-              SIMD::KernelCompiler.compile :k16, :avx2, params: #{p16_int} do
-              #{b16_int}
+          pover_int, bover_int = CompilerParityProbe.gpr_graph(budget - 2, "UInt8", "add_wrap")
+          cover_int, _, eover_int = CompilerParityProbe.run("gprover_int", <<-CR)
+            module GprOverInt
+              SIMD::KernelCompiler.compile :kover, :avx2, params: #{pover_int} do
+              #{bover_int}
               end
             end
           CR
-          c16_int.should_not eq(0)
-          e16_int.should contain("exceed the 15 general registers available")
+          cover_int.should_not eq(0)
+          eover_int.should contain("exceed the #{budget} general registers available")
 
-          p15_flt, b15_flt = CompilerParityProbe.gpr_graph(12, "Float32", "add_float")
-          c15_flt, _, e15_flt = CompilerParityProbe.run("gpr15_flt", <<-CR)
-            module Gpr15Flt
-              SIMD::KernelCompiler.compile_float :k15, :avx2, params: #{p15_flt} do
-              #{b15_flt}
+          pfit_flt, bfit_flt = CompilerParityProbe.gpr_graph(budget - 3, "Float32", "add_float")
+          cfit_flt, _, efit_flt = CompilerParityProbe.run("gprfit_flt", <<-CR)
+            module GprFitFlt
+              SIMD::KernelCompiler.compile_float :kfit, :avx2, params: #{pfit_flt} do
+              #{bfit_flt}
               end
             end
           CR
-          c15_flt.should eq(0), e15_flt
+          cfit_flt.should eq(0), efit_flt
 
-          c16_flt, _, e16_flt = CompilerParityProbe.run("gpr16_flt", <<-CR)
-            module Gpr16Flt
-              SIMD::KernelCompiler.compile_float :k16, :avx512, params: #{p15_flt}, masked_tail: 1 do
-              #{b15_flt}
+          cover_flt, _, eover_flt = CompilerParityProbe.run("gprover_flt", <<-CR)
+            module GprOverFlt
+              SIMD::KernelCompiler.compile_float :kover, :avx512, params: #{pfit_flt}, masked_tail: 1 do
+              #{bfit_flt}
               end
             end
           CR
-          c16_flt.should_not eq(0)
-          e16_flt.should contain("exceed the 15 x86-64 GPRs available")
+          cover_flt.should_not eq(0)
+          eover_flt.should contain("exceed the #{budget} x86-64 GPRs available")
 
-          c15_fam_int, _, e15_fam_int = CompilerParityProbe.run("gpr15_fam_int", <<-CR)
-            module Gpr15FamInt
-              SIMD::KernelCompiler.compile_family :k15, params: #{p15_int} do
-              #{b15_int}
+          cfit_fam_int, _, efit_fam_int = CompilerParityProbe.run("gprfit_fam_int", <<-CR)
+            module GprFitFamInt
+              SIMD::KernelCompiler.compile_family :kfit, params: #{pfit_int} do
+              #{bfit_int}
               end
             end
           CR
-          c15_fam_int.should eq(0), e15_fam_int
+          cfit_fam_int.should eq(0), efit_fam_int
 
-          c15_fam_flt, _, e15_fam_flt = CompilerParityProbe.run("gpr15_fam_flt", <<-CR)
-            module Gpr15FamFlt
-              SIMD::KernelCompiler.compile_family :k15, params: #{p15_flt}, masked_tail: false do
-              #{b15_flt}
+          cfit_fam_flt, _, efit_fam_flt = CompilerParityProbe.run("gprfit_fam_flt", <<-CR)
+            module GprFitFamFlt
+              SIMD::KernelCompiler.compile_family :kfit, params: #{pfit_flt}, masked_tail: false do
+              #{bfit_flt}
               end
             end
           CR
-          c15_fam_flt.should eq(0), e15_fam_flt
+          cfit_fam_flt.should eq(0), efit_fam_flt
 
-          c16_fam_int, _, e16_fam_int = CompilerParityProbe.run("gpr16_fam_int", <<-CR)
-            module Gpr16FamInt
-              SIMD::KernelCompiler.compile_family :k16, params: #{p16_int} do
-              #{b16_int}
+          cover_fam_int, _, eover_fam_int = CompilerParityProbe.run("gprover_fam_int", <<-CR)
+            module GprOverFamInt
+              SIMD::KernelCompiler.compile_family :kover, params: #{pover_int} do
+              #{bover_int}
               end
             end
           CR
-          c16_fam_int.should_not eq(0)
-          e16_fam_int.should contain("exceed the 15 general registers available")
+          cover_fam_int.should_not eq(0)
+          eover_fam_int.should contain("exceed the #{budget} general registers available")
 
-          c16_fam_flt, _, e16_fam_flt = CompilerParityProbe.run("gpr16_fam_flt", <<-CR)
-            module Gpr16FamFlt
-              SIMD::KernelCompiler.compile_family :k16, params: #{p15_flt}, masked_tail: 1 do
-              #{b15_flt}
+          cover_fam_flt, _, eover_fam_flt = CompilerParityProbe.run("gprover_fam_flt", <<-CR)
+            module GprOverFamFlt
+              SIMD::KernelCompiler.compile_family :kover, params: #{pfit_flt}, masked_tail: 1 do
+              #{bfit_flt}
               end
             end
           CR
-          c16_fam_flt.should_not eq(0)
-          e16_fam_flt.should contain("exceed the 15 x86-64 GPRs available")
+          cover_fam_flt.should_not eq(0)
+          eover_fam_flt.should contain("exceed the #{budget} x86-64 GPRs available")
         end
       end
     end

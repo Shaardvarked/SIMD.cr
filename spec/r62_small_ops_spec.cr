@@ -111,6 +111,10 @@ module R62Kernels
     store(:dst, c)
   end
 
+  # lookup64 + popcount + a second source need 15 GPR operands: the whole
+  # x86-64 budget, which macOS (rbp kept as frame pointer) lowers to 14, so
+  # the kernel compiler rejects this graph there.
+  {% unless flag?(:darwin) %}
   g :lucount, {input: Bytes, src_b: Bytes}, UInt8, false, :both do
     x = load(:input)
     y = load(:src_b)
@@ -119,6 +123,7 @@ module R62Kernels
     m = cmp_eq(a, b)
     count_match(m)
   end
+  {% end %}
 
   # Two lookup64 tables (ten shuffle constants) fit 16 ymm registers.
   {% for isa in [:avx2, :avx512] %}
@@ -406,7 +411,9 @@ describe "R62 lookup64" do
   int_store :lumix, UInt8, 1, ["sse41", "avx2", "avx512", "vbmi"]
   int_store :lub, UInt8, 1, ["sse41", "avx2", "avx512", "vbmi"]
   int_store :lu2, UInt8, 1, ["avx2", "avx512", "vbmi"]
-  int_reduce :lucount, UInt8, 2, ["sse41", "avx2", "avx512", "both"]
+  {% unless flag?(:darwin) %}
+    int_reduce :lucount, UInt8, 2, ["sse41", "avx2", "avx512", "both"]
+  {% end %}
 
   it "the scalar projection is table[v & 63]" do
     src = Bytes.new(256) { |i| i.to_u8 }
