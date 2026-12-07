@@ -309,7 +309,10 @@ describe "R72 rsqrt_float" do
     # sqrt and div both round under MXCSR, exactly as the scalar projection
     # rounds under the same mode, so the kernels still match it.
     src = Slice(Float32).new(257) { |i| Float32.new(i + 2) * 1.3_f32 }
-    [0x400, 0x800, 0xC00].each do |mode|
+    # fesetround values for downward, upward and toward zero: glibc and
+    # Apple use the MXCSR rounding-control bits; the Windows CRT uses its
+    # own _RC_DOWN/_RC_UP/_RC_CHOP, and rejects the glibc values.
+    {% if flag?(:win32) %}[0x100, 0x200, 0x300]{% else %}[0x400, 0x800, 0xC00]{% end %}.each do |mode|
       old = LibR72Fenv.fegetround
       LibR72Fenv.fesetround(mode).should eq(0)
       begin

@@ -461,8 +461,8 @@ end
 describe "R62 float rounding under another MXCSR rounding mode" do
   # Each rounding encodes its mode in the instruction (immediate 8-11, which
   # also suppresses the inexact exception), so a caller's fesetround, which
-  # glibc applies to MXCSR, must not change any result. Modes: downward
-  # (0x400), upward (0x800), toward zero (0xC00).
+  # glibc applies to MXCSR, must not change any result. Modes: downward,
+  # upward and toward zero.
   it "floor, ceil, round and trunc ignore the caller's rounding mode" do
     {% for t in [Float32, Float64] %}
       {% sfx = t.stringify.downcase.id %}
@@ -473,7 +473,10 @@ describe "R62 float rounding under another MXCSR rounding mode" do
         R62Kernels.{{op.id}}_{{sfx}}_ref(want, src)
         {% for isa in %w(sse41 avx2 avx512) %}
           if R62.run?({{isa}})
-            [0x400, 0x800, 0xC00].each do |mode|
+            # fesetround values for downward, upward and toward zero: glibc and
+            # Apple use the MXCSR rounding-control bits; the Windows CRT uses its
+            # own _RC_DOWN/_RC_UP/_RC_CHOP, and rejects the glibc values.
+            {% if flag?(:win32) %}[0x100, 0x200, 0x300]{% else %}[0x400, 0x800, 0xC00]{% end %}.each do |mode|
               got = Slice({{t}}).new(src.size)
               old = LibR62Fenv.fegetround
               LibR62Fenv.fesetround(mode).should eq(0)

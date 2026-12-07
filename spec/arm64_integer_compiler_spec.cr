@@ -148,7 +148,10 @@ private module Arm64IntegerRejectProbe
 
       args = ["build"]
       if t = target
-        args << "--cross-compile" << "--target" << t
+        # -Dgc_none keeps the cross-compile from requiring gc/boehm, whose
+        # compile-time pkg-config call fails on a Windows host; the emitted
+        # kernels are the same.
+        args << "--cross-compile" << "--target" << t << "-Dgc_none"
       else
         args << "--no-codegen"
       end

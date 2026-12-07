@@ -535,7 +535,10 @@ describe "R77 Pillar 5: Expression Sugar & Hash-IR Front-End" do
         asm_path = "#{out_base}.s"
         begin
           status, _, stderr = R77Probe.run_crystal(
-            ["build", "--cross-compile", "--target", "aarch64-linux-gnu", "--release", "--emit", "asm", "-o", out_base],
+            # -Dgc_none keeps the cross-compile from requiring gc/boehm, whose
+            # compile-time pkg-config call fails on a Windows host; the emitted
+            # kernels are the same.
+            ["build", "--cross-compile", "--target", "aarch64-linux-gnu", "-Dgc_none", "--release", "--emit", "asm", "-o", out_base],
             code
           )
           status.should eq(0), "AArch64 cross-compile failed: #{stderr}"

@@ -752,7 +752,10 @@ describe "R76 DSL Ergonomics Wave 3 (Pillar 6 Core Ops + Redline #3 Float mask_x
         stderr = IO::Memory.new
         status = Process.run(
           "crystal",
-          ["build", "--cross-compile", "--target", "aarch64-unknown-linux-gnu", "--release", "--emit", "asm", "-o", out_obj, src],
+          # -Dgc_none keeps the cross-compile from requiring gc/boehm, whose
+          # compile-time pkg-config call fails on a Windows host; the emitted
+          # kernels are the same.
+          ["build", "--cross-compile", "--target", "aarch64-unknown-linux-gnu", "-Dgc_none", "--release", "--emit", "asm", "-o", out_obj, src],
           env: R76Probe.crystal_env,
           output: stdout,
           error: stderr
