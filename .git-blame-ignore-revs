@@ -3,3 +3,5 @@
 # tools/x86_backend_layout.cr --check and tools/ir_identity.mjs (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout"). A commit cannot list its
 # own hash, so each Phase A commit is added by the next PR.
+# refactor: split the x86 base64 backend by tier
+736c24728fbeccee8ff4a0bbce20c629a4cb127b

@@ -14,6 +14,9 @@ require "./clmul"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/json"
+  require "./backends/x86/sse2/json"
+  require "./backends/x86/avx2/json"
+  require "./backends/x86/avx512/json"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/json"
 {% end %}
