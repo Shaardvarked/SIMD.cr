@@ -197,7 +197,9 @@ only the legibility work in P2-A.
 
 ## Verification ladder
 
-Run the lowest rung that covers the change; run the full ladder before a push.
+Run the lowest rung that covers the change; before a push, run every rung your
+host can run. The last two rows run only on the host named; CI runs both, so on
+other hosts they are covered at push time.
 
 | Rung | Command | Use when |
 | --- | --- | --- |
@@ -209,7 +211,9 @@ Run the lowest rung that covers the change; run the full ladder before a push.
 | Suite | `SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings` | Any behavior change; compare against the known-red baseline above |
 | Consumer | `bash tools/verify_consumer.sh` | Any `require` path or public API change |
 | Docs | Relative-link and anchor check from `.github/workflows/ci.yml` | Any `*.md` edit |
-| Full | `bash tools/verify.sh`, `node tools/verify_checkpoint.mjs`, guard-page runners, `tools/fuzz_macro_graphs.cr` | Before push or release |
+| Full | `bash tools/verify.sh` | Before push or release, on any host |
+| Full, x86-64 only | `node tools/verify_checkpoint.mjs`, which also runs the five x86 guard-page runners (`tools/run_{p04b,r44_r72,track2,track3,track4}_guards.mjs`, built with `--mcpu x86-64`) and `tools/fuzz_macro_graphs.cr` (its SSE2/AVX2 kernels refuse to compile elsewhere) | Before a release, on an x86-64 host; CI's `checkpoint` job runs it on `ubuntu-latest` |
+| Full, AArch64 Linux only | `node tools/run_r15_native_guards.mjs` | After a NEON kernel change; CI's `ubuntu-24.04-arm` job runs it |
 
 ## Definition of done for any change here
 

@@ -539,3 +539,23 @@ jobs:
           done < <(awk '!/^[[:space:]]*(#|$)/ { if ($2 == "spec/r49_avx512_spec.cr") on=1; if (on) print $2 }' tools/spec-partitions.txt)
           test "${#specs[@]}" -gt 0
           crystal spec --warnings all --error-on-warnings "${specs[@]}"
+
+  checkpoint:
+    # tools/verify_checkpoint.mjs runs only on x86-64 (its release matrix
+    # builds with --mcpu x86-64). Several of its gates run nowhere else in
+    # CI: the 19-mask --release matrix, the per-partition --no-codegen
+    # checks, the debug-mode guard runs and the high-register DAG fuzz. It
+    # repeats some of the verify job's work; that is the cost of covering
+    # those gates.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - run: node tools/verify_checkpoint.mjs --out "$RUNNER_TEMP/checkpoint"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: checkpoint-logs
+          path: ${{ runner.temp }}/checkpoint
