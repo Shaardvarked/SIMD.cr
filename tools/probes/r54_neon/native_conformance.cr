@@ -47,7 +47,9 @@ require "./graphs"
           a = R54Check.view({{type}}, n, off, pattern, 1)
           b = R54Check.view({{type}}, n, off, (pattern + 3) % 5, 7)
           lo = {{type}}.new!(R54Check.value({{type}}, 3, n, 5) // 2)
-          hi = lo + ({{type}}::MAX - lo) // 2
+          # Midpoint of lo..MAX, computed in Int64: for a signed type with a
+          # negative lo, MAX - lo exceeds the type and raises OverflowError.
+          hi = {{type}}.new(lo.to_i64 + ({{type}}::MAX.to_i64 - lo.to_i64) // 2)
           oracle = {
             count: (0...n).count { |i| a[i] < b[i] },
             any:   (0...n).any? { |i| a[i] == b[i] },
@@ -57,7 +59,10 @@ require "./graphs"
             widen: a.sum({{wide}}.zero) { |v| {{wide}}.new(v) },
             min:   n == 0 ? nil : (0...n).min_of { |i| a[i] &+ b[i] },
             max:   n == 0 ? nil : a.max,
-            dot:   (0...n).sum({{wide}}.zero) { |i| {{wide}}.new(a[i]) &* {{wide}}.new(b[i]) },
+            # Only the types with a dot_widen family (t[3]) check this oracle,
+            # and only their sums fit the widened type; for 32-bit inputs two
+            # products already overflow it.
+            dot: {% if t[3] %}(0...n).sum({{wide}}.zero) { |i| {{wide}}.new(a[i]) &* {{wide}}.new(b[i]) }{% else %}nil{% end %},
           }
           R54Check::BACKENDS.each do |backend|
             next if backend.neon? && !SIMD::CPU.supported?(backend)
