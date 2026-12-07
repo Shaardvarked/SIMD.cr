@@ -9,6 +9,8 @@
 > this plan; the re-checks also found five things the audits did not (N1–N5).
 > [Audit record](#audit-record) lists each finding and what changed. Facts
 > under [Current state](#current-state) carry the command that reproduces them.
+> The plan's commits were rebased onto `main` after the CI stack landed; the
+> audited originals (`1b40442`, `6aee83a`) stay on branch `archive/plan-audits`.
 
 The executable plan for the next block. [TRIAGE.md](TRIAGE.md) is the queue it
 is drawn from; [TECH_DEBT.md](TECH_DEBT.md) records why the structures it
@@ -147,7 +149,8 @@ other. Phase B's harness PRs (R0, B0–B2) touch neither and proceed in parallel
 ## Precedence
 
 1. Facts under [Current state](#current-state) were checked against `fd28cc3`
-   (and re-checked at `1b40442`, whose source is identical). If the tree
+   (and re-checked at `1b40442`, whose source is identical; the CI stack that
+   landed at `a2c1abd` changed no `src/` or `spec/` file). If the tree
    differs when work starts, re-run the commands and update this file before
    editing code.
 2. Where TRIAGE.md proposes a different fix for P1-1 or P1-2, follow this plan
@@ -476,8 +479,8 @@ CC="cc -arch x86_64" ROSETTA_ADVERTISE_AVX=1 SIMD_SKIP_COMPILE_PROBES=1 \
 it ahead of this block (`tools/checkpoint-parallel-release`,
 `tools/verify-parallel-suites`, `ci/shard-checkpoint`; run 47766306680, all
 13 jobs green, the whole run in 12.4 minutes, its longest job
-`checkpoint (release)` at 12.3). They are pushed and not yet landed; this
-block assumes they land first. Its `gates` shard (`--except
+`checkpoint (release)` at 12.3). They landed on 2026-12-07 as PRs #24–#26
+(`main` at `a2c1abd`). Its `gates` shard (`--except
 verify,release,debug`) picks up any new checkpoint gate without a workflow
 change.
 
