@@ -954,12 +954,16 @@ PR, whether its own commit or only a later tip ran on AVX-512.
 **AVX512-FP16** (F10). The sandbox lacks it, and CI gets it only by chance. Two
 routes, chosen before the half_float PR:
 
-- **Intel SDE** (Q12, the owner's decision because the download requires
-  accepting Intel's licence). Acceptance test on the sandbox: run with an
+- **Intel SDE** (Q12: the owner approved it on 2026-12-07; it is free for
+  any use under the Intel Simplified Software License, and is downloaded where
+  it runs, never committed). Acceptance test, first as a CI job on
+  `ubuntu-latest` (no hand-off), else on the sandbox: run with an
   FP16-capable CPU model (Sapphire Rapids), confirm `SIMD::CPU.features` shows
   `AVX512FP16` (CPUID and XGETBV under SDE), run the FP16 specs and guarded
   specs, confirm a must-fault control still faults, and record the run time.
-  If all pass, FP16 rungs follow D4 fully.
+  If all pass, FP16 rungs follow D4 fully. If SDE also runs the AVX-512 specs
+  in acceptable time, a CI job under SDE gives every stack tip deterministic
+  AVX-512 coverage, and D9's sandbox requirement can be revisited.
 - **Otherwise, an exception.** FP16 rungs keep Auto's length floor for explicit
   requests, so explicit `AVX512` runs FP16 kernels only at lengths Auto already
   runs them. The PR, the completion report and TRIAGE record FP16 explicit
@@ -1182,7 +1186,7 @@ README documents the token next to `SIMD_DISABLE_FEATURES`; the FP16 route
 | Float specs fail at explicit `AVX512` because their tolerance assumed AVX2 accumulation order | medium | Use the tolerance already used for Auto on AVX-512 hosts; widen only with a stated reason |
 | Rosetta mistranslates or differs from native x86 | observed once (N4) | Rosetta is development evidence; CI and the sandbox stay the authority. A Rosetta-only failure gets a minimal reproducer and a `tools/rosetta_known.txt` entry only after native x86 passes the same example; a known entry hides that whole example under Rosetta, so native CI must stay green on it |
 | Remote sandbox unavailable or slow | medium | One run per stack tip (D9); the checkpoint subset took ~53 minutes on 2 vCPU |
-| No AVX512-FP16 hardware on demand | high | D9: SDE route or the recorded exception |
+| No AVX512-FP16 hardware on demand | high | D9: the SDE route (approved, Q12); the recorded exception if SDE fails its acceptance test |
 | Trace call sites add overhead | low | Measured in B3 against a budget (D8) |
 | The guard tools' exact tiers lengthen CI | medium | Measured in B0 against the budget (D7) |
 | IR gate false difference | low | Same path; consistent renaming only; negative controls in A0 |
@@ -1267,6 +1271,7 @@ Answered by the owner on 2026-12-07:
   host.
 - **Q10.** A ~72-minute checkpoint is not acceptable; cut before this block.
 - **Q2** (make explicit semantics uniform now?) follows from Q4: yes (D4).
+- **Q12.** Use Intel SDE to verify the AVX512-FP16 paths: yes (D9).
 
 Answered by the audit, with this revision's disposition:
 
@@ -1286,15 +1291,12 @@ Answered by the audit, with this revision's disposition:
   Later block 3.
 - **Q11 (Intel SDE for FP16)** SDE emulates AVX512-FP16 (since 8.69.1) with a
   chosen CPU model; this shard's detection under it is unverified. Adopted as
-  D9's acceptance test, pending Q12.
+  D9's acceptance test; Q12 approved it.
 
 Open, for the owner:
 
 - **Q7.** Protect `main`, requiring the CI checks? The audit recommends it;
   so does the author. It works with D11's fast-forward landing.
-- **Q12.** Use Intel SDE (its download requires accepting Intel's licence;
-  Intel describes it as free for any use) to verify the AVX512-FP16 paths? If
-  not, D9's exception applies.
 
 ## Completion report
 
