@@ -37,7 +37,12 @@ let out = path.join(os.tmpdir(), 'crystal-simd-checkpoint');
 let isolated = false;
 let only = null;
 let list = false;
-let jobs = Math.max(1, Math.min(os.cpus().length, Math.floor(os.totalmem() / (1.5 * 2 ** 30))));
+// The full-suite --release builds (release, verify) peak near 2.7 GiB each
+// (x86-64, LLVM 23); most steps need far less. In a container os.totalmem()
+// reports the host, so prefer the cgroup limit (Node >= 18.15).
+const constrained = process.constrainedMemory?.() || 0;
+const memory = constrained > 0 && constrained < os.totalmem() ? constrained : os.totalmem();
+let jobs = Math.max(1, Math.min(os.cpus().length, Math.floor(memory / (1.5 * 2 ** 30))));
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--out' && args[i + 1]) out = path.resolve(args[++i]);
@@ -284,7 +289,9 @@ function runOne(c, log) {
     const fd = fs.openSync(log, 'a');
     const p = spawn(c.bin, c.argv, {cwd: root, env: {...process.env, ...c.env}, stdio: ['ignore', fd, fd], detached: true});
     children.add(p);
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
       try {
         process.kill(-p.pid, 'SIGKILL');
       } catch {}
@@ -299,7 +306,7 @@ function runOne(c, log) {
       clearTimeout(timer);
       children.delete(p);
       fs.closeSync(fd);
-      resolve({code, signal});
+      resolve({code, signal, timedOut});
     });
   });
 }
@@ -318,6 +325,20 @@ async function runStep(s) {
     const r = await runOne(c, log);
     const text = fs.readFileSync(log).subarray(offset).toString('utf8');
     if (r.code !== 0 || (c.expect && !c.expect.test(text))) {
+      // A killed process leaves no trace of its own, so say why the step
+      // stopped: the log is all a remote report carries back.
+      const why = cancelled
+        ? 'cancelled'
+        : r.error
+          ? `could not start: ${r.error}`
+          : r.timedOut
+            ? 'killed after the 30-minute timeout'
+            : r.signal
+              ? `killed by ${r.signal}${r.signal === 'SIGKILL' ? ' (out of memory? rerun with fewer --jobs)' : ''}`
+              : r.code !== 0
+                ? `exited with code ${r.code}`
+                : `output did not match ${c.expect}`;
+      fs.appendFileSync(log, `\n[verify_checkpoint] step failed: ${why}\n`);
       ok = false;
       break;
     }
