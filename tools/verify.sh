@@ -19,10 +19,35 @@ else
   printf 'ERROR: node not found in PATH; set SIMD_ALLOW_SKIP_NODE=1 to explicitly skip kernel_compiler_fragments.mjs --check\n' >&2
   exit 1
 fi
+printf '\n[verify] debug and optimized specs (in parallel)\n'
+# Two `crystal spec` runs sharing a cache directory would write the same
+# temporary binary, so the optimized run gets its own cache root. It sits
+# beside the default root, not inside it: every compile prunes its root to the
+# most recently used entries, and the debug run's compile probes start enough
+# nested compiles to prune a subdirectory away mid-build.
+cache=$(crystal env CRYSTAL_CACHE_DIR)
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+crystal spec --warnings all --error-on-warnings --error-trace >"$logs/debug.log" 2>&1 &
+debug_pid=$!
+# The compile probes assert compiler diagnostics from nested builds whose
+# flags they set themselves, so the parent's build mode cannot change them;
+# the debug run already runs them.
+CRYSTAL_CACHE_DIR="${cache%/}-verify-release" SIMD_SKIP_COMPILE_PROBES=1 \
+  crystal spec --release --warnings all --error-on-warnings --error-trace >"$logs/release.log" 2>&1 &
+release_pid=$!
+debug_status=0
+release_status=0
+wait "$debug_pid" || debug_status=$?
+wait "$release_pid" || release_status=$?
 printf '\n[verify] debug specs\n'
-crystal spec --warnings all --error-on-warnings --error-trace
-printf '\n[verify] optimized specs\n'
-crystal spec --release --warnings all --error-on-warnings --error-trace
+cat "$logs/debug.log"
+printf '\n[verify] optimized specs (compile probes skipped)\n'
+cat "$logs/release.log"
+if [ "$debug_status" -ne 0 ] || [ "$release_status" -ne 0 ]; then
+  printf '\n[verify] FAIL: debug specs exited %s, optimized specs exited %s\n' "$debug_status" "$release_status" >&2
+  exit 1
+fi
 printf '\n[verify] real consumer execution\n'
 crystal run --release --warnings all --error-on-warnings examples/smoke.cr -- 1031
 printf '\n[verify] independent path consumer\n'
