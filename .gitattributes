@@ -1,0 +1,2 @@
+# git archive stamps the commit hash into this file (see its header).
+tools/source_commit.mjs export-subst

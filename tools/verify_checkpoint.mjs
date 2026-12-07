@@ -30,6 +30,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {sourceCommit} from './source_commit.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -238,10 +239,12 @@ if (only) {
 }
 
 const before = fingerprint();
-const gitRev = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'});
-const hasGit = !gitRev.error && gitRev.status === 0;
+const source = sourceCommit(root);
+const hasGit = source.from === 'git';
 if (!hasGit) {
-  console.warn('WARNING: git rev-parse HEAD failed (not a Git checkout); source_commit will be empty and docs_rewritten check skipped.');
+  console.warn(
+    `WARNING: not a git checkout; ${source.from === 'archive' ? 'source_commit is the git archive stamp' : 'source_commit will be empty'} and the docs_rewritten check is skipped.`
+  );
 }
 const gitStatus = () => {
   const r = spawnSync('git', ['status', '--porcelain', '--untracked-files=no', '--', 'docs'], {cwd: root, encoding: 'utf8'});
@@ -255,7 +258,8 @@ if (hasGit && docsBefore === null) {
 
 const evidence = {
   schema: 1,
-  source_commit: hasGit ? gitRev.stdout.trim() : '',
+  source_commit: source.commit ?? '',
+  source_commit_from: source.from,
   source_fingerprint: before,
   compiler: spawnSync('crystal', ['--version'], {encoding: 'utf8'}).stdout,
   jobs,

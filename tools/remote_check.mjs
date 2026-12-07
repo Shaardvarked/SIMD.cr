@@ -27,6 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {sourceCommit, describeCommit} from './source_commit.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const usage =
@@ -144,9 +145,7 @@ const specOk = r => r.code === 0 && / 0 failures, 0 errors/.test(specSummary(r.t
 const report = [];
 const results = [];
 const notes = [];
-const commit = sh('git', ['rev-parse', 'HEAD']) || '(not a git checkout)';
-const branch = sh('git', ['rev-parse', '--abbrev-ref', 'HEAD']) || '?';
-const dirty = sh('git', ['status', '--porcelain', '--untracked-files=no']);
+const source = sourceCommit(root);
 const crystalVersion = sh('crystal', ['--version']);
 let cpuModel = os.cpus()[0]?.model?.trim() || '?';
 let osAvx512 = null;
@@ -171,7 +170,7 @@ report.push(
   '# SIMD.cr remote check',
   '',
   `- command: node tools/remote_check.mjs ${args.join(' ')}`,
-  `- commit: ${commit} (${branch})${dirty ? ', with uncommitted changes' : ''}`,
+  `- commit: ${describeCommit(source)}`,
   `- host: ${process.platform} ${os.arch()} ${os.release()}; ${os.cpus().length} CPUs, ${(os.totalmem() / 2 ** 30).toFixed(1)} GiB`,
   `- cpu: ${cpuModel}`,
   `- os-reported avx512: ${osAvx512 ?? 'unknown on this OS'}`,
