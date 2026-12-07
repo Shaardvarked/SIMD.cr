@@ -17,6 +17,7 @@ module ExplicitTier
     "ssse3"        => 2,
     "sse41"        => 2,
     "avx2"         => 3,
+    "avx2_fma"     => 3,
     "avx2_vnni"    => 3,
     "avx512"       => 4,
     "avx512_ext"   => 4,
@@ -64,16 +65,19 @@ module ExplicitTier
 
   # A converted operation, or one pass of a multi-pass operation (`op` is
   # then `<operation>/<pass>`). `call` runs it on an eligible input of length
-  # `n` with the given backend.
+  # `n` with the given backend. `selects_empty` is false for an operation that
+  # returns before any selection point on empty input, so a call at length 0
+  # emits no event at all.
   class OpRow
     getter op : String
     getter rungs : Array(Rung)
     getter call : Proc(Int32, SIMD::Backend, Nil)
     getter shape : Shape
     getter short : String
+    getter? selects_empty : Bool
 
     def initialize(@op : String, @rungs : Array(Rung), @call : Proc(Int32, SIMD::Backend, Nil),
-                   @shape : Shape = Shape::FallThrough, @short : String = "scalar")
+                   @shape : Shape = Shape::FallThrough, @short : String = "scalar", @selects_empty : Bool = true)
     end
   end
 
@@ -126,6 +130,13 @@ module ExplicitTier
     found = [] of String
     where = "#{row.op} n=#{n} backend=#{backend}"
     t = SIMD::CPU.tier(backend)
+
+    # 0. An operation that returns before dispatch on empty input selects
+    # nothing there.
+    if n == 0 && !row.selects_empty?
+      found << "#{where}: #{events.size} events, expected none on empty input" unless events.empty?
+      return found
+    end
     primary = events.select { |event| event.op == row.op }
     want = expected(row, n, backend)
 
@@ -262,6 +273,71 @@ private def utf8_row : ExplicitTier::OpRow
     SIMD::UTF8.valid?(UTF8_ORACLE_INPUT[0, n], backend: backend)
     nil
   })
+end
+
+# Math (src/simd/math.cr). Every transcendental runs AVX-512 from one
+# 512-bit vector (16 Float32 or 8 Float64), AVX2 with FMA and then AVX2 from
+# one 256-bit vector, SSE4.1 (Float32 only) and then SSE2 from one 128-bit
+# vector, or NEON from one 128-bit vector. Softmax's passes have no FMA or
+# SSE4.1 kernel. The kernels report how many elements they handled before the
+# scalar tail (trig through `run_trig_loop`), so those events carry `done`;
+# softmax's max and sum passes return a reduction value, so theirs do not. Every
+# operation returns before dispatch on empty input. `lanes` is the 128-bit
+# vector's element count.
+private def math_rungs(lanes : Int32, fma : Bool, sse41 : Bool) : Array(ExplicitTier::Rung)
+  rungs = [ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 4 * lanes, auto_min: 4 * lanes)]
+  rungs << ExplicitTier::Rung.new("avx2_fma", 3, -> { SIMD::CPU.fma? }, 2 * lanes, auto_min: 2 * lanes) if fma
+  rungs << ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 2 * lanes, auto_min: 2 * lanes)
+  rungs << ExplicitTier::Rung.new("sse41", 2, -> { SIMD::CPU.sse41? }, lanes, auto_min: lanes) if sse41
+  rungs << ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, lanes, auto_min: lanes)
+  rungs << ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, lanes, auto_min: lanes)
+  rungs
+end
+
+# Inputs inside every function's domain (log needs positive values).
+private def math_input_f32(n : Int32) : Slice(Float32)
+  Slice(Float32).new(n) { |i| 0.25_f32 + (i % 13).to_f32 * 0.125_f32 }
+end
+
+private def math_input_f64(n : Int32) : Slice(Float64)
+  Slice(Float64).new(n) { |i| 0.25 + (i % 13) * 0.125 }
+end
+
+private def math_rows : Array(ExplicitTier::OpRow)
+  f32 = math_rungs(4, fma: true, sse41: true)
+  f64 = math_rungs(2, fma: true, sse41: false)
+  rows = [] of ExplicitTier::OpRow
+  {% for name in ["exp", "log", "tanh", "sigmoid", "gelu", "sin", "cos"] %}
+    rows << ExplicitTier::OpRow.new("Math.{{name.id}}_f32", f32, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Math.{{name.id}}_f32(Slice(Float32).new(n, 0.0_f32), math_input_f32(n), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Math.{{name.id}}_f64", f64, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Math.{{name.id}}_f64(Slice(Float64).new(n, 0.0), math_input_f64(n), backend: backend)
+      nil
+    }, selects_empty: false)
+  {% end %}
+  rows << ExplicitTier::OpRow.new("Math.sincos_f32", f32, ->(n : Int32, backend : SIMD::Backend) {
+    SIMD::Math.sincos_f32(Slice(Float32).new(n, 0.0_f32), Slice(Float32).new(n, 0.0_f32), math_input_f32(n), backend: backend)
+    nil
+  }, selects_empty: false)
+  rows << ExplicitTier::OpRow.new("Math.sincos_f64", f64, ->(n : Int32, backend : SIMD::Backend) {
+    SIMD::Math.sincos_f64(Slice(Float64).new(n, 0.0), Slice(Float64).new(n, 0.0), math_input_f64(n), backend: backend)
+    nil
+  }, selects_empty: false)
+  # Softmax: one row per pass; its exp pass is exp's own selection point,
+  # checked by the rows above and covered here by the ceiling.
+  %w(max sub sum scale).each do |pass|
+    rows << ExplicitTier::OpRow.new("Math.softmax_f32/#{pass}", math_rungs(4, fma: false, sse41: false), ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Math.softmax_f32(Slice(Float32).new(n, 0.0_f32), math_input_f32(n), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Math.softmax_f64/#{pass}", math_rungs(2, fma: false, sse41: false), ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Math.softmax_f64(Slice(Float64).new(n, 0.0), math_input_f64(n), backend: backend)
+      nil
+    }, selects_empty: false)
+  end
+  rows
 end
 
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
@@ -456,6 +532,15 @@ describe "explicit-tier oracle" do
         .should eq(["Synthetic.op n=20 backend=AVX2: event Synthetic.op reports backend=AVX512"])
     end
 
+    it "reports any event on empty input from an operation that selects nothing there" do
+      row = ExplicitTier::OpRow.new("Synthetic.op", x86_ladder_row.rungs, noop_call, selects_empty: false)
+      ExplicitTier.violations(row, 0, SIMD::Backend::AVX2, [] of SIMD::CPU::DispatchEvent).should be_empty
+      ExplicitTier.violations(row, 0, SIMD::Backend::AVX2, [tier_event("Synthetic.op", 0, SIMD::Backend::AVX2, "avx2")])
+        .should eq(["Synthetic.op n=0 backend=AVX2: 1 events, expected none on empty input"])
+      ExplicitTier.violations(x86_ladder_row, 0, SIMD::Backend::AVX2, [] of SIMD::CPU::DispatchEvent)
+        .should eq(["Synthetic.op n=0 backend=AVX2: 0 events named Synthetic.op, expected 1"])
+    end
+
     it "reports a kernel that did less than one block at the long length" do
       row = x86_ladder_row
       long = ExplicitTier.long_length(row)
@@ -497,6 +582,16 @@ describe "explicit-tier oracle" do
       found = ExplicitTier.check(ignores)
       found.should contain("Synthetic.ignores n=0 backend=Scalar: ran avx2, expected scalar")
       found.any?(&.includes?("above Scalar (tier 0)")).should be_true
+    end
+  end
+
+  describe "Math" do
+    it "runs today's Auto ladder" do
+      math_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      math_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 

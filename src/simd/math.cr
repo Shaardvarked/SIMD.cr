@@ -443,44 +443,55 @@ module SIMD::Math
       d = dst.to_unsafe
       s = src.to_unsafe
       len = dst.size
-      done = 0
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 16
-            done = {{name.id}}_f32_avx512(d, s, len)
-          elsif SIMD::CPU.fma? && len >= 8
-            done = {{name.id}}_f32_avx2_fma(d, s, len)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 8
-            done = {{name.id}}_f32_avx2(d, s, len)
-          elsif SIMD::CPU.sse41? && len >= 4
-            done = {{name.id}}_f32_sse41(d, s, len)
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 4
-            done = {{name.id}}_f32_sse2(d, s, len)
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-            done = {{name.id}}_f32_neon(d, s, len)
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::CPU.fma? ? {{name.id}}_f32_avx2_fma(d, s, len) : {{name.id}}_f32_avx2(d, s, len)
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::CPU.sse41? ? {{name.id}}_f32_sse41(d, s, len) : {{name.id}}_f32_sse2(d, s, len)
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = {{name.id}}_f32_neon(d, s, len)
-        {% end %}
-      when .scalar?
-        done = 0
-      end
+      done = SIMD::CPU.trace? ? {{name.id}}_f32_traced(d, s, len, backend) : {{name.id}}_f32_by_tier(d, s, len, backend) { }
       if done < len
         {{name.id}}_f32_scalar(d + done, s + done, len - done)
       end
+    end
+
+    # `{{name.id}}_f32_by_tier` while a dispatch sink is installed (docs/PLAN.md D8).
+    @[NoInline]
+    private def self.{{name.id}}_f32_traced(d : Pointer(Float32), s : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Int32
+      ran = "scalar"
+      result = {{name.id}}_f32_by_tier(d, s, len, backend) { |kernel| ran = kernel }
+      SIMD::CPU.trace_dispatch("Math.{{name.id}}_f32", len, backend, ran, result)
+      result
+    end
+
+    # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+    # vector of input (docs/PLAN.md D4); yields its suffix first.
+    private def self.{{name.id}}_f32_by_tier(d : Pointer(Float32), s : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Int32
+      t = SIMD::CPU.tier(backend)
+      exact = !backend.auto?
+      {% if flag?(:x86_64) %}
+        if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 16)
+          yield "avx512"
+          {{name.id}}_f32_avx512(d, s, len)
+        elsif t >= 3 && SIMD::CPU.fma? && (exact || len >= 8)
+          yield "avx2_fma"
+          {{name.id}}_f32_avx2_fma(d, s, len)
+        elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 8)
+          yield "avx2"
+          {{name.id}}_f32_avx2(d, s, len)
+        elsif t >= 2 && SIMD::CPU.sse41? && (exact || len >= 4)
+          yield "sse41"
+          {{name.id}}_f32_sse41(d, s, len)
+        elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 4)
+          yield "sse2"
+          {{name.id}}_f32_sse2(d, s, len)
+        else
+          0
+        end
+      {% elsif flag?(:aarch64) %}
+        if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+          yield "neon"
+          {{name.id}}_f32_neon(d, s, len)
+        else
+          0
+        end
+      {% else %}
+        0
+      {% end %}
     end
   end
 
@@ -499,52 +510,55 @@ module SIMD::Math
       d = dst.to_unsafe
       s = src.to_unsafe
       len = dst.size
-      done = 0
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 16
-            done = run_trig_loop(d, s, len, 16, {{is_cos}}) { |st, lim| {{name.id}}_f32_avx512_chunk(d, s, st, lim) }
-          elsif SIMD::CPU.fma? && len >= 8
-            done = run_trig_loop(d, s, len, 8, {{is_cos}}) { |st, lim| {{name.id}}_f32_avx2_fma_chunk(d, s, st, lim) }
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 8
-            done = run_trig_loop(d, s, len, 8, {{is_cos}}) { |st, lim| {{name.id}}_f32_avx2_chunk(d, s, st, lim) }
-          elsif SIMD::CPU.sse41? && len >= 4
-            done = run_trig_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f32_sse41_chunk(d, s, st, lim) }
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 4
-            done = run_trig_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f32_sse2_chunk(d, s, st, lim) }
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-            done = run_trig_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f32_neon_chunk(d, s, st, lim) }
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = if SIMD::CPU.fma?
-                   run_trig_loop(d, s, len, 8, {{is_cos}}) { |st, lim| {{name.id}}_f32_avx2_fma_chunk(d, s, st, lim) }
-                 else
-                   run_trig_loop(d, s, len, 8, {{is_cos}}) { |st, lim| {{name.id}}_f32_avx2_chunk(d, s, st, lim) }
-                 end
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = if SIMD::CPU.sse41?
-                   run_trig_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f32_sse41_chunk(d, s, st, lim) }
-                 else
-                   run_trig_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f32_sse2_chunk(d, s, st, lim) }
-                 end
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = run_trig_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f32_neon_chunk(d, s, st, lim) }
-        {% end %}
-      when .scalar?
-        done = 0
-      end
+      done = SIMD::CPU.trace? ? {{name.id}}_f32_traced(d, s, len, backend) : {{name.id}}_f32_by_tier(d, s, len, backend) { }
       if done < len
         {{name.id}}_f32_scalar(d + done, s + done, len - done)
       end
+    end
+
+    # `{{name.id}}_f32_by_tier` while a dispatch sink is installed (docs/PLAN.md D8).
+    @[NoInline]
+    private def self.{{name.id}}_f32_traced(d : Pointer(Float32), s : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Int32
+      ran = "scalar"
+      result = {{name.id}}_f32_by_tier(d, s, len, backend) { |kernel| ran = kernel }
+      SIMD::CPU.trace_dispatch("Math.{{name.id}}_f32", len, backend, ran, result)
+      result
+    end
+
+    # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+    # vector of input (docs/PLAN.md D4); yields its suffix first.
+    private def self.{{name.id}}_f32_by_tier(d : Pointer(Float32), s : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Int32
+      t = SIMD::CPU.tier(backend)
+      exact = !backend.auto?
+      {% if flag?(:x86_64) %}
+        if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 16)
+          yield "avx512"
+          run_trig_loop(d, s, len, 16, {{is_cos}}) { |st, lim| {{name.id}}_f32_avx512_chunk(d, s, st, lim) }
+        elsif t >= 3 && SIMD::CPU.fma? && (exact || len >= 8)
+          yield "avx2_fma"
+          run_trig_loop(d, s, len, 8, {{is_cos}}) { |st, lim| {{name.id}}_f32_avx2_fma_chunk(d, s, st, lim) }
+        elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 8)
+          yield "avx2"
+          run_trig_loop(d, s, len, 8, {{is_cos}}) { |st, lim| {{name.id}}_f32_avx2_chunk(d, s, st, lim) }
+        elsif t >= 2 && SIMD::CPU.sse41? && (exact || len >= 4)
+          yield "sse41"
+          run_trig_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f32_sse41_chunk(d, s, st, lim) }
+        elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 4)
+          yield "sse2"
+          run_trig_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f32_sse2_chunk(d, s, st, lim) }
+        else
+          0
+        end
+      {% elsif flag?(:aarch64) %}
+        if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+          yield "neon"
+          run_trig_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f32_neon_chunk(d, s, st, lim) }
+        else
+          0
+        end
+      {% else %}
+        0
+      {% end %}
     end
   end
 
@@ -559,52 +573,55 @@ module SIMD::Math
     cd = cos_dst.to_unsafe
     s = src.to_unsafe
     len = src.size
-    done = 0
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 16
-          done = run_sincos_loop(sd, cd, s, len, 16) { |st, lim| sincos_f32_avx512_chunk(sd, cd, s, st, lim) }
-        elsif SIMD::CPU.fma? && len >= 8
-          done = run_sincos_loop(sd, cd, s, len, 8) { |st, lim| sincos_f32_avx2_fma_chunk(sd, cd, s, st, lim) }
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 8
-          done = run_sincos_loop(sd, cd, s, len, 8) { |st, lim| sincos_f32_avx2_chunk(sd, cd, s, st, lim) }
-        elsif SIMD::CPU.sse41? && len >= 4
-          done = run_sincos_loop(sd, cd, s, len, 4) { |st, lim| sincos_f32_sse41_chunk(sd, cd, s, st, lim) }
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 4
-          done = run_sincos_loop(sd, cd, s, len, 4) { |st, lim| sincos_f32_sse2_chunk(sd, cd, s, st, lim) }
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-          done = run_sincos_loop(sd, cd, s, len, 4) { |st, lim| sincos_f32_neon_chunk(sd, cd, s, st, lim) }
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        done = if SIMD::CPU.fma?
-                 run_sincos_loop(sd, cd, s, len, 8) { |st, lim| sincos_f32_avx2_fma_chunk(sd, cd, s, st, lim) }
-               else
-                 run_sincos_loop(sd, cd, s, len, 8) { |st, lim| sincos_f32_avx2_chunk(sd, cd, s, st, lim) }
-               end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        done = if SIMD::CPU.sse41?
-                 run_sincos_loop(sd, cd, s, len, 4) { |st, lim| sincos_f32_sse41_chunk(sd, cd, s, st, lim) }
-               else
-                 run_sincos_loop(sd, cd, s, len, 4) { |st, lim| sincos_f32_sse2_chunk(sd, cd, s, st, lim) }
-               end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        done = run_sincos_loop(sd, cd, s, len, 4) { |st, lim| sincos_f32_neon_chunk(sd, cd, s, st, lim) }
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+    done = SIMD::CPU.trace? ? sincos_f32_traced(sd, cd, s, len, backend) : sincos_f32_by_tier(sd, cd, s, len, backend) { }
     if done < len
       sincos_f32_scalar(sd + done, cd + done, s + done, len - done)
     end
+  end
+
+  # `sincos_f32_by_tier` while a dispatch sink is installed (docs/PLAN.md D8).
+  @[NoInline]
+  private def self.sincos_f32_traced(sd : Pointer(Float32), cd : Pointer(Float32), s : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Int32
+    ran = "scalar"
+    result = sincos_f32_by_tier(sd, cd, s, len, backend) { |kernel| ran = kernel }
+    SIMD::CPU.trace_dispatch("Math.sincos_f32", len, backend, ran, result)
+    result
+  end
+
+  # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+  # vector of input (docs/PLAN.md D4); yields its suffix first.
+  private def self.sincos_f32_by_tier(sd : Pointer(Float32), cd : Pointer(Float32), s : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 16)
+        yield "avx512"
+        run_sincos_loop(sd, cd, s, len, 16) { |st, lim| sincos_f32_avx512_chunk(sd, cd, s, st, lim) }
+      elsif t >= 3 && SIMD::CPU.fma? && (exact || len >= 8)
+        yield "avx2_fma"
+        run_sincos_loop(sd, cd, s, len, 8) { |st, lim| sincos_f32_avx2_fma_chunk(sd, cd, s, st, lim) }
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 8)
+        yield "avx2"
+        run_sincos_loop(sd, cd, s, len, 8) { |st, lim| sincos_f32_avx2_chunk(sd, cd, s, st, lim) }
+      elsif t >= 2 && SIMD::CPU.sse41? && (exact || len >= 4)
+        yield "sse41"
+        run_sincos_loop(sd, cd, s, len, 4) { |st, lim| sincos_f32_sse41_chunk(sd, cd, s, st, lim) }
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 4)
+        yield "sse2"
+        run_sincos_loop(sd, cd, s, len, 4) { |st, lim| sincos_f32_sse2_chunk(sd, cd, s, st, lim) }
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        run_sincos_loop(sd, cd, s, len, 4) { |st, lim| sincos_f32_neon_chunk(sd, cd, s, st, lim) }
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
   end
 
   # ---------------------------------------------------------------------------
@@ -694,42 +711,52 @@ module SIMD::Math
       d = dst.to_unsafe
       s = src.to_unsafe
       len = dst.size
-      done = 0
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 8
-            done = {{name.id}}_f64_avx512(d, s, len)
-          elsif SIMD::CPU.fma? && len >= 4
-            done = {{name.id}}_f64_avx2_fma(d, s, len)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-            done = {{name.id}}_f64_avx2(d, s, len)
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-            done = {{name.id}}_f64_sse2(d, s, len)
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-            done = {{name.id}}_f64_neon(d, s, len)
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::CPU.fma? ? {{name.id}}_f64_avx2_fma(d, s, len) : {{name.id}}_f64_avx2(d, s, len)
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = {{name.id}}_f64_sse2(d, s, len)
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = {{name.id}}_f64_neon(d, s, len)
-        {% end %}
-      when .scalar?
-        done = 0
-      end
+      done = SIMD::CPU.trace? ? {{name.id}}_f64_traced(d, s, len, backend) : {{name.id}}_f64_by_tier(d, s, len, backend) { }
       if done < len
         {{name.id}}_f64_scalar(d + done, s + done, len - done)
       end
+    end
+
+    # `{{name.id}}_f64_by_tier` while a dispatch sink is installed (docs/PLAN.md D8).
+    @[NoInline]
+    private def self.{{name.id}}_f64_traced(d : Pointer(Float64), s : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Int32
+      ran = "scalar"
+      result = {{name.id}}_f64_by_tier(d, s, len, backend) { |kernel| ran = kernel }
+      SIMD::CPU.trace_dispatch("Math.{{name.id}}_f64", len, backend, ran, result)
+      result
+    end
+
+    # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+    # vector of input (docs/PLAN.md D4); yields its suffix first.
+    private def self.{{name.id}}_f64_by_tier(d : Pointer(Float64), s : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Int32
+      t = SIMD::CPU.tier(backend)
+      exact = !backend.auto?
+      {% if flag?(:x86_64) %}
+        if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+          yield "avx512"
+          {{name.id}}_f64_avx512(d, s, len)
+        elsif t >= 3 && SIMD::CPU.fma? && (exact || len >= 4)
+          yield "avx2_fma"
+          {{name.id}}_f64_avx2_fma(d, s, len)
+        elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+          yield "avx2"
+          {{name.id}}_f64_avx2(d, s, len)
+        elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+          yield "sse2"
+          {{name.id}}_f64_sse2(d, s, len)
+        else
+          0
+        end
+      {% elsif flag?(:aarch64) %}
+        if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+          yield "neon"
+          {{name.id}}_f64_neon(d, s, len)
+        else
+          0
+        end
+      {% else %}
+        0
+      {% end %}
     end
   end
 
@@ -850,46 +877,52 @@ module SIMD::Math
       d = dst.to_unsafe
       s = src.to_unsafe
       len = dst.size
-      done = 0
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 8
-            done = run_trig_f64_loop(d, s, len, 8, {{is_cos}}) { |st, lim| {{name.id}}_f64_avx512_chunk(d, s, st, lim) }
-          elsif SIMD::CPU.fma? && len >= 4
-            done = run_trig_f64_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f64_avx2_fma_chunk(d, s, st, lim) }
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-            done = run_trig_f64_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f64_avx2_chunk(d, s, st, lim) }
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-            done = run_trig_f64_loop(d, s, len, 2, {{is_cos}}) { |st, lim| {{name.id}}_f64_sse2_chunk(d, s, st, lim) }
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-            done = run_trig_f64_loop(d, s, len, 2, {{is_cos}}) { |st, lim| {{name.id}}_f64_neon_chunk(d, s, st, lim) }
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = if SIMD::CPU.fma?
-                   run_trig_f64_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f64_avx2_fma_chunk(d, s, st, lim) }
-                 else
-                   run_trig_f64_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f64_avx2_chunk(d, s, st, lim) }
-                 end
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = run_trig_f64_loop(d, s, len, 2, {{is_cos}}) { |st, lim| {{name.id}}_f64_sse2_chunk(d, s, st, lim) }
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = run_trig_f64_loop(d, s, len, 2, {{is_cos}}) { |st, lim| {{name.id}}_f64_neon_chunk(d, s, st, lim) }
-        {% end %}
-      when .scalar?
-        done = 0
-      end
+      done = SIMD::CPU.trace? ? {{name.id}}_f64_traced(d, s, len, backend) : {{name.id}}_f64_by_tier(d, s, len, backend) { }
       if done < len
         {{name.id}}_f64_scalar(d + done, s + done, len - done)
       end
+    end
+
+    # `{{name.id}}_f64_by_tier` while a dispatch sink is installed (docs/PLAN.md D8).
+    @[NoInline]
+    private def self.{{name.id}}_f64_traced(d : Pointer(Float64), s : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Int32
+      ran = "scalar"
+      result = {{name.id}}_f64_by_tier(d, s, len, backend) { |kernel| ran = kernel }
+      SIMD::CPU.trace_dispatch("Math.{{name.id}}_f64", len, backend, ran, result)
+      result
+    end
+
+    # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+    # vector of input (docs/PLAN.md D4); yields its suffix first.
+    private def self.{{name.id}}_f64_by_tier(d : Pointer(Float64), s : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Int32
+      t = SIMD::CPU.tier(backend)
+      exact = !backend.auto?
+      {% if flag?(:x86_64) %}
+        if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+          yield "avx512"
+          run_trig_f64_loop(d, s, len, 8, {{is_cos}}) { |st, lim| {{name.id}}_f64_avx512_chunk(d, s, st, lim) }
+        elsif t >= 3 && SIMD::CPU.fma? && (exact || len >= 4)
+          yield "avx2_fma"
+          run_trig_f64_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f64_avx2_fma_chunk(d, s, st, lim) }
+        elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+          yield "avx2"
+          run_trig_f64_loop(d, s, len, 4, {{is_cos}}) { |st, lim| {{name.id}}_f64_avx2_chunk(d, s, st, lim) }
+        elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+          yield "sse2"
+          run_trig_f64_loop(d, s, len, 2, {{is_cos}}) { |st, lim| {{name.id}}_f64_sse2_chunk(d, s, st, lim) }
+        else
+          0
+        end
+      {% elsif flag?(:aarch64) %}
+        if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+          yield "neon"
+          run_trig_f64_loop(d, s, len, 2, {{is_cos}}) { |st, lim| {{name.id}}_f64_neon_chunk(d, s, st, lim) }
+        else
+          0
+        end
+      {% else %}
+        0
+      {% end %}
     end
   end
 
@@ -904,98 +937,62 @@ module SIMD::Math
     cd = cos_dst.to_unsafe
     s = src.to_unsafe
     len = src.size
-    done = 0
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 8
-          done = run_sincos_f64_loop(sd, cd, s, len, 8) { |st, lim| sincos_f64_avx512_chunk(sd, cd, s, st, lim) }
-        elsif SIMD::CPU.fma? && len >= 4
-          done = run_sincos_f64_loop(sd, cd, s, len, 4) { |st, lim| sincos_f64_avx2_fma_chunk(sd, cd, s, st, lim) }
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          done = run_sincos_f64_loop(sd, cd, s, len, 4) { |st, lim| sincos_f64_avx2_chunk(sd, cd, s, st, lim) }
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          done = run_sincos_f64_loop(sd, cd, s, len, 2) { |st, lim| sincos_f64_sse2_chunk(sd, cd, s, st, lim) }
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-          done = run_sincos_f64_loop(sd, cd, s, len, 2) { |st, lim| sincos_f64_neon_chunk(sd, cd, s, st, lim) }
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        done = if SIMD::CPU.fma?
-                 run_sincos_f64_loop(sd, cd, s, len, 4) { |st, lim| sincos_f64_avx2_fma_chunk(sd, cd, s, st, lim) }
-               else
-                 run_sincos_f64_loop(sd, cd, s, len, 4) { |st, lim| sincos_f64_avx2_chunk(sd, cd, s, st, lim) }
-               end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        done = run_sincos_f64_loop(sd, cd, s, len, 2) { |st, lim| sincos_f64_sse2_chunk(sd, cd, s, st, lim) }
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        done = run_sincos_f64_loop(sd, cd, s, len, 2) { |st, lim| sincos_f64_neon_chunk(sd, cd, s, st, lim) }
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+    done = SIMD::CPU.trace? ? sincos_f64_traced(sd, cd, s, len, backend) : sincos_f64_by_tier(sd, cd, s, len, backend) { }
     if done < len
       sincos_f64_scalar(sd + done, cd + done, s + done, len - done)
     end
+  end
+
+  # `sincos_f64_by_tier` while a dispatch sink is installed (docs/PLAN.md D8).
+  @[NoInline]
+  private def self.sincos_f64_traced(sd : Pointer(Float64), cd : Pointer(Float64), s : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Int32
+    ran = "scalar"
+    result = sincos_f64_by_tier(sd, cd, s, len, backend) { |kernel| ran = kernel }
+    SIMD::CPU.trace_dispatch("Math.sincos_f64", len, backend, ran, result)
+    result
+  end
+
+  # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+  # vector of input (docs/PLAN.md D4); yields its suffix first.
+  private def self.sincos_f64_by_tier(sd : Pointer(Float64), cd : Pointer(Float64), s : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        run_sincos_f64_loop(sd, cd, s, len, 8) { |st, lim| sincos_f64_avx512_chunk(sd, cd, s, st, lim) }
+      elsif t >= 3 && SIMD::CPU.fma? && (exact || len >= 4)
+        yield "avx2_fma"
+        run_sincos_f64_loop(sd, cd, s, len, 4) { |st, lim| sincos_f64_avx2_fma_chunk(sd, cd, s, st, lim) }
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        run_sincos_f64_loop(sd, cd, s, len, 4) { |st, lim| sincos_f64_avx2_chunk(sd, cd, s, st, lim) }
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        run_sincos_f64_loop(sd, cd, s, len, 2) { |st, lim| sincos_f64_sse2_chunk(sd, cd, s, st, lim) }
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        run_sincos_f64_loop(sd, cd, s, len, 2) { |st, lim| sincos_f64_neon_chunk(sd, cd, s, st, lim) }
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
   end
 
   # ---------------------------------------------------------------------------
   # Vectorized Softmax (Zero-Allocation 3-Pass Numerically Stable Softmax)
   # ---------------------------------------------------------------------------
 
-  private def self.softmax_max_f32_dispatch(s : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Float32
-    done = 0
-    max_val = -Float32::INFINITY
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 16
-          max_val = softmax_max_f32_avx512(s, len)
-          done = len & ~15
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 8
-          max_val = softmax_max_f32_avx2(s, len)
-          done = len & ~7
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 4
-          max_val = softmax_max_f32_sse2(s, len)
-          done = len & ~3
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-          max_val = softmax_max_f32_neon(s, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 8
-          max_val = softmax_max_f32_avx2(s, len)
-          done = len & ~7
-        end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 4
-          max_val = softmax_max_f32_sse2(s, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 4
-          max_val = softmax_max_f32_neon(s, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  private def self.softmax_max_f32_dispatch(s : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Float32
+    ran = "scalar"
+    max_val, done = softmax_max_f32_by_tier(s, len, backend) { |kernel| ran = kernel }
+    yield ran, nil
     return Float32::NAN if max_val.nan?
     i = done
     while i < len
@@ -1007,38 +1004,40 @@ module SIMD::Math
     max_val
   end
 
-  private def self.softmax_sub_f32_dispatch(d : Pointer(Float32), s : Pointer(Float32), len : Int32, max_val : Float32, backend : SIMD::Backend) : Nil
-    done = 0
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 16
-          done = softmax_sub_f32_avx512(d, s, len, max_val)
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 8
-          done = softmax_sub_f32_avx2(d, s, len, max_val)
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 4
-          done = softmax_sub_f32_sse2(d, s, len, max_val)
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-          done = softmax_sub_f32_neon(d, s, len, max_val)
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        done = softmax_sub_f32_avx2(d, s, len, max_val)
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        done = softmax_sub_f32_sse2(d, s, len, max_val)
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        done = softmax_sub_f32_neon(d, s, len, max_val)
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+  # vector of input (docs/PLAN.md D4); yields its suffix first.
+  private def self.softmax_max_f32_by_tier(s : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : {Float32, Int32}
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 16)
+        yield "avx512"
+        {softmax_max_f32_avx512(s, len), len & ~15}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 8)
+        yield "avx2"
+        {softmax_max_f32_avx2(s, len), len & ~7}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 4)
+        yield "sse2"
+        {softmax_max_f32_sse2(s, len), len & ~3}
+      else
+        {-Float32::INFINITY, 0}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        {softmax_max_f32_neon(s, len), len & ~3}
+      else
+        {-Float32::INFINITY, 0}
+      end
+    {% else %}
+      {-Float32::INFINITY, 0}
+    {% end %}
+  end
+
+  private def self.softmax_sub_f32_dispatch(d : Pointer(Float32), s : Pointer(Float32), len : Int32, max_val : Float32, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = softmax_sub_f32_by_tier(d, s, len, max_val, backend) { |kernel| ran = kernel }
+    yield ran, done
     i = done
     while i < len
       d[i] = s[i] - max_val
@@ -1046,52 +1045,40 @@ module SIMD::Math
     end
   end
 
-  private def self.softmax_sum_f32_dispatch(d : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Float64
-    done = 0
-    sum = 0.0_f64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 16
-          sum = softmax_sum_f32_avx512(d, len)
-          done = len & ~15
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 8
-          sum = softmax_sum_f32_avx2(d, len)
-          done = len & ~7
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 4
-          sum = softmax_sum_f32_sse2(d, len)
-          done = len & ~3
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-          sum = softmax_sum_f32_neon(d, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 8
-          sum = softmax_sum_f32_avx2(d, len)
-          done = len & ~7
-        end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 4
-          sum = softmax_sum_f32_sse2(d, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 4
-          sum = softmax_sum_f32_neon(d, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+  # vector of input (docs/PLAN.md D4); yields its suffix first.
+  private def self.softmax_sub_f32_by_tier(d : Pointer(Float32), s : Pointer(Float32), len : Int32, max_val : Float32, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 16)
+        yield "avx512"
+        softmax_sub_f32_avx512(d, s, len, max_val)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 8)
+        yield "avx2"
+        softmax_sub_f32_avx2(d, s, len, max_val)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 4)
+        yield "sse2"
+        softmax_sub_f32_sse2(d, s, len, max_val)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        softmax_sub_f32_neon(d, s, len, max_val)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.softmax_sum_f32_dispatch(d : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Float64
+    ran = "scalar"
+    sum, done = softmax_sum_f32_by_tier(d, len, backend) { |kernel| ran = kernel }
+    yield ran, nil
     i = done
     while i < len
       sum += d[i].to_f64
@@ -1100,38 +1087,40 @@ module SIMD::Math
     sum
   end
 
-  private def self.softmax_scale_f32_dispatch(d : Pointer(Float32), len : Int32, inv_sum : Float32, backend : SIMD::Backend) : Nil
-    done = 0
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 16
-          done = softmax_scale_f32_avx512(d, len, inv_sum)
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 8
-          done = softmax_scale_f32_avx2(d, len, inv_sum)
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 4
-          done = softmax_scale_f32_sse2(d, len, inv_sum)
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-          done = softmax_scale_f32_neon(d, len, inv_sum)
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        done = softmax_scale_f32_avx2(d, len, inv_sum)
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        done = softmax_scale_f32_sse2(d, len, inv_sum)
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        done = softmax_scale_f32_neon(d, len, inv_sum)
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+  # vector of input (docs/PLAN.md D4); yields its suffix first.
+  private def self.softmax_sum_f32_by_tier(d : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : {Float64, Int32}
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 16)
+        yield "avx512"
+        {softmax_sum_f32_avx512(d, len), len & ~15}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 8)
+        yield "avx2"
+        {softmax_sum_f32_avx2(d, len), len & ~7}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 4)
+        yield "sse2"
+        {softmax_sum_f32_sse2(d, len), len & ~3}
+      else
+        {0.0_f64, 0}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        {softmax_sum_f32_neon(d, len), len & ~3}
+      else
+        {0.0_f64, 0}
+      end
+    {% else %}
+      {0.0_f64, 0}
+    {% end %}
+  end
+
+  private def self.softmax_scale_f32_dispatch(d : Pointer(Float32), len : Int32, inv_sum : Float32, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = softmax_scale_f32_by_tier(d, len, inv_sum, backend) { |kernel| ran = kernel }
+    yield ran, done
     i = done
     while i < len
       d[i] *= inv_sum
@@ -1139,15 +1128,59 @@ module SIMD::Math
     end
   end
 
+  # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+  # vector of input (docs/PLAN.md D4); yields its suffix first.
+  private def self.softmax_scale_f32_by_tier(d : Pointer(Float32), len : Int32, inv_sum : Float32, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 16)
+        yield "avx512"
+        softmax_scale_f32_avx512(d, len, inv_sum)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 8)
+        yield "avx2"
+        softmax_scale_f32_avx2(d, len, inv_sum)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 4)
+        yield "sse2"
+        softmax_scale_f32_sse2(d, len, inv_sum)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        softmax_scale_f32_neon(d, len, inv_sum)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
   # Numerically stable, zero-allocation 3-pass vectorized Float32 softmax.
   def self.softmax_f32(dst : Slice(Float32), src : Slice(Float32), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
     validate_unary!(dst, src, backend)
     return if dst.empty?
-    d = dst.to_unsafe
-    s = src.to_unsafe
-    len = dst.size
+    if SIMD::CPU.trace?
+      softmax_f32_traced(dst.to_unsafe, src.to_unsafe, dst.size, backend)
+    else
+      softmax_f32_passes(dst.to_unsafe, src.to_unsafe, dst.size, backend) { }
+    end
+  end
 
-    max_val = softmax_max_f32_dispatch(s, len, backend)
+  # `softmax_f32` while a dispatch sink is installed: one event per pass
+  # (docs/PLAN.md D8). One `trace?` check per call, not one per pass: five
+  # cost 0.95 ns per call at 16 elements on x86-64.
+  @[NoInline]
+  private def self.softmax_f32_traced(d : Pointer(Float32), s : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Nil
+    softmax_f32_passes(d, s, len, backend) { |op, kernel, done| SIMD::CPU.trace_dispatch(op, len, backend, kernel, done) }
+  end
+
+  # Softmax's passes in order; after each selection point runs, yields its
+  # op, the kernel it ran and `done` (nil for the max and sum reductions).
+  private def self.softmax_f32_passes(d : Pointer(Float32), s : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Nil
+    max_val = softmax_max_f32_dispatch(s, len, backend) { |kernel, count| yield "Math.softmax_f32/max", kernel, count }
     unless max_val.finite?
       i = 0
       while i < len
@@ -1157,59 +1190,20 @@ module SIMD::Math
       return
     end
 
-    softmax_sub_f32_dispatch(d, s, len, max_val, backend)
-    exp_f32(dst, dst, backend: backend)
-    sum = softmax_sum_f32_dispatch(d, len, backend)
+    softmax_sub_f32_dispatch(d, s, len, max_val, backend) { |kernel, count| yield "Math.softmax_f32/sub", kernel, count }
+    ran = "scalar"
+    done = exp_f32_by_tier(d, d, len, backend) { |kernel| ran = kernel }
+    yield "Math.exp_f32", ran, done
+    exp_f32_scalar(d + done, d + done, len - done) if done < len
+    sum = softmax_sum_f32_dispatch(d, len, backend) { |kernel, count| yield "Math.softmax_f32/sum", kernel, count }
     inv_sum = (1.0_f64 / sum).to_f32
-    softmax_scale_f32_dispatch(d, len, inv_sum, backend)
+    softmax_scale_f32_dispatch(d, len, inv_sum, backend) { |kernel, count| yield "Math.softmax_f32/scale", kernel, count }
   end
 
-  private def self.softmax_max_f64_dispatch(s : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Float64
-    done = 0
-    max_val = -Float64::INFINITY
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 8
-          max_val = softmax_max_f64_avx512(s, len)
-          done = len & ~7
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          max_val = softmax_max_f64_avx2(s, len)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          max_val = softmax_max_f64_sse2(s, len)
-          done = len & ~1
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-          max_val = softmax_max_f64_neon(s, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 4
-          max_val = softmax_max_f64_avx2(s, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 2
-          max_val = softmax_max_f64_sse2(s, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 2
-          max_val = softmax_max_f64_neon(s, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  private def self.softmax_max_f64_dispatch(s : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Float64
+    ran = "scalar"
+    max_val, done = softmax_max_f64_by_tier(s, len, backend) { |kernel| ran = kernel }
+    yield ran, nil
     return Float64::NAN if max_val.nan?
     i = done
     while i < len
@@ -1221,38 +1215,40 @@ module SIMD::Math
     max_val
   end
 
-  private def self.softmax_sub_f64_dispatch(d : Pointer(Float64), s : Pointer(Float64), len : Int32, max_val : Float64, backend : SIMD::Backend) : Nil
-    done = 0
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 8
-          done = softmax_sub_f64_avx512(d, s, len, max_val)
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          done = softmax_sub_f64_avx2(d, s, len, max_val)
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          done = softmax_sub_f64_sse2(d, s, len, max_val)
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-          done = softmax_sub_f64_neon(d, s, len, max_val)
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        done = softmax_sub_f64_avx2(d, s, len, max_val)
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        done = softmax_sub_f64_sse2(d, s, len, max_val)
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        done = softmax_sub_f64_neon(d, s, len, max_val)
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+  # vector of input (docs/PLAN.md D4); yields its suffix first.
+  private def self.softmax_max_f64_by_tier(s : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : {Float64, Int32}
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        {softmax_max_f64_avx512(s, len), len & ~7}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        {softmax_max_f64_avx2(s, len), len & ~3}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        {softmax_max_f64_sse2(s, len), len & ~1}
+      else
+        {-Float64::INFINITY, 0}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        {softmax_max_f64_neon(s, len), len & ~1}
+      else
+        {-Float64::INFINITY, 0}
+      end
+    {% else %}
+      {-Float64::INFINITY, 0}
+    {% end %}
+  end
+
+  private def self.softmax_sub_f64_dispatch(d : Pointer(Float64), s : Pointer(Float64), len : Int32, max_val : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = softmax_sub_f64_by_tier(d, s, len, max_val, backend) { |kernel| ran = kernel }
+    yield ran, done
     i = done
     while i < len
       d[i] = s[i] - max_val
@@ -1260,52 +1256,40 @@ module SIMD::Math
     end
   end
 
-  private def self.softmax_sum_f64_dispatch(d : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Float64
-    done = 0
-    sum = 0.0_f64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 8
-          sum = softmax_sum_f64_avx512(d, len)
-          done = len & ~7
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          sum = softmax_sum_f64_avx2(d, len)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          sum = softmax_sum_f64_sse2(d, len)
-          done = len & ~1
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-          sum = softmax_sum_f64_neon(d, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 4
-          sum = softmax_sum_f64_avx2(d, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 2
-          sum = softmax_sum_f64_sse2(d, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 2
-          sum = softmax_sum_f64_neon(d, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+  # vector of input (docs/PLAN.md D4); yields its suffix first.
+  private def self.softmax_sub_f64_by_tier(d : Pointer(Float64), s : Pointer(Float64), len : Int32, max_val : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        softmax_sub_f64_avx512(d, s, len, max_val)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        softmax_sub_f64_avx2(d, s, len, max_val)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        softmax_sub_f64_sse2(d, s, len, max_val)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        softmax_sub_f64_neon(d, s, len, max_val)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.softmax_sum_f64_dispatch(d : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Float64
+    ran = "scalar"
+    sum, done = softmax_sum_f64_by_tier(d, len, backend) { |kernel| ran = kernel }
+    yield ran, nil
     i = done
     while i < len
       sum += d[i]
@@ -1314,38 +1298,40 @@ module SIMD::Math
     sum
   end
 
-  private def self.softmax_scale_f64_dispatch(d : Pointer(Float64), len : Int32, inv_sum : Float64, backend : SIMD::Backend) : Nil
-    done = 0
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 8
-          done = softmax_scale_f64_avx512(d, len, inv_sum)
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          done = softmax_scale_f64_avx2(d, len, inv_sum)
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          done = softmax_scale_f64_sse2(d, len, inv_sum)
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-          done = softmax_scale_f64_neon(d, len, inv_sum)
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        done = softmax_scale_f64_avx2(d, len, inv_sum)
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        done = softmax_scale_f64_sse2(d, len, inv_sum)
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        done = softmax_scale_f64_neon(d, len, inv_sum)
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+  # vector of input (docs/PLAN.md D4); yields its suffix first.
+  private def self.softmax_sum_f64_by_tier(d : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : {Float64, Int32}
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        {softmax_sum_f64_avx512(d, len), len & ~7}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        {softmax_sum_f64_avx2(d, len), len & ~3}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        {softmax_sum_f64_sse2(d, len), len & ~1}
+      else
+        {0.0_f64, 0}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        {softmax_sum_f64_neon(d, len), len & ~1}
+      else
+        {0.0_f64, 0}
+      end
+    {% else %}
+      {0.0_f64, 0}
+    {% end %}
+  end
+
+  private def self.softmax_scale_f64_dispatch(d : Pointer(Float64), len : Int32, inv_sum : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = softmax_scale_f64_by_tier(d, len, inv_sum, backend) { |kernel| ran = kernel }
+    yield ran, done
     i = done
     while i < len
       d[i] *= inv_sum
@@ -1353,15 +1339,59 @@ module SIMD::Math
     end
   end
 
+  # Runs the best kernel at or below `backend`'s tier, `Auto` from one
+  # vector of input (docs/PLAN.md D4); yields its suffix first.
+  private def self.softmax_scale_f64_by_tier(d : Pointer(Float64), len : Int32, inv_sum : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        softmax_scale_f64_avx512(d, len, inv_sum)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        softmax_scale_f64_avx2(d, len, inv_sum)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        softmax_scale_f64_sse2(d, len, inv_sum)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        softmax_scale_f64_neon(d, len, inv_sum)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
   # Numerically stable, zero-allocation 3-pass vectorized Float64 softmax.
   def self.softmax_f64(dst : Slice(Float64), src : Slice(Float64), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
     validate_unary_f64!(dst, src, backend)
     return if dst.empty?
-    d = dst.to_unsafe
-    s = src.to_unsafe
-    len = dst.size
+    if SIMD::CPU.trace?
+      softmax_f64_traced(dst.to_unsafe, src.to_unsafe, dst.size, backend)
+    else
+      softmax_f64_passes(dst.to_unsafe, src.to_unsafe, dst.size, backend) { }
+    end
+  end
 
-    max_val = softmax_max_f64_dispatch(s, len, backend)
+  # `softmax_f64` while a dispatch sink is installed: one event per pass
+  # (docs/PLAN.md D8). One `trace?` check per call, not one per pass: five
+  # cost 0.95 ns per call at 16 elements on x86-64.
+  @[NoInline]
+  private def self.softmax_f64_traced(d : Pointer(Float64), s : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Nil
+    softmax_f64_passes(d, s, len, backend) { |op, kernel, done| SIMD::CPU.trace_dispatch(op, len, backend, kernel, done) }
+  end
+
+  # Softmax's passes in order; after each selection point runs, yields its
+  # op, the kernel it ran and `done` (nil for the max and sum reductions).
+  private def self.softmax_f64_passes(d : Pointer(Float64), s : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Nil
+    max_val = softmax_max_f64_dispatch(s, len, backend) { |kernel, count| yield "Math.softmax_f64/max", kernel, count }
     unless max_val.finite?
       i = 0
       while i < len
@@ -1371,10 +1401,13 @@ module SIMD::Math
       return
     end
 
-    softmax_sub_f64_dispatch(d, s, len, max_val, backend)
-    exp_f64(dst, dst, backend: backend)
-    sum = softmax_sum_f64_dispatch(d, len, backend)
+    softmax_sub_f64_dispatch(d, s, len, max_val, backend) { |kernel, count| yield "Math.softmax_f64/sub", kernel, count }
+    ran = "scalar"
+    done = exp_f64_by_tier(d, d, len, backend) { |kernel| ran = kernel }
+    yield "Math.exp_f64", ran, done
+    exp_f64_scalar(d + done, d + done, len - done) if done < len
+    sum = softmax_sum_f64_dispatch(d, len, backend) { |kernel, count| yield "Math.softmax_f64/sum", kernel, count }
     inv_sum = 1.0_f64 / sum
-    softmax_scale_f64_dispatch(d, len, inv_sum, backend)
+    softmax_scale_f64_dispatch(d, len, inv_sum, backend) { |kernel, count| yield "Math.softmax_f64/scale", kernel, count }
   end
 end

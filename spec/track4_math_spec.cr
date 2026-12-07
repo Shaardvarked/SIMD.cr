@@ -51,21 +51,17 @@ private def ref_sigmoid_f32(x : Float32) : Float32
   end
 end
 
+# Auto and every explicit backend this CPU accepts, SSE41 and AVX512 included:
+# an explicit backend runs its own tier's kernel at every length (docs/PLAN.md
+# D4).
 private def active_math_backends : Array(SIMD::Backend)
-  list = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
-  {% if flag?(:x86_64) %}
-    list << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
-    list << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-  {% elsif flag?(:aarch64) %}
-    list << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
-  {% end %}
-  list
+  [SIMD::Backend::Auto] + explicit_backends
 end
 
 private def exp_log_ulp_limit(backend : SIMD::Backend) : UInt32
   return 1_u32 if backend.scalar?
   {% if flag?(:x86_64) %}
-    if backend.auto?
+    if backend.auto? || backend.avx512?
       return SIMD::CPU.avx512? || SIMD::CPU.fma? ? 1_u32 : 3_u32
     elsif backend.avx2?
       return SIMD::CPU.fma? ? 1_u32 : 3_u32
@@ -80,7 +76,7 @@ end
 private def tanh_sigmoid_ulp_limit(backend : SIMD::Backend) : UInt32
   return 2_u32 if backend.scalar?
   {% if flag?(:x86_64) %}
-    if backend.auto?
+    if backend.auto? || backend.avx512?
       return SIMD::CPU.avx512? || SIMD::CPU.fma? ? 2_u32 : 3_u32
     elsif backend.avx2?
       return SIMD::CPU.fma? ? 2_u32 : 3_u32

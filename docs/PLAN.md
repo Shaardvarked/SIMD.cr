@@ -1,9 +1,9 @@
 # Current Execution Plan: x86 tier layout and explicit-tier dispatch
 
 > **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
-> pure move) and B0–B2 are on `main`. B3, the utf8 pilot, is done on its
-> branch; it changed D8's call-site pattern (the trace runs out of line).
-> B4 (math) is next.**
+> pure move) and B0–B3 are on `main`; B3, the utf8 pilot, changed D8's
+> call-site pattern (the trace runs out of line). B4 (math) is done on its
+> branch. B5 (norm) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -744,6 +744,9 @@ rungs with tier ≤ `t` whose predicate holds, in table order:
 `max + 1`; runtime bounds such as `SIMD::CPU.l1d_bytes // bytes_per_element`
 are evaluated at run time), and a long length of at least twice the largest
 `W` and above every `min`. Both sides of every boundary are tested (R1).
+An operation that returns before dispatch on empty input (math, B4) has
+`selects_empty: false`: at length 0 the spec requires that the call emits no
+event at all.
 
 **Assertions**, for each backend in `[Auto] + explicit_backends` (D7) and each
 length, with the call inside `SIMD::CPU.capture_dispatch { … }` (D8):
@@ -953,6 +956,13 @@ A site whose kernels report `done` has its traced copy report and return
 `done`, and the scalar tail after it is shared:
 `done = SIMD::CPU.trace? ? exp_f32_traced(d, s, len, backend) : exp_f32_by_tier(d, s, len, backend) { }`.
 
+A multi-pass operation checks `trace?` once per call, not once per pass: its
+passes run in one yielding method, which yields each selection point's op,
+kernel and `done` after it runs; the public method calls it with an empty
+block, or through one out-of-line copy that reports each event (B4's
+`softmax_f32`). With a check per pass, softmax's five cost 0.95 ns per call
+at 16 elements on CI's Emerald Rapids runner (22.38 to 23.34 ns).
+
 **Why out of line** (measured in B3, `UTF8.valid?` at `n = 16`): with the
 report after the kernel in the same method, the kernel call is no longer a
 tail call, and the method keeps `len`, `backend` and `ran` in callee-saved
@@ -965,7 +975,13 @@ entry whenever the method can reach a trace call. With the out-of-line copy
 the untraced path saves the same registers as before conversion (on x86-64
 only the frame pointer, and every kernel call is a tail call): 7.80 ns on
 x86-64 and 4.83 ns on AArch64. (The conversion alone
-ran at 7.18 and 4.42 ns; the `trace?` check takes that gain back.)
+ran at 7.18 and 4.42 ns; the `trace?` check takes that gain back.) In B4, over
+five CI runners (Ice Lake, Zen 3, Zen 4, AArch64) at 16 elements, the check
+cost `exp_f32` 0 to 0.3 ns and the once-per-call `softmax_f32` 0 to 0.8 ns
+(2.6% on Ice Lake, none on Zen 4 or AArch64). The conversion alone, with no
+check, moved `exp_f32` by +1.1 ns on Zen 3 and `softmax_f32` by -0.6 ns:
+code placement in an inlined benchmark loop moves timings by as much as the
+check does.
 
 The line format is `simd: <op> n=<n> backend=<requested> ran=<suffix>
 done=<count or ->`, diagnostic and not a stable interface (the README says
