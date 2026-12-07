@@ -7,6 +7,9 @@ require "./core"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/compress"
+  require "./backends/x86/sse2/compress"
+  require "./backends/x86/avx2/compress"
+  require "./backends/x86/avx512/compress"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/compress"
 {% end %}
