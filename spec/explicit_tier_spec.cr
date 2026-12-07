@@ -1,0 +1,414 @@
+require "./spec_helper"
+
+# The explicit-tier oracle (docs/PLAN.md D5). For each converted operation, a
+# row restates the ladder of kernels its dispatcher may run, written from the
+# operation's documented policy and never generated from the dispatch code.
+# `expected` derives the kernel a call must run from a row, a length, a
+# backend and the live CPU predicates, so every SIMD_DISABLE_FEATURES mask is
+# covered; `violations` compares a call's dispatch events (D8) with it.
+module ExplicitTier
+  # The tier (D4) of every kernel suffix a dispatch event may name. A suffix
+  # missing here is a violation: a new kernel name is placed in a tier before
+  # any row may name it.
+  SUFFIX_TIERS = {
+    "scalar"       => 0,
+    "sse2"         => 1,
+    "sse41"        => 2,
+    "avx2"         => 3,
+    "avx2_vnni"    => 3,
+    "avx512"       => 4,
+    "avx512_ext"   => 4,
+    "avx512_vnni"  => 4,
+    "neon"         => 1,
+    "neon_dotprod" => 1,
+    "neon_i8mm"    => 1,
+  }
+
+  # One kernel of a dispatch ladder; a row lists them in the dispatcher's
+  # order. `predicate` is the kernel's complete CPU requirement (D4),
+  # evaluated live. `w` is its vector block in elements, for the progress
+  # check. `auto_min`/`auto_max` bound the lengths at which Auto takes it (nil:
+  # unbounded on that side). `explicit_min` is a floor kept for explicit
+  # requests (nil except D9's FP16 exception). An `auto_only` rung is an Auto
+  # detour to a lower tier or to Scalar, which explicit requests skip.
+  record Rung, suffix : String, tier : Int32, predicate : Proc(Bool), w : Int32,
+    auto_min : Int32? = nil, auto_max : Int32? = nil, explicit_min : Int32? = nil, auto_only : Bool = false do
+    def auto_window?(n : Int32) : Bool
+      if min = auto_min
+        return false if n < min
+      end
+      if max = auto_max
+        return false if n > max
+      end
+      true
+    end
+
+    def explicit_allowed?(n : Int32) : Bool
+      return false if auto_only
+      if min = explicit_min
+        return false if n < min
+      end
+      true
+    end
+  end
+
+  enum Shape
+    # Auto runs the first rung whose window holds `n`; otherwise scalar.
+    FallThrough
+    # Auto selects a rung by CPU alone, then a length guard decides: inside
+    # the rung's window it runs, outside it the row's `short` result does.
+    SelectThenGuard
+  end
+
+  # A converted operation, or one pass of a multi-pass operation (`op` is
+  # then `<operation>/<pass>`). `call` runs it on an eligible input of length
+  # `n` with the given backend.
+  class OpRow
+    getter op : String
+    getter rungs : Array(Rung)
+    getter call : Proc(Int32, SIMD::Backend, Nil)
+    getter shape : Shape
+    getter short : String
+
+    def initialize(@op : String, @rungs : Array(Rung), @call : Proc(Int32, SIMD::Backend, Nil),
+                   @shape : Shape = Shape::FallThrough, @short : String = "scalar")
+    end
+  end
+
+  # The kernel a call must run. Candidates are the rungs whose tier is at
+  # most the backend's and whose predicate holds, in the row's order. Auto
+  # applies the length windows (by the row's shape); an explicit backend takes
+  # the first candidate it is allowed, whatever the length (D4.2).
+  def self.expected(row : OpRow, n : Int32, backend : SIMD::Backend) : String
+    t = SIMD::CPU.tier(backend)
+    candidates = row.rungs.select { |rung| rung.tier <= t && rung.predicate.call }
+    if backend.auto?
+      case row.shape
+      in .fall_through?
+        candidates.find(&.auto_window?(n)).try(&.suffix) || "scalar"
+      in .select_then_guard?
+        if first = candidates.first?
+          first.auto_window?(n) ? first.suffix : row.short
+        else
+          "scalar"
+        end
+      end
+    else
+      candidates.find(&.explicit_allowed?(n)).try(&.suffix) || "scalar"
+    end
+  end
+
+  # 0, 1, both sides of every window edge, and a long length of at least
+  # twice the widest block and above every floor.
+  def self.lengths(row : OpRow) : Array(Int32)
+    list = [0, 1]
+    row.rungs.each do |rung|
+      [rung.auto_min, rung.auto_max, rung.explicit_min].each do |edge|
+        list.push(edge - 1, edge, edge + 1) if edge
+      end
+    end
+    list << long_length(row)
+    list.select { |n| n >= 0 }.uniq.sort
+  end
+
+  def self.long_length(row : OpRow) : Int32
+    widest = row.rungs.max_of?(&.w) || 1
+    floor = row.rungs.max_of? { |rung| Math.max(rung.auto_min || 0, rung.explicit_min || 0) } || 0
+    Math.max(2 * widest, floor + 1) + widest + 3
+  end
+
+  # Everything wrong with the events one call of `row` emitted at length `n`
+  # with `backend`. Empty when the call ran the expected kernel, once, and
+  # nothing above the backend's tier.
+  def self.violations(row : OpRow, n : Int32, backend : SIMD::Backend, events : Array(SIMD::CPU::DispatchEvent)) : Array(String)
+    found = [] of String
+    where = "#{row.op} n=#{n} backend=#{backend}"
+    t = SIMD::CPU.tier(backend)
+    primary = events.select { |event| event.op == row.op }
+    want = expected(row, n, backend)
+
+    # 1. Selection: the row's event names the expected kernel, exactly.
+    if primary.size != 1
+      found << "#{where}: #{primary.size} events named #{row.op}, expected 1"
+    elsif primary[0].ran != want
+      found << "#{where}: ran #{primary[0].ran}, expected #{want}"
+    end
+
+    # 2. The ceiling covers every event of the call, helpers included.
+    events.each do |event|
+      if event.requested != backend
+        found << "#{where}: event #{event.op} reports backend=#{event.requested}"
+      end
+      tier = SUFFIX_TIERS[event.ran]?
+      if tier.nil?
+        found << "#{where}: event #{event.op} ran #{event.ran.inspect}, which has no tier in SUFFIX_TIERS"
+      elsif tier > t
+        found << "#{where}: event #{event.op} ran #{event.ran} (tier #{tier}) above #{backend} (tier #{t})"
+      end
+    end
+
+    # 3. Progress, only where the kernel reports it, at the long length.
+    if primary.size == 1 && n == long_length(row)
+      event = primary[0]
+      if (done = event.done) && (rung = row.rungs.find { |r| r.suffix == event.ran }) && done < rung.w
+        found << "#{where}: #{event.ran} reported done=#{done}, less than one #{rung.w}-element block"
+      end
+    end
+
+    # 4. Explicit Scalar runs no kernel at all.
+    if backend.scalar? && (kernel = events.find { |event| event.ran != "scalar" })
+      found << "#{where}: Scalar ran #{kernel.ran} in #{kernel.op}"
+    end
+    found
+  end
+
+  # Runs `row` at each of its lengths with Auto and every explicit backend
+  # this CPU accepts, and returns every violation.
+  def self.check(row : OpRow) : Array(String)
+    found = [] of String
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+      lengths(row).each do |n|
+        events = SIMD::CPU.capture_dispatch { row.call.call(n, backend) }
+        found.concat(violations(row, n, backend, events))
+      end
+    end
+    found
+  end
+end
+
+private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
+  SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
+end
+
+private def noop_call : Proc(Int32, SIMD::Backend, Nil)
+  ->(n : Int32, backend : SIMD::Backend) { nil }
+end
+
+private ALWAYS = -> { true }
+
+# x86-64 rungs whose predicates always hold, so expectations depend only on
+# tiers and lengths. `CPU.tier` is defined for every backend, supported or not.
+private def x86_ladder_row(op = "Synthetic.op") : ExplicitTier::OpRow
+  ExplicitTier::OpRow.new(op, [
+    ExplicitTier::Rung.new("avx512", 4, ALWAYS, 16, auto_min: 64),
+    ExplicitTier::Rung.new("avx2", 3, ALWAYS, 8, auto_min: 16),
+    ExplicitTier::Rung.new("sse2", 1, ALWAYS, 4, auto_min: 4),
+  ], noop_call)
+end
+
+describe "explicit-tier oracle" do
+  describe "SIMD::CPU.tier" do
+    it "orders the backends by tier and gives Auto its architecture's top" do
+      SIMD::CPU.tier(SIMD::Backend::Scalar).should eq(0)
+      SIMD::CPU.tier(SIMD::Backend::SSE2).should eq(1)
+      SIMD::CPU.tier(SIMD::Backend::SSE41).should eq(2)
+      SIMD::CPU.tier(SIMD::Backend::AVX2).should eq(3)
+      SIMD::CPU.tier(SIMD::Backend::AVX512).should eq(4)
+      SIMD::CPU.tier(SIMD::Backend::NEON).should eq(1)
+      {% if flag?(:x86_64) %}
+        SIMD::CPU.tier(SIMD::Backend::Auto).should eq(4)
+      {% elsif flag?(:aarch64) %}
+        SIMD::CPU.tier(SIMD::Backend::Auto).should eq(1)
+      {% end %}
+    end
+  end
+
+  describe "SIMD::CPU.capture_dispatch" do
+    it "records events in order, with done or nil, and restores the previous sink" do
+      before = SIMD::CPU.trace?
+      inner = [] of SIMD::CPU::DispatchEvent
+      outer = SIMD::CPU.capture_dispatch do
+        SIMD::CPU.trace?.should be_true
+        SIMD::CPU.trace_dispatch("A.first", 5, SIMD::Backend::Auto, "scalar", 5)
+        inner = SIMD::CPU.capture_dispatch do
+          SIMD::CPU.trace_dispatch("B.nested", 3_i64, SIMD::Backend::Scalar, "scalar")
+        end
+        SIMD::CPU.trace_dispatch("A.second", 9, SIMD::Backend::SSE2, "sse2")
+      end
+      SIMD::CPU.trace?.should eq(before)
+      outer.map(&.op).should eq(["A.first", "A.second"])
+      outer[0].done.should eq(5)
+      outer[1].done.should be_nil
+      inner.map(&.op).should eq(["B.nested"])
+      inner[0].n.should eq(3)
+    end
+
+    it "restores the previous sink when the block raises" do
+      before = SIMD::CPU.trace?
+      expect_raises(Exception, "boom") do
+        SIMD::CPU.capture_dispatch { raise "boom" }
+      end
+      SIMD::CPU.trace?.should eq(before)
+    end
+
+    it "formats the SIMD_TRACE_DISPATCH line" do
+      SIMD::CPU.format_event(tier_event("Math.exp_f32", 100, SIMD::Backend::AVX2, "avx2", 96))
+        .should eq("simd: Math.exp_f32 n=100 backend=AVX2 ran=avx2 done=96")
+      SIMD::CPU.format_event(tier_event("UTF8.valid?", 7, SIMD::Backend::Auto, "scalar"))
+        .should eq("simd: UTF8.valid? n=7 backend=Auto ran=scalar done=-")
+    end
+  end
+
+  describe "ExplicitTier.expected" do
+    it "caps an explicit backend at its tier and ignores Auto's windows" do
+      row = x86_ladder_row
+      ExplicitTier.expected(row, 1, SIMD::Backend::AVX512).should eq("avx512")
+      ExplicitTier.expected(row, 1, SIMD::Backend::AVX2).should eq("avx2")
+      ExplicitTier.expected(row, 1, SIMD::Backend::SSE41).should eq("sse2")
+      ExplicitTier.expected(row, 0, SIMD::Backend::SSE2).should eq("sse2")
+      ExplicitTier.expected(row, 1000, SIMD::Backend::Scalar).should eq("scalar")
+    end
+
+    it "skips a rung whose predicate does not hold, at every backend" do
+      row = ExplicitTier::OpRow.new("Synthetic.op", [
+        ExplicitTier::Rung.new("avx512_vnni", 4, -> { false }, 16),
+        ExplicitTier::Rung.new("avx512", 4, ALWAYS, 16),
+      ], noop_call)
+      ExplicitTier.expected(row, 100, SIMD::Backend::AVX512).should eq("avx512")
+    end
+
+    it "applies Auto's windows in a fall-through ladder" do
+      # Tier-1 rungs, so Auto's expectations are the same on every architecture.
+      row = ExplicitTier::OpRow.new("Synthetic.op", [
+        ExplicitTier::Rung.new("neon_dotprod", 1, ALWAYS, 16, auto_min: 64),
+        ExplicitTier::Rung.new("neon", 1, ALWAYS, 4, auto_min: 4, auto_max: 32),
+      ], noop_call)
+      ExplicitTier.expected(row, 3, SIMD::Backend::Auto).should eq("scalar")
+      ExplicitTier.expected(row, 4, SIMD::Backend::Auto).should eq("neon")
+      ExplicitTier.expected(row, 32, SIMD::Backend::Auto).should eq("neon")
+      ExplicitTier.expected(row, 33, SIMD::Backend::Auto).should eq("scalar")
+      ExplicitTier.expected(row, 64, SIMD::Backend::Auto).should eq("neon_dotprod")
+      ExplicitTier.expected(row, 3, SIMD::Backend::NEON).should eq("neon_dotprod")
+    end
+
+    it "gives Auto the row's short result outside a select-then-guard rung's window" do
+      row = ExplicitTier::OpRow.new("Synthetic.op", [
+        ExplicitTier::Rung.new("neon_i8mm", 1, ALWAYS, 16, auto_min: 64),
+        ExplicitTier::Rung.new("neon", 1, ALWAYS, 16),
+      ], noop_call, shape: ExplicitTier::Shape::SelectThenGuard)
+      ExplicitTier.expected(row, 63, SIMD::Backend::Auto).should eq("scalar")
+      ExplicitTier.expected(row, 64, SIMD::Backend::Auto).should eq("neon_i8mm")
+      ExplicitTier.expected(row, 63, SIMD::Backend::NEON).should eq("neon_i8mm")
+    end
+
+    it "lets Auto take a detour that explicit requests skip, and keeps an explicit floor" do
+      row = ExplicitTier::OpRow.new("Synthetic.op", [
+        ExplicitTier::Rung.new("sse2", 1, ALWAYS, 4, auto_max: 15, auto_only: true),
+        ExplicitTier::Rung.new("avx512", 4, ALWAYS, 32, explicit_min: 32),
+        ExplicitTier::Rung.new("avx2", 3, ALWAYS, 8),
+      ], noop_call)
+      ExplicitTier.expected(row, 8, SIMD::Backend::SSE2).should eq("scalar")
+      ExplicitTier.expected(row, 8, SIMD::Backend::AVX512).should eq("avx2")
+      ExplicitTier.expected(row, 32, SIMD::Backend::AVX512).should eq("avx512")
+      ExplicitTier.expected(row, 8, SIMD::Backend::AVX2).should eq("avx2")
+    end
+  end
+
+  describe "ExplicitTier.lengths" do
+    it "covers 0, 1, both sides of every edge, and a long length past every floor" do
+      row = x86_ladder_row
+      lengths = ExplicitTier.lengths(row)
+      [0, 1, 3, 4, 5, 15, 16, 17, 63, 64, 65].each { |n| lengths.should contain(n) }
+      long = ExplicitTier.long_length(row)
+      lengths.max.should eq(long)
+      long.should be >= 2 * 16
+      long.should be > 64
+    end
+  end
+
+  describe "ExplicitTier.violations" do
+    it "accepts a call that ran the expected kernel and nothing above its tier" do
+      row = x86_ladder_row
+      long = ExplicitTier.long_length(row)
+      events = [
+        tier_event("Synthetic.helper", long, SIMD::Backend::AVX2, "sse2"),
+        tier_event("Synthetic.op", long, SIMD::Backend::AVX2, "avx2", long - 3),
+      ]
+      ExplicitTier.violations(row, long, SIMD::Backend::AVX2, events).should be_empty
+    end
+
+    # Negative controls (D5): each must be reported.
+    it "reports a primary event at a lower tier than expected" do
+      row = x86_ladder_row
+      events = [tier_event("Synthetic.op", 20, SIMD::Backend::AVX2, "sse2")]
+      ExplicitTier.violations(row, 20, SIMD::Backend::AVX2, events)
+        .should eq(["Synthetic.op n=20 backend=AVX2: ran sse2, expected avx2"])
+    end
+
+    it "reports a helper event above the requested tier" do
+      row = x86_ladder_row
+      events = [
+        tier_event("Synthetic.op", 20, SIMD::Backend::AVX2, "avx2"),
+        tier_event("Synthetic.helper", 20, SIMD::Backend::AVX2, "avx512"),
+      ]
+      ExplicitTier.violations(row, 20, SIMD::Backend::AVX2, events)
+        .should eq(["Synthetic.op n=20 backend=AVX2: event Synthetic.helper ran avx512 (tier 4) above AVX2 (tier 3)"])
+    end
+
+    it "reports a missing or repeated primary event" do
+      row = x86_ladder_row
+      ExplicitTier.violations(row, 20, SIMD::Backend::AVX2, [] of SIMD::CPU::DispatchEvent)
+        .should eq(["Synthetic.op n=20 backend=AVX2: 0 events named Synthetic.op, expected 1"])
+      twice = [tier_event("Synthetic.op", 20, SIMD::Backend::AVX2, "avx2")] * 2
+      ExplicitTier.violations(row, 20, SIMD::Backend::AVX2, twice)
+        .should eq(["Synthetic.op n=20 backend=AVX2: 2 events named Synthetic.op, expected 1"])
+    end
+
+    it "reports a kernel suffix with no tier" do
+      row = x86_ladder_row
+      events = [tier_event("Synthetic.op", 20, SIMD::Backend::AVX2, "avx2"), tier_event("Synthetic.helper", 20, SIMD::Backend::AVX2, "avx3")]
+      ExplicitTier.violations(row, 20, SIMD::Backend::AVX2, events)
+        .should eq([%(Synthetic.op n=20 backend=AVX2: event Synthetic.helper ran "avx3", which has no tier in SUFFIX_TIERS)])
+    end
+
+    it "reports an event whose backend is not the call's" do
+      row = x86_ladder_row
+      events = [tier_event("Synthetic.op", 20, SIMD::Backend::AVX512, "avx2")]
+      ExplicitTier.violations(row, 20, SIMD::Backend::AVX2, events)
+        .should eq(["Synthetic.op n=20 backend=AVX2: event Synthetic.op reports backend=AVX512"])
+    end
+
+    it "reports a kernel that did less than one block at the long length" do
+      row = x86_ladder_row
+      long = ExplicitTier.long_length(row)
+      events = [tier_event("Synthetic.op", long, SIMD::Backend::AVX2, "avx2", 7)]
+      ExplicitTier.violations(row, long, SIMD::Backend::AVX2, events)
+        .should eq(["Synthetic.op n=#{long} backend=AVX2: avx2 reported done=7, less than one 8-element block"])
+    end
+
+    it "reports any kernel under explicit Scalar" do
+      row = x86_ladder_row
+      events = [
+        tier_event("Synthetic.op", 20, SIMD::Backend::Scalar, "scalar"),
+        tier_event("Synthetic.helper", 20, SIMD::Backend::Scalar, "sse2"),
+      ]
+      ExplicitTier.violations(row, 20, SIMD::Backend::Scalar, events).should eq([
+        "Synthetic.op n=20 backend=Scalar: event Synthetic.helper ran sse2 (tier 1) above Scalar (tier 0)",
+        "Synthetic.op n=20 backend=Scalar: Scalar ran sse2 in Synthetic.helper",
+      ])
+    end
+  end
+
+  describe "ExplicitTier.check" do
+    # A synthetic dispatcher with no length policy, called through
+    # capture_dispatch like a converted operation.
+    it "passes a dispatcher that follows the rule and fails one that ignores the tier" do
+      rungs = [
+        ExplicitTier::Rung.new("avx2", 3, ALWAYS, 8),
+        ExplicitTier::Rung.new("sse2", 1, ALWAYS, 4),
+      ]
+      follows = ExplicitTier::OpRow.new("Synthetic.follows", rungs, ->(n : Int32, backend : SIMD::Backend) {
+        t = SIMD::CPU.tier(backend)
+        ran = t >= 3 ? "avx2" : t >= 1 ? "sse2" : "scalar"
+        SIMD::CPU.trace_dispatch("Synthetic.follows", n, backend, ran, ran == "scalar" ? nil : n)
+      })
+      ignores = ExplicitTier::OpRow.new("Synthetic.ignores", rungs, ->(n : Int32, backend : SIMD::Backend) {
+        SIMD::CPU.trace_dispatch("Synthetic.ignores", n, backend, "avx2", n)
+      })
+      ExplicitTier.check(follows).should be_empty
+      found = ExplicitTier.check(ignores)
+      found.should contain("Synthetic.ignores n=0 backend=Scalar: ran avx2, expected scalar")
+      found.any?(&.includes?("above Scalar (tier 0)")).should be_true
+    end
+  end
+end

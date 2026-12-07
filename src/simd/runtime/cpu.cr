@@ -316,7 +316,7 @@ module SIMD::CPU
       when "arm_bf16"                                                                                                         then result &= ~Feature::BF16
       when "fp16"                                                                                                             then result &= ~(Feature::AVX512FP16 | Feature::FP16)
       when "bf16"                                                                                                             then result &= ~(Feature::AVX512BF16 | Feature::BF16)
-        # Intentional: sse41/ssse3 do NOT cascade to AVX2/AVX512 (required by verify_r62_small_ops_trace.mjs).
+        # Intentional: sse41/ssse3 do NOT cascade to AVX2/AVX512: each token removes only what it names.
       when "ssse3"                     then result &= ~(Feature::SSSE3 | Feature::SSE41)
       when "sse41", "sse4.1", "sse4_1" then result &= ~Feature::SSE41
         # Intentional: POPCNT and BMI2 are independent scalar GPR features and are preserved under "sse2" (use "all" or explicit tokens to clear them too).
@@ -555,5 +555,71 @@ module SIMD::CPU
 
   def self.validate!(backend : SIMD::Backend) : Nil
     raise ArgumentError.new("unsupported SIMD backend for this CPU/OS: #{backend}") unless supported?(backend)
+  end
+
+  # The tier of `backend`: `Scalar` 0; `SSE2` 1, `SSE41` 2, `AVX2` 3 and
+  # `AVX512` 4 on x86-64; `NEON` 1 on AArch64. `Auto` is the highest tier of
+  # the architecture this code was built for. An explicit backend caps a
+  # converted operation at its tier: the operation runs its best kernel whose
+  # tier is at most this one and whose own CPU requirement holds.
+  def self.tier(backend : SIMD::Backend) : Int32
+    case backend
+    in .auto?
+      {% if flag?(:x86_64) %} 4 {% elsif flag?(:aarch64) %} 1 {% else %} 0 {% end %}
+    in .scalar? then 0
+    in .sse2?   then 1
+    in .sse41?  then 2
+    in .avx2?   then 3
+    in .avx512? then 4
+    in .neon?   then 1
+    end
+  end
+
+  # One dispatch event: which kernel one selection point chose for one call.
+  # `ran` is that kernel's suffix (`"avx2_fma"`), or `"scalar"`. `done` is
+  # the number of elements the kernel reported processing before the caller's
+  # scalar tail, or nil where its return value is not that count.
+  record DispatchEvent, op : String, n : Int32, requested : SIMD::Backend, ran : String, done : Int32?
+
+  # Receives each dispatch event while installed.
+  alias DispatchSink = Proc(DispatchEvent, Nil)
+
+  # :nodoc: The line `SIMD_TRACE_DISPATCH=1` prints for an event. Diagnostic,
+  # not a stable interface.
+  def self.format_event(event : DispatchEvent) : String
+    "simd: #{event.op} n=#{event.n} backend=#{event.requested} ran=#{event.ran} done=#{event.done || "-"}"
+  end
+
+  # SIMD_TRACE_DISPATCH=1 installs a sink that prints each event on STDERR.
+  @@dispatch_sink : DispatchSink? = ENV["SIMD_TRACE_DISPATCH"]? == "1" ? ->(event : DispatchEvent) { STDERR.puts(SIMD::CPU.format_event(event)) } : nil
+
+  # True while a sink is installed (`SIMD_TRACE_DISPATCH=1`, or inside
+  # `capture_dispatch`). A selection point checks it before reporting, so
+  # tracing off costs a class-variable load and a nil check.
+  def self.trace? : Bool
+    !@@dispatch_sink.nil?
+  end
+
+  # :nodoc: Called by a selection point after its kernel returns, only when
+  # `trace?` is true.
+  def self.trace_dispatch(op : String, n : Int, requested : SIMD::Backend, ran : String, done : Int? = nil) : Nil
+    if sink = @@dispatch_sink
+      sink.call(DispatchEvent.new(op, n.to_i32, requested, ran, done.try(&.to_i32)))
+    end
+  end
+
+  # :nodoc: Spec helper: runs the block with a sink that records its events
+  # instead of printing them, then restores the previous sink. Not
+  # thread-safe; specs run on one fiber.
+  def self.capture_dispatch(& : ->) : Array(DispatchEvent)
+    events = [] of DispatchEvent
+    previous = @@dispatch_sink
+    @@dispatch_sink = ->(event : DispatchEvent) { events << event; nil }
+    begin
+      yield
+    ensure
+      @@dispatch_sink = previous
+    end
+    events
   end
 end

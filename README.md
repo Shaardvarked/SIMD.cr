@@ -251,6 +251,16 @@ All **55** supported tokens from `src/simd/runtime/cpu.cr`:
 | **Cross-Architecture**           | `fp16`                                                                                                             | Clears both AVX-512FP16 and AArch64 FP16                                                            |
 |                                  | `bf16`                                                                                                             | Clears both AVX-512BF16 and AArch64 BF16                                                            |
 
+### Tracing which kernel runs (`SIMD_TRACE_DISPATCH`)
+
+Set `SIMD_TRACE_DISPATCH=1` to print one line on STDERR each time an operation picks a kernel:
+
+```text
+simd: Math.exp_f32 n=1000 backend=AVX2 ran=avx2_fma done=992
+```
+
+`ran` names the kernel the operation chose, or `scalar`; `done` is how many elements that kernel processed before the scalar tail, or `-` where the kernel does not report it. The line is for diagnosis, not a stable interface. Operations report once their dispatch moves to per-call tiers, domain by domain; until then they print nothing. With the variable unset, the check costs a class-variable load and a nil test per call.
+
 ---
 
 ## Contracts & Safety Invariants
