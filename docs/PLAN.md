@@ -478,7 +478,8 @@ build (installed by mise) is universal, and its embedded `libgc.a` and
 The whole debug suite (`SIMD_SKIP_COMPILE_PROBES=1`) under Rosetta: 1,219
 examples, 2 failures, spec run time 1:57 (warm cache). Both failures are N4:
 `track2_bitops_shifts_spec.cr:508`, and `track4_norm_spec.cr:714`, whose child
-process re-runs that spec under masks. Without `CC`, five more examples (the
+process re-ran that spec under masks (its `-e matches` selected every spec
+file's "matches" examples; it now reruns only its own file's). Without `CC`, five more examples (the
 ones that spawn `crystal build`) failed to link. Rosetta gives no AVX-512, GFNI, VPCLMULQDQ or AVX-VNNI,
 and it is a translator with at least one defect (N4): native x86 (CI, the
 sandbox) stays the authority, and Rosetta results are development evidence.

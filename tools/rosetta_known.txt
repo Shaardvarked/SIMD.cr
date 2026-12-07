@@ -14,6 +14,3 @@
 # where x86 shifts every bit out. Reproducer:
 #   tools/rosetta_x86.sh crystal run tools/probes/rosetta/variable_shift.cr
 spec/track2_bitops_shifts_spec.cr:508  N4  variable 64-bit shifts with counts of 2**32 and above
-# The norm example's child process re-runs every example named "matches..." in
-# the same binary; in a whole-suite run that includes the N4 example above.
-spec/track4_norm_spec.cr:714  N4  child re-runs track2_bitops_shifts_spec.cr:508 in whole-suite runs

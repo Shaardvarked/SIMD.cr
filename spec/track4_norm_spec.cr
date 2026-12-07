@@ -53,6 +53,10 @@ private def ref_layernorm_f64(src : Slice(Float64), weight : Slice(Float64)?, bi
   end
 end
 
+# The fallback-tier example at the end reruns this binary on this file's
+# "matches" examples. `-e matches` alone would also select every "matches"
+# example of the other spec files built with this one (a whole-suite run).
+private TRACK4_NORM_SPEC_LINE = __LINE__ + 1
 describe SIMD::Math do
   describe "rmsnorm_f32" do
     it "matches Float64 reference across lengths 0..135 and 1025 on all backends with and without weight" do
@@ -723,7 +727,7 @@ describe SIMD::Math do
           err_io = IO::Memory.new
           status = Process.run(
             exe,
-            args: ["-e", "matches"],
+            args: ["--location", "#{__FILE__}:#{TRACK4_NORM_SPEC_LINE}", "-e", "matches"],
             env: {"SIMD_DISABLE_FEATURES" => mask, "TRACK4_NORM_SUBPROC" => "1"},
             output: out_io,
             error: err_io
