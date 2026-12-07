@@ -24,6 +24,9 @@ require "./core"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/half_float"
+  require "./backends/x86/sse2/half_float"
+  require "./backends/x86/avx2/half_float"
+  require "./backends/x86/avx512/half_float"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/half_float"
 {% end %}
