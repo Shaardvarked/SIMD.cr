@@ -11,6 +11,9 @@ require "./core"
 
 {% if flag?(:x86_64) %}
   require "./backends/x86/quant"
+  require "./backends/x86/sse2/quant"
+  require "./backends/x86/avx2/quant"
+  require "./backends/x86/avx512/quant"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/quant"
 {% end %}
