@@ -256,7 +256,7 @@ private module R78Probe
   REPO_ROOT = File.expand_path("..", __DIR__)
   SRC_PATH  = File.join(REPO_ROOT, "src")
 
-  def self.run_crystal(args : Array(String), code : String) : {Int32, String, String}
+  def self.run_crystal(args : Array(String), code : String, extra_env = {} of String => String) : {Int32, String, String}
     tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
     Dir.mkdir_p(tmp_dir)
     path = File.join(tmp_dir, "r78_probe_#{Random.rand(1_000_000_000)}.cr")
@@ -264,7 +264,7 @@ private module R78Probe
     begin
       cp_io = IO::Memory.new
       Process.run("crystal", ["env", "CRYSTAL_PATH"], output: cp_io)
-      env = {"CRYSTAL_PATH" => "#{SRC_PATH}#{Process::PATH_DELIMITER}#{cp_io.to_s.strip}"}
+      env = {"CRYSTAL_PATH" => "#{SRC_PATH}#{Process::PATH_DELIMITER}#{cp_io.to_s.strip}"}.merge(extra_env)
       stdout = IO::Memory.new
       stderr = IO::Memory.new
       status = Process.run("crystal", CompileProbe.args(args + [path]), env: env, output: stdout, error: stderr)
@@ -719,7 +719,10 @@ describe "R78 Track A: Float Early-Exit Match, clamp Sugar, and Opt-In fuse_fma"
             end
           end
         CR
-          status, stdout, stderr = R78Probe.run_crystal(["build", "--no-codegen"], code)
+          # Pin the default register file: the nested build inherits the
+          # environment, and under SIMD_TEST_HIGH_REGISTERS=1 (the checkpoint's
+          # high-registers step) the kernel is renumbered to zmm16+ by design.
+          status, stdout, stderr = R78Probe.run_crystal(["build", "--no-codegen"], code, {"SIMD_TEST_HIGH_REGISTERS" => "0"})
           status.should eq(0), "direct_k1 probe failed: #{stderr}"
           stdout.should contain("clobbers ")
           stdout.should contain(",k1,")
