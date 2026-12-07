@@ -20,7 +20,10 @@ Each block of work gets a decision-complete implementation plan in [PLAN.md](PLA
 
 ## Known-red baseline
 
-The suite is green on aarch64 in both the masked and unmasked runs.
+The suite is green on aarch64 in both the masked and unmasked runs, and every
+CI job passes as of run 47734628416: x86-64 Linux (one `verify` job on an
+AVX-512 machine, the other and `checkpoint` on AVX2 only), macOS on Apple
+Silicon (M1) and Intel, Windows x86-64, and AArch64 Linux.
 
 ---
 
@@ -64,6 +67,13 @@ op and remove the domain from this table as it lands.
 to L1-resident sizes, an explicit `AVX512` request should bypass the *size*
 threshold (that is what explicit means) but must not bypass CPU/OS feature
 validation.
+
+**Hardware.** GitHub's `ubuntu-latest` runners vary per job. In run 47733417558
+both `verify` jobs landed on AVX-512 machines (one with AVX512FP16, one
+without) and the `checkpoint` job on one with AVX2 only; every job prints
+`SIMD::CPU.features` first. CI therefore executes these kernels only by chance.
+For a deterministic run, use `node tools/remote_check.mjs avx512` on a known
+AVX-512 machine.
 
 **Done when:** `backend: SIMD::Backend::AVX512` runs an AVX-512 kernel for every
 op in the domain, verified by disassembly or by a tier-reporting hook (P1-2).
@@ -214,7 +224,7 @@ other hosts they are covered at push time.
 | Full | `bash tools/verify.sh` | Before push or release, on any host |
 | Full, x86-64 only | `node tools/verify_checkpoint.mjs`, which also runs the five x86 guard-page runners (`tools/run_{p04b,r44_r72,track2,track3,track4}_guards.mjs`, built with `--mcpu x86-64`) and `tools/fuzz_macro_graphs.cr` (its SSE2/AVX2 kernels refuse to compile elsewhere) | Before a release, on an x86-64 host; CI's `checkpoint` job runs it on `ubuntu-latest` |
 | Full, AArch64 Linux only | `node tools/run_r15_native_guards.mjs` | After a NEON kernel change; CI's `ubuntu-24.04-arm` job runs it |
-| Remote | `node tools/remote_check.mjs CHECK...` on another machine | A change whose code only hardware neither CI nor your host has can run, chiefly AVX-512; paste back the report it prints |
+| Remote | `node tools/remote_check.mjs CHECK...` on another machine | A change to code that needs hardware CI does not reliably get and your host lacks, chiefly AVX-512; paste back the report it prints |
 
 ## Definition of done for any change here
 

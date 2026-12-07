@@ -1,6 +1,7 @@
-// Run named checks on a machine this repo's CI and your own host lack (chiefly
-// one with AVX-512, which no GitHub-hosted runner has) and write one short
-// report to paste back.
+// Run named checks on a machine with hardware that CI cannot be relied on for
+// and your own host lacks, chiefly AVX-512 (only some GitHub-hosted
+// ubuntu-latest runners have it, and which one a job gets varies), and write
+// one short report to paste back.
 //
 //   node tools/remote_check.mjs [--out DIR] [--timeout-min N] [--env KEY=VALUE]... CHECK...
 //   node tools/remote_check.mjs --list
