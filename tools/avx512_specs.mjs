@@ -4,6 +4,7 @@
 // (.github/workflows/ci.yml) runs them natively or under Intel SDE.
 //
 //   node tools/avx512_specs.mjs [--compiler] [--shard K/N] [--fp16]
+//   node tools/avx512_specs.mjs --seconds JUNIT.xml
 //
 // With no option, every file, one per line. --compiler keeps the files that
 // mention simd/compiler: only they build generated kernels (in process or in
@@ -15,6 +16,10 @@
 // kernel (FP16 add, sub, mul, div, fma): CI's `avx512` job runs a part
 // natively on a runner that lacks only AVX512-FP16, and that part's --fp16
 // files under SDE.
+//
+// --seconds reads the JUnit XML a spec binary wrote (--junit_output) and
+// prints the seconds its examples took per file, largest first, as entries
+// for DEBUG_SDE_SECONDS. CI's `avx512` job prints this for every part.
 //
 // Shards balance the seconds each file took in a debug build under
 // `sde64 -spr` (CI run 47887162146, 2026-12-07; track4_norm as measured
@@ -73,6 +78,19 @@ export function fp16Specs(files) {
   return files.filter(f => /\bFP16\.(add|sub|mul|div|fma)\b/.test(fs.readFileSync(path.join(root, f), 'utf8')));
 }
 
+// Seconds per spec file in a JUnit XML report, summed over its examples.
+export function junitSeconds(xml) {
+  const seconds = {};
+  for (const [tag] of xml.matchAll(/<testcase\s[^>]*>/g)) {
+    const file = /\sfile="([^"]*)"/.exec(tag);
+    const time = /\stime="([^"]*)"/.exec(tag);
+    if (!file || !time) continue;
+    const name = file[1].split(/[\\/]/).pop();
+    seconds[name] = (seconds[name] ?? 0) + Number(time[1]);
+  }
+  return seconds;
+}
+
 export function shard(files, k, n) {
   const seconds = f => DEBUG_SDE_SECONDS[path.basename(f)] ?? DEFAULT_SECONDS;
   const order = [...files].sort((a, b) => seconds(b) - seconds(a) || (a < b ? -1 : a > b ? 1 : 0));
@@ -88,7 +106,19 @@ export function shard(files, k, n) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const usage = 'Usage: node tools/avx512_specs.mjs [--compiler] [--shard K/N] [--fp16]';
+  const usage = 'Usage: node tools/avx512_specs.mjs [--compiler] [--shard K/N] [--fp16] | --seconds JUNIT.xml';
+  if (args[0] === '--seconds') {
+    if (args.length !== 2) {
+      console.error(usage);
+      process.exit(2);
+    }
+    const seconds = junitSeconds(fs.readFileSync(args[1], 'utf8'));
+    const names = Object.keys(seconds).sort((a, b) => seconds[b] - seconds[a] || (a < b ? -1 : 1));
+    const total = names.reduce((t, f) => t + seconds[f], 0);
+    console.log(`// ${names.length} files, ${total.toFixed(1)} s in examples`);
+    for (const f of names) console.log(`  '${f}': ${Math.max(1, Math.round(seconds[f]))},`);
+    process.exit(0);
+  }
   let compiler = false;
   let fp16 = false;
   let part = null;

@@ -714,10 +714,23 @@ jobs:
           fi
       - name: Run them
         if: matrix.part != 'guards'
-        run: $RUN_UNDER "$RUNNER_TEMP/avx512_specs" --no-color
+        run: $RUN_UNDER "$RUNNER_TEMP/avx512_specs" --no-color --junit_output "$RUNNER_TEMP/junit.xml"
       - name: Run the AVX512-FP16 specs under SDE
         if: env.FP16_SPECS == '1'
-        run: $FP16_UNDER "$RUNNER_TEMP/avx512_fp16_specs" --no-color
+        run: $FP16_UNDER "$RUNNER_TEMP/avx512_fp16_specs" --no-color --junit_output "$RUNNER_TEMP/junit_fp16.xml"
+      # The seconds each file's examples took, for the shard weights in
+      # tools/avx512_specs.mjs (DEBUG_SDE_SECONDS: debug parts under SDE).
+      - name: Seconds per spec file
+        if: always() && matrix.part != 'guards'
+        run: |
+          if [ -f "$RUNNER_TEMP/junit.xml" ]; then
+            echo "${{ matrix.part }}, ${RUN_UNDER:-native}:"
+            node tools/avx512_specs.mjs --seconds "$RUNNER_TEMP/junit.xml"
+          fi
+          if [ -f "$RUNNER_TEMP/junit_fp16.xml" ]; then
+            echo "${{ matrix.part }}, AVX512-FP16 specs, $FP16_UNDER:"
+            node tools/avx512_specs.mjs --seconds "$RUNNER_TEMP/junit_fp16.xml"
+          fi
       # The masks that remove one feature an AVX-512 kernel needs beyond the
       # tier (docs/PLAN.md D4, N1 and R4): the oracle checks that explicit
       # AVX512 then runs the next kernel down. `avx512vnni` leaves AVX-VNNI,
