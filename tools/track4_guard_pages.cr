@@ -7,7 +7,7 @@
 #             SIMD.jaccard_bits (Bytes & Slice(UInt64)), SIMD.tanimoto_distance_bits (Bytes & Slice(UInt64))
 #             SIMD::Complex (mul_f32, mul_conj_f32, magnitude_sq_f32, mul_f64, mul_conj_f64, magnitude_sq_f64)
 #             including 3-arena out-of-place and in-place (dst == a, dst == b, dst == a == b)
-#   - Wave 5: SIMD::Quant (dot_u8_i8, dot_i8_i8) at every partial 64-byte block
+#   - Wave 5: SIMD::Quant (dot_u8_i8, dot_i8_i8, gemv_u8_i8_i32) at every partial 64-byte block
 #
 # All slices abut PROT_NONE on both :left and :right edges using 3 independent GuardArenas,
 # with canary-tail checks on every write buffer and 3 must-fault SIGSEGV controls.
@@ -662,6 +662,32 @@ require "../src/simd"
 
             got = SIMD::Quant.dot_i8_i8(g_a, g_b, backend: backend)
             raise "Quant.dot_i8_i8 mismatch n=#{len} #{edge} #{backend}: got=#{got} want=#{want_i8i8}" unless got == want_i8i8
+            assertions += 1
+          end
+        end
+      end
+
+      # gemv_u8_i8_i32 over five rows (the 4-row kernel, then one row), with
+      # A, x and y each against a protected page: at the :right edge the last
+      # row's masked block reaches into it.
+      gemv_rows = 5
+      (quant_lengths - [1000]).each do |k|
+        ref_a = Slice(UInt8).new(gemv_rows * k) { |i| (i &* 73 &+ 19).to_u8! }
+        ref_x = Slice(Int8).new(k) { |i| (i &* 29 &+ 101).to_i8! }
+        want = Slice(Int32).new(gemv_rows, 0_i32)
+        SIMD::Quant.gemv_u8_i8_i32(want, ref_a, ref_x, gemv_rows, k, backend: SIMD::Backend::Scalar)
+
+        {:left, :right}.each do |edge|
+          g_a = arena_a.slice(UInt8, gemv_rows * k, edge)
+          g_x = arena_b.slice(Int8, k, edge)
+          g_y = arena_c.slice(Int32, gemv_rows, edge)
+          ref_a.copy_to(g_a)
+          ref_x.copy_to(g_x)
+
+          backends.each do |backend|
+            g_y.fill(-1)
+            SIMD::Quant.gemv_u8_i8_i32(g_y, g_a, g_x, gemv_rows, k, backend: backend)
+            raise "Quant.gemv_u8_i8_i32 mismatch k=#{k} #{edge} #{backend}: got=#{g_y.to_a} want=#{want.to_a}" unless g_y == want
             assertions += 1
           end
         end

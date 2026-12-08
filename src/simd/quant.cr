@@ -68,6 +68,15 @@ module SIMD::Quant
   # :nodoc:
   private DOT_MASKED_MIN = 16
 
+  # The fewest columns left after `gemv_u8_i8_i32`'s 64-column blocks that its
+  # 4-row AVX512-VNNI kernel sums as one masked block. Its scalar column loop
+  # costs about as much as the block for one column and more from two, on
+  # CI's Zen 4 and Zen 5 runners (docs/BENCHMARKS.md). Below 64
+  # columns the floor is `DOT_MASKED_MIN`, and the one-row path follows the
+  # dot products.
+  # :nodoc:
+  private GEMV_MASKED_MIN = 2
+
   # Selects the 8-bit dot-product kernel set by CPU alone: the best at or
   # below `backend`'s tier whose features hold (docs/PLAN.md D4).
   # AVX-VNNI belongs to `AVX2`'s tier, DotProd and I8MM to `NEON`'s.
@@ -603,7 +612,7 @@ module SIMD::Quant
     x_ptr = x.to_unsafe
     k64 = k.to_i64
     # One event per call, with `n = k`, not one per row (docs/PLAN.md D8).
-    tier = SIMD::CPU.trace? ? dot_select_traced("Quant.gemv_u8_i8_i32", k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN) : dot_select(k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN) { }
+    tier = SIMD::CPU.trace? ? dot_select_traced("Quant.gemv_u8_i8_i32", k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN, DOT_MASKED_MIN) : dot_select(k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN, DOT_MASKED_MIN) { }
     {% if flag?(:aarch64) %}
       if tier == TIER_NEON_I8MM
         gemv_u8_i8_i32_neon_i8mm(y_ptr, a_ptr, x_ptr, m, k)
@@ -616,9 +625,16 @@ module SIMD::Quant
     # Rows four at a time with the set's 4-row kernel, then one at a time
     # with its dot kernel, each over the columns its blocks cover; scalar code
     # does the rest. `dot_select` gives `Auto` a set only where `k` covers one
-    # block; a kernel given fewer columns (an explicit backend) handles none
-    # and leaves `out4` zero.
+    # block, or for AVX512-VNNI `DOT_MASKED_MIN` columns; a kernel given fewer
+    # columns (an explicit backend) handles none and leaves `out4` zero.
+    # AVX512-VNNI sums the last `k % 64` columns as one masked block with the
+    # `_tail_` kernels, chosen here once per call: in the 4-row path from
+    # `GEMV_MASKED_MIN` columns after a 64-column block, or from
+    # `DOT_MASKED_MIN` below 64; in the one-row path from `DOT_MASKED_MIN`.
     out4 = StaticArray(Int32, 4).new(0_i32)
+    rest = k & 63
+    masked4 = rest >= (k >= 64 ? GEMV_MASKED_MIN : DOT_MASKED_MIN)
+    masked1 = rest >= DOT_MASKED_MIN
 
     r = 0
     while r + 4 <= m
@@ -636,8 +652,13 @@ module SIMD::Quant
         case tier
         when TIER_AVX512_VNNI
           vl = (k & ~63).to_i64
-          SIMD::X86::Quant.gemv4_u8_i8_avx512_vnni(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
-          done = vl.to_i32
+          if masked4
+            SIMD::X86::Quant.gemv4_u8_i8_tail_avx512_vnni(a0, a1, a2, a3, x_ptr, vl, rest, out4.to_unsafe)
+            done = k
+          else
+            SIMD::X86::Quant.gemv4_u8_i8_avx512_vnni(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
+            done = vl.to_i32
+          end
         when TIER_AVX_VNNI
           vl = (k & ~31).to_i64
           SIMD::X86::Quant.gemv4_u8_i8_avx_vnni(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
@@ -688,6 +709,10 @@ module SIMD::Quant
         case tier
         when TIER_AVX512_VNNI
           acc, done = SIMD::X86::Quant.dot_u8_i8_avx512_vnni(ar, x_ptr, k)
+          if masked1
+            acc = acc &+ SIMD::X86::Quant.dot_u8_i8_tail_avx512_vnni(ar + done, x_ptr + done, rest)
+            done = k
+          end
         when TIER_AVX_VNNI
           acc, done = SIMD::X86::Quant.dot_u8_i8_avx_vnni(ar, x_ptr, k)
         when TIER_AVX2

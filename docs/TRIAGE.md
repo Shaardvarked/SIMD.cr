@@ -51,7 +51,7 @@ dispatch trace (P1-2) landed in Phase B (B0 to B17), recorded in `CHANGELOG.md`.
 
 | Item | Evidence / location | Fix |
 | --- | --- | --- |
-| `gemv_u8_i8_i32` leaves partial column blocks to scalar code | With AVX512-VNNI, the 4-row kernel and the one-row dot kernel stop at `k & ~63`, and their last `k % 64` columns run as a scalar loop, four rows at a time; below 64 columns `Auto` runs no vector kernel. On AArch64 the same holds for the last `k % 16` columns. The dot products finish both cases with one masked block (`DOT_MASKED_MIN` in `src/simd/quant.cr`; `docs/BENCHMARKS.md`) | A masked tail for the 4-row kernels, `vmovdqu8` under a `k` mask on AVX-512 and the overlapping block with a table mask on NEON; measure on CI's Zen 4, Zen 5, Granite Rapids and Neoverse runners |
+| AArch64 `gemv_u8_i8_i32` leaves its last `k % 16` columns to scalar code | The I8MM, biased-DotProd and widening 4-row kernels stop at `k & ~15`, and the columns left run as a scalar loop over four rows. On the M5 Pro `Auto` took 152.9 ns at 64x127, against 44.8 at 64x64 and 463.2 at 64x1024. On x86-64 the same loop cost about 17 ns per four rows for 15 columns on a Xeon, against about 1.5 ns for one masked block, which AVX512-VNNI now runs (`GEMV_MASKED_MIN` in `src/simd/quant.cr`; `docs/BENCHMARKS.md`). Reproduce with `crystal run --release examples/benchmark.cr` on any AArch64 host: gemv 64x127 against 64x64 and 64x1024 | A `_tail_` form of each 4-row kernel that adds one 16-byte block ending at `k`, with the already-summed lanes of `x` zeroed by the dot products' mask table; measure on CI's Neoverse N2 and V3 runners |
 
 ## P2-B — AArch64 extensions the hardware has but the library does not use
 

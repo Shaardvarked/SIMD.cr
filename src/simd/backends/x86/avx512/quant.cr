@@ -376,4 +376,100 @@ module SIMD::X86::Quant
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
   end
+
+  # `gemv4_u8_i8_avx512_vnni` followed by one masked block: after the
+  # `vec_limit` columns (a multiple of 64, possibly 0), it sums the next
+  # `r` columns (1 to 63) of the four rows as one 64-byte block per row,
+  # loaded by `vmovdqu8` under a zeroing mask of the low `r` bits, as the
+  # dot products' tail kernels do. `SIMD::Quant.gemv_u8_i8_i32` picks this
+  # form once per call (`GEMV_MASKED_MIN`), so the plain kernel above keeps
+  # its instructions for every other `k`.
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vnni,+bmi2")]
+  def self.gemv4_u8_i8_tail_avx512_vnni(
+    a0 : Pointer(UInt8),
+    a1 : Pointer(UInt8),
+    a2 : Pointer(UInt8),
+    a3 : Pointer(UInt8),
+    x : Pointer(Int8),
+    vec_limit : Int64,
+    r : Int32,
+    out_ptr : Pointer(Int32),
+  ) : Nil
+    count = r.to_i64
+    idx = 0_i64
+    bits = 0_i64
+    asm("xorq $0, $0
+         vpxord %zmm0, %zmm0, %zmm0
+         vpxord %zmm1, %zmm1, %zmm1
+         vpxord %zmm2, %zmm2, %zmm2
+         vpxord %zmm3, %zmm3, %zmm3
+         testq $7, $7
+         jz 2f
+         1:
+         vmovdqu64 ($6, $0, 1), %zmm4
+         vmovdqu64 ($2, $0, 1), %zmm5
+         vpdpbusd %zmm4, %zmm5, %zmm0
+         vmovdqu64 ($3, $0, 1), %zmm5
+         vpdpbusd %zmm4, %zmm5, %zmm1
+         vmovdqu64 ($4, $0, 1), %zmm5
+         vpdpbusd %zmm4, %zmm5, %zmm2
+         vmovdqu64 ($5, $0, 1), %zmm5
+         vpdpbusd %zmm4, %zmm5, %zmm3
+         addq $$64, $0
+         cmpq $7, $0
+         jl 1b
+         2:
+         movq $$-1, $1
+         bzhiq $8, $1, $1
+         kmovq $1, %k1
+         vmovdqu8 ($6, $0, 1), %zmm4{%k1}{z}
+         vmovdqu8 ($2, $0, 1), %zmm5{%k1}{z}
+         vpdpbusd %zmm4, %zmm5, %zmm0
+         vmovdqu8 ($3, $0, 1), %zmm5{%k1}{z}
+         vpdpbusd %zmm4, %zmm5, %zmm1
+         vmovdqu8 ($4, $0, 1), %zmm5{%k1}{z}
+         vpdpbusd %zmm4, %zmm5, %zmm2
+         vmovdqu8 ($5, $0, 1), %zmm5{%k1}{z}
+         vpdpbusd %zmm4, %zmm5, %zmm3
+         vextracti32x8 $$1, %zmm0, %ymm5
+         vpaddd %ymm5, %ymm0, %ymm0
+         vextracti128 $$1, %ymm0, %xmm5
+         vpaddd %xmm5, %xmm0, %xmm0
+         vpshufd $$0x4E, %xmm0, %xmm5
+         vpaddd %xmm5, %xmm0, %xmm0
+         vpshufd $$0xB1, %xmm0, %xmm5
+         vpaddd %xmm5, %xmm0, %xmm0
+         vmovd %xmm0, 0($9)
+         vextracti32x8 $$1, %zmm1, %ymm5
+         vpaddd %ymm5, %ymm1, %ymm1
+         vextracti128 $$1, %ymm1, %xmm5
+         vpaddd %xmm5, %xmm1, %xmm1
+         vpshufd $$0x4E, %xmm1, %xmm5
+         vpaddd %xmm5, %xmm1, %xmm1
+         vpshufd $$0xB1, %xmm1, %xmm5
+         vpaddd %xmm5, %xmm1, %xmm1
+         vmovd %xmm1, 4($9)
+         vextracti32x8 $$1, %zmm2, %ymm5
+         vpaddd %ymm5, %ymm2, %ymm2
+         vextracti128 $$1, %ymm2, %xmm5
+         vpaddd %xmm5, %xmm2, %xmm2
+         vpshufd $$0x4E, %xmm2, %xmm5
+         vpaddd %xmm5, %xmm2, %xmm2
+         vpshufd $$0xB1, %xmm2, %xmm5
+         vpaddd %xmm5, %xmm2, %xmm2
+         vmovd %xmm2, 8($9)
+         vextracti32x8 $$1, %zmm3, %ymm5
+         vpaddd %ymm5, %ymm3, %ymm3
+         vextracti128 $$1, %ymm3, %xmm5
+         vpaddd %xmm5, %xmm3, %xmm3
+         vpshufd $$0x4E, %xmm3, %xmm5
+         vpaddd %xmm5, %xmm3, %xmm3
+         vpshufd $$0xB1, %xmm3, %xmm5
+         vpaddd %xmm5, %xmm3, %xmm3
+         vmovd %xmm3, 12($9)
+         vzeroupper"
+            : "=&r"(idx), "=&r"(bits)
+            : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(count), "r"(out_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+  end
 end

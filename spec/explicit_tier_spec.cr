@@ -1060,7 +1060,7 @@ end
 # width, so on Auto a shorter input runs Scalar, not a narrower kernel
 # (select-then-guard). The 8-bit dot products and gemv run AVX512-VNNI from
 # 64 bytes (gemv: columns), AVX-VNNI from 32, AVX2 from 16 and SSE2 from 8,
-# except that the dot products run AVX512-VNNI from 16 bytes, as one masked
+# except that AVX512-VNNI starts at 16 bytes (gemv: columns), as one masked
 # block below 64.
 # quantize_sym_f32_to_i8's max-abs pass and dequantize_sym_i8_to_f32 run
 # AVX-512F from 16 elements, AVX2 from 8 and SSE2 from 4; its quantize pass
@@ -1139,7 +1139,7 @@ private def quant_rows : Array(ExplicitTier::OpRow)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
     # Five rows, so the 4-row kernel and the one-row kernel both run.
-    ExplicitTier::OpRow.new("Quant.gemv_u8_i8_i32", quant_dot_rungs(u8i8, 32, 32), ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTier::OpRow.new("Quant.gemv_u8_i8_i32", quant_dot_rungs(u8i8, 32, 32, 16), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.gemv_u8_i8_i32(Slice(Int32).new(5, 0), quant_u8(5 * n), quant_i8(n), 5, n, backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),

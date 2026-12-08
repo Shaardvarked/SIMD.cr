@@ -65,9 +65,11 @@ BYTES.each do |size|
 end
 
 # SIMD::Quant.gemv_u8_i8_i32 over 64 rows (a multiple of the 4-row
-# micro-kernel); `k` takes the byte-table sizes and 16384 makes A 1 MiB.
+# micro-kernel); `k` takes byte-table sizes, 127 leaves a partial column
+# block after full ones (63 columns past 64, 15 past 112), and 16384 makes
+# A 1 MiB.
 GEMV_ROWS = 64
-[15, 64, 1024, 16_384].each do |k|
+[15, 64, 127, 1024, 16_384].each do |k|
   m = GEMV_ROWS
   a = Slice(UInt8).new(m * k) { |i| ((i &* 73 &+ 19) & 0xff).to_u8 }
   x = Slice(Int8).new(k) { |i| (((i &* 29 &+ 101) & 0xff) - 128).to_i8 }

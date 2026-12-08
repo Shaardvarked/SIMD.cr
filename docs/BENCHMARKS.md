@@ -480,3 +480,70 @@ agreed within 0.07, the second Zen 5 within 0.16.
     bytes on all three CPUs. Below 16 bytes the scalar loop is cheaper.
   - The 16-byte floor without the block below 64 bytes matched this design
     above 64 bytes and left inputs below 64 to the scalar loop.
+
+### `gemv_u8_i8_i32`'s last `k % 64` columns: one masked block per row
+
+gemv's AVX512-VNNI kernels stop at `k & ~63` columns too. The columns left
+ran as a scalar loop over four rows at a time, and below 64 columns `Auto`
+ran only that loop. It costs more per column than the dot products' loop:
+on the Xeon below, 15 columns left cost about 17 ns per four rows, one
+masked block about 1.5 ns. Now a second form of the 4-row kernel ends with
+one masked 64-byte block per row. `gemv_u8_i8_i32` picks it once per call:
+
+- from 2 columns left after a 64-column block (`GEMV_MASKED_MIN`);
+- from 16 columns below 64 (`DOT_MASKED_MIN`, as for the dot products).
+
+The rows past the last multiple of four follow the dot products' rule.
+
+Run 48176317140, also from `scratch/x86-bench`, drew an Intel Xeon Platinum
+8573C (Emerald Rapids) and a Zen 4 with AVX512-VNNI, plus four controls
+without AVX512-VNNI. It compared the code before this change with one that
+started the block at 16 columns left. `Auto`, 64 rows, ns per call:
+
+| `k` | Columns past the last 64-column block | Xeon 8573C before | after | Ratio | Zen 4 before | after | Ratio |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 16 | 199.2 | 134.7 | 0.68 | 173.9 | 119.8 | 0.69 |
+| 31 | 31 | 341.9 | 133.9 | 0.39 | 295.2 | 126.0 | 0.43 |
+| 48 | 48 | 490.2 | 133.8 | 0.27 | 377.8 | 122.5 | 0.32 |
+| 63 | 63 | 636.8 | 134.0 | 0.21 | 554.7 | 124.1 | 0.22 |
+| 64 | 0 | 117.6 | 118.3 | 1.01 | 107.9 | 109.7 | 1.02 |
+| 80 | 16 | 383.7 | 142.3 | 0.37 | 259.8 | 143.6 | 0.55 |
+| 95 | 31 | 601.9 | 146.9 | 0.24 | 470.5 | 154.3 | 0.33 |
+| 127 | 63 | 872.9 | 144.9 | 0.17 | 666.8 | 159.2 | 0.24 |
+| 128 | 0 | 129.2 | 129.3 | 1.00 | 134.0 | 136.6 | 1.02 |
+| 255 | 63 | 959.3 | 178.6 | 0.19 | 782.8 | 221.6 | 0.28 |
+| 256 | 0 | 154.4 | 155.9 | 1.01 | 165.4 | 171.3 | 1.04 |
+| 1,000 | 40 | 1,321.3 | 892.8 | 0.68 | 1,116.8 | 728.8 | 0.65 |
+| 1,024 | 0 | 502.0 | 507.6 | 1.01 | 595.3 | 593.0 | 1.00 |
+
+Run 48177281067 drew five Zen 4 and one Zen 5. It compared starting the
+block at 16 columns left with starting it at 1, so its ratios are the
+block's time against the scalar loop's for the columns left:
+
+| `k` | Columns past the last 64-column block | Zen 4 (5 jobs) | Zen 5 |
+| ---: | ---: | ---: | ---: |
+| 65 | 1 | 1.06-1.09 | 1.02 |
+| 66 | 2 | 0.96-0.97 | 0.88 |
+| 68 | 4 | 0.83-0.84 | 0.79 |
+| 72 | 8 | 0.72-0.76 | 0.69 |
+| 76 | 12 | 0.65 | 0.61 |
+| 79 | 15 | 0.56 | 0.50 |
+| 129 | 1 | 1.06-1.07 | 1.04 |
+| 136 | 8 | 0.74-0.75 | 0.82 |
+
+- **Below 64 columns `Auto` takes 0.21-0.69 of its previous time**, and
+  0.17-0.68 with 16 or more columns left after the 64-column blocks. In
+  the second run, on Zen 4 and Zen 5, a remainder from 2 to 15 columns
+  took 0.50-0.97.
+- **The block starts at 2 columns left.** With 1 column left it took
+  1.02-1.09 of the scalar loop's time.
+- **Below 64 columns it starts at 16.** The same run tried 8. At 8 columns
+  the block took 0.92-1.06 of the scalar loop's time with 64 rows, where
+  the scalar loop itself moved 0.91-1.00 between builds, and 1.09-1.25 with
+  5 rows. At 12 it took 0.76-0.85 with 64 rows and 0.87-1.10 with 5.
+- **Multiples of 64 run the plain kernel** and measured 1.00-1.04. On the
+  control runners, code this change does not touch moved 0.98-1.08 between
+  the same builds.
+- **With 5 rows**, one 4-row block and one row through the dot products'
+  path, `Auto` took 0.29-0.32 of its previous time at 63 columns and
+  0.50-0.64 at 1,000.

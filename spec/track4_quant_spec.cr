@@ -451,6 +451,23 @@ describe SIMD::Quant do
   end
 
   describe "gemv_u8_i8_i32" do
+    # Five rows run the 4-row kernel and then the one-row path, and `k` takes
+    # every remainder of a 64-column block, alone and after one block or two,
+    # where AVX512-VNNI sums the last `k % 64` columns as one masked block.
+    it "matches row-wise dot_u8_i8 at every column count to 160 on all backends" do
+      m = 5
+      (1..160).each do |k|
+        a = make_u8_data(m * k, 0x6E3F_0001_u32 &+ k.to_u32)
+        x = make_i8_data(k, 0x6E3F_0002_u32 &+ k.to_u32)
+        expected = Array(Int32).new(m) { |r| ref_dot_u8_i8(a[r * k, k], x) }
+        quant_active_backends.each do |backend|
+          y = Slice(Int32).new(m, 0_i32)
+          SIMD::Quant.gemv_u8_i8_i32(y, a, x, m, k, backend: backend)
+          y.to_a.should eq(expected)
+        end
+      end
+    end
+
     it "matches exact row-wise dot_u8_i8 across shapes with canary protection" do
       canary = 0x1357_2468_i32
       shapes = [
