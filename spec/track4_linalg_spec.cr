@@ -2,15 +2,11 @@ require "../src/simd/linalg"
 require "./spec_helper"
 require "./support/guard_page"
 
+# Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
+# included: an explicit backend runs the best kernel at or below its tier, at
+# every length (docs/PLAN.md D4).
 private def linalg_active_backends : Array(SIMD::Backend)
-  list = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
-  {% if flag?(:x86_64) %}
-    list << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
-    list << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-  {% elsif flag?(:aarch64) %}
-    list << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
-  {% end %}
-  list
+  [SIMD::Backend::Auto] + explicit_backends
 end
 
 private def ref_gemv_f64(a : Slice(Float64), x : Slice(Float64), y_init : Slice(Float64), m : Int32, k : Int32, alpha : Float64, beta : Float64) : Array(Float64)
@@ -40,6 +36,68 @@ private def make_f64_data(len : Int32, seed : Int32) : Slice(Float64)
 end
 
 describe SIMD::LinAlg do
+  describe "backends" do
+    # Each call also has a bad argument (a length mismatch or a negative
+    # dimension); the backend is reported first.
+    it "rejects every explicit backend this CPU lacks, before any argument check" do
+      [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE].each do |backend|
+        next if SIMD::CPU.supported?(backend)
+        one = Slice(Float32).new(1, 0.0_f32)
+        one_d = Slice(Float64).new(1, 0.0_f64)
+        f32 = Slice(Float32).empty
+        f64 = Slice(Float64).empty
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::LinAlg.axpy_f32(one, 1.0_f32, f32, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::LinAlg.axpy_f64(one_d, 1.0_f64, f64, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::LinAlg.gemv_f32(f32, f32, f32, -1, 0, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::LinAlg.gemv_f64(f64, f64, f64, -1, 0, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::LinAlg.gemm_f32(f32, f32, f32, -1, 0, 0, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::LinAlg.gemm_f64(f64, f64, f64, -1, 0, 0, backend: backend) }
+      end
+    end
+
+    # Below one vector of input (axpy) or of `x` (gemv), an explicit backend
+    # now calls its kernel, which handles no element, so the scalar loop
+    # still computes every result: bit for bit what Scalar computes. Lengths
+    # below the narrowest vector (4 Float32, 2 Float64) hold that at every
+    # backend.
+    it "computes Scalar's result, bit for bit, below one vector" do
+      linalg_active_backends.each do |backend|
+        {1, 2, 3}.each do |n|
+          x = make_f32_data(n, 30)
+          want = make_f32_data(n, 31)
+          got = want.dup
+          SIMD::LinAlg.axpy_f32(want, -1.25_f32, x, backend: SIMD::Backend::Scalar)
+          SIMD::LinAlg.axpy_f32(got, -1.25_f32, x, backend: backend)
+          got.map(&.unsafe_as(UInt32)).should eq(want.map(&.unsafe_as(UInt32)))
+
+          {1, 4, 5}.each do |m|
+            a = make_f32_data(m * n, 32)
+            want = Slice(Float32).new(m, 0.0_f32)
+            got = Slice(Float32).new(m, 0.0_f32)
+            SIMD::LinAlg.gemv_f32(want, a, x, m, n, alpha: 1.5_f32, backend: SIMD::Backend::Scalar)
+            SIMD::LinAlg.gemv_f32(got, a, x, m, n, alpha: 1.5_f32, backend: backend)
+            got.map(&.unsafe_as(UInt32)).should eq(want.map(&.unsafe_as(UInt32)))
+          end
+        end
+
+        xd = make_f64_data(1, 33)
+        want_d = make_f64_data(1, 34)
+        got_d = want_d.dup
+        SIMD::LinAlg.axpy_f64(want_d, -1.25_f64, xd, backend: SIMD::Backend::Scalar)
+        SIMD::LinAlg.axpy_f64(got_d, -1.25_f64, xd, backend: backend)
+        got_d[0].unsafe_as(UInt64).should eq(want_d[0].unsafe_as(UInt64))
+        {1, 4, 5}.each do |m|
+          ad = make_f64_data(m, 35)
+          want_d = Slice(Float64).new(m, 0.0_f64)
+          got_d = Slice(Float64).new(m, 0.0_f64)
+          SIMD::LinAlg.gemv_f64(want_d, ad, xd, m, 1, alpha: 1.5_f64, backend: SIMD::Backend::Scalar)
+          SIMD::LinAlg.gemv_f64(got_d, ad, xd, m, 1, alpha: 1.5_f64, backend: backend)
+          got_d.map(&.unsafe_as(UInt64)).should eq(want_d.map(&.unsafe_as(UInt64)))
+        end
+      end
+    end
+  end
+
   describe "axpy_f32" do
     it "matches Float64 reference across lengths and alpha values on all backends" do
       canary = 0x5A5A_5A5A_u32.unsafe_as(Float32)
@@ -465,8 +523,10 @@ describe SIMD::LinAlg do
                       yd_e[0].should eq(7.0_f64)
                     end
 
-                    # GEMV f32 & f64 at start and end boundaries
-                    [{5, 17}, {7, 33}].each do |m, k|
+                    # GEMV f32 & f64 at start and end boundaries; k = 3 is
+                    # below one Float32 vector, where explicit backends call
+                    # their kernels with no full vector.
+                    [{5, 3}, {5, 17}, {7, 33}].each do |m, k|
                       # f32
                       y_s = Slice(Float32).new(y_start.as(Float32*), m)
                       a_s = Slice(Float32).new(a_start.as(Float32*), m * k)

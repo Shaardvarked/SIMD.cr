@@ -4,8 +4,8 @@
 > pure move), B0–B5, S0 (the SVE backend, D12) and S1 (the SVE pilot: go
 > for `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the
 > utf8 pilot, changed D8's call-site pattern (the trace runs out of line).
-> B6 (half_float) and B7 (distances) are done on their branches, with no SVE
-> rung. B8 (linalg) is next.**
+> B6 (half_float), B7 (distances) and B8 (linalg) are done on their
+> branches, with no SVE rung. B9 (compress) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -1011,6 +1011,31 @@ Zen 3, 4 and 5, Emerald Rapids, Granite Rapids, Neoverse N2 and V3):
   4 to 16 elements on every CPU; passing weight and bias as pointers changed
   nothing beyond placement.
 
+In B6 to B8 (FP16 and BF16, the distances and linalg at 4 to 1,024
+elements; run 47982083642 on `scratch/b678-trace-bench-2`, which never
+lands, on Zen 3, 4 and 5, Ice Lake, Neoverse N2 and V3):
+
+- **Without the check**, the converted code ran at a median 1.00 of
+  `main`'s time. Most cases fell between 0.78 and 1.20, and placement
+  swings on Zen 3 and Ice Lake reached 0.67 to 1.47.
+- **The check cost:**
+  - x86-64: a median of 0.05 ns at 4 elements, at most 1.25 ns;
+  - AArch64: a median of 0.42 ns at 4 elements, at most 0.63 ns;
+  - from 64 elements, at most 1.10 times `main` outside Zen 3 and Ice Lake.
+
+  The shortest calls feel it most, up to 1.29 times `main`: `SIMD.dot_f32`
+  and `hamming_bytes` at 4 elements take 1 to 3 ns.
+- **`gemv_f32` at k = 4** took 1.09 to 1.23 times `main`, most of it the
+  converted code itself on x86-64 (1.11 to 1.20 without the check), on a
+  6 to 8 ns call. From k = 16 it took at most 1.08 times. `gemm_f32` took at
+  most 1.03 at every size.
+- **The first gemv and gemm structure was rejected.** It traced the whole
+  call and moved the loops into a method that both the inline path and the
+  traced copy called. LLVM stopped inlining it: `gemv_f32` at k = 4 took 1.33
+  to 1.66 times `main`, and `gemm_f32` at 16 took 1.25 on Granite Rapids
+  (run 47981467262). Their traced copies now cover only the selection, which
+  is enough because neither reports `done`.
+
 The line format is `simd: <op> n=<n> backend=<requested> ran=<suffix>
 done=<count or ->`, diagnostic and not a stable interface (the README says
 so). `DispatchEvent` is a struct, so an event allocates nothing.
@@ -1231,6 +1256,12 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   in scalar code; and the popcount ladders' tails, where SVE's `CNT` with a
   predicated tail would replace up to 15 bytes of SWAR. Explicit `SVE` runs
   the NEON kernels.
+- **B8 (linalg): no SVE rung, not measured.** axpy is elementwise, like
+  softmax's scale pass, and gemv's kernels are dot-product reductions, like
+  its sum pass: the shapes S1 dropped. gemm is the one candidate. Its NEON
+  tiles are 4x4 and its `n % 4` edges fall to scalar code, so a predicated
+  SVE edge might gain; a larger tile is NEON tuning too, and SME's `fmopa`
+  (TRIAGE P2-B2) is the bigger prize. Explicit `SVE` runs the NEON kernels.
 
 ### D10. Order
 

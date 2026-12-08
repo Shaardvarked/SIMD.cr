@@ -17,6 +17,8 @@ require "./core"
 {% end %}
 
 module SIMD::LinAlg
+  # The kernel sets `resolve_tier` selects from. These codes name kernel sets;
+  # they are not the tiers of docs/PLAN.md D4 (`SIMD::CPU.tier`).
   # :nodoc:
   private TIER_SCALAR = 0
   # :nodoc:
@@ -30,46 +32,41 @@ module SIMD::LinAlg
   # :nodoc:
   private TIER_NEON = 5
 
+  # Selects, once per call and by CPU alone, the kernel set an operation runs:
+  # the best at or below `backend`'s tier whose features hold (docs/PLAN.md
+  # D4). axpy and gemv then guard the call on one vector of input for `Auto`
+  # only; gemm has no length condition.
   private def self.resolve_tier(backend : SIMD::Backend) : Int32
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && SIMD::CPU.fma?
-          TIER_AVX512_FMA
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma?
-          TIER_AVX2_FMA
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2)
-          TIER_AVX2
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2)
-          TIER_SSE2
-        else
-          TIER_SCALAR
-        end
-      {% elsif flag?(:aarch64) %}
-        SIMD::CPU.supported?(SIMD::Backend::NEON) ? TIER_NEON : TIER_SCALAR
-      {% else %}
-        TIER_SCALAR
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        SIMD::CPU.fma? ? TIER_AVX2_FMA : TIER_AVX2
-      {% else %}
-        TIER_SCALAR
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+    t = SIMD::CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && SIMD::CPU.fma?
+        TIER_AVX512_FMA
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma?
+        TIER_AVX2_FMA
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2)
+        TIER_AVX2
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2)
         TIER_SSE2
-      {% else %}
+      else
         TIER_SCALAR
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        TIER_NEON
-      {% else %}
-        TIER_SCALAR
-      {% end %}
-    else
+      end
+    {% elsif flag?(:aarch64) %}
+      t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) ? TIER_NEON : TIER_SCALAR
+    {% else %}
       TIER_SCALAR
+    {% end %}
+  end
+
+  # The suffix a kernel set's kernels share, for dispatch events
+  # (docs/PLAN.md D8).
+  private def self.tier_suffix(tier : Int32) : String
+    case tier
+    when TIER_AVX512_FMA then "avx512_fma"
+    when TIER_AVX2_FMA   then "avx2_fma"
+    when TIER_AVX2       then "avx2"
+    when TIER_SSE2       then "sse2"
+    when TIER_NEON       then "neon"
+    else                      "scalar"
     end
   end
 
@@ -157,31 +154,59 @@ module SIMD::LinAlg
 
     y_ptr = y.to_unsafe
     x_ptr = x.to_unsafe
-    tier = resolve_tier(backend)
-    done = 0
-
-    {% if flag?(:x86_64) %}
-      case tier
-      when TIER_AVX512_FMA
-        done = SIMD::X86::LinAlg.axpy_f32_avx512_fma(y_ptr, alpha, x_ptr, len) if len >= 16
-      when TIER_AVX2_FMA
-        done = SIMD::X86::LinAlg.axpy_f32_avx2_fma(y_ptr, alpha, x_ptr, len) if len >= 8
-      when TIER_AVX2
-        done = SIMD::X86::LinAlg.axpy_f32_avx2(y_ptr, alpha, x_ptr, len) if len >= 8
-      when TIER_SSE2
-        done = SIMD::X86::LinAlg.axpy_f32_sse2(y_ptr, alpha, x_ptr, len) if len >= 4
-      end
-    {% elsif flag?(:aarch64) %}
-      if tier == TIER_NEON && len >= 4
-        done = SIMD::ARM::NEONLinAlg.axpy_f32_neon(y_ptr, alpha, x_ptr, len)
-      end
-    {% end %}
+    done = SIMD::CPU.trace? ? axpy_f32_traced(y_ptr, alpha, x_ptr, len, backend) : axpy_f32_by_tier(y_ptr, alpha, x_ptr, len, backend) { }
 
     i = done
     while i < len
       y_ptr[i] = alpha * x_ptr[i] + y_ptr[i]
       i += 1
     end
+  end
+
+  # `axpy_f32_by_tier` while a dispatch sink is installed (docs/PLAN.md D8).
+  @[NoInline]
+  private def self.axpy_f32_traced(y : Pointer(Float32), alpha : Float32, x : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Int32
+    ran = "scalar"
+    result = axpy_f32_by_tier(y, alpha, x, len, backend) { |kernel| ran = kernel }
+    SIMD::CPU.trace_dispatch("LinAlg.axpy_f32", len, backend, ran, result)
+    result
+  end
+
+  # Runs the kernel of the set `resolve_tier` selects, `Auto` from one vector
+  # of input and explicit backends at every length (docs/PLAN.md D4); yields
+  # its suffix first. Returns how many elements it handled.
+  private def self.axpy_f32_by_tier(y : Pointer(Float32), alpha : Float32, x : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Int32
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      case resolve_tier(backend)
+      when TIER_AVX512_FMA
+        if exact || len >= 16
+          yield "avx512_fma"
+          return SIMD::X86::LinAlg.axpy_f32_avx512_fma(y, alpha, x, len)
+        end
+      when TIER_AVX2_FMA
+        if exact || len >= 8
+          yield "avx2_fma"
+          return SIMD::X86::LinAlg.axpy_f32_avx2_fma(y, alpha, x, len)
+        end
+      when TIER_AVX2
+        if exact || len >= 8
+          yield "avx2"
+          return SIMD::X86::LinAlg.axpy_f32_avx2(y, alpha, x, len)
+        end
+      when TIER_SSE2
+        if exact || len >= 4
+          yield "sse2"
+          return SIMD::X86::LinAlg.axpy_f32_sse2(y, alpha, x, len)
+        end
+      end
+    {% elsif flag?(:aarch64) %}
+      if resolve_tier(backend) == TIER_NEON && (exact || len >= 4)
+        yield "neon"
+        return SIMD::ARM::NEONLinAlg.axpy_f32_neon(y, alpha, x, len)
+      end
+    {% end %}
+    0
   end
 
   # Computes `y[i] = alpha * x[i] + y[i]` in-place for `Float64` slices.
@@ -199,31 +224,59 @@ module SIMD::LinAlg
 
     y_ptr = y.to_unsafe
     x_ptr = x.to_unsafe
-    tier = resolve_tier(backend)
-    done = 0
-
-    {% if flag?(:x86_64) %}
-      case tier
-      when TIER_AVX512_FMA
-        done = SIMD::X86::LinAlg.axpy_f64_avx512_fma(y_ptr, alpha, x_ptr, len) if len >= 8
-      when TIER_AVX2_FMA
-        done = SIMD::X86::LinAlg.axpy_f64_avx2_fma(y_ptr, alpha, x_ptr, len) if len >= 4
-      when TIER_AVX2
-        done = SIMD::X86::LinAlg.axpy_f64_avx2(y_ptr, alpha, x_ptr, len) if len >= 4
-      when TIER_SSE2
-        done = SIMD::X86::LinAlg.axpy_f64_sse2(y_ptr, alpha, x_ptr, len) if len >= 2
-      end
-    {% elsif flag?(:aarch64) %}
-      if tier == TIER_NEON && len >= 2
-        done = SIMD::ARM::NEONLinAlg.axpy_f64_neon(y_ptr, alpha, x_ptr, len)
-      end
-    {% end %}
+    done = SIMD::CPU.trace? ? axpy_f64_traced(y_ptr, alpha, x_ptr, len, backend) : axpy_f64_by_tier(y_ptr, alpha, x_ptr, len, backend) { }
 
     i = done
     while i < len
       y_ptr[i] = alpha * x_ptr[i] + y_ptr[i]
       i += 1
     end
+  end
+
+  # `axpy_f64_by_tier` while a dispatch sink is installed (docs/PLAN.md D8).
+  @[NoInline]
+  private def self.axpy_f64_traced(y : Pointer(Float64), alpha : Float64, x : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Int32
+    ran = "scalar"
+    result = axpy_f64_by_tier(y, alpha, x, len, backend) { |kernel| ran = kernel }
+    SIMD::CPU.trace_dispatch("LinAlg.axpy_f64", len, backend, ran, result)
+    result
+  end
+
+  # Runs the kernel of the set `resolve_tier` selects, `Auto` from one vector
+  # of input and explicit backends at every length (docs/PLAN.md D4); yields
+  # its suffix first. Returns how many elements it handled.
+  private def self.axpy_f64_by_tier(y : Pointer(Float64), alpha : Float64, x : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Int32
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      case resolve_tier(backend)
+      when TIER_AVX512_FMA
+        if exact || len >= 8
+          yield "avx512_fma"
+          return SIMD::X86::LinAlg.axpy_f64_avx512_fma(y, alpha, x, len)
+        end
+      when TIER_AVX2_FMA
+        if exact || len >= 4
+          yield "avx2_fma"
+          return SIMD::X86::LinAlg.axpy_f64_avx2_fma(y, alpha, x, len)
+        end
+      when TIER_AVX2
+        if exact || len >= 4
+          yield "avx2"
+          return SIMD::X86::LinAlg.axpy_f64_avx2(y, alpha, x, len)
+        end
+      when TIER_SSE2
+        if exact || len >= 2
+          yield "sse2"
+          return SIMD::X86::LinAlg.axpy_f64_sse2(y, alpha, x, len)
+        end
+      end
+    {% elsif flag?(:aarch64) %}
+      if resolve_tier(backend) == TIER_NEON && (exact || len >= 2)
+        yield "neon"
+        return SIMD::ARM::NEONLinAlg.axpy_f64_neon(y, alpha, x, len)
+      end
+    {% end %}
+    0
   end
 
   # ---------------------------------------------------------------------------
@@ -259,7 +312,26 @@ module SIMD::LinAlg
 
     a_ptr = a.to_unsafe
     x_ptr = x.to_unsafe
-    k_i64 = k.to_i64
+    tier, vec_k = SIMD::CPU.trace? ? gemv_f32_select_traced(k, backend) : gemv_f32_select(k, backend) { }
+    gemv_f32_rows(y_ptr, a_ptr, x_ptr, m, k, alpha, beta, tier, vec_k)
+  end
+
+  # `gemv_f32_select` while a dispatch sink is installed (docs/PLAN.md
+  # D8): one event per call, not one per row. gemv reports no `done`, so the
+  # event goes out once the set is chosen, and the rows run inline after it.
+  @[NoInline]
+  private def self.gemv_f32_select_traced(k : Int32, backend : SIMD::Backend) : {Int32, Int64}
+    ran = "scalar"
+    result = gemv_f32_select(k, backend) { |kernel| ran = kernel }
+    SIMD::CPU.trace_dispatch("LinAlg.gemv_f32", k, backend, ran)
+    result
+  end
+
+  # Selects gemv's kernel set once per call: `Auto` from one vector of `x`,
+  # explicit backends at every `k` (docs/PLAN.md D4). Yields the set's suffix,
+  # then returns the set and how many columns of each row its kernels cover.
+  private def self.gemv_f32_select(k : Int32, backend : SIMD::Backend, &) : {Int32, Int64}
+    exact = !backend.auto?
     tier = resolve_tier(backend)
 
     vec_k = case tier
@@ -270,7 +342,19 @@ module SIMD::LinAlg
             when TIER_NEON       then (k & ~3).to_i64
             else                      0_i64
             end
+    tier = TIER_SCALAR unless exact || vec_k > 0
+    yield tier_suffix(tier)
+    {tier, vec_k}
+  end
 
+  # gemv's rows: four at a time with the set's 4-row kernel, then one at a
+  # time with its dot kernel, each over the first `vec_k` columns; scalar code
+  # does the rest. A kernel given `vec_k == 0` (an explicit backend with `k`
+  # below one vector) returns at once and leaves `out4` zero.
+  @[AlwaysInline]
+  private def self.gemv_f32_rows(y_ptr : Pointer(Float32), a_ptr : Pointer(Float32), x_ptr : Pointer(Float32), m : Int32, k : Int32, alpha : Float32, beta : Float32, tier : Int32, vec_k : Int64) : Nil
+    k_i64 = k.to_i64
+    beta_zero = (beta == 0.0_f32)
     out4 = StaticArray(Float32, 4).new(0.0_f32)
     i = 0
     while i + 4 <= m
@@ -283,7 +367,7 @@ module SIMD::LinAlg
       s2 = 0.0_f32
       s3 = 0.0_f32
 
-      if vec_k > 0
+      if tier != TIER_SCALAR
         {% if flag?(:x86_64) %}
           case tier
           when TIER_AVX512_FMA
@@ -333,7 +417,7 @@ module SIMD::LinAlg
     while i < m
       ai = a_ptr + i.to_i64 * k_i64
       sum = 0.0_f32
-      if vec_k > 0
+      if tier != TIER_SCALAR
         {% if flag?(:x86_64) %}
           sum = case tier
                 when TIER_AVX512_FMA then SIMD::X86::LinAlg.dot_f32_avx512_fma(ai, x_ptr, vec_k)
@@ -385,7 +469,26 @@ module SIMD::LinAlg
 
     a_ptr = a.to_unsafe
     x_ptr = x.to_unsafe
-    k_i64 = k.to_i64
+    tier, vec_k = SIMD::CPU.trace? ? gemv_f64_select_traced(k, backend) : gemv_f64_select(k, backend) { }
+    gemv_f64_rows(y_ptr, a_ptr, x_ptr, m, k, alpha, beta, tier, vec_k)
+  end
+
+  # `gemv_f64_select` while a dispatch sink is installed (docs/PLAN.md
+  # D8): one event per call, not one per row. gemv reports no `done`, so the
+  # event goes out once the set is chosen, and the rows run inline after it.
+  @[NoInline]
+  private def self.gemv_f64_select_traced(k : Int32, backend : SIMD::Backend) : {Int32, Int64}
+    ran = "scalar"
+    result = gemv_f64_select(k, backend) { |kernel| ran = kernel }
+    SIMD::CPU.trace_dispatch("LinAlg.gemv_f64", k, backend, ran)
+    result
+  end
+
+  # Selects gemv's kernel set once per call: `Auto` from one vector of `x`,
+  # explicit backends at every `k` (docs/PLAN.md D4). Yields the set's suffix,
+  # then returns the set and how many columns of each row its kernels cover.
+  private def self.gemv_f64_select(k : Int32, backend : SIMD::Backend, &) : {Int32, Int64}
+    exact = !backend.auto?
     tier = resolve_tier(backend)
 
     vec_k = case tier
@@ -396,7 +499,19 @@ module SIMD::LinAlg
             when TIER_NEON       then (k & ~1).to_i64
             else                      0_i64
             end
+    tier = TIER_SCALAR unless exact || vec_k > 0
+    yield tier_suffix(tier)
+    {tier, vec_k}
+  end
 
+  # gemv's rows: four at a time with the set's 4-row kernel, then one at a
+  # time with its dot kernel, each over the first `vec_k` columns; scalar code
+  # does the rest. A kernel given `vec_k == 0` (an explicit backend with `k`
+  # below one vector) returns at once and leaves `out4` zero.
+  @[AlwaysInline]
+  private def self.gemv_f64_rows(y_ptr : Pointer(Float64), a_ptr : Pointer(Float64), x_ptr : Pointer(Float64), m : Int32, k : Int32, alpha : Float64, beta : Float64, tier : Int32, vec_k : Int64) : Nil
+    k_i64 = k.to_i64
+    beta_zero = (beta == 0.0_f64)
     out4 = StaticArray(Float64, 4).new(0.0_f64)
     i = 0
     while i + 4 <= m
@@ -409,7 +524,7 @@ module SIMD::LinAlg
       s2 = 0.0_f64
       s3 = 0.0_f64
 
-      if vec_k > 0
+      if tier != TIER_SCALAR
         {% if flag?(:x86_64) %}
           case tier
           when TIER_AVX512_FMA
@@ -459,7 +574,7 @@ module SIMD::LinAlg
     while i < m
       ai = a_ptr + i.to_i64 * k_i64
       sum = 0.0_f64
-      if vec_k > 0
+      if tier != TIER_SCALAR
         {% if flag?(:x86_64) %}
           sum = case tier
                 when TIER_AVX512_FMA then SIMD::X86::LinAlg.dot_f64_avx512_fma(ai, x_ptr, vec_k)
@@ -647,9 +762,39 @@ module SIMD::LinAlg
 
     a_ptr = a.to_unsafe
     b_ptr = b.to_unsafe
+    tier = SIMD::CPU.trace? ? gemm_f32_select_traced(n, backend) : gemm_f32_select(backend) { }
+    gemm_f32_tiles(c_ptr, a_ptr, b_ptr, m, n, k, alpha, beta, tier)
+  end
+
+  # `gemm_f32_select` while a dispatch sink is installed (docs/PLAN.md
+  # D8): one event per call, not one per tile, sent once the set is chosen;
+  # the tiles run inline after it.
+  @[NoInline]
+  private def self.gemm_f32_select_traced(n : Int32, backend : SIMD::Backend) : Int32
+    ran = "scalar"
+    tier = gemm_f32_select(backend) { |kernel| ran = kernel }
+    SIMD::CPU.trace_dispatch("LinAlg.gemm_f32", n, backend, ran)
+    tier
+  end
+
+  # Selects gemm's kernel set once per call (docs/PLAN.md D4) and yields its
+  # suffix. gemm has no length condition: the tiles run the set's kernels
+  # wherever they fit and scalar code elsewhere, so the set is the selection
+  # at every shape.
+  private def self.gemm_f32_select(backend : SIMD::Backend, &) : Int32
+    tier = resolve_tier(backend)
+    yield tier_suffix(tier)
+    tier
+  end
+
+  # gemm's cache blocks and register tiles: the set's 4-row kernel on full
+  # 4 x NR tiles, its one-row kernel on full widths `w` at the edges, scalar
+  # code for the rest.
+  @[AlwaysInline]
+  private def self.gemm_f32_tiles(c_ptr : Pointer(Float32), a_ptr : Pointer(Float32), b_ptr : Pointer(Float32), m : Int32, n : Int32, k : Int32, alpha : Float32, beta : Float32, tier : Int32) : Nil
+    beta_zero = (beta == 0.0_f32)
     k_i64 = k.to_i64
     n_i64 = n.to_i64
-    tier = resolve_tier(backend)
 
     nr, w = case tier
             when TIER_AVX512_FMA then {32, 16}
@@ -787,9 +932,39 @@ module SIMD::LinAlg
 
     a_ptr = a.to_unsafe
     b_ptr = b.to_unsafe
+    tier = SIMD::CPU.trace? ? gemm_f64_select_traced(n, backend) : gemm_f64_select(backend) { }
+    gemm_f64_tiles(c_ptr, a_ptr, b_ptr, m, n, k, alpha, beta, tier)
+  end
+
+  # `gemm_f64_select` while a dispatch sink is installed (docs/PLAN.md
+  # D8): one event per call, not one per tile, sent once the set is chosen;
+  # the tiles run inline after it.
+  @[NoInline]
+  private def self.gemm_f64_select_traced(n : Int32, backend : SIMD::Backend) : Int32
+    ran = "scalar"
+    tier = gemm_f64_select(backend) { |kernel| ran = kernel }
+    SIMD::CPU.trace_dispatch("LinAlg.gemm_f64", n, backend, ran)
+    tier
+  end
+
+  # Selects gemm's kernel set once per call (docs/PLAN.md D4) and yields its
+  # suffix. gemm has no length condition: the tiles run the set's kernels
+  # wherever they fit and scalar code elsewhere, so the set is the selection
+  # at every shape.
+  private def self.gemm_f64_select(backend : SIMD::Backend, &) : Int32
+    tier = resolve_tier(backend)
+    yield tier_suffix(tier)
+    tier
+  end
+
+  # gemm's cache blocks and register tiles: the set's 4-row kernel on full
+  # 4 x NR tiles, its one-row kernel on full widths `w` at the edges, scalar
+  # code for the rest.
+  @[AlwaysInline]
+  private def self.gemm_f64_tiles(c_ptr : Pointer(Float64), a_ptr : Pointer(Float64), b_ptr : Pointer(Float64), m : Int32, n : Int32, k : Int32, alpha : Float64, beta : Float64, tier : Int32) : Nil
+    beta_zero = (beta == 0.0_f64)
     k_i64 = k.to_i64
     n_i64 = n.to_i64
-    tier = resolve_tier(backend)
 
     nr, w = case tier
             when TIER_AVX512_FMA then {16, 8}

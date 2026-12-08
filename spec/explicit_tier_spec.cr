@@ -658,6 +658,57 @@ private def distance_rows : Array(ExplicitTier::OpRow)
   rows
 end
 
+# LinAlg (src/simd/linalg.cr, docs/API.md). Each call selects one kernel set
+# by CPU alone: AVX-512F with FMA, AVX2 with FMA, AVX2, SSE2 or NEON. axpy
+# then runs its kernel from one vector of input, and gemv from one vector of
+# `x` (`k` at least the same width); below that the scalar loop does all of
+# it, so on Auto a short input runs Scalar even where a narrower kernel would
+# fit (select-then-guard). gemm has no length condition: it runs the set's
+# 4-row tiles and one-row edge kernels wherever they fit and scalar code
+# elsewhere, so its event names the set at every shape. axpy's kernels report
+# how many elements they handled; gemv's return a dot product or nothing and
+# gemm's nothing, so theirs carry no `done`. An event's `n` is the dimension
+# the kernels vectorize: the length for axpy, `k` for gemv and `n` for gemm;
+# each operation returns before dispatch when it is 0. `w` is the vector in
+# elements for axpy and gemv, the tile's width (NR) for gemm.
+private def linalg_rungs(w512 : Int32, w256 : Int32, w128 : Int32, guarded : Bool) : Array(ExplicitTier::Rung)
+  [
+    ExplicitTier::Rung.new("avx512_fma", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.fma? }, w512, auto_min: guarded ? w512 : nil),
+    ExplicitTier::Rung.new("avx2_fma", 3, -> { SIMD::CPU.fma? }, w256, auto_min: guarded ? w256 : nil),
+    ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, w256, auto_min: guarded ? w256 : nil),
+    ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, w128, auto_min: guarded ? w128 : nil),
+    ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, w128, auto_min: guarded ? w128 : nil),
+  ]
+end
+
+private def linalg_rows : Array(ExplicitTier::OpRow)
+  rows = [] of ExplicitTier::OpRow
+  guard = ExplicitTier::Shape::SelectThenGuard
+  {% for bits in [32, 64] %}
+    {% t = "Float#{bits}".id %}
+    input{{bits}} = ->(n : Int32) { Slice({{t}}).new(n) { |i| {{t}}.new(0.25 + (i % 13) * 0.125) } }
+    # One 512-, 256- and 128-bit vector; gemm's tiles are two vectors wide
+    # (4 x 4 on SSE2 and NEON, which is two vectors only for Float64).
+    vector{{bits}} = linalg_rungs({{512 // bits}}, {{256 // bits}}, {{128 // bits}}, true)
+    tiles{{bits}} = linalg_rungs({{1024 // bits}}, {{512 // bits}}, 4, false)
+    rows << ExplicitTier::OpRow.new("LinAlg.axpy_f{{bits}}", vector{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::LinAlg.axpy_f{{bits}}(input{{bits}}.call(n), {{t}}.new(1.5), input{{bits}}.call(n), backend: backend)
+      nil
+    }, shape: guard, selects_empty: false)
+    # Five rows, so the 4-row kernel and the one-row kernel both run.
+    rows << ExplicitTier::OpRow.new("LinAlg.gemv_f{{bits}}", vector{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::LinAlg.gemv_f{{bits}}(Slice({{t}}).new(5, {{t}}.zero), input{{bits}}.call(5 * n), input{{bits}}.call(n), 5, n, backend: backend)
+      nil
+    }, shape: guard, selects_empty: false)
+    # `C` is 5 x n with k = 3: a block of 4-row tiles and a row below it.
+    rows << ExplicitTier::OpRow.new("LinAlg.gemm_f{{bits}}", tiles{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::LinAlg.gemm_f{{bits}}(Slice({{t}}).new(5 * n, {{t}}.zero), input{{bits}}.call(5 * 3), input{{bits}}.call(3 * n), 5, n, 3, backend: backend)
+      nil
+    }, shape: guard, selects_empty: false)
+  {% end %}
+  rows
+end
+
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
   SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
 end
@@ -954,6 +1005,16 @@ describe "explicit-tier oracle" do
 
     it "runs every explicit backend's best kernel at or below its tier, at every length" do
       distance_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
+    end
+  end
+
+  describe "LinAlg" do
+    it "runs today's Auto ladder" do
+      linalg_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      linalg_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 
