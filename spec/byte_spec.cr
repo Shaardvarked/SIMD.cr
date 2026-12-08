@@ -3,7 +3,7 @@ require "./spec_helper"
 describe "SIMD byte operations" do
   it "finds first byte accurately through every offset, length and backend" do
     sizes = (0..74).to_a + [95, 96, 97, 127, 128, 129, 255, 256, 257, 1023, 1024, 1025]
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       sizes.each do |size|
         # When no hit exists, the search must never observe bytes beyond its slice.
         storage = Bytes.new(size + 41, 0xEF_u8)
@@ -23,7 +23,7 @@ describe "SIMD byte operations" do
 
   it "counts bytes and classifies ASCII correctly at vector boundaries" do
     sizes = [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1024, 4097, 65_537]
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       sizes.each do |size|
         input = Bytes.new(size, 0x80_u8)
         [0_u8, 0x80_u8, 0xff_u8].each do |needle|
@@ -43,7 +43,7 @@ describe "SIMD byte operations" do
   end
 
   it "matches a seeded oracle for random and high-density inputs" do
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       96.times do |trial|
         size = (trial * 701 + 17) % 12_001
         bytes = Fixture.bytes(size, (trial.to_u32 &+ 37_u32) &* 13_u32)
@@ -57,7 +57,7 @@ describe "SIMD byte operations" do
   end
 
   it "xor-modifies exactly the slice, including in-place and odd alignments" do
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 95, 127, 1024].each do |size|
         [0_u8, 0x55_u8, 0x80_u8, 0xff_u8].each do |mask|
           5.times do |offset|

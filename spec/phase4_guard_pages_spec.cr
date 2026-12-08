@@ -69,6 +69,62 @@ describe "P1-12: Guard-page boundary safety across lengths 0..130" do
     end
   end
 
+  # The kernels explicit backends now reach at every length (docs/PLAN.md D4):
+  # SSE41's SSSE3 and SSE4.1 kernels, find_any_of's nibble kernels and
+  # count_byte_class's AVX2+POPCNT kernel, at every backend.
+  it "never over-reads or over-writes on Track 1's SSE41-tier, nibble and POPCNT kernels at every backend" do
+    backends = [SIMD::Backend::Auto] + explicit_backends
+    exact = Bytes[0x09, 0x30, 0x41, 0x5F, 0x7A, 0xFE]
+    verified = Bytes.new(12) { |i| i == 11 ? 0xFE_u8 : (i &* 9 &+ 0x21).to_u8 }
+    Phase4GuardHelper.with_both_guards do |p1, p2, p3, at_end|
+      (0..130).each do |n|
+        hay = Phase4GuardHelper.slice_at(p1, n, at_end, UInt8)
+        n.times { |i| hay[i] = ((i * 7 + 3) & 0x7F).to_u8 }
+        hay[n - 1] = 0xFE_u8 if n > 0
+        table = Phase4GuardHelper.slice_at(p2, 16, at_end, UInt8)
+        16.times { |i| table[i] = (i * 13 + 1).to_u8 }
+        lookup = Phase4GuardHelper.slice_at(p3, n, at_end, UInt8)
+        expected_lookup = Bytes.new(n) { |i| hay[i] < 16 ? table[hay[i]] : 0_u8 }
+        backends.each do |backend|
+          SIMD.find_any_of(hay, exact, backend: backend).should eq(SIMD.find_any_of(hay, exact, backend: SIMD::Backend::Scalar))
+          SIMD.find_any_of(hay, verified, backend: backend).should eq(SIMD.find_any_of(hay, verified, backend: SIMD::Backend::Scalar))
+          SIMD::ByteClass.each do |byte_class|
+            SIMD.count_byte_class(hay, byte_class, backend: backend).should eq(SIMD::Scalar.count_byte_class(hay, byte_class))
+          end
+          SIMD.lookup16_zero(lookup, table, hay, backend: backend)
+          lookup.should eq(expected_lookup)
+        end
+
+        src16 = Phase4GuardHelper.slice_at(p1, n, at_end, Int16)
+        n.times { |i| src16[i] = (i &* 4099 &- 30000).to_i16! }
+        dst16 = Phase4GuardHelper.slice_at(p3, n, at_end, Int16)
+        expected16 = Slice(Int16).new(n) { |i| src16[i] < 0 ? 0_i16 &- src16[i] : src16[i] }
+        backends.each do |backend|
+          SIMD.abs_wrapping(dst16, src16, backend: backend)
+          dst16.should eq(expected16)
+        end
+
+        {% for type in [Int32, UInt32] %}
+          a = Phase4GuardHelper.slice_at(p1, n, at_end, {{type}})
+          b = Phase4GuardHelper.slice_at(p2, n, at_end, {{type}})
+          dst = Phase4GuardHelper.slice_at(p3, n, at_end, {{type}})
+          n.times do |i|
+            a[i] = {{type}}.new!(i &* 2_654_435_761_u32 &+ 7)
+            b[i] = {{type}}.new!(i &* 40_503_u32 &- 3)
+          end
+          {% for name in [:min, :max, :mul] %}
+            expected = Slice({{type}}).new(n)
+            SIMD::Scalar.{{name.id}}(expected, a, b)
+            backends.each do |backend|
+              SIMD.{{name.id}}(dst, a, b, backend: backend)
+              dst.should eq(expected)
+            end
+          {% end %}
+        {% end %}
+      end
+    end
+  end
+
   it "never over-reads or over-writes on Track 2 UTF8, Base64, JSON, CLMUL, and compress/expand" do
     Phase4GuardHelper.with_both_guards do |p1, p2, p3, at_end|
       (0..130).each do |n|

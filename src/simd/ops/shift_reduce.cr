@@ -75,12 +75,25 @@ module SIMD
     validate_numeric_alias!(dst, input)
   end
 
+  # :nodoc: The constant shifts' selection. Scalar wins below 64 UInt32 lanes
+  # on the measured short-buffer cases. Explicit backends still exercise SIMD
+  # for differential coverage.
+  @[AlwaysInline]
+  private def self.shift_resolve(backend : Backend, n : Int32) : Backend
+    backend.auto? && n < 64 ? Backend::Scalar : CPU.resolve(backend, n, 4)
+  end
+
+  # :nodoc: `trace_resolve` for the constant shifts, through `shift_resolve`.
+  @[NoInline]
+  private def self.trace_shift(op : String, n : Int32, backend : Backend) : Nil
+    trace_resolved(op, n, backend, shift_resolve(backend, n), "sse2", "avx2", "scalar")
+  end
+
   # :nodoc:
   macro shift_public(operation, element_type = UInt32)
     def self.{{operation.id}}(dst : Slice({{element_type}}), input : Slice({{element_type}}), count : UInt32, *, backend : Backend = Backend::Auto) : Nil
-      # Scalar wins below 64 UInt32 lanes on the measured short-buffer cases.
-      # Explicit backends still exercise SIMD for differential coverage.
-      selected = backend.auto? && dst.size < 64 ? Backend::Scalar : CPU.resolve(backend, dst.size, 4)
+      # Length and backend checks here, as before; the selection follows the trace.
+      shift_resolve(backend, dst.size)
       validate_shift!(dst, input)
       return if dst.empty?
       {% if operation.stringify != "rotate_left" && operation.stringify != "rotate_right" && operation.stringify != "shift_right_arithmetic" %}
@@ -100,6 +113,8 @@ module SIMD
           return
         end
       {% end %}
+      trace_shift("SIMD.{{operation.id}}", dst.size, backend) if CPU.trace?
+      selected = shift_resolve(backend, dst.size)
       case selected
       when .sse2?
         {% if flag?(:x86_64) %}
@@ -126,6 +141,7 @@ module SIMD
   shift_public rotate_right
 
   def self.sum_widened(input : Bytes, *, backend : Backend = Backend::Auto) : UInt64
+    trace_resolve("SIMD.sum_widened", input.size, backend, 16, "sse2", "avx2", "scalar") if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .sse2?
@@ -146,6 +162,7 @@ module SIMD
   end
 
   def self.sum_widened(input : Slice(Int16), *, backend : Backend = Backend::Auto) : Int64
+    trace_resolve("SIMD.sum_widened", input.size, backend, 8, "sse2", "avx2", "scalar") if CPU.trace?
     selected = CPU.resolve(backend, input.size, 8)
     case selected
     when .sse2?

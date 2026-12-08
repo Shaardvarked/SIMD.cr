@@ -32,6 +32,7 @@ module SIMD
         raise ArgumentError.new("partial overlap with destination is not supported")
       end
     end
+    trace_resolve("SIMD.select_byte_range", dst.size, backend, 16, "sse2", "avx2", "scalar") if CPU.trace?
     selected = CPU.resolve(backend, dst.size, 16)
     {% if flag?(:x86_64) %}
       return X86::AVX2.select_byte_range(dst, input, low, high, yes, no) if selected.avx2?

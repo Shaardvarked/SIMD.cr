@@ -6,7 +6,7 @@ macro verify_unaligned_integer(type)
   describe "SIMD unaligned {{type}} arithmetic" do
     it "uses unaligned-safe loads and stores across all selected backends" do
       operands = [{{type}}::MIN, {{type}}::MAX, {{type}}::MIN &+ 1, {{type}}::MAX &- 3]
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65, 127, 129, 511].each do |length|
           (1..7).each do |offset|
             a_storage = Slice({{type}}).new(length + 24, {{type}}::MAX)
@@ -61,7 +61,7 @@ verify_unaligned_integer UInt64
 macro verify_unaligned_float(type, cast, ops)
   describe "SIMD unaligned {{type}}" do
     it "matches reference with offset operands including exact output aliases" do
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 65, 128].each do |length|
           (1..7).each do |offset|
             a_storage = Slice({{type}}).new(length + 24, 19.0.{{cast.id}})

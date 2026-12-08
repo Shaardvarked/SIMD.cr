@@ -6,7 +6,7 @@ end
 
 describe "public destination write permissions" do
   it "rejects read-only byte destinations without changing their backing storage" do
-    (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       storage = Bytes.new(64, 15_u8)
       readonly = readonly_view(storage)
       expect_raises(ArgumentError, "destination slice is read-only") { SIMD.xor!(readonly, 255_u8, backend: backend) }
@@ -15,7 +15,7 @@ describe "public destination write permissions" do
     end
   end
   it "covers existing integer arithmetic, saturation, masks and uniform shifts" do
-    (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       a = Slice(UInt32).new(33, 7_u32)
       dst = readonly_view(a)
       {% for name in [:add, :sub, :mul, :bit_and, :bit_or, :bit_xor, :min, :max, :equal_mask, :greater_mask, :less_mask, :not_equal_mask, :less_equal_mask, :greater_equal_mask, :bit_andnot] %}
@@ -33,7 +33,7 @@ describe "public destination write permissions" do
     end
   end
   it "covers mixed-width destinations" do
-    (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       input = Slice(Int16).new(33, -256_i16)
       wide = Slice(Int32).new(33, 7_i32)
       narrow = Slice(Int8).new(33, 9_i8)
@@ -44,7 +44,7 @@ describe "public destination write permissions" do
     end
   end
   it "covers both original and generic floating-point entrypoints" do
-    (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       {% for type in [Float32, Float64] %}
         input = Slice({{type}}).new(33, {{type}}.new(7))
         {% for name in [:add, :sub, :mul, :div] %}

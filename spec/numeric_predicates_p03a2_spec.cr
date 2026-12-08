@@ -10,7 +10,7 @@ macro p03a2_suite(type)
       (0..70).to_a.concat([95, 96, 97, 127, 128, 129, 255, 256, 257, 4096, 4097]).each do |length|
         a = Slice({{type}}).new(length) { |i| values[(i * 3 + length) % values.size] }
         b = Slice({{type}}).new(length) { |i| values[(i * 5 + 2) % values.size] }
-        SIMD.supported_backends.each do |backend|
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           {% for operation in [:min, :max, :equal_mask, :greater_mask] %}
             expected = Slice({{type}}).new(length)
             actual = Slice({{type}}).new(length)
@@ -23,7 +23,7 @@ macro p03a2_suite(type)
     end
 
     it "preserves exact in-place aliases and rejects partial overlaps atomically" do
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129, 257].each do |length|
           a = Slice({{type}}).new(length) { |i| i.odd? ? {{type}}::MIN : {{type}}::MAX }
           b = Slice({{type}}).new(length) { |i| i.even? ? {{type}}::MIN : {{type}}::MAX }
@@ -53,7 +53,7 @@ macro p03a2_suite(type)
     end
 
     it "does not overwrite canaries on unaligned independent slices" do
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 129, 257].each do |length|
           (1..5).each do |offset|
             aa = Slice({{type}}).new(length + 20, {{type}}::MAX)
@@ -104,7 +104,7 @@ it "exhaustively checks every pair of signed byte operands" do
   n = 65_536
   a = Slice(Int8).new(n) { |i| (i >> 8).to_u8.unsafe_as(Int8) }
   b = Slice(Int8).new(n) { |i| (i & 255).to_u8.unsafe_as(Int8) }
-  SIMD.supported_backends.each do |backend|
+  ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
     {% for operation in [:min, :max, :equal_mask, :greater_mask] %}
       expected = Slice(Int8).new(n)
       actual = Slice(Int8).new(n)
@@ -119,7 +119,7 @@ it "checks the UInt16 ordering boundary over every 16-bit input value" do
   n = 65_536
   a = Slice(UInt16).new(n) { |i| i.to_u16 }
   b = Slice(UInt16).new(n, 32_768_u16)
-  SIMD.supported_backends.each do |backend|
+  ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
     {% for operation in [:min, :max, :equal_mask, :greater_mask] %}
       expected = Slice(UInt16).new(n)
       actual = Slice(UInt16).new(n)

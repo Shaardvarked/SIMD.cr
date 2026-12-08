@@ -9,7 +9,7 @@ private def reference_find_any_of(haystack : Bytes, needles : Bytes) : Int32?
 end
 
 describe "R78 String overloads for first_mismatch and equal_bytes?" do
-  backends = SIMD.supported_backends + [SIMD::Backend::Auto]
+  backends = [SIMD::Backend::Auto] + explicit_backends
 
   it "matches Bytes results across empty, UTF-8, and embedded-NUL strings" do
     pairs = [
@@ -86,7 +86,7 @@ describe "R78 String overloads for first_mismatch and equal_bytes?" do
 end
 
 describe "R78 SIMD.find_any_of" do
-  backends = SIMD.supported_backends + [SIMD::Backend::Auto]
+  backends = [SIMD::Backend::Auto] + explicit_backends
 
   it "handles all 4 Bytes/String overload combinations across all backends" do
     haystack_str = ("abcdefghijklmnopqrstuvwxyz" * 4) + "\r\n\t;:,!?"
@@ -238,7 +238,7 @@ describe "R78 SIMD.find_any_of" do
 end
 
 describe "RT5 negative-length slice guards in byte_search" do
-  backends = SIMD.supported_backends + [SIMD::Backend::Auto]
+  backends = [SIMD::Backend::Auto] + explicit_backends
   neg1 = Bytes.new(Pointer(UInt8).null, -1)
   neg_min = Bytes.new(Pointer(UInt8).null, Int32::MIN)
   neg_slices = [neg1, neg_min]

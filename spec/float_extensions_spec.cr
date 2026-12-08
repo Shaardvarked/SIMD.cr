@@ -12,7 +12,7 @@ describe "P07 IEEE sign operations and square root" do
         [0, 1, 3].each do |offset|
           src = Slice({{type}}).new(n + offset + 4) { |i| patterns[(i * 7 + offset) % patterns.size].unsafe_as({{type}}) }[offset, n]
           other = Slice({{type}}).new(n + offset + 4) { |i| patterns[(i * 3 + 2 + offset) % patterns.size].unsafe_as({{type}}) }[offset + 1, n]
-          ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             {% for operation in [:abs_bits, :negate_bits] %}
               expected = Slice({{type}}).new(n) do |i|
                 {% if operation == :abs_bits %}
@@ -51,7 +51,7 @@ describe "P07 IEEE sign operations and square root" do
       bits = [{{bits}}.zero, {{sign}}, {{bits}}.new(1), {{bits}}.new(8), {{type}}.new(0.25).unsafe_as({{bits}}), {{type}}.new(1.0).unsafe_as({{bits}}), {{type}}.new(2.0).unsafe_as({{bits}}), {{type}}.new(3.0).unsafe_as({{bits}}), {{type}}.new(4.0).unsafe_as({{bits}}), {{entry[3]}}, {{entry[4]}}, ({{sign}} | {{type}}.new(1.0).unsafe_as({{bits}}))]
       [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 128, 129, 4096].each do |n|
         a = Slice({{type}}).new(n) { |i| bits[(i * 7) % bits.size].unsafe_as({{type}}) }
-        ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           result = Slice({{type}}).new(n)
           SIMD.sqrt(result, a, backend: backend)
           n.times do |i|
@@ -79,7 +79,7 @@ describe "P07 IEEE sign operations and square root" do
     it "rejects {{type}} invalid lengths, overlaps and read-only destinations before writes" do
       buf = Slice({{type}}).new(40) { |i| {{type}}.new(i) }
       snapshot = buf.dup
-      (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         expect_raises(ArgumentError, /length mismatch/) { SIMD.abs_bits(buf[1, 16], buf[0, 15], backend: backend) }
         expect_raises(ArgumentError, /partial overlap/) { SIMD.sqrt(buf[1, 16], buf[0, 16], backend: backend) }
         expect_raises(ArgumentError, /partial overlap/) { SIMD.copy_sign_bits(buf[1, 16], buf[0, 16], buf[20, 16], backend: backend) }

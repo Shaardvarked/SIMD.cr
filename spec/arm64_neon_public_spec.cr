@@ -2,11 +2,7 @@ require "./spec_helper"
 
 private module Arm64PublicSpecHelper
   def self.backends : Array(SIMD::Backend)
-    {% if flag?(:aarch64) %}
-      [SIMD::Backend::Auto, SIMD::Backend::NEON]
-    {% else %}
-      [SIMD::Backend::Auto]
-    {% end %}
+    [SIMD::Backend::Auto] + explicit_backends
   end
 
   def self.slice_for(type : T.class, size : Int32, seed : UInt32) : Slice(T) forall T

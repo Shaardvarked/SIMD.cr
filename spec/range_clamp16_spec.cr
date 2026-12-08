@@ -19,7 +19,7 @@ describe "P08 portable integer clamp and 32-bit saturation" do
             end
           end
           expected = Slice({{type}}).new(n) { |i| values[i].clamp(low[i], high[i]) }
-          ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             data = Slice({{type}}).new(n + 2) { {{type}}.new(9) }
             SIMD.clamp(data[1, n], values, low, high, backend: backend)
             data[1, n].should eq(expected)
@@ -46,7 +46,7 @@ describe "P08 portable integer clamp and 32-bit saturation" do
       low = Slice({{type}}).new(16) { {{type}}.new(1) }
       high = Slice({{type}}).new(16) { {{type}}.new(9) }
       high[15] = {{type}}.zero
-      ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         expect_raises(ArgumentError, /lower bound/) { SIMD.clamp(storage[10, 16], source, low, high, backend: backend) }
         expect_raises(ArgumentError, /length mismatch/) { SIMD.clamp(storage[10, 16], source[0, 15], low, high, backend: backend) }
         expect_raises(ArgumentError, /partial overlap/) { SIMD.clamp(storage[10, 16], storage[9, 16], low, high, backend: backend) }
@@ -64,7 +64,7 @@ describe "P08 portable integer clamp and 32-bit saturation" do
     [0, 1, 15, 16, 31, 32, 63, 64, 95, 96, 127, 128].each do |bad_index|
       low = Slice(Int16).new(n) { Int16.new(3) }
       low[bad_index] = Int16.new(10)
-      ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         dest = Slice(Int16).new(n) { Int16.new(42) }
         expect_raises(ArgumentError, /element #{bad_index}/) do
           SIMD.clamp(dest, values, low, high, backend: backend)
@@ -86,7 +86,7 @@ describe "P08 portable integer clamp and 32-bit saturation" do
     [0, 1, 15, 16, 31, 32, 63, 64, 95, 96, 127, 128].each do |bad_index|
       low = Slice(UInt16).new(n) { UInt16.new(3) }
       low[bad_index] = UInt16.new(10)
-      ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         dest = Slice(UInt16).new(n) { UInt16.new(42) }
         expect_raises(ArgumentError, /element #{bad_index}/) do
           SIMD.clamp(dest, values, low, high, backend: backend)

@@ -27,12 +27,16 @@ module SIMD
     def self.mul(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
       CPU.validate!(backend)
       validate_numeric!(dst, a, b)
+      # No NEON kernel: NEON runs the scalar code.
+      trace_resolve_sse41("SIMD.mul", dst.size, backend, 4, "scalar") if CPU.trace?
       selected = CPU.resolve(backend, dst.size, 4)
       {% if flag?(:x86_64) %}
+        # PMULLD is SSE4.1, SSE41's tier (docs/PLAN.md D4).
+        sse41 = sse41_rung?(selected, backend)
         if selected.avx2?
           return X86::AVX2.mul(dst, a, b)
         elsif selected.sse2?
-          return X86::SSE41.mul(dst, a, b) if backend.auto? && CPU.sse41?
+          return X86::SSE41.mul(dst, a, b) if sse41
           return X86::SSE2.mul(dst, a, b)
         end
       {% end %}
@@ -45,6 +49,7 @@ module SIMD
     def self.mul_high(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
       CPU.validate!(backend)
       validate_numeric!(dst, a, b)
+      trace_resolve("SIMD.mul_high", dst.size, backend, 8, "sse2", "avx2", "scalar") if CPU.trace?
       selected = CPU.resolve(backend, dst.size, 8)
       {% if flag?(:x86_64) %}
         return X86::AVX2.mul_high(dst, a, b) if selected.avx2?
@@ -59,6 +64,7 @@ module SIMD
       raise ArgumentError.new("length mismatch") unless dst.size == a.size && a.size == b.size
       validate_writable!(dst)
       raise ArgumentError.new("widening destination overlaps input") if regions_overlap?(dst, a) || regions_overlap?(dst, b)
+      trace_resolve("SIMD.mul_widened", dst.size, backend, 8, "sse2", "avx2", "scalar") if CPU.trace?
       selected = CPU.resolve(backend, dst.size, 8)
       {% if flag?(:x86_64) %}
         return X86::AVX2.mul_widened(dst, a, b) if selected.avx2?
@@ -75,6 +81,7 @@ module SIMD
       raise ArgumentError.new("length mismatch") unless dst.size == src.size
       validate_writable!(dst)
       raise ArgumentError.new("narrowing destination overlaps input") if regions_overlap?(dst, src)
+      trace_resolve("SIMD.narrow_saturating", dst.size, backend, 16, "sse2", "avx2", "scalar") if CPU.trace?
       selected = CPU.resolve(backend, dst.size, 16)
       {% if flag?(:x86_64) %}
         return X86::AVX2.narrow_saturating(dst, src) if selected.avx2?

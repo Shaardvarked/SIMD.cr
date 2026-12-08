@@ -9,7 +9,7 @@ describe "complete integer bitwise operations" do
           b = Slice({{type}}).new(n + offset) { |i| {{type}}.new!(i.to_u64 &* 6_364_136_223_846_793_005_u64 &+ 0xaaaa_aaaa_aaaa_aaaa_u64) }[offset, n]
           complement = Slice({{type}}).new(n) { |i| {{type}}.new!(a[i].to_i128 ^ ((1_i128 << (sizeof({{type}}) * 8)) - 1)) }
           difference = Slice({{type}}).new(n) { |i| a[i] ^ (a[i] & b[i]) }
-          (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             storage = Slice({{type}}).new(n + 2, {{type}}.new!(91))
             output = storage[1, n]
             SIMD.bit_not(output, a, backend: backend)

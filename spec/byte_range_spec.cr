@@ -13,7 +13,7 @@ describe "SIMD byte range operations" do
       {0_u8, 0xff_u8},
       {0x7f_u8, 0x80_u8},
     ]
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       sizes.each do |size|
         7.times do |offset|
           storage = Bytes.new(size + offset + 64, 0xee_u8)
@@ -31,7 +31,7 @@ describe "SIMD byte range operations" do
   end
 
   it "returns the first range member at SIMD boundaries" do
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       [16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 127, 128, 129].each do |size|
         input = Bytes.new(size, 0x2f_u8)
         [0, 1, 15, 16, 31, 32, 33, 63, 64, size - 1].each do |i|
@@ -46,7 +46,7 @@ describe "SIMD byte range operations" do
   end
 
   it "handles full and singleton ranges through public shortcuts" do
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       input = Bytes[0_u8, 1_u8, 7_u8, 7_u8, 255_u8]
       SIMD.find_byte_range(input, 0_u8, 255_u8, backend: backend).should eq(0)
       SIMD.count_byte_range(input, 0_u8, 255_u8, backend: backend).should eq(input.size)
@@ -58,7 +58,7 @@ describe "SIMD byte range operations" do
   end
 
   it "rejects invalid non-wrapping ranges before dispatch" do
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       expect_raises(ArgumentError, /invalid byte range/) do
         SIMD.find_byte_range(Bytes[1_u8, 2_u8], 9_u8, 8_u8, backend: backend)
       end

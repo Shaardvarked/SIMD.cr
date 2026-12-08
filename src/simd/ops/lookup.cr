@@ -18,17 +18,20 @@ module SIMD
     raise ArgumentError.new("length mismatch") unless dst.size == indices.size
     raise ArgumentError.new("lookup destination overlaps table") if regions_overlap?(dst, table)
     validate_numeric_alias!(dst, indices)
+    trace_resolve_ssse3("SIMD.lookup16_zero", dst.size, backend, 16, "scalar") if CPU.trace?
     selected = CPU.resolve(backend, dst.size, 16)
     {% if flag?(:x86_64) %}
+      # PSHUFB is SSSE3, SSE41's tier (docs/PLAN.md D4).
+      ssse3 = ssse3_rung?(selected, backend)
       if selected.avx2?
         return X86::AVX2.lookup16_zero(dst, table, indices)
-      elsif selected.sse2? && backend.auto? && CPU.ssse3?
+      elsif ssse3
         return X86::SSSE3.lookup16_zero(dst, table, indices)
       end
     {% elsif flag?(:aarch64) %}
       return ARM::NEON.lookup16_zero(dst, table, indices) if selected.neon?
     {% end %}
-    # SSE2 has no byte table lookup; the explicit SSE2 lane stays ISA-pure.
+    # SSE2 has no byte table lookup; explicit SSE2 runs the scalar table.
     Scalar.lookup16_zero(dst, table, indices)
   end
 end

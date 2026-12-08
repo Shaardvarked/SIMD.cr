@@ -1,12 +1,11 @@
 # Current Execution Plan: x86 tier layout and explicit-tier dispatch
 
 > **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
-> pure move), B0–B8, S0 (the SVE backend, D12) and S1 (the SVE pilot: go for
-> `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the utf8
-> pilot, changed D8's call-site pattern (the trace runs out of line). B9–B14
-> (compress, complex, quant, clmul, base64 and json) are done on their
-> branches, with no SVE rung, and every ready-made domain runs per-call
-> tiers. B15 (Track 1) is next.**
+> pure move), B0–B14, S0 (the SVE backend, D12) and S1 (the SVE pilot: go
+> for `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the
+> utf8 pilot, changed D8's call-site pattern (the trace runs out of line).
+> B15 (Track 1) is done on its branch, with no SVE rung. B16
+> (compile_family) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -1112,6 +1111,30 @@ Zen 3 and Emerald Rapids. Two structures were measured further:
   at 4 to 64 elements on Zen 3 and Emerald Rapids (run 47995934775), so the
   yielding `_passes` structure stays.
 
+**Named arguments drop `@[NoInline]`.** Crystal inlines a `@[NoInline]`
+method at a call that passes named arguments or leaves defaults to fill in
+(B15 confirmed it with a minimal program), so a traced copy takes its
+arguments positionally. B15's tracers do; no earlier traced copy was
+affected.
+
+**Track 1 traces before it resolves (B15).** Track 1's calls take 1 to
+3 ns, and neither earlier shape fits them. Reporting after the selection
+(`trace_resolved(..., selected) if CPU.trace?`, B15's first version) keeps
+`selected` alive across a call that returns: LLVM stops folding
+`CPU.resolve` into the `case`, saves three more callee-saved pairs on arm64
+and dispatches twice (+0.6 ns per call on x86-64 and +0.4 ns on AArch64 on
+CI, run 48005998680). The whole-call copy instantiates the body twice, so
+the NEON kernels and argument checks it calls gain a second caller and
+LLVM stops inlining them (0.7 to 1.2 ns over the untraced build for `add`,
+`min`, `abs_wrapping` and `count_byte_class`). So each Track 1 operation
+calls `trace_resolve(op, n, backend, minimum) if CPU.trace?` after its
+argument checks, just before its own `CPU.resolve`: the out-of-line tracer
+resolves again and reports. Only the arguments cross the call, and the body
+exists once. A kernel name that depends on more than the family comes from
+a predicate the dispatch and its tracer share (`ssse3_rung?`,
+`sse41_rung?`, `count_byte_class_popcnt?`, `shift_resolve`,
+`fused_mask?`).
+
 ### D9. AVX-512 evidence per stack tip
 
 No hosted runner is sure to have AVX-512, so CI's `avx512` job runs it on
@@ -1334,6 +1357,14 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   one shape worth measuring (per-block cost at 64 to 4,096 bytes on N2 and
   V3). The fixed 64-byte block is not vector-length agnostic. Explicit `SVE`
   runs the NEON classifier.
+- **B15 (Track 1): no SVE rung, not measured.** The element-wise arithmetic
+  is the shape S1 dropped. Two candidates are worth measuring on N2 and V3:
+  the packed masks, since an SVE byte predicate stored to memory is the
+  library's LSB-first one-bit-per-byte format (`pack_mask`,
+  `range_mask_packed`, `unpack_mask` and `select_mask_packed` with `ldr`/`str`
+  of a predicate and `sel`, at 16 to 4,096 bytes), and `find_any_of` and
+  `find_any2` to `find_any4`, which SVE2's `MATCH` tests against up to 16
+  needles per segment. Explicit `SVE` runs the NEON kernels.
 
 ### D10. Order
 

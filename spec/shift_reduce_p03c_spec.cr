@@ -14,7 +14,7 @@ describe "P03-C unsigned 32-bit shifts and rotations" do
           {% for operation in [:shift_left, :shift_right, :rotate_left] %}
             expected = Slice(UInt32).new(length)
             SIMD::Scalar.{{operation.id}}(expected, values, count)
-            (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+            ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
               actual = Slice(UInt32).new(length, 0xa5a5a5a5_u32)
               SIMD.{{operation.id}}(actual, values, count, backend: backend)
               actual.should eq(expected), "{{operation.id}} length=#{length} offset=#{offset} count=#{count} backend=#{backend}"
@@ -26,7 +26,7 @@ describe "P03-C unsigned 32-bit shifts and rotations" do
   end
 
   it "preserves in-place aliases and never writes beyond destination" do
-    (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       [0_u32, 1_u32, 13_u32, 31_u32, 32_u32, 33_u32, UInt32::MAX].each do |count|
         [0, 1, 3, 4, 5, 7, 8, 9, 16, 17, 64].each do |length|
           data = Slice(UInt32).new(length + 8) { |i| i.to_u32 &* 198491317_u32 }
@@ -64,7 +64,7 @@ describe "P03-C widened byte sum" do
           input = storage[offset, length]
           input.fill(fill)
           expected = SIMD::Scalar.sum_widened(input)
-          (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             SIMD.sum_widened(input, backend: backend).should eq(expected), "length=#{length} fill=#{fill} backend=#{backend}"
           end
         end
@@ -77,7 +77,7 @@ describe "P03-C widened byte sum" do
       input = Bytes.new(length) { |i| ((i &* 71 + 89) & 255).to_u8 }
       before = input.dup
       expected = SIMD::Scalar.sum_widened(input)
-      (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         SIMD.sum_widened(input, backend: backend).should eq(expected)
       end
       input.should eq(before)

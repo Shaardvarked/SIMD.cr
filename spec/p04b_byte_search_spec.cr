@@ -15,7 +15,7 @@ describe "String zero-copy byte-scanner overloads" do
     ("x" * 64) + "\r\n\t0123456789" + "\u2603" + ("Z" * 70),
   ]
 
-  backends = SIMD.supported_backends + [SIMD::Backend::Auto]
+  backends = [SIMD::Backend::Auto] + explicit_backends
 
   it "matches Bytes results for find_byte, count_byte, and first_non_ascii" do
     needles = ['a'.ord.to_u8, '9'.ord.to_u8, ','.ord.to_u8, '\n'.ord.to_u8, 0xc3_u8, 0xff_u8]

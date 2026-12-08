@@ -18,7 +18,7 @@ describe "per-element shift counts" do
               c >= 32 ? 0_u32 : (input[i].to_u64 // (1_u64 << c)).to_u32
             {% end %}
           end
-          (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             storage = Slice({{type}}).new(n + 2, {{type}}.new!(91))
             output = storage[1, n]
             SIMD.{{method.id}}(output, input, counts, backend: backend)

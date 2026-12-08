@@ -15,7 +15,7 @@ describe "P03-C2 signed right shifts and right rotations" do
           SIMD::Scalar.shift_right_arithmetic(expected_signed, source, count)
           expected_bits = Slice(UInt32).new(length)
           SIMD::Scalar.rotate_right(expected_bits, bits, count)
-          (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             actual_signed = Slice(Int32).new(length, 0x1357_i32)
             SIMD.shift_right_arithmetic(actual_signed, source, count, backend: backend)
             actual_signed.should eq(expected_signed), "arithmetic length=#{length} count=#{count} backend=#{backend}"
@@ -31,7 +31,7 @@ describe "P03-C2 signed right shifts and right rotations" do
   it "preserves aliases and destination canaries" do
     [0_u32, 1_u32, 31_u32, 32_u32, 33_u32, UInt32::MAX].each do |count|
       [0, 3, 4, 5, 7, 8, 9, 16, 17, 65].each do |length|
-        (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           signed = Slice(Int32).new(length + 9) { |i| i.odd? ? Int32::MIN : Int32::MAX }
           expected_signed = Slice(Int32).new(length)
           SIMD::Scalar.shift_right_arithmetic(expected_signed, signed[3, length], count)
@@ -77,7 +77,7 @@ describe "P03-C2 signed Int16 widened sum" do
           values = storage[offset, length]
           values.fill(fill)
           expected = fill.to_i64 * length
-          (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             SIMD.sum_widened(values, backend: backend).should eq(expected), "len=#{length}, fill=#{fill}, backend=#{backend}"
           end
           storage[0, offset].all?(&.==(12345_i16)).should be_true
@@ -86,7 +86,7 @@ describe "P03-C2 signed Int16 widened sum" do
       end
       mixed = Slice(Int16).new(length) { |i| ((i &* 983 + 711) & 65535).to_u16.unsafe_as(Int16) }
       expected = mixed.reduce(0_i64) { |sum, value| sum + value.to_i64 }
-      (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         SIMD.sum_widened(mixed, backend: backend).should eq(expected)
       end
     end

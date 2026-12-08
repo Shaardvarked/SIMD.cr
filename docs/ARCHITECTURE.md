@@ -113,7 +113,8 @@ before Phase B most gated them inside their `when .auto?` branch (see
 **Track 1 has no AVX-512 at all.** `SIMD.add`, `find_byte`, `count_byte`,
 min/max, shifts, and the packed-mask operations top out at 256-bit AVX2;
 AVX-512 exists only in the Track 2–4 domain files and in generated compiler
-kernels.
+kernels. Explicit `AVX512` runs their AVX2 kernels, the best at or below its
+tier (B15).
 
 **In the compiler, AVX-512 is a rewrite pass, not a separate kernel.**
 `62`–`65_lower_x86_*.crfrag` emit AVX2 (VEX) asm; `75_evex.crfrag` rewrites

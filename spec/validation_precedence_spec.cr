@@ -16,7 +16,13 @@ private module ValidationPrecedence
   # Some tier is always unsupported: the x86 tiers and NEON are mutually
   # exclusive, and the exact-tier requests are absent on at least one arch.
   def self.unsupported_backend : SIMD::Backend
-    SIMD::Backend.values.find { |b| !SIMD::CPU.supported?(b) }.not_nil!
+    unsupported_backends.first
+  end
+
+  # Every backend this CPU/OS cannot run, the exact-tier requests included:
+  # each must be rejected before argument checks.
+  def self.unsupported_backends : Array(SIMD::Backend)
+    SIMD::Backend.values.reject { |b| SIMD::CPU.supported?(b) }
   end
 
   def self.readonly_view(slice : Slice(T)) : Slice(T) forall T
@@ -263,11 +269,11 @@ private PRECEDENCE_ROWS = [
 ]
 
 describe "validation precedence: every entry point 352ec8d reordered" do
-  unsupported = ValidationPrecedence.unsupported_backend
-
   PRECEDENCE_ROWS.each do |row|
-    it "#{row.label} reports the unsupported backend before its argument error" do
-      expect_raises(ArgumentError, /unsupported SIMD backend/) { row.call.call(unsupported) }
+    it "#{row.label} reports each unsupported backend before its argument error" do
+      ValidationPrecedence.unsupported_backends.each do |unsupported|
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { row.call.call(unsupported) }
+      end
       if error = row.error
         expect_raises(ArgumentError, error) { row.call.call(SIMD::Backend::Auto) }
       else

@@ -17,6 +17,7 @@ module SIMD
       CPU.validate!(backend)
       raise ArgumentError.new("length mismatch") unless dst.size == src.size
       validate_numeric_alias!(dst, src)
+      trace_resolve("SIMD.bit_not", dst.size, backend, 16 // sizeof({{type}})) if CPU.trace?
       selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
       {% if flag?(:x86_64) %}
         dest = dst.to_unsafe.as(Pointer(UInt8))
@@ -37,6 +38,7 @@ module SIMD
     def self.bit_andnot(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
       CPU.validate!(backend)
       validate_numeric!(dst, a, b)
+      trace_resolve("SIMD.bit_andnot", dst.size, backend, 16 // sizeof({{type}})) if CPU.trace?
       selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
       {% if flag?(:x86_64) %}
         dest = dst.to_unsafe.as(Pointer(UInt8))

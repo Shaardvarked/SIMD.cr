@@ -69,7 +69,7 @@ describe "P03-B2 scanner byte classes" do
         CLASSES_P03B2.each do |byte_class|
           expected_find = expected_find_class(input, byte_class)
           expected_count = expected_count_class(input, byte_class)
-          SIMD.supported_backends.each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             SIMD.find_byte_class(input, byte_class, backend: backend).should eq(expected_find)
             SIMD.count_byte_class(input, byte_class, backend: backend).should eq(expected_count)
           end

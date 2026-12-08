@@ -13,7 +13,7 @@ describe "P04-C short first_mismatch" do
           right_raw = Bytes.new(n + offset + 32, 0xdd_u8)
           right = right_raw[offset, n]
           right.fill(0x31_u8)
-          backends = [SIMD::Backend::Scalar, SIMD::Backend::Auto, SIMD::Backend::SSE2, SIMD::Backend::AVX2].select { |backend| SIMD::CPU.supported?(backend) }
+          backends = [SIMD::Backend::Auto] + explicit_backends
           backends.each do |backend|
             SIMD.first_mismatch(left, right, backend: backend).should be_nil
             SIMD.equal_bytes?(left, right, backend: backend).should be_true
@@ -43,7 +43,7 @@ describe "P04-C short first_mismatch" do
       [0, 1, 15, 16, 17, 31, 64, 65, 96, 127, 128].each do |n|
         a = Bytes.new(n, 0x10_u8)
         b = a.dup
-        backends = [SIMD::Backend::Scalar, SIMD::Backend::Auto, SIMD::Backend::SSE2, SIMD::Backend::AVX2].select { |backend| SIMD::CPU.supported?(backend) }
+        backends = [SIMD::Backend::Auto] + explicit_backends
         backends.each { |backend| SIMD.first_mismatch(a, b, backend: backend).should be_nil }
         next if n == 0
         [0, n // 2, n - 1].uniq.each do |index|

@@ -5,7 +5,7 @@ describe "saturating 16-bit to 8-bit narrowing" do
     it "clamps every {{source}} value and keeps stable byte order across AVX2 halves" do
       values = Slice({{source}}).new(65536) { |i| {{source}}.new!(i) }
       expected = Slice({{target}}).new(values.size) { |i| {{target}}.new(values[i].to_i32.clamp({{target}}::MIN.to_i32, {{target}}::MAX.to_i32)) }
-      ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         dst = Slice({{target}}).new(values.size)
         SIMD.narrow_saturating(dst, values, backend: backend)
         dst.should eq(expected)
@@ -15,7 +15,7 @@ describe "saturating 16-bit to 8-bit narrowing" do
           # Many non-clamped values make any AVX2 64-bit-group transposition visible.
           input = Slice({{source}}).new(n + 8) { |i| {{source}}.new!((i * 7 + 3) % 260 - {% if source == Int16 %}130{% else %}0{% end %}) }[offset, n]
           expect = Slice({{target}}).new(n) { |i| {{target}}.new(input[i].to_i32.clamp({{target}}::MIN.to_i32, {{target}}::MAX.to_i32)) }
-          ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             storage = Slice({{target}}).new(n + 8, {{target}}::MAX)
             SIMD.narrow_saturating(storage[3, n], input, backend: backend)
             storage[3, n].should eq(expect), "{{source}} #{backend} n=#{n} offset=#{offset}"

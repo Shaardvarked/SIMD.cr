@@ -20,11 +20,14 @@ describe "P04 independent POPCNT count eligibility" do
         old = raw.dup
         SIMD::ByteClass.values.each do |klass|
           expected = SIMD::Scalar.count_byte_class(bytes, klass)
-          SIMD.count_byte_class(bytes, klass, backend: SIMD::Backend::Auto).should eq(expected)
+          # Explicit backends from AVX2 up run the POPCNT kernel at every
+          # length, Auto from 4,096 bytes (docs/PLAN.md D4).
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+            SIMD.count_byte_class(bytes, klass, backend: backend).should eq(expected)
+          end
           {% if flag?(:x86_64) %}
             if SIMD::CPU.features.avx2?
               SIMD::X86::AVX2.count_byte_class(bytes, klass).should eq(expected)
-              SIMD.count_byte_class(bytes, klass, backend: SIMD::Backend::AVX2).should eq(expected)
               if SIMD::CPU.popcnt?
                 SIMD::X86::AVX2.count_byte_class_popcnt(bytes, klass).should eq(expected)
               end

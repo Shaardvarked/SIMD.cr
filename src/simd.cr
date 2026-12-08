@@ -24,7 +24,89 @@ require "./simd/backends/scalar/byte_search"
 {% end %}
 
 module SIMD
+  # :nodoc: Reports one Track 1 selection while a dispatch sink is installed
+  # (docs/PLAN.md D8). An operation calls it as
+  # `trace_resolve(op, n, backend, minimum) if CPU.trace?` after its argument
+  # checks and early delegations, just before its own
+  # `selected = CPU.resolve(backend, n, minimum)`: this resolves the same
+  # selection again and reports it through `trace_resolved`. So the event
+  # goes out before the kernel runs, a call that raises or delegates reports
+  # nothing of its own, and nothing the operation computes crosses the call:
+  # the untraced path gains only the `trace?` check, LLVM still folds
+  # `CPU.resolve` into the dispatch, and the body, with each kernel's one call
+  # site, exists once. Where an operation's argument checks used to follow
+  # its `CPU.resolve`, a discarded `CPU.resolve` stays in the old place, so a
+  # negative length or an unsupported backend raises first, as before. An
+  # operation whose kernel names depend on more than the family has its own
+  # tracer, which calls the predicates its dispatch calls. Positional only:
+  # Crystal drops `@[NoInline]` from a method called with named arguments or
+  # with defaults filled in.
+  @[NoInline]
+  private def self.trace_resolve(op : String, n : Int32, backend : Backend, minimum : Int32) : Nil
+    trace_resolved(op, n, backend, CPU.resolve(backend, n, minimum))
+  end
+
+  # :nodoc: As above, with the kernel names `trace_resolved` takes.
+  @[NoInline]
+  private def self.trace_resolve(op : String, n : Int32, backend : Backend, minimum : Int32, sse2 : String, avx2 : String, neon : String) : Nil
+    trace_resolved(op, n, backend, CPU.resolve(backend, n, minimum), sse2, avx2, neon)
+  end
+
+  # :nodoc: Whether an SSE2-family selection runs the operation's SSSE3
+  # kernel, SSE41's tier (docs/PLAN.md D4). abs_wrapping, lookup16_zero and
+  # find_any_of dispatch on it and `trace_resolve_ssse3` reports it.
+  @[AlwaysInline]
+  private def self.ssse3_rung?(selected : Backend, backend : Backend) : Bool
+    selected.sse2? && CPU.tier(backend) >= 2 && CPU.ssse3?
+  end
+
+  # :nodoc: As `ssse3_rung?`, for the SSE4.1 kernels of Int32 and UInt32
+  # min, max and mul.
+  @[AlwaysInline]
+  private def self.sse41_rung?(selected : Backend, backend : Backend) : Bool
+    selected.sse2? && CPU.tier(backend) >= 2 && CPU.sse41?
+  end
+
+  # :nodoc: `trace_resolve` for an operation whose SSE2 family runs its
+  # SSSE3 kernel where `ssse3_rung?` holds and its `sse2` kernel otherwise.
+  @[NoInline]
+  private def self.trace_resolve_ssse3(op : String, n : Int32, backend : Backend, minimum : Int32, sse2 : String) : Nil
+    selected = CPU.resolve(backend, n, minimum)
+    trace_resolved(op, n, backend, selected, ssse3_rung?(selected, backend) ? "ssse3" : sse2, "avx2", "neon")
+  end
+
+  # :nodoc: `trace_resolve` for an operation whose SSE2 family runs its
+  # SSE4.1 kernel where `sse41_rung?` holds and SSE2's otherwise.
+  @[NoInline]
+  private def self.trace_resolve_sse41(op : String, n : Int32, backend : Backend, minimum : Int32, neon : String) : Nil
+    selected = CPU.resolve(backend, n, minimum)
+    trace_resolved(op, n, backend, selected, sse41_rung?(selected, backend) ? "sse41" : "sse2", "avx2", neon)
+  end
+
+  # :nodoc: Reports a selection for the tracers above: `"sse2"`, `"avx2"` or
+  # `"neon"` by `selected`, the family `CPU.resolve` returned for the call,
+  # else `"scalar"`. No Track 1 kernel returns a processed count, so the
+  # event has no `done`.
+  @[NoInline]
+  private def self.trace_resolved(op : String, n : Int32, backend : Backend, selected : Backend) : Nil
+    trace_resolved(op, n, backend, selected, "sse2", "avx2", "neon")
+  end
+
+  # :nodoc: As above, naming the kernel the operation runs for each family:
+  # `sse2`, `avx2` and `neon`, `"scalar"` where it has none.
+  @[NoInline]
+  private def self.trace_resolved(op : String, n : Int32, backend : Backend, selected : Backend, sse2 : String, avx2 : String, neon : String) : Nil
+    ran = case selected
+          when .sse2? then sse2
+          when .avx2? then avx2
+          when .neon? then neon
+          else             "scalar"
+          end
+    CPU.trace_dispatch(op, n, backend, ran)
+  end
+
   def self.find_byte(input : Bytes, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    trace_resolve("SIMD.find_byte", input.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .scalar? then Scalar.find_byte(input, needle)
@@ -59,6 +141,7 @@ module SIMD
   end
 
   def self.count_byte(input : Bytes, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32
+    trace_resolve("SIMD.count_byte", input.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .scalar? then Scalar.count_byte(input, needle)
@@ -92,6 +175,7 @@ module SIMD
   end
 
   def self.first_non_ascii(input : Bytes, *, backend : Backend = Backend::Auto) : Int32?
+    trace_resolve("SIMD.first_non_ascii", input.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .scalar? then Scalar.first_non_ascii(input)
@@ -127,8 +211,11 @@ module SIMD
 
   # In-place operation. No overlapping destination/source ambiguity exists.
   def self.xor!(input : Bytes, mask : UInt8, *, backend : Backend = Backend::Auto) : Nil
-    selected = CPU.resolve(backend, input.size, 16)
+    # Length and backend checks here, as before; the selection follows the trace.
+    CPU.resolve(backend, input.size, 16)
     validate_writable!(input)
+    trace_resolve("SIMD.xor!", input.size, backend, 16) if CPU.trace?
+    selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .scalar? then Scalar.xor!(input, mask)
     when .sse2?
@@ -166,8 +253,11 @@ module SIMD
   end
 
   def self.add(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32), *, backend : Backend = Backend::Auto) : Nil
-    selected = CPU.resolve(backend, dst.size, 4)
+    # Length and backend checks here, as before; the selection follows the trace.
+    CPU.resolve(backend, dst.size, 4)
     validate_floats!(dst, a, b)
+    trace_resolve("SIMD.add", dst.size, backend, 4) if CPU.trace?
+    selected = CPU.resolve(backend, dst.size, 4)
     case selected
     when .scalar? then Scalar.add(dst, a, b)
     when .sse2?
@@ -194,8 +284,11 @@ module SIMD
   end
 
   def self.mul(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32), *, backend : Backend = Backend::Auto) : Nil
-    selected = CPU.resolve(backend, dst.size, 4)
+    # Length and backend checks here, as before; the selection follows the trace.
+    CPU.resolve(backend, dst.size, 4)
     validate_floats!(dst, a, b)
+    trace_resolve("SIMD.mul", dst.size, backend, 4) if CPU.trace?
+    selected = CPU.resolve(backend, dst.size, 4)
     case selected
     when .scalar? then Scalar.mul(dst, a, b)
     when .sse2?

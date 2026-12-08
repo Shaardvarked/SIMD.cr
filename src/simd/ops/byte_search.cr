@@ -3,6 +3,7 @@
 module SIMD
   # Finds the earliest byte equal to either needle, including duplicate needles.
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    trace_resolve("SIMD.find_any2", input.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .sse2?
@@ -37,6 +38,7 @@ module SIMD
 
   # Finds the earliest byte equal to any of three needles.
   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    trace_resolve("SIMD.find_any3", input.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .sse2?
@@ -71,8 +73,11 @@ module SIMD
 
   # Requires equal-length slices. Does not mutate either input.
   def self.first_mismatch(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Int32?
-    selected = CPU.resolve(backend, left.size, 16)
+    # Length and backend checks here, as before; the selection follows the trace.
+    CPU.resolve(backend, left.size, 16)
     raise ArgumentError.new("length mismatch") unless left.size == right.size
+    trace_resolve("SIMD.first_mismatch", left.size, backend, 16) if CPU.trace?
+    selected = CPU.resolve(backend, left.size, 16)
     case selected
     when .sse2?
       {% if flag?(:x86_64) %}
@@ -125,10 +130,13 @@ module SIMD
   def self.find_byte_range(input : Bytes, low : UInt8, high : UInt8, *, backend : Backend = Backend::Auto) : Int32?
     CPU.validate!(backend)
     raise ArgumentError.new("invalid byte range") if low > high
-    selected = CPU.resolve(backend, input.size, 16)
+    # Length and backend checks here, as before; the selection follows the trace.
+    CPU.resolve(backend, input.size, 16)
     return nil if input.empty?
     return 0 if low == 0_u8 && high == UInt8::MAX
     return find_byte(input, low, backend: backend) if low == high
+    trace_resolve("SIMD.find_byte_range", input.size, backend, 16) if CPU.trace?
+    selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .sse2?
       {% if flag?(:x86_64) %}
@@ -166,9 +174,12 @@ module SIMD
   def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8, *, backend : Backend = Backend::Auto) : Int32
     CPU.validate!(backend)
     raise ArgumentError.new("invalid byte range") if low > high
-    selected = CPU.resolve(backend, input.size, 16)
+    # Length and backend checks here, as before; the selection follows the trace.
+    CPU.resolve(backend, input.size, 16)
     return input.size if low == 0_u8 && high == UInt8::MAX
     return count_byte(input, low, backend: backend) if low == high
+    trace_resolve("SIMD.count_byte_range", input.size, backend, 16) if CPU.trace?
+    selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .sse2?
       {% if flag?(:x86_64) %}
@@ -207,6 +218,7 @@ module SIMD
   def self.find_byte_class(input : Bytes, byte_class : ByteClass, *, backend : Backend = Backend::Auto) : Int32?
     CPU.validate!(backend)
     Scalar.validate_byte_class!(byte_class)
+    trace_resolve("SIMD.find_byte_class", input.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .sse2?
@@ -239,11 +251,34 @@ module SIMD
     find_byte_class(input.to_slice, byte_class, backend: backend)
   end
 
+  # :nodoc: Whether count_byte_class runs AVX2's POPCNT kernel for `selected`.
+  # This is an independently gated optimization, not an AVX2 guarantee. At
+  # shorter lengths the original SAD kernel avoids extra setup, so Auto takes
+  # it from 4,096 bytes; an explicit request drops that speed floor
+  # (docs/PLAN.md D4). ASCII digits are not eligible.
+  @[AlwaysInline]
+  private def self.count_byte_class_popcnt?(selected : Backend, backend : Backend, n : Int32, byte_class : ByteClass) : Bool
+    selected.avx2? && (!backend.auto? || n >= 4096) && !byte_class.ascii_digit? && CPU.popcnt?
+  end
+
+  # :nodoc: `trace_resolve` for count_byte_class, naming the POPCNT kernel
+  # where `count_byte_class_popcnt?` holds.
+  @[NoInline]
+  private def self.trace_count_byte_class(n : Int32, backend : Backend, byte_class : ByteClass) : Nil
+    selected = CPU.resolve(backend, n, 16)
+    avx2 = count_byte_class_popcnt?(selected, backend, n, byte_class) ? "avx2_popcnt" : "avx2"
+    trace_resolved("SIMD.count_byte_class", n, backend, selected, "sse2", avx2, "neon")
+  end
+
   # Counts bytes in a scanner-facing ASCII class.
   def self.count_byte_class(input : Bytes, byte_class : ByteClass, *, backend : Backend = Backend::Auto) : Int32
     CPU.validate!(backend)
     Scalar.validate_byte_class!(byte_class)
+    trace_count_byte_class(input.size, backend, byte_class) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
+    {% if flag?(:x86_64) %}
+      popcnt = count_byte_class_popcnt?(selected, backend, input.size, byte_class)
+    {% end %}
     case selected
     when .sse2?
       {% if flag?(:x86_64) %}
@@ -253,9 +288,7 @@ module SIMD
       {% end %}
     when .avx2?
       {% if flag?(:x86_64) %}
-        # This is an independently gated optimization, not an AVX2 guarantee.
-        # At shorter lengths the original SAD kernel avoids extra setup.
-        if input.size >= 4096 && !byte_class.ascii_digit? && CPU.popcnt?
+        if popcnt
           X86::AVX2.count_byte_class_popcnt(input, byte_class)
         else
           X86::AVX2.count_byte_class(input, byte_class)
@@ -282,6 +315,7 @@ module SIMD
 
   # :nodoc:
   private def self.find_any4_dispatch(haystack : Bytes, n0 : UInt8, n1 : UInt8, n2 : UInt8, n3 : UInt8, backend : Backend) : Int32?
+    trace_resolve("SIMD.find_any_of", haystack.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, haystack.size, 16)
     case selected
     when .sse2?
@@ -310,7 +344,8 @@ module SIMD
   # Finds the earliest byte in `haystack` equal to any byte in `needles`.
   # Returns `nil` when either slice is empty or no byte matches.
   def self.find_any_of(haystack : Bytes, needles : Bytes, *, backend : Backend = Backend::Auto) : Int32?
-    selected = CPU.resolve(backend, haystack.size, 16)
+    # Length and backend checks here, as before; the selection follows the trace.
+    CPU.resolve(backend, haystack.size, 16)
     raise ArgumentError.new("SIMD length must be non-negative (got #{needles.size})") if needles.size < 0
     return nil if haystack.empty? || needles.empty?
     return find_byte(haystack, needles[0], backend: backend) if needles.size == 1
@@ -341,6 +376,13 @@ module SIMD
     end
     return 0 if uniq_count == 256
 
+    trace_resolve_ssse3("SIMD.find_any_of", haystack.size, backend, 16, "scalar") if CPU.trace?
+    selected = CPU.resolve(backend, haystack.size, 16)
+    {% if flag?(:x86_64) %}
+      # The nibble kernels need PSHUFB: SSSE3, SSE41's tier (docs/PLAN.md D4).
+      # Explicit SSE2 runs the scalar bitmap.
+      ssse3 = ssse3_rung?(selected, backend)
+    {% end %}
     if uniq_count <= 8
       lo_lut = StaticArray(UInt8, 16).new(0_u8)
       hi_lut = StaticArray(UInt8, 16).new(0_u8)
@@ -359,7 +401,7 @@ module SIMD
         {% end %}
       when .sse2?
         {% if flag?(:x86_64) %}
-          CPU.ssse3? ? X86::SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut, hi_lut, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
+          ssse3 ? X86::SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut, hi_lut, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
         {% else %}
           Scalar.find_any_of_bitmap(haystack, bitmap)
         {% end %}
@@ -390,7 +432,7 @@ module SIMD
         {% end %}
       when .sse2?
         {% if flag?(:x86_64) %}
-          CPU.ssse3? ? X86::SSE2.find_any_nibble_verified_ssse3(haystack, lo_lut, hi_lut, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
+          ssse3 ? X86::SSE2.find_any_nibble_verified_ssse3(haystack, lo_lut, hi_lut, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
         {% else %}
           Scalar.find_any_of_bitmap(haystack, bitmap)
         {% end %}

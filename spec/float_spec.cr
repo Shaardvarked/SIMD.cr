@@ -11,7 +11,7 @@ end
 describe "SIMD Float32 operations" do
   it "matches scalar bit-for-bit on finite and exceptional values" do
     specials = [0.0_f32, -0.0_f32, Float32::INFINITY, -Float32::INFINITY, Float32::NAN, 1.0_f32, -7.0_f32]
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       ((0..69).to_a + [95, 96, 97, 1023, 1024, 1025]).each do |size|
         a = Fixture.floats(size, 12)
         b = Fixture.floats(size, 27)
@@ -36,7 +36,7 @@ describe "SIMD Float32 operations" do
   end
 
   it "allows exact in-place aliases for either operand" do
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       [0, 1, 3, 4, 5, 7, 8, 9, 16, 17, 71, 1025].each do |size|
         a = Fixture.floats(size, 1)
         b = Fixture.floats(size, 9)
@@ -66,7 +66,7 @@ describe "SIMD Float32 operations" do
     dst = storage[1, 8]
     source = storage[0, 8]
     rhs = Slice(Float32).new(8, 10.0_f32)
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       snapshot = storage.dup
       expect_raises(ArgumentError, /partial overlap/) { SIMD.add(dst, source, rhs, backend: backend) }
       expect_raises(ArgumentError, /partial overlap/) { SIMD.mul(dst, source, rhs, backend: backend) }
@@ -93,7 +93,7 @@ end
 
 describe "SIMD assembly register lifetime" do
   it "preserves unrelated scalar Float32 state across repeated vector calls" do
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       [-13.25_f32, -0.0_f32, 0.25_f32, 28.5_f32].each do |scalar|
         expected = pressure_test_value(SIMD::Backend::Scalar, scalar)
         100.times do

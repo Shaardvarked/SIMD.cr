@@ -12,7 +12,7 @@ describe "P08 portable integer clamp and 32-bit saturation" do
       [0, 1, 2, 3, 8, 15, 16, 17, 63, 64, 65, 4096].each do |n|
         left = Slice({{type}}).new(n) { |i| a[i % a.size] }
         right = Slice({{type}}).new(n) { |i| b[(i * 7) % b.size] }
-        ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           {% for name in [:add_saturating, :sub_saturating] %}
             expected = Slice({{type}}).new(n)
             n.times do |i|
@@ -59,7 +59,7 @@ describe "P08 portable integer clamp and 32-bit saturation" do
               expected[i] = wide.clamp(0_i64, UInt32::MAX.to_i64).to_u32
             {% end %}
           end
-          ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             output = Slice({{type}}).new(n + 2) { {{type}}.new(111) }
             SIMD.{{op.id}}(output[1, n], left, right, backend: backend)
             output[1, n].should eq(expected)

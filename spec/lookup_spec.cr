@@ -10,7 +10,7 @@ describe "fixed-table byte lookup" do
         n.times { |i| input[i] = ((i + offset) & 255).to_u8 }
         before = backing.dup
         expected = Bytes.new(n) { |i| input[i] < 16 ? table[input[i]] : 0_u8 }
-        ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           output = Bytes.new(n + 64, 0x91_u8)
           SIMD.lookup16_zero(output[31, n], table, input, backend: backend)
           output[31, n].should eq(expected)

@@ -40,6 +40,8 @@ module SIMD
       validate_numeric_alias!(dst, values)
       validate_numeric_alias!(dst, low)
       validate_numeric_alias!(dst, high)
+      # The selected family's kernel checks the bounds first, then clamps.
+      trace_resolve("SIMD.clamp", dst.size, backend, 16 // sizeof({{type}}), {{type == UInt8 || type == Int16 ? "sse2" : "scalar"}}, "avx2", "neon") if CPU.trace?
       selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
       {% if flag?(:x86_64) %}
         if selected.avx2?
@@ -89,6 +91,7 @@ module SIMD
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
         CPU.validate!(backend)
         validate_numeric!(dst, a, b)
+        trace_resolve("SIMD.{{name.id}}", dst.size, backend, 4) if CPU.trace?
         selected = CPU.resolve(backend, dst.size, 4)
         {% if flag?(:x86_64) %}
           return X86::AVX2.{{name.id}}(dst, a, b) if selected.avx2?

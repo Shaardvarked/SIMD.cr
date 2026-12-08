@@ -23,8 +23,7 @@ describe "R05-B native masks with R08 compiled graphs" do
           expected[i] = hit ? yes[i] : no[i]
           expected_first ||= i if hit
         end
-        [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
-          next unless SIMD::CPU.supported?(backend)
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           SIMD.range_mask_packed(left, input, 48_u8, 57_u8, backend: backend)
           SIMD.range_mask_packed(right, input, 65_u8, 90_u8, backend: backend)
           SIMD.mask_or_packed(union, left, right, n, backend: backend)

@@ -42,6 +42,7 @@ module SIMD
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
         CPU.validate!(backend)
         validate_numeric!(dst, a, b)
+        trace_resolve("SIMD.{{name.id}}", dst.size, backend, {{lanes}}) if CPU.trace?
         selected = CPU.resolve(backend, dst.size, {{lanes}})
         {% if flag?(:x86_64) %}
           return X86::AVX2.{{name.id}}(dst, a, b) if selected.avx2?

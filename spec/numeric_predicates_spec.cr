@@ -9,7 +9,7 @@ macro predicate_suite(type)
                 {{type}}::MIN &+ 1, {{type}}::MAX &- 1,
                 {{type}}::MIN &+ 17, {{type}}::MAX &- 19]
       sizes = (0..70).to_a + [95, 96, 97, 127, 128, 129, 255, 256, 257, 1024, 2049]
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         sizes.each do |size|
           a = Slice({{type}}).new(size) { |i| values[(i * 7 + size) % values.size] }
           b = Slice({{type}}).new(size) { |i| values[(i * 11 + 3) % values.size] }
@@ -32,7 +32,7 @@ macro predicate_suite(type)
     end
 
     it "supports exact aliases and rejects partial overlaps before any write" do
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         [0, 1, 7, 15, 16, 17, 31, 32, 33, 65, 129].each do |size|
           a = Slice({{type}}).new(size) { |i| i.even? ? {{type}}::MAX : {{type}}::MIN }
           b = Slice({{type}}).new(size) { |i| i.odd? ? {{type}}::MAX : {{type}}::MIN }
@@ -64,7 +64,7 @@ macro predicate_suite(type)
     end
 
     it "does not read or write past offset slices" do
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 63, 65, 127, 129, 257].each do |size|
           (1..5).each do |offset|
             aa = Slice({{type}}).new(size + 20, {{type}}::MAX)
@@ -110,7 +110,7 @@ it "gives all-one true lane masks, including signed negative one" do
 end
 
 it "handles signed greater-than masks with unaligned aliased buffers and failure atomicity" do
-  SIMD.supported_backends.each do |backend|
+  ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
     [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 65, 257].each do |length|
       backing = Slice(Int16).new(length + 24, 137_i16)
       a = backing[2, length]

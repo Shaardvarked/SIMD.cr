@@ -6,7 +6,7 @@ macro numeric_integer_case(type)
       sizes = (0..71).to_a + [95, 96, 97, 127, 128, 129, 255, 256, 257, 1023, 1024, 1025]
       values = [{{type}}::MIN, {{type}}::MAX, {{type}}::MIN &+ 1, {{type}}::MAX &- 1,
                 {{type}}::MAX &- 17, {{type}}::MIN &+ 23, {{type}}::MAX &- 101]
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         sizes.each do |size|
           a = Slice({{type}}).new(size) { |i| values[(i * 13 + size) % values.size] }
           b = Slice({{type}}).new(size) { |i| values[(i * 5 + 2) % values.size] }
@@ -36,7 +36,7 @@ macro numeric_integer_case(type)
     end
 
     it "supports exact destination aliases and refuses partial aliases and mismatched lengths" do
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         [0, 1, 7, 15, 16, 17, 31, 32, 33, 65, 129].each do |size|
           a = Slice({{type}}).new(size, {{type}}::MAX)
           b = Slice({{type}}).new(size, {{type}}::MIN &+ 1)
@@ -68,7 +68,7 @@ macro numeric_sat_case(type)
     it "clamps positive and negative extremes without wrapping" do
       values = [{{type}}::MIN, {{type}}::MAX, {{type}}::MIN &+ 1, {{type}}::MAX &- 1,
                 {{type}}::MAX &- 17, {{type}}::MIN &+ 23]
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         ((0..67).to_a + [95, 96, 97, 127, 1024]).each do |size|
           a = Slice({{type}}).new(size) { |i| values[(i * 17 + 3) % values.size] }
           b = Slice({{type}}).new(size) { |i| values[(i * 11 + 1) % values.size] }
@@ -112,7 +112,7 @@ macro numeric_float_case(type, cast, operations)
       values = [{{type}}::MIN_POSITIVE, {{type}}::INFINITY, -{{type}}::INFINITY,
                 {{type}}::NAN, 0.0.{{cast.id}}, -0.0.{{cast.id}},
                 1.5.{{cast.id}}, -3.25.{{cast.id}}]
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         ((0..69).to_a + [127, 128, 129, 1024]).each do |size|
           a = Slice({{type}}).new(size) { |i| values[(i * 11 + 5) % values.size] }
           b = Slice({{type}}).new(size) { |i| values[(i * 7 + 1) % values.size] }

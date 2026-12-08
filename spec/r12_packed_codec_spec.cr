@@ -17,8 +17,7 @@ describe "R12 compact mask codecs" do
         data = Bytes.new(n + offset + 8) { |i| ((i * 61 + n * 3) & 7) < 3 ? 0xff_u8 : 0_u8 }
         lanes = data[offset, n]
         expected = r12_expected_bits(lanes)
-        [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto].each do |backend|
-          next unless SIMD::CPU.supported?(backend)
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           backing = Bytes.new(expected.size + 11, 0x69_u8)
           dst = backing[5, expected.size]
           SIMD.pack_mask(dst, lanes, backend: backend)
@@ -40,8 +39,7 @@ describe "R12 compact mask codecs" do
         yes = Slice(UInt16).new(n) { |i| (i &* 73).to_u16! }
         no = Slice(UInt16).new(n) { |i| (i &* 17).to_u16! }
         selected = Slice(UInt16).new(n) { |i| lanes[i] == 0xffff_u16 ? yes[i] : no[i] }
-        [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto].each do |backend|
-          next unless SIMD::CPU.supported?(backend)
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           guard = Bytes.new(expected.size + 11, 0x69_u8)
           packed = guard[5, expected.size]
           SIMD.pack_mask_u16(packed, lanes, backend: backend)
@@ -91,8 +89,7 @@ describe "R12 compact mask codecs" do
   it "exhaustively compresses every 16-word Boolean pattern without treating word bytes as separate elements" do
     lanes = Slice(UInt16).new(16, 0_u16)
     reference = Bytes.new(2)
-    [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
-      next unless SIMD::CPU.supported?(backend)
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       output = Bytes.new(2)
       65536.times do |bits|
         16.times { |i| lanes[i] = (bits & (1 << i)) == 0 ? 0_u16 : 0xffff_u16 }
@@ -115,8 +112,7 @@ describe "R12 compact mask codecs" do
           {1_u8, 0x03_u8, 0x7f_u8, 0x80_u8, 0xfe_u8}.each do |bad|
             bytes[bad_index] = bad
             words[bad_index] = (bad.to_u16 << 8) | bad.to_u16
-            [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto].each do |backend|
-              next unless SIMD::CPU.supported?(backend)
+            ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
               packed_out = Bytes.new((n + 7) // 8, 0x6d_u8)
               expect_raises(ArgumentError, /noncanonical/) { SIMD.pack_mask(packed_out, bytes, backend: backend) }
               packed_out.all?(&.== 0x6d_u8).should be_true

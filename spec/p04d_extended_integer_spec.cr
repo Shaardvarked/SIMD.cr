@@ -20,7 +20,7 @@ describe "P04-D gated SSSE3 and SSE4.1 integer operations" do
         before = store.dup
         expected = Slice(Int16).new(length)
         SIMD::Scalar.abs_wrapping(expected, src)
-        ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           out_store = Slice(Int16).new(length + 13, 9876_i16)
           dst = out_store[6, length]
           SIMD.abs_wrapping(dst, src, backend: backend)
@@ -55,7 +55,7 @@ describe "P04-D gated SSSE3 and SSE4.1 integer operations" do
             b[i] = values[(i * 5 + offset + 2) % values.size]
           end
           before_a, before_b = aa.dup, bb.dup
-          SIMD.supported_backends.each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             {% for op in [:min, :max] %}
               expected = Slice({{type}}).new(length)
               SIMD::Scalar.{{op.id}}(expected, a, b)

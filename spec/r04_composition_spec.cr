@@ -21,7 +21,7 @@ describe "R04 one-pass buffer composition" do
         [{0_u8, 255_u8}, {48_u8, 57_u8}, {128_u8, 240_u8}, {0_u8, 0_u8}, {255_u8, 255_u8}].each do |low, high|
           expected = Bytes.new(len, 0_u8)
           expected_first = r04_reference(expected, input, low, high, yes, no)
-          SIMD.supported_backends.each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             dst_buf = Bytes.new(len + 40, 0xe2_u8)
             dst = dst_buf[7, len]
             found = SIMD.select_byte_range(dst, input, low, high, yes, no, backend: backend)
@@ -39,7 +39,7 @@ describe "R04 one-pass buffer composition" do
     src = Bytes.new(65) { |i| ((i * 7 + 30) & 255).to_u8 }
     yes = Bytes.new(65) { |i| ((i * 9 + 24) & 255).to_u8 }
     no = Bytes.new(65) { |i| ((i * 3 + 42) & 255).to_u8 }
-    SIMD.supported_backends.each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       [0, 1, 2].each do |alias_index|
         parts = {src.dup, yes.dup, no.dup}
         expected = Bytes.new(65)

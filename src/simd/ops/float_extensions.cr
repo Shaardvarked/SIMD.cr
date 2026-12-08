@@ -34,6 +34,7 @@ module SIMD
         CPU.validate!(backend)
         raise ArgumentError.new("length mismatch") unless dst.size == src.size
         validate_numeric_alias!(dst, src)
+        trace_resolve("SIMD.{{name.id}}", dst.size, backend, {{lanes}}, "sse2", "avx2", "scalar") if CPU.trace?
         selected = CPU.resolve(backend, dst.size, {{lanes}})
         {% if flag?(:x86_64) %}
           return X86::AVX2.{{name.id}}(dst, src) if selected.avx2?
@@ -46,6 +47,7 @@ module SIMD
     def self.copy_sign_bits(dst : Slice({{type}}), magnitude : Slice({{type}}), sign_source : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
       CPU.validate!(backend)
       validate_numeric!(dst, magnitude, sign_source)
+      trace_resolve("SIMD.copy_sign_bits", dst.size, backend, {{lanes}}, "sse2", "avx2", "scalar") if CPU.trace?
       selected = CPU.resolve(backend, dst.size, {{lanes}})
       {% if flag?(:x86_64) %}
         return X86::AVX2.copy_sign_bits(dst, magnitude, sign_source) if selected.avx2?

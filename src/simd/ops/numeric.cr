@@ -22,8 +22,11 @@ module SIMD
   # :nodoc:
   macro define_numeric_operation(name, type, lanes)
     def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-      selected = CPU.resolve(backend, dst.size, {{lanes}})
+      # Length and backend checks here, as before; the selection follows the trace.
+      CPU.resolve(backend, dst.size, {{lanes}})
       validate_numeric!(dst, a, b)
+      trace_resolve("SIMD.{{name.id}}", dst.size, backend, {{lanes}}) if CPU.trace?
+      selected = CPU.resolve(backend, dst.size, {{lanes}})
       case selected
       when .sse2?
         {% if flag?(:x86_64) %}
@@ -78,12 +81,19 @@ module SIMD
   define_numeric_operation greater_mask, UInt16, 8
 
   # P04-D: SSSE3/SSE4.1 are optional 128-bit x86 features, independent of
-  # AVX2 eligibility. Explicit SSE2 always uses the SSE2-only reference path.
+  # AVX2 eligibility. They belong to SSE41's tier (docs/PLAN.md D4), so in the
+  # SSE2 family Auto and explicit SSE41 run them where the CPU has them, and
+  # explicit SSE2 runs the SSE2-only reference path.
   def self.abs_wrapping(dst : Slice(Int16), src : Slice(Int16), *, backend : Backend = Backend::Auto) : Nil
     CPU.validate!(backend)
     raise ArgumentError.new("length mismatch") unless dst.size == src.size
     validate_numeric_alias!(dst, src)
+    trace_resolve_ssse3("SIMD.abs_wrapping", dst.size, backend, 8, "sse2") if CPU.trace?
     selected = CPU.resolve(backend, dst.size, 8)
+    {% if flag?(:x86_64) %}
+      # PABSW is SSSE3.
+      ssse3 = ssse3_rung?(selected, backend)
+    {% end %}
     case selected
     when .avx2?
       {% if flag?(:x86_64) %}
@@ -93,7 +103,7 @@ module SIMD
       {% end %}
     when .sse2?
       {% if flag?(:x86_64) %}
-        if backend.auto? && CPU.ssse3?
+        if ssse3
           X86::SSSE3.abs_wrapping(dst, src)
         else
           X86::SSE2.abs_wrapping(dst, src)
@@ -118,7 +128,12 @@ module SIMD
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
         CPU.validate!(backend)
         validate_numeric!(dst, a, b)
+        trace_resolve_sse41("SIMD.{{name.id}}", dst.size, backend, 4, "neon") if CPU.trace?
         selected = CPU.resolve(backend, dst.size, 4)
+        {% if flag?(:x86_64) %}
+          # PMINSD, PMAXSD, PMINUD and PMAXUD are SSE4.1, SSE41's tier (docs/PLAN.md D4).
+          sse41 = sse41_rung?(selected, backend)
+        {% end %}
         case selected
         when .avx2?
           {% if flag?(:x86_64) %}
@@ -128,7 +143,7 @@ module SIMD
           {% end %}
         when .sse2?
           {% if flag?(:x86_64) %}
-            if backend.auto? && CPU.sse41?
+            if sse41
               X86::SSE41.{{name.id}}(dst, a, b)
             else
               X86::SSE2.{{name.id}}(dst, a, b)

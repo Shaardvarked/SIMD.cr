@@ -14,7 +14,7 @@ describe "P08 number-preferential IEEE floating extrema" do
         [0, 1, 3].each do |offset|
           a = Slice({{type}}).new(n + offset + 5) { |i| patterns[(i + offset) % patterns.size].unsafe_as({{type}}) }[offset, n]
           b = Slice({{type}}).new(n + offset + 5) { |i| patterns[(i * 3 + 1 + offset) % patterns.size].unsafe_as({{type}}) }[offset + 1, n]
-          ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             {% for operation in [:min_num, :max_num] %}
               expected = Slice({{type}}).new(n)
               SIMD::Scalar.{{operation.id}}(expected, a, b)
@@ -44,7 +44,7 @@ describe "P08 number-preferential IEEE floating extrema" do
       {% for name in [:min_num, :max_num] %}
         expected = Slice({{type}}).new(a.size)
         SIMD::Scalar.{{name.id}}(expected, a, b)
-        ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           result = Slice({{type}}).new(a.size)
           SIMD.{{name.id}}(result, a, b, backend: backend)
           a.size.times { |i| result[i].unsafe_as({{bits}}).should eq(expected[i].unsafe_as({{bits}})) }
@@ -55,7 +55,7 @@ describe "P08 number-preferential IEEE floating extrema" do
     it "rejects {{type}} alias/length/read-only failures without mutation" do
       values = Slice({{type}}).new(48) { |i| {{type}}.new(i) }
       original = values.dup
-      backends = SIMD.supported_backends + [SIMD::Backend::Auto]
+      backends = [SIMD::Backend::Auto] + explicit_backends
       backends.each do |backend|
         expect_raises(ArgumentError, /length/) { SIMD.min_num(values[0, 8], values[0, 9], values[10, 8], backend: backend) }
         expect_raises(ArgumentError, /partial overlap/) { SIMD.max_num(values[1, 8], values[0, 8], values[20, 8], backend: backend) }

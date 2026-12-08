@@ -11,7 +11,7 @@ describe "packed multiplication contracts" do
           expected = Slice({{type}}).new(n) do |i|
             {{type}}.new!((a[i].unsafe_as(UInt32).to_u64 * b[i].unsafe_as(UInt32).to_u64) & 0xffffffff_u64)
           end
-          ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             store = Slice({{type}}).new(n + 6, {{type}}::MAX)
             dst = store[3, n]
             SIMD.mul(dst, a, b, backend: backend)
@@ -44,7 +44,7 @@ describe "packed multiplication contracts" do
           b = Slice({{type}}).new(n + 8) { |i| {{type}}.new!((i.to_i64 * 33179 + 65535) & 0xffff) }[7 - offset, n]
           exact = Slice({{wide}}).new(n) { |i| {{wide}}.new(a[i].to_i64 * b[i].to_i64) }
           high = Slice({{type}}).new(n) { |i| {{type}}.new!(exact[i].to_i64 >> 16) }
-          ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             storage = Slice({{wide}}).new(n + 4, {{wide}}::MAX)
             SIMD.mul_widened(storage[2, n], a, b, backend: backend)
             storage[2, n].should eq(exact), "wide {{type}} #{backend} n=#{n} offset=#{offset}"

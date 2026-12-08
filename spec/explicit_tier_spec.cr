@@ -1107,6 +1107,227 @@ private def json_rows : Array(ExplicitTier::OpRow)
   ]
 end
 
+# Track 1 (src/simd.cr and src/simd/ops/*.cr; docs/API.md sections 3 to 5).
+# Each operation selects a kernel family through `SIMD::CPU.resolve` with a
+# minimum `min` of one 128-bit vector of its elements (16 bytes) unless its
+# row says otherwise: Auto runs Scalar below `min`, AVX2 from `2 * min` where
+# the CPU has AVX2, and otherwise SSE2 or NEON from `min` (the SSE2 family
+# only up to `2 * min - 1` where AVX2 takes over). An operation with no kernel
+# in a family runs Scalar there (`sse2: false`, `neon: false`), and the
+# uniform shifts and rotations run Scalar under Auto below 64 elements
+# (`auto_floor`). In the SSE2 family, abs_wrapping and lookup16_zero run an
+# SSSE3 kernel and Int32/UInt32 min, max and mul an SSE4.1 kernel where the
+# CPU has the feature, and find_any_of's nibble paths have only an SSSE3
+# kernel there; SSSE3 and SSE4.1 belong to SSE41's tier (D4). count_byte_class
+# runs an AVX2+POPCNT kernel from 4,096 bytes for every class but ASCII
+# digits. Track 1 has no AVX-512 or SVE kernel, so AVX512 runs AVX2's and SVE
+# NEON's. Every kernel finishes its own tail and none returns a processed
+# count, so no event carries `done`; `w` is the kernel's vector in elements.
+# A call that delegates to another public operation reports as that one
+# (equal_bytes? as first_mismatch, less_mask as greater_mask,
+# greater_equal_mask as less_equal_mask, the packed-mask algebra as the
+# byte-wise bit operations). not_equal_mask and less_equal_mask run one fused
+# kernel (AVX2, NEON) or report `scalar` and compose two passes, which report
+# their own kernels under the same ceiling.
+private TRACK1_BYTES = Bytes.new(8192) { |i| (i &* 37 &+ 11).to_u8! }
+
+private def track1_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = true, tier2 : {String, Proc(Bool)}? = nil, auto_floor : Int32 = 0) : Array(ExplicitTier::Rung)
+  sse_min = Math.max(min, auto_floor)
+  sse_max = SIMD::CPU.features.avx2? ? 2 * min - 1 : nil
+  rungs = [ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 2 * min, auto_min: Math.max(2 * min, auto_floor))]
+  if tier2
+    rungs << ExplicitTier::Rung.new(tier2[0], 2, tier2[1], min, auto_min: sse_min, auto_max: sse_max)
+  end
+  rungs << ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, min, auto_min: sse_min, auto_max: sse_max) if sse2
+  rungs << ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, min, auto_min: sse_min) if neon
+  rungs
+end
+
+private def track1_values(type : T.class, n : Int32, seed : Int32 = 3) : Slice(T) forall T
+  Slice(T).new(n) { |i| T.new((i &* seed &+ 5) % 100) }
+end
+
+private def track1_row(op : String, rungs : Array(ExplicitTier::Rung), selects_empty : Bool = true, &call : Int32, SIMD::Backend -> Nil) : ExplicitTier::OpRow
+  ExplicitTier::OpRow.new(op, rungs, call, selects_empty: selects_empty)
+end
+
+# Byte search, counting and comparison (docs/API.md section 3).
+private def track1_byte_rows : Array(ExplicitTier::OpRow)
+  bytes = track1_rungs(16)
+  ssse3 = {"ssse3", -> { SIMD::CPU.ssse3? }}
+  nibble = track1_rungs(16, sse2: false, tier2: ssse3)
+  rows = [
+    track1_row("SIMD.find_byte", bytes) { |n, backend| SIMD.find_byte(TRACK1_BYTES[0, n], 0x00_u8, backend: backend); nil },
+    track1_row("SIMD.count_byte", bytes) { |n, backend| SIMD.count_byte(TRACK1_BYTES[0, n], 0x30_u8, backend: backend); nil },
+    track1_row("SIMD.first_non_ascii", bytes) { |n, backend| SIMD.first_non_ascii(Bytes.new(n, 0x41_u8), backend: backend); nil },
+    track1_row("SIMD.find_any2", bytes) { |n, backend| SIMD.find_any2(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, backend: backend); nil },
+    track1_row("SIMD.find_any3", bytes) { |n, backend| SIMD.find_any3(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, 0x02_u8, backend: backend); nil },
+    track1_row("SIMD.first_mismatch", bytes) { |n, backend| SIMD.first_mismatch(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
+    track1_row("SIMD.first_mismatch", bytes) { |n, backend| SIMD.equal_bytes?(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
+    # find_byte_range returns nil before selecting on empty input.
+    track1_row("SIMD.find_byte_range", bytes, selects_empty: false) { |n, backend| SIMD.find_byte_range(TRACK1_BYTES[0, n], 0x30_u8, 0x39_u8, backend: backend); nil },
+    track1_row("SIMD.count_byte_range", bytes) { |n, backend| SIMD.count_byte_range(TRACK1_BYTES[0, n], 0x30_u8, 0x39_u8, backend: backend); nil },
+    track1_row("SIMD.xor!", bytes) { |n, backend| SIMD.xor!(Bytes.new(n), 0x5A_u8, backend: backend); nil },
+    # find_any_of returns nil before selecting on an empty haystack. Four
+    # unique needles run the four-needle kernels; five to eight the exact
+    # nibble kernels, nine or more the verified ones.
+    track1_row("SIMD.find_any_of", bytes, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes[1, 2, 3, 4], backend: backend); nil },
+    track1_row("SIMD.find_any_of", nibble, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes[1, 2, 3, 4, 5, 6], backend: backend); nil },
+    track1_row("SIMD.find_any_of", nibble, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes.new(12) { |i| (i &* 7 &+ 1).to_u8 }, backend: backend); nil },
+  ]
+  SIMD::ByteClass.each do |byte_class|
+    rows << track1_row("SIMD.find_byte_class", bytes) { |n, backend| SIMD.find_byte_class(TRACK1_BYTES[0, n], byte_class, backend: backend); nil }
+    count = bytes
+    unless byte_class.ascii_digit?
+      count = [ExplicitTier::Rung.new("avx2_popcnt", 3, -> { SIMD::CPU.features.avx2? && SIMD::CPU.popcnt? }, 32, auto_min: 4096)] + bytes
+    end
+    rows << track1_row("SIMD.count_byte_class", count) { |n, backend| SIMD.count_byte_class(TRACK1_BYTES[0, n], byte_class, backend: backend); nil }
+  end
+  rows
+end
+
+# Element-wise arithmetic, bitwise logic, predicates, extrema, clamps, float
+# extensions and lookups (docs/API.md section 4).
+private def track1_element_rows : Array(ExplicitTier::OpRow)
+  rows = [] of ExplicitTier::OpRow
+  sse41 = {"sse41", -> { SIMD::CPU.sse41? }}
+  ssse3 = {"ssse3", -> { SIMD::CPU.ssse3? }}
+  # Same-type binary operations with every family's kernel.
+  {% for entry in [
+                    {"add", [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float32, Float64]},
+                    {"sub", [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float32, Float64]},
+                    {"add_saturating", [Int8, UInt8, Int16, UInt16, Int32, UInt32]},
+                    {"sub_saturating", [Int8, UInt8, Int16, UInt16, Int32, UInt32]},
+                    {"bit_and", [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64]},
+                    {"bit_or", [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64]},
+                    {"bit_xor", [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64]},
+                    {"bit_andnot", [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64]},
+                    {"min", [Int8, UInt8, Int16, UInt16]},
+                    {"max", [Int8, UInt8, Int16, UInt16]},
+                    {"equal_mask", [Int8, UInt8, Int16, UInt16, Int32, UInt32]},
+                    {"greater_mask", [Int8, UInt8, Int16, UInt16, Int32, UInt32]},
+                    {"mul", [Int16, UInt16, Float32, Float64]},
+                    {"div", [Float32, Float64]},
+                    {"average_ceil", [UInt8, UInt16]},
+                    {"average_floor", [UInt8, UInt16]},
+                    {"abs_diff", [UInt8, UInt16]},
+                    {"min_num", [Float32, Float64]},
+                    {"max_num", [Float32, Float64]},
+                  ] %}
+    {% for t in entry[1] %}
+      rows << track1_row("SIMD.{{entry[0].id}}", track1_rungs(16 // sizeof({{t}}))) do |n, backend|
+        SIMD.{{entry[0].id}}(Slice({{t}}).new(n), track1_values({{t}}, n, 3), track1_values({{t}}, n, 7), backend: backend)
+        nil
+      end
+    {% end %}
+  {% end %}
+  {% for t in [Int32, UInt32] %}
+    rows << track1_row("SIMD.min", track1_rungs(4, tier2: sse41)) { |n, backend| SIMD.min(Slice({{t}}).new(n), track1_values({{t}}, n, 3), track1_values({{t}}, n, 7), backend: backend); nil }
+    rows << track1_row("SIMD.max", track1_rungs(4, tier2: sse41)) { |n, backend| SIMD.max(Slice({{t}}).new(n), track1_values({{t}}, n, 3), track1_values({{t}}, n, 7), backend: backend); nil }
+    rows << track1_row("SIMD.mul", track1_rungs(4, neon: false, tier2: sse41)) { |n, backend| SIMD.mul(Slice({{t}}).new(n), track1_values({{t}}, n, 3), track1_values({{t}}, n, 7), backend: backend); nil }
+  {% end %}
+  # Delegations, and the predicates with one fused kernel.
+  {% for t in [Int8, UInt8, Int16, UInt16, Int32, UInt32] %}
+    rows << track1_row("SIMD.greater_mask", track1_rungs(16 // sizeof({{t}}))) { |n, backend| SIMD.less_mask(Slice({{t}}).new(n), track1_values({{t}}, n, 3), track1_values({{t}}, n, 7), backend: backend); nil }
+    rows << track1_row("SIMD.not_equal_mask", track1_rungs(16 // sizeof({{t}}), sse2: false)) { |n, backend| SIMD.not_equal_mask(Slice({{t}}).new(n), track1_values({{t}}, n, 3), track1_values({{t}}, n, 7), backend: backend); nil }
+    rows << track1_row("SIMD.less_equal_mask", track1_rungs(16 // sizeof({{t}}), sse2: false)) { |n, backend| SIMD.less_equal_mask(Slice({{t}}).new(n), track1_values({{t}}, n, 3), track1_values({{t}}, n, 7), backend: backend); nil }
+    rows << track1_row("SIMD.less_equal_mask", track1_rungs(16 // sizeof({{t}}), sse2: false)) { |n, backend| SIMD.greater_equal_mask(Slice({{t}}).new(n), track1_values({{t}}, n, 3), track1_values({{t}}, n, 7), backend: backend); nil }
+    rows << track1_row("SIMD.clamp", track1_rungs(16 // sizeof({{t}}), sse2: {{t == UInt8 || t == Int16}})) do |n, backend|
+      SIMD.clamp(Slice({{t}}).new(n), track1_values({{t}}, n, 3), Slice({{t}}).new(n) { |i| {{t}}.new(i % 3) }, Slice({{t}}).new(n) { |i| {{t}}.new(40 + i % 3) }, backend: backend)
+      nil
+    end
+  {% end %}
+  # Unary operations.
+  {% for entry in [
+                    {"bit_not", [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64], true},
+                    {"negate_wrapping", [Int8, Int16, Int32, Int64], true},
+                    {"abs_bits", [Float32, Float64], false},
+                    {"negate_bits", [Float32, Float64], false},
+                    {"sqrt", [Float32, Float64], false},
+                  ] %}
+    {% for t in entry[1] %}
+      rows << track1_row("SIMD.{{entry[0].id}}", track1_rungs(16 // sizeof({{t}}), neon: {{entry[2]}})) { |n, backend| SIMD.{{entry[0].id}}(Slice({{t}}).new(n), track1_values({{t}}, n, 3), backend: backend); nil }
+    {% end %}
+  {% end %}
+  rows << track1_row("SIMD.abs_wrapping", track1_rungs(8, tier2: ssse3)) { |n, backend| SIMD.abs_wrapping(Slice(Int16).new(n), Slice(Int16).new(n) { |i| (i &* 4099 &- 30000).to_i16! }, backend: backend); nil }
+  {% for t in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] %}
+    rows << track1_row("SIMD.select_bits", track1_rungs(16 // sizeof({{t}}))) do |n, backend|
+      SIMD.select_bits(Slice({{t}}).new(n), track1_values({{t}}, n, 11), track1_values({{t}}, n, 3), track1_values({{t}}, n, 7), backend: backend)
+      nil
+    end
+  {% end %}
+  {% for t in [Float32, Float64] %}
+    rows << track1_row("SIMD.copy_sign_bits", track1_rungs(16 // sizeof({{t}}), neon: false)) do |n, backend|
+      SIMD.copy_sign_bits(Slice({{t}}).new(n), track1_values({{t}}, n, 3), track1_values({{t}}, n, 7).map { |v| -v }, backend: backend)
+      nil
+    end
+  {% end %}
+  {% for pair in [{Int16, Int32}, {UInt16, UInt32}] %}
+    rows << track1_row("SIMD.mul_high", track1_rungs(8, neon: false)) { |n, backend| SIMD.mul_high(Slice({{pair[0]}}).new(n), track1_values({{pair[0]}}, n, 3), track1_values({{pair[0]}}, n, 7), backend: backend); nil }
+    rows << track1_row("SIMD.mul_widened", track1_rungs(8, neon: false)) { |n, backend| SIMD.mul_widened(Slice({{pair[1]}}).new(n), track1_values({{pair[0]}}, n, 3), track1_values({{pair[0]}}, n, 7), backend: backend); nil }
+  {% end %}
+  {% for pair in [{Int8, Int16}, {UInt8, UInt16}] %}
+    rows << track1_row("SIMD.narrow_saturating", track1_rungs(16, neon: false)) { |n, backend| SIMD.narrow_saturating(Slice({{pair[0]}}).new(n), track1_values({{pair[1]}}, n, 3), backend: backend); nil }
+  {% end %}
+  # Uniform shifts and rotations return before selecting on empty input.
+  {% for entry in [{"shift_left", UInt32}, {"shift_right", UInt32}, {"rotate_left", UInt32}, {"rotate_right", UInt32}, {"shift_right_arithmetic", Int32}] %}
+    rows << track1_row("SIMD.{{entry[0].id}}", track1_rungs(4, neon: false, auto_floor: 64), selects_empty: false) do |n, backend|
+      SIMD.{{entry[0].id}}(Slice({{entry[1]}}).new(n), track1_values({{entry[1]}}, n, 3), 3_u32, backend: backend)
+      nil
+    end
+  {% end %}
+  {% for entry in [{"shift_left", UInt32}, {"shift_right", UInt32}, {"shift_right_arithmetic", Int32}] %}
+    rows << track1_row("SIMD.{{entry[0].id}}", track1_rungs(4, sse2: false, neon: false)) do |n, backend|
+      SIMD.{{entry[0].id}}(Slice({{entry[1]}}).new(n), track1_values({{entry[1]}}, n, 3), Slice(UInt32).new(n) { |i| (i % 40).to_u32 }, backend: backend)
+      nil
+    end
+  {% end %}
+  rows << track1_row("SIMD.sum_widened", track1_rungs(16, neon: false)) { |n, backend| SIMD.sum_widened(TRACK1_BYTES[0, n], backend: backend); nil }
+  rows << track1_row("SIMD.sum_widened", track1_rungs(8, neon: false)) { |n, backend| SIMD.sum_widened(track1_values(Int16, n, 3), backend: backend); nil }
+  rows << track1_row("SIMD.lookup16_zero", track1_rungs(16, sse2: false, tier2: ssse3)) do |n, backend|
+    SIMD.lookup16_zero(Bytes.new(n), TRACK1_BYTES[4096, 16], Bytes.new(n) { |i| (i % 20).to_u8 }, backend: backend)
+    nil
+  end
+  rows << track1_row("SIMD.select_byte_range", track1_rungs(16, neon: false)) do |n, backend|
+    SIMD.select_byte_range(Bytes.new(n), TRACK1_BYTES[0, n], 0x30_u8, 0x39_u8, TRACK1_BYTES[1024, n], TRACK1_BYTES[2048, n], backend: backend)
+    nil
+  end
+  rows
+end
+
+# Packed Boolean masks (docs/API.md section 5). The mask algebra's `n` is
+# its byte count, 8 * n mask bits, because it runs the byte-wise bit
+# operations over the packed bytes.
+private def track1_packed_rows : Array(ExplicitTier::OpRow)
+  bytes = track1_rungs(16)
+  lanes = ->(n : Int32) { Bytes.new(n) { |i| i % 3 == 0 ? 0xFF_u8 : 0x00_u8 } }
+  rows = [
+    track1_row("SIMD.range_mask_packed", bytes) { |n, backend| SIMD.range_mask_packed(Bytes.new((n + 7) // 8), TRACK1_BYTES[0, n], 0x30_u8, 0x39_u8, backend: backend); nil },
+    track1_row("SIMD.pack_mask", bytes) { |n, backend| SIMD.pack_mask(Bytes.new((n + 7) // 8), lanes.call(n), backend: backend); nil },
+    track1_row("SIMD.pack_mask_u16", track1_rungs(8)) do |n, backend|
+      SIMD.pack_mask_u16(Bytes.new((n + 7) // 8), Slice(UInt16).new(n) { |i| i % 3 == 0 ? 0xFFFF_u16 : 0_u16 }, backend: backend)
+      nil
+    end,
+    track1_row("SIMD.unpack_mask", bytes) { |n, backend| SIMD.unpack_mask(Bytes.new(n), compress_oracle_mask(n), backend: backend); nil },
+    track1_row("SIMD.select_mask_packed", bytes) do |n, backend|
+      SIMD.select_mask_packed(Bytes.new(n), compress_oracle_mask(n), TRACK1_BYTES[0, n], TRACK1_BYTES[1024, n], backend: backend)
+      nil
+    end,
+    track1_row("SIMD.bit_not", bytes) { |n, backend| SIMD.mask_not_packed(Bytes.new(n), TRACK1_BYTES[0, n], 8 * n, backend: backend); nil },
+  ]
+  {% for pair in [{"mask_and_packed", "bit_and"}, {"mask_or_packed", "bit_or"}, {"mask_xor_packed", "bit_xor"}, {"mask_andnot_packed", "bit_andnot"}] %}
+    rows << track1_row("SIMD.{{pair[1].id}}", bytes) do |n, backend|
+      SIMD.{{pair[0].id}}(Bytes.new(n), TRACK1_BYTES[0, n], TRACK1_BYTES[1024, n], 8 * n, backend: backend)
+      nil
+    end
+  {% end %}
+  rows
+end
+
+private def track1_rows : Array(ExplicitTier::OpRow)
+  track1_byte_rows + track1_element_rows + track1_packed_rows
+end
+
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
   SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
 end
@@ -1473,6 +1694,16 @@ describe "explicit-tier oracle" do
 
     it "runs every explicit backend's best kernel at or below its tier, at every length" do
       json_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
+    end
+  end
+
+  describe "Track 1" do
+    it "runs today's Auto ladder" do
+      track1_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      track1_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 

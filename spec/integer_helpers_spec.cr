@@ -19,7 +19,7 @@ describe "portable integer helper families" do
                 {{type}}.new(x > y ? x - y : y - x)
               {% end %}
             end
-            ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+            ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
               storage = Slice({{type}}).new(n + 2, {{type}}::MAX)
               output = storage[1, n]
               SIMD.{{name.id}}(output, a, b, backend: backend)
@@ -53,7 +53,7 @@ describe "portable integer helper families" do
           (x > y ? x - y : y - x).to_u8
         {% end %}
       end
-      ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         output = Bytes.new(a.size)
         SIMD.{{name.id}}(output, a, b, backend: backend)
         output.should eq(expected)
@@ -68,7 +68,7 @@ describe "portable integer helper families" do
           a = Slice({{type}}).new(n + offset) { |i| {{type}}.new!(i.to_u64 &* 11_400_714_819_323_198_485_u64) }[offset, n]
           a[0] = {{type}}::MIN unless a.empty?
           expected = Slice({{type}}).new(n) { |i| {{type}}.zero &- a[i] }
-          ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             storage = Slice({{type}}).new(n + 2, {{type}}::MAX)
             SIMD.negate_wrapping(storage[1, n], a, backend: backend)
             storage[1, n].should eq(expected)
@@ -91,7 +91,7 @@ describe "portable integer helper families" do
           b = Slice({{type}}).new(n + offset + 3) { |i| {{type}}.new!(i.to_u64 &* 6_364_136_223_846_793_005_u64) }[offset + 2, n]
           mask = Slice({{type}}).new(n + offset + 3) { |i| {{type}}.new!(i.to_u64 &* 0x5555_3333_aaaa_ffff_u64) }[offset + 1, n]
           expected = Slice({{type}}).new(n) { |i| (mask[i] & a[i]) | (~mask[i] & b[i]) }
-          ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             storage = Slice({{type}}).new(n + 2, {{type}}::MAX)
             SIMD.select_bits(storage[1, n], mask, a, b, backend: backend)
             storage[1, n].should eq(expected)
@@ -114,7 +114,7 @@ describe "portable integer helper families" do
     x = Slice(UInt16).new(34) { |i| i.to_u16 }
     before = x.dup
     mask = Slice(UInt16).new(16, 1_u16)
-    (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       expect_raises(ArgumentError, /partial overlap/) { SIMD.average_ceil(x[1, 16], x[0, 16], x[18, 16], backend: backend) }
       expect_raises(ArgumentError, /partial overlap/) { SIMD.abs_diff(x[1, 16], x[0, 16], x[18, 16], backend: backend) }
       expect_raises(ArgumentError, /partial overlap/) { SIMD.select_bits(x[1, 16], x[0, 16], x[18, 16], mask, backend: backend) }

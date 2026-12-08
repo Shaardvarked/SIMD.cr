@@ -10,7 +10,7 @@ describe "full 8/16/32-bit comparison relation matrix" do
           b = Slice({{type}}).new(n + offset) { |i| values[(i // values.size) % values.size] }[offset, n]
           {% for method, operator in {equal_mask: "==", not_equal_mask: "!=", less_mask: "<", less_equal_mask: "<=", greater_mask: ">", greater_equal_mask: ">="} %}
             expected = Slice({{type}}).new(n) { |i| a[i].to_i64 {{operator.id}} b[i].to_i64 ? {{type}}.new!(-1) : {{type}}.zero }
-            (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+            ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
               storage = Slice({{type}}).new(n + 2, {{type}}.new!(91))
               output = storage[1, n]
               SIMD.{{method.id}}(output, a, b, backend: backend)
@@ -36,7 +36,7 @@ describe "full 8/16/32-bit comparison relation matrix" do
       {% for method, operator in {equal_mask: "==", not_equal_mask: "!=", less_mask: "<", less_equal_mask: "<=", greater_mask: ">", greater_equal_mask: ">="} %}
         expected = Slice({{type}}).new(a.size) { |i| a[i].to_i64 {{operator.id}} b[i].to_i64 ? {{type}}.new!(-1) : {{type}}.zero }
         output = Slice({{type}}).new(a.size)
-        (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           SIMD.{{method.id}}(output, a, b, backend: backend)
           output.should eq(expected)
         end

@@ -86,6 +86,7 @@ module SIMD
     raise ArgumentError.new("packed mask length mismatch") unless dst.size == packed_byte_count(input.size)
     validate_writable!(dst)
     raise ArgumentError.new("packed mask must not overlap input") if regions_overlap?(dst, input)
+    trace_resolve("SIMD.range_mask_packed", input.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     {% if flag?(:x86_64) %}
       return X86::AVX2.range_mask_packed(dst, input, low, high) if selected.avx2?
@@ -103,6 +104,8 @@ module SIMD
     raise ArgumentError.new("packed mask length mismatch") unless dst.size == packed_byte_count(lanes.size)
     validate_writable!(dst)
     raise ArgumentError.new("packed mask must not overlap lanes") if regions_overlap?(dst, lanes)
+    # The selected family's kernel checks the lanes first, then packs them.
+    trace_resolve("SIMD.pack_mask", lanes.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, lanes.size, 16)
     {% if flag?(:x86_64) %}
       if selected.avx2?
@@ -128,6 +131,7 @@ module SIMD
     validate_packed_mask!(packed, dst.size)
     validate_writable!(dst)
     raise ArgumentError.new("packed mask must not overlap lanes") if regions_overlap?(dst, packed)
+    trace_resolve("SIMD.unpack_mask", dst.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, dst.size, 16)
     {% if flag?(:x86_64) %}
       return X86::AVX2.unpack_mask(dst, packed) if selected.avx2?
@@ -176,6 +180,7 @@ module SIMD
         raise ArgumentError.new("partial overlap with destination is not supported")
       end
     end
+    trace_resolve("SIMD.select_mask_packed", dst.size, backend, 16) if CPU.trace?
     selected = CPU.resolve(backend, dst.size, 16)
     {% if flag?(:x86_64) %}
       return X86::AVX2.select_mask_packed(dst, packed, yes, no) if selected.avx2?
@@ -193,6 +198,8 @@ module SIMD
     raise ArgumentError.new("packed mask length mismatch") unless dst.size == packed_byte_count(lanes.size)
     validate_writable!(dst)
     raise ArgumentError.new("packed mask must not overlap lanes") if regions_overlap?(dst, lanes)
+    # The selected family's kernel checks the lanes first, then packs them.
+    trace_resolve("SIMD.pack_mask_u16", lanes.size, backend, 8) if CPU.trace?
     selected = CPU.resolve(backend, lanes.size, 8)
     {% if flag?(:x86_64) %}
       if selected.avx2?

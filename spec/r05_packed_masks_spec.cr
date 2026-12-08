@@ -19,7 +19,7 @@ describe "R05 caller-owned packed Boolean masks" do
         input = Bytes.new(n + offset + 4) { |i| ((i * 29 + n * 7 + offset * 13) & 255).to_u8 }[offset, n]
         [{0_u8, 255_u8}, {48_u8, 57_u8}, {0_u8, 0_u8}, {255_u8, 255_u8}, {128_u8, 200_u8}].each do |lo, hi|
           expected, first = r05_truth(input, lo, hi)
-          (SIMD.supported_backends + [SIMD::Backend::Auto]).each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             backing = Bytes.new(expected.size + 15, 0xa6_u8)
             result = backing[7, expected.size]
             SIMD.range_mask_packed(result, input, lo, hi, backend: backend).should eq(first)
@@ -37,7 +37,7 @@ describe "R05 caller-owned packed Boolean masks" do
       lanes = Bytes.new(n) { |i| (i % 3 == 0 || i % 11 == 0) ? 0xff_u8 : 0_u8 }
       expected = Bytes.new((n + 7) // 8)
       n.times { |i| expected[i >> 3] |= 1_u8 << (i & 7) if lanes[i] == 0xff_u8 }
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         packed = Bytes.new(expected.size, 0xcc_u8)
         SIMD.pack_mask(packed, lanes, backend: backend)
         packed.should eq(expected)
@@ -58,7 +58,7 @@ describe "R05 caller-owned packed Boolean masks" do
         a[size - 1] &= 0xff_u8 >> (8 - valid)
         b[size - 1] &= 0xff_u8 >> (8 - valid)
       end
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         {
           "and"    => ->(result : Bytes, x : Bytes, y : Bytes) { SIMD.mask_and_packed(result, x, y, n, backend: backend) },
           "or"     => ->(result : Bytes, x : Bytes, y : Bytes) { SIMD.mask_or_packed(result, x, y, n, backend: backend) },
@@ -96,7 +96,7 @@ describe "R05 caller-owned packed Boolean masks" do
       no = Bytes.new(n) { |i| ((i * 7 + 88) & 255).to_u8 }
       mask, _ = r05_truth(data, 60_u8, 120_u8)
       expected = Bytes.new(n) { |i| (mask[i >> 3] & (1_u8 << (i & 7))) == 0 ? no[i] : yes[i] }
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         output = Bytes.new(n)
         SIMD.select_mask_packed(output, mask, yes, no, backend: backend)
         output.should eq(expected)
@@ -122,7 +122,7 @@ describe "R05 caller-owned packed Boolean masks" do
           no = Bytes.new(n + offset + 8) { |i| (i * 13 + 41).to_u8! }[offset, n]
           expected_lanes = Bytes.new(n) { |i| (mask[i >> 3] & (1_u8 << (i & 7))) != 0 ? 0xff_u8 : 0_u8 }
           expected = Bytes.new(n) { |i| expected_lanes[i] == 0xff_u8 ? yes[i] : no[i] }
-          SIMD.supported_backends.each do |backend|
+          ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             lane_backing = Bytes.new(n + 16, 0xa6_u8)
             output_backing = Bytes.new(n + 16, 0xa6_u8)
             lanes = lane_backing[7, n]
@@ -153,7 +153,7 @@ describe "R05 caller-owned packed Boolean masks" do
       yes = Bytes.new(n, 0x37_u8)
       no = Bytes.new(n, 0x58_u8)
       dst = Bytes.new(n, 0x99_u8)
-      SIMD.supported_backends.each do |backend|
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         if (n & 7) != 0
           packed[packed.size - 1] = 0x80_u8
           expect_raises(ArgumentError, /padding/) { SIMD.unpack_mask(dst, packed, backend: backend) }

@@ -24,6 +24,7 @@ module SIMD
       if regions_overlap?(dst, counts) && dst.to_unsafe.address != counts.to_unsafe.address
         raise ArgumentError.new("partial overlap with counts is not supported")
       end
+      trace_resolve("SIMD.{{name.id}}", dst.size, backend, 4, "scalar", "avx2", "scalar") if CPU.trace?
       selected = CPU.resolve(backend, dst.size, 4)
       {% if flag?(:x86_64) %}
         return X86::AVX2.{{name.id}}(dst, input, counts) if selected.avx2?

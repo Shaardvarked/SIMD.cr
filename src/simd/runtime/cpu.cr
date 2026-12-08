@@ -532,9 +532,11 @@ module SIMD::CPU
   # Auto is a size-dependent policy, while explicit backend values bypass
   # thresholds for differential testing and specialist consumers.
   #
-  # An explicit exact-tier request (`SSE41`, `AVX512`) is validated against the
-  # CPU and then reduced to `Backend#family`, so every ready-made operation
-  # keeps its existing SSE2/AVX2 dispatcher and runs the family kernel there.
+  # An explicit exact-tier request (`SSE41`, `AVX512`, `SVE`) is validated
+  # against the CPU and then reduced to `Backend#family`. Track 1's operations
+  # (`src/simd.cr`, `src/simd/ops/`) dispatch on that family and, inside it,
+  # run the kernels the request's `tier` allows: `SSE41` takes the SSE2
+  # family's SSSE3 and SSE4.1 kernels, which `SSE2` does not (docs/PLAN.md D4).
   # Generated compiler dispatchers pass `exact: true` to pin the request, which
   # makes `case backend when .sse41? / .avx512?` reachable for them.
   def self.resolve(requested : SIMD::Backend, length : Int32, minimum : Int32, *, exact : Bool = false) : SIMD::Backend

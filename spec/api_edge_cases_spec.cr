@@ -13,8 +13,7 @@ private module ApiEdgeCases
   end
 
   def self.test_backends : Array(SIMD::Backend)
-    [SIMD::Backend::Auto, SIMD::Backend::Scalar] +
-      [SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::NEON].select { |b| SIMD::CPU.supported?(b) }
+    [SIMD::Backend::Auto] + explicit_backends
   end
 
   def self.unaligned_view(type : T.class, backing : Bytes, byte_offset : Int32, count : Int32) : Slice(T) forall T
