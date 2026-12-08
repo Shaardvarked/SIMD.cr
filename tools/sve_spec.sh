@@ -17,9 +17,14 @@
 #   SIMD_SVE_BASE_IMAGE    the Crystal image the runner image is built from
 #                          (default crystallang/crystal:1.22.3)
 #   SIMD_DISABLE_FEATURES  passed through to the specs
+#   SIMD_SVE_SERIAL=1      run the lengths one at a time, streaming output
+#                          (default: all at once, each length's output shown
+#                          in order when all have finished)
 #
 # The runner image (`simd-sve-dev:<base tag>`, the base plus qemu-user) is
-# built on first use; the Crystal cache lives in the `simd-sve-cache` volume.
+# built on first use. The Crystal cache lives in the `simd-sve-cache` volume,
+# one directory per checkout: every checkout is mounted at /src, so runs from
+# two worktrees at once would otherwise share cache entries.
 # Exit status: 0 when every length passes, 1 otherwise, 2 on a setup error.
 set -uo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -50,13 +55,14 @@ fi
 
 build_flags=()
 [[ ${SIMD_SVE_RELEASE:-} == 1 ]] && build_flags+=(--release)
+cache_dir=/cache/$(printf '%s' "$root" | cksum | cut -d' ' -f1)
 
 # Inside the container: build once, then run the binary under QEMU at each
 # length. A directory argument expands to its *_spec.cr files.
 docker run --rm --platform linux/arm64 \
-  -v "$root:/src" -w /src -v simd-sve-cache:/cache -e CRYSTAL_CACHE_DIR=/cache \
+  -v "$root:/src" -w /src -v simd-sve-cache:/cache -e CRYSTAL_CACHE_DIR="$cache_dir" \
   -e SIMD_SKIP_COMPILE_PROBES=1 -e SIMD_DISABLE_FEATURES="${SIMD_DISABLE_FEATURES:-}" \
-  -e SVE_LENGTHS="$lengths" "$image" bash -c '
+  -e SVE_LENGTHS="$lengths" -e SVE_SERIAL="${SIMD_SVE_SERIAL:-}" "$image" bash -c '
     set -uo pipefail
     inputs=()
     for f in "$@"; do
@@ -66,9 +72,22 @@ docker run --rm --platform linux/arm64 \
     done
     crystal build '"${build_flags[*]:-}"' --no-color "${inputs[@]}" -o /tmp/sve_specs || exit 2
     status=0
+    if [[ $SVE_SERIAL == 1 ]]; then
+      for vl in $SVE_LENGTHS; do
+        echo "== SVE vector length $vl bits"
+        qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)) /tmp/sve_specs --no-color "$@" || status=1
+      done
+      exit $status
+    fi
+    for vl in $SVE_LENGTHS; do
+      ( qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)) /tmp/sve_specs --no-color "$@" >/tmp/vl$vl.log 2>&1
+        echo $? >/tmp/vl$vl.status ) &
+    done
+    wait
     for vl in $SVE_LENGTHS; do
       echo "== SVE vector length $vl bits"
-      qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)) /tmp/sve_specs --no-color "$@" || status=1
+      cat /tmp/vl$vl.log
+      [[ $(cat /tmp/vl$vl.status) == 0 ]] || status=1
     done
     exit $status
   ' sve_spec "${files[@]}" -- "${runner_args[@]+"${runner_args[@]}"}"

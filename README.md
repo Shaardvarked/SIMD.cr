@@ -293,7 +293,7 @@ node tools/run_r15_native_guards.mjs                             # PROT_NONE nat
 node tools/run_track4_guards.mjs --release                       # PROT_NONE Track 4 guard pages (also on x86-64)
 
 # Any host with Docker: specs as AArch64 Linux with SVE/SVE2 under QEMU (CI's sve job runs the suite this way):
-SIMD_SVE_VL="256 2048" tools/sve_spec.sh spec/explicit_tier_spec.cr  # vector lengths in bits; default 128 256 512 2048
+SIMD_SVE_VL="256 2048" tools/sve_spec.sh spec/explicit_tier_spec.cr  # vector lengths in bits, run at once; default 128 256 512 2048
 
 # On a machine you choose, e.g. one with AVX-512 (CI's runners mostly lack it and emulate it with Intel SDE); paste back its report:
 node tools/remote_check.mjs avx512 'checkpoint:guards:*'         # checks are listed by --list
