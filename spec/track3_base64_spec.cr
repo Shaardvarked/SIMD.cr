@@ -1,12 +1,31 @@
 require "base64"
 require "./spec_helper"
+require "./support/guard_page"
 
+# Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
+# included: an explicit backend runs the best kernel at or below its tier, at
+# every length (docs/PLAN.md D4).
 private def active_base64_backends : Array(SIMD::Backend)
-  backends = [SIMD::Backend::Auto]
-  SIMD.supported_backends.each do |b|
-    backends << b unless backends.includes?(b)
+  [SIMD::Backend::Auto] + explicit_backends
+end
+
+# `n` bytes that start right after (at_end false) or end right before
+# (at_end true) an inaccessible page.
+private def base64_guard_slice(ptr : UInt8*, n : Int32, at_end : Bool) : Bytes
+  Bytes.new(at_end ? ptr - n : ptr, n)
+end
+
+private def with_base64_guards(& : UInt8*, UInt8*, Bool ->)
+  SIMDTestSupport.with_guarded_start do |p1|
+    SIMDTestSupport.with_guarded_start do |p2|
+      yield p1, p2, false
+    end
   end
-  backends
+  SIMDTestSupport.with_guarded_end do |p1|
+    SIMDTestSupport.with_guarded_end do |p2|
+      yield p1, p2, true
+    end
+  end
 end
 
 private def std_alphabet_bytes : Bytes
@@ -18,6 +37,25 @@ private def url_alphabet_bytes : Bytes
 end
 
 describe SIMD::Base64 do
+  describe "backends" do
+    # Each call also has a bad argument (a destination too small, or a
+    # length of 1 mod 4); the backend is reported first.
+    it "rejects every explicit backend this CPU lacks, before any argument check" do
+      [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE].each do |backend|
+        next if SIMD::CPU.supported?(backend)
+        small = Bytes.new(1)
+        src = Bytes.new(3, 'A'.ord.to_u8)
+        bad = "AAAAA".to_slice
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Base64.encode(small, src, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Base64.encode_urlsafe(small, src, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Base64.decode(small, bad, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Base64.decode_urlsafe(small, bad, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Base64.encode_to_string(src, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Base64.decode_to_bytes(bad, backend: backend) }
+      end
+    end
+  end
+
   describe "size helpers (R13)" do
     it "computes exact encoded_size for padded and unpadded outputs" do
       SIMD::Base64.encoded_size(0, padding: true).should eq(0)
@@ -361,6 +399,48 @@ describe SIMD::Base64 do
         expect_raises(ArgumentError, "slice length must be non-negative") { SIMD::Base64.encode_to_string(neg_slice, urlsafe: true) }
         expect_raises(ArgumentError, "slice length must be non-negative") { SIMD::Base64.encode(neg_slice, Bytes.empty) }
         expect_raises(ArgumentError, "slice length must be non-negative") { SIMD::Base64.decode(neg_slice, Bytes.empty) }
+      end
+    end
+  end
+end
+
+# Encode and decode beside guard pages at every backend, at the lengths
+# around each kernel's blocks (encode: 12, 24 and 48 source bytes; decode:
+# 16, 32 and 64 characters), so every kernel an explicit backend runs is
+# checked against both ends of its buffers on every host;
+# tools/track3_guard_pages.cr does the same on Linux x86-64 under each
+# feature mask.
+describe "SIMD::Base64 beside guard pages" do
+  it "never reads or writes past either end of its buffers at any backend" do
+    lengths = (0..100).to_a + (140..150).to_a + (190..200).to_a
+    with_base64_guards do |p_in, p_out, at_end|
+      lengths.each do |len|
+        raw = Fixture.bytes(len, seed: 0x0B64_0000_u32 &+ len.to_u32)
+        {
+          {false, true, ::Base64.strict_encode(raw).to_slice},
+          {true, false, ::Base64.urlsafe_encode(raw, padding: false).to_slice},
+        }.each do |urlsafe, padding, encoded|
+          active_base64_backends.each do |backend|
+            context = "len=#{len} urlsafe=#{urlsafe} at_end=#{at_end} backend=#{backend}"
+            src = base64_guard_slice(p_in, len, at_end)
+            src.copy_from(raw)
+            dst = base64_guard_slice(p_out, encoded.size, at_end)
+            written = if urlsafe
+                        SIMD::Base64.encode_urlsafe(dst, src, padding: padding, backend: backend)
+                      else
+                        SIMD::Base64.encode(dst, src, padding: padding, backend: backend)
+                      end
+            written.should eq(encoded.size), "#{context}: encode wrote #{written}"
+            dst.should eq(encoded), "#{context}: encode"
+
+            src = base64_guard_slice(p_in, encoded.size, at_end)
+            src.copy_from(encoded)
+            dst = base64_guard_slice(p_out, len, at_end)
+            written = urlsafe ? SIMD::Base64.decode_urlsafe(dst, src, backend: backend) : SIMD::Base64.decode(dst, src, backend: backend)
+            written.should eq(len), "#{context}: decode wrote #{written}"
+            dst.should eq(raw), "#{context}: decode"
+          end
+        end
       end
     end
   end

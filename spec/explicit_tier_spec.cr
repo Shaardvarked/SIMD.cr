@@ -1,3 +1,4 @@
+require "base64"
 require "./spec_helper"
 require "../src/simd/compiler"
 
@@ -43,6 +44,7 @@ module ExplicitTier
     "avx512_vnni"   => 4,
     "avx512bf16"    => 4,
     "avx512fp16"    => 4,
+    "avx512vbmi"    => 4,
     "neon"          => 1,
     "neon_dotprod"  => 1,
     "neon_i8mm"     => 1,
@@ -1017,6 +1019,60 @@ private def clmul_rows : Array(ExplicitTier::OpRow)
   ]
 end
 
+# Base64 (src/simd/base64.cr, docs/API.md). Encode and decode each select
+# one kernel by CPU alone, with no length condition: AVX-512 VBMI, AVX2,
+# SSSE3 (tier 2, D4) or NEON, else Scalar. Each kernel consumes whole
+# blocks of source (encode: 48, 24 and 12 bytes, NEON 48; decode: 64, 32 and
+# 16 characters, NEON 64), none of a short input, and returns how many
+# source bytes it consumed before the scalar tail, so every event carries
+# `done`. The events are named by alphabet, `encode_to_string` and
+# `decode_to_bytes` reporting as the operation they run. A decode row's `n`
+# is the decoded length: its call decodes the encoding of `n` bytes, so
+# `n = 1` is 4 or 2 characters and no whole block. Every operation returns
+# before dispatch on empty input. `w` is the kernel's block in source bytes.
+private BASE64_ORACLE_RAW = Bytes.new(512) { |i| (i &* 73 &+ 5).to_u8! }
+
+private def base64_rungs(w512 : Int32, w256 : Int32, w128 : Int32, neon : Int32) : Array(ExplicitTier::Rung)
+  [
+    ExplicitTier::Rung.new("avx512vbmi", 4, -> { SIMD::CPU.avx512_vbmi? }, w512),
+    ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, w256),
+    ExplicitTier::Rung.new("ssse3", 2, -> { SIMD::CPU.ssse3? }, w128),
+    ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, neon),
+  ]
+end
+
+private def base64_rows : Array(ExplicitTier::OpRow)
+  encode = base64_rungs(48, 24, 12, 48)
+  decode = base64_rungs(64, 32, 16, 64)
+  raw = ->(n : Int32) { BASE64_ORACLE_RAW[0, n] }
+  [
+    ExplicitTier::OpRow.new("Base64.encode", encode, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Base64.encode(Bytes.new(SIMD::Base64.encoded_size(n)), raw.call(n), backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("Base64.encode_urlsafe", encode, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Base64.encode_urlsafe(Bytes.new(SIMD::Base64.encoded_size(n, padding: false)), raw.call(n), padding: false, backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("Base64.encode_urlsafe", encode, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Base64.encode_to_string(raw.call(n), urlsafe: true, backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("Base64.decode", decode, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Base64.decode(Bytes.new(n), ::Base64.strict_encode(raw.call(n)).to_slice, backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("Base64.decode_urlsafe", decode, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Base64.decode_urlsafe(Bytes.new(n), ::Base64.urlsafe_encode(raw.call(n), padding: false).to_slice, backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("Base64.decode", decode, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Base64.decode_to_bytes(::Base64.strict_encode(raw.call(n)), backend: backend)
+      nil
+    }, selects_empty: false),
+  ]
+end
+
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
   SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
 end
@@ -1363,6 +1419,16 @@ describe "explicit-tier oracle" do
 
     it "runs every explicit backend's best kernel at or below its tier, at every length" do
       clmul_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
+    end
+  end
+
+  describe "Base64" do
+    it "runs today's Auto ladder" do
+      base64_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      base64_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 

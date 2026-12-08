@@ -45,19 +45,18 @@ No P0 items are open.
 ### P1-1. Per-call AVX-512 for ready-made operations
 
 Today `Backend::AVX512` on a ready-made op resolves to the AVX2 *family* and
-runs the AVX2 kernel, because 3 of the 103 `@[TargetFeature("+avx512...")]`
+runs the AVX2 kernel, because 1 of the 103 `@[TargetFeature("+avx512...")]`
 methods are gated inside each dispatcher's `when .auto?` branch. Accepted,
 validated, silently downgraded — the wart documented in
 [TECH_DEBT.md](TECH_DEBT.md) item 3. UTF-8 validation (the Phase B pilot),
 all of `SIMD::Math` (RMSNorm and LayerNorm included), `SIMD::FP16` and
-`SIMD::BF16`, the distances, `SIMD::LinAlg`, `SIMD.compress`/`SIMD.expand`, `SIMD::Complex`, `SIMD::Quant` and the CLMUL, CRC-32C and GFNI operations no longer do: their explicit
+`SIMD::BF16`, the distances, `SIMD::LinAlg`, `SIMD.compress`/`SIMD.expand`, `SIMD::Complex`, `SIMD::Quant`, the CLMUL, CRC-32C and GFNI operations and `SIMD::Base64` no longer do: their explicit
 backends run their own tier's kernels.
 
 Work is concentrated, so do it highest-density first, one domain per PR:
 
 | Domain file | AVX-512 methods |
 | --- | ---: |
-| `backends/x86/avx512/base64.cr` | 2 |
 | `backends/x86/avx512/json.cr` | 1 |
 
 **Per-domain fix.** [PLAN.md](PLAN.md)'s Phase B procedure: every explicit

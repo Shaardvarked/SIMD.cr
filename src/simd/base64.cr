@@ -3,6 +3,13 @@
 # Supports Standard (`+`/`/`) and URL-safe (`-`/`_`) alphabets, padded and
 # unpadded forms, strict canonical trailing-bit validation, tight-fit output
 # buffers, and full multi-tier dispatch (AVX-512VBMI, AVX2, SSSE3, NEON, Scalar).
+#
+# Encode and decode each select one kernel per call, by CPU alone: `Auto` the
+# best the CPU has, an explicit backend the best at or below its tier
+# (docs/PLAN.md D4). SSSE3 is an SSE41-tier feature, so explicit SSE2 runs
+# Scalar. Every kernel runs at every length: it consumes whole blocks and the
+# scalar tail does the rest. Under SIMD_TRACE_DISPATCH=1 each call reports its
+# kernel as `Base64.encode`, `encode_urlsafe`, `decode` or `decode_urlsafe`.
 
 require "./core"
 
@@ -151,43 +158,50 @@ module SIMD::Base64
     dst_ptr = dst.to_unsafe
     src_ptr = src.to_unsafe
     src_len = src.size
-    s_idx = 0
-    d_idx = 0
-
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_vbmi?
-          s_idx, d_idx = X86::Base64.encode_avx512vbmi(dst_ptr, src_ptr, src_len, urlsafe)
-        elsif CPU.supported?(Backend::AVX2)
-          s_idx, d_idx = X86::Base64.encode_avx2(dst_ptr, src_ptr, src_len, urlsafe)
-        elsif CPU.ssse3?
-          s_idx, d_idx = X86::Base64.encode_ssse3(dst_ptr, src_ptr, src_len, urlsafe)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          s_idx, d_idx = ARM::NEONBase64.encode(dst_ptr, src_ptr, src_len, urlsafe)
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        s_idx, d_idx = X86::Base64.encode_avx2(dst_ptr, src_ptr, src_len, urlsafe)
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.ssse3?
-          s_idx, d_idx = X86::Base64.encode_ssse3(dst_ptr, src_ptr, src_len, urlsafe)
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        s_idx, d_idx = ARM::NEONBase64.encode(dst_ptr, src_ptr, src_len, urlsafe)
-      {% end %}
-    when .scalar?
-      # Handled directly by scalar loop below.
-    end
-
+    s_idx, d_idx = CPU.trace? ? encode_traced(dst_ptr, src_ptr, src_len, urlsafe, backend) : encode_by_tier(dst_ptr, src_ptr, src_len, urlsafe, backend) { }
     encode_scalar_tail(dst_ptr, src_ptr, src_len, s_idx, d_idx, urlsafe: urlsafe, padding: padding)
+  end
+
+  # `encode_by_tier` while a dispatch sink is installed: reports the kernel
+  # and the source bytes it consumed (docs/PLAN.md D8). Out of line, so the
+  # untraced path stays as it was.
+  @[NoInline]
+  private def self.encode_traced(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, urlsafe : Bool, backend : Backend) : Tuple(Int32, Int32)
+    ran = "scalar"
+    result = encode_by_tier(dst, src, src_len, urlsafe, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch(urlsafe ? "Base64.encode_urlsafe" : "Base64.encode", src_len, backend, ran, result[0])
+    result
+  end
+
+  # Runs the best encode kernel at or below `backend`'s tier, at every
+  # length (docs/PLAN.md D4); yields its suffix first. Returns the source
+  # bytes consumed and the bytes written in whole blocks ({0, 0} for Scalar);
+  # the scalar tail encodes the rest.
+  private def self.encode_by_tier(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, urlsafe : Bool, backend : Backend, &) : Tuple(Int32, Int32)
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_vbmi?
+        yield "avx512vbmi"
+        X86::Base64.encode_avx512vbmi(dst, src, src_len, urlsafe)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
+        yield "avx2"
+        X86::Base64.encode_avx2(dst, src, src_len, urlsafe)
+      elsif t >= 2 && CPU.ssse3?
+        yield "ssse3"
+        X86::Base64.encode_ssse3(dst, src, src_len, urlsafe)
+      else
+        {0, 0}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
+        ARM::NEONBase64.encode(dst, src, src_len, urlsafe)
+      else
+        {0, 0}
+      end
+    {% else %}
+      {0, 0}
+    {% end %}
   end
 
   private def self.encode_scalar_tail(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, s_idx : Int32, d_idx : Int32, *, urlsafe : Bool, padding : Bool) : Int32
@@ -269,46 +283,53 @@ module SIMD::Base64
 
     dst_ptr = dst.to_unsafe
     src_ptr = src.to_unsafe
-    s_idx = 0
-    d_idx = 0
-    ok = true
-
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_vbmi?
-          s_idx, d_idx, ok = X86::Base64.decode_avx512vbmi(dst_ptr, src_ptr, full_body_len, urlsafe)
-        elsif CPU.supported?(Backend::AVX2)
-          s_idx, d_idx, ok = X86::Base64.decode_avx2(dst_ptr, src_ptr, full_body_len, urlsafe)
-        elsif CPU.ssse3?
-          s_idx, d_idx, ok = X86::Base64.decode_ssse3(dst_ptr, src_ptr, full_body_len, urlsafe)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          s_idx, d_idx, ok = ARM::NEONBase64.decode(dst_ptr, src_ptr, full_body_len, urlsafe)
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        s_idx, d_idx, ok = X86::Base64.decode_avx2(dst_ptr, src_ptr, full_body_len, urlsafe)
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.ssse3?
-          s_idx, d_idx, ok = X86::Base64.decode_ssse3(dst_ptr, src_ptr, full_body_len, urlsafe)
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        s_idx, d_idx, ok = ARM::NEONBase64.decode(dst_ptr, src_ptr, full_body_len, urlsafe)
-      {% end %}
-    when .scalar?
-      # Handled directly by scalar loop below.
-    end
-
+    s_idx, d_idx, ok = CPU.trace? ? decode_traced(dst_ptr, src_ptr, src.size, full_body_len, urlsafe, backend) : decode_by_tier(dst_ptr, src_ptr, full_body_len, urlsafe, backend) { }
     raise Error.new("invalid base64 character") unless ok
 
     decode_scalar_tail(dst_ptr, src_ptr, full_body_len, tail_chars, s_idx, d_idx, urlsafe: urlsafe)
+  end
+
+  # `decode_by_tier` while a dispatch sink is installed: reports the kernel
+  # and the source bytes it consumed (docs/PLAN.md D8), before an invalid
+  # character raises. Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.decode_traced(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, full_body_len : Int32, urlsafe : Bool, backend : Backend) : Tuple(Int32, Int32, Bool)
+    ran = "scalar"
+    result = decode_by_tier(dst, src, full_body_len, urlsafe, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch(urlsafe ? "Base64.decode_urlsafe" : "Base64.decode", src_len, backend, ran, result[0])
+    result
+  end
+
+  # Runs the best decode kernel at or below `backend`'s tier, at every
+  # length (docs/PLAN.md D4); yields its suffix first. Returns the source
+  # bytes consumed and the bytes written in whole blocks, and false if a
+  # block held an invalid character ({0, 0, true} for Scalar); the scalar
+  # tail decodes the rest.
+  private def self.decode_by_tier(dst : Pointer(UInt8), src : Pointer(UInt8), full_body_len : Int32, urlsafe : Bool, backend : Backend, &) : Tuple(Int32, Int32, Bool)
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_vbmi?
+        yield "avx512vbmi"
+        X86::Base64.decode_avx512vbmi(dst, src, full_body_len, urlsafe)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
+        yield "avx2"
+        X86::Base64.decode_avx2(dst, src, full_body_len, urlsafe)
+      elsif t >= 2 && CPU.ssse3?
+        yield "ssse3"
+        X86::Base64.decode_ssse3(dst, src, full_body_len, urlsafe)
+      else
+        {0, 0, true}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
+        ARM::NEONBase64.decode(dst, src, full_body_len, urlsafe)
+      else
+        {0, 0, true}
+      end
+    {% else %}
+      {0, 0, true}
+    {% end %}
   end
 
   private def self.decode_scalar_tail(dst : Pointer(UInt8), src : Pointer(UInt8), full_body_len : Int32, tail_chars : Int32, s_idx : Int32, d_idx : Int32, *, urlsafe : Bool) : Int32

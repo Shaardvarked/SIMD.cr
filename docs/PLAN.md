@@ -3,9 +3,9 @@
 > **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
 > pure move), B0–B8, S0 (the SVE backend, D12) and S1 (the SVE pilot: go for
 > `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the utf8
-> pilot, changed D8's call-site pattern (the trace runs out of line). B9–B12
-> (compress, complex, quant and clmul) are done on their branches, with no
-> SVE rung. B13 (base64) is next.**
+> pilot, changed D8's call-site pattern (the trace runs out of line). B9–B13
+> (compress, complex, quant, clmul and base64) are done on their branches,
+> with no SVE rung. B14 (json) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -1290,6 +1290,13 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   `rbit` finish up to 15 bytes in scalar code, so a predicated tail is the
   one candidate (1 to 64 bytes on N2 and V3). Explicit `SVE` runs the NEON
   kernels.
+- **B13 (base64): no SVE rung, not measured.** NEON's 48-byte and
+  64-character kernels (`ld3`/`st4`, `ld4`/`st3`, a four-register `tbl`)
+  leave up to 47 bytes or 63 characters, and all of a shorter input, to
+  scalar code; SVE's one-register `tbl` (two with SVE2) cannot beat that
+  lookup at 128 bits. The candidate is a predicated tail (`whilelt` with
+  `ld3b`/`st4b`), measured against a NEON kernel with smaller blocks first.
+  Explicit `SVE` runs the NEON kernels.
 
 ### D10. Order
 
