@@ -25,6 +25,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`tools/rosetta_x86.sh` and `tools/rosetta_spec.sh`:** run x86-64 builds, the spec suite and scripts such as `tools/verify_consumer.sh` on an Apple-silicon Mac under Rosetta 2, covering SSE2 to AVX2 (no AVX-512). `tools/rosetta_known.txt` lists Rosetta translation defects that native x86-64 passes, so the runner reports them as known and fails on anything else; the first, AVX2 `vpsrlvq`/`vpsllvq` reading only 32 bits of each 64-bit count, has a reproducer in `tools/probes/rosetta/variable_shift.cr`.
 - **`tools/remote_check.mjs`:** runs named checks (`avx512`, `spec:FILE`, `suite`, `checkpoint[:NAMES]`) on another machine, chiefly one with AVX-512 hardware, and prints one paste-back report: commit, host, toolchain, `SIMD::CPU.features`, a result table and failure excerpts. `tools/verify_checkpoint.mjs` gains `--only NAMES` (a subset of its gates; `name*` matches a prefix) and `--list`.
 ### Changed
+- **Complex arithmetic runs per-call tiers** (`SIMD::Complex.mul_f32`/`f64`, `mul_conj_f32`/`f64`, `magnitude_sq_f32`/`f64`): an explicit backend runs the best kernel at or below its tier. None of these operations has a length floor, so only the tier changes anything.
+  - **`AVX512`** runs the AVX-512F kernels; it ran AVX2+FMA (AVX2 without FMA).
+  - **`SSE41`** runs the SSE3 kernels (`addsubps`/`addsubpd`) for `mul` and `mul_conj`; it ran SSE2's. SSE3 belongs to `SSE41`'s tier, so `SSE2` still runs baseline SSE2.
+  - **`Auto`, `AVX2`, `SSE2`, `NEON`, `SVE`** (NEON kernels) **and `Scalar`** run the kernels they ran before.
+  - **Results:** unchanged at `SSE41`, whose SSE3 kernels compute Scalar's bits. At explicit `AVX512`, `mul` and `mul_conj` can differ in the last bit for the elements past the last full 512-bit block, which the scalar tail computes without FMA.
+  - **Trace:** each call reports one event, `Complex.<op>`.
+  - **Specs:** `spec/track4_complex_spec.cr` runs every explicit backend and gains guard-page cases.
 - **Compress and expand run per-call tiers** (`SIMD.compress`, `compress_copy`, `expand`, `expand_copy`, every element type): an explicit backend runs the best kernel at or below its tier, for the mask count as well as the compaction. None of these operations has a length floor, so only the tier changes anything.
   - **`AVX512`** runs the AVX-512 kernels; it ran AVX2's. They also need POPCNT, and the 8- and 16-bit ones AVX512-VBMI2; without those it runs AVX2's.
   - **`SSE2`** no longer runs tier-2 code: compaction and expansion run the scalar code (they ran SSSE3), and the mask count runs in plain Crystal (it ran POPCNT), because SSSE3 and POPCNT belong to `SSE41`'s tier.

@@ -1,11 +1,17 @@
 require "./spec_helper"
+require "./support/guard_page"
 
+# Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
+# included: an explicit backend runs the best kernel at or below its tier, at
+# every length (docs/PLAN.md D4).
 private def active_complex_backends : Array(SIMD::Backend)
-  backends = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
-  backends << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
-  backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-  backends << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
-  backends
+  [SIMD::Backend::Auto] + explicit_backends
+end
+
+private def complex_guard_slice(ptr : UInt8*, n : Int32, at_end : Bool, _type : T.class) : Slice(T) forall T
+  bytes = n * sizeof(T)
+  base = at_end ? (ptr - bytes) : ptr
+  Slice(T).new(base.as(Pointer(T)), n)
 end
 
 private def f32_ulp_diff(a : Float32, b : Float32) : UInt32
@@ -35,7 +41,9 @@ end
 describe "Track 4 Wave 4: SIMD::Complex" do
   describe "exact dyadic & general accuracy across all active backends" do
     it "matches exact dyadic arithmetic bit-for-bit across all backends for F32 and F64" do
-      lengths = [0, 2, 4, 6, 8, 10, 14, 16, 18, 30, 32, 34, 64, 66, 130]
+      # Float counts: every even length through two AVX-512 magnitude_sq
+      # blocks (32 complex values) and one more, then longer ones.
+      lengths = (0..68).step(2).to_a + [128, 130, 256]
       backends = active_complex_backends
 
       lengths.each do |n|
@@ -191,19 +199,22 @@ describe "Track 4 Wave 4: SIMD::Complex" do
     end
   end
 
-  describe "explicit Backend::SSE2 isolation (R13)" do
-    it "executes baseline SSE2 and matches scalar bit-for-bit on non-FMA arithmetic" do
+  describe "explicit Backend::SSE2 and SSE41 isolation (R13)" do
+    # SSE2 runs baseline SSE2 and SSE41 the SSE3 (addsubps/addsubpd)
+    # kernels: neither fuses a multiply-add, so both compute Scalar's bits.
+    it "executes non-FMA kernels and matches scalar bit-for-bit" do
       {% if flag?(:x86_64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::SSE2)
+        [SIMD::Backend::SSE2, SIMD::Backend::SSE41].each do |bk|
+          next unless SIMD::CPU.supported?(bk)
           a32 = Fixture.floats(34, 11)
           b32 = Fixture.floats(34, 29)
           dst32 = Slice(Float32).new(34, 0.0_f32)
           ref32 = Slice(Float32).new(34, 0.0_f32)
-          SIMD::Complex.mul_f32(dst32, a32, b32, backend: SIMD::Backend::SSE2)
+          SIMD::Complex.mul_f32(dst32, a32, b32, backend: bk)
           SIMD::Complex.mul_f32(ref32, a32, b32, backend: SIMD::Backend::Scalar)
           dst32.should eq(ref32)
 
-          SIMD::Complex.mul_conj_f32(dst32, a32, b32, backend: SIMD::Backend::SSE2)
+          SIMD::Complex.mul_conj_f32(dst32, a32, b32, backend: bk)
           SIMD::Complex.mul_conj_f32(ref32, a32, b32, backend: SIMD::Backend::Scalar)
           dst32.should eq(ref32)
 
@@ -211,11 +222,11 @@ describe "Track 4 Wave 4: SIMD::Complex" do
           b64 = Slice(Float64).new(18) { |i| b32[i].to_f64 }
           dst64 = Slice(Float64).new(18, 0.0_f64)
           ref64 = Slice(Float64).new(18, 0.0_f64)
-          SIMD::Complex.mul_f64(dst64, a64, b64, backend: SIMD::Backend::SSE2)
+          SIMD::Complex.mul_f64(dst64, a64, b64, backend: bk)
           SIMD::Complex.mul_f64(ref64, a64, b64, backend: SIMD::Backend::Scalar)
           dst64.should eq(ref64)
 
-          SIMD::Complex.mul_conj_f64(dst64, a64, b64, backend: SIMD::Backend::SSE2)
+          SIMD::Complex.mul_conj_f64(dst64, a64, b64, backend: bk)
           SIMD::Complex.mul_conj_f64(ref64, a64, b64, backend: SIMD::Backend::Scalar)
           dst64.should eq(ref64)
         end
@@ -329,6 +340,81 @@ describe "Track 4 Wave 4: SIMD::Complex" do
       expect_raises(ArgumentError, /read-only/) { SIMD::Complex.magnitude_sq_f32(ro_dst[0, 4], a) }
       expect_raises(ArgumentError) { SIMD::Complex.mul_f32(Slice(Float32).empty, Slice(Float32).empty, Slice(Float32).empty, backend: invalid_backend) }
       expect_raises(ArgumentError) { SIMD::Complex.magnitude_sq_f64(Slice(Float64).empty, Slice(Float64).empty, backend: invalid_backend) }
+    end
+
+    # Each call also has an odd length; the backend is reported first.
+    it "rejects every explicit backend this CPU lacks, before any argument check" do
+      [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE].each do |backend|
+        next if SIMD::CPU.supported?(backend)
+        odd32 = Slice(Float32).new(3, 1.0_f32)
+        odd64 = Slice(Float64).new(3, 1.0_f64)
+        dst32 = Slice(Float32).new(1, 0.0_f32)
+        dst64 = Slice(Float64).new(1, 0.0_f64)
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Complex.mul_f32(odd32, odd32, odd32, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Complex.mul_conj_f32(odd32, odd32, odd32, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Complex.magnitude_sq_f32(dst32, odd32, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Complex.mul_f64(odd64, odd64, odd64, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Complex.mul_conj_f64(odd64, odd64, odd64, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Complex.magnitude_sq_f64(dst64, odd64, backend: backend) }
+      end
+    end
+  end
+
+  describe "guard-page safety (with_guarded_start + with_guarded_end)" do
+    # Dyadic inputs, so every backend, FMA or not, computes Scalar's bits.
+    it "never reads or writes outside the slices, at float lengths 0..68, on every backend" do
+      backends = active_complex_backends
+
+      [false, true].each do |at_end|
+        run = ->(pa : UInt8*, pb : UInt8*, pd : UInt8*) do
+          (0..68).step(2).each do |n|
+            {% for bits in [32, 64] %}
+              {% t = "Float#{bits}".id %}
+              a{{bits}} = complex_guard_slice(pa, n, at_end, {{t}})
+              b{{bits}} = complex_guard_slice(pb, n, at_end, {{t}})
+              dst{{bits}} = complex_guard_slice(pd, n, at_end, {{t}})
+              mag{{bits}} = complex_guard_slice(pd, n // 2, at_end, {{t}})
+              n.times do |i|
+                a{{bits}}[i] = {{t}}.new(((i * 7 + 3) % 17) - 8) * {{t}}.new(0.25)
+                b{{bits}}[i] = {{t}}.new(((i * 11 + 5) % 15) - 7) * {{t}}.new(0.5)
+              end
+              want_mul{{bits}} = Slice({{t}}).new(n, {{t}}.zero)
+              want_conj{{bits}} = Slice({{t}}).new(n, {{t}}.zero)
+              want_mag{{bits}} = Slice({{t}}).new(n // 2, {{t}}.zero)
+              SIMD::Complex.mul_f{{bits}}(want_mul{{bits}}, a{{bits}}, b{{bits}}, backend: SIMD::Backend::Scalar)
+              SIMD::Complex.mul_conj_f{{bits}}(want_conj{{bits}}, a{{bits}}, b{{bits}}, backend: SIMD::Backend::Scalar)
+              SIMD::Complex.magnitude_sq_f{{bits}}(want_mag{{bits}}, a{{bits}}, backend: SIMD::Backend::Scalar)
+
+              backends.each do |bk|
+                SIMD::Complex.mul_f{{bits}}(dst{{bits}}, a{{bits}}, b{{bits}}, backend: bk)
+                dst{{bits}}.should eq(want_mul{{bits}})
+                SIMD::Complex.mul_conj_f{{bits}}(dst{{bits}}, a{{bits}}, b{{bits}}, backend: bk)
+                dst{{bits}}.should eq(want_conj{{bits}})
+                SIMD::Complex.magnitude_sq_f{{bits}}(mag{{bits}}, a{{bits}}, backend: bk)
+                mag{{bits}}.should eq(want_mag{{bits}})
+              end
+            {% end %}
+          end
+        end
+
+        if at_end
+          SIMDTestSupport.with_guarded_end do |pa|
+            SIMDTestSupport.with_guarded_end do |pb|
+              SIMDTestSupport.with_guarded_end do |pd|
+                run.call(pa, pb, pd)
+              end
+            end
+          end
+        else
+          SIMDTestSupport.with_guarded_start do |pa|
+            SIMDTestSupport.with_guarded_start do |pb|
+              SIMDTestSupport.with_guarded_start do |pd|
+                run.call(pa, pb, pd)
+              end
+            end
+          end
+        end
+      end
     end
   end
 end

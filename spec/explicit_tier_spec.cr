@@ -17,6 +17,7 @@ module ExplicitTier
     "sse2_swar"     => 1,
     "popcnt"        => 2,
     "sse2_popcnt"   => 2,
+    "sse3"          => 2, # SSE3 is a tier-2 feature (D4)
     "sse41"         => 2,
     "ssse3"         => 2,
     "avx2"          => 3,
@@ -793,6 +794,51 @@ private def compress_rows : Array(ExplicitTier::OpRow)
   rows
 end
 
+# Complex (src/simd/complex.cr, docs/API.md). Each operation passes one
+# selection point with no length policy: Auto runs the first kernel whose CPU
+# requirement holds, from one complex value, and every kernel finishes its
+# own tail. mul and mul_conj run AVX-512F, AVX2 with FMA, AVX2, SSE3 (its
+# addsubps/addsubpd, which the dispatcher gates on SSSE3; both are tier-2
+# features, D4), SSE2 or NEON; magnitude_sq runs AVX-512F, AVX2, SSE2 or
+# NEON. The kernels return nothing, so no event carries `done`; each runs
+# `n // w` full blocks first, at least two at the long length. Every
+# operation returns before dispatch on empty input. A row's `n` counts
+# complex values (`2 * n` floats in each interleaved input) and `w` is each
+# kernel's block in complex values: one vector of products for mul and
+# mul_conj (two for NEON), one vector of results for magnitude_sq.
+private def complex_rungs(w512 : Int32, w256 : Int32, w128 : Int32, w_neon : Int32, mul : Bool) : Array(ExplicitTier::Rung)
+  rungs = [ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, w512)]
+  rungs << ExplicitTier::Rung.new("avx2_fma", 3, -> { SIMD::CPU.fma? }, w256) if mul
+  rungs << ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, w256)
+  rungs << ExplicitTier::Rung.new("sse3", 2, -> { SIMD::CPU.ssse3? }, w128) if mul
+  rungs << ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, w128)
+  rungs << ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, w_neon)
+  rungs
+end
+
+private def complex_rows : Array(ExplicitTier::OpRow)
+  rows = [] of ExplicitTier::OpRow
+  {% for bits in [32, 64] %}
+    {% t = "Float#{bits}".id %}
+    input{{bits}} = ->(n : Int32, seed : Int32) { Slice({{t}}).new(2 * n) { |i| {{t}}.new((i * seed) % 17 - 8) * {{t}}.new(0.25) } }
+    mul{{bits}} = complex_rungs({{512 // (2 * bits)}}, {{256 // (2 * bits)}}, {{128 // (2 * bits)}}, {{256 // (2 * bits)}}, true)
+    magnitude{{bits}} = complex_rungs({{512 // bits}}, {{256 // bits}}, {{128 // bits}}, {{128 // bits}}, false)
+    rows << ExplicitTier::OpRow.new("Complex.mul_f{{bits}}", mul{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Complex.mul_f{{bits}}(Slice({{t}}).new(2 * n, {{t}}.zero), input{{bits}}.call(n, 3), input{{bits}}.call(n, 5), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Complex.mul_conj_f{{bits}}", mul{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Complex.mul_conj_f{{bits}}(Slice({{t}}).new(2 * n, {{t}}.zero), input{{bits}}.call(n, 3), input{{bits}}.call(n, 5), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Complex.magnitude_sq_f{{bits}}", magnitude{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Complex.magnitude_sq_f{{bits}}(Slice({{t}}).new(n, {{t}}.zero), input{{bits}}.call(n, 3), backend: backend)
+      nil
+    }, selects_empty: false)
+  {% end %}
+  rows
+end
+
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
   SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
 end
@@ -1109,6 +1155,16 @@ describe "explicit-tier oracle" do
 
     it "runs every explicit backend's best kernel at or below its tier, at every length" do
       compress_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
+    end
+  end
+
+  describe "Complex" do
+    it "runs today's Auto ladder" do
+      complex_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      complex_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 

@@ -2,7 +2,8 @@
 # backends/x86/complex.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Complex
-  # R13: SSE3 (`addsubps`) ONLY dispatched on `backend.auto? && CPU.ssse3?`.
+  # R13: SSE3 (`addsubps`) runs only under `Auto` and explicit `SSE41` and above,
+  # gated on `CPU.ssse3?` (SSE3 is a tier-2 feature, D4); explicit `SSE2` never runs it.
   @[TargetFeature("+sse3")]
   def self.mul_f32_sse3(dst : Pointer(Float32), a : Pointer(Float32), b : Pointer(Float32), len : Int32) : Nil
     vec_limit = len & ~3
@@ -138,7 +139,8 @@ module SIMD::X86::Complex
     end
   end
 
-  # R13: SSE3 (`addsubpd`) ONLY dispatched on `backend.auto? && CPU.ssse3?`.
+  # R13: SSE3 (`addsubpd`) runs only under `Auto` and explicit `SSE41` and above,
+  # gated on `CPU.ssse3?` (SSE3 is a tier-2 feature, D4); explicit `SSE2` never runs it.
   @[TargetFeature("+sse3")]
   def self.mul_f64_sse3(dst : Pointer(Float64), a : Pointer(Float64), b : Pointer(Float64), len : Int32) : Nil
     if len > 0
