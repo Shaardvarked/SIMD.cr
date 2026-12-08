@@ -84,8 +84,9 @@ columns; at `k = 16,384` the matrix is 1 MiB. Lower is better, ns per call.
   `gemv_u8_i8_i32`) or FEAT_DotProd `sdot` (`dot_i8_i8`) from 64 bytes (dot) or
   32 columns (gemv) up, and the widening kernel below that.
 - **NEON (widening)** and **Scalar**: explicit backends in the *after* build.
-  An explicit `NEON` never promotes to DotProd/I8MM, so it still runs the
-  widening kernel and should match *Auto before*. *Scalar* is a plain loop
+  In that build an explicit `NEON` never promoted to DotProd/I8MM, so it ran
+  the widening kernel and should match *Auto before*. Since B11 it takes them
+  too, at every length ([PLAN.md](PLAN.md) D4). *Scalar* is a plain loop
   that LLVM vectorizes on its own.
 
 The before and after binaries were run alternately, five times each. Each

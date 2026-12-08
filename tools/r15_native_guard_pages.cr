@@ -309,10 +309,12 @@ require "./probes/r15_neon/graphs"
     end
 
     # SIMD::Quant ready-made kernels with every operand flush against a
-    # PROT_NONE page: the DotProd/I8MM tiers under Auto (when the CPU has
-    # them and they are not masked), the widening kernels under NEON, and the
-    # scalar oracle path under Scalar. gemv uses m = 4 (the micro-kernel's
-    # last row touches the guard) and m = 5 (the single-row tail does).
+    # PROT_NONE page: the DotProd/I8MM kernels, where the CPU has them and
+    # they are not masked, under NEON and SVE at every length and under Auto
+    # from 64 bytes (gemv: 32 columns); the widening kernels under Auto below
+    # that and wherever DotProd/I8MM are absent or masked; and the scalar
+    # path under Scalar. gemv uses m = 4 (the micro-kernel's last row touches
+    # the guard) and m = 5 (the single-row tail does).
     def self.test_quant(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
       mapped(n, edge) do |u8|
         mapped(n, edge) do |a_raw|

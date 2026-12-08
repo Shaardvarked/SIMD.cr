@@ -531,7 +531,7 @@ jobs:
   checkpoint:
     # tools/verify_checkpoint.mjs runs only on x86-64 (its release matrix
     # builds with --mcpu x86-64). Several of its gates run nowhere else in
-    # CI: the 19-mask --release matrix, the masked debug specs, the
+    # CI: the 20-mask --release matrix, the masked debug specs, the
     # per-partition --no-codegen checks, the guard runs and the fuzzers.
     # Three runners share the gates; the verify job already runs
     # tools/verify.sh, so its `verify` step is left out. The `gates` shard
@@ -641,13 +641,15 @@ jobs:
         run: $RUN_UNDER "$RUNNER_TEMP/avx512_specs" --no-color
       # The masks that remove one feature an AVX-512 kernel needs beyond the
       # tier (docs/PLAN.md D4, N1 and R4): the oracle checks that explicit
-      # AVX512 then runs the next kernel down. The release mask matrix runs
-      # them on hardware runners, which rarely have AVX-512.
-      - name: Explicit-tier oracle under the vnni and popcnt masks
+      # AVX512 then runs the next kernel down. `avx512vnni` leaves AVX-VNNI,
+      # so Quant's explicit AVX512 then runs its AVX-VNNI kernels. The
+      # release mask matrix runs them on hardware runners, which rarely have
+      # AVX-512.
+      - name: Explicit-tier oracle under the vnni, avx512vnni and popcnt masks
         if: matrix.part == 'release'
         run: |
           status=0
-          for mask in vnni popcnt; do
+          for mask in vnni avx512vnni popcnt; do
             echo "SIMD_DISABLE_FEATURES=$mask"
             SIMD_DISABLE_FEATURES=$mask $RUN_UNDER "$RUNNER_TEMP/avx512_specs" --no-color -e "explicit-tier oracle" || status=1
           done

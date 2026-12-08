@@ -5,7 +5,12 @@
 # - `dot_i8_i8`: wrapping `Int32` dot product of `Int8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON DotProd / NEON)
 # - `quantize_sym_f32_to_i8`: symmetric per-tensor absmax quantization (`Float32 -> Int8`)
 # - `dequantize_sym_i8_to_f32`: symmetric dequantization (`Int8 -> Float32`)
-# - `gemv_u8_i8_i32`: quantized row-major `y = A * x` with 4-row micro-kernel (NEON I8MM under `Auto`)
+# - `gemv_u8_i8_i32`: quantized row-major `y = A * x` with 4-row micro-kernel (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON I8MM / NEON)
+#
+# Each call selects its kernels by CPU once, the best at or below the
+# backend's tier (docs/PLAN.md D4). `Auto` then runs them only from the
+# lengths each operation documents (docs/API.md); an explicit backend runs
+# them at every length.
 
 require "./core"
 
@@ -19,6 +24,9 @@ require "./core"
 {% end %}
 
 module SIMD::Quant
+  # The kernel sets `resolve_dot_tier` and `resolve_f32_tier` select from.
+  # These codes name kernel sets; they are not the tiers of docs/PLAN.md D4
+  # (`SIMD::CPU.tier`).
   # :nodoc:
   private TIER_SCALAR = 0
   # :nodoc:
@@ -38,115 +46,130 @@ module SIMD::Quant
   # :nodoc:
   private TIER_NEON_I8MM = 8
 
-  # Minimum lengths for the DotProd/I8MM kernels. A `@[TargetFeature]` kernel
-  # cannot be inlined into this baseline dispatcher, while the widening NEON
-  # kernel is, so on short inputs the call costs more than `sdot`/`usdot`
-  # saves: measured on the Apple M5 Pro, the dot kernels lose below 48 bytes
-  # and win from 64, and the gemv micro-kernel loses at 16 columns and wins
-  # from 32 (docs/BENCHMARKS.md). Shorter inputs keep the widening kernel.
+  # Minimum lengths for the DotProd/I8MM kernels under `Auto`. A
+  # `@[TargetFeature]` kernel cannot be inlined into this baseline
+  # dispatcher, while the widening NEON kernel is, so on short inputs the
+  # call costs more than `sdot`/`usdot` saves: measured on the Apple M5 Pro,
+  # the dot kernels lose below 48 bytes and win from 64, and the gemv
+  # micro-kernel loses at 16 columns and wins from 32 (docs/BENCHMARKS.md).
+  # Shorter inputs keep the widening kernel. These are speed policies, so an
+  # explicit backend ignores them (docs/PLAN.md D4).
   # :nodoc:
   private NEON_DOT_EXT_MIN = 64
   # :nodoc:
   private NEON_GEMV_EXT_MIN = 32
 
-  # `neon_ext` is the AArch64 extension tier the calling op can use under
-  # `Auto`: `TIER_NEON_DOTPROD` (`sdot`, `Int8 x Int8`) or `TIER_NEON_I8MM`
-  # (`usdot`, `UInt8 x Int8`), or `TIER_NEON` when the input is below the
-  # minimum length above, so a short call never reads the extension features.
+  # Selects the 8-bit dot-product kernel set by CPU alone: the best at or
+  # below `backend`'s tier whose features hold (docs/PLAN.md D4).
+  # AVX-VNNI belongs to `AVX2`'s tier, DotProd and I8MM to `NEON`'s.
+  # `neon_ext` is the AArch64 extension the calling op may use:
+  # `TIER_NEON_DOTPROD` (`sdot`, `Int8 x Int8`) or `TIER_NEON_I8MM` (`usdot`,
+  # `UInt8 x Int8`), or `TIER_NEON` when an `Auto` call is below the minimum
+  # length above, so a short call never reads the extension features.
   # Without that feature, or when it is masked with `SIMD_DISABLE_FEATURES`,
-  # `Auto` falls back to the widening NEON kernel. An explicit
-  # `Backend::NEON` always runs the widening kernel: explicit family backends
-  # never promote to DotProd/I8MM (docs/OPS.md).
+  # the widening NEON kernel runs.
   private def self.resolve_dot_tier(backend : SIMD::Backend, neon_ext : Int32) : Int32
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512_vnni?
-          TIER_AVX512_VNNI
-        elsif SIMD::CPU.avx_vnni?
-          TIER_AVX_VNNI
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2)
-          TIER_AVX2
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2)
-          TIER_SSE2
-        else
-          TIER_SCALAR
-        end
-      {% elsif flag?(:aarch64) %}
-        if !SIMD::CPU.supported?(SIMD::Backend::NEON)
-          TIER_SCALAR
-        elsif neon_ext == TIER_NEON_DOTPROD && SIMD::CPU.dotprod?
-          TIER_NEON_DOTPROD
-        elsif neon_ext == TIER_NEON_I8MM && SIMD::CPU.i8mm?
-          TIER_NEON_I8MM
-        else
-          TIER_NEON
-        end
-      {% else %}
-        TIER_SCALAR
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+    t = SIMD::CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512_vnni?
+        TIER_AVX512_VNNI
+      elsif t >= 3 && SIMD::CPU.avx_vnni?
+        TIER_AVX_VNNI
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2)
         TIER_AVX2
-      {% else %}
-        TIER_SCALAR
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2)
         TIER_SSE2
-      {% else %}
+      else
         TIER_SCALAR
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t < 1 || !SIMD::CPU.supported?(SIMD::Backend::NEON)
+        TIER_SCALAR
+      elsif neon_ext == TIER_NEON_DOTPROD && SIMD::CPU.dotprod?
+        TIER_NEON_DOTPROD
+      elsif neon_ext == TIER_NEON_I8MM && SIMD::CPU.i8mm?
+        TIER_NEON_I8MM
+      else
         TIER_NEON
-      {% else %}
-        TIER_SCALAR
-      {% end %}
-    else
+      end
+    {% else %}
       TIER_SCALAR
+    {% end %}
+  end
+
+  # Selects the `Float32` kernel set by CPU alone, the best at or below
+  # `backend`'s tier (docs/PLAN.md D4); each pass then guards its own call.
+  private def self.resolve_f32_tier(backend : SIMD::Backend) : Int32
+    t = SIMD::CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512?
+        TIER_AVX512
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2)
+        TIER_AVX2
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2)
+        TIER_SSE2
+      else
+        TIER_SCALAR
+      end
+    {% elsif flag?(:aarch64) %}
+      t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) ? TIER_NEON : TIER_SCALAR
+    {% else %}
+      TIER_SCALAR
+    {% end %}
+  end
+
+  # The length from which a dot-product kernel set does any work: one block
+  # of its main loop (gemv: of columns). The DotProd/I8MM sets need none,
+  # because `Auto` selects them only from `NEON_DOT_EXT_MIN` or
+  # `NEON_GEMV_EXT_MIN`.
+  private def self.dot_min(tier : Int32) : Int32
+    case tier
+    when TIER_AVX512_VNNI     then 64
+    when TIER_AVX_VNNI        then 32
+    when TIER_AVX2, TIER_NEON then 16
+    when TIER_SSE2            then 8
+    else                           0
     end
   end
 
-  private def self.resolve_f32_tier(backend : SIMD::Backend) : Int32
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512?
-          TIER_AVX512
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2)
-          TIER_AVX2
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2)
-          TIER_SSE2
-        else
-          TIER_SCALAR
-        end
-      {% elsif flag?(:aarch64) %}
-        SIMD::CPU.supported?(SIMD::Backend::NEON) ? TIER_NEON : TIER_SCALAR
-      {% else %}
-        TIER_SCALAR
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        TIER_AVX2
-      {% else %}
-        TIER_SCALAR
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        TIER_SSE2
-      {% else %}
-        TIER_SCALAR
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        TIER_NEON
-      {% else %}
-        TIER_SCALAR
-      {% end %}
-    else
-      TIER_SCALAR
+  # The suffix a kernel set's kernels share, for dispatch events
+  # (docs/PLAN.md D8).
+  private def self.tier_suffix(tier : Int32) : String
+    case tier
+    when TIER_AVX512_VNNI  then "avx512_vnni"
+    when TIER_AVX_VNNI     then "avx_vnni"
+    when TIER_AVX512       then "avx512"
+    when TIER_AVX2         then "avx2"
+    when TIER_SSE2         then "sse2"
+    when TIER_NEON_I8MM    then "neon_i8mm"
+    when TIER_NEON_DOTPROD then "neon_dotprod"
+    when TIER_NEON         then "neon"
+    else                        "scalar"
     end
+  end
+
+  # Selects a dot product's or gemv's kernel set once per call: `Auto` takes
+  # `neon_ext` from `ext_min` and runs the set from one block (`dot_min`),
+  # Scalar below it, not a narrower set; explicit backends run it at every
+  # length (docs/PLAN.md D4). Yields the set's suffix, then returns the set.
+  private def self.dot_select(len : Int32, backend : SIMD::Backend, neon_ext : Int32, ext_min : Int32, &) : Int32
+    exact = !backend.auto?
+    tier = resolve_dot_tier(backend, (exact || len >= ext_min) ? neon_ext : TIER_NEON)
+    tier = TIER_SCALAR unless exact || len >= dot_min(tier)
+    yield tier_suffix(tier)
+    tier
+  end
+
+  # `dot_select` while a dispatch sink is installed (docs/PLAN.md D8): one
+  # event per call, reported once the set is chosen, under `op`, a literal
+  # name. The dot kernels return a sum and gemv rows of them, so the event
+  # has no `done`, and the work runs inline after it.
+  @[NoInline]
+  private def self.dot_select_traced(op : String, len : Int32, backend : SIMD::Backend, neon_ext : Int32, ext_min : Int32) : Int32
+    ran = "scalar"
+    tier = dot_select(len, backend, neon_ext, ext_min) { |kernel| ran = kernel }
+    SIMD::CPU.trace_dispatch(op, len, backend, ran)
+    tier
   end
 
   # ---------------------------------------------------------------------------
@@ -211,27 +234,32 @@ module SIMD::Quant
 
     a_ptr = a.to_unsafe
     b_ptr = b.to_unsafe
-    tier = resolve_dot_tier(backend, len >= NEON_DOT_EXT_MIN ? TIER_NEON_I8MM : TIER_NEON)
+    # The untraced path resolves the set and keeps each kernel's floor in its
+    # branch, as before the conversion; only the traced copy goes through
+    # `dot_select`. Routing every call through it cost up to 1.5 times
+    # `main`'s time at 16 to 64 bytes on CI's runners (docs/PLAN.md D8).
+    exact = !backend.auto?
+    tier = SIMD::CPU.trace? ? dot_select_traced("Quant.dot_u8_i8", len, backend, TIER_NEON_I8MM, NEON_DOT_EXT_MIN) : resolve_dot_tier(backend, (exact || len >= NEON_DOT_EXT_MIN) ? TIER_NEON_I8MM : TIER_NEON)
     acc = 0_i32
     done = 0
 
     {% if flag?(:x86_64) %}
       case tier
       when TIER_AVX512_VNNI
-        acc, done = SIMD::X86::Quant.dot_u8_i8_avx512_vnni(a_ptr, b_ptr, len) if len >= 64
+        acc, done = SIMD::X86::Quant.dot_u8_i8_avx512_vnni(a_ptr, b_ptr, len) if exact || len >= 64
       when TIER_AVX_VNNI
-        acc, done = SIMD::X86::Quant.dot_u8_i8_avx_vnni(a_ptr, b_ptr, len) if len >= 32
+        acc, done = SIMD::X86::Quant.dot_u8_i8_avx_vnni(a_ptr, b_ptr, len) if exact || len >= 32
       when TIER_AVX2
-        acc, done = SIMD::X86::Quant.dot_u8_i8_avx2(a_ptr, b_ptr, len) if len >= 16
+        acc, done = SIMD::X86::Quant.dot_u8_i8_avx2(a_ptr, b_ptr, len) if exact || len >= 16
       when TIER_SSE2
-        acc, done = SIMD::X86::Quant.dot_u8_i8_sse2(a_ptr, b_ptr, len) if len >= 8
+        acc, done = SIMD::X86::Quant.dot_u8_i8_sse2(a_ptr, b_ptr, len) if exact || len >= 8
       end
     {% elsif flag?(:aarch64) %}
       case tier
       when TIER_NEON_I8MM
         return dot_u8_i8_neon_i8mm(a_ptr, b_ptr, len)
       when TIER_NEON
-        acc, done = SIMD::ARM::NEONQuant.dot_u8_i8_neon(a_ptr, b_ptr, len) if len >= 16
+        acc, done = SIMD::ARM::NEONQuant.dot_u8_i8_neon(a_ptr, b_ptr, len) if exact || len >= 16
       end
     {% end %}
 
@@ -261,27 +289,29 @@ module SIMD::Quant
 
     a_ptr = a.to_unsafe
     b_ptr = b.to_unsafe
-    tier = resolve_dot_tier(backend, len >= NEON_DOT_EXT_MIN ? TIER_NEON_DOTPROD : TIER_NEON)
+    # Resolved inline as in `dot_u8_i8`, with each kernel's floor in its branch.
+    exact = !backend.auto?
+    tier = SIMD::CPU.trace? ? dot_select_traced("Quant.dot_i8_i8", len, backend, TIER_NEON_DOTPROD, NEON_DOT_EXT_MIN) : resolve_dot_tier(backend, (exact || len >= NEON_DOT_EXT_MIN) ? TIER_NEON_DOTPROD : TIER_NEON)
     acc = 0_i32
     done = 0
 
     {% if flag?(:x86_64) %}
       case tier
       when TIER_AVX512_VNNI
-        acc, done = SIMD::X86::Quant.dot_i8_i8_avx512_vnni(a_ptr, b_ptr, len) if len >= 64
+        acc, done = SIMD::X86::Quant.dot_i8_i8_avx512_vnni(a_ptr, b_ptr, len) if exact || len >= 64
       when TIER_AVX_VNNI
-        acc, done = SIMD::X86::Quant.dot_i8_i8_avx_vnni(a_ptr, b_ptr, len) if len >= 32
+        acc, done = SIMD::X86::Quant.dot_i8_i8_avx_vnni(a_ptr, b_ptr, len) if exact || len >= 32
       when TIER_AVX2
-        acc, done = SIMD::X86::Quant.dot_i8_i8_avx2(a_ptr, b_ptr, len) if len >= 16
+        acc, done = SIMD::X86::Quant.dot_i8_i8_avx2(a_ptr, b_ptr, len) if exact || len >= 16
       when TIER_SSE2
-        acc, done = SIMD::X86::Quant.dot_i8_i8_sse2(a_ptr, b_ptr, len) if len >= 8
+        acc, done = SIMD::X86::Quant.dot_i8_i8_sse2(a_ptr, b_ptr, len) if exact || len >= 8
       end
     {% elsif flag?(:aarch64) %}
       case tier
       when TIER_NEON_DOTPROD
         return dot_i8_i8_neon_dotprod(a_ptr, b_ptr, len)
       when TIER_NEON
-        acc, done = SIMD::ARM::NEONQuant.dot_i8_i8_neon(a_ptr, b_ptr, len) if len >= 16
+        acc, done = SIMD::ARM::NEONQuant.dot_i8_i8_neon(a_ptr, b_ptr, len) if exact || len >= 16
       end
     {% end %}
 
@@ -311,28 +341,62 @@ module SIMD::Quant
     len = src.size
     return 0.0_f32 if len == 0
 
+    if SIMD::CPU.trace?
+      quantize_sym_f32_to_i8_traced(dst, src.to_unsafe, len, backend)
+    else
+      quantize_sym_f32_to_i8_passes(dst, src.to_unsafe, len, backend) { }
+    end
+  end
+
+  # `quantize_sym_f32_to_i8` while a dispatch sink is installed: one event
+  # per pass (docs/PLAN.md D8), and one `trace?` check per call, not one per
+  # pass.
+  @[NoInline]
+  private def self.quantize_sym_f32_to_i8_traced(dst : Slice(Int8), src_ptr : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Float32
+    quantize_sym_f32_to_i8_passes(dst, src_ptr, len, backend) { |op, kernel, done| SIMD::CPU.trace_dispatch(op, len, backend, kernel, done) }
+  end
+
+  # `quantize_sym_f32_to_i8`'s two passes. Each runs the kernel of the set
+  # `resolve_f32_tier` selects, `Auto` from one block of that kernel and
+  # explicit backends at every length (docs/PLAN.md D4), then the scalar
+  # tail. After each pass's kernel, yields its op, the kernel it ran and
+  # `done` (nil for the max-abs reduction). An all-zero input, or one whose
+  # largest magnitude is subnormal, returns before the quantize pass.
+  private def self.quantize_sym_f32_to_i8_passes(dst : Slice(Int8), src_ptr : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Float32
     dst_ptr = dst.to_unsafe
-    src_ptr = src.to_unsafe
     tier = resolve_f32_tier(backend)
+    exact = !backend.auto?
 
     # Pass 1: vectorized max(|src[i]|) in IEEE-754 unsigned magnitude bits
     max_bits = 0_u32
     done1 = 0
+    ran = "scalar"
 
     {% if flag?(:x86_64) %}
       case tier
       when TIER_AVX512
-        max_bits, done1 = SIMD::X86::Quant.max_abs_bits_f32_avx512(src_ptr, len) if len >= 16
+        if exact || len >= 16
+          ran = "avx512"
+          max_bits, done1 = SIMD::X86::Quant.max_abs_bits_f32_avx512(src_ptr, len)
+        end
       when TIER_AVX2
-        max_bits, done1 = SIMD::X86::Quant.max_abs_bits_f32_avx2(src_ptr, len) if len >= 8
+        if exact || len >= 8
+          ran = "avx2"
+          max_bits, done1 = SIMD::X86::Quant.max_abs_bits_f32_avx2(src_ptr, len)
+        end
       when TIER_SSE2
-        max_bits, done1 = SIMD::X86::Quant.max_abs_bits_f32_sse2(src_ptr, len) if len >= 4
+        if exact || len >= 4
+          ran = "sse2"
+          max_bits, done1 = SIMD::X86::Quant.max_abs_bits_f32_sse2(src_ptr, len)
+        end
       end
     {% elsif flag?(:aarch64) %}
-      if tier == TIER_NEON && len >= 4
+      if tier == TIER_NEON && (exact || len >= 4)
+        ran = "neon"
         max_bits, done1 = SIMD::ARM::NEONQuant.max_abs_bits_f32_neon(src_ptr, len)
       end
     {% end %}
+    yield "Quant.quantize_sym_f32_to_i8/max_abs", ran, nil
 
     i = done1
     while i < len
@@ -366,21 +430,33 @@ module SIMD::Quant
 
     # Pass 2: vectorized clamp(round_nearest_even(src[i] * inv_scale), -127, 127)
     done2 = 0
+    ran = "scalar"
 
     {% if flag?(:x86_64) %}
       case tier
       when TIER_AVX512
-        done2 = SIMD::X86::Quant.quantize_sym_f32_to_i8_avx512(dst_ptr, src_ptr, inv_scale, len) if len >= 16
+        if exact || len >= 16
+          ran = "avx512"
+          done2 = SIMD::X86::Quant.quantize_sym_f32_to_i8_avx512(dst_ptr, src_ptr, inv_scale, len)
+        end
       when TIER_AVX2
-        done2 = SIMD::X86::Quant.quantize_sym_f32_to_i8_avx2(dst_ptr, src_ptr, inv_scale, len) if len >= 16
+        if exact || len >= 16
+          ran = "avx2"
+          done2 = SIMD::X86::Quant.quantize_sym_f32_to_i8_avx2(dst_ptr, src_ptr, inv_scale, len)
+        end
       when TIER_SSE2
-        done2 = SIMD::X86::Quant.quantize_sym_f32_to_i8_sse2(dst_ptr, src_ptr, inv_scale, len) if len >= 16
+        if exact || len >= 16
+          ran = "sse2"
+          done2 = SIMD::X86::Quant.quantize_sym_f32_to_i8_sse2(dst_ptr, src_ptr, inv_scale, len)
+        end
       end
     {% elsif flag?(:aarch64) %}
-      if tier == TIER_NEON && len >= 16
+      if tier == TIER_NEON && (exact || len >= 16)
+        ran = "neon"
         done2 = SIMD::ARM::NEONQuant.quantize_sym_f32_to_i8_neon(dst_ptr, src_ptr, inv_scale, len)
       end
     {% end %}
+    yield "Quant.quantize_sym_f32_to_i8/quantize", ran, done2
 
     j = done2
     while j < len
@@ -410,29 +486,55 @@ module SIMD::Quant
 
     dst_ptr = dst.to_unsafe
     src_ptr = src.to_unsafe
-    tier = resolve_f32_tier(backend)
-    done = 0
-
-    {% if flag?(:x86_64) %}
-      case tier
-      when TIER_AVX512
-        done = SIMD::X86::Quant.dequantize_sym_i8_to_f32_avx512(dst_ptr, src_ptr, scale, len) if len >= 16
-      when TIER_AVX2
-        done = SIMD::X86::Quant.dequantize_sym_i8_to_f32_avx2(dst_ptr, src_ptr, scale, len) if len >= 8
-      when TIER_SSE2
-        done = SIMD::X86::Quant.dequantize_sym_i8_to_f32_sse2(dst_ptr, src_ptr, scale, len) if len >= 4
-      end
-    {% elsif flag?(:aarch64) %}
-      if tier == TIER_NEON && len >= 16
-        done = SIMD::ARM::NEONQuant.dequantize_sym_i8_to_f32_neon(dst_ptr, src_ptr, scale, len)
-      end
-    {% end %}
+    done = SIMD::CPU.trace? ? dequantize_sym_i8_to_f32_traced(dst_ptr, src_ptr, scale, len, backend) : dequantize_sym_i8_to_f32_by_tier(dst_ptr, src_ptr, scale, len, backend) { }
 
     i = done
     while i < len
       dst_ptr[i] = src_ptr[i].to_f32 * scale
       i += 1
     end
+  end
+
+  # `dequantize_sym_i8_to_f32_by_tier` while a dispatch sink is installed
+  # (docs/PLAN.md D8).
+  @[NoInline]
+  private def self.dequantize_sym_i8_to_f32_traced(dst : Pointer(Float32), src : Pointer(Int8), scale : Float32, len : Int32, backend : SIMD::Backend) : Int32
+    ran = "scalar"
+    result = dequantize_sym_i8_to_f32_by_tier(dst, src, scale, len, backend) { |kernel| ran = kernel }
+    SIMD::CPU.trace_dispatch("Quant.dequantize_sym_i8_to_f32", len, backend, ran, result)
+    result
+  end
+
+  # Runs the kernel of the set `resolve_f32_tier` selects, `Auto` from one
+  # block of that kernel and explicit backends at every length (docs/PLAN.md
+  # D4); yields its suffix first. Returns how many elements it handled.
+  private def self.dequantize_sym_i8_to_f32_by_tier(dst : Pointer(Float32), src : Pointer(Int8), scale : Float32, len : Int32, backend : SIMD::Backend, &) : Int32
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      case resolve_f32_tier(backend)
+      when TIER_AVX512
+        if exact || len >= 16
+          yield "avx512"
+          return SIMD::X86::Quant.dequantize_sym_i8_to_f32_avx512(dst, src, scale, len)
+        end
+      when TIER_AVX2
+        if exact || len >= 8
+          yield "avx2"
+          return SIMD::X86::Quant.dequantize_sym_i8_to_f32_avx2(dst, src, scale, len)
+        end
+      when TIER_SSE2
+        if exact || len >= 4
+          yield "sse2"
+          return SIMD::X86::Quant.dequantize_sym_i8_to_f32_sse2(dst, src, scale, len)
+        end
+      end
+    {% elsif flag?(:aarch64) %}
+      if resolve_f32_tier(backend) == TIER_NEON && (exact || len >= 16)
+        yield "neon"
+        return SIMD::ARM::NEONQuant.dequantize_sym_i8_to_f32_neon(dst, src, scale, len)
+      end
+    {% end %}
+    0
   end
 
   # ---------------------------------------------------------------------------
@@ -463,13 +565,19 @@ module SIMD::Quant
     a_ptr = a.to_unsafe
     x_ptr = x.to_unsafe
     k64 = k.to_i64
-    tier = resolve_dot_tier(backend, k >= NEON_GEMV_EXT_MIN ? TIER_NEON_I8MM : TIER_NEON)
+    # One event per call, with `n = k`, not one per row (docs/PLAN.md D8).
+    tier = SIMD::CPU.trace? ? dot_select_traced("Quant.gemv_u8_i8_i32", k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN) : dot_select(k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN) { }
     {% if flag?(:aarch64) %}
       if tier == TIER_NEON_I8MM
         gemv_u8_i8_i32_neon_i8mm(y_ptr, a_ptr, x_ptr, m, k)
         return
       end
     {% end %}
+    # Rows four at a time with the set's 4-row kernel, then one at a time
+    # with its dot kernel, each over the columns its blocks cover; scalar code
+    # does the rest. `dot_select` gives `Auto` a set only where `k` covers one
+    # block; a kernel given fewer columns (an explicit backend) handles none
+    # and leaves `out4` zero.
     out4 = StaticArray(Int32, 4).new(0_i32)
 
     r = 0
@@ -488,36 +596,26 @@ module SIMD::Quant
         case tier
         when TIER_AVX512_VNNI
           vl = (k & ~63).to_i64
-          if vl > 0
-            SIMD::X86::Quant.gemv4_u8_i8_avx512_vnni(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
-            done = vl.to_i32
-          end
+          SIMD::X86::Quant.gemv4_u8_i8_avx512_vnni(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
+          done = vl.to_i32
         when TIER_AVX_VNNI
           vl = (k & ~31).to_i64
-          if vl > 0
-            SIMD::X86::Quant.gemv4_u8_i8_avx_vnni(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
-            done = vl.to_i32
-          end
+          SIMD::X86::Quant.gemv4_u8_i8_avx_vnni(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
+          done = vl.to_i32
         when TIER_AVX2
           vl = (k & ~15).to_i64
-          if vl > 0
-            SIMD::X86::Quant.gemv4_u8_i8_avx2(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
-            done = vl.to_i32
-          end
+          SIMD::X86::Quant.gemv4_u8_i8_avx2(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
+          done = vl.to_i32
         when TIER_SSE2
           vl = (k & ~7).to_i64
-          if vl > 0
-            SIMD::X86::Quant.gemv4_u8_i8_sse2(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
-            done = vl.to_i32
-          end
+          SIMD::X86::Quant.gemv4_u8_i8_sse2(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
+          done = vl.to_i32
         end
       {% elsif flag?(:aarch64) %}
         if tier == TIER_NEON
           vl = (k & ~15).to_i64
-          if vl > 0
-            SIMD::ARM::NEONQuant.gemv4_u8_i8_neon(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
-            done = vl.to_i32
-          end
+          SIMD::ARM::NEONQuant.gemv4_u8_i8_neon(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
+          done = vl.to_i32
         end
       {% end %}
 
@@ -549,16 +647,16 @@ module SIMD::Quant
       {% if flag?(:x86_64) %}
         case tier
         when TIER_AVX512_VNNI
-          acc, done = SIMD::X86::Quant.dot_u8_i8_avx512_vnni(ar, x_ptr, k) if k >= 64
+          acc, done = SIMD::X86::Quant.dot_u8_i8_avx512_vnni(ar, x_ptr, k)
         when TIER_AVX_VNNI
-          acc, done = SIMD::X86::Quant.dot_u8_i8_avx_vnni(ar, x_ptr, k) if k >= 32
+          acc, done = SIMD::X86::Quant.dot_u8_i8_avx_vnni(ar, x_ptr, k)
         when TIER_AVX2
-          acc, done = SIMD::X86::Quant.dot_u8_i8_avx2(ar, x_ptr, k) if k >= 16
+          acc, done = SIMD::X86::Quant.dot_u8_i8_avx2(ar, x_ptr, k)
         when TIER_SSE2
-          acc, done = SIMD::X86::Quant.dot_u8_i8_sse2(ar, x_ptr, k) if k >= 8
+          acc, done = SIMD::X86::Quant.dot_u8_i8_sse2(ar, x_ptr, k)
         end
       {% elsif flag?(:aarch64) %}
-        if tier == TIER_NEON && k >= 16
+        if tier == TIER_NEON
           acc, done = SIMD::ARM::NEONQuant.dot_u8_i8_neon(ar, x_ptr, k)
         end
       {% end %}
@@ -602,11 +700,12 @@ module SIMD::Quant
       acc
     end
 
-    # `gemv_u8_i8_i32` on the I8MM tier (`k >= NEON_GEMV_EXT_MIN`), with its
-    # own row loop: with the `@[TargetFeature]` call inside the baseline
-    # loop, LLVM kept that loop's live values in callee-saved registers or on
-    # the stack, and the shared scalar column tail slowed by about 20% on
-    # every backend, `Scalar` included, even when the call never ran.
+    # `gemv_u8_i8_i32` on the I8MM tier (`Auto` from `NEON_GEMV_EXT_MIN`
+    # columns, explicit backends at every `k`), with its own row loop: with
+    # the `@[TargetFeature]` call inside the baseline loop, LLVM kept that
+    # loop's live values in callee-saved registers or on the stack, and the
+    # shared scalar column tail slowed by about 20% on every backend,
+    # `Scalar` included, even when the call never ran.
     @[NoInline]
     private def self.gemv_u8_i8_i32_neon_i8mm(
       y_ptr : Pointer(Int32),
@@ -625,7 +724,8 @@ module SIMD::Quant
         a1 = a0 + k64
         a2 = a1 + k64
         a3 = a2 + k64
-        # Writes all four sums: `vl >= 32` here.
+        # Writes all four sums when `vl > 0`; given 0 (an explicit backend
+        # below 16 columns) it writes nothing, and `out4` stays zero.
         SIMD::ARM::NEONQuant.gemv4_u8_i8_neon_i8mm(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
         s0 = out4[0]
         s1 = out4[1]
@@ -649,8 +749,10 @@ module SIMD::Quant
 
       while r < m
         ar = a_ptr + r.to_i64 * k64
-        # The dot kernel's own minimum is 64 bytes; rows of 32..63 columns
-        # keep the widening kernel.
+        # The dot kernel's own minimum is 64 bytes; shorter rows keep the
+        # widening kernel. Both are NEON's tier, so this speed choice inside
+        # the I8MM path stays for explicit backends too (docs/PLAN.md, Phase
+        # B form 13).
         acc, done = if k >= NEON_DOT_EXT_MIN
                       SIMD::ARM::NEONQuant.dot_u8_i8_neon_i8mm(ar, x_ptr, k)
                     else

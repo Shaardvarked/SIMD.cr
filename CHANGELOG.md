@@ -25,6 +25,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`tools/rosetta_x86.sh` and `tools/rosetta_spec.sh`:** run x86-64 builds, the spec suite and scripts such as `tools/verify_consumer.sh` on an Apple-silicon Mac under Rosetta 2, covering SSE2 to AVX2 (no AVX-512). `tools/rosetta_known.txt` lists Rosetta translation defects that native x86-64 passes, so the runner reports them as known and fails on anything else; the first, AVX2 `vpsrlvq`/`vpsllvq` reading only 32 bits of each 64-bit count, has a reproducer in `tools/probes/rosetta/variable_shift.cr`.
 - **`tools/remote_check.mjs`:** runs named checks (`avx512`, `spec:FILE`, `suite`, `checkpoint[:NAMES]`) on another machine, chiefly one with AVX-512 hardware, and prints one paste-back report: commit, host, toolchain, `SIMD::CPU.features`, a result table and failure excerpts. `tools/verify_checkpoint.mjs` gains `--only NAMES` (a subset of its gates; `name*` matches a prefix) and `--list`.
 ### Changed
+- **Quantized integer operations run per-call tiers** (`SIMD::Quant.dot_u8_i8`, `dot_i8_i8`, `gemv_u8_i8_i32`, `quantize_sym_f32_to_i8`, `dequantize_sym_i8_to_f32`): each call selects its kernel set once, and an explicit backend runs the best one at or below its tier, at every length.
+  - **`AVX512`** runs AVX512-VNNI for the dot products and gemv (AVX-VNNI, then AVX2, without it) and the AVX-512F kernels for quantization; it ran AVX2's.
+  - **`AVX2`** runs AVX-VNNI for the dot products and gemv where the CPU has it.
+  - **`NEON` and `SVE`** run FEAT_DotProd (`dot_i8_i8`) and FEAT_I8MM (`dot_u8_i8`, gemv) where the CPU has them; they ran the widening kernels. Below `Auto`'s 64-byte (gemv: 32-column) minimum that is slower on an M5 Pro (16-byte dot products 2.9 → 4.0 ns, a 4×16 gemv 7.9 → 17.8 ns); from 1 Ki elements it is about 4.4 times faster.
+  - **`SSE2`, `SSE41`** (SSE2 kernels), **`AVX2`, `NEON` and `SVE`** no longer keep `Auto`'s one-block floors.
+  - **`Auto` and `Scalar`** are unchanged.
+  - **Results:** bit-identical at every backend.
+  - **Trace:** `Quant.dot_u8_i8`, `Quant.dot_i8_i8` and `Quant.gemv_u8_i8_i32` report one event per call (gemv's `n` is `k`), `Quant.dequantize_sym_i8_to_f32` one, and quantization its two passes, `Quant.quantize_sym_f32_to_i8/max_abs` then `/quantize`.
+  - **Specs:** `spec/track4_quant_spec.cr` runs every explicit backend. The release mask matrix gains `avx512vnni` (20 masks), and CI's `avx512` job runs the oracle under it.
 - **Complex arithmetic runs per-call tiers** (`SIMD::Complex.mul_f32`/`f64`, `mul_conj_f32`/`f64`, `magnitude_sq_f32`/`f64`): an explicit backend runs the best kernel at or below its tier. None of these operations has a length floor, so only the tier changes anything.
   - **`AVX512`** runs the AVX-512F kernels; it ran AVX2+FMA (AVX2 without FMA).
   - **`SSE41`** runs the SSE3 kernels (`addsubps`/`addsubpd`) for `mul` and `mul_conj`; it ran SSE2's. SSE3 belongs to `SSE41`'s tier, so `SSE2` still runs baseline SSE2.

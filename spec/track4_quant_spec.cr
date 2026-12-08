@@ -2,15 +2,12 @@ require "../src/simd/quant"
 require "./spec_helper"
 require "./support/guard_page"
 
+# Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
+# included: an explicit backend runs the best kernel at or below its tier, at
+# every length (docs/PLAN.md D4), so explicit AVX2 runs AVX-VNNI and explicit
+# NEON DotProd and I8MM where the CPU has them.
 private def quant_active_backends : Array(SIMD::Backend)
-  list = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
-  {% if flag?(:x86_64) %}
-    list << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
-    list << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-  {% elsif flag?(:aarch64) %}
-    list << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
-  {% end %}
-  list
+  [SIMD::Backend::Auto] + explicit_backends
 end
 
 private def ref_dot_u8_i8(a : Slice(UInt8), b : Slice(Int8)) : Int32
@@ -87,6 +84,23 @@ private def make_quant_f32_data(n : Int32, seed : Int32) : Slice(Float32)
 end
 
 describe SIMD::Quant do
+  describe "backends" do
+    # Each call also has a bad argument (a length mismatch or a negative
+    # dimension); the backend is reported first.
+    it "rejects every explicit backend this CPU lacks, before any argument check" do
+      [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE].each do |backend|
+        next if SIMD::CPU.supported?(backend)
+        u8 = Slice(UInt8).new(1, 0_u8)
+        i8 = Slice(Int8).empty
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Quant.dot_u8_i8(u8, i8, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Quant.dot_i8_i8(Slice(Int8).new(1, 0_i8), i8, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Quant.quantize_sym_f32_to_i8(Slice(Int8).new(1, 0_i8), Slice(Float32).empty, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Quant.dequantize_sym_i8_to_f32(Slice(Float32).new(1, 0.0_f32), i8, 1.0_f32, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::Quant.gemv_u8_i8_i32(Slice(Int32).empty, Slice(UInt8).empty, i8, -1, 0, backend: backend) }
+      end
+    end
+  end
+
   describe "dot_u8_i8" do
     it "matches exact reference across lengths and unaligned offsets on all backends" do
       QUANT_DOT_LENGTHS.each do |n|

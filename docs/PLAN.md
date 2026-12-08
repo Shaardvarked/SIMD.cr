@@ -3,9 +3,9 @@
 > **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
 > pure move), B0–B8, S0 (the SVE backend, D12) and S1 (the SVE pilot: go for
 > `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the utf8
-> pilot, changed D8's call-site pattern (the trace runs out of line). B9
-> (compress) and B10 (complex) are done on their branches, with no SVE rung.
-> B11 (quant) is next.**
+> pilot, changed D8's call-site pattern (the trace runs out of line). B9–B11
+> (compress, complex and quant) are done on their branches, with no SVE
+> rung. B12 (clmul) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -1277,6 +1277,13 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   `magnitude_sq_f32` at 1 to 16 values with odd remainders, on N2 and V3).
   FCMLA is a second idea, but FEAT_FCMA has an AdvSIMD form too, so try NEON
   first. Explicit `SVE` runs the NEON kernels.
+- **B11 (quant): no SVE rung, not measured.** The dot products and gemv are
+  reductions, and quantization is a max reduction plus an elementwise pass:
+  the shapes S1 dropped. SVE's `sdot`/`udot` match NEON's at 128 bits, and
+  SVE2 adds no mixed-sign dot product beyond I8MM's `usdot`. The one
+  candidate is the dot products' scalar tails (up to 15 bytes), which a
+  `whilelt` tail could absorb. Explicit `SVE` runs the NEON kernels, DotProd
+  and I8MM included.
 
 ### D10. Order
 

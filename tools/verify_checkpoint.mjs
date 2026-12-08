@@ -21,7 +21,7 @@
 //                       suite with AVX2 off, and the Track 2-4 specs under the
 //                       masks their kernels branch on)
 //   release:build       all specs in one `--release --mcpu x86-64` build
-//   release:<mask>      that binary under one of 19 SIMD_DISABLE_FEATURES masks
+//   release:<mask>      that binary under one of 20 SIMD_DISABLE_FEATURES masks
 //                       (`+` joins features); they run in parallel once the build
 //                       passes. Only release:unmasked runs the compile probes:
 //                       they check the compiler, which no runtime mask changes
@@ -134,6 +134,9 @@ const releaseMasks = [
   '',
   'avx512',
   'vnni',
+  // AVX512-VNNI alone, so Quant's AVX-VNNI kernels run where the CPU has both
+  // (docs/PLAN.md D7).
+  'avx512vnni',
   'avx2',
   'sse41,avx2',
   'ssse3,avx2',
