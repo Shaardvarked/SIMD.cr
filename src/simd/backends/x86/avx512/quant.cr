@@ -154,7 +154,7 @@ module SIMD::X86::Quant
          vzeroupper"
             : "=&r"(bits)
             : "r"(a), "r"(b), "r"(count), "r"(out_ptr)
-            : "zmm0", "zmm1", "zmm2", "zmm3", "k1", "cc", "memory" : "volatile")
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
     out_val
   end
 
@@ -190,7 +190,7 @@ module SIMD::X86::Quant
          vzeroupper"
             : "=&r"(bits)
             : "r"(a), "r"(b), "r"(count), "r"(out_ptr), "r"(bias_ptr)
-            : "zmm0", "zmm1", "zmm2", "zmm4", "zmm5", "zmm7", "k1", "cc", "memory" : "volatile")
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
     out_val
   end
 
