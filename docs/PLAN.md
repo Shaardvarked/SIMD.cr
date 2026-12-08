@@ -1,10 +1,11 @@
 # Current Execution Plan: x86 tier layout and explicit-tier dispatch
 
 > **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
-> pure move), B0–B4 and S0 (the SVE backend, D12) are on `main`; B3, the
-> utf8 pilot, changed D8's call-site pattern (the trace runs out of line).
-> S1, the SVE pilot, is done on its branch: go for `exp_f32`, no-go for
-> softmax's other passes. B5 (norm) is next.**
+> pure move), B0–B4, S0 (the SVE backend, D12) and S1 (the SVE pilot: go for
+> `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the utf8
+> pilot, changed D8's call-site pattern (the trace runs out of line). B5
+> (norm) is done on its branch, with no SVE rung: its passes are the shapes
+> S1 dropped. B6 (half_float) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -984,6 +985,32 @@ check, moved `exp_f32` by +1.1 ns on Zen 3 and `softmax_f32` by -0.6 ns:
 code placement in an inlined benchmark loop moves timings by as much as the
 check does.
 
+In B5 (RMSNorm and LayerNorm at 4 to 1,024 elements; runs 47971305518,
+47971802546 and 47972340102 on `scratch/b5-trace-bench`, which never lands;
+Zen 3, 4 and 5, Emerald Rapids, Granite Rapids, Neoverse N2 and V3):
+
+- **Without the check**, the converted code ran at 0.87 to 1.05 of `main`'s
+  time.
+- **With it**, the check cost:
+  - x86-64 at 4 and 16 elements: at most 0.35 ns (0.9 ns on Emerald
+    Rapids, measured only with the pointer build below), except on Zen 3
+    (below);
+  - N2: 0.65 to 1.7 ns at 4 elements (1.06 to 1.23 times `main`), up to 6%
+    at 16, and at most 2% from 64;
+  - V3: up to 0.8 ns at 4 elements, and nothing from 16.
+- **Larger x86-64 differences were code placement.** On Zen 3, `layernorm_f64`
+  took 1.14 times `main`'s time at 16 elements, 1.55 at 64 and 1.09 at
+  1,024. A build that differs only in passing weight and bias as pointers
+  (1.18 at 64) ran at 1.00 to 1.01 of `main` once every norm kernel's loop was
+  aligned to 64 bytes in both builds. The x86-64 kernels are
+  `@[TargetFeature]` functions that LLVM cannot inline, and their loops are
+  unaligned, so their speed moves with where the linker puts them. That
+  alignment alone moved `main` by 2 to 13% at 4 elements on Zen 3 and by -4%
+  to +8% on Emerald Rapids, so it is a separate change, not part of B5.
+- **Rejected:** an out-of-line untraced path cost 1.1 to 1.5 times `main` at
+  4 to 16 elements on every CPU; passing weight and bias as pointers changed
+  nothing beyond placement.
+
 The line format is `simd: <op> n=<n> backend=<requested> ran=<suffix>
 done=<count or ->`, diagnostic and not a stable interface (the README says
 so). `DispatchEvent` is a struct, so an event allocates nothing.
@@ -1179,6 +1206,15 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   3. The NEON sub and scale kernels lose to LLVM's own vectorized loop
      (explicit `Scalar`) from 16 elements: sub 277 against 309 ns and scale
      247 against 368 at 4,096 on N2; 240 against 330 for both on V3.
+
+**Per-domain outcomes.**
+
+- **B5 (norm): no SVE rung, not measured.** Its passes have the two shapes
+  S1 dropped. The sums (plain, of squares, centered) widen to `Float64` and
+  accumulate, as softmax's sum pass does (SVE took 1.5 times NEON's time on
+  N2); the scale and affine passes are elementwise, like softmax's sub and
+  scale passes (SVE slower than NEON on N2). Explicit `SVE` runs the NEON
+  kernels.
 
 ### D10. Order
 

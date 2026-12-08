@@ -62,55 +62,17 @@ module SIMD::Math
   end
 
   # ---------------------------------------------------------------------------
-  # Reduction dispatch helpers
+  # Reduction passes
   # ---------------------------------------------------------------------------
 
-  private def self.norm_sum_f32_dispatch(src : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Float64
-    done = 0
-    sum = 0.0_f64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 8
-          sum = SIMD::X86::Norm.sum_f32_avx512(src, len)
-          done = len & ~7
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          sum = SIMD::X86::Norm.sum_f32_avx2(src, len)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          sum = SIMD::X86::Norm.sum_f32_sse2(src, len)
-          done = len & ~1
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-          sum = SIMD::ARM::NEONNorm.sum_f32_neon(src, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 4
-          sum = SIMD::X86::Norm.sum_f32_avx2(src, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 2
-          sum = SIMD::X86::Norm.sum_f32_sse2(src, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 4
-          sum = SIMD::ARM::NEONNorm.sum_f32_neon(src, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Each `_dispatch` runs one pass: the kernel its `_by_tier` ladder selects,
+  # then the scalar tail. It yields the kernel's suffix and `done`, nil for
+  # these reductions (docs/PLAN.md D8).
+
+  private def self.norm_sum_f32_dispatch(src : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Float64
+    ran = "scalar"
+    sum, done = norm_sum_f32_by_tier(src, len, backend) { |kernel| ran = kernel }
+    yield ran, nil
     i = done
     while i < len
       v = src[i].to_f64
@@ -120,52 +82,41 @@ module SIMD::Math
     sum
   end
 
-  private def self.norm_sum_f64_dispatch(src : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Float64
-    done = 0
-    sum = 0.0_f64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && len >= 8
-          sum = SIMD::X86::Norm.sum_f64_avx512(src, len)
-          done = len & ~7
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          sum = SIMD::X86::Norm.sum_f64_avx2(src, len)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          sum = SIMD::X86::Norm.sum_f64_sse2(src, len)
-          done = len & ~1
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-          sum = SIMD::ARM::NEONNorm.sum_f64_neon(src, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 4
-          sum = SIMD::X86::Norm.sum_f64_avx2(src, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 2
-          sum = SIMD::X86::Norm.sum_f64_sse2(src, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 2
-          sum = SIMD::ARM::NEONNorm.sum_f64_neon(src, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.norm_sum_f32_by_tier(src : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : {Float64, Int32}
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        {SIMD::X86::Norm.sum_f32_avx512(src, len), len & ~7}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        {SIMD::X86::Norm.sum_f32_avx2(src, len), len & ~3}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        {SIMD::X86::Norm.sum_f32_sse2(src, len), len & ~1}
+      else
+        {0.0_f64, 0}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        {SIMD::ARM::NEONNorm.sum_f32_neon(src, len), len & ~3}
+      else
+        {0.0_f64, 0}
+      end
+    {% else %}
+      {0.0_f64, 0}
+    {% end %}
+  end
+
+  private def self.norm_sum_f64_dispatch(src : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Float64
+    ran = "scalar"
+    sum, done = norm_sum_f64_by_tier(src, len, backend) { |kernel| ran = kernel }
+    yield ran, nil
     i = done
     while i < len
       v = src[i]
@@ -175,55 +126,41 @@ module SIMD::Math
     sum
   end
 
-  private def self.norm_sum_sq_f32_dispatch(src : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Float64
-    done = 0
-    sum = 0.0_f64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
-          sum = SIMD::X86::Norm.sum_sq_f32_avx512_fma(src, len)
-          done = len & ~7
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && len >= 4
-          sum = SIMD::X86::Norm.sum_sq_f32_avx2_fma(src, len)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          sum = SIMD::X86::Norm.sum_sq_f32_avx2(src, len)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          sum = SIMD::X86::Norm.sum_sq_f32_sse2(src, len)
-          done = len & ~1
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-          sum = SIMD::ARM::NEONNorm.sum_sq_f32_neon(src, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 4
-          sum = SIMD::CPU.fma? ? SIMD::X86::Norm.sum_sq_f32_avx2_fma(src, len) : SIMD::X86::Norm.sum_sq_f32_avx2(src, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 2
-          sum = SIMD::X86::Norm.sum_sq_f32_sse2(src, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 4
-          sum = SIMD::ARM::NEONNorm.sum_sq_f32_neon(src, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.norm_sum_f64_by_tier(src : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : {Float64, Int32}
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        {SIMD::X86::Norm.sum_f64_avx512(src, len), len & ~7}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        {SIMD::X86::Norm.sum_f64_avx2(src, len), len & ~3}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        {SIMD::X86::Norm.sum_f64_sse2(src, len), len & ~1}
+      else
+        {0.0_f64, 0}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        {SIMD::ARM::NEONNorm.sum_f64_neon(src, len), len & ~1}
+      else
+        {0.0_f64, 0}
+      end
+    {% else %}
+      {0.0_f64, 0}
+    {% end %}
+  end
+
+  private def self.norm_sum_sq_f32_dispatch(src : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Float64
+    ran = "scalar"
+    sum, done = norm_sum_sq_f32_by_tier(src, len, backend) { |kernel| ran = kernel }
+    yield ran, nil
     i = done
     while i < len
       v = src[i].to_f64
@@ -234,55 +171,44 @@ module SIMD::Math
     sum
   end
 
-  private def self.norm_sum_sq_f64_dispatch(src : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Float64
-    done = 0
-    sum = 0.0_f64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
-          sum = SIMD::X86::Norm.sum_sq_f64_avx512_fma(src, len)
-          done = len & ~7
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && len >= 4
-          sum = SIMD::X86::Norm.sum_sq_f64_avx2_fma(src, len)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          sum = SIMD::X86::Norm.sum_sq_f64_avx2(src, len)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          sum = SIMD::X86::Norm.sum_sq_f64_sse2(src, len)
-          done = len & ~1
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-          sum = SIMD::ARM::NEONNorm.sum_sq_f64_neon(src, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 4
-          sum = SIMD::CPU.fma? ? SIMD::X86::Norm.sum_sq_f64_avx2_fma(src, len) : SIMD::X86::Norm.sum_sq_f64_avx2(src, len)
-          done = len & ~3
-        end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 2
-          sum = SIMD::X86::Norm.sum_sq_f64_sse2(src, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 2
-          sum = SIMD::ARM::NEONNorm.sum_sq_f64_neon(src, len)
-          done = len & ~1
-        end
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.norm_sum_sq_f32_by_tier(src : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : {Float64, Int32}
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && SIMD::CPU.fma? && (exact || len >= 8)
+        yield "avx512_fma"
+        {SIMD::X86::Norm.sum_sq_f32_avx512_fma(src, len), len & ~7}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && (exact || len >= 4)
+        yield "avx2_fma"
+        {SIMD::X86::Norm.sum_sq_f32_avx2_fma(src, len), len & ~3}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        {SIMD::X86::Norm.sum_sq_f32_avx2(src, len), len & ~3}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        {SIMD::X86::Norm.sum_sq_f32_sse2(src, len), len & ~1}
+      else
+        {0.0_f64, 0}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        {SIMD::ARM::NEONNorm.sum_sq_f32_neon(src, len), len & ~3}
+      else
+        {0.0_f64, 0}
+      end
+    {% else %}
+      {0.0_f64, 0}
+    {% end %}
+  end
+
+  private def self.norm_sum_sq_f64_dispatch(src : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Float64
+    ran = "scalar"
+    sum, done = norm_sum_sq_f64_by_tier(src, len, backend) { |kernel| ran = kernel }
+    yield ran, nil
     i = done
     while i < len
       v = src[i]
@@ -293,55 +219,44 @@ module SIMD::Math
     sum
   end
 
-  private def self.norm_sum_centered_sq_f32_dispatch(src : Pointer(Float32), len : Int32, mean : Float64, backend : SIMD::Backend) : Float64
-    done = 0
-    sum = 0.0_f64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
-          sum = SIMD::X86::Norm.sum_centered_sq_f32_avx512_fma(src, len, mean)
-          done = len & ~7
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && len >= 4
-          sum = SIMD::X86::Norm.sum_centered_sq_f32_avx2_fma(src, len, mean)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          sum = SIMD::X86::Norm.sum_centered_sq_f32_avx2(src, len, mean)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          sum = SIMD::X86::Norm.sum_centered_sq_f32_sse2(src, len, mean)
-          done = len & ~1
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-          sum = SIMD::ARM::NEONNorm.sum_centered_sq_f32_neon(src, len, mean)
-          done = len & ~3
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 4
-          sum = SIMD::CPU.fma? ? SIMD::X86::Norm.sum_centered_sq_f32_avx2_fma(src, len, mean) : SIMD::X86::Norm.sum_centered_sq_f32_avx2(src, len, mean)
-          done = len & ~3
-        end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 2
-          sum = SIMD::X86::Norm.sum_centered_sq_f32_sse2(src, len, mean)
-          done = len & ~1
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 4
-          sum = SIMD::ARM::NEONNorm.sum_centered_sq_f32_neon(src, len, mean)
-          done = len & ~3
-        end
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.norm_sum_sq_f64_by_tier(src : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : {Float64, Int32}
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && SIMD::CPU.fma? && (exact || len >= 8)
+        yield "avx512_fma"
+        {SIMD::X86::Norm.sum_sq_f64_avx512_fma(src, len), len & ~7}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && (exact || len >= 4)
+        yield "avx2_fma"
+        {SIMD::X86::Norm.sum_sq_f64_avx2_fma(src, len), len & ~3}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        {SIMD::X86::Norm.sum_sq_f64_avx2(src, len), len & ~3}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        {SIMD::X86::Norm.sum_sq_f64_sse2(src, len), len & ~1}
+      else
+        {0.0_f64, 0}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        {SIMD::ARM::NEONNorm.sum_sq_f64_neon(src, len), len & ~1}
+      else
+        {0.0_f64, 0}
+      end
+    {% else %}
+      {0.0_f64, 0}
+    {% end %}
+  end
+
+  private def self.norm_sum_centered_sq_f32_dispatch(src : Pointer(Float32), len : Int32, mean : Float64, backend : SIMD::Backend, &) : Float64
+    ran = "scalar"
+    sum, done = norm_sum_centered_sq_f32_by_tier(src, len, mean, backend) { |kernel| ran = kernel }
+    yield ran, nil
     i = done
     while i < len
       d = src[i].to_f64 - mean
@@ -352,55 +267,44 @@ module SIMD::Math
     sum
   end
 
-  private def self.norm_sum_centered_sq_f64_dispatch(src : Pointer(Float64), len : Int32, mean : Float64, backend : SIMD::Backend) : Float64
-    done = 0
-    sum = 0.0_f64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
-          sum = SIMD::X86::Norm.sum_centered_sq_f64_avx512_fma(src, len, mean)
-          done = len & ~7
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && len >= 4
-          sum = SIMD::X86::Norm.sum_centered_sq_f64_avx2_fma(src, len, mean)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-          sum = SIMD::X86::Norm.sum_centered_sq_f64_avx2(src, len, mean)
-          done = len & ~3
-        elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-          sum = SIMD::X86::Norm.sum_centered_sq_f64_sse2(src, len, mean)
-          done = len & ~1
-        end
-      {% elsif flag?(:aarch64) %}
-        if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-          sum = SIMD::ARM::NEONNorm.sum_centered_sq_f64_neon(src, len, mean)
-          done = len & ~1
-        end
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 4
-          sum = SIMD::CPU.fma? ? SIMD::X86::Norm.sum_centered_sq_f64_avx2_fma(src, len, mean) : SIMD::X86::Norm.sum_centered_sq_f64_avx2(src, len, mean)
-          done = len & ~3
-        end
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 2
-          sum = SIMD::X86::Norm.sum_centered_sq_f64_sse2(src, len, mean)
-          done = len & ~1
-        end
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 2
-          sum = SIMD::ARM::NEONNorm.sum_centered_sq_f64_neon(src, len, mean)
-          done = len & ~1
-        end
-      {% end %}
-    when .scalar?
-      done = 0
-    end
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.norm_sum_centered_sq_f32_by_tier(src : Pointer(Float32), len : Int32, mean : Float64, backend : SIMD::Backend, &) : {Float64, Int32}
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && SIMD::CPU.fma? && (exact || len >= 8)
+        yield "avx512_fma"
+        {SIMD::X86::Norm.sum_centered_sq_f32_avx512_fma(src, len, mean), len & ~7}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && (exact || len >= 4)
+        yield "avx2_fma"
+        {SIMD::X86::Norm.sum_centered_sq_f32_avx2_fma(src, len, mean), len & ~3}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        {SIMD::X86::Norm.sum_centered_sq_f32_avx2(src, len, mean), len & ~3}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        {SIMD::X86::Norm.sum_centered_sq_f32_sse2(src, len, mean), len & ~1}
+      else
+        {0.0_f64, 0}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        {SIMD::ARM::NEONNorm.sum_centered_sq_f32_neon(src, len, mean), len & ~3}
+      else
+        {0.0_f64, 0}
+      end
+    {% else %}
+      {0.0_f64, 0}
+    {% end %}
+  end
+
+  private def self.norm_sum_centered_sq_f64_dispatch(src : Pointer(Float64), len : Int32, mean : Float64, backend : SIMD::Backend, &) : Float64
+    ran = "scalar"
+    sum, done = norm_sum_centered_sq_f64_by_tier(src, len, mean, backend) { |kernel| ran = kernel }
+    yield ran, nil
     i = done
     while i < len
       d = src[i] - mean
@@ -411,512 +315,571 @@ module SIMD::Math
     sum
   end
 
-  # ---------------------------------------------------------------------------
-  # RMSNorm scale pass dispatch helpers
-  # ---------------------------------------------------------------------------
-
-  private def self.rmsnorm_scale_f32_dispatch(dst : Pointer(Float32), src : Pointer(Float32), weight : Slice(Float32)?, len : Int32, inv_rms : Float64, backend : SIMD::Backend) : Nil
-    done = 0
-    if w_slice = weight
-      w = w_slice.to_unsafe
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 8
-            done = SIMD::X86::Norm.rmsnorm_scale_w_f32_avx512(dst, src, w, len, inv_rms)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-            done = SIMD::X86::Norm.rmsnorm_scale_w_f32_avx2(dst, src, w, len, inv_rms)
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-            done = SIMD::X86::Norm.rmsnorm_scale_w_f32_sse2(dst, src, w, len, inv_rms)
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-            done = SIMD::ARM::NEONNorm.rmsnorm_scale_w_f32_neon(dst, src, w, len, inv_rms)
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.rmsnorm_scale_w_f32_avx2(dst, src, w, len, inv_rms)
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.rmsnorm_scale_w_f32_sse2(dst, src, w, len, inv_rms)
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = SIMD::ARM::NEONNorm.rmsnorm_scale_w_f32_neon(dst, src, w, len, inv_rms)
-        {% end %}
-      when .scalar?
-        done = 0
-      end
-      i = done
-      while i < len
-        val = (src[i].to_f64 * inv_rms).to_f32 * w[i]
-        dst[i] = val.nan? ? (val + val) : val
-        i += 1
-      end
-    else
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 8
-            done = SIMD::X86::Norm.rmsnorm_scale_f32_avx512(dst, src, len, inv_rms)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-            done = SIMD::X86::Norm.rmsnorm_scale_f32_avx2(dst, src, len, inv_rms)
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-            done = SIMD::X86::Norm.rmsnorm_scale_f32_sse2(dst, src, len, inv_rms)
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-            done = SIMD::ARM::NEONNorm.rmsnorm_scale_f32_neon(dst, src, len, inv_rms)
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.rmsnorm_scale_f32_avx2(dst, src, len, inv_rms)
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.rmsnorm_scale_f32_sse2(dst, src, len, inv_rms)
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = SIMD::ARM::NEONNorm.rmsnorm_scale_f32_neon(dst, src, len, inv_rms)
-        {% end %}
-      when .scalar?
-        done = 0
-      end
-      i = done
-      while i < len
-        val = (src[i].to_f64 * inv_rms).to_f32
-        dst[i] = val.nan? ? (val + val) : val
-        i += 1
-      end
-    end
-  end
-
-  private def self.rmsnorm_scale_f64_dispatch(dst : Pointer(Float64), src : Pointer(Float64), weight : Slice(Float64)?, len : Int32, inv_rms : Float64, backend : SIMD::Backend) : Nil
-    done = 0
-    if w_slice = weight
-      w = w_slice.to_unsafe
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 8
-            done = SIMD::X86::Norm.rmsnorm_scale_w_f64_avx512(dst, src, w, len, inv_rms)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-            done = SIMD::X86::Norm.rmsnorm_scale_w_f64_avx2(dst, src, w, len, inv_rms)
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-            done = SIMD::X86::Norm.rmsnorm_scale_w_f64_sse2(dst, src, w, len, inv_rms)
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-            done = SIMD::ARM::NEONNorm.rmsnorm_scale_w_f64_neon(dst, src, w, len, inv_rms)
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.rmsnorm_scale_w_f64_avx2(dst, src, w, len, inv_rms)
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.rmsnorm_scale_w_f64_sse2(dst, src, w, len, inv_rms)
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = SIMD::ARM::NEONNorm.rmsnorm_scale_w_f64_neon(dst, src, w, len, inv_rms)
-        {% end %}
-      when .scalar?
-        done = 0
-      end
-      i = done
-      while i < len
-        val = (src[i] * inv_rms) * w[i]
-        dst[i] = val.nan? ? (val + val) : val
-        i += 1
-      end
-    else
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 8
-            done = SIMD::X86::Norm.rmsnorm_scale_f64_avx512(dst, src, len, inv_rms)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-            done = SIMD::X86::Norm.rmsnorm_scale_f64_avx2(dst, src, len, inv_rms)
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-            done = SIMD::X86::Norm.rmsnorm_scale_f64_sse2(dst, src, len, inv_rms)
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-            done = SIMD::ARM::NEONNorm.rmsnorm_scale_f64_neon(dst, src, len, inv_rms)
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.rmsnorm_scale_f64_avx2(dst, src, len, inv_rms)
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.rmsnorm_scale_f64_sse2(dst, src, len, inv_rms)
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = SIMD::ARM::NEONNorm.rmsnorm_scale_f64_neon(dst, src, len, inv_rms)
-        {% end %}
-      when .scalar?
-        done = 0
-      end
-      i = done
-      while i < len
-        val = src[i] * inv_rms
-        dst[i] = val.nan? ? (val + val) : val
-        i += 1
-      end
-    end
-  end
-
-  # ---------------------------------------------------------------------------
-  # LayerNorm affine pass dispatch helpers
-  # ---------------------------------------------------------------------------
-
-  private def self.layernorm_affine_f32_dispatch(
-    dst : Pointer(Float32),
-    src : Pointer(Float32),
-    weight : Slice(Float32)?,
-    bias : Slice(Float32)?,
-    len : Int32,
-    mean : Float64,
-    inv_std : Float64,
-    backend : SIMD::Backend,
-  ) : Nil
-    done = 0
-    if w_slice = weight
-      w = w_slice.to_unsafe
-      if b_slice = bias
-        b = b_slice.to_unsafe
-        case backend.family
-        when .auto?
-          {% if flag?(:x86_64) %}
-            if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
-              done = SIMD::X86::Norm.layernorm_affine_wb_f32_avx512_fma(dst, src, w, b, len, mean, inv_std)
-            elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && len >= 4
-              done = SIMD::X86::Norm.layernorm_affine_wb_f32_avx2_fma(dst, src, w, b, len, mean, inv_std)
-            elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-              done = SIMD::X86::Norm.layernorm_affine_wb_f32_avx2(dst, src, w, b, len, mean, inv_std)
-            elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-              done = SIMD::X86::Norm.layernorm_affine_wb_f32_sse2(dst, src, w, b, len, mean, inv_std)
-            end
-          {% elsif flag?(:aarch64) %}
-            if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-              done = SIMD::ARM::NEONNorm.layernorm_affine_wb_f32_neon(dst, src, w, b, len, mean, inv_std)
-            end
-          {% end %}
-        when .avx2?
-          {% if flag?(:x86_64) %}
-            done = SIMD::CPU.fma? ? SIMD::X86::Norm.layernorm_affine_wb_f32_avx2_fma(dst, src, w, b, len, mean, inv_std) : SIMD::X86::Norm.layernorm_affine_wb_f32_avx2(dst, src, w, b, len, mean, inv_std)
-          {% end %}
-        when .sse2?
-          {% if flag?(:x86_64) %}
-            done = SIMD::X86::Norm.layernorm_affine_wb_f32_sse2(dst, src, w, b, len, mean, inv_std)
-          {% end %}
-        when .neon?
-          {% if flag?(:aarch64) %}
-            done = SIMD::ARM::NEONNorm.layernorm_affine_wb_f32_neon(dst, src, w, b, len, mean, inv_std)
-          {% end %}
-        when .scalar?
-          done = 0
-        end
-        i = done
-        while i < len
-          val = ((src[i].to_f64 - mean) * inv_std).to_f32 * w[i] + b[i]
-          dst[i] = val.nan? ? (val + val) : val
-          i += 1
-        end
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.norm_sum_centered_sq_f64_by_tier(src : Pointer(Float64), len : Int32, mean : Float64, backend : SIMD::Backend, &) : {Float64, Int32}
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && SIMD::CPU.fma? && (exact || len >= 8)
+        yield "avx512_fma"
+        {SIMD::X86::Norm.sum_centered_sq_f64_avx512_fma(src, len, mean), len & ~7}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && (exact || len >= 4)
+        yield "avx2_fma"
+        {SIMD::X86::Norm.sum_centered_sq_f64_avx2_fma(src, len, mean), len & ~3}
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        {SIMD::X86::Norm.sum_centered_sq_f64_avx2(src, len, mean), len & ~3}
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        {SIMD::X86::Norm.sum_centered_sq_f64_sse2(src, len, mean), len & ~1}
       else
-        case backend.family
-        when .auto?
-          {% if flag?(:x86_64) %}
-            if SIMD::CPU.avx512? && len >= 8
-              done = SIMD::X86::Norm.layernorm_affine_w_f32_avx512(dst, src, w, len, mean, inv_std)
-            elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-              done = SIMD::X86::Norm.layernorm_affine_w_f32_avx2(dst, src, w, len, mean, inv_std)
-            elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-              done = SIMD::X86::Norm.layernorm_affine_w_f32_sse2(dst, src, w, len, mean, inv_std)
-            end
-          {% elsif flag?(:aarch64) %}
-            if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-              done = SIMD::ARM::NEONNorm.layernorm_affine_w_f32_neon(dst, src, w, len, mean, inv_std)
-            end
-          {% end %}
-        when .avx2?
-          {% if flag?(:x86_64) %}
-            done = SIMD::X86::Norm.layernorm_affine_w_f32_avx2(dst, src, w, len, mean, inv_std)
-          {% end %}
-        when .sse2?
-          {% if flag?(:x86_64) %}
-            done = SIMD::X86::Norm.layernorm_affine_w_f32_sse2(dst, src, w, len, mean, inv_std)
-          {% end %}
-        when .neon?
-          {% if flag?(:aarch64) %}
-            done = SIMD::ARM::NEONNorm.layernorm_affine_w_f32_neon(dst, src, w, len, mean, inv_std)
-          {% end %}
-        when .scalar?
-          done = 0
-        end
-        i = done
-        while i < len
-          val = ((src[i].to_f64 - mean) * inv_std).to_f32 * w[i]
-          dst[i] = val.nan? ? (val + val) : val
-          i += 1
-        end
+        {0.0_f64, 0}
       end
-    elsif b_slice = bias
-      b = b_slice.to_unsafe
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 8
-            done = SIMD::X86::Norm.layernorm_affine_b_f32_avx512(dst, src, b, len, mean, inv_std)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-            done = SIMD::X86::Norm.layernorm_affine_b_f32_avx2(dst, src, b, len, mean, inv_std)
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-            done = SIMD::X86::Norm.layernorm_affine_b_f32_sse2(dst, src, b, len, mean, inv_std)
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-            done = SIMD::ARM::NEONNorm.layernorm_affine_b_f32_neon(dst, src, b, len, mean, inv_std)
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.layernorm_affine_b_f32_avx2(dst, src, b, len, mean, inv_std)
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.layernorm_affine_b_f32_sse2(dst, src, b, len, mean, inv_std)
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = SIMD::ARM::NEONNorm.layernorm_affine_b_f32_neon(dst, src, b, len, mean, inv_std)
-        {% end %}
-      when .scalar?
-        done = 0
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        {SIMD::ARM::NEONNorm.sum_centered_sq_f64_neon(src, len, mean), len & ~1}
+      else
+        {0.0_f64, 0}
       end
-      i = done
-      while i < len
-        val = ((src[i].to_f64 - mean) * inv_std).to_f32 + b[i]
-        dst[i] = val.nan? ? (val + val) : val
-        i += 1
-      end
-    else
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 8
-            done = SIMD::X86::Norm.layernorm_affine_f32_avx512(dst, src, len, mean, inv_std)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-            done = SIMD::X86::Norm.layernorm_affine_f32_avx2(dst, src, len, mean, inv_std)
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-            done = SIMD::X86::Norm.layernorm_affine_f32_sse2(dst, src, len, mean, inv_std)
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 4
-            done = SIMD::ARM::NEONNorm.layernorm_affine_f32_neon(dst, src, len, mean, inv_std)
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.layernorm_affine_f32_avx2(dst, src, len, mean, inv_std)
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.layernorm_affine_f32_sse2(dst, src, len, mean, inv_std)
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = SIMD::ARM::NEONNorm.layernorm_affine_f32_neon(dst, src, len, mean, inv_std)
-        {% end %}
-      when .scalar?
-        done = 0
-      end
-      i = done
-      while i < len
-        val = ((src[i].to_f64 - mean) * inv_std).to_f32
-        dst[i] = val.nan? ? (val + val) : val
-        i += 1
-      end
+    {% else %}
+      {0.0_f64, 0}
+    {% end %}
+  end
+
+  # ---------------------------------------------------------------------------
+  # RMSNorm scale passes
+  # ---------------------------------------------------------------------------
+
+  private def self.rmsnorm_scale_w_f32_dispatch(dst : Pointer(Float32), src : Pointer(Float32), w : Pointer(Float32), len : Int32, inv_rms : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = rmsnorm_scale_w_f32_by_tier(dst, src, w, len, inv_rms, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = (src[i].to_f64 * inv_rms).to_f32 * w[i]
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
     end
   end
 
-  private def self.layernorm_affine_f64_dispatch(
-    dst : Pointer(Float64),
-    src : Pointer(Float64),
-    weight : Slice(Float64)?,
-    bias : Slice(Float64)?,
-    len : Int32,
-    mean : Float64,
-    inv_std : Float64,
-    backend : SIMD::Backend,
-  ) : Nil
-    done = 0
-    if w_slice = weight
-      w = w_slice.to_unsafe
-      if b_slice = bias
-        b = b_slice.to_unsafe
-        case backend.family
-        when .auto?
-          {% if flag?(:x86_64) %}
-            if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
-              done = SIMD::X86::Norm.layernorm_affine_wb_f64_avx512_fma(dst, src, w, b, len, mean, inv_std)
-            elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && len >= 4
-              done = SIMD::X86::Norm.layernorm_affine_wb_f64_avx2_fma(dst, src, w, b, len, mean, inv_std)
-            elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-              done = SIMD::X86::Norm.layernorm_affine_wb_f64_avx2(dst, src, w, b, len, mean, inv_std)
-            elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-              done = SIMD::X86::Norm.layernorm_affine_wb_f64_sse2(dst, src, w, b, len, mean, inv_std)
-            end
-          {% elsif flag?(:aarch64) %}
-            if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-              done = SIMD::ARM::NEONNorm.layernorm_affine_wb_f64_neon(dst, src, w, b, len, mean, inv_std)
-            end
-          {% end %}
-        when .avx2?
-          {% if flag?(:x86_64) %}
-            done = SIMD::CPU.fma? ? SIMD::X86::Norm.layernorm_affine_wb_f64_avx2_fma(dst, src, w, b, len, mean, inv_std) : SIMD::X86::Norm.layernorm_affine_wb_f64_avx2(dst, src, w, b, len, mean, inv_std)
-          {% end %}
-        when .sse2?
-          {% if flag?(:x86_64) %}
-            done = SIMD::X86::Norm.layernorm_affine_wb_f64_sse2(dst, src, w, b, len, mean, inv_std)
-          {% end %}
-        when .neon?
-          {% if flag?(:aarch64) %}
-            done = SIMD::ARM::NEONNorm.layernorm_affine_wb_f64_neon(dst, src, w, b, len, mean, inv_std)
-          {% end %}
-        when .scalar?
-          done = 0
-        end
-        i = done
-        while i < len
-          val = ((src[i] - mean) * inv_std) * w[i] + b[i]
-          dst[i] = val.nan? ? (val + val) : val
-          i += 1
-        end
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.rmsnorm_scale_w_f32_by_tier(dst : Pointer(Float32), src : Pointer(Float32), w : Pointer(Float32), len : Int32, inv_rms : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        SIMD::X86::Norm.rmsnorm_scale_w_f32_avx512(dst, src, w, len, inv_rms)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.rmsnorm_scale_w_f32_avx2(dst, src, w, len, inv_rms)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.rmsnorm_scale_w_f32_sse2(dst, src, w, len, inv_rms)
       else
-        case backend.family
-        when .auto?
-          {% if flag?(:x86_64) %}
-            if SIMD::CPU.avx512? && len >= 8
-              done = SIMD::X86::Norm.layernorm_affine_w_f64_avx512(dst, src, w, len, mean, inv_std)
-            elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-              done = SIMD::X86::Norm.layernorm_affine_w_f64_avx2(dst, src, w, len, mean, inv_std)
-            elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-              done = SIMD::X86::Norm.layernorm_affine_w_f64_sse2(dst, src, w, len, mean, inv_std)
-            end
-          {% elsif flag?(:aarch64) %}
-            if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-              done = SIMD::ARM::NEONNorm.layernorm_affine_w_f64_neon(dst, src, w, len, mean, inv_std)
-            end
-          {% end %}
-        when .avx2?
-          {% if flag?(:x86_64) %}
-            done = SIMD::X86::Norm.layernorm_affine_w_f64_avx2(dst, src, w, len, mean, inv_std)
-          {% end %}
-        when .sse2?
-          {% if flag?(:x86_64) %}
-            done = SIMD::X86::Norm.layernorm_affine_w_f64_sse2(dst, src, w, len, mean, inv_std)
-          {% end %}
-        when .neon?
-          {% if flag?(:aarch64) %}
-            done = SIMD::ARM::NEONNorm.layernorm_affine_w_f64_neon(dst, src, w, len, mean, inv_std)
-          {% end %}
-        when .scalar?
-          done = 0
-        end
-        i = done
-        while i < len
-          val = ((src[i] - mean) * inv_std) * w[i]
-          dst[i] = val.nan? ? (val + val) : val
-          i += 1
-        end
+        0
       end
-    elsif b_slice = bias
-      b = b_slice.to_unsafe
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && SIMD::CPU.fma? && len >= 8
-            done = SIMD::X86::Norm.layernorm_affine_b_f64_avx512_fma(dst, src, b, len, mean, inv_std)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && len >= 4
-            done = SIMD::X86::Norm.layernorm_affine_b_f64_avx2_fma(dst, src, b, len, mean, inv_std)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-            done = SIMD::X86::Norm.layernorm_affine_b_f64_avx2(dst, src, b, len, mean, inv_std)
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-            done = SIMD::X86::Norm.layernorm_affine_b_f64_sse2(dst, src, b, len, mean, inv_std)
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-            done = SIMD::ARM::NEONNorm.layernorm_affine_b_f64_neon(dst, src, b, len, mean, inv_std)
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::CPU.fma? ? SIMD::X86::Norm.layernorm_affine_b_f64_avx2_fma(dst, src, b, len, mean, inv_std) : SIMD::X86::Norm.layernorm_affine_b_f64_avx2(dst, src, b, len, mean, inv_std)
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.layernorm_affine_b_f64_sse2(dst, src, b, len, mean, inv_std)
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = SIMD::ARM::NEONNorm.layernorm_affine_b_f64_neon(dst, src, b, len, mean, inv_std)
-        {% end %}
-      when .scalar?
-        done = 0
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        SIMD::ARM::NEONNorm.rmsnorm_scale_w_f32_neon(dst, src, w, len, inv_rms)
+      else
+        0
       end
-      i = done
-      while i < len
-        val = (src[i] - mean) * inv_std + b[i]
-        dst[i] = val.nan? ? (val + val) : val
-        i += 1
-      end
-    else
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          if SIMD::CPU.avx512? && len >= 8
-            done = SIMD::X86::Norm.layernorm_affine_f64_avx512(dst, src, len, mean, inv_std)
-          elsif SIMD::CPU.supported?(SIMD::Backend::AVX2) && len >= 4
-            done = SIMD::X86::Norm.layernorm_affine_f64_avx2(dst, src, len, mean, inv_std)
-          elsif SIMD::CPU.supported?(SIMD::Backend::SSE2) && len >= 2
-            done = SIMD::X86::Norm.layernorm_affine_f64_sse2(dst, src, len, mean, inv_std)
-          end
-        {% elsif flag?(:aarch64) %}
-          if SIMD::CPU.supported?(SIMD::Backend::NEON) && len >= 2
-            done = SIMD::ARM::NEONNorm.layernorm_affine_f64_neon(dst, src, len, mean, inv_std)
-          end
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.layernorm_affine_f64_avx2(dst, src, len, mean, inv_std)
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          done = SIMD::X86::Norm.layernorm_affine_f64_sse2(dst, src, len, mean, inv_std)
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          done = SIMD::ARM::NEONNorm.layernorm_affine_f64_neon(dst, src, len, mean, inv_std)
-        {% end %}
-      when .scalar?
-        done = 0
-      end
-      i = done
-      while i < len
-        val = (src[i] - mean) * inv_std
-        dst[i] = val.nan? ? (val + val) : val
-        i += 1
-      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.rmsnorm_scale_f32_dispatch(dst : Pointer(Float32), src : Pointer(Float32), len : Int32, inv_rms : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = rmsnorm_scale_f32_by_tier(dst, src, len, inv_rms, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = (src[i].to_f64 * inv_rms).to_f32
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
     end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.rmsnorm_scale_f32_by_tier(dst : Pointer(Float32), src : Pointer(Float32), len : Int32, inv_rms : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        SIMD::X86::Norm.rmsnorm_scale_f32_avx512(dst, src, len, inv_rms)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.rmsnorm_scale_f32_avx2(dst, src, len, inv_rms)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.rmsnorm_scale_f32_sse2(dst, src, len, inv_rms)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        SIMD::ARM::NEONNorm.rmsnorm_scale_f32_neon(dst, src, len, inv_rms)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.rmsnorm_scale_w_f64_dispatch(dst : Pointer(Float64), src : Pointer(Float64), w : Pointer(Float64), len : Int32, inv_rms : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = rmsnorm_scale_w_f64_by_tier(dst, src, w, len, inv_rms, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = (src[i] * inv_rms) * w[i]
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
+    end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.rmsnorm_scale_w_f64_by_tier(dst : Pointer(Float64), src : Pointer(Float64), w : Pointer(Float64), len : Int32, inv_rms : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        SIMD::X86::Norm.rmsnorm_scale_w_f64_avx512(dst, src, w, len, inv_rms)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.rmsnorm_scale_w_f64_avx2(dst, src, w, len, inv_rms)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.rmsnorm_scale_w_f64_sse2(dst, src, w, len, inv_rms)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        SIMD::ARM::NEONNorm.rmsnorm_scale_w_f64_neon(dst, src, w, len, inv_rms)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.rmsnorm_scale_f64_dispatch(dst : Pointer(Float64), src : Pointer(Float64), len : Int32, inv_rms : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = rmsnorm_scale_f64_by_tier(dst, src, len, inv_rms, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = src[i] * inv_rms
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
+    end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.rmsnorm_scale_f64_by_tier(dst : Pointer(Float64), src : Pointer(Float64), len : Int32, inv_rms : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        SIMD::X86::Norm.rmsnorm_scale_f64_avx512(dst, src, len, inv_rms)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.rmsnorm_scale_f64_avx2(dst, src, len, inv_rms)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.rmsnorm_scale_f64_sse2(dst, src, len, inv_rms)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        SIMD::ARM::NEONNorm.rmsnorm_scale_f64_neon(dst, src, len, inv_rms)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  # ---------------------------------------------------------------------------
+  # LayerNorm affine passes
+  # ---------------------------------------------------------------------------
+
+  private def self.layernorm_affine_wb_f32_dispatch(dst : Pointer(Float32), src : Pointer(Float32), w : Pointer(Float32), b : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = layernorm_affine_wb_f32_by_tier(dst, src, w, b, len, mean, inv_std, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = ((src[i].to_f64 - mean) * inv_std).to_f32 * w[i] + b[i]
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
+    end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.layernorm_affine_wb_f32_by_tier(dst : Pointer(Float32), src : Pointer(Float32), w : Pointer(Float32), b : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && SIMD::CPU.fma? && (exact || len >= 8)
+        yield "avx512_fma"
+        SIMD::X86::Norm.layernorm_affine_wb_f32_avx512_fma(dst, src, w, b, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && (exact || len >= 4)
+        yield "avx2_fma"
+        SIMD::X86::Norm.layernorm_affine_wb_f32_avx2_fma(dst, src, w, b, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.layernorm_affine_wb_f32_avx2(dst, src, w, b, len, mean, inv_std)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.layernorm_affine_wb_f32_sse2(dst, src, w, b, len, mean, inv_std)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        SIMD::ARM::NEONNorm.layernorm_affine_wb_f32_neon(dst, src, w, b, len, mean, inv_std)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.layernorm_affine_w_f32_dispatch(dst : Pointer(Float32), src : Pointer(Float32), w : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = layernorm_affine_w_f32_by_tier(dst, src, w, len, mean, inv_std, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = ((src[i].to_f64 - mean) * inv_std).to_f32 * w[i]
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
+    end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.layernorm_affine_w_f32_by_tier(dst : Pointer(Float32), src : Pointer(Float32), w : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        SIMD::X86::Norm.layernorm_affine_w_f32_avx512(dst, src, w, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.layernorm_affine_w_f32_avx2(dst, src, w, len, mean, inv_std)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.layernorm_affine_w_f32_sse2(dst, src, w, len, mean, inv_std)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        SIMD::ARM::NEONNorm.layernorm_affine_w_f32_neon(dst, src, w, len, mean, inv_std)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.layernorm_affine_b_f32_dispatch(dst : Pointer(Float32), src : Pointer(Float32), b : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = layernorm_affine_b_f32_by_tier(dst, src, b, len, mean, inv_std, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = ((src[i].to_f64 - mean) * inv_std).to_f32 + b[i]
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
+    end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.layernorm_affine_b_f32_by_tier(dst : Pointer(Float32), src : Pointer(Float32), b : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        SIMD::X86::Norm.layernorm_affine_b_f32_avx512(dst, src, b, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.layernorm_affine_b_f32_avx2(dst, src, b, len, mean, inv_std)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.layernorm_affine_b_f32_sse2(dst, src, b, len, mean, inv_std)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        SIMD::ARM::NEONNorm.layernorm_affine_b_f32_neon(dst, src, b, len, mean, inv_std)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.layernorm_affine_f32_dispatch(dst : Pointer(Float32), src : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = layernorm_affine_f32_by_tier(dst, src, len, mean, inv_std, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = ((src[i].to_f64 - mean) * inv_std).to_f32
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
+    end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.layernorm_affine_f32_by_tier(dst : Pointer(Float32), src : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        SIMD::X86::Norm.layernorm_affine_f32_avx512(dst, src, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.layernorm_affine_f32_avx2(dst, src, len, mean, inv_std)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.layernorm_affine_f32_sse2(dst, src, len, mean, inv_std)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
+        yield "neon"
+        SIMD::ARM::NEONNorm.layernorm_affine_f32_neon(dst, src, len, mean, inv_std)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.layernorm_affine_wb_f64_dispatch(dst : Pointer(Float64), src : Pointer(Float64), w : Pointer(Float64), b : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = layernorm_affine_wb_f64_by_tier(dst, src, w, b, len, mean, inv_std, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = ((src[i] - mean) * inv_std) * w[i] + b[i]
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
+    end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.layernorm_affine_wb_f64_by_tier(dst : Pointer(Float64), src : Pointer(Float64), w : Pointer(Float64), b : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && SIMD::CPU.fma? && (exact || len >= 8)
+        yield "avx512_fma"
+        SIMD::X86::Norm.layernorm_affine_wb_f64_avx512_fma(dst, src, w, b, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && (exact || len >= 4)
+        yield "avx2_fma"
+        SIMD::X86::Norm.layernorm_affine_wb_f64_avx2_fma(dst, src, w, b, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.layernorm_affine_wb_f64_avx2(dst, src, w, b, len, mean, inv_std)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.layernorm_affine_wb_f64_sse2(dst, src, w, b, len, mean, inv_std)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        SIMD::ARM::NEONNorm.layernorm_affine_wb_f64_neon(dst, src, w, b, len, mean, inv_std)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.layernorm_affine_w_f64_dispatch(dst : Pointer(Float64), src : Pointer(Float64), w : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = layernorm_affine_w_f64_by_tier(dst, src, w, len, mean, inv_std, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = ((src[i] - mean) * inv_std) * w[i]
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
+    end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.layernorm_affine_w_f64_by_tier(dst : Pointer(Float64), src : Pointer(Float64), w : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        SIMD::X86::Norm.layernorm_affine_w_f64_avx512(dst, src, w, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.layernorm_affine_w_f64_avx2(dst, src, w, len, mean, inv_std)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.layernorm_affine_w_f64_sse2(dst, src, w, len, mean, inv_std)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        SIMD::ARM::NEONNorm.layernorm_affine_w_f64_neon(dst, src, w, len, mean, inv_std)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.layernorm_affine_b_f64_dispatch(dst : Pointer(Float64), src : Pointer(Float64), b : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = layernorm_affine_b_f64_by_tier(dst, src, b, len, mean, inv_std, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = (src[i] - mean) * inv_std + b[i]
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
+    end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.layernorm_affine_b_f64_by_tier(dst : Pointer(Float64), src : Pointer(Float64), b : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && SIMD::CPU.fma? && (exact || len >= 8)
+        yield "avx512_fma"
+        SIMD::X86::Norm.layernorm_affine_b_f64_avx512_fma(dst, src, b, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && SIMD::CPU.fma? && (exact || len >= 4)
+        yield "avx2_fma"
+        SIMD::X86::Norm.layernorm_affine_b_f64_avx2_fma(dst, src, b, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.layernorm_affine_b_f64_avx2(dst, src, b, len, mean, inv_std)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.layernorm_affine_b_f64_sse2(dst, src, b, len, mean, inv_std)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        SIMD::ARM::NEONNorm.layernorm_affine_b_f64_neon(dst, src, b, len, mean, inv_std)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
+  end
+
+  private def self.layernorm_affine_f64_dispatch(dst : Pointer(Float64), src : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Nil
+    ran = "scalar"
+    done = layernorm_affine_f64_by_tier(dst, src, len, mean, inv_std, backend) { |kernel| ran = kernel }
+    yield ran, done
+    i = done
+    while i < len
+      val = (src[i] - mean) * inv_std
+      dst[i] = val.nan? ? (val + val) : val
+      i += 1
+    end
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one
+  # block of the kernel's width, explicit backends at every length
+  # (docs/PLAN.md D4). Yields the kernel's suffix first.
+  private def self.layernorm_affine_f64_by_tier(dst : Pointer(Float64), src : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64, backend : SIMD::Backend, &) : Int32
+    t = SIMD::CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && SIMD::CPU.avx512? && (exact || len >= 8)
+        yield "avx512"
+        SIMD::X86::Norm.layernorm_affine_f64_avx512(dst, src, len, mean, inv_std)
+      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2) && (exact || len >= 4)
+        yield "avx2"
+        SIMD::X86::Norm.layernorm_affine_f64_avx2(dst, src, len, mean, inv_std)
+      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2) && (exact || len >= 2)
+        yield "sse2"
+        SIMD::X86::Norm.layernorm_affine_f64_sse2(dst, src, len, mean, inv_std)
+      else
+        0
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 2)
+        yield "neon"
+        SIMD::ARM::NEONNorm.layernorm_affine_f64_neon(dst, src, len, mean, inv_std)
+      else
+        0
+      end
+    {% else %}
+      0
+    {% end %}
   end
 
   # ---------------------------------------------------------------------------
@@ -937,14 +900,11 @@ module SIMD::Math
   ) : Nil
     validate_norm!(dst, src, weight, nil, eps, backend)
     return if src.empty?
-
-    d = dst.to_unsafe
-    s = src.to_unsafe
-    len = src.size
-
-    sum_sq = norm_sum_sq_f32_dispatch(s, len, backend)
-    inv_rms = 1.0_f64 / ::Math.sqrt(sum_sq / len.to_f64 + eps.to_f64)
-    rmsnorm_scale_f32_dispatch(d, s, weight, len, inv_rms, backend)
+    if SIMD::CPU.trace?
+      rmsnorm_f32_traced(dst.to_unsafe, src.to_unsafe, weight, src.size, eps, backend)
+    else
+      rmsnorm_f32_passes(dst.to_unsafe, src.to_unsafe, weight, src.size, eps, backend) { }
+    end
   end
 
   # Computes Root Mean Square Layer Normalization (RMSNorm) over `Float64` slices.
@@ -958,14 +918,11 @@ module SIMD::Math
   ) : Nil
     validate_norm!(dst, src, weight, nil, eps, backend)
     return if src.empty?
-
-    d = dst.to_unsafe
-    s = src.to_unsafe
-    len = src.size
-
-    sum_sq = norm_sum_sq_f64_dispatch(s, len, backend)
-    inv_rms = 1.0_f64 / ::Math.sqrt(sum_sq / len.to_f64 + eps)
-    rmsnorm_scale_f64_dispatch(d, s, weight, len, inv_rms, backend)
+    if SIMD::CPU.trace?
+      rmsnorm_f64_traced(dst.to_unsafe, src.to_unsafe, weight, src.size, eps, backend)
+    else
+      rmsnorm_f64_passes(dst.to_unsafe, src.to_unsafe, weight, src.size, eps, backend) { }
+    end
   end
 
   # Computes Layer Normalization over `Float32` slices with optional affine `weight` and `bias`.
@@ -983,15 +940,11 @@ module SIMD::Math
   ) : Nil
     validate_norm!(dst, src, weight, bias, eps, backend)
     return if src.empty?
-
-    d = dst.to_unsafe
-    s = src.to_unsafe
-    len = src.size
-
-    mean = norm_sum_f32_dispatch(s, len, backend) / len.to_f64
-    var = norm_sum_centered_sq_f32_dispatch(s, len, mean, backend) / len.to_f64
-    inv_std = 1.0_f64 / ::Math.sqrt(var + eps.to_f64)
-    layernorm_affine_f32_dispatch(d, s, weight, bias, len, mean, inv_std, backend)
+    if SIMD::CPU.trace?
+      layernorm_f32_traced(dst.to_unsafe, src.to_unsafe, weight, bias, src.size, eps, backend)
+    else
+      layernorm_f32_passes(dst.to_unsafe, src.to_unsafe, weight, bias, src.size, eps, backend) { }
+    end
   end
 
   # Computes Layer Normalization over `Float64` slices with optional affine `weight` and `bias`.
@@ -1009,14 +962,102 @@ module SIMD::Math
   ) : Nil
     validate_norm!(dst, src, weight, bias, eps, backend)
     return if src.empty?
+    if SIMD::CPU.trace?
+      layernorm_f64_traced(dst.to_unsafe, src.to_unsafe, weight, bias, src.size, eps, backend)
+    else
+      layernorm_f64_passes(dst.to_unsafe, src.to_unsafe, weight, bias, src.size, eps, backend) { }
+    end
+  end
 
-    d = dst.to_unsafe
-    s = src.to_unsafe
-    len = src.size
+  # `rmsnorm_f32` while a dispatch sink is installed: one event per pass
+  # (docs/PLAN.md D8), and one `trace?` check per call, not one per pass.
+  @[NoInline]
+  private def self.rmsnorm_f32_traced(d : Pointer(Float32), s : Pointer(Float32), weight : Slice(Float32)?, len : Int32, eps : Float32, backend : SIMD::Backend) : Nil
+    rmsnorm_f32_passes(d, s, weight, len, eps, backend) { |op, kernel, done| SIMD::CPU.trace_dispatch(op, len, backend, kernel, done) }
+  end
 
-    mean = norm_sum_f64_dispatch(s, len, backend) / len.to_f64
-    var = norm_sum_centered_sq_f64_dispatch(s, len, mean, backend) / len.to_f64
+  # RMSNorm's passes in order; after each runs, yields its op, the kernel it
+  # ran and `done` (nil for the sum of squares).
+  private def self.rmsnorm_f32_passes(d : Pointer(Float32), s : Pointer(Float32), weight : Slice(Float32)?, len : Int32, eps : Float32, backend : SIMD::Backend, &) : Nil
+    sum_sq = norm_sum_sq_f32_dispatch(s, len, backend) { |kernel, count| yield "Math.rmsnorm_f32/sum_sq", kernel, count }
+    inv_rms = 1.0_f64 / ::Math.sqrt(sum_sq / len.to_f64 + eps.to_f64)
+    if w = weight
+      rmsnorm_scale_w_f32_dispatch(d, s, w.to_unsafe, len, inv_rms, backend) { |kernel, count| yield "Math.rmsnorm_f32/scale_w", kernel, count }
+    else
+      rmsnorm_scale_f32_dispatch(d, s, len, inv_rms, backend) { |kernel, count| yield "Math.rmsnorm_f32/scale", kernel, count }
+    end
+  end
+
+  # `rmsnorm_f64` while a dispatch sink is installed: one event per pass
+  # (docs/PLAN.md D8), and one `trace?` check per call, not one per pass.
+  @[NoInline]
+  private def self.rmsnorm_f64_traced(d : Pointer(Float64), s : Pointer(Float64), weight : Slice(Float64)?, len : Int32, eps : Float64, backend : SIMD::Backend) : Nil
+    rmsnorm_f64_passes(d, s, weight, len, eps, backend) { |op, kernel, done| SIMD::CPU.trace_dispatch(op, len, backend, kernel, done) }
+  end
+
+  # RMSNorm's passes in order; after each runs, yields its op, the kernel it
+  # ran and `done` (nil for the sum of squares).
+  private def self.rmsnorm_f64_passes(d : Pointer(Float64), s : Pointer(Float64), weight : Slice(Float64)?, len : Int32, eps : Float64, backend : SIMD::Backend, &) : Nil
+    sum_sq = norm_sum_sq_f64_dispatch(s, len, backend) { |kernel, count| yield "Math.rmsnorm_f64/sum_sq", kernel, count }
+    inv_rms = 1.0_f64 / ::Math.sqrt(sum_sq / len.to_f64 + eps)
+    if w = weight
+      rmsnorm_scale_w_f64_dispatch(d, s, w.to_unsafe, len, inv_rms, backend) { |kernel, count| yield "Math.rmsnorm_f64/scale_w", kernel, count }
+    else
+      rmsnorm_scale_f64_dispatch(d, s, len, inv_rms, backend) { |kernel, count| yield "Math.rmsnorm_f64/scale", kernel, count }
+    end
+  end
+
+  # `layernorm_f32` while a dispatch sink is installed: one event per pass
+  # (docs/PLAN.md D8), and one `trace?` check per call, not one per pass.
+  @[NoInline]
+  private def self.layernorm_f32_traced(d : Pointer(Float32), s : Pointer(Float32), weight : Slice(Float32)?, bias : Slice(Float32)?, len : Int32, eps : Float32, backend : SIMD::Backend) : Nil
+    layernorm_f32_passes(d, s, weight, bias, len, eps, backend) { |op, kernel, done| SIMD::CPU.trace_dispatch(op, len, backend, kernel, done) }
+  end
+
+  # LayerNorm's passes in order; after each runs, yields its op, the kernel
+  # it ran and `done` (nil for the two reductions). The affine pass is the
+  # variant for whichever of `weight` and `bias` the call has.
+  private def self.layernorm_f32_passes(d : Pointer(Float32), s : Pointer(Float32), weight : Slice(Float32)?, bias : Slice(Float32)?, len : Int32, eps : Float32, backend : SIMD::Backend, &) : Nil
+    mean = norm_sum_f32_dispatch(s, len, backend) { |kernel, count| yield "Math.layernorm_f32/sum", kernel, count } / len.to_f64
+    var = norm_sum_centered_sq_f32_dispatch(s, len, mean, backend) { |kernel, count| yield "Math.layernorm_f32/centered_sq", kernel, count } / len.to_f64
+    inv_std = 1.0_f64 / ::Math.sqrt(var + eps.to_f64)
+    if w = weight
+      if b = bias
+        layernorm_affine_wb_f32_dispatch(d, s, w.to_unsafe, b.to_unsafe, len, mean, inv_std, backend) { |kernel, count| yield "Math.layernorm_f32/affine_wb", kernel, count }
+      else
+        layernorm_affine_w_f32_dispatch(d, s, w.to_unsafe, len, mean, inv_std, backend) { |kernel, count| yield "Math.layernorm_f32/affine_w", kernel, count }
+      end
+    elsif b = bias
+      layernorm_affine_b_f32_dispatch(d, s, b.to_unsafe, len, mean, inv_std, backend) { |kernel, count| yield "Math.layernorm_f32/affine_b", kernel, count }
+    else
+      layernorm_affine_f32_dispatch(d, s, len, mean, inv_std, backend) { |kernel, count| yield "Math.layernorm_f32/affine", kernel, count }
+    end
+  end
+
+  # `layernorm_f64` while a dispatch sink is installed: one event per pass
+  # (docs/PLAN.md D8), and one `trace?` check per call, not one per pass.
+  @[NoInline]
+  private def self.layernorm_f64_traced(d : Pointer(Float64), s : Pointer(Float64), weight : Slice(Float64)?, bias : Slice(Float64)?, len : Int32, eps : Float64, backend : SIMD::Backend) : Nil
+    layernorm_f64_passes(d, s, weight, bias, len, eps, backend) { |op, kernel, done| SIMD::CPU.trace_dispatch(op, len, backend, kernel, done) }
+  end
+
+  # LayerNorm's passes in order; after each runs, yields its op, the kernel
+  # it ran and `done` (nil for the two reductions). The affine pass is the
+  # variant for whichever of `weight` and `bias` the call has.
+  private def self.layernorm_f64_passes(d : Pointer(Float64), s : Pointer(Float64), weight : Slice(Float64)?, bias : Slice(Float64)?, len : Int32, eps : Float64, backend : SIMD::Backend, &) : Nil
+    mean = norm_sum_f64_dispatch(s, len, backend) { |kernel, count| yield "Math.layernorm_f64/sum", kernel, count } / len.to_f64
+    var = norm_sum_centered_sq_f64_dispatch(s, len, mean, backend) { |kernel, count| yield "Math.layernorm_f64/centered_sq", kernel, count } / len.to_f64
     inv_std = 1.0_f64 / ::Math.sqrt(var + eps)
-    layernorm_affine_f64_dispatch(d, s, weight, bias, len, mean, inv_std, backend)
+    if w = weight
+      if b = bias
+        layernorm_affine_wb_f64_dispatch(d, s, w.to_unsafe, b.to_unsafe, len, mean, inv_std, backend) { |kernel, count| yield "Math.layernorm_f64/affine_wb", kernel, count }
+      else
+        layernorm_affine_w_f64_dispatch(d, s, w.to_unsafe, len, mean, inv_std, backend) { |kernel, count| yield "Math.layernorm_f64/affine_w", kernel, count }
+      end
+    elsif b = bias
+      layernorm_affine_b_f64_dispatch(d, s, b.to_unsafe, len, mean, inv_std, backend) { |kernel, count| yield "Math.layernorm_f64/affine_b", kernel, count }
+    else
+      layernorm_affine_f64_dispatch(d, s, len, mean, inv_std, backend) { |kernel, count| yield "Math.layernorm_f64/affine", kernel, count }
+    end
   end
 end

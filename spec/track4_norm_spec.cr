@@ -2,15 +2,11 @@ require "../src/simd/norm"
 require "./spec_helper"
 require "./support/guard_page"
 
+# Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
+# included: an explicit backend runs the best kernel at or below its tier, at
+# every length (docs/PLAN.md D4).
 private def norm_active_backends : Array(SIMD::Backend)
-  list = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
-  {% if flag?(:x86_64) %}
-    list << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
-    list << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-  {% elsif flag?(:aarch64) %}
-    list << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
-  {% end %}
-  list
+  [SIMD::Backend::Auto] + explicit_backends
 end
 
 private def norm_quiet_nan_f32?(x : Float32) : Bool

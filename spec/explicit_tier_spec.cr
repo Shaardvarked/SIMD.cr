@@ -21,6 +21,7 @@ module ExplicitTier
     "avx2_vnni"    => 3,
     "avx512"       => 4,
     "avx512_ext"   => 4,
+    "avx512_fma"   => 4,
     "avx512_vnni"  => 4,
     "neon"         => 1,
     "neon_dotprod" => 1,
@@ -349,6 +350,58 @@ private def math_rows : Array(ExplicitTier::OpRow)
   rows
 end
 
+# Norm (src/simd/norm.cr). rmsnorm runs a sum-of-squares pass, then a scale
+# pass (`scale_w` with a weight); layernorm runs a sum, a centered sum of
+# squares, then an affine pass (`affine_wb`, `affine_w`, `affine_b` or
+# `affine`, by which of weight and bias it has). Every pass runs AVX-512 from
+# 8 elements, AVX2 with FMA (where the pass has an FMA kernel) and then AVX2
+# from 4, SSE2 from 2, or NEON from one 128-bit vector (4 Float32 or 2
+# Float64); an FMA pass's AVX-512 kernel needs FMA too. The scale and affine
+# kernels report how many elements they handled; the reductions return a sum,
+# so their events carry no `done`. Both operations return before dispatch on
+# empty input.
+private def norm_rungs(fma : Bool, neon : Int32) : Array(ExplicitTier::Rung)
+  rungs = [] of ExplicitTier::Rung
+  if fma
+    rungs << ExplicitTier::Rung.new("avx512_fma", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.fma? }, 8, auto_min: 8)
+    rungs << ExplicitTier::Rung.new("avx2_fma", 3, -> { SIMD::CPU.fma? }, 4, auto_min: 4)
+  else
+    rungs << ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 8, auto_min: 8)
+  end
+  rungs << ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 4, auto_min: 4)
+  rungs << ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, 2, auto_min: 2)
+  rungs << ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, neon, auto_min: neon)
+  rungs
+end
+
+private def norm_rows : Array(ExplicitTier::OpRow)
+  rows = [] of ExplicitTier::OpRow
+  {% for bits in [32, 64] %}
+    {% t = "Float#{bits}".id %}
+    neon{{bits}} = {{bits == 32 ? 4 : 2}}
+    input{{bits}} = ->(n : Int32) { Slice({{t}}).new(n) { |i| {{t}}.new(0.25 + (i % 13) * 0.125) } }
+    rms{{bits}} = ->(n : Int32, backend : SIMD::Backend, weighted : Bool) {
+      SIMD::Math.rmsnorm_f{{bits}}(Slice({{t}}).new(n, {{t}}.zero), input{{bits}}.call(n), weighted ? input{{bits}}.call(n) : nil, backend: backend)
+      nil
+    }
+    ln{{bits}} = ->(n : Int32, backend : SIMD::Backend, weighted : Bool, biased : Bool) {
+      SIMD::Math.layernorm_f{{bits}}(Slice({{t}}).new(n, {{t}}.zero), input{{bits}}.call(n), weighted ? input{{bits}}.call(n) : nil, biased ? input{{bits}}.call(n) : nil, backend: backend)
+      nil
+    }
+    rows << ExplicitTier::OpRow.new("Math.rmsnorm_f{{bits}}/sum_sq", norm_rungs(true, neon{{bits}}), ->(n : Int32, b : SIMD::Backend) { rms{{bits}}.call(n, b, false) }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Math.rmsnorm_f{{bits}}/scale", norm_rungs(false, neon{{bits}}), ->(n : Int32, b : SIMD::Backend) { rms{{bits}}.call(n, b, false) }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Math.rmsnorm_f{{bits}}/scale_w", norm_rungs(false, neon{{bits}}), ->(n : Int32, b : SIMD::Backend) { rms{{bits}}.call(n, b, true) }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Math.layernorm_f{{bits}}/sum", norm_rungs(false, neon{{bits}}), ->(n : Int32, b : SIMD::Backend) { ln{{bits}}.call(n, b, false, false) }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Math.layernorm_f{{bits}}/centered_sq", norm_rungs(true, neon{{bits}}), ->(n : Int32, b : SIMD::Backend) { ln{{bits}}.call(n, b, false, false) }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Math.layernorm_f{{bits}}/affine_wb", norm_rungs(true, neon{{bits}}), ->(n : Int32, b : SIMD::Backend) { ln{{bits}}.call(n, b, true, true) }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Math.layernorm_f{{bits}}/affine_w", norm_rungs(false, neon{{bits}}), ->(n : Int32, b : SIMD::Backend) { ln{{bits}}.call(n, b, true, false) }, selects_empty: false)
+    # The Float64 bias-only pass has FMA kernels; the Float32 one does not.
+    rows << ExplicitTier::OpRow.new("Math.layernorm_f{{bits}}/affine_b", norm_rungs({{bits == 64}}, neon{{bits}}), ->(n : Int32, b : SIMD::Backend) { ln{{bits}}.call(n, b, false, true) }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("Math.layernorm_f{{bits}}/affine", norm_rungs(false, neon{{bits}}), ->(n : Int32, b : SIMD::Backend) { ln{{bits}}.call(n, b, false, false) }, selects_empty: false)
+  {% end %}
+  rows
+end
+
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
   SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
 end
@@ -615,6 +668,16 @@ describe "explicit-tier oracle" do
 
     it "runs every explicit backend's best kernel at or below its tier, at every length" do
       math_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
+    end
+  end
+
+  describe "Norm" do
+    it "runs today's Auto ladder" do
+      norm_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      norm_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 
