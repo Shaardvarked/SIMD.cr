@@ -115,6 +115,86 @@ module SIMD::X86::Quant
   end
 
   # =========================================================================
+  # Tails: the last `len % 64` bytes of a dot product
+  # =========================================================================
+  #
+  # The two kernels above stop at `len & ~63`. When at least one 64-byte
+  # block ran and `r` bytes (1 to 63) remain, `SIMD::Quant` calls one of
+  # these with `a` and `b` at the first of them: one 64-byte block loaded by
+  # `vmovdqu8` under a zeroing mask of the low `r` bits (`bzhi` of all ones).
+  # The bytes past the `r` load as 0, and a 0 byte adds 0 to every
+  # `vpdpbusd` sum: in `dot_i8_i8` the `b` operand is 0 there, so its lanes
+  # drop out of both the biased sum and `128 * sum(b)`. AVX-512 suppresses
+  # faults on masked-out bytes, so the block may reach past the slice into
+  # an unmapped page. One block replaces a scalar loop of up to 63
+  # multiply-adds.
+
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vnni,+bmi2")]
+  def self.dot_u8_i8_tail_avx512_vnni(a : Pointer(UInt8), b : Pointer(Int8), r : Int32) : Int32
+    count = r.to_i64
+    out_val = 0_i32
+    out_ptr = pointerof(out_val)
+    bits = 0_i64
+    asm("movq $$-1, $0
+         bzhiq $3, $0, $0
+         kmovq $0, %k1
+         vmovdqu8 ($1), %zmm2{%k1}{z}
+         vmovdqu8 ($2), %zmm3{%k1}{z}
+         vpxord %zmm0, %zmm0, %zmm0
+         vpdpbusd %zmm3, %zmm2, %zmm0
+         vextracti32x8 $$1, %zmm0, %ymm1
+         vpaddd %ymm1, %ymm0, %ymm0
+         vextracti128 $$1, %ymm0, %xmm1
+         vpaddd %xmm1, %xmm0, %xmm0
+         vpshufd $$0x4E, %xmm0, %xmm1
+         vpaddd %xmm1, %xmm0, %xmm0
+         vpshufd $$0xB1, %xmm0, %xmm1
+         vpaddd %xmm1, %xmm0, %xmm0
+         vmovd %xmm0, ($4)
+         vzeroupper"
+            : "=&r"(bits)
+            : "r"(a), "r"(b), "r"(count), "r"(out_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "k1", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vnni,+bmi2")]
+  def self.dot_i8_i8_tail_avx512_vnni(a : Pointer(Int8), b : Pointer(Int8), r : Int32) : Int32
+    count = r.to_i64
+    bias = 0x8080_8080_u32
+    bias_ptr = pointerof(bias)
+    out_val = 0_i32
+    out_ptr = pointerof(out_val)
+    bits = 0_i64
+    asm("movq $$-1, $0
+         bzhiq $3, $0, $0
+         kmovq $0, %k1
+         vpbroadcastd ($5), %zmm7
+         vmovdqu8 ($1), %zmm4{%k1}{z}
+         vmovdqu8 ($2), %zmm5{%k1}{z}
+         vpxord %zmm7, %zmm4, %zmm4
+         vpxord %zmm0, %zmm0, %zmm0
+         vpxord %zmm2, %zmm2, %zmm2
+         vpdpbusd %zmm5, %zmm4, %zmm0
+         vpdpbusd %zmm5, %zmm7, %zmm2
+         vpsubd %zmm2, %zmm0, %zmm0
+         vextracti32x8 $$1, %zmm0, %ymm1
+         vpaddd %ymm1, %ymm0, %ymm0
+         vextracti128 $$1, %ymm0, %xmm1
+         vpaddd %xmm1, %xmm0, %xmm0
+         vpshufd $$0x4E, %xmm0, %xmm1
+         vpaddd %xmm1, %xmm0, %xmm0
+         vpshufd $$0xB1, %xmm0, %xmm1
+         vpaddd %xmm1, %xmm0, %xmm0
+         vmovd %xmm0, ($4)
+         vzeroupper"
+            : "=&r"(bits)
+            : "r"(a), "r"(b), "r"(count), "r"(out_ptr), "r"(bias_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm4", "zmm5", "zmm7", "k1", "cc", "memory" : "volatile")
+    out_val
+  end
+
+  # =========================================================================
   # quantize_sym_f32_to_i8 Pass 1: max_u32(abs_bits(src[i]))
   # Using unsigned integer max on (bits & 0x7FFF_FFFF) preserves exact
   # monotonic order of |f32| AND guarantees Inf (0x7F80_0000) / NaN (>0x7F80_0000)

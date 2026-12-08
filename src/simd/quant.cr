@@ -251,7 +251,11 @@ module SIMD::Quant
     {% if flag?(:x86_64) %}
       case tier
       when TIER_AVX512_VNNI
-        acc, done = SIMD::X86::Quant.dot_u8_i8_avx512_vnni(a_ptr, b_ptr, len) if exact || len >= 64
+        if exact || len >= 64
+          acc, done = SIMD::X86::Quant.dot_u8_i8_avx512_vnni(a_ptr, b_ptr, len)
+          return acc if done == len
+          return acc &+ SIMD::X86::Quant.dot_u8_i8_tail_avx512_vnni(a_ptr + done, b_ptr + done, len &- done) if done > 0
+        end
       when TIER_AVX_VNNI
         acc, done = SIMD::X86::Quant.dot_u8_i8_avx_vnni(a_ptr, b_ptr, len) if exact || len >= 32
       when TIER_AVX2
@@ -309,7 +313,11 @@ module SIMD::Quant
     {% if flag?(:x86_64) %}
       case tier
       when TIER_AVX512_VNNI
-        acc, done = SIMD::X86::Quant.dot_i8_i8_avx512_vnni(a_ptr, b_ptr, len) if exact || len >= 64
+        if exact || len >= 64
+          acc, done = SIMD::X86::Quant.dot_i8_i8_avx512_vnni(a_ptr, b_ptr, len)
+          return acc if done == len
+          return acc &+ SIMD::X86::Quant.dot_i8_i8_tail_avx512_vnni(a_ptr + done, b_ptr + done, len &- done) if done > 0
+        end
       when TIER_AVX_VNNI
         acc, done = SIMD::X86::Quant.dot_i8_i8_avx_vnni(a_ptr, b_ptr, len) if exact || len >= 32
       when TIER_AVX2
