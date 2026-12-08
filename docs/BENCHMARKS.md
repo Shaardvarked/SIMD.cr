@@ -605,3 +605,56 @@ block's time against the scalar loop's for the columns left:
 - **With 5 rows**, one 4-row block and one row through the dot products'
   path, `Auto` took 0.29-0.32 of its previous time at 63 columns and
   0.50-0.64 at 1,000.
+
+### AVX-VNNI and AVX2 gemv: the last partial block, one overlapping block per row
+
+Without AVX-512 the 4-row gemv kernels stop at `k & ~31` (AVX-VNNI) or
+`k & ~15` (AVX2), and the columns left ran as the same scalar loop over four
+rows. Now each kernel has a `_tail` form, picked once per call from 2
+columns past the last full block (`GEMV_MASKED_MIN`). It adds one more block
+per row that ends at column `k` and overlaps columns already summed. Their
+`x` lanes are ANDed to zero with a 64-byte table (`GEMV_TAIL_MASK`), and
+nothing past column `k` is read.
+
+Run 48183060440 (`scratch/x86-bench`, never lands) compared the code before
+and after, seven alternating runs per job. AVX2 ran natively on two Zen 3
+jobs and, under `SIMD_DISABLE_FEATURES=avx512`, on two Zen 4 jobs.
+AVX-VNNI ran under that mask on a Xeon 6973P-C and a Zen 5. `Auto`'s time
+over 64 rows, after over before, one job per CPU:
+
+| `k` | Columns past the last full block (AVX2, AVX-VNNI) | Zen 3 AVX2 | Zen 4 AVX2 | Xeon 6973P-C AVX-VNNI | Zen 5 AVX-VNNI |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 18 | 2, 18 | 0.84 | 0.83 | 1.00 | 1.01 |
+| 24 | 8, 24 | 0.65 | 0.64 | 1.00 | 1.02 |
+| 31 | 15, 31 | 0.45 | 0.44 | 1.00 | 1.01 |
+| 32 | 0, 0 | 1.02 | 1.05 | 1.03 | 1.03 |
+| 34 | 2, 2 | 0.88 | 0.84 | 0.90 | 0.83 |
+| 40 | 8, 8 | 0.68 | 0.66 | 0.63 | 0.62 |
+| 47 | 15, 15 | 0.48 | 0.47 | 0.43 | 0.40 |
+| 48 | 0, 16 | 1.00 | 1.01 | 0.44 | 0.44 |
+| 63 | 15, 31 | 0.52 | 0.52 | 0.28 | 0.31 |
+| 64 | 0, 0 | 1.02 | 1.02 | 1.03 | 1.05 |
+| 66 | 2, 2 | 0.90 | 0.91 | 0.87 | 0.82 |
+| 72 | 8, 8 | 0.67 | 0.70 | 0.64 | 0.64 |
+| 79 | 15, 15 | 0.53 | 0.54 | 0.43 | 0.44 |
+| 80 | 0, 16 | 1.02 | 1.00 | 0.47 | 0.46 |
+| 127 | 15, 31 | 0.60 | 0.59 | 0.28 | 0.36 |
+| 128 | 0, 0 | 1.01 | 1.01 | 1.02 | 1.03 |
+| 1,000 | 8, 8 | 0.95 | 0.95 | 0.91 | 0.96 |
+| 1,024 | 0, 0 | 1.00 | 0.98 | 1.00 | 1.00 |
+
+- **From 2 columns past a full block**, AVX2 took 0.44-0.95 of its
+  previous time and AVX-VNNI 0.28-0.96 over 64 rows; with 5 rows,
+  0.73-1.01 and 0.57-0.99. At 127 columns the Xeon went from 410.8 ns to
+  116.0.
+- **Multiples of the block run the plain kernels** and measured 0.98-1.05
+  over 64 rows. On AVX-VNNI they sat at 1.02-1.05 on both CPUs, about
+  0.15 ns per four rows. That is likely the per-block check that picks the
+  form, which stays in the shared row loop. The untouched AVX-512 path
+  measured 0.97-1.02 in the same jobs, apart from one 1.28 outlier. With 5
+  rows, multiples measured 1.00-1.11, and the untouched path 0.94-1.11.
+- **One column left runs the scalar loop as before** (0.97-1.06).
+- **Below 32 columns AVX-VNNI CPUs still run the scalar loop**, since the
+  AVX-VNNI kernel starts at 32: 253.8 ns at 31 columns on the Xeon, where
+  the AVX2 path took 0.44-0.45 of its old time. `docs/TRIAGE.md` lists
+  this.

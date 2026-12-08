@@ -360,6 +360,88 @@ module SIMD::X86::Quant
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
   end
 
+  # `gemv4_u8_i8_avx_vnni` followed by one 32-column block per row that ends
+  # at column `k = vec_limit + r` (`vec_limit` at least 32, `r` 1 to 31). The
+  # block overlaps columns already summed, so their `x` lanes are ANDed to
+  # zero with `GEMV_TAIL_MASK`; it reads nothing past column `k`.
+  # `SIMD::Quant.gemv_u8_i8_i32` picks this form once per call
+  # (`GEMV_MASKED_MIN`), so the plain kernel keeps its instructions.
+  @[TargetFeature("+avx2,+avxvnni")]
+  def self.gemv4_u8_i8_avx_vnni_tail(
+    a0 : Pointer(UInt8),
+    a1 : Pointer(UInt8),
+    a2 : Pointer(UInt8),
+    a3 : Pointer(UInt8),
+    x : Pointer(Int8),
+    vec_limit : Int64,
+    r : Int32,
+    out_ptr : Pointer(Int32),
+  ) : Nil
+    tail_off = vec_limit &+ r &- 32
+    mask = GEMV_TAIL_MASK.to_unsafe + r
+    idx = 0_i64
+    asm("xorq $0, $0
+         vpxor %ymm0, %ymm0, %ymm0
+         vpxor %ymm1, %ymm1, %ymm1
+         vpxor %ymm2, %ymm2, %ymm2
+         vpxor %ymm3, %ymm3, %ymm3
+         1:
+         vmovdqu ($5, $0, 1), %ymm4
+         vmovdqu ($1, $0, 1), %ymm5
+         {vex} vpdpbusd %ymm4, %ymm5, %ymm0
+         vmovdqu ($2, $0, 1), %ymm5
+         {vex} vpdpbusd %ymm4, %ymm5, %ymm1
+         vmovdqu ($3, $0, 1), %ymm5
+         {vex} vpdpbusd %ymm4, %ymm5, %ymm2
+         vmovdqu ($4, $0, 1), %ymm5
+         {vex} vpdpbusd %ymm4, %ymm5, %ymm3
+         addq $$32, $0
+         cmpq $6, $0
+         jl 1b
+         vmovdqu ($5, $8, 1), %ymm4
+         vpand ($9), %ymm4, %ymm4
+         vmovdqu ($1, $8, 1), %ymm5
+         {vex} vpdpbusd %ymm4, %ymm5, %ymm0
+         vmovdqu ($2, $8, 1), %ymm5
+         {vex} vpdpbusd %ymm4, %ymm5, %ymm1
+         vmovdqu ($3, $8, 1), %ymm5
+         {vex} vpdpbusd %ymm4, %ymm5, %ymm2
+         vmovdqu ($4, $8, 1), %ymm5
+         {vex} vpdpbusd %ymm4, %ymm5, %ymm3
+         vextracti128 $$1, %ymm0, %xmm5
+         vpaddd %xmm5, %xmm0, %xmm0
+         vpshufd $$0x4E, %xmm0, %xmm5
+         vpaddd %xmm5, %xmm0, %xmm0
+         vpshufd $$0xB1, %xmm0, %xmm5
+         vpaddd %xmm5, %xmm0, %xmm0
+         vmovd %xmm0, 0($7)
+         vextracti128 $$1, %ymm1, %xmm5
+         vpaddd %xmm5, %xmm1, %xmm1
+         vpshufd $$0x4E, %xmm1, %xmm5
+         vpaddd %xmm5, %xmm1, %xmm1
+         vpshufd $$0xB1, %xmm1, %xmm5
+         vpaddd %xmm5, %xmm1, %xmm1
+         vmovd %xmm1, 4($7)
+         vextracti128 $$1, %ymm2, %xmm5
+         vpaddd %xmm5, %xmm2, %xmm2
+         vpshufd $$0x4E, %xmm2, %xmm5
+         vpaddd %xmm5, %xmm2, %xmm2
+         vpshufd $$0xB1, %xmm2, %xmm5
+         vpaddd %xmm5, %xmm2, %xmm2
+         vmovd %xmm2, 8($7)
+         vextracti128 $$1, %ymm3, %xmm5
+         vpaddd %xmm5, %xmm3, %xmm3
+         vpshufd $$0x4E, %xmm3, %xmm5
+         vpaddd %xmm5, %xmm3, %xmm3
+         vpshufd $$0xB1, %xmm3, %xmm5
+         vpaddd %xmm5, %xmm3, %xmm3
+         vmovd %xmm3, 12($7)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr), "r"(tail_off), "r"(mask)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+  end
+
   @[TargetFeature("+avx2")]
   def self.gemv4_u8_i8_avx2(
     a0 : Pointer(UInt8),
@@ -425,6 +507,95 @@ module SIMD::X86::Quant
          vzeroupper"
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+  end
+
+  # `gemv4_u8_i8_avx2` followed by one 16-column block per row that ends at
+  # column `k = vec_limit + r` (`vec_limit` at least 16, `r` 1 to 15), with
+  # the `x` lanes of columns already summed zeroed before they are widened,
+  # as in `gemv4_u8_i8_avx_vnni_tail`.
+  @[TargetFeature("+avx2")]
+  def self.gemv4_u8_i8_avx2_tail(
+    a0 : Pointer(UInt8),
+    a1 : Pointer(UInt8),
+    a2 : Pointer(UInt8),
+    a3 : Pointer(UInt8),
+    x : Pointer(Int8),
+    vec_limit : Int64,
+    r : Int32,
+    out_ptr : Pointer(Int32),
+  ) : Nil
+    tail_off = vec_limit &+ r &- 16
+    mask = GEMV_TAIL_MASK.to_unsafe + 16 + r
+    idx = 0_i64
+    asm("xorq $0, $0
+         vpxor %ymm0, %ymm0, %ymm0
+         vpxor %ymm1, %ymm1, %ymm1
+         vpxor %ymm2, %ymm2, %ymm2
+         vpxor %ymm3, %ymm3, %ymm3
+         1:
+         vpmovsxbw ($5, $0, 1), %ymm4
+         vpmovzxbw ($1, $0, 1), %ymm5
+         vpmaddwd %ymm4, %ymm5, %ymm5
+         vpaddd %ymm5, %ymm0, %ymm0
+         vpmovzxbw ($2, $0, 1), %ymm5
+         vpmaddwd %ymm4, %ymm5, %ymm5
+         vpaddd %ymm5, %ymm1, %ymm1
+         vpmovzxbw ($3, $0, 1), %ymm5
+         vpmaddwd %ymm4, %ymm5, %ymm5
+         vpaddd %ymm5, %ymm2, %ymm2
+         vpmovzxbw ($4, $0, 1), %ymm5
+         vpmaddwd %ymm4, %ymm5, %ymm5
+         vpaddd %ymm5, %ymm3, %ymm3
+         addq $$16, $0
+         cmpq $6, $0
+         jl 1b
+         vmovdqu ($5, $8, 1), %xmm4
+         vpand ($9), %xmm4, %xmm4
+         vpmovsxbw %xmm4, %ymm4
+         vpmovzxbw ($1, $8, 1), %ymm5
+         vpmaddwd %ymm4, %ymm5, %ymm5
+         vpaddd %ymm5, %ymm0, %ymm0
+         vpmovzxbw ($2, $8, 1), %ymm5
+         vpmaddwd %ymm4, %ymm5, %ymm5
+         vpaddd %ymm5, %ymm1, %ymm1
+         vpmovzxbw ($3, $8, 1), %ymm5
+         vpmaddwd %ymm4, %ymm5, %ymm5
+         vpaddd %ymm5, %ymm2, %ymm2
+         vpmovzxbw ($4, $8, 1), %ymm5
+         vpmaddwd %ymm4, %ymm5, %ymm5
+         vpaddd %ymm5, %ymm3, %ymm3
+         vextracti128 $$1, %ymm0, %xmm5
+         vpaddd %xmm5, %xmm0, %xmm0
+         vpshufd $$0x4E, %xmm0, %xmm5
+         vpaddd %xmm5, %xmm0, %xmm0
+         vpshufd $$0xB1, %xmm0, %xmm5
+         vpaddd %xmm5, %xmm0, %xmm0
+         vmovd %xmm0, 0($7)
+         vextracti128 $$1, %ymm1, %xmm5
+         vpaddd %xmm5, %xmm1, %xmm1
+         vpshufd $$0x4E, %xmm1, %xmm5
+         vpaddd %xmm5, %xmm1, %xmm1
+         vpshufd $$0xB1, %xmm1, %xmm5
+         vpaddd %xmm5, %xmm1, %xmm1
+         vmovd %xmm1, 4($7)
+         vextracti128 $$1, %ymm2, %xmm5
+         vpaddd %xmm5, %xmm2, %xmm2
+         vpshufd $$0x4E, %xmm2, %xmm5
+         vpaddd %xmm5, %xmm2, %xmm2
+         vpshufd $$0xB1, %xmm2, %xmm5
+         vpaddd %xmm5, %xmm2, %xmm2
+         vmovd %xmm2, 8($7)
+         vextracti128 $$1, %ymm3, %xmm5
+         vpaddd %xmm5, %xmm3, %xmm3
+         vpshufd $$0x4E, %xmm3, %xmm5
+         vpaddd %xmm5, %xmm3, %xmm3
+         vpshufd $$0xB1, %xmm3, %xmm5
+         vpaddd %xmm5, %xmm3, %xmm3
+         vmovd %xmm3, 12($7)
+         vzeroupper"
+            : "=&r"(idx)
+            : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr), "r"(tail_off), "r"(mask)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
   end
 end

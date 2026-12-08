@@ -49,7 +49,9 @@ dispatch trace (P1-2) landed in Phase B (B0 to B17), recorded in `CHANGELOG.md`.
 
 ## P2 — Consistency and release hygiene
 
-No P2 items are open.
+| Item | Evidence / location | Fix |
+| --- | --- | --- |
+| `Auto` runs no vector gemv kernel from 16 to 31 columns on CPUs with AVX-VNNI but not AVX512-VNNI | `gemv_u8_i8_i32` selects the AVX-VNNI set by CPU, and its kernel starts at 32 columns, so `Auto` runs the scalar loop there; the AVX2 widening kernel, with its `_tail` form, would cover 16-31. Under `SIMD_DISABLE_FEATURES=avx512` a Xeon 6973P-C took 253.8 ns at 64x31, where the AVX2 path took 0.44-0.45 of the scalar loop's time on Zen 3 and Zen 4 (`docs/BENCHMARKS.md`). Reproduce with `SIMD_DISABLE_FEATURES=avx512 crystal run --release examples/benchmark.cr` against `SIMD_DISABLE_FEATURES=avx512,avxvnni` on an AVX-VNNI CPU, at gemv 64x24 | Under `Auto`, run the AVX2 kernel from 16 to 31 columns where the AVX-VNNI set is selected; update `dot_select`'s trace and the explicit-tier ladder; measure on CI's Xeon and Zen 5 runners |
 
 ## P2-B — AArch64 extensions the hardware has but the library does not use
 

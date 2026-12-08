@@ -637,10 +637,14 @@ module SIMD::Quant
     # `_tail_` kernels, chosen here once per call: in the 4-row path from
     # `GEMV_MASKED_MIN` columns after a 64-column block, or from
     # `DOT_MASKED_MIN` below 64; in the one-row path from `DOT_MASKED_MIN`.
+    # The AVX-VNNI and AVX2 4-row kernels' `_tail` forms add one block that
+    # ends at column `k`, from `GEMV_MASKED_MIN` columns past a full block.
     out4 = StaticArray(Int32, 4).new(0_i32)
     rest = k & 63
     masked4 = rest >= (k >= 64 ? GEMV_MASKED_MIN : DOT_MASKED_MIN)
     masked1 = rest >= DOT_MASKED_MIN
+    masked_vnni = k >= 32 && (k & 31) >= GEMV_MASKED_MIN
+    masked_avx2 = k >= 16 && (k & 15) >= GEMV_MASKED_MIN
 
     r = 0
     while r + 4 <= m
@@ -667,12 +671,22 @@ module SIMD::Quant
           end
         when TIER_AVX_VNNI
           vl = (k & ~31).to_i64
-          SIMD::X86::Quant.gemv4_u8_i8_avx_vnni(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
-          done = vl.to_i32
+          if masked_vnni
+            SIMD::X86::Quant.gemv4_u8_i8_avx_vnni_tail(a0, a1, a2, a3, x_ptr, vl, k & 31, out4.to_unsafe)
+            done = k
+          else
+            SIMD::X86::Quant.gemv4_u8_i8_avx_vnni(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
+            done = vl.to_i32
+          end
         when TIER_AVX2
           vl = (k & ~15).to_i64
-          SIMD::X86::Quant.gemv4_u8_i8_avx2(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
-          done = vl.to_i32
+          if masked_avx2
+            SIMD::X86::Quant.gemv4_u8_i8_avx2_tail(a0, a1, a2, a3, x_ptr, vl, k & 15, out4.to_unsafe)
+            done = k
+          else
+            SIMD::X86::Quant.gemv4_u8_i8_avx2(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
+            done = vl.to_i32
+          end
         when TIER_SSE2
           vl = (k & ~7).to_i64
           SIMD::X86::Quant.gemv4_u8_i8_sse2(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
