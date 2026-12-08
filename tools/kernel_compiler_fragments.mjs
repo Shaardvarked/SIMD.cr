@@ -17,8 +17,10 @@
 //            fragment is non-empty text ending in a newline, no other
 //            directory under src/ contains *.crfrag files, every fragment
 //            declares a `# reads:` / `# emits:` contract header matching what
-//            it actually consumes and defines, and no fragment reads a
-//            macro-local name that nothing earlier defines.
+//            it actually consumes and defines, no fragment reads a
+//            macro-local name that nothing earlier defines, and every
+//            fragment parses (the parse probe, below: it runs
+//            `crystal tool format`, so --check needs crystal on the PATH).
 // --interfaces
 //            prints the derived per-fragment contract (reads from earlier
 //            fragments, emits consumed by later ones) and any unresolved read,
@@ -36,7 +38,7 @@
 import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'node:url';
-import {execFileSync} from 'child_process';
+import {execFileSync, spawnSync} from 'child_process';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const compilers = [
@@ -414,12 +416,12 @@ function scanFragment(text, stack) {
       if (kw[1] === 'for') {
         const m = clean.match(/^\s*for\s+([A-Za-z_][\w,\s]*)\s+in\b/);
         const vars = m ? m[1].split(',').map(s => s.trim()).filter(Boolean) : [];
-        stack.push(vars);
+        stack.push({kind: 'for', vars});
         for (const v of vars) ownLoopVars.add(v);
       } else if (kw[1] === 'end') {
         if (stack.length) stack.pop();
       } else {
-        stack.push([]);
+        stack.push({kind: kw[1], vars: []});
       }
     }
     // `{ |a, b| ... }` block parameters are scoped to the tag.
@@ -480,7 +482,7 @@ function scanFragment(text, stack) {
   // Loop bindings this fragment leaves open for later fragments to consume.
   const leftOpen = new Set();
   for (let i = stackStart; i < stack.length; i++)
-    for (const v of stack[i]) leftOpen.add(v);
+    for (const v of stack[i].vars) leftOpen.add(v);
   return {reads, provides, leftOpen};
 }
 
@@ -559,7 +561,9 @@ function analyze(c) {
   const provider = new Map();
   const stack = [];
   for (const f of frags) {
+    f.startStack = stack.map(frame => ({...frame}));
     f.scan = scanFragment(f.text, stack);
+    f.endDepth = stack.length;
     f.declared = declaredContract(f.text);
     f.reads = new Set();
     f.from = new Map();
@@ -582,6 +586,59 @@ function analyze(c) {
     frags[i].emits = consumed;
   }
   return {key: c.key, stub: c.stub, params, frags};
+}
+
+// The parse probe. Crystal parses the pasted compiler only when a program
+// expands it, and reports a syntax error as a line of the whole expansion.
+// Each fragment is wrapped in a macro definition that opens the blocks open
+// where it starts (a `for` with its loop variables, an `if` or `unless`, so
+// an `{% else %}` stays legal) and closes those it leaves open; one
+// `crystal tool format` run parses every wrapper, and its first error names
+// the fragment and line. The parser checks every `{% %}` and `{{ }}` and the
+// block structure. It does not parse the Crystal text between tags, which
+// the real expansion parses as code; a compile still catches errors there.
+function probeSource(list) {
+  const lines = [];
+  const where = [];
+  const opener = f => (f.kind === 'for' ? `{% for ${f.vars.length ? f.vars.join(', ') : '_probe'} in [] of Nil %}` : f.kind === 'unless' ? '{% unless false %}' : '{% if true %}');
+  let k = 0;
+  for (const a of list)
+    for (const f of a.frags) {
+      lines.push(`macro __fragment_probe_${k++}`);
+      where.push(`${f.rel} (wrapper)`);
+      for (const frame of f.startStack) {
+        lines.push(opener(frame));
+        where.push(`${f.rel} (a block open where it starts)`);
+      }
+      const text = f.text.endsWith('\n') ? f.text.slice(0, -1) : f.text;
+      text.split('\n').forEach((l, i) => {
+        lines.push(l);
+        where.push(`${f.rel}:${i + 1}`);
+      });
+      for (let d = 0; d < f.endDepth; d++) {
+        lines.push('{% end %}');
+        where.push(`${f.rel} (end: closing the blocks it leaves open)`);
+      }
+      lines.push('end');
+      where.push(`${f.rel} (end of fragment)`);
+    }
+  return {text: lines.join('\n') + '\n', where};
+}
+
+function parseProbe(list) {
+  const {text, where} = probeSource(list);
+  let r;
+  try {
+    r = spawnSync('crystal', ['tool', 'format', '-'], {input: text, encoding: 'utf8', maxBuffer: 1 << 26});
+  } catch (err) {
+    return [`parse probe: cannot run crystal (${err.message})`];
+  }
+  if (r.error) return [`parse probe: cannot run crystal (${r.error.message})`];
+  if (r.status === 0) return [];
+  const msg = (r.stderr || r.stdout || '').trim().split('\n')[0];
+  const m = /STDIN:(\d+):(\d+)/.exec(msg);
+  const at = m ? where[Number(m[1]) - 1] ?? `probe line ${m[1]}` : 'unknown line';
+  return [`${at}${m ? `, column ${m[2]}` : ''}: ${msg.replace(/^syntax error in '[^']*': /, '')} (parse probe)`];
 }
 
 function printInterfaces(list) {
@@ -608,6 +665,7 @@ function joined(c) {
 
 const [mode, arg] = process.argv.slice(2);
 const errors = check({headers: mode !== '--interfaces'});
+if (mode === '--check' && !errors.length) errors.push(...parseProbe(compilers.map(analyze)));
 for (const w of warnings) console.error(`WARN ${w}`);
 if (errors.length) {
   for (const e of errors) console.error(e);

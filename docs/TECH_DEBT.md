@@ -49,7 +49,8 @@ open the files to follow the pipeline rather than click through it.
 
 **Guardrails that exist.** `--check` (existence, stub listing, sort order,
 LF-only, a string/comment-aware scan for unterminated `{%` tags and net nesting
-depth, contract-header coverage, and unresolved reads), `--interfaces` (the
+depth, contract-header coverage, unresolved reads, and a parse probe that names
+the fragment and line of a syntax error in any macro tag), `--interfaces` (the
 derived per-fragment contract and any read that resolves to nothing), `--join`
 (the single-file form, for grepping and diffing), `--compare REV` (byte-for-byte
 against a historical revision). See
@@ -60,11 +61,12 @@ for how the contracts are derived and enforced.
 *before* adding the file. Do not add a `.crfrag` directory outside the three
 compiler folders — `--check` rejects it.
 
-**What can still be improved** — queued as P2-A in [TRIAGE.md](TRIAGE.md): spike
-a per-fragment parse probe on top of the nesting depth `--check` already
-computes. Declaring the contracts, deriving them automatically, highlighting
+**What has been improved.** Declaring the contracts, deriving them
+automatically, the per-fragment parse probe in `--check`, highlighting
 `.crfrag` as Crystal in VS Code, and publishing `--join` output as the
-`joined-compilers` CI artifact are done.
+`joined-compilers` CI artifact. Nothing further is queued; errors in the
+Crystal text between tags still surface only when a program expands the
+compiler, located with `--locate`.
 
 **Rejected alternatives, and why.** Upstreaming a compile-time-IR primitive to
 Crystal would dissolve the problem, but it is not this project's to schedule —

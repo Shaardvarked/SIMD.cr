@@ -54,40 +54,6 @@ dispatch trace (P1-2) landed in Phase B (B0 to B17), recorded in `CHANGELOG.md`.
 | `docs/BENCHMARKS.md` has no x86-64 numbers | Only an Apple M5 Pro environment header is recorded | Collect SSE2/AVX2/AVX-512 rows on real x86 hardware with the same header; explicit `AVX2` and `AVX512` now compare the two tiers per call |
 | `dot_i8_i8` from 16 to 63 bytes on AArch64 | `Auto` runs the widening NEON kernel there, and on the Apple M5 Pro it took about 1.15x the `Scalar` backend's compiled loop at every DotProd/I8MM mask (`docs/BENCHMARKS.md`, "Without I8MM") | Measure on Linux ARM64 (`ubuntu-24.04-arm`); if the compiled loop wins there too, run `Scalar` below 64 bytes for `dot_i8_i8` |
 
-## P2-A — Remaining `.crfrag` ergonomics
-
-The concatenation itself is forced by Crystal macro semantics and is not up for
-redesign — see [TECH_DEBT.md](TECH_DEBT.md) item 1 for why no alternative exists.
-
-Contract headers and their automatic derivation have landed: all 37 fragments
-declare `# reads:` / `# emits:`, `--interfaces` prints the derived contract, and
-`--check` fails on a missing header, an omitted name, or a read that resolves to
-nothing. See
-[ARCHITECTURE.md](ARCHITECTURE.md#fragment-contracts-what-each-phase-reads-and-emits)
-for the derivation rules. The editor association and the `--join` CI artifact
-have landed too; what remains is the parse-probe spike below.
-
-### P2-A2. Spike: per-fragment parse probe
-
-**Idea, not yet a plan.** The `--interfaces` scanner already carries the
-`{% for %}` / `{% if %}` block stack across fragment boundaries, so it knows both
-how many `{% end %}` a fragment leaves open and which loop variables are still
-bound when it ends — currently three of them: `ir` (opened by `30_parse_ops`),
-`node` (`60_lower_setup`) and `mode` (float `40_registers`).
-Synthesizing a wrapper — openers binding exactly those names for the depth a
-fragment starts at, closers for what it leaves open — and running
-`crystal tool format` over it could catch a syntax error in one fragment instead
-of at the end of a 4,500-line expansion.
-
-**Risk.** A synthesized opener binds a name with no real collection behind it, so
-the formatter may accept text that would not expand, and it is not yet clear that
-`crystal tool format` parses macro bodies strictly enough to be worth wiring in.
-Time-box the spike; if it is noisy, drop it and record the negative result in
-`TECH_DEBT.md` item 1 so nobody retries it blind.
-
-**Done when:** either the probe runs clean across all 37 fragments and is wired
-into `--check`, or the spike's negative result is written down.
-
 ## P2-B — AArch64 extensions the hardware has but the library does not use
 
 ### P2-B2. Spike: SME/SME2 for matrix-shaped operations
@@ -121,8 +87,9 @@ accumulation order differs. A new tier's kernels must also report under
   (`TECH_DEBT.md` item 2). Trigger: adding AVX10 or SVE2, or a second LLVM
   encoding regression.
 
-The `.crfrag` pipeline is deliberately *not* listed here. It has no exit path —
-only the legibility work in P2-A.
+The `.crfrag` pipeline is deliberately *not* listed here. It has no exit path,
+and its legibility work (contract headers, `--interfaces`, the parse probe in
+`--check`) is done; `TECH_DEBT.md` item 1 records it.
 
 ---
 
