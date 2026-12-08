@@ -57,7 +57,7 @@ jobs:
           python3 - << 'PYEOF'
           import glob, os, re, sys
 
-          files = ["README.md", "CHANGELOG.md"] + sorted(glob.glob("docs/*.md"))
+          files = ["README.md", "CHANGELOG.md"] + sorted(glob.glob("docs/*.md")) + sorted(glob.glob("docs/reports/*.md"))
 
           def strip_fenced_code(text):
             out = []

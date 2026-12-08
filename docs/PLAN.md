@@ -1,13 +1,14 @@
 # Current Execution Plan: x86 tier layout and explicit-tier dispatch
 
-> **Status: Phase B complete. R0, A0, Phase A (all 12 domains split by tier,
-> each a pure move), B0–B14, S0 (the SVE backend, D12) and S1 (the SVE
-> pilot: go for `exp_f32`, no-go for softmax's other passes) are on `main`;
-> B3, the utf8 pilot, changed D8's call-site pattern (the trace runs out of
-> line). B15 (Track 1), B16 (compile_family) and B17 (the final contract:
-> `CPU.resolve` loses `exact:`, `Backend#family` stays because `resolve`
-> returns it) are done on their branches; B15 and B16 add no SVE rung. What
-> remains is landing them (D11) and the [completion report](#completion-report).**
+> **Status: complete. R0, A0, Phase A (all 12 domains split by tier, each a
+> pure move), B0–B17, S0 (the SVE backend, D12) and S1 (the SVE pilot: go
+> for `exp_f32`, no-go for softmax's other passes) are on `main`, the last at
+> `6e3c766`. B3, the utf8 pilot, changed D8's call-site pattern (the trace
+> runs out of line); B17 kept `Backend#family`, because `CPU.resolve` returns
+> it. The [completion report](reports/2026-12-x86-tiers.md) lists the PRs and
+> their CI runs, the evidence per stack, and what was deferred. The D9 remote
+> report was not run for any Phase B stack. Next: rewrite this file for the
+> next block ([Later blocks](#later-blocks)).**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
