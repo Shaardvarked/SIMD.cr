@@ -103,6 +103,7 @@ Linux ones, so on other hosts they are covered at push time.
 | Fast | `crystal build --no-codegen examples/demo.cr` | Any edit to `src/` |
 | Cross-arch | `crystal build --no-codegen --target x86_64-unknown-linux-gnu examples/demo.cr` | Any edit to x86 backends or compiler fragments — an aarch64 host never compiles them |
 | Format | `crystal tool format --check src spec examples tools` | Always |
+| Asm clobbers | `python3 tools/check_vzeroupper_clobbers.py` | Any x86 inline-asm edit: an asm block that ends in `vzeroupper` must clobber every one of ymm0-ymm15 (zmm0-zmm15 in AVX-512 code), since it zeroes their upper halves; CI's `verify` job runs it |
 | Fragments | `node tools/kernel_compiler_fragments.mjs --check` | Any `.crfrag` edit |
 | Inventory | `bash tools/verify_spec_inventory.sh` | Adding or removing a spec file |
 | Suite | `SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings` | Any behavior change; compare against the known-red baseline above |
