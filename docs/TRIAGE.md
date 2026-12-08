@@ -45,24 +45,24 @@ No P0 items are open.
 ### P1-1. Per-call AVX-512 for ready-made operations
 
 Today `Backend::AVX512` on a ready-made op resolves to the AVX2 *family* and
-runs the AVX2 kernel, because 64 of the 103 `@[TargetFeature("+avx512...")]`
+runs the AVX2 kernel, because 46 of the 103 `@[TargetFeature("+avx512...")]`
 methods are gated inside each dispatcher's `when .auto?` branch. Accepted,
 validated, silently downgraded — the wart documented in
-[TECH_DEBT.md](TECH_DEBT.md) item 3. UTF-8 validation (the Phase B pilot) and
-all of `SIMD::Math`, RMSNorm and LayerNorm included, no longer do: their
-explicit backends run their own tier's kernels.
+[TECH_DEBT.md](TECH_DEBT.md) item 3. UTF-8 validation (the Phase B pilot),
+all of `SIMD::Math` (RMSNorm and LayerNorm included), and `SIMD::FP16` and
+`SIMD::BF16` no longer do: their explicit backends run their own tier's
+kernels.
 
 Work is concentrated, so do it highest-density first, one domain per PR:
 
 | Domain file | AVX-512 methods | Domain file | AVX-512 methods |
 | --- | ---: | --- | ---: |
-| `backends/x86/avx512/half_float.cr` | 18 | `backends/x86/avx512/quant.cr` | 6 |
-| `backends/x86/avx512/distances.cr` | 10 | `backends/x86/avx512/clmul.cr` | 3 |
-| `backends/x86/avx512/linalg.cr` | 10 | `backends/x86/avx512/base64.cr` | 2 |
-| `backends/x86/avx512/compress.cr` | 8 | `backends/x86/avx512/json.cr` | 1 |
-| `backends/x86/avx512/complex.cr` | 6 | | |
+| `backends/x86/avx512/distances.cr` | 10 | `backends/x86/avx512/quant.cr` | 6 |
+| `backends/x86/avx512/linalg.cr` | 10 | `backends/x86/avx512/clmul.cr` | 3 |
+| `backends/x86/avx512/compress.cr` | 8 | `backends/x86/avx512/base64.cr` | 2 |
+| `backends/x86/avx512/complex.cr` | 6 | `backends/x86/avx512/json.cr` | 1 |
 
-The first five domains cover 52 of the remaining 64 methods.
+The first five domains cover 40 of the remaining 46 methods.
 
 **Per-domain fix.** [PLAN.md](PLAN.md)'s Phase B procedure: every explicit
 backend runs the best kernel at or below its tier, at every length (D4),

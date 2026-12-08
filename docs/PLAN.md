@@ -1,11 +1,11 @@
 # Current Execution Plan: x86 tier layout and explicit-tier dispatch
 
 > **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
-> pure move), B0–B4, S0 (the SVE backend, D12) and S1 (the SVE pilot: go for
-> `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the utf8
-> pilot, changed D8's call-site pattern (the trace runs out of line). B5
-> (norm) is done on its branch, with no SVE rung: its passes are the shapes
-> S1 dropped. B6 (half_float) is next.**
+> pure move), B0–B5, S0 (the SVE backend, D12) and S1 (the SVE pilot: go
+> for `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the
+> utf8 pilot, changed D8's call-site pattern (the trace runs out of line).
+> B6 (half_float) is done on its branch, with no SVE rung. B7 (distances) is
+> next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -1215,6 +1215,14 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   N2); the scale and affine passes are elementwise, like softmax's sub and
   scale passes (SVE slower than NEON on N2). Explicit `SVE` runs the NEON
   kernels.
+- **B6 (half_float): no SVE rung, not measured.** The reductions accumulate
+  in `Float32`, the shape S1 dropped. The conversions and arithmetic are
+  elementwise, but their NEON kernels finish up to 7 elements with software
+  half-float conversion, so a `whilelt`-predicated tail is the one gain to
+  measure (FP16 `to_f32`, `from_f32` and `add` at 1 to 64 elements with odd
+  remainders, on N2 and V3). Measure a NEON alternative first: FEAT_FP16's
+  native 8-lane arithmetic (`arm_fp16?` is detected but unused). Explicit
+  `SVE` runs the NEON kernels.
 
 ### D10. Order
 

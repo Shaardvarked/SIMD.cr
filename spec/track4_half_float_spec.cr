@@ -1,11 +1,35 @@
 require "./spec_helper"
+require "./support/guard_page"
 
+# Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
+# included: an explicit backend runs the best kernel at or below its tier, at
+# every length (docs/PLAN.md D4).
 private def active_half_float_backends : Array(SIMD::Backend)
-  backends = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
-  backends << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
-  backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-  backends << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
-  backends
+  [SIMD::Backend::Auto] + explicit_backends
+end
+
+private def half_guard_slice(ptr : UInt8*, n : Int32, at_end : Bool, type : T.class) : Slice(T) forall T
+  bytes = n * sizeof(T)
+  Slice(T).new((at_end ? ptr - bytes : ptr).as(Pointer(T)), n)
+end
+
+# Three buffers that each start right after (at_end false) or end right
+# before (at_end true) an inaccessible page.
+private def with_half_guards(& : UInt8*, UInt8*, UInt8*, Bool ->)
+  SIMDTestSupport.with_guarded_start do |p1|
+    SIMDTestSupport.with_guarded_start do |p2|
+      SIMDTestSupport.with_guarded_start do |p3|
+        yield p1, p2, p3, false
+      end
+    end
+  end
+  SIMDTestSupport.with_guarded_end do |p1|
+    SIMDTestSupport.with_guarded_end do |p2|
+      SIMDTestSupport.with_guarded_end do |p3|
+        yield p1, p2, p3, true
+      end
+    end
+  end
 end
 
 private def assert_f32_bits_equal(actual : Float32, expected : Float32, context : String = "")
@@ -530,5 +554,45 @@ describe "P2-17: Direct scalar FP16 and BF16 conversion edge cases" do
     (qnan_b & 0x7FC0_u16).should eq(0x7FC0_u16)
     snan_b = SIMD::BF16.from_f32_scalar(0x7F80_0001_u32.unsafe_as(Float32))
     (snan_b & 0x7FC0_u16).should eq(0x7FC0_u16)
+  end
+end
+
+# The conversions and reductions beside guard pages at every backend, so the
+# kernels an explicit backend now runs below Auto's floors are checked on
+# every host; tools/track4_guard_pages.cr does the same on Linux under each
+# feature mask. The arithmetic has its own guarded cases in
+# track4_fp16_arith_spec.cr and track4_bf16_arith_spec.cr.
+describe "FP16 and BF16 conversions and reductions beside guard pages" do
+  it "never read or write past either end of their slices at any backend" do
+    lengths = (0..68).to_a + [127, 128, 129, 257]
+    with_half_guards do |p1, p2, p3, at_end|
+      lengths.each do |n|
+        f_src = half_guard_slice(p1, n, at_end, Float32)
+        h_a = half_guard_slice(p2, n, at_end, UInt16)
+        f_dst = half_guard_slice(p3, n, at_end, Float32)
+        h_b = half_guard_slice(p3, n, at_end, UInt16)
+        n.times { |i| f_src[i] = ((i % 19) - 9).to_f32 * 0.25_f32 }
+        {% for mod in %w(FP16 BF16) %}
+          want_h = Slice(UInt16).new(n, 0_u16)
+          SIMD::{{mod.id}}.from_f32(want_h, f_src, backend: SIMD::Backend::Scalar)
+          want_f = Slice(Float32).new(n, 0.0_f32)
+          SIMD::{{mod.id}}.to_f32(want_f, want_h, backend: SIMD::Backend::Scalar)
+          other = Slice(UInt16).new(n) { |i| SIMD::{{mod.id}}.from_f32_scalar(((i % 7) - 3).to_f32 * 0.5_f32) }
+          want_dot = SIMD::{{mod.id}}.dot_f32(want_h, other, backend: SIMD::Backend::Scalar)
+          want_l2 = SIMD::{{mod.id}}.l2_squared_f32(want_h, other, backend: SIMD::Backend::Scalar)
+
+          active_half_float_backends.each do |backend|
+            context = "{{mod.id}} n=#{n} at_end=#{at_end} backend=#{backend}"
+            SIMD::{{mod.id}}.from_f32(h_a, f_src, backend: backend)
+            h_a.should eq(want_h), "#{context}: from_f32"
+            SIMD::{{mod.id}}.to_f32(f_dst, h_a, backend: backend)
+            f_dst.should eq(want_f), "#{context}: to_f32"
+            other.each_with_index { |v, i| h_b[i] = v }
+            assert_f32_close(SIMD::{{mod.id}}.dot_f32(h_a, h_b, backend: backend), want_dot, context: "#{context}: dot_f32")
+            assert_f32_close(SIMD::{{mod.id}}.l2_squared_f32(h_a, h_b, backend: backend), want_l2, context: "#{context}: l2_squared_f32")
+          end
+        {% end %}
+      end
+    end
   end
 end

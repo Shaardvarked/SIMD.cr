@@ -12,22 +12,28 @@ module ExplicitTier
   # missing here is a violation: a new kernel name is placed in a tier before
   # any row may name it.
   SUFFIX_TIERS = {
-    "scalar"       => 0,
-    "sse2"         => 1,
-    "ssse3"        => 2,
-    "sse41"        => 2,
-    "avx2"         => 3,
-    "avx2_fma"     => 3,
-    "avx2_vnni"    => 3,
-    "avx512"       => 4,
-    "avx512_ext"   => 4,
-    "avx512_fma"   => 4,
-    "avx512_vnni"  => 4,
-    "neon"         => 1,
-    "neon_dotprod" => 1,
-    "neon_i8mm"    => 1,
-    "sve"          => 2,
-    "sve2"         => 2,
+    "scalar"        => 0,
+    "sse2"          => 1,
+    "ssse3"         => 2,
+    "sse41"         => 2,
+    "avx2"          => 3,
+    "avx2_f16c"     => 3,
+    "avx2_f16c_fma" => 3,
+    "avx2_fma"      => 3,
+    "avx2_vnni"     => 3,
+    "f16c_128"      => 3, # 128-bit VEX F16C: F16C is a tier-3 feature (D4)
+    "avx512"        => 4,
+    "avx512_ext"    => 4,
+    "avx512_fma"    => 4,
+    "avx512_vnni"   => 4,
+    "avx512bf16"    => 4,
+    "avx512fp16"    => 4,
+    "neon"          => 1,
+    "neon_dotprod"  => 1,
+    "neon_i8mm"     => 1,
+    "bf16"          => 1, # AArch64 FEAT_BF16 (bfcvtn, bfdot)
+    "sve"           => 2,
+    "sve2"          => 2,
   }
 
   # One kernel of a dispatch ladder; a row lists them in the dispatcher's
@@ -402,6 +408,124 @@ private def norm_rows : Array(ExplicitTier::OpRow)
   rows
 end
 
+# Half floats (src/simd/half_float.cr, docs/API.md): SIMD::FP16 and
+# SIMD::BF16, one selection point per operation. Auto takes every kernel from
+# one block of its width. On x86-64, FP16 has no kernel without F16C, a
+# tier-3 feature (D4): AVX-512F (`avx512`) from 16 elements converts and
+# reduces, AVX512-FP16 (`avx512fp16`) from 32 does the arithmetic, AVX2+F16C
+# (with FMA for the reductions and `fma`) runs from 8, and 128-bit F16C
+# (`f16c_128`) from 4 for the conversions and arithmetic. BF16 runs AVX-512F
+# (`avx512`: `to_f32`, `l2_squared_f32`) or AVX512-BF16 (`avx512bf16`: the
+# rest; `dot_f32` from 32) from 16, AVX2 (with FMA for `dot_f32`,
+# `l2_squared_f32` and `fma`) from 8, and SSE2 from 4. On AArch64 every
+# operation runs NEON from 8, and BF16's `from_f32` and `dot_f32` first take
+# FEAT_BF16 (`bf16`) from 8. Every kernel finishes its own tail and returns
+# Nil or a reduction, so no event carries `done` (D8); each runs `n // w`
+# full blocks first, so at the long length every kernel runs at least two.
+# Every operation returns before dispatch on empty input.
+private def half_rung(suffix : String, tier : Int32, w : Int32, predicate : Proc(Bool)) : ExplicitTier::Rung
+  ExplicitTier::Rung.new(suffix, tier, predicate, w, auto_min: w)
+end
+
+# FP16's ladder below its tier-4 kernel. `fma` adds AVX2+F16C+FMA (the
+# reductions and `fma`); `narrow` adds 128-bit F16C (the conversions and the
+# arithmetic).
+private def fp16_rungs(top : ExplicitTier::Rung, fma : Bool, narrow : Bool) : Array(ExplicitTier::Rung)
+  rungs = [top]
+  rungs << half_rung("avx2_f16c_fma", 3, 8, -> { SIMD::CPU.f16c_fma? }) if fma
+  rungs << half_rung("avx2_f16c", 3, 8, -> { SIMD::CPU.f16c_avx2? })
+  rungs << half_rung("f16c_128", 3, 4, -> { SIMD::CPU.f16c? }) if narrow
+  rungs << half_rung("neon", 1, 8, -> { SIMD::CPU.features.neon? })
+  rungs
+end
+
+# BF16's ladder below its tier-4 kernel. `fma` adds AVX2+FMA (`dot_f32`,
+# `l2_squared_f32`, `fma`); `arm_bf16` adds FEAT_BF16 (`from_f32`, `dot_f32`).
+private def bf16_rungs(top : ExplicitTier::Rung, fma : Bool, arm_bf16 : Bool) : Array(ExplicitTier::Rung)
+  rungs = [top]
+  rungs << half_rung("avx2_fma", 3, 8, -> { SIMD::CPU.fma? }) if fma
+  rungs << half_rung("avx2", 3, 8, -> { SIMD::CPU.features.avx2? })
+  rungs << half_rung("sse2", 1, 4, -> { SIMD::CPU.features.sse2? })
+  rungs << half_rung("bf16", 1, 8, -> { SIMD::CPU.arm_bf16? }) if arm_bf16
+  rungs << half_rung("neon", 1, 8, -> { SIMD::CPU.features.neon? })
+  rungs
+end
+
+private def half_input_f32(n : Int32) : Slice(Float32)
+  Slice(Float32).new(n) { |i| 0.25_f32 + (i % 13).to_f32 * 0.125_f32 }
+end
+
+private def fp16_input(n : Int32) : Slice(UInt16)
+  Slice(UInt16).new(n) { |i| SIMD::FP16.from_f32_scalar(0.25_f32 + (i % 13).to_f32 * 0.125_f32) }
+end
+
+private def bf16_input(n : Int32) : Slice(UInt16)
+  Slice(UInt16).new(n) { |i| SIMD::BF16.from_f32_scalar(0.25_f32 + (i % 13).to_f32 * 0.125_f32) }
+end
+
+private def half_rows : Array(ExplicitTier::OpRow)
+  avx512 = half_rung("avx512", 4, 16, -> { SIMD::CPU.avx512? })
+  fp16_ext = half_rung("avx512fp16", 4, 32, -> { SIMD::CPU.avx512_fp16? })
+  bf16_ext = half_rung("avx512bf16", 4, 16, -> { SIMD::CPU.avx512_bf16? })
+  bf16_dot = half_rung("avx512bf16", 4, 32, -> { SIMD::CPU.avx512_bf16? })
+  rows = [] of ExplicitTier::OpRow
+
+  rows << ExplicitTier::OpRow.new("FP16.to_f32", fp16_rungs(avx512, fma: false, narrow: true), ->(n : Int32, b : SIMD::Backend) {
+    SIMD::FP16.to_f32(Slice(Float32).new(n, 0.0_f32), fp16_input(n), backend: b)
+    nil
+  }, selects_empty: false)
+  rows << ExplicitTier::OpRow.new("FP16.from_f32", fp16_rungs(avx512, fma: false, narrow: true), ->(n : Int32, b : SIMD::Backend) {
+    SIMD::FP16.from_f32(Slice(UInt16).new(n, 0_u16), half_input_f32(n), backend: b)
+    nil
+  }, selects_empty: false)
+  rows << ExplicitTier::OpRow.new("FP16.dot_f32", fp16_rungs(avx512, fma: true, narrow: false), ->(n : Int32, b : SIMD::Backend) {
+    SIMD::FP16.dot_f32(fp16_input(n), fp16_input(n), backend: b)
+    nil
+  }, selects_empty: false)
+  rows << ExplicitTier::OpRow.new("FP16.l2_squared_f32", fp16_rungs(avx512, fma: true, narrow: false), ->(n : Int32, b : SIMD::Backend) {
+    SIMD::FP16.l2_squared_f32(fp16_input(n), fp16_input(n), backend: b)
+    nil
+  }, selects_empty: false)
+  {% for op in %w(add sub mul div) %}
+    rows << ExplicitTier::OpRow.new("FP16.{{op.id}}", fp16_rungs(fp16_ext, fma: false, narrow: true), ->(n : Int32, b : SIMD::Backend) {
+      SIMD::FP16.{{op.id}}(Slice(UInt16).new(n, 0_u16), fp16_input(n), fp16_input(n), backend: b)
+      nil
+    }, selects_empty: false)
+  {% end %}
+  rows << ExplicitTier::OpRow.new("FP16.fma", fp16_rungs(fp16_ext, fma: true, narrow: true), ->(n : Int32, b : SIMD::Backend) {
+    SIMD::FP16.fma(Slice(UInt16).new(n, 0_u16), fp16_input(n), fp16_input(n), fp16_input(n), backend: b)
+    nil
+  }, selects_empty: false)
+
+  rows << ExplicitTier::OpRow.new("BF16.to_f32", bf16_rungs(avx512, fma: false, arm_bf16: false), ->(n : Int32, b : SIMD::Backend) {
+    SIMD::BF16.to_f32(Slice(Float32).new(n, 0.0_f32), bf16_input(n), backend: b)
+    nil
+  }, selects_empty: false)
+  rows << ExplicitTier::OpRow.new("BF16.from_f32", bf16_rungs(bf16_ext, fma: false, arm_bf16: true), ->(n : Int32, b : SIMD::Backend) {
+    SIMD::BF16.from_f32(Slice(UInt16).new(n, 0_u16), half_input_f32(n), backend: b)
+    nil
+  }, selects_empty: false)
+  rows << ExplicitTier::OpRow.new("BF16.dot_f32", bf16_rungs(bf16_dot, fma: true, arm_bf16: true), ->(n : Int32, b : SIMD::Backend) {
+    SIMD::BF16.dot_f32(bf16_input(n), bf16_input(n), backend: b)
+    nil
+  }, selects_empty: false)
+  rows << ExplicitTier::OpRow.new("BF16.l2_squared_f32", bf16_rungs(avx512, fma: true, arm_bf16: false), ->(n : Int32, b : SIMD::Backend) {
+    SIMD::BF16.l2_squared_f32(bf16_input(n), bf16_input(n), backend: b)
+    nil
+  }, selects_empty: false)
+  {% for op in %w(add sub mul div) %}
+    rows << ExplicitTier::OpRow.new("BF16.{{op.id}}", bf16_rungs(bf16_ext, fma: false, arm_bf16: false), ->(n : Int32, b : SIMD::Backend) {
+      SIMD::BF16.{{op.id}}(Slice(UInt16).new(n, 0_u16), bf16_input(n), bf16_input(n), backend: b)
+      nil
+    }, selects_empty: false)
+  {% end %}
+  rows << ExplicitTier::OpRow.new("BF16.fma", bf16_rungs(bf16_ext, fma: true, arm_bf16: false), ->(n : Int32, b : SIMD::Backend) {
+    SIMD::BF16.fma(Slice(UInt16).new(n, 0_u16), bf16_input(n), bf16_input(n), bf16_input(n), backend: b)
+    nil
+  }, selects_empty: false)
+  rows
+end
+
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
   SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
 end
@@ -678,6 +802,16 @@ describe "explicit-tier oracle" do
 
     it "runs every explicit backend's best kernel at or below its tier, at every length" do
       norm_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
+    end
+  end
+
+  describe "FP16 and BF16" do
+    it "runs today's Auto ladder" do
+      half_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      half_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 

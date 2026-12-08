@@ -19,6 +19,11 @@
 # - R15/R8: Zero over-read past `src.size` and zero out-of-bounds write past `dst.size`.
 # - R16: `CPU.validate!(backend)`, `size < 0`, length match, `validate_writable!`, and `regions_overlap?`
 #   execute unconditionally before any `empty?` early return.
+#
+# Each operation selects one kernel per call. Auto takes each kernel from one block of its width;
+# an explicit backend runs the best kernel at or below its tier at every length (docs/PLAN.md D4).
+# F16C is an AVX2-tier feature, so explicit SSE2 and SSE41 run FP16 in Scalar. Under
+# SIMD_TRACE_DISPATCH=1 each call reports its kernel as `FP16.<op>` or `BF16.<op>`.
 
 require "./core"
 
@@ -107,60 +112,48 @@ module SIMD::FP16
     dptr = dst.to_unsafe
     sptr = src.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && n >= 16
-          SIMD::HalfFloatDetail.fp16_to_f32_avx512(dptr, sptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_to_f32_avx2_f16c(dptr, sptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_to_f32_f16c_128(dptr, sptr, n)
-        else
-          to_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.fp16_to_f32_neon(dptr, sptr, n)
-        else
-          to_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
+    return to_f32_traced(dptr, sptr, n, backend) if CPU.trace?
+    to_f32_by_tier(dptr, sptr, n, backend) { }
+  end
+
+  # `to_f32` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.to_f32_traced(dptr : Pointer(Float32), sptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    to_f32_by_tier(dptr, sptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("FP16.to_f32", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.to_f32_by_tier(dptr : Pointer(Float32), sptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && (exact || n >= 16)
+        yield "avx512"
+        SIMD::HalfFloatDetail.fp16_to_f32_avx512(dptr, sptr, n)
+      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
+        yield "avx2_f16c"
+        SIMD::HalfFloatDetail.fp16_to_f32_avx2_f16c(dptr, sptr, n)
+      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
+        yield "f16c_128"
+        SIMD::HalfFloatDetail.fp16_to_f32_f16c_128(dptr, sptr, n)
+      else
         to_f32_scalar_loop(dptr, sptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_to_f32_avx2_f16c(dptr, sptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_to_f32_f16c_128(dptr, sptr, n)
-        else
-          to_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.fp16_to_f32_neon(dptr, sptr, n)
+      else
         to_f32_scalar_loop(dptr, sptr, n)
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.fp16_to_f32_neon(dptr, sptr, n)
-        else
-          to_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% else %}
       to_f32_scalar_loop(dptr, sptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.from_f32(dst : Slice(UInt16), src : Slice(Float32), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -175,60 +168,48 @@ module SIMD::FP16
     dptr = dst.to_unsafe
     sptr = src.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && n >= 16
-          SIMD::HalfFloatDetail.fp16_from_f32_avx512(dptr, sptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_from_f32_avx2_f16c(dptr, sptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_from_f32_f16c_128(dptr, sptr, n)
-        else
-          from_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.fp16_from_f32_neon(dptr, sptr, n)
-        else
-          from_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
+    return from_f32_traced(dptr, sptr, n, backend) if CPU.trace?
+    from_f32_by_tier(dptr, sptr, n, backend) { }
+  end
+
+  # `from_f32` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.from_f32_traced(dptr : Pointer(UInt16), sptr : Pointer(Float32), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    from_f32_by_tier(dptr, sptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("FP16.from_f32", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.from_f32_by_tier(dptr : Pointer(UInt16), sptr : Pointer(Float32), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && (exact || n >= 16)
+        yield "avx512"
+        SIMD::HalfFloatDetail.fp16_from_f32_avx512(dptr, sptr, n)
+      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
+        yield "avx2_f16c"
+        SIMD::HalfFloatDetail.fp16_from_f32_avx2_f16c(dptr, sptr, n)
+      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
+        yield "f16c_128"
+        SIMD::HalfFloatDetail.fp16_from_f32_f16c_128(dptr, sptr, n)
+      else
         from_f32_scalar_loop(dptr, sptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_from_f32_avx2_f16c(dptr, sptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_from_f32_f16c_128(dptr, sptr, n)
-        else
-          from_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.fp16_from_f32_neon(dptr, sptr, n)
+      else
         from_f32_scalar_loop(dptr, sptr, n)
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.fp16_from_f32_neon(dptr, sptr, n)
-        else
-          from_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% else %}
       from_f32_scalar_loop(dptr, sptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.dot_f32(a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Float32
@@ -241,60 +222,49 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && n >= 16
-          SIMD::HalfFloatDetail.fp16_dot_f32_avx512(aptr, bptr, n)
-        elsif CPU.f16c_fma? && n >= 8
-          SIMD::HalfFloatDetail.fp16_dot_f32_avx2_f16c_fma(aptr, bptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_dot_f32_avx2_f16c(aptr, bptr, n)
-        else
-          dot_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.fp16_dot_f32_neon(aptr, bptr, n)
-        else
-          dot_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
+    return dot_f32_traced(aptr, bptr, n, backend) if CPU.trace?
+    dot_f32_by_tier(aptr, bptr, n, backend) { }
+  end
+
+  # `dot_f32` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.dot_f32_traced(aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Float32
+    ran = "scalar"
+    result = dot_f32_by_tier(aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("FP16.dot_f32", n, backend, ran)
+    result
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.dot_f32_by_tier(aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Float32
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && (exact || n >= 16)
+        yield "avx512"
+        SIMD::HalfFloatDetail.fp16_dot_f32_avx512(aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c_fma? && (exact || n >= 8)
+        yield "avx2_f16c_fma"
+        SIMD::HalfFloatDetail.fp16_dot_f32_avx2_f16c_fma(aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
+        yield "avx2_f16c"
+        SIMD::HalfFloatDetail.fp16_dot_f32_avx2_f16c(aptr, bptr, n)
+      else
         dot_f32_scalar_loop(aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c_fma? && n >= 8
-          SIMD::HalfFloatDetail.fp16_dot_f32_avx2_f16c_fma(aptr, bptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_dot_f32_avx2_f16c(aptr, bptr, n)
-        else
-          dot_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.fp16_dot_f32_neon(aptr, bptr, n)
+      else
         dot_f32_scalar_loop(aptr, bptr, n)
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.fp16_dot_f32_neon(aptr, bptr, n)
-        else
-          dot_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% else %}
       dot_f32_scalar_loop(aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.l2_squared_f32(a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Float32
@@ -307,60 +277,49 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && n >= 16
-          SIMD::HalfFloatDetail.fp16_l2_squared_f32_avx512(aptr, bptr, n)
-        elsif CPU.f16c_fma? && n >= 8
-          SIMD::HalfFloatDetail.fp16_l2_squared_f32_avx2_f16c_fma(aptr, bptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_l2_squared_f32_avx2_f16c(aptr, bptr, n)
-        else
-          l2_squared_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.fp16_l2_squared_f32_neon(aptr, bptr, n)
-        else
-          l2_squared_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
+    return l2_squared_f32_traced(aptr, bptr, n, backend) if CPU.trace?
+    l2_squared_f32_by_tier(aptr, bptr, n, backend) { }
+  end
+
+  # `l2_squared_f32` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.l2_squared_f32_traced(aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Float32
+    ran = "scalar"
+    result = l2_squared_f32_by_tier(aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("FP16.l2_squared_f32", n, backend, ran)
+    result
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.l2_squared_f32_by_tier(aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Float32
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && (exact || n >= 16)
+        yield "avx512"
+        SIMD::HalfFloatDetail.fp16_l2_squared_f32_avx512(aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c_fma? && (exact || n >= 8)
+        yield "avx2_f16c_fma"
+        SIMD::HalfFloatDetail.fp16_l2_squared_f32_avx2_f16c_fma(aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
+        yield "avx2_f16c"
+        SIMD::HalfFloatDetail.fp16_l2_squared_f32_avx2_f16c(aptr, bptr, n)
+      else
         l2_squared_f32_scalar_loop(aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c_fma? && n >= 8
-          SIMD::HalfFloatDetail.fp16_l2_squared_f32_avx2_f16c_fma(aptr, bptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_l2_squared_f32_avx2_f16c(aptr, bptr, n)
-        else
-          l2_squared_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.fp16_l2_squared_f32_neon(aptr, bptr, n)
+      else
         l2_squared_f32_scalar_loop(aptr, bptr, n)
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.fp16_l2_squared_f32_neon(aptr, bptr, n)
-        else
-          l2_squared_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% else %}
       l2_squared_f32_scalar_loop(aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   private def self.to_f32_scalar_loop(dst : Pointer(Float32), src : Pointer(UInt16), n : Int32) : Nil
@@ -438,64 +397,48 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_fp16? && n >= 32
-          SIMD::HalfFloatDetail.fp16_add_avx512fp16(dptr, aptr, bptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_add_avx2_f16c(dptr, aptr, bptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_add_f16c_128(dptr, aptr, bptr, n)
-        else
-          add_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.fp16_add_neon(dptr, aptr, bptr, n)
-        else
-          add_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
+    return add_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
+    add_by_tier(dptr, aptr, bptr, n, backend) { }
+  end
+
+  # `add` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.add_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    add_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("FP16.add", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.add_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_fp16? && (exact || n >= 32)
+        yield "avx512fp16"
+        SIMD::HalfFloatDetail.fp16_add_avx512fp16(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
+        yield "avx2_f16c"
+        SIMD::HalfFloatDetail.fp16_add_avx2_f16c(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
+        yield "f16c_128"
+        SIMD::HalfFloatDetail.fp16_add_f16c_128(dptr, aptr, bptr, n)
+      else
         add_scalar_loop(dptr, aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_add_avx2_f16c(dptr, aptr, bptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_add_f16c_128(dptr, aptr, bptr, n)
-        else
-          add_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_add_f16c_128(dptr, aptr, bptr, n)
-        else
-          add_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.fp16_add_neon(dptr, aptr, bptr, n)
-        else
-          add_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.fp16_add_neon(dptr, aptr, bptr, n)
+      else
+        add_scalar_loop(dptr, aptr, bptr, n)
+      end
+    {% else %}
       add_scalar_loop(dptr, aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.sub(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -507,64 +450,48 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_fp16? && n >= 32
-          SIMD::HalfFloatDetail.fp16_sub_avx512fp16(dptr, aptr, bptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_sub_avx2_f16c(dptr, aptr, bptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_sub_f16c_128(dptr, aptr, bptr, n)
-        else
-          sub_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.fp16_sub_neon(dptr, aptr, bptr, n)
-        else
-          sub_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
+    return sub_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
+    sub_by_tier(dptr, aptr, bptr, n, backend) { }
+  end
+
+  # `sub` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.sub_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    sub_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("FP16.sub", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.sub_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_fp16? && (exact || n >= 32)
+        yield "avx512fp16"
+        SIMD::HalfFloatDetail.fp16_sub_avx512fp16(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
+        yield "avx2_f16c"
+        SIMD::HalfFloatDetail.fp16_sub_avx2_f16c(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
+        yield "f16c_128"
+        SIMD::HalfFloatDetail.fp16_sub_f16c_128(dptr, aptr, bptr, n)
+      else
         sub_scalar_loop(dptr, aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_sub_avx2_f16c(dptr, aptr, bptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_sub_f16c_128(dptr, aptr, bptr, n)
-        else
-          sub_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_sub_f16c_128(dptr, aptr, bptr, n)
-        else
-          sub_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.fp16_sub_neon(dptr, aptr, bptr, n)
-        else
-          sub_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.fp16_sub_neon(dptr, aptr, bptr, n)
+      else
+        sub_scalar_loop(dptr, aptr, bptr, n)
+      end
+    {% else %}
       sub_scalar_loop(dptr, aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.mul(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -576,64 +503,48 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_fp16? && n >= 32
-          SIMD::HalfFloatDetail.fp16_mul_avx512fp16(dptr, aptr, bptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_mul_avx2_f16c(dptr, aptr, bptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_mul_f16c_128(dptr, aptr, bptr, n)
-        else
-          mul_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.fp16_mul_neon(dptr, aptr, bptr, n)
-        else
-          mul_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
+    return mul_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
+    mul_by_tier(dptr, aptr, bptr, n, backend) { }
+  end
+
+  # `mul` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.mul_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    mul_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("FP16.mul", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.mul_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_fp16? && (exact || n >= 32)
+        yield "avx512fp16"
+        SIMD::HalfFloatDetail.fp16_mul_avx512fp16(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
+        yield "avx2_f16c"
+        SIMD::HalfFloatDetail.fp16_mul_avx2_f16c(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
+        yield "f16c_128"
+        SIMD::HalfFloatDetail.fp16_mul_f16c_128(dptr, aptr, bptr, n)
+      else
         mul_scalar_loop(dptr, aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_mul_avx2_f16c(dptr, aptr, bptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_mul_f16c_128(dptr, aptr, bptr, n)
-        else
-          mul_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_mul_f16c_128(dptr, aptr, bptr, n)
-        else
-          mul_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.fp16_mul_neon(dptr, aptr, bptr, n)
-        else
-          mul_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.fp16_mul_neon(dptr, aptr, bptr, n)
+      else
+        mul_scalar_loop(dptr, aptr, bptr, n)
+      end
+    {% else %}
       mul_scalar_loop(dptr, aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.div(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -645,64 +556,48 @@ module SIMD::FP16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_fp16? && n >= 32
-          SIMD::HalfFloatDetail.fp16_div_avx512fp16(dptr, aptr, bptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_div_avx2_f16c(dptr, aptr, bptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_div_f16c_128(dptr, aptr, bptr, n)
-        else
-          div_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.fp16_div_neon(dptr, aptr, bptr, n)
-        else
-          div_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
+    return div_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
+    div_by_tier(dptr, aptr, bptr, n, backend) { }
+  end
+
+  # `div` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.div_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    div_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("FP16.div", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.div_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_fp16? && (exact || n >= 32)
+        yield "avx512fp16"
+        SIMD::HalfFloatDetail.fp16_div_avx512fp16(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
+        yield "avx2_f16c"
+        SIMD::HalfFloatDetail.fp16_div_avx2_f16c(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
+        yield "f16c_128"
+        SIMD::HalfFloatDetail.fp16_div_f16c_128(dptr, aptr, bptr, n)
+      else
         div_scalar_loop(dptr, aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_div_avx2_f16c(dptr, aptr, bptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_div_f16c_128(dptr, aptr, bptr, n)
-        else
-          div_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_div_f16c_128(dptr, aptr, bptr, n)
-        else
-          div_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.fp16_div_neon(dptr, aptr, bptr, n)
-        else
-          div_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.fp16_div_neon(dptr, aptr, bptr, n)
+      else
+        div_scalar_loop(dptr, aptr, bptr, n)
+      end
+    {% else %}
       div_scalar_loop(dptr, aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.fma(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), c : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -715,68 +610,51 @@ module SIMD::FP16
     bptr = b.to_unsafe
     cptr = c.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_fp16? && n >= 32
-          SIMD::HalfFloatDetail.fp16_fma_avx512fp16(dptr, aptr, bptr, cptr, n)
-        elsif CPU.f16c_fma? && n >= 8
-          SIMD::HalfFloatDetail.fp16_fma_avx2_f16c_fma(dptr, aptr, bptr, cptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_fma_avx2_f16c(dptr, aptr, bptr, cptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_fma_f16c_128(dptr, aptr, bptr, cptr, n)
-        else
-          fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.fp16_fma_neon(dptr, aptr, bptr, cptr, n)
-        else
-          fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-        end
-      {% else %}
+    return fma_traced(dptr, aptr, bptr, cptr, n, backend) if CPU.trace?
+    fma_by_tier(dptr, aptr, bptr, cptr, n, backend) { }
+  end
+
+  # `fma` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.fma_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), cptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    fma_by_tier(dptr, aptr, bptr, cptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("FP16.fma", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.fma_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), cptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_fp16? && (exact || n >= 32)
+        yield "avx512fp16"
+        SIMD::HalfFloatDetail.fp16_fma_avx512fp16(dptr, aptr, bptr, cptr, n)
+      elsif t >= 3 && CPU.f16c_fma? && (exact || n >= 8)
+        yield "avx2_f16c_fma"
+        SIMD::HalfFloatDetail.fp16_fma_avx2_f16c_fma(dptr, aptr, bptr, cptr, n)
+      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
+        yield "avx2_f16c"
+        SIMD::HalfFloatDetail.fp16_fma_avx2_f16c(dptr, aptr, bptr, cptr, n)
+      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
+        yield "f16c_128"
+        SIMD::HalfFloatDetail.fp16_fma_f16c_128(dptr, aptr, bptr, cptr, n)
+      else
         fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c_fma? && n >= 8
-          SIMD::HalfFloatDetail.fp16_fma_avx2_f16c_fma(dptr, aptr, bptr, cptr, n)
-        elsif CPU.f16c_avx2? && n >= 8
-          SIMD::HalfFloatDetail.fp16_fma_avx2_f16c(dptr, aptr, bptr, cptr, n)
-        elsif CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_fma_f16c_128(dptr, aptr, bptr, cptr, n)
-        else
-          fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.f16c? && n >= 4
-          SIMD::HalfFloatDetail.fp16_fma_f16c_128(dptr, aptr, bptr, cptr, n)
-        else
-          fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.fp16_fma_neon(dptr, aptr, bptr, cptr, n)
-        else
-          fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.fp16_fma_neon(dptr, aptr, bptr, cptr, n)
+      else
+        fma_scalar_loop(dptr, aptr, bptr, cptr, n)
+      end
+    {% else %}
       fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   private def self.add_scalar_loop(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
@@ -915,64 +793,48 @@ module SIMD::BF16
     dptr = dst.to_unsafe
     sptr = src.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && n >= 16
-          SIMD::HalfFloatDetail.bf16_to_f32_avx512(dptr, sptr, n)
-        elsif CPU.supported?(SIMD::Backend::AVX2) && n >= 8
-          SIMD::HalfFloatDetail.bf16_to_f32_avx2(dptr, sptr, n)
-        elsif CPU.supported?(SIMD::Backend::SSE2) && n >= 4
-          SIMD::HalfFloatDetail.bf16_to_f32_sse2(dptr, sptr, n)
-        else
-          to_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.bf16_to_f32_neon(dptr, sptr, n)
-        else
-          to_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
+    return to_f32_traced(dptr, sptr, n, backend) if CPU.trace?
+    to_f32_by_tier(dptr, sptr, n, backend) { }
+  end
+
+  # `to_f32` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.to_f32_traced(dptr : Pointer(Float32), sptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    to_f32_by_tier(dptr, sptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("BF16.to_f32", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.to_f32_by_tier(dptr : Pointer(Float32), sptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && (exact || n >= 16)
+        yield "avx512"
+        SIMD::HalfFloatDetail.bf16_to_f32_avx512(dptr, sptr, n)
+      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
+        yield "avx2"
+        SIMD::HalfFloatDetail.bf16_to_f32_avx2(dptr, sptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
+        yield "sse2"
+        SIMD::HalfFloatDetail.bf16_to_f32_sse2(dptr, sptr, n)
+      else
         to_f32_scalar_loop(dptr, sptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_to_f32_avx2(dptr, sptr, n)
-        elsif n >= 4
-          SIMD::HalfFloatDetail.bf16_to_f32_sse2(dptr, sptr, n)
-        else
-          to_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if n >= 4
-          SIMD::HalfFloatDetail.bf16_to_f32_sse2(dptr, sptr, n)
-        else
-          to_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_to_f32_neon(dptr, sptr, n)
-        else
-          to_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.bf16_to_f32_neon(dptr, sptr, n)
+      else
+        to_f32_scalar_loop(dptr, sptr, n)
+      end
+    {% else %}
       to_f32_scalar_loop(dptr, sptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.from_f32(dst : Slice(UInt16), src : Slice(Float32), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -987,68 +849,51 @@ module SIMD::BF16
     dptr = dst.to_unsafe
     sptr = src.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_bf16? && n >= 16
-          SIMD::HalfFloatDetail.bf16_from_f32_avx512bf16(dptr, sptr, n)
-        elsif CPU.supported?(SIMD::Backend::AVX2) && n >= 8
-          SIMD::HalfFloatDetail.bf16_from_f32_avx2(dptr, sptr, n)
-        elsif CPU.supported?(SIMD::Backend::SSE2) && n >= 4
-          SIMD::HalfFloatDetail.bf16_from_f32_sse2(dptr, sptr, n)
-        else
-          from_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.arm_bf16? && n >= 8
-          SIMD::HalfFloatDetail.bf16_from_f32_bf16(dptr, sptr, n)
-        elsif CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.bf16_from_f32_neon(dptr, sptr, n)
-        else
-          from_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
+    return from_f32_traced(dptr, sptr, n, backend) if CPU.trace?
+    from_f32_by_tier(dptr, sptr, n, backend) { }
+  end
+
+  # `from_f32` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.from_f32_traced(dptr : Pointer(UInt16), sptr : Pointer(Float32), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    from_f32_by_tier(dptr, sptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("BF16.from_f32", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.from_f32_by_tier(dptr : Pointer(UInt16), sptr : Pointer(Float32), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
+        yield "avx512bf16"
+        SIMD::HalfFloatDetail.bf16_from_f32_avx512bf16(dptr, sptr, n)
+      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
+        yield "avx2"
+        SIMD::HalfFloatDetail.bf16_from_f32_avx2(dptr, sptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
+        yield "sse2"
+        SIMD::HalfFloatDetail.bf16_from_f32_sse2(dptr, sptr, n)
+      else
         from_f32_scalar_loop(dptr, sptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_from_f32_avx2(dptr, sptr, n)
-        elsif n >= 4
-          SIMD::HalfFloatDetail.bf16_from_f32_sse2(dptr, sptr, n)
-        else
-          from_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if n >= 4
-          SIMD::HalfFloatDetail.bf16_from_f32_sse2(dptr, sptr, n)
-        else
-          from_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if CPU.arm_bf16? && n >= 8
-          SIMD::HalfFloatDetail.bf16_from_f32_bf16(dptr, sptr, n)
-        elsif n >= 8
-          SIMD::HalfFloatDetail.bf16_from_f32_neon(dptr, sptr, n)
-        else
-          from_f32_scalar_loop(dptr, sptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.arm_bf16? && (exact || n >= 8)
+        yield "bf16"
+        SIMD::HalfFloatDetail.bf16_from_f32_bf16(dptr, sptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.bf16_from_f32_neon(dptr, sptr, n)
+      else
+        from_f32_scalar_loop(dptr, sptr, n)
+      end
+    {% else %}
       from_f32_scalar_loop(dptr, sptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   # Computes F32-accumulated dot product over BFloat16 buffers with hardware-aligned
@@ -1063,72 +908,55 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_bf16? && n >= 32
-          SIMD::HalfFloatDetail.bf16_dot_f32_avx512bf16(aptr, bptr, n)
-        elsif CPU.fma? && n >= 8
-          SIMD::HalfFloatDetail.bf16_dot_f32_avx2_fma(aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::AVX2) && n >= 8
-          SIMD::HalfFloatDetail.bf16_dot_f32_avx2(aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::SSE2) && n >= 4
-          SIMD::HalfFloatDetail.bf16_dot_f32_sse2(aptr, bptr, n)
-        else
-          dot_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.arm_bf16? && n >= 8
-          SIMD::HalfFloatDetail.bf16_dot_f32_bf16(aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.bf16_dot_f32_neon(aptr, bptr, n)
-        else
-          dot_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
+    return dot_f32_traced(aptr, bptr, n, backend) if CPU.trace?
+    dot_f32_by_tier(aptr, bptr, n, backend) { }
+  end
+
+  # `dot_f32` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.dot_f32_traced(aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Float32
+    ran = "scalar"
+    result = dot_f32_by_tier(aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("BF16.dot_f32", n, backend, ran)
+    result
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.dot_f32_by_tier(aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Float32
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 32)
+        yield "avx512bf16"
+        SIMD::HalfFloatDetail.bf16_dot_f32_avx512bf16(aptr, bptr, n)
+      elsif t >= 3 && CPU.fma? && (exact || n >= 8)
+        yield "avx2_fma"
+        SIMD::HalfFloatDetail.bf16_dot_f32_avx2_fma(aptr, bptr, n)
+      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
+        yield "avx2"
+        SIMD::HalfFloatDetail.bf16_dot_f32_avx2(aptr, bptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
+        yield "sse2"
+        SIMD::HalfFloatDetail.bf16_dot_f32_sse2(aptr, bptr, n)
+      else
         dot_f32_scalar_loop(aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.fma? && n >= 8
-          SIMD::HalfFloatDetail.bf16_dot_f32_avx2_fma(aptr, bptr, n)
-        elsif n >= 8
-          SIMD::HalfFloatDetail.bf16_dot_f32_avx2(aptr, bptr, n)
-        elsif n >= 4
-          SIMD::HalfFloatDetail.bf16_dot_f32_sse2(aptr, bptr, n)
-        else
-          dot_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if n >= 4
-          SIMD::HalfFloatDetail.bf16_dot_f32_sse2(aptr, bptr, n)
-        else
-          dot_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if CPU.arm_bf16? && n >= 8
-          SIMD::HalfFloatDetail.bf16_dot_f32_bf16(aptr, bptr, n)
-        elsif n >= 8
-          SIMD::HalfFloatDetail.bf16_dot_f32_neon(aptr, bptr, n)
-        else
-          dot_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.arm_bf16? && (exact || n >= 8)
+        yield "bf16"
+        SIMD::HalfFloatDetail.bf16_dot_f32_bf16(aptr, bptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.bf16_dot_f32_neon(aptr, bptr, n)
+      else
+        dot_f32_scalar_loop(aptr, bptr, n)
+      end
+    {% else %}
       dot_f32_scalar_loop(aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.l2_squared_f32(a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Float32
@@ -1141,68 +969,52 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && n >= 16
-          SIMD::HalfFloatDetail.bf16_l2_squared_f32_avx512(aptr, bptr, n)
-        elsif CPU.fma? && n >= 8
-          SIMD::HalfFloatDetail.bf16_l2_squared_f32_avx2_fma(aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::AVX2) && n >= 8
-          SIMD::HalfFloatDetail.bf16_l2_squared_f32_avx2(aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::SSE2) && n >= 4
-          SIMD::HalfFloatDetail.bf16_l2_squared_f32_sse2(aptr, bptr, n)
-        else
-          l2_squared_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.bf16_l2_squared_f32_neon(aptr, bptr, n)
-        else
-          l2_squared_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
+    return l2_squared_f32_traced(aptr, bptr, n, backend) if CPU.trace?
+    l2_squared_f32_by_tier(aptr, bptr, n, backend) { }
+  end
+
+  # `l2_squared_f32` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.l2_squared_f32_traced(aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Float32
+    ran = "scalar"
+    result = l2_squared_f32_by_tier(aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("BF16.l2_squared_f32", n, backend, ran)
+    result
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.l2_squared_f32_by_tier(aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Float32
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && (exact || n >= 16)
+        yield "avx512"
+        SIMD::HalfFloatDetail.bf16_l2_squared_f32_avx512(aptr, bptr, n)
+      elsif t >= 3 && CPU.fma? && (exact || n >= 8)
+        yield "avx2_fma"
+        SIMD::HalfFloatDetail.bf16_l2_squared_f32_avx2_fma(aptr, bptr, n)
+      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
+        yield "avx2"
+        SIMD::HalfFloatDetail.bf16_l2_squared_f32_avx2(aptr, bptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
+        yield "sse2"
+        SIMD::HalfFloatDetail.bf16_l2_squared_f32_sse2(aptr, bptr, n)
+      else
         l2_squared_f32_scalar_loop(aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.fma? && n >= 8
-          SIMD::HalfFloatDetail.bf16_l2_squared_f32_avx2_fma(aptr, bptr, n)
-        elsif n >= 8
-          SIMD::HalfFloatDetail.bf16_l2_squared_f32_avx2(aptr, bptr, n)
-        elsif n >= 4
-          SIMD::HalfFloatDetail.bf16_l2_squared_f32_sse2(aptr, bptr, n)
-        else
-          l2_squared_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if n >= 4
-          SIMD::HalfFloatDetail.bf16_l2_squared_f32_sse2(aptr, bptr, n)
-        else
-          l2_squared_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_l2_squared_f32_neon(aptr, bptr, n)
-        else
-          l2_squared_f32_scalar_loop(aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.bf16_l2_squared_f32_neon(aptr, bptr, n)
+      else
+        l2_squared_f32_scalar_loop(aptr, bptr, n)
+      end
+    {% else %}
       l2_squared_f32_scalar_loop(aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   private def self.to_f32_scalar_loop(dst : Pointer(Float32), src : Pointer(UInt16), n : Int32) : Nil
@@ -1280,64 +1092,48 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_bf16? && n >= 16
-          SIMD::HalfFloatDetail.bf16_add_avx512bf16(dptr, aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::AVX2) && n >= 8
-          SIMD::HalfFloatDetail.bf16_add_avx2(dptr, aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::SSE2) && n >= 4
-          SIMD::HalfFloatDetail.bf16_add_sse2(dptr, aptr, bptr, n)
-        else
-          add_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.bf16_add_neon(dptr, aptr, bptr, n)
-        else
-          add_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
+    return add_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
+    add_by_tier(dptr, aptr, bptr, n, backend) { }
+  end
+
+  # `add` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.add_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    add_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("BF16.add", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.add_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
+        yield "avx512bf16"
+        SIMD::HalfFloatDetail.bf16_add_avx512bf16(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
+        yield "avx2"
+        SIMD::HalfFloatDetail.bf16_add_avx2(dptr, aptr, bptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
+        yield "sse2"
+        SIMD::HalfFloatDetail.bf16_add_sse2(dptr, aptr, bptr, n)
+      else
         add_scalar_loop(dptr, aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_add_avx2(dptr, aptr, bptr, n)
-        elsif n >= 4
-          SIMD::HalfFloatDetail.bf16_add_sse2(dptr, aptr, bptr, n)
-        else
-          add_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if n >= 4
-          SIMD::HalfFloatDetail.bf16_add_sse2(dptr, aptr, bptr, n)
-        else
-          add_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_add_neon(dptr, aptr, bptr, n)
-        else
-          add_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.bf16_add_neon(dptr, aptr, bptr, n)
+      else
+        add_scalar_loop(dptr, aptr, bptr, n)
+      end
+    {% else %}
       add_scalar_loop(dptr, aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.sub(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -1349,64 +1145,48 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_bf16? && n >= 16
-          SIMD::HalfFloatDetail.bf16_sub_avx512bf16(dptr, aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::AVX2) && n >= 8
-          SIMD::HalfFloatDetail.bf16_sub_avx2(dptr, aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::SSE2) && n >= 4
-          SIMD::HalfFloatDetail.bf16_sub_sse2(dptr, aptr, bptr, n)
-        else
-          sub_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.bf16_sub_neon(dptr, aptr, bptr, n)
-        else
-          sub_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
+    return sub_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
+    sub_by_tier(dptr, aptr, bptr, n, backend) { }
+  end
+
+  # `sub` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.sub_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    sub_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("BF16.sub", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.sub_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
+        yield "avx512bf16"
+        SIMD::HalfFloatDetail.bf16_sub_avx512bf16(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
+        yield "avx2"
+        SIMD::HalfFloatDetail.bf16_sub_avx2(dptr, aptr, bptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
+        yield "sse2"
+        SIMD::HalfFloatDetail.bf16_sub_sse2(dptr, aptr, bptr, n)
+      else
         sub_scalar_loop(dptr, aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_sub_avx2(dptr, aptr, bptr, n)
-        elsif n >= 4
-          SIMD::HalfFloatDetail.bf16_sub_sse2(dptr, aptr, bptr, n)
-        else
-          sub_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if n >= 4
-          SIMD::HalfFloatDetail.bf16_sub_sse2(dptr, aptr, bptr, n)
-        else
-          sub_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_sub_neon(dptr, aptr, bptr, n)
-        else
-          sub_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.bf16_sub_neon(dptr, aptr, bptr, n)
+      else
+        sub_scalar_loop(dptr, aptr, bptr, n)
+      end
+    {% else %}
       sub_scalar_loop(dptr, aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.mul(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -1418,64 +1198,48 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_bf16? && n >= 16
-          SIMD::HalfFloatDetail.bf16_mul_avx512bf16(dptr, aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::AVX2) && n >= 8
-          SIMD::HalfFloatDetail.bf16_mul_avx2(dptr, aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::SSE2) && n >= 4
-          SIMD::HalfFloatDetail.bf16_mul_sse2(dptr, aptr, bptr, n)
-        else
-          mul_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.bf16_mul_neon(dptr, aptr, bptr, n)
-        else
-          mul_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
+    return mul_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
+    mul_by_tier(dptr, aptr, bptr, n, backend) { }
+  end
+
+  # `mul` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.mul_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    mul_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("BF16.mul", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.mul_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
+        yield "avx512bf16"
+        SIMD::HalfFloatDetail.bf16_mul_avx512bf16(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
+        yield "avx2"
+        SIMD::HalfFloatDetail.bf16_mul_avx2(dptr, aptr, bptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
+        yield "sse2"
+        SIMD::HalfFloatDetail.bf16_mul_sse2(dptr, aptr, bptr, n)
+      else
         mul_scalar_loop(dptr, aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_mul_avx2(dptr, aptr, bptr, n)
-        elsif n >= 4
-          SIMD::HalfFloatDetail.bf16_mul_sse2(dptr, aptr, bptr, n)
-        else
-          mul_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if n >= 4
-          SIMD::HalfFloatDetail.bf16_mul_sse2(dptr, aptr, bptr, n)
-        else
-          mul_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_mul_neon(dptr, aptr, bptr, n)
-        else
-          mul_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.bf16_mul_neon(dptr, aptr, bptr, n)
+      else
+        mul_scalar_loop(dptr, aptr, bptr, n)
+      end
+    {% else %}
       mul_scalar_loop(dptr, aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.div(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -1487,64 +1251,48 @@ module SIMD::BF16
     aptr = a.to_unsafe
     bptr = b.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_bf16? && n >= 16
-          SIMD::HalfFloatDetail.bf16_div_avx512bf16(dptr, aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::AVX2) && n >= 8
-          SIMD::HalfFloatDetail.bf16_div_avx2(dptr, aptr, bptr, n)
-        elsif CPU.supported?(SIMD::Backend::SSE2) && n >= 4
-          SIMD::HalfFloatDetail.bf16_div_sse2(dptr, aptr, bptr, n)
-        else
-          div_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.bf16_div_neon(dptr, aptr, bptr, n)
-        else
-          div_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
+    return div_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
+    div_by_tier(dptr, aptr, bptr, n, backend) { }
+  end
+
+  # `div` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.div_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    div_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("BF16.div", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.div_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
+        yield "avx512bf16"
+        SIMD::HalfFloatDetail.bf16_div_avx512bf16(dptr, aptr, bptr, n)
+      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
+        yield "avx2"
+        SIMD::HalfFloatDetail.bf16_div_avx2(dptr, aptr, bptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
+        yield "sse2"
+        SIMD::HalfFloatDetail.bf16_div_sse2(dptr, aptr, bptr, n)
+      else
         div_scalar_loop(dptr, aptr, bptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_div_avx2(dptr, aptr, bptr, n)
-        elsif n >= 4
-          SIMD::HalfFloatDetail.bf16_div_sse2(dptr, aptr, bptr, n)
-        else
-          div_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if n >= 4
-          SIMD::HalfFloatDetail.bf16_div_sse2(dptr, aptr, bptr, n)
-        else
-          div_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_div_neon(dptr, aptr, bptr, n)
-        else
-          div_scalar_loop(dptr, aptr, bptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.bf16_div_neon(dptr, aptr, bptr, n)
+      else
+        div_scalar_loop(dptr, aptr, bptr, n)
+      end
+    {% else %}
       div_scalar_loop(dptr, aptr, bptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   def self.fma(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), c : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -1557,68 +1305,51 @@ module SIMD::BF16
     bptr = b.to_unsafe
     cptr = c.to_unsafe
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_bf16? && n >= 16
-          SIMD::HalfFloatDetail.bf16_fma_avx512bf16(dptr, aptr, bptr, cptr, n)
-        elsif CPU.fma? && n >= 8
-          SIMD::HalfFloatDetail.bf16_fma_avx2_fma(dptr, aptr, bptr, cptr, n)
-        elsif CPU.supported?(SIMD::Backend::AVX2) && n >= 8
-          SIMD::HalfFloatDetail.bf16_fma_avx2(dptr, aptr, bptr, cptr, n)
-        elsif CPU.supported?(SIMD::Backend::SSE2) && n >= 4
-          SIMD::HalfFloatDetail.bf16_fma_sse2(dptr, aptr, bptr, cptr, n)
-        else
-          fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(SIMD::Backend::NEON) && n >= 8
-          SIMD::HalfFloatDetail.bf16_fma_neon(dptr, aptr, bptr, cptr, n)
-        else
-          fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-        end
-      {% else %}
+    return fma_traced(dptr, aptr, bptr, cptr, n, backend) if CPU.trace?
+    fma_by_tier(dptr, aptr, bptr, cptr, n, backend) { }
+  end
+
+  # `fma` while a dispatch sink is installed: reports the kernel it ran
+  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
+  @[NoInline]
+  private def self.fma_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), cptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+    ran = "scalar"
+    fma_by_tier(dptr, aptr, bptr, cptr, n, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("BF16.fma", n, backend, ran)
+  end
+
+  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
+  # of the kernel's width, explicit backends at every length (docs/PLAN.md
+  # D4). Yields the kernel's suffix first.
+  private def self.fma_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), cptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
+        yield "avx512bf16"
+        SIMD::HalfFloatDetail.bf16_fma_avx512bf16(dptr, aptr, bptr, cptr, n)
+      elsif t >= 3 && CPU.fma? && (exact || n >= 8)
+        yield "avx2_fma"
+        SIMD::HalfFloatDetail.bf16_fma_avx2_fma(dptr, aptr, bptr, cptr, n)
+      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
+        yield "avx2"
+        SIMD::HalfFloatDetail.bf16_fma_avx2(dptr, aptr, bptr, cptr, n)
+      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
+        yield "sse2"
+        SIMD::HalfFloatDetail.bf16_fma_sse2(dptr, aptr, bptr, cptr, n)
+      else
         fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.fma? && n >= 8
-          SIMD::HalfFloatDetail.bf16_fma_avx2_fma(dptr, aptr, bptr, cptr, n)
-        elsif n >= 8
-          SIMD::HalfFloatDetail.bf16_fma_avx2(dptr, aptr, bptr, cptr, n)
-        elsif n >= 4
-          SIMD::HalfFloatDetail.bf16_fma_sse2(dptr, aptr, bptr, cptr, n)
-        else
-          fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if n >= 4
-          SIMD::HalfFloatDetail.bf16_fma_sse2(dptr, aptr, bptr, cptr, n)
-        else
-          fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if n >= 8
-          SIMD::HalfFloatDetail.bf16_fma_neon(dptr, aptr, bptr, cptr, n)
-        else
-          fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+        yield "neon"
+        SIMD::HalfFloatDetail.bf16_fma_neon(dptr, aptr, bptr, cptr, n)
+      else
+        fma_scalar_loop(dptr, aptr, bptr, cptr, n)
+      end
+    {% else %}
       fma_scalar_loop(dptr, aptr, bptr, cptr, n)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   private def self.add_scalar_loop(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
