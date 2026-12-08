@@ -45,10 +45,27 @@ module SIMD::Scalar
 end
 
 module SIMD
+  # `compress` and `expand` pass two selection points: the mask count, then
+  # the compaction or expansion kernel. The `_copy` variants count the mask
+  # themselves, then call `compress` or `expand`. Each selection point runs
+  # the best kernel at or below the backend's tier whose CPU requirement
+  # holds (docs/PLAN.md D4), at every length: `Auto` has no length policy
+  # here, so an explicit backend differs from it only by its tier ceiling.
+  # POPCNT and SSSE3 are tier `SSE41`, BMI2 is tier `AVX2`, and AVX512-VBMI2
+  # is tier `AVX512`. Each ladder yields the suffix of the kernel it is about
+  # to call; the plain-Crystal paths yield nothing. The kernels return the
+  # selected or consumed count, not how many elements they handled, so no
+  # event carries `done` (D8). No kernel selects another inside it.
+
   # R15: Safe popcount of packed mask bytes — never reads past `mask.size`.
-  private def self.count_mask_bits(mask : Bytes) : Int32
+  # `popcntq` where the CPU has POPCNT and `t` allows it; otherwise plain
+  # Crystal, which `Scalar` and `SSE2` always run.
+  private def self.count_mask_bits(mask : Bytes, t : Int32, &) : Int32
     {% if flag?(:x86_64) %}
-      return X86::Compress.count_mask_bits_popcnt(mask) if CPU.popcnt?
+      if t >= 2 && CPU.popcnt?
+        yield "popcnt"
+        return X86::Compress.count_mask_bits_popcnt(mask)
+      end
     {% end %}
     total = 0
     i = 0
@@ -60,21 +77,178 @@ module SIMD
     total
   end
 
+  # `count_mask_bits` while a dispatch sink is installed, for the `_copy`
+  # variants: reports under `op`, the caller's literal name, with its element
+  # count `n`.
+  @[NoInline]
+  private def self.count_mask_bits_traced(op : String, mask : Bytes, n : Int32, backend : Backend) : Int32
+    ran = "scalar"
+    total = count_mask_bits(mask, CPU.tier(backend)) { |kernel| ran = kernel }
+    CPU.trace_dispatch(op, n, backend, ran)
+    total
+  end
+
+  {% for width in [8, 16, 32, 64] %}
+    {% raw_type = "UInt#{width}".id %}
+
+    private def self.compress_by_tier(dst : Pointer({{raw_type}}), src : Pointer({{raw_type}}), mask : Pointer(UInt8), src_len : Int32, selected : Int32, t : Int32, &) : Int32
+      {% if flag?(:x86_64) %}
+        {% if width == 8 %}
+          if t >= 4 && CPU.avx512? && CPU.popcnt? && CPU.avx512_vbmi2?
+            yield "avx512"
+            X86::Compress.compress_8_avx512(dst, src, mask, src_len, selected)
+          elsif t >= 3 && CPU.supported?(Backend::AVX2)
+            if CPU.bmi2?
+              yield "avx2_bmi2"
+              X86::Compress.compress_8_avx2_bmi2(dst, src, mask, src_len, selected)
+            else
+              yield "avx2_lut"
+              X86::Compress.compress_8_avx2_lut(dst, src, mask, src_len, selected)
+            end
+          elsif t >= 2 && CPU.ssse3?
+            yield "ssse3"
+            X86::Compress.compress_8_ssse3(dst, src, mask, src_len, selected)
+          else
+            Scalar.compress_raw(dst, src, mask, src_len)
+          end
+        {% elsif width == 16 %}
+          if t >= 4 && CPU.avx512? && CPU.popcnt? && CPU.avx512_vbmi2?
+            yield "avx512"
+            X86::Compress.compress_16_avx512(dst, src, mask, src_len, selected)
+          elsif t >= 3 && CPU.supported?(Backend::AVX2)
+            yield "avx2"
+            X86::Compress.compress_16_avx2(dst, src, mask, src_len, selected)
+          elsif t >= 2 && CPU.ssse3?
+            yield "ssse3"
+            X86::Compress.compress_16_ssse3(dst, src, mask, src_len, selected)
+          else
+            Scalar.compress_raw(dst, src, mask, src_len)
+          end
+        {% else %}
+          if t >= 4 && CPU.avx512? && CPU.popcnt?
+            yield "avx512"
+            X86::Compress.compress_{{width}}_avx512(dst, src, mask, src_len, selected)
+          elsif t >= 3 && CPU.supported?(Backend::AVX2)
+            yield "avx2"
+            X86::Compress.compress_{{width}}_avx2(dst, src, mask, src_len, selected)
+          elsif t >= 2 && CPU.ssse3?
+            yield "ssse3"
+            X86::Compress.compress_{{width}}_ssse3(dst, src, mask, src_len, selected)
+          else
+            Scalar.compress_raw(dst, src, mask, src_len)
+          end
+        {% end %}
+      {% elsif flag?(:aarch64) %}
+        if t >= 1 && CPU.supported?(Backend::NEON)
+          yield "neon"
+          ARM::NEONCompress.compress_{{width}}(dst, src, mask, src_len, selected)
+        else
+          Scalar.compress_raw(dst, src, mask, src_len)
+        end
+      {% else %}
+        Scalar.compress_raw(dst, src, mask, src_len)
+      {% end %}
+    end
+
+    private def self.expand_by_tier(dst : Pointer({{raw_type}}), src : Pointer({{raw_type}}), mask : Pointer(UInt8), dst_len : Int32, src_len : Int32, t : Int32, &) : Int32
+      {% if flag?(:x86_64) %}
+        {% if width == 8 || width == 16 %}
+          if t >= 4 && CPU.avx512? && CPU.popcnt? && CPU.avx512_vbmi2?
+            yield "avx512"
+            X86::Compress.expand_{{width}}_avx512(dst, src, mask, dst_len, src_len)
+          elsif t >= 3 && CPU.supported?(Backend::AVX2)
+            yield "avx2"
+            X86::Compress.expand_{{width}}_avx2(dst, src, mask, dst_len, src_len)
+          elsif t >= 2 && CPU.ssse3?
+            yield "ssse3"
+            X86::Compress.expand_{{width}}_ssse3(dst, src, mask, dst_len, src_len)
+          else
+            Scalar.expand_raw(dst, src, mask, dst_len)
+          end
+        {% else %}
+          if t >= 4 && CPU.avx512? && CPU.popcnt?
+            yield "avx512"
+            X86::Compress.expand_{{width}}_avx512(dst, src, mask, dst_len, src_len)
+          elsif t >= 3 && CPU.supported?(Backend::AVX2)
+            yield "avx2"
+            X86::Compress.expand_{{width}}_avx2(dst, src, mask, dst_len, src_len)
+          elsif t >= 2 && CPU.ssse3?
+            yield "ssse3"
+            X86::Compress.expand_{{width}}_ssse3(dst, src, mask, dst_len, src_len)
+          else
+            Scalar.expand_raw(dst, src, mask, dst_len)
+          end
+        {% end %}
+      {% elsif flag?(:aarch64) %}
+        if t >= 1 && CPU.supported?(Backend::NEON)
+          yield "neon"
+          ARM::NEONCompress.expand_{{width}}(dst, src, mask, dst_len, src_len)
+        else
+          Scalar.expand_raw(dst, src, mask, dst_len)
+        end
+      {% else %}
+        Scalar.expand_raw(dst, src, mask, dst_len)
+      {% end %}
+    end
+
+    # Compress's selection points in order, the mask count and the
+    # compaction; after each runs, yields its op and the kernel it ran.
+    private def self.compress_passes(dst : Pointer({{raw_type}}), dst_size : Int32, src : Pointer({{raw_type}}), src_size : Int32, mask : Bytes, backend : Backend, &) : Int32
+      t = CPU.tier(backend)
+      ran = "scalar"
+      selected = count_mask_bits(mask, t) { |kernel| ran = kernel }
+      yield "SIMD.compress/count_mask_bits", ran
+      raise ArgumentError.new("destination too small for compressed output") if dst_size < selected
+      return 0 if selected == 0
+      ran = "scalar"
+      written = compress_by_tier(dst, src, mask.to_unsafe, src_size, selected, t) { |kernel| ran = kernel }
+      yield "SIMD.compress", ran
+      written
+    end
+
+    # `compress_passes` while a dispatch sink is installed: one event per
+    # selection point, and one `trace?` check per call (docs/PLAN.md D8).
+    @[NoInline]
+    private def self.compress_traced(dst : Pointer({{raw_type}}), dst_size : Int32, src : Pointer({{raw_type}}), src_size : Int32, mask : Bytes, backend : Backend) : Int32
+      compress_passes(dst, dst_size, src, src_size, mask, backend) { |op, kernel| CPU.trace_dispatch(op, src_size, backend, kernel) }
+    end
+
+    # Expand's selection points in order, the mask count and the expansion;
+    # after each runs, yields its op and the kernel it ran.
+    private def self.expand_passes(dst : Pointer({{raw_type}}), dst_size : Int32, src : Pointer({{raw_type}}), src_size : Int32, mask : Bytes, backend : Backend, &) : Int32
+      t = CPU.tier(backend)
+      ran = "scalar"
+      needed = count_mask_bits(mask, t) { |kernel| ran = kernel }
+      yield "SIMD.expand/count_mask_bits", ran
+      raise ArgumentError.new("source too small for expanded output") if src_size < needed
+      ran = "scalar"
+      consumed = expand_by_tier(dst, src, mask.to_unsafe, dst_size, src_size, t) { |kernel| ran = kernel }
+      yield "SIMD.expand", ran
+      consumed
+    end
+
+    # `expand_passes` while a dispatch sink is installed: one event per
+    # selection point, and one `trace?` check per call (docs/PLAN.md D8).
+    @[NoInline]
+    private def self.expand_traced(dst : Pointer({{raw_type}}), dst_size : Int32, src : Pointer({{raw_type}}), src_size : Int32, mask : Bytes, backend : Backend) : Int32
+      expand_passes(dst, dst_size, src, src_size, mask, backend) { |op, kernel| CPU.trace_dispatch(op, dst_size, backend, kernel) }
+    end
+  {% end %}
+
   {% for spec in [
-                   {UInt8, UInt8, 8},
-                   {Int8, UInt8, 8},
-                   {UInt16, UInt16, 16},
-                   {Int16, UInt16, 16},
-                   {UInt32, UInt32, 32},
-                   {Int32, UInt32, 32},
-                   {Float32, UInt32, 32},
-                   {UInt64, UInt64, 64},
-                   {Int64, UInt64, 64},
-                   {Float64, UInt64, 64},
+                   {UInt8, UInt8},
+                   {Int8, UInt8},
+                   {UInt16, UInt16},
+                   {Int16, UInt16},
+                   {UInt32, UInt32},
+                   {Int32, UInt32},
+                   {Float32, UInt32},
+                   {UInt64, UInt64},
+                   {Int64, UInt64},
+                   {Float64, UInt64},
                  ] %}
     {% elem_type = spec[0] %}
     {% raw_type = spec[1] %}
-    {% width = spec[2] %}
 
     # Compacts elements of `src` where the corresponding packed bit in `mask` is 1
     # into `dst[0...selected]`. Leaves `dst[selected...]` strictly untouched (R8).
@@ -88,103 +262,21 @@ module SIMD
       if dst.to_unsafe != src.to_unsafe && regions_overlap?(dst, src)
         raise ArgumentError.new("partial overlap with destination is not supported")
       end
-      selected = count_mask_bits(mask)
-      raise ArgumentError.new("destination too small for compressed output") if dst.size < selected
-      return 0 if src.size == 0 || selected == 0
+      # An empty source has an empty mask, which selects nothing.
+      return 0 if src.size == 0
 
       dst_ptr = dst.to_unsafe.as(Pointer({{raw_type}}))
       src_ptr = src.to_unsafe.as(Pointer({{raw_type}}))
-      mask_ptr = mask.to_unsafe
-
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          {% if width == 8 %}
-            if CPU.avx512? && CPU.popcnt? && CPU.avx512_vbmi2?
-              X86::Compress.compress_8_avx512(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-            elsif CPU.supported?(Backend::AVX2)
-              if CPU.bmi2?
-                X86::Compress.compress_8_avx2_bmi2(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-              else
-                X86::Compress.compress_8_avx2_lut(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-              end
-            elsif CPU.ssse3?
-              X86::Compress.compress_8_ssse3(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-            else
-              Scalar.compress_raw(dst_ptr, src_ptr, mask_ptr, src.size)
-            end
-          {% elsif width == 16 %}
-            if CPU.avx512? && CPU.popcnt? && CPU.avx512_vbmi2?
-              X86::Compress.compress_16_avx512(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-            elsif CPU.supported?(Backend::AVX2)
-              X86::Compress.compress_16_avx2(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-            elsif CPU.ssse3?
-              X86::Compress.compress_16_ssse3(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-            else
-              Scalar.compress_raw(dst_ptr, src_ptr, mask_ptr, src.size)
-            end
-          {% else %}
-            if CPU.avx512? && CPU.popcnt?
-              X86::Compress.compress_{{width}}_avx512(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-            elsif CPU.supported?(Backend::AVX2)
-              X86::Compress.compress_{{width}}_avx2(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-            elsif CPU.ssse3?
-              X86::Compress.compress_{{width}}_ssse3(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-            else
-              Scalar.compress_raw(dst_ptr, src_ptr, mask_ptr, src.size)
-            end
-          {% end %}
-        {% elsif flag?(:aarch64) %}
-          if CPU.supported?(Backend::NEON)
-            ARM::NEONCompress.compress_{{width}}(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-          else
-            Scalar.compress_raw(dst_ptr, src_ptr, mask_ptr, src.size)
-          end
-        {% else %}
-          Scalar.compress_raw(dst_ptr, src_ptr, mask_ptr, src.size)
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          {% if width == 8 %}
-            if CPU.bmi2?
-              X86::Compress.compress_8_avx2_bmi2(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-            else
-              X86::Compress.compress_8_avx2_lut(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-            end
-          {% else %}
-            X86::Compress.compress_{{width}}_avx2(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-          {% end %}
-        {% else %}
-          raise ArgumentError.new("AVX2 is not available on this architecture")
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          if CPU.ssse3?
-            X86::Compress.compress_{{width}}_ssse3(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-          else
-            Scalar.compress_raw(dst_ptr, src_ptr, mask_ptr, src.size)
-          end
-        {% else %}
-          raise ArgumentError.new("SSE2 is not available on this architecture")
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          ARM::NEONCompress.compress_{{width}}(dst_ptr, src_ptr, mask_ptr, src.size, selected)
-        {% else %}
-          raise ArgumentError.new("NEON is not available on this architecture")
-        {% end %}
-      when .scalar?
-        Scalar.compress_raw(dst_ptr, src_ptr, mask_ptr, src.size)
-      else
-        raise ArgumentError.new("invalid SIMD backend")
-      end
+      return compress_traced(dst_ptr, dst.size, src_ptr, src.size, mask, backend) if CPU.trace?
+      compress_passes(dst_ptr, dst.size, src_ptr, src.size, mask, backend) { }
     end
 
     # Allocating convenience wrapper for `SIMD.compress`.
     def self.compress_copy(src : Slice({{elem_type}}), mask : Bytes, *, backend : Backend = Backend::Auto) : Slice({{elem_type}})
       CPU.validate!(backend)
       validate_packed_mask!(mask, src.size)
-      selected = count_mask_bits(mask)
+      return Slice({{elem_type}}).new(0, {{elem_type}}.zero) if src.size == 0
+      selected = CPU.trace? ? count_mask_bits_traced("SIMD.compress_copy/count_mask_bits", mask, src.size, backend) : count_mask_bits(mask, CPU.tier(backend)) { }
       dst = Slice({{elem_type}}).new(selected, {{elem_type}}.zero)
       compress(dst, src, mask, backend: backend) if selected > 0
       dst
@@ -200,74 +292,13 @@ module SIMD
       validate_packed_mask!(mask, dst.size)
       raise ArgumentError.new("destination must not overlap mask") if regions_overlap?(dst, mask)
       raise ArgumentError.new("destination must not overlap source") if regions_overlap?(dst, src)
-      needed = count_mask_bits(mask)
-      raise ArgumentError.new("source too small for expanded output") if src.size < needed
+      # An empty destination has an empty mask, which needs no source.
       return 0 if dst.size == 0
 
       dst_ptr = dst.to_unsafe.as(Pointer({{raw_type}}))
       src_ptr = src.to_unsafe.as(Pointer({{raw_type}}))
-      mask_ptr = mask.to_unsafe
-
-      case backend.family
-      when .auto?
-        {% if flag?(:x86_64) %}
-          {% if width == 8 || width == 16 %}
-            if CPU.avx512? && CPU.popcnt? && CPU.avx512_vbmi2?
-              X86::Compress.expand_{{width}}_avx512(dst_ptr, src_ptr, mask_ptr, dst.size, src.size)
-            elsif CPU.supported?(Backend::AVX2)
-              X86::Compress.expand_{{width}}_avx2(dst_ptr, src_ptr, mask_ptr, dst.size, src.size)
-            elsif CPU.ssse3?
-              X86::Compress.expand_{{width}}_ssse3(dst_ptr, src_ptr, mask_ptr, dst.size, src.size)
-            else
-              Scalar.expand_raw(dst_ptr, src_ptr, mask_ptr, dst.size)
-            end
-          {% else %}
-            if CPU.avx512? && CPU.popcnt?
-              X86::Compress.expand_{{width}}_avx512(dst_ptr, src_ptr, mask_ptr, dst.size, src.size)
-            elsif CPU.supported?(Backend::AVX2)
-              X86::Compress.expand_{{width}}_avx2(dst_ptr, src_ptr, mask_ptr, dst.size, src.size)
-            elsif CPU.ssse3?
-              X86::Compress.expand_{{width}}_ssse3(dst_ptr, src_ptr, mask_ptr, dst.size, src.size)
-            else
-              Scalar.expand_raw(dst_ptr, src_ptr, mask_ptr, dst.size)
-            end
-          {% end %}
-        {% elsif flag?(:aarch64) %}
-          if CPU.supported?(Backend::NEON)
-            ARM::NEONCompress.expand_{{width}}(dst_ptr, src_ptr, mask_ptr, dst.size, src.size)
-          else
-            Scalar.expand_raw(dst_ptr, src_ptr, mask_ptr, dst.size)
-          end
-        {% else %}
-          Scalar.expand_raw(dst_ptr, src_ptr, mask_ptr, dst.size)
-        {% end %}
-      when .avx2?
-        {% if flag?(:x86_64) %}
-          X86::Compress.expand_{{width}}_avx2(dst_ptr, src_ptr, mask_ptr, dst.size, src.size)
-        {% else %}
-          raise ArgumentError.new("AVX2 is not available on this architecture")
-        {% end %}
-      when .sse2?
-        {% if flag?(:x86_64) %}
-          if CPU.ssse3?
-            X86::Compress.expand_{{width}}_ssse3(dst_ptr, src_ptr, mask_ptr, dst.size, src.size)
-          else
-            Scalar.expand_raw(dst_ptr, src_ptr, mask_ptr, dst.size)
-          end
-        {% else %}
-          raise ArgumentError.new("SSE2 is not available on this architecture")
-        {% end %}
-      when .neon?
-        {% if flag?(:aarch64) %}
-          ARM::NEONCompress.expand_{{width}}(dst_ptr, src_ptr, mask_ptr, dst.size, src.size)
-        {% else %}
-          raise ArgumentError.new("NEON is not available on this architecture")
-        {% end %}
-      when .scalar?
-        Scalar.expand_raw(dst_ptr, src_ptr, mask_ptr, dst.size)
-      else
-        raise ArgumentError.new("invalid SIMD backend")
-      end
+      return expand_traced(dst_ptr, dst.size, src_ptr, src.size, mask, backend) if CPU.trace?
+      expand_passes(dst_ptr, dst.size, src_ptr, src.size, mask, backend) { }
     end
 
     # Allocating convenience wrapper for `SIMD.expand`.
@@ -285,10 +316,11 @@ module SIMD
                       end
       validate_packed_mask!(mask, resolved_size)
       raise ArgumentError.new("slice length must be non-negative") if src.size < 0
-      needed = count_mask_bits(mask)
+      return Slice({{elem_type}}).new(0, {{elem_type}}.zero) if resolved_size == 0
+      needed = CPU.trace? ? count_mask_bits_traced("SIMD.expand_copy/count_mask_bits", mask, resolved_size, backend) : count_mask_bits(mask, CPU.tier(backend)) { }
       raise ArgumentError.new("source too small for expanded output") if src.size < needed
       dst = Slice({{elem_type}}).new(resolved_size, {{elem_type}}.zero)
-      expand(dst, src, mask, backend: backend) if resolved_size > 0
+      expand(dst, src, mask, backend: backend)
       dst
     end
   {% end %}

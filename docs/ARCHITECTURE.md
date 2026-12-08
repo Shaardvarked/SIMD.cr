@@ -107,7 +107,7 @@ sub-extension each kernel needs (`+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma`,
 `SIMD::CPU.avx512?` / `avx512_vbmi2?` / `avx512_bf16?` predicate. Most
 dispatchers still gate them inside their `when .auto?` branch (see
 [TECH_DEBT.md](TECH_DEBT.md) item 3); a domain converted to per-call tiers
-(UTF-8, math, norm, half floats, distances and linalg so far; [PLAN.md](PLAN.md) Phase B) runs them for `Auto` and explicit
+(UTF-8, math, norm, half floats, distances, linalg and compress so far; [PLAN.md](PLAN.md) Phase B) runs them for `Auto` and explicit
 `AVX512` alike.
 
 **Track 1 has no AVX-512 at all.** `SIMD.add`, `find_byte`, `count_byte`,

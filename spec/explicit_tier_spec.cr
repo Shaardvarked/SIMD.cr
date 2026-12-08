@@ -20,6 +20,8 @@ module ExplicitTier
     "sse41"         => 2,
     "ssse3"         => 2,
     "avx2"          => 3,
+    "avx2_bmi2"     => 3, # BMI2 (pdep/pext) is a tier-3 feature (D4)
+    "avx2_lut"      => 3,
     "avx2_f16c"     => 3,
     "avx2_f16c_fma" => 3,
     "avx2_fma"      => 3,
@@ -709,6 +711,88 @@ private def linalg_rows : Array(ExplicitTier::OpRow)
   rows
 end
 
+# Compress and expand (src/simd/compress.cr, docs/API.md). Each call counts
+# the mask's set bits, then compacts or expands with one kernel; the
+# allocating `_copy` variants count first and then call `compress` or
+# `expand`, which count again. Neither selection point has a length policy:
+# Auto runs the first kernel whose CPU requirement holds, from one element,
+# and each kernel finishes its own tail. The kernels return the selected or
+# consumed count, not how many elements they handled, so no event carries
+# `done`; each runs full vector blocks while the source and the destination
+# both have one left, which a mask with 7 bits of every 8 set gives at least
+# twice at the long length. Every operation returns before any selection on
+# empty input. An event's `n` is the call's element count (the source's for
+# compress, the destination's for expand).
+#
+# The mask count: `popcntq` over 8 mask bytes (64 elements) at a time where
+# the CPU has POPCNT, a tier-2 feature (D4); otherwise plain Crystal.
+private def count_mask_rungs : Array(ExplicitTier::Rung)
+  [ExplicitTier::Rung.new("popcnt", 2, -> { SIMD::CPU.popcnt? }, 64)]
+end
+
+# The compaction or expansion of `bits`-wide elements. The 8- and 16-bit
+# AVX-512 kernels use AVX512-VBMI2 (`vpcompressb/w`, `vpexpandb/w`), the
+# 32- and 64-bit ones AVX-512F; all four count with `popcntq`. The 8-bit
+# compress has two AVX2 kernels: `pdep`/`pext` where the CPU has BMI2 (a
+# tier-3 feature, D4), else a lookup table. The SSSE3 kernels shuffle with
+# `pshufb`. `w` is each kernel's block in elements.
+private def compress_rungs(bits : Int32, expand : Bool) : Array(ExplicitTier::Rung)
+  avx512 = bits <= 16 ? -> { SIMD::CPU.avx512? && SIMD::CPU.popcnt? && SIMD::CPU.avx512_vbmi2? } : -> { SIMD::CPU.avx512? && SIMD::CPU.popcnt? }
+  rungs = [ExplicitTier::Rung.new("avx512", 4, avx512, 512 // bits)]
+  if bits == 8 && !expand
+    rungs << ExplicitTier::Rung.new("avx2_bmi2", 3, -> { SIMD::CPU.features.avx2? && SIMD::CPU.bmi2? }, 8)
+    rungs << ExplicitTier::Rung.new("avx2_lut", 3, -> { SIMD::CPU.features.avx2? }, 8)
+  else
+    rungs << ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, Math.min(8, 256 // bits))
+  end
+  rungs << ExplicitTier::Rung.new("ssse3", 2, -> { SIMD::CPU.ssse3? }, Math.min(8, 128 // bits))
+  rungs << ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, Math.min(8, 128 // bits))
+  rungs
+end
+
+# A canonical mask of `n` lanes with 7 bits of every 8 set, bit 0 included,
+# so every call with `n >= 1` selects an element and reaches its kernel.
+private def compress_oracle_mask(n : Int32) : Bytes
+  mask = Bytes.new((n + 7) // 8, 0xEF_u8)
+  mask[-1] &= 0xFF_u8 >> (8 - n % 8) if n % 8 != 0
+  mask
+end
+
+private def compress_oracle_input(type : T.class, n : Int32) : Slice(T) forall T
+  Slice(T).new(n) { |i| T.new(i % 100) }
+end
+
+private def compress_rows : Array(ExplicitTier::OpRow)
+  rows = [] of ExplicitTier::OpRow
+  {% for t in [UInt8, Int8, UInt16, Int16, UInt32, Int32, Float32, UInt64, Int64, Float64] %}
+    rows << ExplicitTier::OpRow.new("SIMD.compress", compress_rungs(sizeof({{t}}) * 8, false), ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.compress(Slice({{t}}).new(n, {{t}}.zero), compress_oracle_input({{t}}, n), compress_oracle_mask(n), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("SIMD.compress/count_mask_bits", count_mask_rungs, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.compress(Slice({{t}}).new(n, {{t}}.zero), compress_oracle_input({{t}}, n), compress_oracle_mask(n), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("SIMD.compress_copy/count_mask_bits", count_mask_rungs, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.compress_copy(compress_oracle_input({{t}}, n), compress_oracle_mask(n), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("SIMD.expand", compress_rungs(sizeof({{t}}) * 8, true), ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.expand(Slice({{t}}).new(n, {{t}}.zero), compress_oracle_input({{t}}, n), compress_oracle_mask(n), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("SIMD.expand/count_mask_bits", count_mask_rungs, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.expand(Slice({{t}}).new(n, {{t}}.zero), compress_oracle_input({{t}}, n), compress_oracle_mask(n), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("SIMD.expand_copy/count_mask_bits", count_mask_rungs, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.expand_copy(compress_oracle_input({{t}}, n), compress_oracle_mask(n), n, backend: backend)
+      nil
+    }, selects_empty: false)
+  {% end %}
+  rows
+end
+
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
   SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
 end
@@ -1015,6 +1099,16 @@ describe "explicit-tier oracle" do
 
     it "runs every explicit backend's best kernel at or below its tier, at every length" do
       linalg_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
+    end
+  end
+
+  describe "Compress and expand" do
+    it "runs today's Auto ladder" do
+      compress_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      compress_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 

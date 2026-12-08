@@ -1,5 +1,5 @@
-require "spec"
-require "../src/simd"
+require "./spec_helper"
+require "./support/guard_page"
 
 private def canonical_mask(len : Int32, &block : Int32 -> Bool) : Bytes
   bytes = Bytes.new((len + 7) // 8, 0_u8)
@@ -58,12 +58,18 @@ private def ref_expand(src : Slice(T), mask : Bytes, dst_len : Int32) : Array(T)
   out
 end
 
+# Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
+# included: an explicit backend runs the best kernel at or below its tier, at
+# every length (docs/PLAN.md D4).
 private def test_backends : Array(SIMD::Backend)
-  list = [SIMD::Backend::Auto]
-  SIMD.supported_backends.each do |b|
-    list << b unless list.includes?(b)
-  end
-  list
+  [SIMD::Backend::Auto] + explicit_backends
+end
+
+# `n` elements of `T` ending at the guard page (`at_end`) or starting right
+# after one.
+private def guarded_slice(ptr : UInt8*, n : Int32, at_end : Bool, _type : T.class) : Slice(T) forall T
+  base = at_end ? ptr - n * sizeof(T) : ptr
+  Slice(T).new(base.as(Pointer(T)), n)
 end
 
 private def make_value(t : UInt8.class, i : Int32) : UInt8
@@ -230,6 +236,61 @@ describe "Track 2 Wave 4: SIMD.compress and SIMD.expand" do
             if (len & 7) == 0
               got_exp_default = SIMD.expand_copy(got_comp, mask, backend: backend)
               got_exp_default.to_a.should eq(expected_exp)
+            end
+          end
+        end
+      end
+
+      # The source, the destination and the mask each abut a PROT_NONE page,
+      # on one side and then the other, at every backend: tight compress,
+      # in-place compress and tight expand.
+      it "stays within its slices next to guard pages at lengths 0..131 on every backend" do
+        backends = test_backends
+        [false, true].each do |at_end|
+          run = ->(ps : UInt8*, pd : UInt8*, pm : UInt8*) do
+            (0..131).each do |len|
+              src = Slice({{elem_type}}).new(len) { |i| make_value({{elem_type}}, i) }
+              [mask_from_pattern(len, 0xef_u8), mask_from_pattern(len, 0xff_u8), random_mask(len, (len + 3).to_u64)].each do |mask|
+                expected_comp = ref_compress(src, mask)
+                selected = expected_comp.size
+                expected_exp = ref_expand(Slice({{elem_type}}).new(selected) { |i| expected_comp[i] }, mask, len)
+                g_mask = guarded_slice(pm, mask.size, at_end, UInt8)
+                g_mask.copy_from(mask)
+
+                backends.each do |backend|
+                  g_src = guarded_slice(ps, len, at_end, {{elem_type}})
+                  g_src.copy_from(src)
+                  g_dst = guarded_slice(pd, selected, at_end, {{elem_type}})
+                  SIMD.compress(g_dst, g_src, g_mask, backend: backend).should eq(selected)
+                  g_dst.to_a.should eq(expected_comp)
+
+                  g_inplace = guarded_slice(pd, len, at_end, {{elem_type}})
+                  g_inplace.copy_from(src)
+                  SIMD.compress(g_inplace, g_inplace, g_mask, backend: backend).should eq(selected)
+                  g_inplace[0, selected].to_a.should eq(expected_comp)
+                  g_inplace[selected, len - selected].should eq(src[selected, len - selected])
+
+                  g_esrc = guarded_slice(ps, selected, at_end, {{elem_type}})
+                  selected.times { |i| g_esrc[i] = expected_comp[i] }
+                  g_edst = guarded_slice(pd, len, at_end, {{elem_type}})
+                  SIMD.expand(g_edst, g_esrc, g_mask, backend: backend).should eq(selected)
+                  g_edst.to_a.should eq(expected_exp)
+                end
+              end
+            end
+          end
+
+          if at_end
+            SIMDTestSupport.with_guarded_end do |ps|
+              SIMDTestSupport.with_guarded_end do |pd|
+                SIMDTestSupport.with_guarded_end { |pm| run.call(ps, pd, pm) }
+              end
+            end
+          else
+            SIMDTestSupport.with_guarded_start do |ps|
+              SIMDTestSupport.with_guarded_start do |pd|
+                SIMDTestSupport.with_guarded_start { |pm| run.call(ps, pd, pm) }
+              end
             end
           end
         end
@@ -419,16 +480,31 @@ describe "Track 2 Wave 4: SIMD.compress and SIMD.expand" do
     it "validates unsupported explicit backend even on empty inputs" do
       empty = Slice(UInt32).empty
       empty_mask = Bytes.empty
-      unsupported = [SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::NEON].reject do |b|
+      unsupported = [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE].reject do |b|
         SIMD::CPU.supported?(b)
       end
       unsupported.each do |backend|
-        expect_raises(ArgumentError) do
+        expect_raises(ArgumentError, /unsupported SIMD backend/) do
           SIMD.compress(empty, empty, empty_mask, backend: backend)
         end
-        expect_raises(ArgumentError) do
+        expect_raises(ArgumentError, /unsupported SIMD backend/) do
           SIMD.expand(empty, empty, empty_mask, backend: backend)
         end
+      end
+    end
+
+    # Each call also has a bad argument (a mask of the wrong length); the
+    # backend is reported first.
+    it "rejects every explicit backend this CPU lacks, before any argument check" do
+      src = Slice(UInt32).new(10) { |i| i.to_u32 }
+      dst = Slice(UInt32).new(10, 0_u32)
+      bad_mask = Bytes.new(1, 0xff_u8)
+      [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE].each do |backend|
+        next if SIMD::CPU.supported?(backend)
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.compress(dst, src, bad_mask, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.compress_copy(src, bad_mask, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.expand(dst, src, bad_mask, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.expand_copy(src, bad_mask, 10, backend: backend) }
       end
     end
   end

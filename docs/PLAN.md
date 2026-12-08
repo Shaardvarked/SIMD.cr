@@ -1,11 +1,11 @@
 # Current Execution Plan: x86 tier layout and explicit-tier dispatch
 
 > **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
-> pure move), B0–B5, S0 (the SVE backend, D12) and S1 (the SVE pilot: go
-> for `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the
-> utf8 pilot, changed D8's call-site pattern (the trace runs out of line).
-> B6 (half_float), B7 (distances) and B8 (linalg) are done on their
-> branches, with no SVE rung. B9 (compress) is next.**
+> pure move), B0–B8, S0 (the SVE backend, D12) and S1 (the SVE pilot: go for
+> `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the utf8
+> pilot, changed D8's call-site pattern (the trace runs out of line). B9
+> (compress) is done on its branch, with no SVE rung. B10 (complex) is
+> next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -314,7 +314,8 @@ grep -n 'never silently promote' docs/OPS.md
 
 Helpers outside the `case` sites also select kernels: `SIMD.count_mask_bits`
 (`src/simd/compress.cr`) calls `X86::Compress.count_mask_bits_popcnt` whenever
-`CPU.popcnt?`, for every backend including `Scalar` (F7).
+`CPU.popcnt?`, for every backend including `Scalar` (F7). B9 fixed it: the
+helper takes the call's tier and reports its own event.
 
 ### Guard-page coverage
 
@@ -1262,6 +1263,13 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   tiles are 4x4 and its `n % 4` edges fall to scalar code, so a predicated
   SVE edge might gain; a larger tile is NEON tuning too, and SME's `fmopa`
   (TRIAGE P2-B2) is the bigger prize. Explicit `SVE` runs the NEON kernels.
+- **B9 (compress): no SVE rung, not measured.** SVE's `COMPACT` with `CNTP`
+  and a `whilelt` tail could replace NEON's lookup tables for 32- and 64-bit
+  `compress`, though the packed mask must first become a predicate and at 128
+  bits NEON already moves 4 lanes per lookup: worth measuring at 1 to 64 and
+  1,024 elements on N2 and V3. The 8- and 16-bit forms and `expand` need
+  SVE2.2's `COMPACT` and `EXPAND`, which neither has. Explicit `SVE` runs the
+  NEON kernels.
 
 ### D10. Order
 
@@ -1393,6 +1401,7 @@ For domain `D`, after A12, B0 and B1:
    | 11 | `CPU.resolve` site | Track 1, `compile_family` | Auto keeps calling it; each exact-tier `when` branch merges into its family's (`when .avx2?, .avx512?`), whose body gets forms 1–6 |
    | 12 | Helper that selects a kernel | `count_mask_bits` | takes `t`; its rungs get form 1; it emits its own event (D8) |
    | 13 | Selection inside a kernel | `fp16_to_f32_avx512`'s tail calls `fp16_to_f32_avx2_f16c` if `f16c_avx2?` | unchanged if it can only reach its kernel's tier or lower (listed in the inventory); otherwise form 12 |
+   | 14 | Empty-input return after a helper's selection | compress's `return 0 if src.size == 0` after `count_mask_bits` | move the return ahead of the helper when validation has already made the helper's input empty: the helper's result is fixed at 0 there, so Auto's results and errors are unchanged |
 
    Then delete the explicit `when` branches of `case backend.family`, so
    every backend walks the converted Auto code.
