@@ -499,6 +499,48 @@ jobs:
           if ($start -lt 0) { throw 'spec/r49_avx512_spec.cr not found in tools/spec-partitions.txt' }
           crystal spec --warnings all --error-on-warnings @($specs[$start..($specs.Length - 1)])
 
+  r15-native-win-arm64:
+    # Windows on Arm (TRIAGE P2-B3). Crystal publishes Windows AArch64 builds
+    # (labelled unsupported), which install-crystal installs for `latest`.
+    # SIMD::CPU reads the optional AArch64 features from Windows'
+    # IsProcessorFeaturePresent; the first step records what it finds. The
+    # suite runs natively, without the compile probes, which the verify jobs
+    # run. Then the Track 4 ARM64 probe runs under each mask, so the DotProd,
+    # I8MM, FP16 and BF16 paths and their fallbacks all execute.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    env:
+      SIMD_SKIP_COMPILE_PROBES: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - name: Record CPU feature set (IsProcessorFeaturePresent)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          crystal --version
+          Set-Content -Path win_features.cr -Value 'require "./src/simd/core"', 'puts SIMD::CPU.features', 'puts SIMD.supported_backends'
+          crystal run win_features.cr
+      - name: Spec suite natively
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = crystal env CRYSTAL_PATH
+          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
+          crystal spec --warnings all --error-on-warnings
+      - name: Track 4 ARM64 probe under each mask
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          crystal build --release --warnings all --error-on-warnings tools/probes/track4_arm64/native_conformance.cr -o t4probe.exe
+          foreach ($mask in @('', 'dotprod', 'i8mm', 'arm_fp16', 'arm_bf16', 'neon')) {
+            $env:SIMD_DISABLE_FEATURES = $mask
+            Write-Output "SIMD_DISABLE_FEATURES=$mask"
+            .\t4probe.exe
+          }
   r55-native-macos-x64:
     # R55: runs the sysctl AVX-512 path on a real Intel Mac. The specs skip
     # their AVX-512 kernels when the runner's CPU has none. Its compile probes

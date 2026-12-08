@@ -86,6 +86,37 @@ module SIMD::CPU
     private HWCAP2_BF16 = 1_u64 << 14 # FEAT_BF16 (bfcvtn/bfdot/bfmmla)
   {% end %}
 
+  {% if flag?(:aarch64) && flag?(:win32) %}
+    # :nodoc:
+    @[Link("kernel32")]
+    private lib LibSIMDWin32
+      fun IsProcessorFeaturePresent(processor_feature : UInt32) : Int32
+    end
+
+    # Windows `processthreadsapi.h` processor-feature flags for AArch64.
+    # A flag the running Windows does not know reads as absent: 43 needs
+    # Windows 11 or Server 2022, and 46 and up need Windows 11 24H2 or
+    # Server 2025.
+    # :nodoc:
+    private PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE = 30_u32 # AES, SHA1, SHA2; PMULL is part of the same extension
+    # :nodoc:
+    private PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE = 43_u32 # FEAT_DotProd (sdot/udot)
+    # :nodoc:
+    private PF_ARM_SVE_INSTRUCTIONS_AVAILABLE = 46_u32 # FEAT_SVE
+    # :nodoc:
+    private PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE = 47_u32 # FEAT_SVE2
+    # :nodoc:
+    private PF_ARM_V82_I8MM_INSTRUCTIONS_AVAILABLE = 66_u32 # FEAT_I8MM (usdot/smmla/ummla)
+    # :nodoc:
+    private PF_ARM_V82_FP16_INSTRUCTIONS_AVAILABLE = 67_u32 # FEAT_FP16 Advanced SIMD half precision
+    # :nodoc:
+    private PF_ARM_V86_BF16_INSTRUCTIONS_AVAILABLE = 68_u32 # FEAT_BF16 (bfcvtn/bfdot/bfmmla)
+
+    private def self.win32_feature?(flag : UInt32) : Bool
+      LibSIMDWin32.IsProcessorFeaturePresent(flag) != 0
+    end
+  {% end %}
+
   {% if flag?(:x86_64) %}
     private def self.cpuid(leaf : UInt32, subleaf : UInt32) : Tuple(UInt32, UInt32, UInt32, UInt32)
       a = 0_u32
@@ -275,8 +306,19 @@ module SIMD::CPU
         result |= Feature::FP16 if darwin_sysctl("hw.optional.arm.FEAT_FP16") == 1_i64 || darwin_sysctl("hw.optional.neon_fp16") == 1_i64
         result |= Feature::BF16 if darwin_sysctl("hw.optional.arm.FEAT_BF16") == 1_i64
         # Apple Silicon does not implement SVE/SVE2; leave SVE/SVE2 unset.
+      {% elsif flag?(:win32) %}
+        # Windows reports each feature through IsProcessorFeaturePresent.
+        # It has a flag for the crypto extension as a whole, not for PMULL;
+        # Rust's std_detect reads the same flag as AES, PMULL and SHA2.
+        result |= Feature::PMULL if win32_feature?(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE)
+        result |= Feature::DOTPROD if win32_feature?(PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE)
+        result |= Feature::SVE if win32_feature?(PF_ARM_SVE_INSTRUCTIONS_AVAILABLE)
+        result |= Feature::SVE2 if result.sve? && win32_feature?(PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE)
+        result |= Feature::I8MM if win32_feature?(PF_ARM_V82_I8MM_INSTRUCTIONS_AVAILABLE)
+        result |= Feature::FP16 if win32_feature?(PF_ARM_V82_FP16_INSTRUCTIONS_AVAILABLE)
+        result |= Feature::BF16 if win32_feature?(PF_ARM_V86_BF16_INSTRUCTIONS_AVAILABLE)
       {% end %}
-      # Windows / BSD / other AArch64 OSes safely retain baseline NEON only.
+      # BSD and other AArch64 OSes keep baseline NEON only.
     {% end %}
     result
   end
