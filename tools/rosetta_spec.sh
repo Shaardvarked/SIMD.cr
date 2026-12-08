@@ -101,11 +101,16 @@ if ! "$root/tools/rosetta_x86.sh" crystal build --no-color "${files[@]}" -o "$wo
   exit 2
 fi
 
+# Each mask gets its own compiler cache for the probe programs the specs
+# build: every Crystal build removes all but the 10 most recently changed
+# directories in its cache, so runs sharing one can remove a directory that
+# another run's build is about to write its object into.
 for m in $SIMD_ROSETTA_MASKS; do
   mask=$m
   [ "$m" = none ] && mask=
   (
-    SIMD_DISABLE_FEATURES=$mask "$root/tools/rosetta_x86.sh" "$work/specs" --no-color \
+    SIMD_DISABLE_FEATURES=$mask SIMD_ROSETTA_CACHE_DIR="$work/cache-$m" \
+      "$root/tools/rosetta_x86.sh" "$work/specs" --no-color \
       "${runner_args[@]+"${runner_args[@]}"}" >"$work/$m.log" 2>&1
     echo $? >"$work/$m.status"
   ) &

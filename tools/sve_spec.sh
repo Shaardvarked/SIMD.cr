@@ -79,8 +79,12 @@ docker run --rm --platform linux/arm64 \
       done
       exit $status
     fi
+    # Each length gets its own compiler cache for the probe programs the
+    # specs build: every Crystal build removes all but the 10 most recently
+    # changed directories in its cache, so runs sharing one can remove a
+    # directory that another run is about to write its object into.
     for vl in $SVE_LENGTHS; do
-      ( qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)) /tmp/sve_specs --no-color "$@" >/tmp/vl$vl.log 2>&1
+      ( CRYSTAL_CACHE_DIR=/tmp/cache-vl$vl qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)) /tmp/sve_specs --no-color "$@" >/tmp/vl$vl.log 2>&1
         echo $? >/tmp/vl$vl.status ) &
     done
     wait

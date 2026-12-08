@@ -208,11 +208,19 @@ step('release:build', 75, [
     {CRYSTAL_CACHE_DIR: dir('release-cache')}
   ),
 ]);
+// Each run gets its own compiler cache because the specs build probe programs,
+// and a few of them do so even with SIMD_SKIP_COMPILE_PROBES. Every Crystal
+// build removes all but the 10 most recently changed directories in its cache.
+// With one shared cache, the masked runs' builds can remove the unmasked run's
+// directory during a long --release codegen, and its object write then fails
+// with "Could not write output file ...: No such file or directory".
 for (const mask of releaseMasks) {
+  const name = 'release:' + (mask ? maskLabel(mask) : 'unmasked');
+  const cache = {CRYSTAL_CACHE_DIR: dir(name.replace(/[^\w.-]+/g, '_') + '-cache')};
   step(
-    'release:' + (mask ? maskLabel(mask) : 'unmasked'),
+    name,
     mask ? 3 : 6,
-    [cmd(binary, [], mask ? {SIMD_DISABLE_FEATURES: mask, SIMD_SKIP_COMPILE_PROBES: '1'} : {SIMD_DISABLE_FEATURES: ''}, / 0 failures, 0 errors, 0 pending/)],
+    [cmd(binary, [], mask ? {...cache, SIMD_DISABLE_FEATURES: mask, SIMD_SKIP_COMPILE_PROBES: '1'} : {...cache, SIMD_DISABLE_FEATURES: ''}, / 0 failures, 0 errors, 0 pending/)],
     ['release:build']
   );
 }

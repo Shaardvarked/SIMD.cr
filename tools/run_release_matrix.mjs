@@ -156,8 +156,13 @@ async function build(index) {
     ? ['-f', 'elapsed=%e\nmax_rss_kib=%M', '-o', timeFile, 'crystal', ...crystalArgs]
     : crystalArgs;
 
+  // One compiler cache per partition: every Crystal build removes all but the
+  // 10 most recently changed directories in its cache, so partitions sharing
+  // one could remove a directory that another's long --release codegen is
+  // about to write its object into.
+  const env = {...process.env, CRYSTAL_CACHE_DIR: path.join(out, 'cache', name)};
   const startNs = process.hrtime.bigint();
-  const p = spawn(spawnBin, spawnArgs, {cwd: root, stdio: ['ignore', log, log], detached: true});
+  const p = spawn(spawnBin, spawnArgs, {cwd: root, env, stdio: ['ignore', log, log], detached: true});
   active.add(p);
   let timedOut = false;
   const timer = setTimeout(() => {
