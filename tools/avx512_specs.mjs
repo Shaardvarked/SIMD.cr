@@ -19,7 +19,8 @@
 //
 // --seconds reads the JUnit XML a spec binary wrote (--junit_output) and
 // prints the seconds its examples took per file, largest first, as entries
-// for DEBUG_SDE_SECONDS. CI's `avx512` job prints this for every part.
+// for DEBUG_SDE_SECONDS, then the slowest examples as comments. CI's
+// `avx512` job prints this for every part.
 //
 // Shards balance the seconds each file took in a debug build under
 // `sde64 -spr` (CI run 47887162146, 2026-12-07; track4_norm as measured
@@ -91,6 +92,21 @@ export function junitSeconds(xml) {
   return seconds;
 }
 
+// Each example in a JUnit XML report: its file, name and seconds.
+export function junitExamples(xml) {
+  const unescape = t =>
+    t.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const examples = [];
+  for (const [tag] of xml.matchAll(/<testcase\s[^>]*>/g)) {
+    const file = /\sfile="([^"]*)"/.exec(tag);
+    const name = /\sname="([^"]*)"/.exec(tag);
+    const time = /\stime="([^"]*)"/.exec(tag);
+    if (!file || !time) continue;
+    examples.push({file: file[1].split(/[\\/]/).pop(), name: name ? unescape(name[1]) : '?', seconds: Number(time[1])});
+  }
+  return examples;
+}
+
 export function shard(files, k, n) {
   const seconds = f => DEBUG_SDE_SECONDS[path.basename(f)] ?? DEFAULT_SECONDS;
   const order = [...files].sort((a, b) => seconds(b) - seconds(a) || (a < b ? -1 : a > b ? 1 : 0));
@@ -112,11 +128,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.error(usage);
       process.exit(2);
     }
-    const seconds = junitSeconds(fs.readFileSync(args[1], 'utf8'));
+    const xml = fs.readFileSync(args[1], 'utf8');
+    const seconds = junitSeconds(xml);
     const names = Object.keys(seconds).sort((a, b) => seconds[b] - seconds[a] || (a < b ? -1 : 1));
     const total = names.reduce((t, f) => t + seconds[f], 0);
     console.log(`// ${names.length} files, ${total.toFixed(1)} s in examples`);
     for (const f of names) console.log(`  '${f}': ${Math.max(1, Math.round(seconds[f]))},`);
+    const slowest = junitExamples(xml).sort((a, b) => b.seconds - a.seconds).slice(0, 10);
+    console.log('// slowest examples:');
+    for (const e of slowest) console.log(`//   ${e.seconds.toFixed(1)} s  ${e.file}: ${e.name}`);
     process.exit(0);
   }
   let compiler = false;
