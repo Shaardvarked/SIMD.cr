@@ -45,7 +45,7 @@ end
 # Lengths below, at and around every block size the NEON kernels use: the
 # 16-byte vector, the DotProd/I8MM 64-byte main loop (also the length where
 # `Auto` switches to it) and its 16-byte remainder blocks, and the I8MM gemv
-# 32-column loop, each with a scalar tail.
+# 32-column loop, each with a tail.
 private QUANT_DOT_LENGTHS = [
   0, 1, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 79, 80, 81,
   95, 96, 97, 111, 112, 113, 127, 128, 129, 191, 192, 193, 255, 256, 257, 513,
@@ -54,6 +54,13 @@ private QUANT_DOT_LENGTHS = [
 # Lengths with a non-empty scalar tail or a partial 64-byte block, for the
 # extreme-value cases.
 private QUANT_EXTREME_LENGTHS = [2, 8, 15, 16, 17, 31, 32, 33, 48, 63, 64, 65, 80, 112, 127, 128, 129, 193]
+
+# Every remainder of a 16-byte block after one, two and three blocks, after
+# the 32-byte widening loop and after the 64-byte DotProd/I8MM loop. The
+# AArch64 dot kernels finish such a remainder with one overlapping block
+# whose already-summed lanes are masked to zero, so each `len % 16` takes its
+# own mask.
+private QUANT_TAIL_LENGTHS = (16..160).to_a
 
 # Cycles the UInt8 extremes 0 and 255 against the Int8 extremes -128 and 127
 # with periods 3 and 5, so every lane of every block sees every pairing.
@@ -115,6 +122,17 @@ describe SIMD::Quant do
           quant_active_backends.each do |backend|
             SIMD::Quant.dot_u8_i8(a, b, backend: backend).should eq(expected)
           end
+        end
+      end
+    end
+
+    it "matches the reference at every remainder of a 16-byte block on all backends" do
+      QUANT_TAIL_LENGTHS.each do |n|
+        a = make_u8_data(n, 0x0BAD_F00D_u32 &+ n.to_u32)
+        b = make_i8_data(n, 0x7E57_7A11_u32 &+ n.to_u32)
+        expected = ref_dot_u8_i8(a, b)
+        quant_active_backends.each do |backend|
+          SIMD::Quant.dot_u8_i8(a, b, backend: backend).should eq(expected)
         end
       end
     end
@@ -187,6 +205,17 @@ describe SIMD::Quant do
   end
 
   describe "dot_i8_i8" do
+    it "matches the reference at every remainder of a 16-byte block on all backends" do
+      QUANT_TAIL_LENGTHS.each do |n|
+        a = make_i8_data(n, 0x5EED_0001_u32 &+ n.to_u32)
+        b = make_i8_data(n, 0x5EED_0002_u32 &+ n.to_u32)
+        expected = ref_dot_i8_i8(a, b)
+        quant_active_backends.each do |backend|
+          SIMD::Quant.dot_i8_i8(a, b, backend: backend).should eq(expected)
+        end
+      end
+    end
+
     it "matches exact reference across lengths and unaligned offsets on all backends" do
       QUANT_DOT_LENGTHS.each do |n|
         a_full = make_i8_data(n + 7, 0xCAFE_BABE_u32 &+ n.to_u32)

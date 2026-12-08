@@ -191,6 +191,56 @@ What this table shows:
   bytes, `Auto` runs the widening kernel there and took about 1.15x
   `Scalar`'s time at every mask (TRIAGE P2).
 
+### The last `len % 16` bytes: one masked block
+
+Every AArch64 dot kernel stops at `len & ~15`. The last 1-15 bytes used to
+run as a scalar loop of multiply-adds, which cost more than a whole 64-byte
+block: `sdot` took 12.5 ns at 95 elements and 8.0 ns at 128 on a Neoverse
+N2. Now, once one 16-byte block has run, a `_tail_` kernel finishes them
+with one 16-byte block ending at `len`. That block overlaps what was summed,
+and its first `16 - r` lanes of the `Int8` operand are masked to zero.
+
+`Auto` on CI's Neoverse N2 runners (run 48165184005, three jobs, seven
+alternating runs of each build per job), in ns per call. Below 64 bytes
+`Auto` runs the widening kernel; from 64 it runs `usdot`/`sdot`, or the
+widening kernel under the `dotprod,i8mm` mask.
+
+| Mask | Length | `dot_u8_i8` before | after | Ratio | `dot_i8_i8` before | after | Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| none | 31 | 11.64 | 8.58 | 0.74 | 11.87 | 9.25 | 0.78 |
+| none | 47 | 12.58 | 9.87 | 0.79 | 12.82 | 10.19 | 0.79 |
+| none | 63 | 13.83 | 10.63 | 0.77 | 13.86 | 11.54 | 0.83 |
+| none | 64 | 6.79 | 7.08 | 1.04 | 6.78 | 6.88 | 1.01 |
+| none | 95 | 12.69 | 9.01 | 0.71 | 12.21 | 8.83 | 0.72 |
+| none | 127 | 13.26 | 9.61 | 0.72 | 13.35 | 9.35 | 0.70 |
+| none | 128 | 7.96 | 8.11 | 1.02 | 7.96 | 7.96 | 1.00 |
+| none | 255 | 15.29 | 11.57 | 0.76 | 15.25 | 11.62 | 0.76 |
+| none | 1000 | 27.79 | 25.23 | 0.91 | 27.01 | 25.34 | 0.94 |
+| none | 1024 | 23.43 | 24.13 | 1.03 | 23.39 | 23.97 | 1.02 |
+| `dotprod,i8mm` | 95 | 17.07 | 14.73 | 0.86 | 16.39 | 14.15 | 0.86 |
+| `dotprod,i8mm` | 127 | 19.49 | 17.97 | 0.92 | 19.50 | 16.84 | 0.86 |
+| `dotprod,i8mm` | 255 | 30.16 | 28.09 | 0.93 | 29.93 | 27.22 | 0.91 |
+
+- **Lengths with a 15-byte tail take 0.70-0.83 of their previous time.**
+  That holds from 31 to 255 bytes on the default path. Under the widening
+  fallback it is 0.86-0.93, since those kernels' main loop costs more per
+  byte. At 1,000 bytes, with an 8-byte tail, it is 0.91-0.94.
+- **Multiples of 16 run the same instructions as before**, with one compare
+  where the scalar loop tested its bound. They measured 0.91-1.04 of their
+  previous time. The untouched `Scalar` path moved by 5% between the same
+  two builds, which is code placement, so this harness cannot resolve
+  them further.
+- **The tail stays out of the main kernels on purpose.** Two other designs
+  were measured on N2 and V3 runners:
+  - A tail block inside each kernel cost up to 21% at multiples of 16, and
+    just the two-instruction check for one cost up to 10%.
+  - Separate plain and tail kernel forms, picked by `len % 16`, kept the
+    same tail gains and left 2-4% at multiples.
+- **Running `Scalar` below 64 bytes was measured and rejected.** On N2, V3
+  and the M5 Pro, it took 0.74-0.94 of the widening kernel's time at 24 and
+  31 bytes, but 1.08-1.20 at 48. At the other lengths from 15 to 63 bytes it
+  ranged 0.89-1.07.
+
 ## Kernels vs LLVM auto-vectorization (`tools/bench_vs_autovec.cr`)
 
 The baseline is a plain `while` loop over the same buffers, written so LLVM is

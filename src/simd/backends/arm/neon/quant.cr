@@ -10,14 +10,25 @@
 # takes two dependent `smlal`s per iteration (2.6 times as fast as two
 # accumulators from 1 KiB on an Apple M5 Pro); the
 # `_dotprod` (FEAT_DotProd `sdot`) and `_i8mm` (FEAT_I8MM `usdot`) kernels
-# multiply four byte pairs and add them into one 32-bit lane. `UInt8 x Int8`
-# has both: `usdot` where the CPU has I8MM, else `sdot` on the `UInt8` lanes
+# multiply four byte pairs and add them into one 32-bit lane. Each stops at
+# `len & ~15`; a `_tail_` kernel (end of file) finishes the last `len % 16`
+# bytes with one masked, overlapping block. `UInt8 x Int8` has both: `usdot` where the CPU has I8MM, else `sdot` on the `UInt8` lanes
 # biased by `^ 0x80`, with `128 * sum` of the `Int8` operand added back. All
 # add modulo 2^32, so every tier returns the scalar oracle's wrapping `Int32`
 # sum bit for bit, whatever the accumulation order.
 
 # :nodoc:
 module SIMD::ARM::NEONQuant
+  # The 16 bytes at `DOT_TAIL_MASK.to_unsafe + r` are `16 - r` zero bytes and
+  # then `r` bytes of 0xFF: the mask the tail kernels at the end of this file
+  # AND into their `Int8` operand.
+  private DOT_TAIL_MASK = StaticArray[
+    0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8,
+    0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8,
+    0xFF_u8, 0xFF_u8, 0xFF_u8, 0xFF_u8, 0xFF_u8, 0xFF_u8, 0xFF_u8, 0xFF_u8,
+    0xFF_u8, 0xFF_u8, 0xFF_u8, 0xFF_u8, 0xFF_u8, 0xFF_u8, 0xFF_u8, 0xFF_u8,
+  ]
+
   # =========================================================================
   # dot_u8_i8: wrapping Int32 dot product of UInt8 and Int8
   # =========================================================================
@@ -758,5 +769,130 @@ module SIMD::ARM::NEONQuant
             : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
               "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26",
               "cc", "memory" : "volatile")
+  end
+
+  # =========================================================================
+  # Tails: the last `len % 16` bytes of a dot product
+  # =========================================================================
+  #
+  # The kernels above stop at `len & ~15`. When at least one 16-byte block
+  # ran and `r = len % 16` bytes (1 to 15) remain, `SIMD::Quant` calls one
+  # of these with `a` and `b` at `len - 16`: one 16-byte block that overlaps
+  # what was summed, its first `16 - r` lanes of `b` zeroed by
+  # `DOT_TAIL_MASK`, so only the `r` remaining products count. A zeroed lane
+  # adds 0, so the wrapping `Int32` sum is exact; in the biased-`sdot` form
+  # it also drops out of `sum(b)`. The loads end at `len`, inside both
+  # slices. One block replaces a scalar loop of up to 15 multiply-adds: on
+  # CI's Neoverse N2 runners a 95- or 127-byte dot took 0.70-0.73 of its
+  # previous time (docs/BENCHMARKS.md). The callers leave a multiple of 16 on the
+  # path it took before, because even a tail check inside the main kernels
+  # cost up to 10% there.
+  @[TargetFeature("+i8mm")]
+  def self.dot_u8_i8_tail_i8mm(a : Pointer(UInt8), b : Pointer(Int8), r : Int32) : Int32
+    out_val = 0_i32
+    out_ptr = pointerof(out_val)
+    mask = DOT_TAIL_MASK.to_unsafe + r
+    asm("ldr q4, [$0]
+         ldr q16, [$1]
+         ldr q20, [$2]
+         and v16.16b, v16.16b, v20.16b
+         movi v0.4s, #0
+         usdot v0.4s, v4.16b, v16.16b
+         addv s0, v0.4s
+         str s0, [$3]"
+            :: "r"(a), "r"(b), "r"(mask), "r"(out_ptr)
+            : "v0", "v4", "v16", "v20", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+dotprod")]
+  def self.dot_i8_i8_tail_dotprod(a : Pointer(Int8), b : Pointer(Int8), r : Int32) : Int32
+    out_val = 0_i32
+    out_ptr = pointerof(out_val)
+    mask = DOT_TAIL_MASK.to_unsafe + r
+    asm("ldr q4, [$0]
+         ldr q16, [$1]
+         ldr q20, [$2]
+         and v16.16b, v16.16b, v20.16b
+         movi v0.4s, #0
+         sdot v0.4s, v4.16b, v16.16b
+         addv s0, v0.4s
+         str s0, [$3]"
+            :: "r"(a), "r"(b), "r"(mask), "r"(out_ptr)
+            : "v0", "v4", "v16", "v20", "memory" : "volatile")
+    out_val
+  end
+
+  @[TargetFeature("+dotprod")]
+  def self.dot_u8_i8_tail_dotprod(a : Pointer(UInt8), b : Pointer(Int8), r : Int32) : Int32
+    out_val = 0_i32
+    out_ptr = pointerof(out_val)
+    mask = DOT_TAIL_MASK.to_unsafe + r
+    asm("ldr q4, [$0]
+         ldr q16, [$1]
+         ldr q20, [$2]
+         and v16.16b, v16.16b, v20.16b
+         movi v22.16b, #0x80
+         movi v23.16b, #1
+         eor v4.16b, v4.16b, v22.16b
+         movi v0.4s, #0
+         movi v1.4s, #0
+         sdot v1.4s, v16.16b, v23.16b
+         sdot v0.4s, v4.16b, v16.16b
+         shl v1.4s, v1.4s, #7
+         add v0.4s, v0.4s, v1.4s
+         addv s0, v0.4s
+         str s0, [$3]"
+            :: "r"(a), "r"(b), "r"(mask), "r"(out_ptr)
+            : "v0", "v1", "v4", "v16", "v20", "v22", "v23", "memory" : "volatile")
+    out_val
+  end
+
+  @[NoInline]
+  def self.dot_u8_i8_tail_neon(a : Pointer(UInt8), b : Pointer(Int8), r : Int32) : Int32
+    out_val = 0_i32
+    out_ptr = pointerof(out_val)
+    mask = DOT_TAIL_MASK.to_unsafe + r
+    asm("ldr q4, [$0]
+         ldr q16, [$1]
+         ldr q20, [$2]
+         and v16.16b, v16.16b, v20.16b
+         uxtl v5.8h, v4.8b
+         uxtl2 v6.8h, v4.16b
+         sxtl v7.8h, v16.8b
+         sxtl2 v16.8h, v16.16b
+         smull v0.4s, v5.4h, v7.4h
+         smlal2 v0.4s, v5.8h, v7.8h
+         smlal v0.4s, v6.4h, v16.4h
+         smlal2 v0.4s, v6.8h, v16.8h
+         addv s0, v0.4s
+         str s0, [$3]"
+            :: "r"(a), "r"(b), "r"(mask), "r"(out_ptr)
+            : "v0", "v4", "v5", "v6", "v7", "v16", "v20", "memory" : "volatile")
+    out_val
+  end
+
+  @[NoInline]
+  def self.dot_i8_i8_tail_neon(a : Pointer(Int8), b : Pointer(Int8), r : Int32) : Int32
+    out_val = 0_i32
+    out_ptr = pointerof(out_val)
+    mask = DOT_TAIL_MASK.to_unsafe + r
+    asm("ldr q4, [$0]
+         ldr q16, [$1]
+         ldr q20, [$2]
+         and v16.16b, v16.16b, v20.16b
+         sxtl v5.8h, v4.8b
+         sxtl2 v6.8h, v4.16b
+         sxtl v7.8h, v16.8b
+         sxtl2 v16.8h, v16.16b
+         smull v0.4s, v5.4h, v7.4h
+         smlal2 v0.4s, v5.8h, v7.8h
+         smlal v0.4s, v6.4h, v16.4h
+         smlal2 v0.4s, v6.8h, v16.8h
+         addv s0, v0.4s
+         str s0, [$3]"
+            :: "r"(a), "r"(b), "r"(mask), "r"(out_ptr)
+            : "v0", "v4", "v5", "v6", "v7", "v16", "v20", "memory" : "volatile")
+    out_val
   end
 end

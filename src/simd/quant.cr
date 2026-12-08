@@ -266,7 +266,11 @@ module SIMD::Quant
       when TIER_NEON_DOTPROD
         return dot_u8_i8_neon_dotprod(a_ptr, b_ptr, len)
       when TIER_NEON
-        acc, done = SIMD::ARM::NEONQuant.dot_u8_i8_neon(a_ptr, b_ptr, len) if exact || len >= 16
+        if exact || len >= 16
+          acc, done = SIMD::ARM::NEONQuant.dot_u8_i8_neon(a_ptr, b_ptr, len)
+          return acc if done == len
+          return acc &+ SIMD::ARM::NEONQuant.dot_u8_i8_tail_neon(a_ptr + (len &- 16), b_ptr + (len &- 16), len & 15) if done > 0
+        end
       end
     {% end %}
 
@@ -318,7 +322,11 @@ module SIMD::Quant
       when TIER_NEON_DOTPROD
         return dot_i8_i8_neon_dotprod(a_ptr, b_ptr, len)
       when TIER_NEON
-        acc, done = SIMD::ARM::NEONQuant.dot_i8_i8_neon(a_ptr, b_ptr, len) if exact || len >= 16
+        if exact || len >= 16
+          acc, done = SIMD::ARM::NEONQuant.dot_i8_i8_neon(a_ptr, b_ptr, len)
+          return acc if done == len
+          return acc &+ SIMD::ARM::NEONQuant.dot_i8_i8_tail_neon(a_ptr + (len &- 16), b_ptr + (len &- 16), len & 15) if done > 0
+        end
       end
     {% end %}
 
@@ -682,15 +690,21 @@ module SIMD::Quant
   end
 
   {% if flag?(:aarch64) %}
-    # The DotProd/I8MM paths below run out of line, scalar tail included, so
-    # the public dispatchers have nothing live across a call into a
-    # `@[TargetFeature]` kernel. Otherwise LLVM saves callee-saved registers
+    # The DotProd/I8MM paths below run out of line, tail included, so the
+    # public dispatchers have nothing live across a call into a
+    # `@[TargetFeature]` kernel. A length the kernel finishes returns first;
+    # otherwise one masked `_tail_` block finishes the last `len % 16`
+    # bytes once a 16-byte block has run, and the scalar loop only shorter
+    # inputs (src/simd/backends/arm/neon/quant.cr). The widening kernels'
+    # callers above do the same. Otherwise LLVM saves callee-saved registers
     # in their prologue and keeps loop values there, which every call pays,
     # including the short inputs that never take these paths
     # (docs/BENCHMARKS.md). `@[NoInline]` keeps them separate.
     @[NoInline]
     private def self.dot_u8_i8_neon_i8mm(a_ptr : Pointer(UInt8), b_ptr : Pointer(Int8), len : Int32) : Int32
       acc, done = SIMD::ARM::NEONQuant.dot_u8_i8_neon_i8mm(a_ptr, b_ptr, len)
+      return acc if done == len
+      return acc &+ SIMD::ARM::NEONQuant.dot_u8_i8_tail_i8mm(a_ptr + (len &- 16), b_ptr + (len &- 16), len & 15) if done > 0
       i = done
       while i < len
         acc = acc &+ (a_ptr[i].to_i32 &* b_ptr[i].to_i32)
@@ -702,6 +716,8 @@ module SIMD::Quant
     @[NoInline]
     private def self.dot_u8_i8_neon_dotprod(a_ptr : Pointer(UInt8), b_ptr : Pointer(Int8), len : Int32) : Int32
       acc, done = SIMD::ARM::NEONQuant.dot_u8_i8_neon_dotprod(a_ptr, b_ptr, len)
+      return acc if done == len
+      return acc &+ SIMD::ARM::NEONQuant.dot_u8_i8_tail_dotprod(a_ptr + (len &- 16), b_ptr + (len &- 16), len & 15) if done > 0
       i = done
       while i < len
         acc = acc &+ (a_ptr[i].to_i32 &* b_ptr[i].to_i32)
@@ -713,6 +729,8 @@ module SIMD::Quant
     @[NoInline]
     private def self.dot_i8_i8_neon_dotprod(a_ptr : Pointer(Int8), b_ptr : Pointer(Int8), len : Int32) : Int32
       acc, done = SIMD::ARM::NEONQuant.dot_i8_i8_neon_dotprod(a_ptr, b_ptr, len)
+      return acc if done == len
+      return acc &+ SIMD::ARM::NEONQuant.dot_i8_i8_tail_dotprod(a_ptr + (len &- 16), b_ptr + (len &- 16), len & 15) if done > 0
       i = done
       while i < len
         acc = acc &+ (a_ptr[i].to_i32 &* b_ptr[i].to_i32)

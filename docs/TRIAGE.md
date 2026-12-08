@@ -52,7 +52,6 @@ dispatch trace (P1-2) landed in Phase B (B0 to B17), recorded in `CHANGELOG.md`.
 | Item | Evidence / location | Fix |
 | --- | --- | --- |
 | `Auto` skips AVX-VNNI below 64 elements on CPUs with both VNNI kinds | `dot_u8_i8`/`dot_i8_i8` resolve to the AVX512-VNNI kernels, which start at 64 elements; below that `Auto` runs the scalar loop. On a Xeon 6975P-C, explicit `AVX2` (AVX-VNNI, from 32) took 0.69-0.84 of `Auto`'s time at 32-47 elements (`docs/BENCHMARKS.md`, x86-64 on CI runners). Zen 4 has no AVX-VNNI | Under `Auto`, run the AVX-VNNI kernel from 32 elements where AVX512-VNNI's floor is not met; measure on a Sapphire Rapids or later runner |
-| AArch64 dot products from 17 to 63 bytes, where `len % 16` is not 0 | `Auto` runs the inlined widening kernel and then a scalar loop over up to 15 bytes. Running `Scalar` below 64 bytes instead was measured and rejected. Against the widening kernel it took 0.74-0.87 of the time at 24 bytes and 0.82-0.94 at 31 (Neoverse N2 and V3, Apple M5 Pro), but 1.08-1.20 at 48, and 0.89-1.07 at the other lengths from 15 to 63 | Finish the tail with one masked, overlapping block, chosen only when `len % 16` is not 0. On a Neoverse V3, adding only the two-instruction check to a kernel's no-tail path cost up to 10% at multiples of 16 |
 
 ## P2-B — AArch64 extensions the hardware has but the library does not use
 
