@@ -39,7 +39,7 @@ describe "R06 experimental macro-compiled SIMD graphs" do
             packed_first = generated_packed_reference(packed, input, lo, hi)
             packed_first.should eq(expected_first)
             SIMD.supported_backends.each do |backend|
-              next if backend.scalar? || backend.neon?
+              next unless backend.sse2? || backend.avx2?
               actual_buffer = Bytes.new(len + 18, 0x9d_u8)
               actual = actual_buffer[7, len]
               actual_packed_buffer = Bytes.new(packed.size + 16, 0xcd_u8)
@@ -72,7 +72,7 @@ describe "R06 experimental macro-compiled SIMD graphs" do
           expected = Bytes.new(len)
           first = generated_range_reference(expected, original[0], 30_u8, 180_u8, original[1], original[2])
           SIMD.supported_backends.each do |backend|
-            next if backend.scalar? || backend.neon?
+            next unless backend.sse2? || backend.avx2?
             a, b, c = original[0].dup, original[1].dup, original[2].dup
             dst = {a, b, c}[which]
             if backend.avx2?

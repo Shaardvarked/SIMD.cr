@@ -42,56 +42,8 @@ No P0 items are open.
 
 ## P1 — Make the tier interface honest
 
-### P1-1. Per-call AVX-512 for ready-made operations
-
-`Backend::AVX512` on a ready-made op used to resolve to the AVX2 *family* and
-run the AVX2 kernel, because 26 of the 103 `@[TargetFeature("+avx512...")]`
-methods were gated inside each dispatcher's `when .auto?` branch: accepted,
-validated, silently downgraded, the wart documented in
-[TECH_DEBT.md](TECH_DEBT.md) item 3. Every ready-made domain now runs per-call
-tiers ([PLAN.md](PLAN.md) Phase B, B3 to B14), so its explicit backends run
-their own tier's kernels, AVX-512 included. Track 1 follows the same rule
-(B15); it has no AVX-512 kernels, so its `AVX512` runs AVX2's. So do
-`compile_family`'s generated dispatchers (B16). B17 retires this entry.
-
-**Per-domain fix.** [PLAN.md](PLAN.md)'s Phase B procedure: every explicit
-backend runs the best kernel at or below its tier, at every length (D4),
-checked by `spec/explicit_tier_spec.cr` and the domain's specs and guard
-runners at every explicit backend. Update `docs/API.md`'s backend column for
-the op and remove the domain from this table as it lands.
-
-**Constraint.** An explicit request skips `Auto`'s length conditions, which
-exist for speed, but never CPU/OS feature validation. In the ready-made
-domains those conditions are minimum lengths only: no domain caps AVX-512 at
-L1-resident sizes, as this entry once said. Upper bounds exist only in
-`compile_family` policies (PLAN.md, "Size policies").
-
-**Hardware.** GitHub's `ubuntu-latest` runners vary per job. In run 47733417558
-both `verify` jobs landed on AVX-512 machines (one with AVX512FP16, one
-without) and the `checkpoint` job on one with AVX2 only; every job prints
-`SIMD::CPU.features` first. CI's hardware therefore executes these kernels
-only by chance; its `avx512` job runs them on every push, under Intel SDE
-when the runner lacks them.
-For a run on real hardware, use `node tools/remote_check.mjs avx512` on a
-known AVX-512 machine.
-
-**Done when:** `backend: SIMD::Backend::AVX512` runs an AVX-512 kernel for every
-op in the domain, verified by disassembly or by a tier-reporting hook (P1-2).
-
-### P1-2. Make the selected tier observable
-
-Nothing currently answers "which kernel did that call run?" — the ready-made
-path has no equivalent of the compiler's `trace:`. Without it, P1-1 can only be
-verified by disassembly, and users cannot confirm a regression is a tier change.
-
-**Fix.** Ship it alongside P1-1 rather than separately: where a domain gains a
-`when .avx512?` branch, add an opt-in report of the chosen tier behind an env
-token (e.g. `SIMD_TRACE_DISPATCH=1`) that writes one line to `STDERR`. A central
-helper in `SIMD::CPU` cannot see the per-op AVX-512 gates, so this is inherently
-per-site work — which is why it belongs in the same PRs.
-
-**Done when:** each converted domain prints its selected tier under the env
-token, and the README documents it next to `SIMD_DISABLE_FEATURES`.
+No P1 items are open: per-call tiers for every explicit backend (P1-1) and the
+dispatch trace (P1-2) landed in Phase B (B0 to B17), recorded in `CHANGELOG.md`.
 
 ---
 
@@ -99,7 +51,7 @@ token, and the README documents it next to `SIMD_DISABLE_FEATURES`.
 
 | Item | Evidence / location | Fix |
 | --- | --- | --- |
-| `docs/BENCHMARKS.md` has no x86-64 numbers | Only an Apple M5 Pro environment header is recorded | Collect SSE2/AVX2/AVX-512 rows on real x86 hardware with the same header; P1-1 makes the AVX-512-vs-AVX2 comparison possible per call |
+| `docs/BENCHMARKS.md` has no x86-64 numbers | Only an Apple M5 Pro environment header is recorded | Collect SSE2/AVX2/AVX-512 rows on real x86 hardware with the same header; explicit `AVX2` and `AVX512` now compare the two tiers per call |
 
 ## P2-A — Remaining `.crfrag` ergonomics
 
@@ -155,8 +107,8 @@ M5 Pro has SME_F64F64) and `Quant.gemv_u8_i8_i32` (8-bit outer products).
 **Risk.** No GitHub-hosted ARM runner has SME, so the kernels would be
 verified only on local hardware; `smstart`/`smstop` add a fixed cost per call;
 float results differ from the NEON kernels within tolerance because the
-accumulation order differs. A new tier also needs P1-2's tier reporting to
-show which path ran.
+accumulation order differs. A new tier's kernels must also report under
+`SIMD_TRACE_DISPATCH=1`, to show which path ran.
 
 **Done when:** one `fmopa` f32 `gemm` kernel has been measured against the NEON
 `gemm` at a few sizes and the decision, positive or negative, is recorded in

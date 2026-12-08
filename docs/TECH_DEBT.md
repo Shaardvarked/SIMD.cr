@@ -18,7 +18,6 @@ work queued against it buys legibility, not removal.
 | --- | ----------------------------------------------- | ----------------------------- | ------ |
 | 1   | `.crfrag` pipeline — forced by macro semantics   | @Shaardvarked                 | Medium (knowledge concentration; no architectural fix) |
 | 2   | Hand-written asm per tier                       | @Shaardvarked                 | High   |
-| 3   | Ready-made ops cannot pin AVX-512               | @Shaardvarked                 | Medium |
 
 ## 1. The `.crfrag` pipeline is a language constraint, not a choice
 
@@ -94,24 +93,3 @@ in `src/simd/ops/numeric.cr` is the seam). Start with the Track 3/4 domains
 that share a shape (hamming, distance, complex); leave the hand-tuned byte
 search alone. Trigger: adding AVX10/SVE2, or the second time an LLVM update
 invalidates a hand-written block.
-
-## 3. Ready-made operations cannot pin AVX-512 per call
-
-**What.** `Backend::AVX512` is validated and routed to the AVX2 *family*, but
-in most domains the AVX-512 kernel is only reachable from the `.auto?` branch.
-Only generated `compile_family` kernels pin the tier exactly (see the
-`feat: per-call SSE4.1 and AVX-512 tier selection` commit).
-
-**Why.** The 12 Track 2–4 domain files gate AVX-512 inside `when .auto?`; the
-`.avx2?` branch has no AVX-512 check, so an explicit request cannot reach it.
-
-**What it costs.** A/B testing AVX-512 against AVX2 for a ready-made op still
-requires `SIMD_DISABLE_FEATURES` at process start, and `backend: AVX512` on
-those ops is a no-op relative to `AVX2` rather than an error — which is
-documented but easy to misread.
-
-**Exit path.** Per domain, add `when .avx512?` (or promote the existing check
-into the `.avx2?` branch guarded by `backend.auto? || backend.avx512?`), plus a
-guard-page case and a parity assertion at the new tier. Do one domain per PR.
-Trigger: the first user who needs per-call AVX-512 selection, or an AVX-512-only
-kernel that Auto gates too conservatively.

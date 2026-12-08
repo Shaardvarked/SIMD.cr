@@ -47,17 +47,8 @@ end
 # Every explicit backend this CPU/OS accepts, in tier order: `Scalar`, then
 # `SSE2`, `SSE41`, `AVX2` and `AVX512` on x86-64, or `NEON` and `SVE` on
 # AArch64 (docs/PLAN.md D7, D12). Specs that cover every backend iterate
-# `[SIMD::Backend::Auto] + explicit_backends`. Until a domain's dispatcher
-# converts to per-call tiers, its `SSE41`, `AVX512` and `SVE` requests run
-# the `SSE2`, `AVX2` and `NEON` family kernels again.
+# `[SIMD::Backend::Auto] + explicit_backends`. The list is
+# `SIMD.supported_backends`; the helper predates it listing every tier.
 def explicit_backends : Array(SIMD::Backend)
-  [
-    SIMD::Backend::Scalar,
-    SIMD::Backend::SSE2,
-    SIMD::Backend::SSE41,
-    SIMD::Backend::AVX2,
-    SIMD::Backend::AVX512,
-    SIMD::Backend::NEON,
-    SIMD::Backend::SVE,
-  ].select { |backend| SIMD::CPU.supported?(backend) }
+  SIMD.supported_backends
 end

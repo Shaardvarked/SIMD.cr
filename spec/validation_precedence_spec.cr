@@ -13,14 +13,14 @@ require "./support/compiler_fixtures/r10_graphs"
 #   C. Track 2-4 domain module         (`FP16.to_f32`)
 #   D. generated `compile_family` dispatcher (`r10_byte_union`)
 private module ValidationPrecedence
-  # Some tier is always unsupported: the x86 tiers and NEON are mutually
-  # exclusive, and the exact-tier requests are absent on at least one arch.
+  # Some tier is always unsupported: the x86-64 tiers and the AArch64 tiers
+  # (NEON, SVE) are mutually exclusive.
   def self.unsupported_backend : SIMD::Backend
     unsupported_backends.first
   end
 
-  # Every backend this CPU/OS cannot run, the exact-tier requests included:
-  # each must be rejected before argument checks.
+  # Every backend this CPU/OS cannot run, `SSE41`, `AVX512` and `SVE`
+  # included: each must be rejected before argument checks.
   def self.unsupported_backends : Array(SIMD::Backend)
     SIMD::Backend.values.reject { |b| SIMD::CPU.supported?(b) }
   end

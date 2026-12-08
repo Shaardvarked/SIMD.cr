@@ -263,7 +263,7 @@ jaccard  = SIMD.jaccard_bits(hash_a, hash_b) # => Float64 in [0.0, 1.0]
 
 ## Recipe 7: Debugging, Tracing, and Differential Testing
 
-When authoring a custom `compile_family` kernel (`private_kernels: true` by default; pass `private_kernels: false` to export per-tier helpers publicly), use `trace: :family` to inspect tier selection and codegen at compile time, loop over `SIMD.supported_backends` in your specs to verify bit-exact parity against `SIMD::Backend::Scalar`, and run your binary under `SIMD_DISABLE_FEATURES` to exercise fallback tiers on a single machine.
+When authoring a custom `compile_family` kernel (`private_kernels: true` by default; pass `private_kernels: false` to export per-tier helpers publicly), use `trace: :family` to inspect tier selection and codegen at compile time, loop over `SIMD.supported_backends` in your specs to verify bit-exact parity against `SIMD::Backend::Scalar` (it lists every tier the host accepts, `SSE41`, `AVX512` and `SVE` included, and each runs its own tier's kernels), and run your binary under `SIMD_DISABLE_FEATURES` to see, on a single machine, what `Auto` runs on a smaller CPU or what a tier runs without one of its extensions (`AVX2` without AVX-VNNI, say).
 
 ```crystal
 require "simd/core"

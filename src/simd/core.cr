@@ -10,19 +10,23 @@ module SIMD
     SSE2
     AVX2
     NEON
-    # Exact-tier requests. They are appended so the four family values keep
-    # their existing order; `family` maps each request onto the dispatch
-    # family that carries it.
+    # Tiers 2 and 4 on x86-64. They are appended so the four family values
+    # keep their existing order; `family` maps each onto the family that
+    # carries its kernels.
     SSE41
     AVX512
     # AArch64's second tier (docs/PLAN.md D12): SVE and SVE2 kernels, and
     # NEON's where an operation has none.
     SVE
 
-    # The dispatch family whose kernels can run this backend: `SSE41` runs on
-    # the SSE2 family, `AVX512` on the AVX2 family and `SVE` on the NEON
-    # family, so a `case backend` dispatcher keeps working without a branch
-    # per request. Identity for the family values.
+    # The kernel family that holds this backend's kernels: `SSE41` is in the
+    # SSE2 family, `AVX512` in the AVX2 family and `SVE` in the NEON family.
+    # Identity for `Auto`, `Scalar` and the family values. `CPU.resolve`
+    # returns it for an explicit backend, and the dispatchers that call
+    # `resolve` (Track 1's operations and `compile_family`'s) branch on it.
+    # The family only picks the branch: inside it, as in every other
+    # operation, the kernels are capped at `CPU.tier` of the backend
+    # requested, so `SSE41` runs SSSE3 and SSE4.1 kernels that `SSE2` does not.
     def family : Backend
       case self
       when .sse41?  then Backend::SSE2
@@ -65,15 +69,21 @@ module SIMD
     CPU.best
   end
 
-  # The dispatch families this CPU/OS can run: `Scalar` plus whichever of
-  # `SSE2`, `AVX2` and `NEON` it supports. The exact-tier requests `SSE41`,
-  # `AVX512` and `SVE` are never listed, even where `CPU.supported?` accepts
-  # them: a ready-made operation runs them on their family's kernels
-  # (`Backend#family`), so differential tests iterating this list would only
-  # repeat a family. Test an exact tier with `CPU.supported?`.
+  # Every explicit backend this CPU/OS accepts (`CPU.supported?`), in tier
+  # order: `Scalar`, then `SSE2`, `SSE41`, `AVX2` and `AVX512` on x86-64, or
+  # `NEON` and `SVE` on AArch64. `Auto` is not listed. In every operation,
+  # each runs the best kernel at or below its tier (`CPU.tier`) whose CPU
+  # features are present, so a differential test that iterates this list
+  # runs every tier the machine has.
   def self.supported_backends : Array(Backend)
-    [Backend::Scalar, Backend::SSE2, Backend::AVX2, Backend::NEON].select do |value|
-      CPU.supported?(value)
-    end
+    [
+      Backend::Scalar,
+      Backend::SSE2,
+      Backend::SSE41,
+      Backend::AVX2,
+      Backend::AVX512,
+      Backend::NEON,
+      Backend::SVE,
+    ].select { |value| CPU.supported?(value) }
   end
 end

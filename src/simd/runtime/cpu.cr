@@ -529,17 +529,17 @@ module SIMD::CPU
     end
   end
 
-  # Auto is a size-dependent policy, while explicit backend values bypass
-  # thresholds for differential testing and specialist consumers.
+  # The kernel family a call dispatches on: `Scalar`, `SSE2`, `AVX2` or
+  # `NEON`.
   #
-  # An explicit exact-tier request (`SSE41`, `AVX512`, `SVE`) is validated
-  # against the CPU and then reduced to `Backend#family`. Track 1's operations
-  # (`src/simd.cr`, `src/simd/ops/`) dispatch on that family and, inside it,
-  # run the kernels the request's `tier` allows: `SSE41` takes the SSE2
-  # family's SSSE3 and SSE4.1 kernels, which `SSE2` does not (docs/PLAN.md D4).
-  # Generated compiler dispatchers pass `exact: true` to pin the request, which
-  # makes `case backend when .sse41? / .avx512?` reachable for them.
-  def self.resolve(requested : SIMD::Backend, length : Int32, minimum : Int32, *, exact : Bool = false) : SIMD::Backend
+  # For `Auto` this is a size policy: `Scalar` below `minimum` elements,
+  # `AVX2` from twice `minimum` where the CPU has AVX2, else `SSE2` or `NEON`.
+  # An explicit backend skips the policy: it is validated against the CPU and
+  # its `Backend#family` returned, at every length. The family picks the
+  # dispatcher's branch, and the caller caps the kernels inside it at
+  # `tier(requested)`: `SSE41` takes the SSE2 family's SSSE3 and SSE4.1
+  # kernels, which `SSE2` does not (docs/PLAN.md D4).
+  def self.resolve(requested : SIMD::Backend, length : Int32, minimum : Int32) : SIMD::Backend
     raise ArgumentError.new("SIMD length must be non-negative (got #{length})") if length < 0
     raise ArgumentError.new("SIMD minimum must be non-negative (got #{minimum})") if minimum < 0
     if requested.auto?
@@ -552,7 +552,7 @@ module SIMD::CPU
       SIMD::Backend::Scalar
     else
       validate!(requested)
-      exact ? requested : requested.family
+      requested.family
     end
   end
 
@@ -563,9 +563,9 @@ module SIMD::CPU
   # The tier of `backend`: `Scalar` 0; `SSE2` 1, `SSE41` 2, `AVX2` 3 and
   # `AVX512` 4 on x86-64; `NEON` 1 and `SVE` 2 on AArch64. `Auto` is the
   # highest tier of the architecture this code was built for. An explicit
-  # backend caps a converted operation at its tier: the operation runs its
-  # best kernel whose tier is at most this one and whose own CPU requirement
-  # holds.
+  # backend caps every operation at its tier: the operation runs, at every
+  # length, its best kernel whose tier is at most this one and whose own CPU
+  # requirement holds.
   def self.tier(backend : SIMD::Backend) : Int32
     case backend
     in .auto?

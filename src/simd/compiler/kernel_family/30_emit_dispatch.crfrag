@@ -193,26 +193,29 @@
         # kernels (1.5-4x there); a one- or two-element store is faster in
         # the scalar projection (docs/R57-FMA.md).
         {% fma_min = stores == 0 ? 1 : 3 %}
-        _simd_selected = backend.auto? && SIMD::CPU.fma? && {{n_expr.id}} >= {{fma_min}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}}, exact: true)
+        _simd_selected = backend.auto? && SIMD::CPU.fma? && {{n_expr.id}} >= {{fma_min}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% elsif flag?(:x86_64) && float_family && use_avx512 && float_early > 0 %}
         # R56: short inputs go to the AVX-512 kernel through the AVX2 branch.
-        _simd_selected = backend.auto? && SIMD::CPU.avx512? && {{n_expr.id}} >= {{float_early}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}}, exact: true)
+        _simd_selected = backend.auto? && SIMD::CPU.avx512? && {{n_expr.id}} >= {{float_early}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% elsif flag?(:x86_64) && sparse_lanes %}
-        _simd_selected = backend.auto? ? SIMD::Backend::Scalar : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}}, exact: true)
+        _simd_selected = backend.auto? ? SIMD::Backend::Scalar : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% else %}
-        _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}}, exact: true)
+        _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% end %}
       # Every request runs the best kernel at or below its tier
       # (SIMD::CPU.tier) whose complete CPU requirement holds, at every
       # length (docs/PLAN.md D4; docs/OPS.md lists each kernel's
-      # requirement). Auto reaches only the Scalar, SSE2 and AVX2 branches,
-      # through the selection above, and adds its length policies there;
-      # explicit requests (`!backend.auto?`) skip them.
+      # requirement). The selection above is a family: CPU.resolve returns an
+      # explicit backend's SIMD::Backend#family (SSE41 -> SSE2, AVX512 ->
+      # AVX2, SVE -> NEON), so each branch serves its family's backends, and
+      # its rungs cap the kernel with SIMD::CPU.tier(backend), the tier
+      # requested. Auto adds its length policies there; explicit requests
+      # (`!backend.auto?`) skip them.
       _simd_result = case _simd_selected
       when .scalar? then {{scalar_call}}({{call_args.id}})
       {% if flag?(:x86_64) %}
         # Auto (tier 4), SSE2 (tier 1) and SSE41 (tier 2).
-        when .sse2?, .sse41?
+        when .sse2?
           {% if use_sse41 %}
             if SIMD::CPU.tier(backend) >= 2 && SIMD::CPU.sse41?
               yield "sse41"
@@ -231,7 +234,7 @@
         # needs AVX512-VNNI (N1), a counting AVX-512 kernel's popcntq needs
         # POPCNT (R4), and the AVX-VNNI kernel AVX-VNNI, a tier-3 feature.
         {% if use_vnni %}
-          when .avx2?, .avx512?
+          when .avx2?
             if SIMD::CPU.tier(backend) >= 4 && SIMD::CPU.avx512_vnni? && (!backend.auto? || {{n_expr.id}} >= {{vnni_zmm_min}})
               yield "avx512_vnni"
               {{avx512_vnni_call}}({{call_args.id}})
@@ -250,7 +253,7 @@
               {{avx_call}}({{call_args.id}})
             end
         {% elsif use_avx512 %}
-          when .avx2?, .avx512?
+          when .avx2?
             # R57: a graph with mul_add_float runs its FMA kernels only where
             # SIMD::CPU.fma? holds (SIMD_DISABLE_FEATURES=fma removes both);
             # otherwise the scalar projection, which fuses the same way.
@@ -268,7 +271,7 @@
               {{avx_call}}({{call_args.id}})
             end
         {% elsif uses_fma %}
-          when .avx2?, .avx512?
+          when .avx2?
             if SIMD::CPU.fma?
               yield "avx2"
               {{avx_call}}({{call_args.id}})
@@ -276,7 +279,7 @@
               {{scalar_call}}({{call_args.id}})
             end
         {% elsif store4_narrow %}
-          when .avx2?, .avx512?
+          when .avx2?
             if backend.auto? && {{n_expr.id}} > SIMD::CPU.l1d_bytes // {{bytes_per_element}}
               {{sse_invoke.id}}
             else
@@ -284,7 +287,7 @@
               {{avx_call}}({{call_args.id}})
             end
         {% else %}
-          when .avx2?, .avx512?
+          when .avx2?
             yield "avx2"
             {{avx_call}}({{call_args.id}})
         {% end %}
@@ -293,7 +296,7 @@
         # NEON's tier (D4), so every request here takes them where the CPU
         # has them.
         {% if use_neon_dotprod %}
-          when .neon?, .sve?
+          when .neon?
             if SIMD::CPU.dotprod?
               yield "neon_dotprod"
               {{neon_dotprod_call}}({{call_args.id}})
@@ -302,7 +305,7 @@
               {{neon_call}}({{call_args.id}})
             end
         {% elsif use_neon_i8mm %}
-          when .neon?, .sve?
+          when .neon?
             if SIMD::CPU.i8mm?
               yield "neon_i8mm"
               {{neon_i8mm_call}}({{call_args.id}})
@@ -311,7 +314,7 @@
               {{neon_call}}({{call_args.id}})
             end
         {% else %}
-          when .neon?, .sve?
+          when .neon?
             yield "neon"
             {{neon_call}}({{call_args.id}})
         {% end %}
