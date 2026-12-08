@@ -1,14 +1,17 @@
 // One-command checkpoint verification over active CI/verification gates with a bounded job pool.
 //
 //   node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated]
-//                                    [--only NAMES] [--except NAMES] [--list]
+//                                    [--only NAMES] [--except NAMES]
+//                                    [--release-shard K/N] [--list]
 //
 // --only runs a subset and --except leaves one out. NAMES is a comma-separated
 // list; each entry matches a step by its full name, by a group prefix (`release`
 // matches every `release:` step), or by a prefix ending in * (`guards:track*`).
 // --only also runs whatever the chosen steps depend on (a release mask needs
-// release:build). CI shards the gates across jobs this way. --list prints the
-// step names and exits.
+// release:build). CI shards the gates across jobs this way. --release-shard K/N
+// keeps the K-th of N interleaved slices of the release masks (every N-th mask
+// from the K-th), so N jobs that each build the release binary run every mask
+// once between them. --list prints the step names and exits.
 //
 // Active gates (every one must pass):
 //   format              shards check + crystal tool format --check
@@ -23,8 +26,10 @@
 //   release:build       all specs in one `--release --mcpu x86-64` build
 //   release:<mask>      that binary under one of 20 SIMD_DISABLE_FEATURES masks
 //                       (`+` joins features); they run in parallel once the build
-//                       passes. Only release:unmasked runs the compile probes:
-//                       they check the compiler, which no runtime mask changes
+//                       passes. None runs the compile probes: their nested
+//                       builds set their own flags, so neither the release
+//                       build nor a mask changes them, and the debug suite
+//                       (the verify step; in CI, the verify jobs) runs them
 //   standalone:*        each spec partition type-checked independently (--no-codegen)
 //   guards:p04b-*       tools/run_p04b_guards.mjs (debug + release PROT_NONE guards)
 //   guards:r44-r72-*    tools/run_r44_r72_guards.mjs (debug + release PROT_NONE guards)
@@ -49,6 +54,7 @@ let isolated = false;
 let only = null;
 let except = null;
 let list = false;
+let releaseShard = null;
 // The full-suite --release builds (release, verify) peak near 2.7 GiB each
 // (x86-64, LLVM 23); most steps need far less. In a container os.totalmem()
 // reports the host, so prefer the cgroup limit (Node >= 18.15).
@@ -62,8 +68,12 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '--isolated') isolated = true;
   else if (args[i] === '--only' && args[i + 1]) only = args[++i].split(',').map(s => s.trim()).filter(Boolean);
   else if (args[i] === '--except' && args[i + 1]) except = args[++i].split(',').map(s => s.trim()).filter(Boolean);
-  else if (args[i] === '--list') list = true;
-  else throw Error('Usage: node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated] [--only NAMES] [--except NAMES] [--list]');
+  else if (args[i] === '--release-shard' && args[i + 1]) {
+    const m = /^(\d+)\/(\d+)$/.exec(args[++i]);
+    releaseShard = m && {k: Number(m[1]), n: Number(m[2])};
+    if (!releaseShard || releaseShard.k < 1 || releaseShard.k > releaseShard.n) throw Error('--release-shard takes K/N with 1 <= K <= N');
+  } else if (args[i] === '--list') list = true;
+  else throw Error('Usage: node tools/verify_checkpoint.mjs [--out DIR] [--jobs N] [--isolated] [--only NAMES] [--except NAMES] [--release-shard K/N] [--list]');
 }
 if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 64) throw Error('jobs must be 1..64');
 // Listing still builds the step table, which creates directories under out.
@@ -217,13 +227,14 @@ step('release:build', 75, [
 // With one shared cache, the masked runs' builds can remove the unmasked run's
 // directory during a long --release codegen, and its object write then fails
 // with "Could not write output file ...: No such file or directory".
-for (const mask of releaseMasks) {
+const shardMasks = releaseShard ? releaseMasks.filter((_, i) => i % releaseShard.n === releaseShard.k - 1) : releaseMasks;
+for (const mask of shardMasks) {
   const name = 'release:' + (mask ? maskLabel(mask) : 'unmasked');
   const cache = {CRYSTAL_CACHE_DIR: dir(name.replace(/[^\w.-]+/g, '_') + '-cache')};
   step(
     name,
     mask ? 3 : 6,
-    [cmd(binary, [], mask ? {...cache, SIMD_DISABLE_FEATURES: mask, SIMD_SKIP_COMPILE_PROBES: '1'} : {...cache, SIMD_DISABLE_FEATURES: ''}, / 0 failures, 0 errors, 0 pending/)],
+    [cmd(binary, [], {...cache, SIMD_DISABLE_FEATURES: mask, SIMD_SKIP_COMPILE_PROBES: '1'}, / 0 failures, 0 errors, 0 pending/)],
     ['release:build']
   );
 }

@@ -11,9 +11,10 @@
 // SIMD::CPU.features. Checks:
 //
 //   avx512              every spec that names AVX-512 (tools/avx512_specs.mjs),
-//                       run twice: as is, then with SIMD_TEST_HIGH_REGISTERS=1
-//                       (zmm16-zmm31). Skipped when SIMD::CPU.features lacks
-//                       AVX512.
+//                       then those that build generated kernels again with
+//                       SIMD_TEST_HIGH_REGISTERS=1 (zmm16-zmm31), the only
+//                       kernels it changes. Skipped when SIMD::CPU.features
+//                       lacks AVX512.
 //   spec:FILE[,FILE]    those spec files
 //   suite               the whole suite, SIMD_SKIP_COMPILE_PROBES=1
 //   checkpoint          tools/verify_checkpoint.mjs, every gate (x86-64 only)
@@ -35,7 +36,7 @@ import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {sourceCommit, describeCommit} from './source_commit.mjs';
-import {avx512Specs} from './avx512_specs.mjs';
+import {avx512Specs, compilerSpecs} from './avx512_specs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const usage =
@@ -240,7 +241,7 @@ if (!crystalVersion) {
       }
       const files = avx512Specs();
       await specCheck('avx512', files);
-      await specCheck('avx512:high-registers', files, {SIMD_TEST_HIGH_REGISTERS: '1'});
+      await specCheck('avx512:high-registers', compilerSpecs(files), {SIMD_TEST_HIGH_REGISTERS: '1'});
     } else if (c === 'suite') {
       await specCheck('suite', [], {SIMD_SKIP_COMPILE_PROBES: '1'});
     } else if (c.startsWith('spec:')) {
