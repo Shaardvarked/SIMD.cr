@@ -10,9 +10,10 @@
 #
 # All slices abut PROT_NONE on both :left and :right edges using 3 independent GuardArenas,
 # with canary-tail checks on every write buffer and 3 must-fault SIGSEGV controls.
+# Linux on x86-64 or AArch64; tools/run_track4_guards.mjs runs it under each feature mask.
 require "../src/simd"
 
-{% if flag?(:linux) && flag?(:x86_64) %}
+{% if flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64)) %}
   require "c/sys/mman"
   require "c/unistd"
 
@@ -651,5 +652,5 @@ require "../src/simd"
     abort "Usage: track4_guard_pages [--negative-read | --negative-left | --negative-write]"
   end
 {% else %}
-  abort "Track 4 guarded memory checks require Linux/x86-64"
+  abort "Track 4 guarded memory checks require Linux on x86-64 or AArch64"
 {% end %}

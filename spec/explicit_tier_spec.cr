@@ -285,17 +285,19 @@ end
 # 512-bit vector (16 Float32 or 8 Float64), AVX2 with FMA and then AVX2 from
 # one 256-bit vector, SSE4.1 (Float32 only) and then SSE2 from one 128-bit
 # vector, or NEON from one 128-bit vector. Softmax's passes have no FMA or
-# SSE4.1 kernel. The kernels report how many elements they handled before the
-# scalar tail (trig through `run_trig_loop`), so those events carry `done`;
-# softmax's max and sum passes return a reduction value, so theirs do not. Every
-# operation returns before dispatch on empty input. `lanes` is the 128-bit
-# vector's element count.
-private def math_rungs(lanes : Int32, fma : Bool, sse41 : Bool) : Array(ExplicitTier::Rung)
+# SSE4.1 kernel. `exp_f32` also has an SVE kernel, which `Auto` runs from 16
+# elements (D12). The kernels report how many elements they handled before
+# the scalar tail (trig through `run_trig_loop`; all of them for SVE), so
+# those events carry `done`; softmax's max and sum passes return a reduction
+# value, so theirs do not. Every operation returns before dispatch on empty
+# input. `lanes` is the 128-bit vector's element count.
+private def math_rungs(lanes : Int32, fma : Bool, sse41 : Bool, sve : Bool = false) : Array(ExplicitTier::Rung)
   rungs = [ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 4 * lanes, auto_min: 4 * lanes)]
   rungs << ExplicitTier::Rung.new("avx2_fma", 3, -> { SIMD::CPU.fma? }, 2 * lanes, auto_min: 2 * lanes) if fma
   rungs << ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 2 * lanes, auto_min: 2 * lanes)
   rungs << ExplicitTier::Rung.new("sse41", 2, -> { SIMD::CPU.sse41? }, lanes, auto_min: lanes) if sse41
   rungs << ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, lanes, auto_min: lanes)
+  rungs << ExplicitTier::Rung.new("sve", 2, -> { SIMD::CPU.sve? }, lanes, auto_min: 16) if sve
   rungs << ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, lanes, auto_min: lanes)
   rungs
 end
@@ -311,10 +313,11 @@ end
 
 private def math_rows : Array(ExplicitTier::OpRow)
   f32 = math_rungs(4, fma: true, sse41: true)
+  exp_f32 = math_rungs(4, fma: true, sse41: true, sve: true)
   f64 = math_rungs(2, fma: true, sse41: false)
   rows = [] of ExplicitTier::OpRow
   {% for name in ["exp", "log", "tanh", "sigmoid", "gelu", "sin", "cos"] %}
-    rows << ExplicitTier::OpRow.new("Math.{{name.id}}_f32", f32, ->(n : Int32, backend : SIMD::Backend) {
+    rows << ExplicitTier::OpRow.new("Math.{{name.id}}_f32", {{name == "exp" ? "exp_f32".id : "f32".id}}, ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Math.{{name.id}}_f32(Slice(Float32).new(n, 0.0_f32), math_input_f32(n), backend: backend)
       nil
     }, selects_empty: false)

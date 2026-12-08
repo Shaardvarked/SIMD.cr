@@ -266,7 +266,7 @@ simd: Math.exp_f32 n=1000 backend=AVX2 ran=avx2_fma done=992
 ## Contracts & Safety Invariants
 
 - **Bounds, writability & aliasing:** Length mismatches raise `ArgumentError` before any write. Read-only destinations are rejected. Where in-place operation is supported, `dst` may alias an input **exactly** or be disjoint; *partial* destination/input overlap is rejected before writing. Inputs may overlap each other freely.
-- **Unaligned-safe loads & CPU gating:** All x86-64 SSE2/AVX2/AVX-512 and AArch64 NEON kernels use unaligned-safe loads and never read past slice bounds (verified with `PROT_NONE` guard pages). Explicit `backend:` forces a tier (bypassing size thresholds) but never bypasses CPU/OS feature validation. `SIMD::Backend::SSE41`, `SIMD::Backend::AVX512` and `SIMD::Backend::SVE` request an exact tier: `compile_family` kernels pin `SSE41` and `AVX512` (and run NEON's for `SVE`), and ready-made operations converted to per-call tiers (so far `SIMD::UTF8.valid?` and `SIMD::Math`'s transcendentals and softmax) run their best kernel at or below it, at every length; the others still run it on their `SSE2`/`AVX2`/`NEON` family dispatcher (`SIMD::Backend#family`). `SVE` is AArch64's second tier, accepted where Linux reports SVE; no operation has an SVE kernel yet, so today it runs NEON's.
+- **Unaligned-safe loads & CPU gating:** All x86-64 SSE2/AVX2/AVX-512 and AArch64 NEON kernels use unaligned-safe loads and never read past slice bounds (verified with `PROT_NONE` guard pages). Explicit `backend:` forces a tier (bypassing size thresholds) but never bypasses CPU/OS feature validation. `SIMD::Backend::SSE41`, `SIMD::Backend::AVX512` and `SIMD::Backend::SVE` request an exact tier: `compile_family` kernels pin `SSE41` and `AVX512` (and run NEON's for `SVE`), and ready-made operations converted to per-call tiers (so far `SIMD::UTF8.valid?` and `SIMD::Math`'s transcendentals and softmax) run their best kernel at or below it, at every length; the others still run it on their `SSE2`/`AVX2`/`NEON` family dispatcher (`SIMD::Backend#family`). `SVE` is AArch64's second tier, accepted where Linux reports SVE; `SIMD::Math.exp_f32` has a vector-length-agnostic SVE kernel, which `Auto` also takes from 16 elements, and other operations run NEON's for it.
 - **Arithmetic & NaN contracts:** Integer `add`/`sub`/`mul` wrap modulo `2^bits`; saturating ops clamp to representable bounds. Non-NaN IEEE-754 float results match the scalar oracle bit-for-bit (including signed zero); NaN remains NaN.
 - **Internal namespaces:** `SIMD::X86::*`, `SIMD::ARM::*`, `SIMD::Scalar::*`, and `SIMD::HalfFloatDetail` are `# :nodoc:` internal details and must not be called directly without public CPU gates.
 
@@ -288,8 +288,9 @@ node tools/run_p04b_guards.mjs --release                         # PROT_NONE byt
 node tools/run_r44_r72_guards.mjs --release                      # PROT_NONE compiler & find_any_of guard pages
 crystal run --release tools/fuzz_macro_graphs.cr -- --seed 42    # 80-graph macro differential fuzzer
 
-# AArch64 Linux only (CI runs it on ubuntu-24.04-arm):
+# AArch64 Linux only (CI runs them on ubuntu-24.04-arm, and under QEMU at SVE vector lengths up to 2048 bits):
 node tools/run_r15_native_guards.mjs                             # PROT_NONE native NEON guard pages
+node tools/run_track4_guards.mjs --release                       # PROT_NONE Track 4 guard pages (also on x86-64)
 
 # Any host with Docker: specs as AArch64 Linux with SVE/SVE2 under QEMU (CI's sve job runs the suite this way):
 SIMD_SVE_VL="256 2048" tools/sve_spec.sh spec/explicit_tier_spec.cr  # vector lengths in bits; default 128 256 512 2048

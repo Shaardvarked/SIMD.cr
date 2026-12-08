@@ -1,9 +1,10 @@
 # Current Execution Plan: x86 tier layout and explicit-tier dispatch
 
 > **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
-> pure move) and B0–B3 are on `main`; B3, the utf8 pilot, changed D8's
-> call-site pattern (the trace runs out of line). B4 (math) is done on its
-> branch. B5 (norm) is next.**
+> pure move), B0–B4 and S0 (the SVE backend, D12) are on `main`; B3, the
+> utf8 pilot, changed D8's call-site pattern (the trace runs out of line).
+> S1, the SVE pilot, is done on its branch: go for `exp_f32`, no-go for
+> softmax's other passes. B5 (norm) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -1108,14 +1109,14 @@ general Crystal SIMD shard has SVE/SVE2 backends and this one has none:
    after that each Phase B domain PR adds SVE rungs where S1's method shows
    a gain.
 3. **Test hosts.** CI's `ubuntu-24.04-arm` runners report SVE and SVE2 with
-   128-bit vectors (Neoverse N2 class), so `r15-native-arm64` runs every spec
-   at explicit `SVE` natively. The `sve` job runs other lengths under
+   128-bit vectors (a job gets a Neoverse N2 or a Neoverse V3), so
+   `r15-native-arm64` runs every spec at explicit `SVE` natively. The `sve` job runs other lengths under
    `qemu-aarch64 -cpu max`, as the `avx512` job uses Intel SDE:
    - the whole release suite at 256, 512 and 2048 bits, and natively at 128;
    - the whole debug suite at 2048 bits;
    - the explicit-tier oracle under the `sve2` and `sve` masks;
-   - the AArch64 guard runner (`tools/run_r15_native_guards.mjs`, through
-     `SIMD_GUARD_EXEC`) at each length.
+   - the AArch64 guard runners (`tools/run_r15_native_guards.mjs` and
+     `tools/run_track4_guards.mjs`, through `SIMD_GUARD_EXEC`) at each length.
 
    It runs the whole suite, not a list of files like
    `tools/avx512_specs.mjs`'s, because a domain spec reaches explicit `SVE`
@@ -1129,19 +1130,55 @@ general Crystal SIMD shard has SVE/SVE2 backends and this one has none:
 scalar tail, correct at every multiple of 128 bits up to 2048.
 `@[TargetFeature("+sve")]` (or `"+sve2"`), every `z`/`p` register named in
 the clobbers. Predicated loads do not fault on inactive lanes, so the guard
-pages hold by construction; a guard runner checks it at each length. The
-AArch64 one covers `compile_family` and quant; `tools/track4_guard_pages.cr`
-builds on Linux x86-64 only, so S1 extends it to AArch64 for its math
-kernels.
+pages hold by construction; the AArch64 guard runners check it at each
+length: R15 covers `compile_family` and quant, and Track 4 (Linux AArch64
+since S1) covers math, half floats, distances and complex. In inline
+assembly, write a register list with plain braces (`{z0.s}`): LLVM marks
+dialect alternatives with `$(`, `$|` and `$)`, and reads `${` as an operand.
 
 **Auto policy.** `Auto` takes an SVE rung only at lengths where it measured
-at least as fast as NEON on real SVE hardware. The only such hardware is
-CI's 128-bit runner, where SVE's arithmetic is NEON's width, so the gain has
-to come from predicated tails or instructions NEON lacks (`MATCH`,
-`COMPACT`, `HISTCNT`, gathers, first-fault loads). A rung with no measured
-gain is explicit-only: the oracle's `Rung#explicit_only` keeps `Auto` off
-it, and explicit `SVE` still runs it. Wider hardware (Graviton3: 256-bit) is
-unmeasured until the owner provides one.
+faster than what `Auto` ran before, on both SVE CPUs CI's runners have had
+(Neoverse N2 and V3, 128-bit vectors), alone and inside every operation that
+runs it. At 128 bits SVE's arithmetic is NEON's width, so the gain has to
+come from predicated tails, shorter code or instructions NEON lacks
+(`MATCH`, `COMPACT`, `HISTCNT`, gathers, first-fault loads). Measure the
+callers too: S1's SVE exp was faster than NEON from 3 elements alone, yet
+softmax, which runs it between NEON passes over the same freshly written
+elements, ran up to 1.9 times slower below 16. A kernel no length favours is
+dropped, so explicit `SVE` never runs a kernel slower than NEON's; the
+oracle's `Rung#explicit_only` is for one worth keeping explicit-only. Wider
+hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
+
+**S1 results** (release builds on CI's `ubuntu-24.04-arm`, medians of 9 to
+11 interleaved rounds; runs 47953759340, 47958399039, 47959195016 and
+47959838850 on `scratch/s1-sve-bench`, which never lands):
+
+- **`exp_f32`: go.** The SVE kernel matches NEON's bit for bit, its last
+  partial vector included, where NEON leaves 1-3 elements to libm. `Auto`
+  takes it from 16 elements. Against `main` (run 47959838850, four N2
+  jobs), `Auto` takes 0.75-0.82 of the time from 16 to 4,099 elements
+  (9,259 to 7,618 ns at 4,096); on V3, SVE took 0.84-0.87 of NEON's time
+  there (run 47959195016). Below 16 it runs what `main` ran, at 1.00-1.03 of
+  the time: the added length test and code placement, up to 0.7 ns.
+- **Softmax's max, sub, sum and scale passes: no-go.** Two SVE designs per
+  pass, a `whilelt` every iteration (A) and a two-vector main loop with a
+  `whilelt` tail (B), against NEON at 4,096 elements on N2: sum 924 and 964
+  ns against 609; sub 472 and 383 against 309; scale 477 and 346 against 368;
+  max 599 and 309 against 602, B only through its second accumulator, which
+  NEON can use too. V3 ranked them the same. The kernels were dropped;
+  softmax gains through its exp pass, which is exp's selection point:
+  0.85-0.92 of `main`'s time from 16 elements on N2 (11,139 to 9,476 ns at
+  4,096) and 0.87-0.93 on V3; below 16, 0.99-1.02.
+- **NEON follow-ups the measurements found** (not SVE work; a later NEON
+  tuning PR):
+  1. `exp_f32_neon` reloads nine constants every iteration. Hoisting them
+     made it 12% faster from 64 elements on N2 and 6% slower at 4.
+  2. `softmax_max_f32_neon` has one accumulator; a second would halve its
+     time at large lengths, as SVE design B did (309 against 602 ns at
+     4,096).
+  3. The NEON sub and scale kernels lose to LLVM's own vectorized loop
+     (explicit `Scalar`) from 16 elements: sub 277 against 309 ns and scale
+     247 against 368 at 4,096 on N2; 240 against 330 for both on V3.
 
 ### D10. Order
 
@@ -1190,7 +1227,7 @@ compatible with this method: the pushed head is the tip CI ran on.
 | B15 | `feat/explicit-tiers-track1`: `ops/numeric.cr`, `ops/byte_search.cr`, `ops/lookup.cr`, `ops/packed_integer.cr`, and any other `ops/` site the inventory finds | B3 | host + Rosetta + CI |
 | B16 | `feat/explicit-tiers-compile-family`: explicit `AVX2` takes AVX-VNNI, explicit `NEON` takes DotProd/I8MM; `docs/OPS.md` rule rewritten | B2 | host + Rosetta + CI + remote |
 | S0 | `feat/sve-backend` (D12): `Backend::SVE` (tier 2, family `NEON`, `supported?` is `sve?`, `Auto`'s top tier on AArch64 becomes 2); `compile_family` and Track 1 route `SVE` as `NEON`; `explicit_backends` and the guard tools gain it; the oracle's `explicit_only` rungs and `sve`/`sve2` suffixes; `tools/sve_spec.sh` (Docker + QEMU at chosen lengths); `run_r15_native_guards.mjs` honours `SIMD_GUARD_EXEC` and masks `sve2` and `sve`; a CI `sve` job (the whole suite natively and under QEMU at 256, 512 and 2048 bits, the oracle under the SVE masks, the AArch64 guard runner at each length); docs | B4 | host + Rosetta + local QEMU + CI |
-| S1 | `feat/sve-pilot` (D12): SVE kernels for `Math.exp_f32` and softmax's four `f32` passes, rungs in their converted ladders; `tools/track4_guard_pages.cr` and its runner on AArch64, run by the `sve` job at each length; release benchmarks against NEON on CI's runner at 16, 256 and 4096 elements; each rung's `Auto` window set from them, or explicit-only; the go/no-go per operation recorded here | S0 | host + local QEMU + CI (native + QEMU) |
+| S1 | `feat/sve-pilot` (D12): an SVE kernel for `Math.exp_f32` (go: `Auto` from 16 elements) and, measured and dropped, SVE kernels for softmax's four `f32` passes; `tools/track4_guard_pages.cr` and its runner on Linux AArch64, run natively by `r15-native-arm64` and under QEMU by the `sve` job at each length; the Track 4 ARM64 probe runs `SVE` and softmax; the disassembly gate decodes SVE and counts z8-z15 as callee-saved; benchmarks on CI's N2 and V3 runners and the go/no-go recorded in D12 | S0 | host + Rosetta + local QEMU + CI (native + QEMU) |
 | B17 | `refactor/explicit-backends-final` (F13): `supported_backends` lists every supported explicit backend (its doc comment and `tier_selection_spec.cr` rewritten); `CPU.resolve`'s `exact:` and `Backend#family` removed if nothing uses them; API.md states D4's rule and tier table; TRIAGE P1-1/P1-2 deleted; TECH_DEBT item 3 retired | B3–B16 | host + Rosetta + CI |
 
 ## Phase A — per-domain procedure

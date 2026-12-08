@@ -174,3 +174,37 @@ The general rule from the README still holds: explicit SIMD wins on long,
 regular, reduction-shaped or byte-scanning loops, and loses on short inputs and
 memory-bound copies. Measure on the CPU and payload size that you actually
 ship.
+
+## SVE `exp_f32` and softmax on CI's Neoverse runners (S1)
+
+These numbers come from GitHub's `ubuntu-24.04-arm` runners, not the machine
+above. A job gets a Neoverse N2 or a Neoverse V3; both report
+`NEON | DOTPROD | I8MM | SVE | SVE2 | PMULL | FP16 | BF16` with 128-bit SVE
+vectors. Crystal latest, `--release`. *Auto before* is `main` at `8a8397b`;
+*Auto after* takes the SVE `exp_f32` kernel from 16 elements
+([PLAN.md](PLAN.md) D12). The two builds ran alternately, nine times each, in
+one job; each cell is the median, in ns per call. Every one of four jobs in
+run 47959838850 drew an N2 and they agree within 1%; the table shows job 4.
+The program and workflow are on the `scratch/s1-sve-bench` branch (commit
+`824ca65`), which never lands.
+
+| Elements | `exp_f32` before | `exp_f32` after | Ratio | softmax before | softmax after | Ratio |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 11.42 | 11.70 | 1.02 | 26.73 | 27.31 | 1.02 |
+| 13 | 34.27 | 34.49 | 1.01 | 55.35 | 54.88 | 0.99 |
+| 16 | 39.03 | 31.19 | 0.80 | 65.00 | 57.36 | 0.88 |
+| 19 | 51.43 | 38.80 | 0.75 | 74.94 | 68.62 | 0.92 |
+| 64 | 147.35 | 120.80 | 0.82 | 192.47 | 164.63 | 0.86 |
+| 259 | 592.20 | 486.04 | 0.82 | 735.04 | 628.16 | 0.85 |
+| 4096 | 9256.68 | 7617.68 | 0.82 | 11138.14 | 9476.51 | 0.85 |
+
+Below 16 elements *after* runs the same kernels as *before*; the difference
+there (up to 0.7 ns) is the added length test and code placement. On a V3
+(run 47959195016), the SVE kernel took 0.84-0.87 of NEON's time for
+`exp_f32` and 0.87-0.93 for softmax from 16 elements up.
+
+At 1 to 15 elements, the SVE kernel alone beat NEON at most lengths, but
+softmax, which runs it between NEON passes over the same freshly written
+elements, slowed by up to 1.9 times (21.1 to 40.0 ns at 3 elements on a V3),
+hence the 16-element threshold. S1 also measured SVE kernels for softmax's
+other four passes; none beat NEON, and PLAN.md D12 records the numbers.

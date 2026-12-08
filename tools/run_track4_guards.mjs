@@ -1,5 +1,7 @@
 // Protected-page guard runner for Track 4 (FP16/BF16, SIMD::Math, Bit/Byte Distances, SIMD::Complex),
-// with must-fault negative controls and full 13-mask SIMD_DISABLE_FEATURES tier matrix.
+// with must-fault negative controls and a SIMD_DISABLE_FEATURES tier matrix: 13 masks on
+// x86-64, 6 on AArch64 (none, sve2, sve, arm_fp16, arm_bf16, neon). Linux only. SIMD_GUARD_EXEC
+// (tools/guard_exec.mjs) runs the guard binary under a command such as Intel SDE or QEMU.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +10,7 @@ import {spawnSync} from 'node:child_process';
 import {guardCommand} from './guard_exec.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const arm = os.arch() === 'arm64';
 const args = process.argv.slice(2);
 if (args.some(a => a !== '--release')) {
   throw Error('usage: node tools/run_track4_guards.mjs [--release]');
@@ -41,7 +44,7 @@ try {
   const buildArgs = [
     'build',
     ...(args.includes('--release') ? ['--release'] : []),
-    '--mcpu', 'x86-64',
+    ...(arm ? [] : ['--mcpu', 'x86-64']),
     '--warnings', 'all',
     '--error-on-warnings',
     'tools/track4_guard_pages.cr',
@@ -64,7 +67,7 @@ try {
   }
   save();
 
-  const masks = [
+  const masks = arm ? ['', 'sve2', 'sve', 'arm_fp16', 'arm_bf16', 'neon'] : [
     '',
     'f16c',
     'avx512bf16',

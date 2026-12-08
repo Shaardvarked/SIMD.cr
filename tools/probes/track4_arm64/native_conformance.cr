@@ -14,7 +14,7 @@ require "../../../src/simd"
   module Track4Arm64Check
     SIZES         = (0..68).to_a + [127, 128, 129, 257]
     COMPLEX_SIZES = (0..68).step(2).to_a + [128, 130, 256]
-    BACKENDS      = [SIMD::Backend::NEON, SIMD::Backend::Auto]
+    BACKENDS      = [SIMD::Backend::NEON, SIMD::Backend::SVE, SIMD::Backend::Auto]
     class_property checks = 0_i64
 
     def self.check(actual, expected, what : String) : Nil
@@ -58,7 +58,7 @@ require "../../../src/simd"
     end
 
     def self.active_backends : Array(SIMD::Backend)
-      BACKENDS.select { |b| !b.neon? || SIMD::CPU.supported?(b) }
+      BACKENDS.select { |b| b.auto? || SIMD::CPU.supported?(b) }
     end
 
     private def self.make_f32(len : Int32, seed : Int32 = 0) : Slice(Float32)
@@ -201,6 +201,7 @@ require "../../../src/simd"
         want_cos = Slice(Float32).new(n, 0.0_f32)
         want_tanh = Slice(Float32).new(n, 0.0_f32)
         want_sig = Slice(Float32).new(n, 0.0_f32)
+        want_soft = Slice(Float32).new(n, 0.0_f32)
 
         SIMD::Math.exp_f32(want_exp, src_s, backend: sc)
         SIMD::Math.log_f32(want_log, src_p, backend: sc)
@@ -208,6 +209,7 @@ require "../../../src/simd"
         SIMD::Math.cos_f32(want_cos, src_s, backend: sc)
         SIMD::Math.tanh_f32(want_tanh, src_s, backend: sc)
         SIMD::Math.sigmoid_f32(want_sig, src_s, backend: sc)
+        SIMD::Math.softmax_f32(want_soft, src_s, backend: sc)
 
         active_backends.each do |bk|
           # exp_f32 + canary + in-place
@@ -268,6 +270,15 @@ require "../../../src/simd"
           SIMD::Math.sigmoid_f32(dst[0, n], src_s, backend: bk)
           check_slice_f32(dst[0, n], want_sig, "sigmoid_f32 n=#{n} #{bk}")
           extra.times { |j| check(dst[n + j], canary, "sigmoid_f32 canary n=#{n} j=#{j} #{bk}") }
+
+          # softmax_f32 + canary + in-place
+          dst = Slice(Float32).new(n + extra, canary)
+          SIMD::Math.softmax_f32(dst[0, n], src_s, backend: bk)
+          check_slice_f32(dst[0, n], want_soft, "softmax_f32 n=#{n} #{bk}")
+          extra.times { |j| check(dst[n + j], canary, "softmax_f32 canary n=#{n} j=#{j} #{bk}") }
+          ip = Slice(Float32).new(n) { |i| src_s[i] }
+          SIMD::Math.softmax_f32(ip, ip, backend: bk)
+          check_slice_f32(ip, want_soft, "softmax_f32 inplace n=#{n} #{bk}")
         end
       end
 
@@ -510,7 +521,7 @@ require "../../../src/simd"
   Track4Arm64Check.run_wave4_distances
   Track4Arm64Check.run_wave4_complex
   Track4Arm64Check.run_quant
-  puts "TRACK4 ARM64 NATIVE CONFORMANCE PASS: #{Track4Arm64Check.checks} checks; neon=#{SIMD::CPU.features.neon?} arm_fp16=#{SIMD::CPU.arm_fp16?} arm_bf16=#{SIMD::CPU.arm_bf16?} dotprod=#{SIMD::CPU.dotprod?} i8mm=#{SIMD::CPU.i8mm?}"
+  puts "TRACK4 ARM64 NATIVE CONFORMANCE PASS: #{Track4Arm64Check.checks} checks; neon=#{SIMD::CPU.features.neon?} arm_fp16=#{SIMD::CPU.arm_fp16?} arm_bf16=#{SIMD::CPU.arm_bf16?} dotprod=#{SIMD::CPU.dotprod?} i8mm=#{SIMD::CPU.i8mm?} sve=#{SIMD::CPU.sve?}"
 {% else %}
   abort "Track 4 ARM64 native conformance requires aarch64"
 {% end %}

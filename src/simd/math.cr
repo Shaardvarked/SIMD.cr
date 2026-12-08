@@ -28,6 +28,7 @@ require "./norm"
   require "./backends/x86/avx512/math"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/math"
+  require "./backends/arm/sve/math"
 {% end %}
 
 # :nodoc:
@@ -483,6 +484,17 @@ module SIMD::Math
           0
         end
       {% elsif flag?(:aarch64) %}
+        {% if name.id == "exp" %}
+          # SVE: `Auto` from 16 elements, where it measured faster than
+          # NEON on Neoverse N2 and V3 both alone and inside softmax; below
+          # that, softmax's mix of NEON and SVE passes ran slower
+          # (docs/PLAN.md D12). The length test comes first, so short calls
+          # pay one compare.
+          if (exact || len >= 16) && t >= 2 && SIMD::CPU.sve?
+            yield "sve"
+            return {{name.id}}_f32_sve(d, s, len)
+          end
+        {% end %}
         if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON) && (exact || len >= 4)
           yield "neon"
           {{name.id}}_f32_neon(d, s, len)

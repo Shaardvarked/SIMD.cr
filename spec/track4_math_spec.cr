@@ -150,6 +150,35 @@ describe SIMD::Math do
         ulp_diff_f32(dst[17], ref_exp_f32(src[17])).should be <= exp_log_ulp_limit(backend)
       end
     end
+
+    # The SVE kernel computes what the NEON kernel does on every element,
+    # the last partial vector included (docs/PLAN.md D12). NEON leaves a
+    # length's last 1-3 elements to libm, so it runs on the input padded to a
+    # multiple of 4 and the first `n` results are compared. The inputs cycle
+    # through the edge cases above and a dense sweep.
+    it "runs NEON's algorithm at explicit SVE, bit for bit, at every length (D12)" do
+      {% if flag?(:aarch64) %}
+        if SIMD::CPU.supported?(SIMD::Backend::SVE)
+          edges = [0.0_f32, -0.0_f32, Float32::MIN_POSITIVE / 16.0_f32, 0x42b17217_u32.unsafe_as(Float32),
+                   0x42b17218_u32.unsafe_as(Float32), Float32::INFINITY, 0xc2cff1b4_u32.unsafe_as(Float32),
+                   0xc2cff1b5_u32.unsafe_as(Float32), -Float32::INFINITY, Float32::NAN, -95.0_f32, 1000.0_f32]
+          ((0..70).to_a + [127, 128, 129, 255, 257, 1023, 1025]).each do |n|
+            padded = (n + 3) & ~3
+            src = Slice(Float32).new(padded) do |i|
+              i % 3 == 0 ? edges[(i // 3) % edges.size] : -105.0_f32 + (i * 7919 % 1951).to_f32 * 0.1_f32
+            end
+            neon = Slice(Float32).new(padded, 0.0_f32)
+            sve = Slice(Float32).new(n, 0.0_f32)
+            SIMD::Math.exp_f32(neon, src, backend: SIMD::Backend::NEON)
+            SIMD::Math.exp_f32(sve, src[0, n], backend: SIMD::Backend::SVE)
+            n.times do |i|
+              next if sve[i].unsafe_as(UInt32) == neon[i].unsafe_as(UInt32)
+              fail "n=#{n} i=#{i} x=#{src[i]}: SVE #{sve[i]} (0x#{sve[i].unsafe_as(UInt32).to_s(16)}), NEON #{neon[i]} (0x#{neon[i].unsafe_as(UInt32).to_s(16)})"
+            end
+          end
+        end
+      {% end %}
+    end
   end
 
   describe "log_f32" do

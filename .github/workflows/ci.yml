@@ -265,10 +265,10 @@ jobs:
           crystal build --cross-compile --target aarch64-unknown-linux-gnu --warnings all --error-on-warnings \
             tools/probes/track4_arm64/native_conformance.cr -o "$ARM64_OBJ"
           ARM64_DISASM="${{ runner.temp }}/track4-guards/track4_arm64_probe.disasm"
-          # +dotprod,+i8mm: without them llvm-objdump does not decode the
-          # SIMD::Quant sdot/usdot kernels.
-          "$LLVM_OBJDUMP" --mattr=+bf16,+dotprod,+i8mm -d "${ARM64_OBJ}.o" > "$ARM64_DISASM"
-          for insn in fcvtl fcvtn shll bfcvtn bfdot cnt addp uzp1 fmls sdot usdot; do
+          # +dotprod,+i8mm,+sve: without them llvm-objdump does not decode the
+          # SIMD::Quant sdot/usdot kernels or the SIMD::Math SVE kernels.
+          "$LLVM_OBJDUMP" --mattr=+bf16,+dotprod,+i8mm,+sve -d "${ARM64_OBJ}.o" > "$ARM64_DISASM"
+          for insn in fcvtl fcvtn shll bfcvtn bfdot cnt addp uzp1 fmls sdot usdot whilelt; do
             if ! grep -qE "\b${insn}\b" "$ARM64_DISASM"; then
               echo "ERROR: Missing expected ARM64 Track 4 instruction: ${insn}" >&2
               exit 1
@@ -278,7 +278,8 @@ jobs:
           import re, sys
           asm = open(sys.argv[1]).read()
           track4_re = re.compile(r'(HalfFloat|FP16|BF16|SIMD::Math|NEONDistances|NEONComplex|NEONQuant|Distances|Complex|Quant)', re.I)
-          # Check inline-asm clobbers of callee-saved v8-v15 (d8-d15/q8-q15) without stp/str [sp save in Track 4 symbols
+          # Check inline-asm clobbers of callee-saved v8-v15 (d8-d15/q8-q15, and z8-z15, whose low 64 bits
+          # are d8-d15) without stp/str [sp save in Track 4 symbols
           sym_blocks = re.split(r'\n(?=[0-9a-f]+ <[^>]+>:)', asm)
           matched_symbols = 0
           bad = []
@@ -295,7 +296,7 @@ jobs:
                 for r in re.findall(r'\b[dq](8|9|1[0-5])\b', ins.split('[sp', 1)[0]):
                   saved.add(int(r))
             for ins in insns:
-              touched = {int(r) for r in re.findall(r'\b[vqdshb](8|9|1[0-5])\b', ins)}
+              touched = {int(r) for r in re.findall(r'\b[vqdshbz](8|9|1[0-5])\b', ins)}
               unsaved = sorted(touched - saved)
               if unsaved:
                 bad.append((sym, unsaved, ins.strip()))
@@ -408,6 +409,9 @@ jobs:
       - name: Verify native guarded-memory tails and must-fault control
         if: runner.os == 'Linux'
         run: node tools/run_r15_native_guards.mjs
+      - name: Track 4 guard pages (must-fault controls, then every AArch64 mask)
+        if: runner.os == 'Linux'
+        run: node tools/run_track4_guards.mjs --release
       - name: Measure matched native scalar, direct NEON and checked families
         run: crystal run --release --warnings all --error-on-warnings tools/probes/r15_neon/bench_native.cr > r15-arm64-benchmark.csv
       - uses: actions/upload-artifact@v7
@@ -663,7 +667,7 @@ jobs:
     # SVE and SVE2 at vector lengths beyond the runner's (docs/PLAN.md D12).
     # ubuntu-24.04-arm has 128-bit SVE2, so r15-native-arm64 already runs
     # every spec at explicit SVE natively; this job runs the suite and the
-    # AArch64 guard runner under QEMU user-mode emulation (`qemu-aarch64 -cpu
+    # AArch64 guard runners under QEMU user-mode emulation (`qemu-aarch64 -cpu
     # max`) at 256, 512 and 2048 bits, plus 128 bits natively, or under QEMU
     # on a runner without SVE. The whole suite runs, not a list of files: in
     # release it takes about 2.5 times as long under QEMU as natively. Debug
@@ -738,15 +742,16 @@ jobs:
             SIMD_DISABLE_FEATURES=$mask qemu-aarch64 -cpu max,sve-default-vector-length=64 "$RUNNER_TEMP/specs" --no-color -e "explicit-tier oracle" || status=1
           done
           exit $status
-      - name: AArch64 guard runner (must-fault control, then every mask) at each length
+      - name: AArch64 guard runners (must-fault controls, then every mask) at each length
         if: matrix.part == 'guards'
         run: |
           status=0
           for vl in $SVE_RUNS; do
-            [ "$vl" = native ] && continue  # r15-native-arm64 runs it natively
+            [ "$vl" = native ] && continue  # r15-native-arm64 runs them natively
             echo "::group::SVE vector length: $vl bits"
-            SIMD_GUARD_EXEC="qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8))" \
-              SIMD_R15_NATIVE_GUARDS="$RUNNER_TEMP/guards-$vl" node tools/run_r15_native_guards.mjs || status=1
+            export SIMD_GUARD_EXEC="qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8))"
+            SIMD_R15_NATIVE_GUARDS="$RUNNER_TEMP/r15-$vl" node tools/run_r15_native_guards.mjs || status=1
+            TRACK4_GUARDS_OUT="$RUNNER_TEMP/track4-$vl" node tools/run_track4_guards.mjs --release || status=1
             echo "::endgroup::"
           done
           exit $status
