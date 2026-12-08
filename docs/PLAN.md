@@ -4,8 +4,8 @@
 > pure move), B0–B5, S0 (the SVE backend, D12) and S1 (the SVE pilot: go
 > for `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the
 > utf8 pilot, changed D8's call-site pattern (the trace runs out of line).
-> B6 (half_float) is done on its branch, with no SVE rung. B7 (distances) is
-> next.**
+> B6 (half_float) and B7 (distances) are done on their branches, with no SVE
+> rung. B8 (linalg) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -1223,6 +1223,14 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   remainders, on N2 and V3). Measure a NEON alternative first: FEAT_FP16's
   native 8-lane arithmetic (`arm_fp16?` is detected but unused). Explicit
   `SVE` runs the NEON kernels.
+- **B7 (distances): no SVE rung, not measured.** The float distances are
+  accumulating loops, the shape S1 dropped (`cosine_similarity_f32` widens to
+  `Float64`, as softmax's sum did). Two candidates are worth measuring:
+  `hamming_bytes`, which SVE can do with a compare into a predicate and
+  `CNTP` plus a `whilelt` tail, where NEON compares, accumulates and finishes
+  in scalar code; and the popcount ladders' tails, where SVE's `CNT` with a
+  predicated tail would replace up to 15 bytes of SWAR. Explicit `SVE` runs
+  the NEON kernels.
 
 ### D10. Order
 

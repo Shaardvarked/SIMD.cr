@@ -15,6 +15,10 @@
 #   `addv .2d`), caller-saved `v0`–`v7`/`v16`–`v31` only, no `"+r"` post-increment.
 # - R13/R14/ABI: Earlyclobber `"=&r"`, `vzeroupper` on every AVX2/AVX-512 exit path,
 #   Win64 `xmm6`–`xmm15` clobbers, zero-alloc `StaticArray` LUTs.
+#
+# Every operation here runs per-call tiers (docs/PLAN.md D4): `Auto` takes the
+# first kernel of its ladder whose CPU requirement holds, at every length, and
+# an explicit backend the first one at or below its tier.
 
 require "./core"
 
@@ -95,179 +99,151 @@ module SIMD::Scalar::Distances
 end
 
 module SIMD
-  private def self.dispatch_hamming_bits(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, backend : Backend) : UInt64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_popcnt?
-          X86::Distances.hamming_bits_avx512(a, b, nbytes)
-        elsif CPU.supported?(Backend::AVX2)
-          X86::Distances.hamming_bits_avx2(a, b, nbytes)
-        elsif CPU.ssse3?
-          X86::Distances.hamming_bits_ssse3(a, b, nbytes)
-        elsif CPU.popcnt?
-          X86::Distances.hamming_bits_popcnt(a, b, nbytes)
-        else
-          Scalar::Distances.hamming_bits_swar(a, b, nbytes)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONDistances.hamming_bits_neon(a, b, nbytes)
-        else
-          Scalar::Distances.hamming_bits_swar(a, b, nbytes)
-        end
-      {% else %}
-        Scalar::Distances.hamming_bits_swar(a, b, nbytes)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+  # The bit and byte distances run the first kernel of their ladder whose CPU
+  # requirement holds, at every length: `Auto` has no length policy here, so
+  # an explicit backend differs from it only by its tier ceiling (POPCNT and
+  # SSSE3 are tier `SSE41`; docs/PLAN.md D4). Each `_by_tier` ladder yields
+  # the suffix of the kernel it is about to call; the public method calls it
+  # with an empty block, or through its out-of-line `_traced` copy while a
+  # dispatch sink is installed (D8). The kernels return a count, so no event
+  # carries `done`.
+  #
+  # `hamming_bits_avx2`/`_ssse3` and `bit_set_counts_avx2`/`_ssse3` count
+  # their tail with `popcntq` where the CPU has POPCNT, or by SWAR: tier 2,
+  # at or below their own, so those inner choices emit no event.
+  private def self.hamming_bits_by_tier(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, backend : Backend, &) : UInt64
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_popcnt?
+        yield "avx512"
+        X86::Distances.hamming_bits_avx512(a, b, nbytes)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
+        yield "avx2"
         X86::Distances.hamming_bits_avx2(a, b, nbytes)
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.ssse3?
-          X86::Distances.hamming_bits_ssse3(a, b, nbytes)
-        elsif CPU.popcnt?
-          X86::Distances.hamming_bits_popcnt(a, b, nbytes)
-        else
-          Scalar::Distances.hamming_bits_swar(a, b, nbytes)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      elsif t >= 2 && CPU.ssse3?
+        yield "ssse3"
+        X86::Distances.hamming_bits_ssse3(a, b, nbytes)
+      elsif t >= 2 && CPU.popcnt?
+        yield "popcnt"
+        X86::Distances.hamming_bits_popcnt(a, b, nbytes)
+      else
+        Scalar::Distances.hamming_bits_swar(a, b, nbytes)
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONDistances.hamming_bits_neon(a, b, nbytes)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar::Distances.hamming_bits_swar(a, b, nbytes)
+      end
+    {% else %}
       Scalar::Distances.hamming_bits_swar(a, b, nbytes)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
-  private def self.dispatch_bit_set_counts(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, backend : Backend) : {UInt64, UInt64}
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512_popcnt?
-          X86::Distances.bit_set_counts_avx512(a, b, nbytes)
-        elsif CPU.supported?(Backend::AVX2)
-          X86::Distances.bit_set_counts_avx2(a, b, nbytes)
-        elsif CPU.ssse3?
-          X86::Distances.bit_set_counts_ssse3(a, b, nbytes)
-        elsif CPU.popcnt?
-          X86::Distances.bit_set_counts_popcnt(a, b, nbytes)
-        else
-          Scalar::Distances.bit_set_counts_swar(a, b, nbytes)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONDistances.bit_set_counts_neon(a, b, nbytes)
-        else
-          Scalar::Distances.bit_set_counts_swar(a, b, nbytes)
-        end
-      {% else %}
-        Scalar::Distances.bit_set_counts_swar(a, b, nbytes)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+  # `hamming_bits_by_tier` while a dispatch sink is installed: reports the
+  # kernel it ran, with the call's element count `n` (bytes, or words for the
+  # `Slice(UInt64)` overload).
+  @[NoInline]
+  private def self.hamming_bits_traced(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, n : Int32, backend : Backend) : UInt64
+    ran = "scalar"
+    result = hamming_bits_by_tier(a, b, nbytes, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.hamming_bits", n, backend, ran)
+    result
+  end
+
+  # `{intersection, union}` bit counts, the selection point `jaccard_bits`
+  # and `tanimoto_distance_bits` share; each reports it under its own name.
+  private def self.bit_set_counts_by_tier(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, backend : Backend, &) : {UInt64, UInt64}
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512_popcnt?
+        yield "avx512"
+        X86::Distances.bit_set_counts_avx512(a, b, nbytes)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
+        yield "avx2"
         X86::Distances.bit_set_counts_avx2(a, b, nbytes)
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.ssse3?
-          X86::Distances.bit_set_counts_ssse3(a, b, nbytes)
-        elsif CPU.popcnt?
-          X86::Distances.bit_set_counts_popcnt(a, b, nbytes)
-        else
-          Scalar::Distances.bit_set_counts_swar(a, b, nbytes)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      elsif t >= 2 && CPU.ssse3?
+        yield "ssse3"
+        X86::Distances.bit_set_counts_ssse3(a, b, nbytes)
+      elsif t >= 2 && CPU.popcnt?
+        yield "popcnt"
+        X86::Distances.bit_set_counts_popcnt(a, b, nbytes)
+      else
+        Scalar::Distances.bit_set_counts_swar(a, b, nbytes)
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONDistances.bit_set_counts_neon(a, b, nbytes)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar::Distances.bit_set_counts_swar(a, b, nbytes)
+      end
+    {% else %}
       Scalar::Distances.bit_set_counts_swar(a, b, nbytes)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
-  private def self.dispatch_hamming_bytes(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, backend : Backend) : UInt64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && CPU.popcnt?
-          X86::Distances.hamming_bytes_avx512_popcnt(a, b, nbytes)
-        elsif CPU.avx512?
-          X86::Distances.hamming_bytes_avx512_swar(a, b, nbytes)
-        elsif CPU.supported?(Backend::AVX2)
-          if CPU.popcnt?
-            X86::Distances.hamming_bytes_avx2_popcnt(a, b, nbytes)
-          else
-            X86::Distances.hamming_bytes_avx2_swar(a, b, nbytes)
-          end
-        elsif CPU.supported?(Backend::SSE2)
-          if CPU.popcnt?
-            X86::Distances.hamming_bytes_sse2_popcnt(a, b, nbytes)
-          else
-            X86::Distances.hamming_bytes_sse2_swar(a, b, nbytes)
-          end
-        else
-          Scalar::Distances.hamming_bytes_scalar(a, b, nbytes)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONDistances.hamming_bytes_neon(a, b, nbytes)
-        else
-          Scalar::Distances.hamming_bytes_scalar(a, b, nbytes)
-        end
-      {% else %}
-        Scalar::Distances.hamming_bytes_scalar(a, b, nbytes)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+  # `bit_set_counts_by_tier` while a dispatch sink is installed; `op` is the
+  # calling operation's literal name.
+  @[NoInline]
+  private def self.bit_set_counts_traced(op : String, a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, n : Int32, backend : Backend) : {UInt64, UInt64}
+    ran = "scalar"
+    result = bit_set_counts_by_tier(a, b, nbytes, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch(op, n, backend, ran)
+    result
+  end
+
+  # Each x86-64 tier compares bytes into a bit mask and counts it with
+  # `popcntq` where the CPU has POPCNT, or by SWAR. The SSE2 compare with
+  # `popcntq` is a tier-2 kernel, so explicit `SSE2` runs its SWAR variant.
+  private def self.hamming_bytes_by_tier(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, backend : Backend, &) : UInt64
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && CPU.popcnt?
+        yield "avx512_popcnt"
+        X86::Distances.hamming_bytes_avx512_popcnt(a, b, nbytes)
+      elsif t >= 4 && CPU.avx512?
+        yield "avx512_swar"
+        X86::Distances.hamming_bytes_avx512_swar(a, b, nbytes)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
         if CPU.popcnt?
+          yield "avx2_popcnt"
           X86::Distances.hamming_bytes_avx2_popcnt(a, b, nbytes)
         else
+          yield "avx2_swar"
           X86::Distances.hamming_bytes_avx2_swar(a, b, nbytes)
         end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.popcnt?
+      elsif t >= 1 && CPU.supported?(Backend::SSE2)
+        if t >= 2 && CPU.popcnt?
+          yield "sse2_popcnt"
           X86::Distances.hamming_bytes_sse2_popcnt(a, b, nbytes)
         else
+          yield "sse2_swar"
           X86::Distances.hamming_bytes_sse2_swar(a, b, nbytes)
         end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      else
+        Scalar::Distances.hamming_bytes_scalar(a, b, nbytes)
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONDistances.hamming_bytes_neon(a, b, nbytes)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar::Distances.hamming_bytes_scalar(a, b, nbytes)
+      end
+    {% else %}
       Scalar::Distances.hamming_bytes_scalar(a, b, nbytes)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
+  end
+
+  # `hamming_bytes_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.hamming_bytes_traced(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64, n : Int32, backend : Backend) : UInt64
+    ran = "scalar"
+    result = hamming_bytes_by_tier(a, b, nbytes, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.hamming_bytes", n, backend, ran)
+    result
   end
 
   # Returns the bit-level Hamming distance `sum(popcnt(a[i] ^ b[i]))`.
@@ -276,7 +252,8 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0_u64 if a.empty?
-    dispatch_hamming_bits(a.to_unsafe, b.to_unsafe, a.size.to_u64, backend)
+    return hamming_bits_traced(a.to_unsafe, b.to_unsafe, a.size.to_u64, a.size, backend) if CPU.trace?
+    hamming_bits_by_tier(a.to_unsafe, b.to_unsafe, a.size.to_u64, backend) { }
   end
 
   # Returns the bit-level Hamming distance `sum(popcnt(a[i] ^ b[i]))` over 64-bit word slices.
@@ -286,7 +263,10 @@ module SIMD
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0_u64 if a.empty?
     nbytes = Validation.bytesize_u64(a)
-    dispatch_hamming_bits(a.to_unsafe.as(Pointer(UInt8)), b.to_unsafe.as(Pointer(UInt8)), nbytes, backend)
+    pa = a.to_unsafe.as(Pointer(UInt8))
+    pb = b.to_unsafe.as(Pointer(UInt8))
+    return hamming_bits_traced(pa, pb, nbytes, a.size, backend) if CPU.trace?
+    hamming_bits_by_tier(pa, pb, nbytes, backend) { }
   end
 
   # Returns the byte-level Hamming distance `|{i : a[i] != b[i]}|`.
@@ -295,7 +275,8 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0_u64 if a.empty?
-    dispatch_hamming_bytes(a.to_unsafe, b.to_unsafe, a.size.to_u64, backend)
+    return hamming_bytes_traced(a.to_unsafe, b.to_unsafe, a.size.to_u64, a.size, backend) if CPU.trace?
+    hamming_bytes_by_tier(a.to_unsafe, b.to_unsafe, a.size.to_u64, backend) { }
   end
 
   # Returns the bitwise Jaccard similarity `popcnt(a & b) / popcnt(a | b)`
@@ -305,7 +286,10 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 1.0_f64 if a.empty?
-    inter, uni = dispatch_bit_set_counts(a.to_unsafe, b.to_unsafe, a.size.to_u64, backend)
+    pa = a.to_unsafe
+    pb = b.to_unsafe
+    nbytes = a.size.to_u64
+    inter, uni = CPU.trace? ? bit_set_counts_traced("SIMD.jaccard_bits", pa, pb, nbytes, a.size, backend) : bit_set_counts_by_tier(pa, pb, nbytes, backend) { }
     uni == 0_u64 ? 1.0_f64 : inter.to_f64 / uni.to_f64
   end
 
@@ -315,8 +299,10 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 1.0_f64 if a.empty?
+    pa = a.to_unsafe.as(Pointer(UInt8))
+    pb = b.to_unsafe.as(Pointer(UInt8))
     nbytes = Validation.bytesize_u64(a)
-    inter, uni = dispatch_bit_set_counts(a.to_unsafe.as(Pointer(UInt8)), b.to_unsafe.as(Pointer(UInt8)), nbytes, backend)
+    inter, uni = CPU.trace? ? bit_set_counts_traced("SIMD.jaccard_bits", pa, pb, nbytes, a.size, backend) : bit_set_counts_by_tier(pa, pb, nbytes, backend) { }
     uni == 0_u64 ? 1.0_f64 : inter.to_f64 / uni.to_f64
   end
 
@@ -327,7 +313,10 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0.0_f64 if a.empty?
-    inter, uni = dispatch_bit_set_counts(a.to_unsafe, b.to_unsafe, a.size.to_u64, backend)
+    pa = a.to_unsafe
+    pb = b.to_unsafe
+    nbytes = a.size.to_u64
+    inter, uni = CPU.trace? ? bit_set_counts_traced("SIMD.tanimoto_distance_bits", pa, pb, nbytes, a.size, backend) : bit_set_counts_by_tier(pa, pb, nbytes, backend) { }
     uni == 0_u64 ? 0.0_f64 : (uni &- inter).to_f64 / uni.to_f64
   end
 
@@ -337,8 +326,10 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0.0_f64 if a.empty?
+    pa = a.to_unsafe.as(Pointer(UInt8))
+    pb = b.to_unsafe.as(Pointer(UInt8))
     nbytes = Validation.bytesize_u64(a)
-    inter, uni = dispatch_bit_set_counts(a.to_unsafe.as(Pointer(UInt8)), b.to_unsafe.as(Pointer(UInt8)), nbytes, backend)
+    inter, uni = CPU.trace? ? bit_set_counts_traced("SIMD.tanimoto_distance_bits", pa, pb, nbytes, a.size, backend) : bit_set_counts_by_tier(pa, pb, nbytes, backend) { }
     uni == 0_u64 ? 0.0_f64 : (uni &- inter).to_f64 / uni.to_f64
   end
 end
@@ -425,334 +416,259 @@ module SIMD::Scalar::Distances
 end
 
 module SIMD
-  private def self.dispatch_dot_f32(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend) : Float32
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && CPU.fma?
-          X86::Distances.dot_f32_avx512_fma(a, b, len)
-        elsif CPU.supported?(Backend::AVX2)
-          if CPU.fma?
-            X86::Distances.dot_f32_avx2_fma(a, b, len)
-          else
-            X86::Distances.dot_f32_avx2(a, b, len)
-          end
-        elsif CPU.supported?(Backend::SSE2)
-          X86::Distances.dot_f32_sse2(a, b, len)
-        else
-          Scalar::Distances.dot_f32_scalar(a, b, len)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONDistances.dot_f32_neon(a, b, len)
-        else
-          Scalar::Distances.dot_f32_scalar(a, b, len)
-        end
-      {% else %}
-        Scalar::Distances.dot_f32_scalar(a, b, len)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+  # The float distances run AVX-512 with FMA, AVX2 with FMA, AVX2 or SSE2 on
+  # x86-64 and NEON on AArch64: the first kernel whose CPU requirement holds,
+  # at every length. `Auto` has no length policy here, so an explicit backend
+  # differs from it only by its tier ceiling (docs/PLAN.md D4): explicit
+  # `AVX512` runs the AVX-512 kernels, and `SSE41` and `SVE` run `SSE2`'s and
+  # `NEON`'s. Each ladder yields the suffix of the kernel it is about to call
+  # (D8); the kernels return a sum, so no event carries `done`. `l2_f32` and
+  # `l2_f64` run `l2_squared_*`'s selection point and `cosine_distance_*` runs
+  # `cosine_similarity_*`'s, so they report under those names.
+  private def self.dot_f32_by_tier(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend, &) : Float32
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && CPU.fma?
+        yield "avx512_fma"
+        X86::Distances.dot_f32_avx512_fma(a, b, len)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
         if CPU.fma?
+          yield "avx2_fma"
           X86::Distances.dot_f32_avx2_fma(a, b, len)
         else
+          yield "avx2"
           X86::Distances.dot_f32_avx2(a, b, len)
         end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      elsif t >= 1 && CPU.supported?(Backend::SSE2)
+        yield "sse2"
         X86::Distances.dot_f32_sse2(a, b, len)
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      else
+        Scalar::Distances.dot_f32_scalar(a, b, len)
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONDistances.dot_f32_neon(a, b, len)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar::Distances.dot_f32_scalar(a, b, len)
+      end
+    {% else %}
       Scalar::Distances.dot_f32_scalar(a, b, len)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
-  private def self.dispatch_dot_f64(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend) : Float64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && CPU.fma?
-          X86::Distances.dot_f64_avx512_fma(a, b, len)
-        elsif CPU.supported?(Backend::AVX2)
-          if CPU.fma?
-            X86::Distances.dot_f64_avx2_fma(a, b, len)
-          else
-            X86::Distances.dot_f64_avx2(a, b, len)
-          end
-        elsif CPU.supported?(Backend::SSE2)
-          X86::Distances.dot_f64_sse2(a, b, len)
-        else
-          Scalar::Distances.dot_f64_scalar(a, b, len)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONDistances.dot_f64_neon(a, b, len)
-        else
-          Scalar::Distances.dot_f64_scalar(a, b, len)
-        end
-      {% else %}
-        Scalar::Distances.dot_f64_scalar(a, b, len)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+  # `dot_f32_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.dot_f32_traced(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend) : Float32
+    ran = "scalar"
+    result = dot_f32_by_tier(a, b, len, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.dot_f32", len, backend, ran)
+    result
+  end
+
+  private def self.dot_f64_by_tier(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend, &) : Float64
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && CPU.fma?
+        yield "avx512_fma"
+        X86::Distances.dot_f64_avx512_fma(a, b, len)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
         if CPU.fma?
+          yield "avx2_fma"
           X86::Distances.dot_f64_avx2_fma(a, b, len)
         else
+          yield "avx2"
           X86::Distances.dot_f64_avx2(a, b, len)
         end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      elsif t >= 1 && CPU.supported?(Backend::SSE2)
+        yield "sse2"
         X86::Distances.dot_f64_sse2(a, b, len)
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      else
+        Scalar::Distances.dot_f64_scalar(a, b, len)
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONDistances.dot_f64_neon(a, b, len)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar::Distances.dot_f64_scalar(a, b, len)
+      end
+    {% else %}
       Scalar::Distances.dot_f64_scalar(a, b, len)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
-  private def self.dispatch_l2_squared_f32(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend) : Float32
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && CPU.fma?
-          X86::Distances.l2_squared_f32_avx512_fma(a, b, len)
-        elsif CPU.supported?(Backend::AVX2)
-          if CPU.fma?
-            X86::Distances.l2_squared_f32_avx2_fma(a, b, len)
-          else
-            X86::Distances.l2_squared_f32_avx2(a, b, len)
-          end
-        elsif CPU.supported?(Backend::SSE2)
-          X86::Distances.l2_squared_f32_sse2(a, b, len)
-        else
-          Scalar::Distances.l2_squared_f32_scalar(a, b, len)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONDistances.l2_squared_f32_neon(a, b, len)
-        else
-          Scalar::Distances.l2_squared_f32_scalar(a, b, len)
-        end
-      {% else %}
-        Scalar::Distances.l2_squared_f32_scalar(a, b, len)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+  # `dot_f64_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.dot_f64_traced(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend) : Float64
+    ran = "scalar"
+    result = dot_f64_by_tier(a, b, len, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.dot_f64", len, backend, ran)
+    result
+  end
+
+  private def self.l2_squared_f32_by_tier(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend, &) : Float32
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && CPU.fma?
+        yield "avx512_fma"
+        X86::Distances.l2_squared_f32_avx512_fma(a, b, len)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
         if CPU.fma?
+          yield "avx2_fma"
           X86::Distances.l2_squared_f32_avx2_fma(a, b, len)
         else
+          yield "avx2"
           X86::Distances.l2_squared_f32_avx2(a, b, len)
         end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      elsif t >= 1 && CPU.supported?(Backend::SSE2)
+        yield "sse2"
         X86::Distances.l2_squared_f32_sse2(a, b, len)
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      else
+        Scalar::Distances.l2_squared_f32_scalar(a, b, len)
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONDistances.l2_squared_f32_neon(a, b, len)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar::Distances.l2_squared_f32_scalar(a, b, len)
+      end
+    {% else %}
       Scalar::Distances.l2_squared_f32_scalar(a, b, len)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
-  private def self.dispatch_l2_squared_f64(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend) : Float64
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && CPU.fma?
-          X86::Distances.l2_squared_f64_avx512_fma(a, b, len)
-        elsif CPU.supported?(Backend::AVX2)
-          if CPU.fma?
-            X86::Distances.l2_squared_f64_avx2_fma(a, b, len)
-          else
-            X86::Distances.l2_squared_f64_avx2(a, b, len)
-          end
-        elsif CPU.supported?(Backend::SSE2)
-          X86::Distances.l2_squared_f64_sse2(a, b, len)
-        else
-          Scalar::Distances.l2_squared_f64_scalar(a, b, len)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONDistances.l2_squared_f64_neon(a, b, len)
-        else
-          Scalar::Distances.l2_squared_f64_scalar(a, b, len)
-        end
-      {% else %}
-        Scalar::Distances.l2_squared_f64_scalar(a, b, len)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+  # `l2_squared_f32_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.l2_squared_f32_traced(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend) : Float32
+    ran = "scalar"
+    result = l2_squared_f32_by_tier(a, b, len, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.l2_squared_f32", len, backend, ran)
+    result
+  end
+
+  private def self.l2_squared_f64_by_tier(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend, &) : Float64
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && CPU.fma?
+        yield "avx512_fma"
+        X86::Distances.l2_squared_f64_avx512_fma(a, b, len)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
         if CPU.fma?
+          yield "avx2_fma"
           X86::Distances.l2_squared_f64_avx2_fma(a, b, len)
         else
+          yield "avx2"
           X86::Distances.l2_squared_f64_avx2(a, b, len)
         end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      elsif t >= 1 && CPU.supported?(Backend::SSE2)
+        yield "sse2"
         X86::Distances.l2_squared_f64_sse2(a, b, len)
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      else
+        Scalar::Distances.l2_squared_f64_scalar(a, b, len)
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONDistances.l2_squared_f64_neon(a, b, len)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar::Distances.l2_squared_f64_scalar(a, b, len)
+      end
+    {% else %}
       Scalar::Distances.l2_squared_f64_scalar(a, b, len)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
-  private def self.dispatch_cosine_parts_f32(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend) : {Float64, Float64, Float64}
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && CPU.fma?
-          X86::Distances.cosine_parts_f32_avx512_fma(a, b, len)
-        elsif CPU.supported?(Backend::AVX2)
-          if CPU.fma?
-            X86::Distances.cosine_parts_f32_avx2_fma(a, b, len)
-          else
-            X86::Distances.cosine_parts_f32_avx2(a, b, len)
-          end
-        elsif CPU.supported?(Backend::SSE2)
-          X86::Distances.cosine_parts_f32_sse2(a, b, len)
-        else
-          Scalar::Distances.cosine_parts_f32_scalar(a, b, len)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONDistances.cosine_parts_f32_neon(a, b, len)
-        else
-          Scalar::Distances.cosine_parts_f32_scalar(a, b, len)
-        end
-      {% else %}
-        Scalar::Distances.cosine_parts_f32_scalar(a, b, len)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+  # `l2_squared_f64_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.l2_squared_f64_traced(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend) : Float64
+    ran = "scalar"
+    result = l2_squared_f64_by_tier(a, b, len, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.l2_squared_f64", len, backend, ran)
+    result
+  end
+
+  private def self.cosine_parts_f32_by_tier(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend, &) : {Float64, Float64, Float64}
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && CPU.fma?
+        yield "avx512_fma"
+        X86::Distances.cosine_parts_f32_avx512_fma(a, b, len)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
         if CPU.fma?
+          yield "avx2_fma"
           X86::Distances.cosine_parts_f32_avx2_fma(a, b, len)
         else
+          yield "avx2"
           X86::Distances.cosine_parts_f32_avx2(a, b, len)
         end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      elsif t >= 1 && CPU.supported?(Backend::SSE2)
+        yield "sse2"
         X86::Distances.cosine_parts_f32_sse2(a, b, len)
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      else
+        Scalar::Distances.cosine_parts_f32_scalar(a, b, len)
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONDistances.cosine_parts_f32_neon(a, b, len)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar::Distances.cosine_parts_f32_scalar(a, b, len)
+      end
+    {% else %}
       Scalar::Distances.cosine_parts_f32_scalar(a, b, len)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
-  private def self.dispatch_cosine_parts_f64(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend) : {Float64, Float64, Float64}
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512? && CPU.fma?
-          X86::Distances.cosine_parts_f64_avx512_fma(a, b, len)
-        elsif CPU.supported?(Backend::AVX2)
-          if CPU.fma?
-            X86::Distances.cosine_parts_f64_avx2_fma(a, b, len)
-          else
-            X86::Distances.cosine_parts_f64_avx2(a, b, len)
-          end
-        elsif CPU.supported?(Backend::SSE2)
-          X86::Distances.cosine_parts_f64_sse2(a, b, len)
-        else
-          Scalar::Distances.cosine_parts_f64_scalar(a, b, len)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONDistances.cosine_parts_f64_neon(a, b, len)
-        else
-          Scalar::Distances.cosine_parts_f64_scalar(a, b, len)
-        end
-      {% else %}
-        Scalar::Distances.cosine_parts_f64_scalar(a, b, len)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+  # `cosine_parts_f32_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.cosine_parts_f32_traced(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend) : {Float64, Float64, Float64}
+    ran = "scalar"
+    result = cosine_parts_f32_by_tier(a, b, len, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.cosine_similarity_f32", len, backend, ran)
+    result
+  end
+
+  private def self.cosine_parts_f64_by_tier(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend, &) : {Float64, Float64, Float64}
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512? && CPU.fma?
+        yield "avx512_fma"
+        X86::Distances.cosine_parts_f64_avx512_fma(a, b, len)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
         if CPU.fma?
+          yield "avx2_fma"
           X86::Distances.cosine_parts_f64_avx2_fma(a, b, len)
         else
+          yield "avx2"
           X86::Distances.cosine_parts_f64_avx2(a, b, len)
         end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
+      elsif t >= 1 && CPU.supported?(Backend::SSE2)
+        yield "sse2"
         X86::Distances.cosine_parts_f64_sse2(a, b, len)
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      else
+        Scalar::Distances.cosine_parts_f64_scalar(a, b, len)
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONDistances.cosine_parts_f64_neon(a, b, len)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar::Distances.cosine_parts_f64_scalar(a, b, len)
+      end
+    {% else %}
       Scalar::Distances.cosine_parts_f64_scalar(a, b, len)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
+  end
+
+  # `cosine_parts_f64_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.cosine_parts_f64_traced(a : Pointer(Float64), b : Pointer(Float64), len : Int32, backend : Backend) : {Float64, Float64, Float64}
+    ran = "scalar"
+    result = cosine_parts_f64_by_tier(a, b, len, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.cosine_similarity_f64", len, backend, ran)
+    result
   end
 
   private def self.finalize_cosine_similarity(dot : Float64, norm_a_sq : Float64, norm_b_sq : Float64) : Float64
@@ -769,7 +685,8 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0.0_f32 if a.empty?
-    dispatch_dot_f32(a.to_unsafe, b.to_unsafe, a.size, backend)
+    return dot_f32_traced(a.to_unsafe, b.to_unsafe, a.size, backend) if CPU.trace?
+    dot_f32_by_tier(a.to_unsafe, b.to_unsafe, a.size, backend) { }
   end
 
   # Returns the `Float64` dot product `sum(a[i] * b[i])` (`0.0_f64` for empty slices).
@@ -778,7 +695,8 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0.0_f64 if a.empty?
-    dispatch_dot_f64(a.to_unsafe, b.to_unsafe, a.size, backend)
+    return dot_f64_traced(a.to_unsafe, b.to_unsafe, a.size, backend) if CPU.trace?
+    dot_f64_by_tier(a.to_unsafe, b.to_unsafe, a.size, backend) { }
   end
 
   # Returns the squared Euclidean (L2) distance `sum((a[i] - b[i])^2)` (`0.0_f32` for empty slices).
@@ -787,7 +705,8 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0.0_f32 if a.empty?
-    dispatch_l2_squared_f32(a.to_unsafe, b.to_unsafe, a.size, backend)
+    return l2_squared_f32_traced(a.to_unsafe, b.to_unsafe, a.size, backend) if CPU.trace?
+    l2_squared_f32_by_tier(a.to_unsafe, b.to_unsafe, a.size, backend) { }
   end
 
   # Returns the squared Euclidean (L2) distance `sum((a[i] - b[i])^2)` (`0.0_f64` for empty slices).
@@ -796,7 +715,8 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0.0_f64 if a.empty?
-    dispatch_l2_squared_f64(a.to_unsafe, b.to_unsafe, a.size, backend)
+    return l2_squared_f64_traced(a.to_unsafe, b.to_unsafe, a.size, backend) if CPU.trace?
+    l2_squared_f64_by_tier(a.to_unsafe, b.to_unsafe, a.size, backend) { }
   end
 
   # Returns the Euclidean (L2) distance `::Math.sqrt(l2_squared_f32(a, b))`.
@@ -817,7 +737,7 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0.0_f64 if a.empty?
-    dot, norm_a_sq, norm_b_sq = dispatch_cosine_parts_f32(a.to_unsafe, b.to_unsafe, a.size, backend)
+    dot, norm_a_sq, norm_b_sq = CPU.trace? ? cosine_parts_f32_traced(a.to_unsafe, b.to_unsafe, a.size, backend) : cosine_parts_f32_by_tier(a.to_unsafe, b.to_unsafe, a.size, backend) { }
     finalize_cosine_similarity(dot, norm_a_sq, norm_b_sq)
   end
 
@@ -829,7 +749,7 @@ module SIMD
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0.0_f64 if a.empty?
-    dot, norm_a_sq, norm_b_sq = dispatch_cosine_parts_f64(a.to_unsafe, b.to_unsafe, a.size, backend)
+    dot, norm_a_sq, norm_b_sq = CPU.trace? ? cosine_parts_f64_traced(a.to_unsafe, b.to_unsafe, a.size, backend) : cosine_parts_f64_by_tier(a.to_unsafe, b.to_unsafe, a.size, backend) { }
     finalize_cosine_similarity(dot, norm_a_sq, norm_b_sq)
   end
 

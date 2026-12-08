@@ -14,17 +14,24 @@ module ExplicitTier
   SUFFIX_TIERS = {
     "scalar"        => 0,
     "sse2"          => 1,
-    "ssse3"         => 2,
+    "sse2_swar"     => 1,
+    "popcnt"        => 2,
+    "sse2_popcnt"   => 2,
     "sse41"         => 2,
+    "ssse3"         => 2,
     "avx2"          => 3,
     "avx2_f16c"     => 3,
     "avx2_f16c_fma" => 3,
     "avx2_fma"      => 3,
+    "avx2_popcnt"   => 3,
+    "avx2_swar"     => 3,
     "avx2_vnni"     => 3,
     "f16c_128"      => 3, # 128-bit VEX F16C: F16C is a tier-3 feature (D4)
     "avx512"        => 4,
     "avx512_ext"    => 4,
     "avx512_fma"    => 4,
+    "avx512_popcnt" => 4,
+    "avx512_swar"   => 4,
     "avx512_vnni"   => 4,
     "avx512bf16"    => 4,
     "avx512fp16"    => 4,
@@ -526,6 +533,131 @@ private def half_rows : Array(ExplicitTier::OpRow)
   rows
 end
 
+# Distances (src/simd/distances.cr, docs/API.md). Each operation passes one
+# selection point with no length policy: Auto runs the first kernel whose CPU
+# requirement holds, from one element, and every kernel finishes its own
+# tail. The kernels return a count, a sum or a tuple of sums, never how many
+# elements they handled, so no event carries `done`; each runs `n // w` full
+# vector blocks, at least two at the long length. Every operation returns
+# before dispatch on empty input. `l2_f32`/`l2_f64` run `l2_squared_*`'s
+# selection point and report under its name, and `cosine_distance_*` under
+# `cosine_similarity_*`'s; `jaccard_bits` and `tanimoto_distance_bits` share
+# one bit-count selection point, and each reports under its own name.
+#
+# The popcount ladder of hamming_bits, jaccard_bits and tanimoto_distance_bits.
+# `size` is the element size in bytes: the `Slice(UInt64)` overloads count
+# words.
+private def popcount_rungs(size : Int32) : Array(ExplicitTier::Rung)
+  [
+    # vpopcntq and vpopcntb: AVX512-VPOPCNTDQ and BITALG.
+    ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512_popcnt? }, 64 // size),
+    ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 32 // size),
+    ExplicitTier::Rung.new("ssse3", 2, -> { SIMD::CPU.ssse3? }, 16 // size),
+    # popcntq over 64-bit words; POPCNT is a tier-2 feature (D4).
+    ExplicitTier::Rung.new("popcnt", 2, -> { SIMD::CPU.popcnt? }, 8 // size),
+    ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 16 // size),
+  ]
+end
+
+# hamming_bytes: each x86-64 tier compares bytes into a bit mask and counts
+# it with popcntq where the CPU has POPCNT, or by SWAR; the SSE2 compare with
+# popcntq is a tier-2 kernel.
+private def hamming_bytes_rungs : Array(ExplicitTier::Rung)
+  [
+    ExplicitTier::Rung.new("avx512_popcnt", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.popcnt? }, 64),
+    ExplicitTier::Rung.new("avx512_swar", 4, -> { SIMD::CPU.avx512? }, 64),
+    ExplicitTier::Rung.new("avx2_popcnt", 3, -> { SIMD::CPU.features.avx2? && SIMD::CPU.popcnt? }, 32),
+    ExplicitTier::Rung.new("avx2_swar", 3, -> { SIMD::CPU.features.avx2? }, 32),
+    ExplicitTier::Rung.new("sse2_popcnt", 2, -> { SIMD::CPU.features.sse2? && SIMD::CPU.popcnt? }, 16),
+    ExplicitTier::Rung.new("sse2_swar", 1, -> { SIMD::CPU.features.sse2? }, 16),
+    ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 16),
+  ]
+end
+
+# dot, l2_squared and cosine_similarity: AVX-512 with FMA, AVX2 with FMA,
+# AVX2, SSE2 or NEON. The arguments are each kernel's vector block in
+# elements (cosine_similarity_f32 widens to Float64 on x86-64).
+private def float_distance_rungs(w512 : Int32, w256 : Int32, w128 : Int32, w_neon : Int32) : Array(ExplicitTier::Rung)
+  [
+    ExplicitTier::Rung.new("avx512_fma", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.fma? }, w512),
+    ExplicitTier::Rung.new("avx2_fma", 3, -> { SIMD::CPU.fma? }, w256),
+    ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, w256),
+    ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, w128),
+    ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, w_neon),
+  ]
+end
+
+private def distance_words(n : Int32, seed : UInt64) : Slice(UInt64)
+  Slice(UInt64).new(n) { |i| (i.to_u64 &+ seed) &* 0x9E37_79B9_7F4A_7C15_u64 }
+end
+
+private def distance_rows : Array(ExplicitTier::OpRow)
+  bytes = popcount_rungs(1)
+  words = popcount_rungs(8)
+  rows = [
+    ExplicitTier::OpRow.new("SIMD.hamming_bits", bytes, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.hamming_bits(ORACLE_A[0, n], ORACLE_B[0, n], backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("SIMD.hamming_bits", words, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.hamming_bits(distance_words(n, 1), distance_words(n, 7), backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("SIMD.jaccard_bits", bytes, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.jaccard_bits(ORACLE_A[0, n], ORACLE_B[0, n], backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("SIMD.jaccard_bits", words, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.jaccard_bits(distance_words(n, 1), distance_words(n, 7), backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("SIMD.tanimoto_distance_bits", bytes, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.tanimoto_distance_bits(ORACLE_A[0, n], ORACLE_B[0, n], backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("SIMD.tanimoto_distance_bits", words, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.tanimoto_distance_bits(distance_words(n, 1), distance_words(n, 7), backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("SIMD.hamming_bytes", hamming_bytes_rungs, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.hamming_bytes(ORACLE_A[0, n], ORACLE_B[0, n], backend: backend)
+      nil
+    }, selects_empty: false),
+  ]
+  {% for bits in [32, 64] %}
+    {% t = "Float#{bits}".id %}
+    input{{bits}} = ->(n : Int32, seed : Int32) { Slice({{t}}).new(n) { |i| {{t}}.new((i * seed) % 17 - 8) * {{t}}.new(0.25) } }
+    {% if bits == 32 %}
+      flat{{bits}} = float_distance_rungs(16, 8, 4, 4)
+      cosine{{bits}} = float_distance_rungs(8, 4, 2, 4)
+    {% else %}
+      flat{{bits}} = float_distance_rungs(8, 4, 2, 2)
+      cosine{{bits}} = float_distance_rungs(8, 4, 2, 2)
+    {% end %}
+    rows << ExplicitTier::OpRow.new("SIMD.dot_f{{bits}}", flat{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.dot_f{{bits}}(input{{bits}}.call(n, 3), input{{bits}}.call(n, 5), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("SIMD.l2_squared_f{{bits}}", flat{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.l2_squared_f{{bits}}(input{{bits}}.call(n, 3), input{{bits}}.call(n, 5), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("SIMD.l2_squared_f{{bits}}", flat{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.l2_f{{bits}}(input{{bits}}.call(n, 3), input{{bits}}.call(n, 5), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("SIMD.cosine_similarity_f{{bits}}", cosine{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.cosine_similarity_f{{bits}}(input{{bits}}.call(n, 3), input{{bits}}.call(n, 5), backend: backend)
+      nil
+    }, selects_empty: false)
+    rows << ExplicitTier::OpRow.new("SIMD.cosine_similarity_f{{bits}}", cosine{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.cosine_distance_f{{bits}}(input{{bits}}.call(n, 3), input{{bits}}.call(n, 5), backend: backend)
+      nil
+    }, selects_empty: false)
+  {% end %}
+  rows
+end
+
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
   SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
 end
@@ -812,6 +944,16 @@ describe "explicit-tier oracle" do
 
     it "runs every explicit backend's best kernel at or below its tier, at every length" do
       half_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
+    end
+  end
+
+  describe "Distances" do
+    it "runs today's Auto ladder" do
+      distance_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      distance_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 

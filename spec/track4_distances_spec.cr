@@ -1,11 +1,11 @@
 require "./spec_helper"
+require "./support/guard_page"
 
+# Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
+# included: an explicit backend runs the best kernel at or below its tier, at
+# every length (docs/PLAN.md D4).
 private def active_distance_backends : Array(SIMD::Backend)
-  backends = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
-  backends << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
-  backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-  backends << SIMD::Backend::NEON if SIMD::CPU.supported?(SIMD::Backend::NEON)
-  backends
+  [SIMD::Backend::Auto] + explicit_backends
 end
 
 private def ref_hamming_bits(a : Bytes, b : Bytes) : UInt64
@@ -28,6 +28,12 @@ private def ref_bit_counts(a : Bytes, b : Bytes) : {UInt64, UInt64}
     uni &+= (a[i] | b[i]).popcount.to_u64
   end
   {inter, uni}
+end
+
+private def distance_guard_slice(ptr : UInt8*, n : Int32, at_end : Bool, _type : T.class) : Slice(T) forall T
+  bytes = n * sizeof(T)
+  base = at_end ? (ptr - bytes) : ptr
+  Slice(T).new(base.as(Pointer(T)), n)
 end
 
 describe "Track 4 Wave 4: Bit-Vector Distances" do
@@ -165,6 +171,75 @@ describe "Track 4 Wave 4: Bit-Vector Distances" do
           SIMD.hamming_bits(a, b, backend: bk).should eq(exp_hbits)
           SIMD.jaccard_bits(a, b, backend: bk).should eq(exp_jaccard)
           SIMD.tanimoto_distance_bits(a, b, backend: bk).should eq(exp_tanimoto)
+        end
+      end
+    end
+  end
+
+  describe "guard-page safety (with_guarded_start + with_guarded_end)" do
+    it "never under-reads or over-reads across Bytes lengths 0..130 and Slice(UInt64) lengths 0..40 on every backend" do
+      backends = active_distance_backends
+
+      [false, true].each do |at_end|
+        run_pair = ->(p1 : UInt8*, p2 : UInt8*) do
+          (0..130).each do |n|
+            a = distance_guard_slice(p1, n, at_end, UInt8)
+            b = distance_guard_slice(p2, n, at_end, UInt8)
+            n.times do |i|
+              a[i] = (i &* 37 &+ 11).to_u8!
+              b[i] = i % 5 == 0 ? a[i] : (i &* 101 &+ 7).to_u8!
+            end
+
+            exp_hbits = ref_hamming_bits(a, b)
+            exp_hbytes = ref_hamming_bytes(a, b)
+            inter, uni = ref_bit_counts(a, b)
+            exp_jaccard = uni == 0_u64 ? 1.0_f64 : inter.to_f64 / uni.to_f64
+            exp_tanimoto = uni == 0_u64 ? 0.0_f64 : (uni - inter).to_f64 / uni.to_f64
+
+            backends.each do |bk|
+              SIMD.hamming_bits(a, b, backend: bk).should eq(exp_hbits)
+              SIMD.hamming_bytes(a, b, backend: bk).should eq(exp_hbytes)
+              SIMD.jaccard_bits(a, b, backend: bk).should eq(exp_jaccard)
+              SIMD.tanimoto_distance_bits(a, b, backend: bk).should eq(exp_tanimoto)
+            end
+          end
+
+          (0..40).each do |n|
+            ua = distance_guard_slice(p1, n, at_end, UInt64)
+            ub = distance_guard_slice(p2, n, at_end, UInt64)
+            exp_hbits = 0_u64
+            inter = 0_u64
+            uni = 0_u64
+            n.times do |i|
+              ua[i] = (i.to_u64 &+ 1_u64) &* 0x9E37_79B9_7F4A_7C15_u64
+              ub[i] = (i.to_u64 &+ 7_u64) &* 0xBF58_476D_1CE4_E5B9_u64
+              exp_hbits &+= (ua[i] ^ ub[i]).popcount.to_u64
+              inter &+= (ua[i] & ub[i]).popcount.to_u64
+              uni &+= (ua[i] | ub[i]).popcount.to_u64
+            end
+            exp_jaccard = uni == 0_u64 ? 1.0_f64 : inter.to_f64 / uni.to_f64
+            exp_tanimoto = uni == 0_u64 ? 0.0_f64 : (uni - inter).to_f64 / uni.to_f64
+
+            backends.each do |bk|
+              SIMD.hamming_bits(ua, ub, backend: bk).should eq(exp_hbits)
+              SIMD.jaccard_bits(ua, ub, backend: bk).should eq(exp_jaccard)
+              SIMD.tanimoto_distance_bits(ua, ub, backend: bk).should eq(exp_tanimoto)
+            end
+          end
+        end
+
+        if at_end
+          SIMDTestSupport.with_guarded_end do |p1|
+            SIMDTestSupport.with_guarded_end do |p2|
+              run_pair.call(p1, p2)
+            end
+          end
+        else
+          SIMDTestSupport.with_guarded_start do |p1|
+            SIMDTestSupport.with_guarded_start do |p2|
+              run_pair.call(p1, p2)
+            end
+          end
         end
       end
     end
