@@ -15,17 +15,21 @@ module ExplicitTier
     "scalar"        => 0,
     "sse2"          => 1,
     "sse2_swar"     => 1,
+    "pclmul"        => 2, # legacy-encoded PCLMULQDQ: SSE41's tier (D4)
     "popcnt"        => 2,
     "sse2_popcnt"   => 2,
     "sse3"          => 2, # SSE3 is a tier-2 feature (D4)
     "sse41"         => 2,
+    "sse_gfni"      => 2, # legacy-encoded GFNI: SSE41's tier (D4)
     "ssse3"         => 2,
+    "ssse3_lut"     => 2,
     "avx2"          => 3,
     "avx2_bmi2"     => 3, # BMI2 (pdep/pext) is a tier-3 feature (D4)
     "avx2_lut"      => 3,
     "avx2_f16c"     => 3,
     "avx2_f16c_fma" => 3,
     "avx2_fma"      => 3,
+    "avx2_lut"      => 3,
     "avx2_popcnt"   => 3,
     "avx2_swar"     => 3,
     "avx2_vnni"     => 3,
@@ -42,6 +46,7 @@ module ExplicitTier
     "neon"          => 1,
     "neon_dotprod"  => 1,
     "neon_i8mm"     => 1,
+    "pmull"         => 1, # AArch64 FEAT_PMULL (pmull, pmull2)
     "bf16"          => 1, # AArch64 FEAT_BF16 (bfcvtn, bfdot)
     "sve"           => 2,
     "sve2"          => 2,
@@ -937,6 +942,81 @@ private def quant_rows : Array(ExplicitTier::OpRow)
   ]
 end
 
+# Carry-less multiply, CRC-32C and GFNI (src/simd/clmul.cr, docs/API.md).
+# clmul64 and the one-word prefix_xor run PCLMULQDQ or PMULL, else Scalar;
+# they have no length, so their rows ignore `n` and report `n = 1`. The batch
+# prefix_xor runs VPCLMULQDQ on AVX-512 (8 words per iteration) or AVX2 (4),
+# PCLMULQDQ (2) or PMULL (2), with no length condition. crc32c runs the same
+# four kernel kinds on 64 bytes per iteration; Auto takes VPCLMULQDQ from 64
+# bytes and PCLMULQDQ and PMULL from 16. gf2p8affine and bit_reverse_bytes
+# run GFNI on AVX-512 (64 bytes per iteration), AVX2 (32) and SSE (16), then
+# the nibble-table kernels on AVX2 (32) and SSSE3 (16), or NEON (16 bytes
+# for gf2p8affine's tables, 64 for bit_reverse_bytes's `rbit`), with no
+# length condition. Legacy PCLMULQDQ and GFNI are SSE41's tier, the VEX
+# forms AVX2's and the EVEX forms AVX512's (D4). No kernel returns how many
+# elements it handled (CRC-32C returns the checksum, the others a product or
+# nothing), so no event carries `done`. Each batch operation returns before
+# dispatch on empty input.
+private def clmul_words(n : Int32) : Slice(UInt64)
+  Slice(UInt64).new(n) { |i| ((i.to_u64 &+ 1_u64) &* 0x9E37_79B9_7F4A_7C15_u64) ^ (i.to_u64 << 32) }
+end
+
+private def gfni_rungs(neon_w : Int32) : Array(ExplicitTier::Rung)
+  [
+    ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.gfni_avx512? }, 64),
+    ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.gfni_avx2? }, 32),
+    ExplicitTier::Rung.new("sse_gfni", 2, -> { SIMD::CPU.gfni? }, 16),
+    ExplicitTier::Rung.new("avx2_lut", 3, -> { SIMD::CPU.features.avx2? }, 32),
+    ExplicitTier::Rung.new("ssse3_lut", 2, -> { SIMD::CPU.ssse3? }, 16),
+    ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, neon_w),
+  ]
+end
+
+private def clmul_rows : Array(ExplicitTier::OpRow)
+  word = [
+    ExplicitTier::Rung.new("pclmul", 2, -> { SIMD::CPU.pclmulqdq? }, 1),
+    ExplicitTier::Rung.new("pmull", 1, -> { SIMD::CPU.pmull? }, 1),
+  ]
+  prefix = [
+    ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.vpclmulqdq_avx512? }, 8),
+    ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.vpclmulqdq? }, 4),
+    ExplicitTier::Rung.new("pclmul", 2, -> { SIMD::CPU.pclmulqdq? }, 2),
+    ExplicitTier::Rung.new("pmull", 1, -> { SIMD::CPU.pmull? }, 2),
+  ]
+  crc = [
+    ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.vpclmulqdq_avx512? }, 64, auto_min: 64),
+    ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.vpclmulqdq? }, 64, auto_min: 64),
+    ExplicitTier::Rung.new("pclmul", 2, -> { SIMD::CPU.pclmulqdq? }, 64, auto_min: 16),
+    ExplicitTier::Rung.new("pmull", 1, -> { SIMD::CPU.pmull? }, 64, auto_min: 16),
+  ]
+  [
+    ExplicitTier::OpRow.new("SIMD.clmul64", word, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.clmul64(0xF0E1_D2C3_B4A5_9687_u64, 0x1357_9BDF_2468_ACE0_u64, backend: backend)
+      nil
+    }),
+    ExplicitTier::OpRow.new("SIMD.prefix_xor", word, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.prefix_xor(0x8000_0001_0001_0001_u64, backend: backend)
+      nil
+    }),
+    ExplicitTier::OpRow.new("SIMD.prefix_xor", prefix, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.prefix_xor(Slice(UInt64).new(n, 0_u64), clmul_words(n), backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("SIMD.crc32c", crc, ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.crc32c(ORACLE_A[0, n], 0x1234_5678_u32, backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("SIMD.gf2p8affine", gfni_rungs(16), ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.gf2p8affine(Bytes.new(n), ORACLE_A[0, n], 0xF1E2_D3C4_B5A6_9788_u64, 0xA5_u8, backend: backend)
+      nil
+    }, selects_empty: false),
+    ExplicitTier::OpRow.new("SIMD.bit_reverse_bytes", gfni_rungs(64), ->(n : Int32, backend : SIMD::Backend) {
+      SIMD.bit_reverse_bytes(Bytes.new(n), ORACLE_A[0, n], backend: backend)
+      nil
+    }, selects_empty: false),
+  ]
+end
+
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
   SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
 end
@@ -1273,6 +1353,16 @@ describe "explicit-tier oracle" do
 
     it "runs every explicit backend's best kernel at or below its tier, at every length" do
       quant_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
+    end
+  end
+
+  describe "CLMUL, CRC-32C and GFNI" do
+    it "runs today's Auto ladder" do
+      clmul_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      clmul_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 

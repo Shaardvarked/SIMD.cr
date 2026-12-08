@@ -3,9 +3,9 @@
 > **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
 > pure move), B0–B8, S0 (the SVE backend, D12) and S1 (the SVE pilot: go for
 > `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the utf8
-> pilot, changed D8's call-site pattern (the trace runs out of line). B9–B11
-> (compress, complex and quant) are done on their branches, with no SVE
-> rung. B12 (clmul) is next.**
+> pilot, changed D8's call-site pattern (the trace runs out of line). B9–B12
+> (compress, complex, quant and clmul) are done on their branches, with no
+> SVE rung. B13 (base64) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -1284,6 +1284,12 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   candidate is the dot products' scalar tails (up to 15 bytes), which a
   `whilelt` tail could absorb. Explicit `SVE` runs the NEON kernels, DotProd
   and I8MM included.
+- **B12 (clmul): no SVE rung, not measured.** At 128 bits SVE2's
+  `PMULLB`/`PMULLT` (which also need FEAT_SVE_PMULL128) fold no wider than
+  NEON's `PMULL`. `gf2p8affine`'s `tbl` tables and `bit_reverse_bytes`'s
+  `rbit` finish up to 15 bytes in scalar code, so a predicated tail is the
+  one candidate (1 to 64 bytes on N2 and V3). Explicit `SVE` runs the NEON
+  kernels.
 
 ### D10. Order
 

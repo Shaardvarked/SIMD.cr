@@ -166,68 +166,100 @@ module SIMD
   #   b = 7 -> matrix.byte[0] = 0x01 -> out.bit[7] = x.bit[0]
   private GFNI_BITREV_MATRIX = 0x8040_2010_0804_0201_u64
 
+  # Every operation here runs per-call tiers (docs/PLAN.md D4): `Auto` takes
+  # the first kernel of its ladder whose CPU requirement holds (crc32c from
+  # its length floors), and an explicit backend the first one at or below its
+  # tier, at every length. Legacy-encoded PCLMULQDQ and GFNI, and the SSSE3
+  # tables, are tier `SSE41`; the VEX forms and the AVX2 tables `AVX2`; the
+  # EVEX forms `AVX512`; PMULL is `NEON`'s. Each `_by_tier` ladder yields the
+  # suffix of the kernel it is about to call; the public method calls it with
+  # an empty block, or through its out-of-line `_traced` copy while a
+  # dispatch sink is installed (D8). No kernel returns how many elements it
+  # handled, so no event carries `done`.
+  #
+  # Choices inside kernels emit no event, because each reaches only its own
+  # tier or a lower one: `crc32c_avx512` and `crc32c_avx2` hand an input
+  # below 64 bytes to `crc32c_pclmul`, and every CRC kernel hands one below
+  # 16 bytes to Scalar; `prefix_xor_avx512` and `prefix_xor_avx2` finish
+  # their tails with `prefix_xor_u64_pclmul`, and `gf2p8affine_avx2` with
+  # `gf2p8affine_sse_gfni`.
+
   # Computes the 128-bit carry-less (polynomial) product `a * b` in GF(2)[x],
   # returning `{lo, hi}` where bit 127 (`hi >> 63`) is always 0.
   def self.clmul64(a : UInt64, b : UInt64, *, backend : Backend = Backend::Auto) : {UInt64, UInt64}
     CPU.validate!(backend)
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        CPU.pclmulqdq? ? X86::CLMUL.clmul64_pclmul(a, b) : Scalar.clmul64(a, b)
-      {% elsif flag?(:aarch64) %}
-        CPU.pmull? ? ARM::NEONCLMUL.clmul64_pmull(a, b) : Scalar.clmul64(a, b)
-      {% else %}
+    return clmul64_traced(a, b, backend) if CPU.trace?
+    clmul64_by_tier(a, b, backend) { }
+  end
+
+  # `clmul64_by_tier` while a dispatch sink is installed. The event's `n` is
+  # 1: one pair of 64-bit operands.
+  @[NoInline]
+  private def self.clmul64_traced(a : UInt64, b : UInt64, backend : Backend) : {UInt64, UInt64}
+    ran = "scalar"
+    product = clmul64_by_tier(a, b, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.clmul64", 1, backend, ran)
+    product
+  end
+
+  private def self.clmul64_by_tier(a : UInt64, b : UInt64, backend : Backend, &) : {UInt64, UInt64}
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 2 && CPU.pclmulqdq?
+        yield "pclmul"
+        X86::CLMUL.clmul64_pclmul(a, b)
+      else
         Scalar.clmul64(a, b)
-      {% end %}
-    when .sse2?, .avx2?
-      {% if flag?(:x86_64) %}
-        CPU.pclmulqdq? ? X86::CLMUL.clmul64_pclmul(a, b) : Scalar.clmul64(a, b)
-      {% else %}
-        raise ArgumentError.new("#{backend} is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        CPU.pmull? ? ARM::NEONCLMUL.clmul64_pmull(a, b) : Scalar.clmul64(a, b)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.pmull?
+        yield "pmull"
+        ARM::NEONCLMUL.clmul64_pmull(a, b)
+      else
+        Scalar.clmul64(a, b)
+      end
+    {% else %}
       Scalar.clmul64(a, b)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   # Computes the inclusive carry-less prefix XOR of a 64-bit bitmask:
   # bit `i` of the result equals `XOR_{k=0..i} bit_k(mask)`.
   def self.prefix_xor(mask : UInt64, *, backend : Backend = Backend::Auto) : UInt64
     CPU.validate!(backend)
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        CPU.pclmulqdq? ? X86::CLMUL.prefix_xor_u64_pclmul(mask) : Scalar.prefix_xor(mask)
-      {% elsif flag?(:aarch64) %}
-        CPU.pmull? ? ARM::NEONCLMUL.prefix_xor_u64_pmull(mask) : Scalar.prefix_xor(mask)
-      {% else %}
+    return prefix_xor_word_traced(mask, backend) if CPU.trace?
+    prefix_xor_word_by_tier(mask, backend) { }
+  end
+
+  # `prefix_xor_word_by_tier` while a dispatch sink is installed. The event's
+  # `n` is 1: one 64-bit mask.
+  @[NoInline]
+  private def self.prefix_xor_word_traced(mask : UInt64, backend : Backend) : UInt64
+    ran = "scalar"
+    result = prefix_xor_word_by_tier(mask, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.prefix_xor", 1, backend, ran)
+    result
+  end
+
+  private def self.prefix_xor_word_by_tier(mask : UInt64, backend : Backend, &) : UInt64
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 2 && CPU.pclmulqdq?
+        yield "pclmul"
+        X86::CLMUL.prefix_xor_u64_pclmul(mask)
+      else
         Scalar.prefix_xor(mask)
-      {% end %}
-    when .sse2?, .avx2?
-      {% if flag?(:x86_64) %}
-        CPU.pclmulqdq? ? X86::CLMUL.prefix_xor_u64_pclmul(mask) : Scalar.prefix_xor(mask)
-      {% else %}
-        raise ArgumentError.new("#{backend} is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        CPU.pmull? ? ARM::NEONCLMUL.prefix_xor_u64_pmull(mask) : Scalar.prefix_xor(mask)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.pmull?
+        yield "pmull"
+        ARM::NEONCLMUL.prefix_xor_u64_pmull(mask)
+      else
+        Scalar.prefix_xor(mask)
+      end
+    {% else %}
       Scalar.prefix_xor(mask)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   # Batch lane-wise inclusive carry-less prefix XOR over `src` into `dst`.
@@ -241,68 +273,43 @@ module SIMD
     end
     return if src.empty?
 
-    dst_ptr = dst.to_unsafe
-    src_ptr = src.to_unsafe
-    len = src.size
+    return prefix_xor_traced(dst.to_unsafe, src.to_unsafe, src.size, backend) if CPU.trace?
+    prefix_xor_by_tier(dst.to_unsafe, src.to_unsafe, src.size, backend) { }
+  end
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.vpclmulqdq_avx512?
-          X86::CLMUL.prefix_xor_avx512(dst_ptr, src_ptr, len)
-        elsif CPU.vpclmulqdq?
-          X86::CLMUL.prefix_xor_avx2(dst_ptr, src_ptr, len)
-        elsif CPU.pclmulqdq?
-          X86::CLMUL.prefix_xor_pclmul(dst_ptr, src_ptr, len)
-        else
-          Scalar.prefix_xor_raw(dst_ptr, src_ptr, len)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.pmull?
-          ARM::NEONCLMUL.prefix_xor_pmull(dst_ptr, src_ptr, len)
-        else
-          Scalar.prefix_xor_raw(dst_ptr, src_ptr, len)
-        end
-      {% else %}
+  # `prefix_xor_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.prefix_xor_traced(dst_ptr : Pointer(UInt64), src_ptr : Pointer(UInt64), len : Int32, backend : Backend) : Nil
+    ran = "scalar"
+    prefix_xor_by_tier(dst_ptr, src_ptr, len, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.prefix_xor", len, backend, ran)
+  end
+
+  private def self.prefix_xor_by_tier(dst_ptr : Pointer(UInt64), src_ptr : Pointer(UInt64), len : Int32, backend : Backend, &) : Nil
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.vpclmulqdq_avx512?
+        yield "avx512"
+        X86::CLMUL.prefix_xor_avx512(dst_ptr, src_ptr, len)
+      elsif t >= 3 && CPU.vpclmulqdq?
+        yield "avx2"
+        X86::CLMUL.prefix_xor_avx2(dst_ptr, src_ptr, len)
+      elsif t >= 2 && CPU.pclmulqdq?
+        yield "pclmul"
+        X86::CLMUL.prefix_xor_pclmul(dst_ptr, src_ptr, len)
+      else
         Scalar.prefix_xor_raw(dst_ptr, src_ptr, len)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.vpclmulqdq?
-          X86::CLMUL.prefix_xor_avx2(dst_ptr, src_ptr, len)
-        elsif CPU.pclmulqdq?
-          X86::CLMUL.prefix_xor_pclmul(dst_ptr, src_ptr, len)
-        else
-          Scalar.prefix_xor_raw(dst_ptr, src_ptr, len)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.pclmulqdq?
-          X86::CLMUL.prefix_xor_pclmul(dst_ptr, src_ptr, len)
-        else
-          Scalar.prefix_xor_raw(dst_ptr, src_ptr, len)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if CPU.pmull?
-          ARM::NEONCLMUL.prefix_xor_pmull(dst_ptr, src_ptr, len)
-        else
-          Scalar.prefix_xor_raw(dst_ptr, src_ptr, len)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.pmull?
+        yield "pmull"
+        ARM::NEONCLMUL.prefix_xor_pmull(dst_ptr, src_ptr, len)
+      else
+        Scalar.prefix_xor_raw(dst_ptr, src_ptr, len)
+      end
+    {% else %}
       Scalar.prefix_xor_raw(dst_ptr, src_ptr, len)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   # Computes Castagnoli CRC-32C (RFC 3720, reflected polynomial `0x82F63B78`)
@@ -312,72 +319,53 @@ module SIMD
     raise ArgumentError.new("slice length must be non-negative") if data.size < 0
     return init if data.empty?
 
-    ptr = data.to_unsafe
-    len = data.size
-
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if len >= 64 && CPU.vpclmulqdq_avx512?
-          X86::CLMUL.crc32c_avx512(ptr, len, init)
-        elsif len >= 64 && CPU.vpclmulqdq?
-          X86::CLMUL.crc32c_avx2(ptr, len, init)
-        elsif len >= 16 && CPU.pclmulqdq?
-          X86::CLMUL.crc32c_pclmul(ptr, len, init)
-        else
-          Scalar.crc32c_raw(ptr, len, init)
-        end
-      {% elsif flag?(:aarch64) %}
-        if len >= 16 && CPU.pmull?
-          ARM::NEONCLMUL.crc32c_pmull(ptr, len, init)
-        else
-          Scalar.crc32c_raw(ptr, len, init)
-        end
-      {% else %}
-        Scalar.crc32c_raw(ptr, len, init)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if len >= 64 && CPU.vpclmulqdq?
-          X86::CLMUL.crc32c_avx2(ptr, len, init)
-        elsif len >= 16 && CPU.pclmulqdq?
-          X86::CLMUL.crc32c_pclmul(ptr, len, init)
-        else
-          Scalar.crc32c_raw(ptr, len, init)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if len >= 16 && CPU.pclmulqdq?
-          X86::CLMUL.crc32c_pclmul(ptr, len, init)
-        else
-          Scalar.crc32c_raw(ptr, len, init)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
-        if len >= 16 && CPU.pmull?
-          ARM::NEONCLMUL.crc32c_pmull(ptr, len, init)
-        else
-          Scalar.crc32c_raw(ptr, len, init)
-        end
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
-      Scalar.crc32c_raw(ptr, len, init)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    return crc32c_traced(data.to_unsafe, data.size, init, backend) if CPU.trace?
+    crc32c_by_tier(data.to_unsafe, data.size, init, backend) { }
   end
 
   # Computes Castagnoli CRC-32C over `data`'s raw UTF-8 bytes (`String#to_slice`).
   def self.crc32c(data : String, init : UInt32 = 0_u32, *, backend : Backend = Backend::Auto) : UInt32
     crc32c(data.to_slice, init, backend: backend)
+  end
+
+  # `crc32c_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.crc32c_traced(ptr : Pointer(UInt8), len : Int32, init : UInt32, backend : Backend) : UInt32
+    ran = "scalar"
+    crc = crc32c_by_tier(ptr, len, init, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.crc32c", len, backend, ran)
+    crc
+  end
+
+  # `Auto` takes VPCLMULQDQ from 64 bytes and PCLMULQDQ and PMULL from 16;
+  # an explicit backend takes its kernel at every length (each CRC kernel
+  # hands what it cannot fold to a lower tier's, as listed above).
+  private def self.crc32c_by_tier(ptr : Pointer(UInt8), len : Int32, init : UInt32, backend : Backend, &) : UInt32
+    t = CPU.tier(backend)
+    exact = !backend.auto?
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.vpclmulqdq_avx512? && (exact || len >= 64)
+        yield "avx512"
+        X86::CLMUL.crc32c_avx512(ptr, len, init)
+      elsif t >= 3 && CPU.vpclmulqdq? && (exact || len >= 64)
+        yield "avx2"
+        X86::CLMUL.crc32c_avx2(ptr, len, init)
+      elsif t >= 2 && CPU.pclmulqdq? && (exact || len >= 16)
+        yield "pclmul"
+        X86::CLMUL.crc32c_pclmul(ptr, len, init)
+      else
+        Scalar.crc32c_raw(ptr, len, init)
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.pmull? && (exact || len >= 16)
+        yield "pmull"
+        ARM::NEONCLMUL.crc32c_pmull(ptr, len, init)
+      else
+        Scalar.crc32c_raw(ptr, len, init)
+      end
+    {% else %}
+      Scalar.crc32c_raw(ptr, len, init)
+    {% end %}
   end
 
   # Applies an 8x8 GF(2) affine bit-matrix transformation to each byte of `src`
@@ -393,68 +381,50 @@ module SIMD
     end
     return if src.empty?
 
-    dst_ptr = dst.to_unsafe
-    src_ptr = src.to_unsafe
-    len = src.size
+    return gf2p8affine_traced(dst.to_unsafe, src.to_unsafe, src.size, matrix, imm, backend) if CPU.trace?
+    gf2p8affine_by_tier(dst.to_unsafe, src.to_unsafe, src.size, matrix, imm, backend) { }
+  end
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.gfni_avx512?
-          X86::CLMUL.gf2p8affine_avx512(dst_ptr, src_ptr, len, matrix, imm)
-        elsif CPU.gfni_avx2?
-          X86::CLMUL.gf2p8affine_avx2(dst_ptr, src_ptr, len, matrix, imm)
-        elsif CPU.gfni?
-          X86::CLMUL.gf2p8affine_sse_gfni(dst_ptr, src_ptr, len, matrix, imm)
-        elsif CPU.supported?(Backend::AVX2)
-          X86::CLMUL.gf2p8affine_avx2_lut(dst_ptr, src_ptr, len, matrix, imm)
-        elsif CPU.ssse3?
-          X86::CLMUL.gf2p8affine_ssse3_lut(dst_ptr, src_ptr, len, matrix, imm)
-        else
-          Scalar.gf2p8affine_raw(dst_ptr, src_ptr, len, matrix, imm)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONCLMUL.gf2p8affine_neon(dst_ptr, src_ptr, len, matrix, imm)
-        else
-          Scalar.gf2p8affine_raw(dst_ptr, src_ptr, len, matrix, imm)
-        end
-      {% else %}
+  # `gf2p8affine_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.gf2p8affine_traced(dst_ptr : Pointer(UInt8), src_ptr : Pointer(UInt8), len : Int32, matrix : UInt64, imm : UInt8, backend : Backend) : Nil
+    ran = "scalar"
+    gf2p8affine_by_tier(dst_ptr, src_ptr, len, matrix, imm, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.gf2p8affine", len, backend, ran)
+  end
+
+  # GFNI first (EVEX, VEX, then legacy), then the nibble-table kernels.
+  private def self.gf2p8affine_by_tier(dst_ptr : Pointer(UInt8), src_ptr : Pointer(UInt8), len : Int32, matrix : UInt64, imm : UInt8, backend : Backend, &) : Nil
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.gfni_avx512?
+        yield "avx512"
+        X86::CLMUL.gf2p8affine_avx512(dst_ptr, src_ptr, len, matrix, imm)
+      elsif t >= 3 && CPU.gfni_avx2?
+        yield "avx2"
+        X86::CLMUL.gf2p8affine_avx2(dst_ptr, src_ptr, len, matrix, imm)
+      elsif t >= 2 && CPU.gfni?
+        yield "sse_gfni"
+        X86::CLMUL.gf2p8affine_sse_gfni(dst_ptr, src_ptr, len, matrix, imm)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
+        yield "avx2_lut"
+        X86::CLMUL.gf2p8affine_avx2_lut(dst_ptr, src_ptr, len, matrix, imm)
+      elsif t >= 2 && CPU.ssse3?
+        yield "ssse3_lut"
+        X86::CLMUL.gf2p8affine_ssse3_lut(dst_ptr, src_ptr, len, matrix, imm)
+      else
         Scalar.gf2p8affine_raw(dst_ptr, src_ptr, len, matrix, imm)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.gfni_avx2?
-          X86::CLMUL.gf2p8affine_avx2(dst_ptr, src_ptr, len, matrix, imm)
-        else
-          X86::CLMUL.gf2p8affine_avx2_lut(dst_ptr, src_ptr, len, matrix, imm)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.gfni?
-          X86::CLMUL.gf2p8affine_sse_gfni(dst_ptr, src_ptr, len, matrix, imm)
-        elsif CPU.ssse3?
-          X86::CLMUL.gf2p8affine_ssse3_lut(dst_ptr, src_ptr, len, matrix, imm)
-        else
-          Scalar.gf2p8affine_raw(dst_ptr, src_ptr, len, matrix, imm)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONCLMUL.gf2p8affine_neon(dst_ptr, src_ptr, len, matrix, imm)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar.gf2p8affine_raw(dst_ptr, src_ptr, len, matrix, imm)
+      end
+    {% else %}
       Scalar.gf2p8affine_raw(dst_ptr, src_ptr, len, matrix, imm)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 
   # Reverses the 8 bits of each byte in `src` into `dst`.
@@ -468,67 +438,50 @@ module SIMD
     end
     return if src.empty?
 
-    dst_ptr = dst.to_unsafe
-    src_ptr = src.to_unsafe
-    len = src.size
+    return bit_reverse_bytes_traced(dst.to_unsafe, src.to_unsafe, src.size, backend) if CPU.trace?
+    bit_reverse_bytes_by_tier(dst.to_unsafe, src.to_unsafe, src.size, backend) { }
+  end
 
-    case backend.family
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.gfni_avx512?
-          X86::CLMUL.gf2p8affine_avx512(dst_ptr, src_ptr, len, GFNI_BITREV_MATRIX, 0_u8)
-        elsif CPU.gfni_avx2?
-          X86::CLMUL.gf2p8affine_avx2(dst_ptr, src_ptr, len, GFNI_BITREV_MATRIX, 0_u8)
-        elsif CPU.gfni?
-          X86::CLMUL.gf2p8affine_sse_gfni(dst_ptr, src_ptr, len, GFNI_BITREV_MATRIX, 0_u8)
-        elsif CPU.supported?(Backend::AVX2)
-          X86::CLMUL.bit_reverse_bytes_avx2_lut(dst_ptr, src_ptr, len)
-        elsif CPU.ssse3?
-          X86::CLMUL.bit_reverse_bytes_ssse3_lut(dst_ptr, src_ptr, len)
-        else
-          Scalar.bit_reverse_bytes_raw(dst_ptr, src_ptr, len)
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ARM::NEONCLMUL.bit_reverse_bytes_neon(dst_ptr, src_ptr, len)
-        else
-          Scalar.bit_reverse_bytes_raw(dst_ptr, src_ptr, len)
-        end
-      {% else %}
+  # `bit_reverse_bytes_by_tier` while a dispatch sink is installed.
+  @[NoInline]
+  private def self.bit_reverse_bytes_traced(dst_ptr : Pointer(UInt8), src_ptr : Pointer(UInt8), len : Int32, backend : Backend) : Nil
+    ran = "scalar"
+    bit_reverse_bytes_by_tier(dst_ptr, src_ptr, len, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch("SIMD.bit_reverse_bytes", len, backend, ran)
+  end
+
+  # The GFNI kernels with the bit-reversal matrix first, then the
+  # nibble-table kernels; AArch64 has `rbit`.
+  private def self.bit_reverse_bytes_by_tier(dst_ptr : Pointer(UInt8), src_ptr : Pointer(UInt8), len : Int32, backend : Backend, &) : Nil
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.gfni_avx512?
+        yield "avx512"
+        X86::CLMUL.gf2p8affine_avx512(dst_ptr, src_ptr, len, GFNI_BITREV_MATRIX, 0_u8)
+      elsif t >= 3 && CPU.gfni_avx2?
+        yield "avx2"
+        X86::CLMUL.gf2p8affine_avx2(dst_ptr, src_ptr, len, GFNI_BITREV_MATRIX, 0_u8)
+      elsif t >= 2 && CPU.gfni?
+        yield "sse_gfni"
+        X86::CLMUL.gf2p8affine_sse_gfni(dst_ptr, src_ptr, len, GFNI_BITREV_MATRIX, 0_u8)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
+        yield "avx2_lut"
+        X86::CLMUL.bit_reverse_bytes_avx2_lut(dst_ptr, src_ptr, len)
+      elsif t >= 2 && CPU.ssse3?
+        yield "ssse3_lut"
+        X86::CLMUL.bit_reverse_bytes_ssse3_lut(dst_ptr, src_ptr, len)
+      else
         Scalar.bit_reverse_bytes_raw(dst_ptr, src_ptr, len)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        if CPU.gfni_avx2?
-          X86::CLMUL.gf2p8affine_avx2(dst_ptr, src_ptr, len, GFNI_BITREV_MATRIX, 0_u8)
-        else
-          X86::CLMUL.bit_reverse_bytes_avx2_lut(dst_ptr, src_ptr, len)
-        end
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        if CPU.gfni?
-          X86::CLMUL.gf2p8affine_sse_gfni(dst_ptr, src_ptr, len, GFNI_BITREV_MATRIX, 0_u8)
-        elsif CPU.ssse3?
-          X86::CLMUL.bit_reverse_bytes_ssse3_lut(dst_ptr, src_ptr, len)
-        else
-          Scalar.bit_reverse_bytes_raw(dst_ptr, src_ptr, len)
-        end
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
+        yield "neon"
         ARM::NEONCLMUL.bit_reverse_bytes_neon(dst_ptr, src_ptr, len)
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    when .scalar?
+      else
+        Scalar.bit_reverse_bytes_raw(dst_ptr, src_ptr, len)
+      end
+    {% else %}
       Scalar.bit_reverse_bytes_raw(dst_ptr, src_ptr, len)
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+    {% end %}
   end
 end

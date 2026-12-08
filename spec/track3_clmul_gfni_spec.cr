@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "./support/guard_page"
 
 private module Track3CLMULOracle
   def self.clmul64(a : UInt64, b : UInt64) : {UInt64, UInt64}
@@ -62,13 +63,39 @@ private module Track3CLMULOracle
     out
   end
 
+  # Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
+  # included: an explicit backend runs the best kernel at or below its tier,
+  # at every length (docs/PLAN.md D4).
   def self.test_backends : Array(SIMD::Backend)
-    [SIMD::Backend::Auto] + SIMD.supported_backends
+    [SIMD::Backend::Auto] + explicit_backends
   end
 
-  def self.unsupported_backend : SIMD::Backend?
-    [SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::NEON].find do |b|
-      !SIMD::CPU.supported?(b)
+  # Every explicit backend this CPU/OS rejects.
+  def self.unsupported_backends : Array(SIMD::Backend)
+    [
+      SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512,
+      SIMD::Backend::NEON, SIMD::Backend::SVE,
+    ].reject { |backend| SIMD::CPU.supported?(backend) }
+  end
+
+  # `n` elements of `T` that start at `ptr` (a guarded start) or end at it
+  # (a guarded end).
+  def self.guarded(ptr : UInt8*, n : Int32, at_end : Bool, _type : T.class) : Slice(T) forall T
+    bytes = n * sizeof(T)
+    Slice(T).new((at_end ? ptr - bytes : ptr).as(Pointer(T)), n)
+  end
+
+  # Runs the block with two guarded regions, both at their start or both at
+  # their end.
+  def self.with_guarded_pair(at_end : Bool, & : UInt8*, UInt8* ->) : Nil
+    if at_end
+      SIMDTestSupport.with_guarded_end do |p1|
+        SIMDTestSupport.with_guarded_end { |p2| yield p1, p2 }
+      end
+    else
+      SIMDTestSupport.with_guarded_start do |p1|
+        SIMDTestSupport.with_guarded_start { |p2| yield p1, p2 }
+      end
     end
   end
 end
@@ -111,8 +138,8 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
     end
 
     it "validates explicit backend unconditionally (R7)" do
-      if bad = Track3CLMULOracle.unsupported_backend
-        expect_raises(ArgumentError) { SIMD.clmul64(1_u64, 2_u64, backend: bad) }
+      Track3CLMULOracle.unsupported_backends.each do |bad|
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.clmul64(1_u64, 2_u64, backend: bad) }
       end
     end
   end
@@ -142,8 +169,8 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
     end
 
     it "validates explicit backend unconditionally (R7)" do
-      if bad = Track3CLMULOracle.unsupported_backend
-        expect_raises(ArgumentError) { SIMD.prefix_xor(0_u64, backend: bad) }
+      Track3CLMULOracle.unsupported_backends.each do |bad|
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.prefix_xor(0_u64, backend: bad) }
       end
     end
   end
@@ -181,9 +208,12 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
       expect_raises(ArgumentError) { SIMD.prefix_xor(buf[1, 8], buf[0, 8]) }
       expect_raises(ArgumentError) { SIMD.prefix_xor(buf[0, 8], buf[1, 8]) }
 
-      if bad = Track3CLMULOracle.unsupported_backend
+      Track3CLMULOracle.unsupported_backends.each do |bad|
         empty = Slice(UInt64).empty
-        expect_raises(ArgumentError) { SIMD.prefix_xor(empty, empty, backend: bad) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.prefix_xor(empty, empty, backend: bad) }
+        # The backend is reported before the arguments.
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.prefix_xor(ro, buf, backend: bad) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.prefix_xor(buf[0, 8], buf[0, 7], backend: bad) }
       end
     end
   end
@@ -237,9 +267,11 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
     end
 
     it "validates explicit backend unconditionally even on empty input (R7/R16)" do
-      if bad = Track3CLMULOracle.unsupported_backend
-        expect_raises(ArgumentError) { SIMD.crc32c(Bytes.empty, backend: bad) }
-        expect_raises(ArgumentError) { SIMD.crc32c("", backend: bad) }
+      Track3CLMULOracle.unsupported_backends.each do |bad|
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.crc32c(Bytes.empty, backend: bad) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.crc32c("", backend: bad) }
+        # The backend is reported before the length check.
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.crc32c(Bytes.new(Pointer(UInt8).null, -1), backend: bad) }
       end
     end
 
@@ -306,8 +338,11 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
       expect_raises(ArgumentError) { SIMD.gf2p8affine(buf[1, 32], buf[0, 32], 0x0102_0408_1020_4080_u64) }
       expect_raises(ArgumentError) { SIMD.gf2p8affine(buf[0, 32], buf[1, 32], 0x0102_0408_1020_4080_u64) }
 
-      if bad = Track3CLMULOracle.unsupported_backend
-        expect_raises(ArgumentError) { SIMD.gf2p8affine(Bytes.empty, Bytes.empty, 0_u64, backend: bad) }
+      Track3CLMULOracle.unsupported_backends.each do |bad|
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.gf2p8affine(Bytes.empty, Bytes.empty, 0_u64, backend: bad) }
+        # The backend is reported before the arguments.
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.gf2p8affine(ro, buf, 0_u64, backend: bad) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.gf2p8affine(buf[0, 32], buf[0, 31], 0_u64, backend: bad) }
       end
     end
   end
@@ -343,8 +378,64 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
       expect_raises(ArgumentError) { SIMD.bit_reverse_bytes(buf[1, 32], buf[0, 32]) }
       expect_raises(ArgumentError) { SIMD.bit_reverse_bytes(buf[0, 32], buf[1, 32]) }
 
-      if bad = Track3CLMULOracle.unsupported_backend
-        expect_raises(ArgumentError) { SIMD.bit_reverse_bytes(Bytes.empty, Bytes.empty, backend: bad) }
+      Track3CLMULOracle.unsupported_backends.each do |bad|
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.bit_reverse_bytes(Bytes.empty, Bytes.empty, backend: bad) }
+        # The backend is reported before the arguments.
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.bit_reverse_bytes(ro, buf, backend: bad) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.bit_reverse_bytes(buf[0, 32], buf[0, 31], backend: bad) }
+      end
+    end
+  end
+
+  # Every backend's kernels stay inside their slices: each region abuts an
+  # inaccessible page at its start or at its end, out of place and in place.
+  # Lengths cover two blocks of the widest kernel (64 bytes, 8 words) and
+  # every tail.
+  describe "guard pages" do
+    it "never reads or writes past either end of prefix_xor, crc32c, gf2p8affine and bit_reverse_bytes slices" do
+      matrix = 0xF1E2_D3C4_B5A6_9788_u64
+      imm = 0xA5_u8
+      [false, true].each do |at_end|
+        Track3CLMULOracle.with_guarded_pair(at_end) do |p1, p2|
+          (0..40).each do |n|
+            src = Track3CLMULOracle.guarded(p1, n, at_end, UInt64)
+            n.times { |i| src[i] = ((i.to_u64 &+ 1_u64) &* 0x9E37_79B9_7F4A_7C15_u64) ^ (i.to_u64 << 32) }
+            expected = Slice(UInt64).new(n) { |i| Track3CLMULOracle.prefix_xor(src[i]) }
+            Track3CLMULOracle.test_backends.each do |backend|
+              dst = Track3CLMULOracle.guarded(p2, n, at_end, UInt64)
+              dst.fill(0_u64)
+              SIMD.prefix_xor(dst, src, backend: backend)
+              dst.should eq(expected)
+              dst.copy_from(src)
+              SIMD.prefix_xor(dst, dst, backend: backend)
+              dst.should eq(expected)
+            end
+          end
+
+          (0..135).each do |n|
+            src = Track3CLMULOracle.guarded(p1, n, at_end, UInt8)
+            n.times { |i| src[i] = (i &* 37 &+ 11).to_u8! }
+            crc = Track3CLMULOracle.crc32c(src, 0x1234_5678_u32)
+            affine = Bytes.new(n) { |i| Track3CLMULOracle.gf2p8affine_byte(src[i], matrix, imm) }
+            reversed = Bytes.new(n) { |i| Track3CLMULOracle.bit_reverse_byte(src[i]) }
+            Track3CLMULOracle.test_backends.each do |backend|
+              SIMD.crc32c(src, 0x1234_5678_u32, backend: backend).should eq(crc)
+
+              dst = Track3CLMULOracle.guarded(p2, n, at_end, UInt8)
+              SIMD.gf2p8affine(dst, src, matrix, imm, backend: backend)
+              dst.should eq(affine)
+              dst.copy_from(src)
+              SIMD.gf2p8affine(dst, dst, matrix, imm, backend: backend)
+              dst.should eq(affine)
+
+              SIMD.bit_reverse_bytes(dst, src, backend: backend)
+              dst.should eq(reversed)
+              dst.copy_from(src)
+              SIMD.bit_reverse_bytes(dst, dst, backend: backend)
+              dst.should eq(reversed)
+            end
+          end
+        end
       end
     end
   end
