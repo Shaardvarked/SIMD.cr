@@ -241,6 +241,64 @@ widening kernel under the `dotprod,i8mm` mask.
   31 bytes, but 1.08-1.20 at 48. At the other lengths from 15 to 63 bytes it
   ranged 0.89-1.07.
 
+### `gemv_u8_i8_i32`'s last `k % 16` columns: one masked block per row
+
+The I8MM and biased-DotProd 4-row gemv kernels stop at `k & ~15`. The
+columns left ran as a scalar loop over four rows: on the M5 Pro `Auto` took
+152.9 ns at 64 x 127, against 44.8 at 64 x 64 and 463.2 at 64 x 1,024. Now
+a `_masked` form of each path's row loop, picked once per call when 2 or
+more columns are left (`GEMV_MASKED_MIN`), calls a `_tail` form of the
+4-row kernel. That form adds one 16-byte block per row ending at column
+`k`, whose `x` lanes for the columns already summed are zeroed with the dot
+products' mask table. The plain paths keep their code. `Auto` now takes
+these kernels from 24 columns instead of 32 (`NEON_GEMV_EXT_MIN`).
+
+Run 48181195468, on five Neoverse N2 jobs and one V3 (`scratch/x86-bench`,
+which never lands), ran each build seven times alternately. Each ratio is
+`Auto`'s time over 64 rows against before; DotProd is the same build under
+`SIMD_DISABLE_FEATURES=i8mm`, the path CPUs with DotProd but no I8MM take.
+The N2 ranges span its five jobs.
+
+| `k` | Columns past the last 16-column block | N2 I8MM | N2 DotProd | V3 I8MM | V3 DotProd |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 | 4 | 0.98-1.00 | 1.00 | 1.00 | 1.00 |
+| 24 | 8 | 0.41 | 0.45-0.47 | 0.49 | 0.52 |
+| 31 | 15 | 0.37 | 0.40-0.41 | 0.44 | 0.47 |
+| 32 | 0 | 0.99-1.02 | 1.00-1.01 | 1.02 | 1.02 |
+| 33 | 1 | 1.00 | 0.97-0.98 | 1.01 | 1.00 |
+| 34 | 2 | 0.79-0.80 | 0.75-0.77 | 1.00 | 0.94 |
+| 40 | 8 | 0.52 | 0.54 | 0.65 | 0.62 |
+| 47 | 15 | 0.41 | 0.42 | 0.54 | 0.53 |
+| 64 | 0 | 1.00-1.01 | 0.96 | 1.01 | 1.00 |
+| 66 | 2 | 0.86 | 0.85 | 0.86 | 0.98 |
+| 72 | 8 | 0.59-0.60 | 0.65 | 0.63 | 0.69 |
+| 79 | 15 | 0.46 | 0.51 | 0.52 | 0.61 |
+| 127 | 15 | 0.52 | 0.59-0.60 | 0.56 | 0.69 |
+| 128 | 0 | 1.00-1.01 | 1.00-1.01 | 1.00 | 1.00 |
+| 1,000 | 8 | 0.91-0.92 | 0.94 | 0.94 | 0.96 |
+| 1,024 | 0 | 1.00-1.01 | 1.00 | 1.00 | 1.00 |
+
+- **From 2 columns left, `Auto` takes 0.41-1.00 of its previous time**:
+  0.41-0.69 with 8 or more left below 128 columns. At 127 columns, 362.8
+  ns became 188.6 on one N2. With 5 rows the same lengths took 0.50-0.99.
+- **From 24 to 31 columns, 0.37-0.52 with 64 rows and 0.59-0.94 with 5**,
+  where `Auto` used to run the widening kernel; on an N2, 24 columns went
+  from 226.9 to 93.6 ns.
+- **Multiples of 16, and 1 column left, run the code they ran before**:
+  0.95-1.02 with 64 rows and 0.95-1.06 with 5.
+- **Three variants were measured and dropped** (runs 48179571378 and
+  48180256925):
+  - The masked block from 1 column left took 1.00-1.08 on N2 at 33 and 65.
+  - A branch on the masked block inside one row loop per path, instead of
+    a separate function: on the DotProd path it cost N2 1.11-1.38 at
+    multiples of 16, which ran the same kernel as before. V3 took
+    0.92-1.08 there.
+  - A floor of 20 columns: 0.44-0.61 at 20-23 with 64 rows, but 0.96-1.12
+    with 5 rows on the DotProd path.
+- **On the M5 Pro** (local, five alternating runs; I8MM), `Auto` took 0.44
+  at 127 columns, 0.81 at 1,000 and 0.31-0.53 from 24 to 31, and 0.99-1.01
+  at multiples of 16 with 64 rows.
+
 ## Kernels vs LLVM auto-vectorization (`tools/bench_vs_autovec.cr`)
 
 The baseline is a plain `while` loop over the same buffers, written so LLVM is

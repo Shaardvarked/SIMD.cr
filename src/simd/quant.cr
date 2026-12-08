@@ -50,14 +50,16 @@ module SIMD::Quant
   # `@[TargetFeature]` kernel cannot be inlined into this baseline
   # dispatcher, while the widening NEON kernel is, so on short inputs the
   # call costs more than `sdot`/`usdot` saves: measured on the Apple M5 Pro,
-  # the dot kernels lose below 48 bytes and win from 64, and the gemv
-  # micro-kernel loses at 16 columns and wins from 32 (docs/BENCHMARKS.md).
-  # Shorter inputs keep the widening kernel. These are speed policies, so an
-  # explicit backend ignores them (docs/PLAN.md D4).
+  # the dot kernels lose below 48 bytes and win from 64 (docs/BENCHMARKS.md).
+  # The gemv micro-kernels, with their masked block for the last `k % 16`
+  # columns, won from 24 columns on CI's Neoverse N2 and V3 runners with 64
+  # rows and with 5; from 20 they lost up to 12% with 5 rows. Shorter inputs
+  # keep the widening kernel. These are speed policies, so an explicit
+  # backend ignores them (docs/PLAN.md D4).
   # :nodoc:
   private NEON_DOT_EXT_MIN = 64
   # :nodoc:
-  private NEON_GEMV_EXT_MIN = 32
+  private NEON_GEMV_EXT_MIN = 24
 
   # The fewest bytes the AVX512-VNNI dot products sum as one masked 64-byte
   # block: a whole input below 64 bytes, or what is left after the 64-byte
@@ -68,12 +70,13 @@ module SIMD::Quant
   # :nodoc:
   private DOT_MASKED_MIN = 16
 
-  # The fewest columns left after `gemv_u8_i8_i32`'s 64-column blocks that its
-  # 4-row AVX512-VNNI kernel sums as one masked block. Its scalar column loop
-  # costs about as much as the block for one column and more from two, on
-  # CI's Zen 4 and Zen 5 runners (docs/BENCHMARKS.md). Below 64
-  # columns the floor is `DOT_MASKED_MIN`, and the one-row path follows the
-  # dot products.
+  # The fewest columns left after `gemv_u8_i8_i32`'s full column blocks (64
+  # for AVX512-VNNI, 16 for the AArch64 DotProd/I8MM kernels) that its 4-row
+  # `_tail` kernels sum as one masked block. The scalar column loop costs
+  # about as much as the block for one column and more from two, on CI's
+  # Zen 4, Zen 5, Neoverse N2 and V3 runners (docs/BENCHMARKS.md). Below 64
+  # columns AVX512-VNNI starts at `DOT_MASKED_MIN`, and the one-row path
+  # follows the dot products.
   # :nodoc:
   private GEMV_MASKED_MIN = 2
 
@@ -614,11 +617,14 @@ module SIMD::Quant
     # One event per call, with `n = k`, not one per row (docs/PLAN.md D8).
     tier = SIMD::CPU.trace? ? dot_select_traced("Quant.gemv_u8_i8_i32", k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN, DOT_MASKED_MIN) : dot_select(k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN, DOT_MASKED_MIN) { }
     {% if flag?(:aarch64) %}
+      # A masked block finishes the last `k % 16` columns from
+      # `GEMV_MASKED_MIN` of them, in separate functions picked here.
+      masked = k >= 16 && (k & 15) >= GEMV_MASKED_MIN
       if tier == TIER_NEON_I8MM
-        gemv_u8_i8_i32_neon_i8mm(y_ptr, a_ptr, x_ptr, m, k)
+        masked ? gemv_u8_i8_i32_neon_i8mm_masked(y_ptr, a_ptr, x_ptr, m, k) : gemv_u8_i8_i32_neon_i8mm(y_ptr, a_ptr, x_ptr, m, k)
         return
       elsif tier == TIER_NEON_DOTPROD
-        gemv_u8_i8_i32_neon_dotprod(y_ptr, a_ptr, x_ptr, m, k)
+        masked ? gemv_u8_i8_i32_neon_dotprod_masked(y_ptr, a_ptr, x_ptr, m, k) : gemv_u8_i8_i32_neon_dotprod(y_ptr, a_ptr, x_ptr, m, k)
         return
       end
     {% end %}
@@ -923,6 +929,107 @@ module SIMD::Quant
           j += 1
         end
         y_ptr[r] = acc
+        r += 1
+      end
+    end
+
+    # `gemv_u8_i8_i32_neon_i8mm` when `k` has 2 or more columns past its
+    # last 16-column block (`GEMV_MASKED_MIN`), and at least one block: the
+    # 4-row `_tail` form sums those columns as one masked block, and each
+    # remaining row adds the dot products' tail. A separate function, picked
+    # once per call, so the plain path above keeps its code.
+    @[NoInline]
+    private def self.gemv_u8_i8_i32_neon_i8mm_masked(
+      y_ptr : Pointer(Int32),
+      a_ptr : Pointer(UInt8),
+      x_ptr : Pointer(Int8),
+      m : Int32,
+      k : Int32,
+    ) : Nil
+      k64 = k.to_i64
+      vl = (k & ~15).to_i64
+      rest = k & 15
+      out4 = StaticArray(Int32, 4).new(0_i32)
+
+      r = 0
+      while r + 4 <= m
+        a0 = a_ptr + r.to_i64 * k64
+        a1 = a0 + k64
+        a2 = a1 + k64
+        a3 = a2 + k64
+        SIMD::ARM::NEONQuant.gemv4_u8_i8_neon_i8mm_tail(a0, a1, a2, a3, x_ptr, vl, rest, out4.to_unsafe)
+        y_ptr[r] = out4[0]
+        y_ptr[r + 1] = out4[1]
+        y_ptr[r + 2] = out4[2]
+        y_ptr[r + 3] = out4[3]
+        r += 4
+      end
+
+      tail_x = x_ptr + (k &- 16)
+      while r < m
+        ar = a_ptr + r.to_i64 * k64
+        tail_a = ar + (k &- 16)
+        # As in `gemv_u8_i8_i32_neon_i8mm`, rows below the dot kernel's
+        # 64-byte minimum keep the widening kernel, with its own tail.
+        y_ptr[r] = if k >= NEON_DOT_EXT_MIN
+                     acc, _ = SIMD::ARM::NEONQuant.dot_u8_i8_neon_i8mm(ar, x_ptr, k)
+                     acc &+ SIMD::ARM::NEONQuant.dot_u8_i8_tail_i8mm(tail_a, tail_x, rest)
+                   else
+                     acc, _ = SIMD::ARM::NEONQuant.dot_u8_i8_neon(ar, x_ptr, k)
+                     acc &+ SIMD::ARM::NEONQuant.dot_u8_i8_tail_neon(tail_a, tail_x, rest)
+                   end
+        r += 1
+      end
+    end
+
+    # `gemv_u8_i8_i32_neon_dotprod` under the condition of
+    # `gemv_u8_i8_i32_neon_i8mm_masked`, with the DotProd `_tail` form. Its
+    # sums are biased over all `k` columns, so `128 * sum(x)` covers them all.
+    @[NoInline]
+    private def self.gemv_u8_i8_i32_neon_dotprod_masked(
+      y_ptr : Pointer(Int32),
+      a_ptr : Pointer(UInt8),
+      x_ptr : Pointer(Int8),
+      m : Int32,
+      k : Int32,
+    ) : Nil
+      k64 = k.to_i64
+      vl = (k & ~15).to_i64
+      rest = k & 15
+      bias = 0_i32
+      j = 0
+      while j < k
+        bias = bias &+ x_ptr[j].to_i32
+        j += 1
+      end
+      bias = bias &* 128
+      out4 = StaticArray(Int32, 4).new(0_i32)
+
+      r = 0
+      while r + 4 <= m
+        a0 = a_ptr + r.to_i64 * k64
+        a1 = a0 + k64
+        a2 = a1 + k64
+        a3 = a2 + k64
+        SIMD::ARM::NEONQuant.gemv4_u8_i8_neon_dotprod_tail(a0, a1, a2, a3, x_ptr, vl, rest, out4.to_unsafe)
+        y_ptr[r] = out4[0] &+ bias
+        y_ptr[r + 1] = out4[1] &+ bias
+        y_ptr[r + 2] = out4[2] &+ bias
+        y_ptr[r + 3] = out4[3] &+ bias
+        r += 4
+      end
+
+      tail_x = x_ptr + (k &- 16)
+      while r < m
+        ar = a_ptr + r.to_i64 * k64
+        tail_a = ar + (k &- 16)
+        y_ptr[r] = if k >= NEON_DOT_EXT_MIN
+                     acc, _ = SIMD::ARM::NEONQuant.dot_u8_i8_neon_dotprod(ar, x_ptr, k)
+                     acc &+ SIMD::ARM::NEONQuant.dot_u8_i8_tail_dotprod(tail_a, tail_x, rest)
+                   else
+                     acc, _ = SIMD::ARM::NEONQuant.dot_u8_i8_neon(ar, x_ptr, k)
+                     acc &+ SIMD::ARM::NEONQuant.dot_u8_i8_tail_neon(tail_a, tail_x, rest)
+                   end
         r += 1
       end
     end

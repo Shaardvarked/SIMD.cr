@@ -771,6 +771,222 @@ module SIMD::ARM::NEONQuant
               "cc", "memory" : "volatile")
   end
 
+  # `gemv4_u8_i8_neon_i8mm` followed by one 16-column block that ends at
+  # column `k = vec_limit + r` (`vec_limit` at least 16, `r` 1 to 15). The
+  # block overlaps columns already summed, so its `x` lanes for them are
+  # ANDed to zero with `DOT_TAIL_MASK` at `r`, as in the dot products' tail
+  # kernels; it reads nothing past column `k`. `SIMD::Quant.gemv_u8_i8_i32`
+  # picks this form once per call (`GEMV_MASKED_MIN`), so the plain
+  # kernel keeps its instructions for every other `k`.
+  @[TargetFeature("+i8mm")]
+  def self.gemv4_u8_i8_neon_i8mm_tail(
+    a0 : Pointer(UInt8),
+    a1 : Pointer(UInt8),
+    a2 : Pointer(UInt8),
+    a3 : Pointer(UInt8),
+    x : Pointer(Int8),
+    vec_limit : Int64,
+    r : Int32,
+    out_ptr : Pointer(Int32),
+  ) : Nil
+    tail_off = vec_limit &+ r &- 16
+    mask = DOT_TAIL_MASK.to_unsafe + r
+    end32 = x + (vec_limit & ~31_i64)
+    end16 = x + vec_limit
+    cur0 = 0_i64
+    cur1 = 0_i64
+    cur2 = 0_i64
+    cur3 = 0_i64
+    cur_x = 0_i64
+    asm("mov $0, $5
+         mov $1, $6
+         mov $2, $7
+         mov $3, $8
+         mov $4, $9
+         movi v0.4s, #0
+         movi v1.4s, #0
+         movi v2.4s, #0
+         movi v3.4s, #0
+         cmp $4, $10
+         b.hs 2f
+         movi v4.4s, #0
+         movi v5.4s, #0
+         movi v6.4s, #0
+         movi v7.4s, #0
+         1:
+         ldp q16, q17, [$4], #32
+         ldp q18, q19, [$0], #32
+         ldp q20, q21, [$1], #32
+         ldp q22, q23, [$2], #32
+         ldp q24, q25, [$3], #32
+         usdot v0.4s, v18.16b, v16.16b
+         usdot v4.4s, v19.16b, v17.16b
+         usdot v1.4s, v20.16b, v16.16b
+         usdot v5.4s, v21.16b, v17.16b
+         usdot v2.4s, v22.16b, v16.16b
+         usdot v6.4s, v23.16b, v17.16b
+         usdot v3.4s, v24.16b, v16.16b
+         usdot v7.4s, v25.16b, v17.16b
+         cmp $4, $10
+         b.lo 1b
+         add v0.4s, v0.4s, v4.4s
+         add v1.4s, v1.4s, v5.4s
+         add v2.4s, v2.4s, v6.4s
+         add v3.4s, v3.4s, v7.4s
+         2:
+         cmp $4, $11
+         b.hs 3f
+         ldr q16, [$4]
+         ldr q18, [$0]
+         ldr q20, [$1]
+         ldr q22, [$2]
+         ldr q24, [$3]
+         usdot v0.4s, v18.16b, v16.16b
+         usdot v1.4s, v20.16b, v16.16b
+         usdot v2.4s, v22.16b, v16.16b
+         usdot v3.4s, v24.16b, v16.16b
+         3:
+         ldr q16, [$9, $13]
+         ldr q27, [$14]
+         and v16.16b, v16.16b, v27.16b
+         ldr q18, [$5, $13]
+         ldr q20, [$6, $13]
+         ldr q22, [$7, $13]
+         ldr q24, [$8, $13]
+         usdot v0.4s, v18.16b, v16.16b
+         usdot v1.4s, v20.16b, v16.16b
+         usdot v2.4s, v22.16b, v16.16b
+         usdot v3.4s, v24.16b, v16.16b
+         addv s0, v0.4s
+         str s0, [$12, #0]
+         addv s1, v1.4s
+         str s1, [$12, #4]
+         addv s2, v2.4s
+         str s2, [$12, #8]
+         addv s3, v3.4s
+         str s3, [$12, #12]"
+            : "=&r"(cur0), "=&r"(cur1), "=&r"(cur2), "=&r"(cur3), "=&r"(cur_x)
+            : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(end32), "r"(end16), "r"(out_ptr), "r"(tail_off), "r"(mask)
+            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+              "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v27",
+              "cc", "memory" : "volatile")
+  end
+
+  # `gemv4_u8_i8_neon_dotprod` followed by the masked block of
+  # `gemv4_u8_i8_neon_i8mm_tail`, biased like the rest. Its zeroed `x` lanes
+  # add 0, so the sums are `sum((a - 128) * x)` over all `k` columns, and
+  # the caller adds `128 * sum(x)` over all `k`.
+  @[TargetFeature("+dotprod")]
+  def self.gemv4_u8_i8_neon_dotprod_tail(
+    a0 : Pointer(UInt8),
+    a1 : Pointer(UInt8),
+    a2 : Pointer(UInt8),
+    a3 : Pointer(UInt8),
+    x : Pointer(Int8),
+    vec_limit : Int64,
+    r : Int32,
+    out_ptr : Pointer(Int32),
+  ) : Nil
+    tail_off = vec_limit &+ r &- 16
+    mask = DOT_TAIL_MASK.to_unsafe + r
+    end32 = x + (vec_limit & ~31_i64)
+    end16 = x + vec_limit
+    cur0 = 0_i64
+    cur1 = 0_i64
+    cur2 = 0_i64
+    cur3 = 0_i64
+    cur_x = 0_i64
+    asm("mov $0, $5
+         mov $1, $6
+         mov $2, $7
+         mov $3, $8
+         mov $4, $9
+         movi v0.4s, #0
+         movi v1.4s, #0
+         movi v2.4s, #0
+         movi v3.4s, #0
+         movi v26.16b, #0x80
+         cmp $4, $10
+         b.hs 2f
+         movi v4.4s, #0
+         movi v5.4s, #0
+         movi v6.4s, #0
+         movi v7.4s, #0
+         1:
+         ldp q16, q17, [$4], #32
+         ldp q18, q19, [$0], #32
+         ldp q20, q21, [$1], #32
+         ldp q22, q23, [$2], #32
+         ldp q24, q25, [$3], #32
+         eor v18.16b, v18.16b, v26.16b
+         eor v19.16b, v19.16b, v26.16b
+         eor v20.16b, v20.16b, v26.16b
+         eor v21.16b, v21.16b, v26.16b
+         eor v22.16b, v22.16b, v26.16b
+         eor v23.16b, v23.16b, v26.16b
+         eor v24.16b, v24.16b, v26.16b
+         eor v25.16b, v25.16b, v26.16b
+         sdot v0.4s, v18.16b, v16.16b
+         sdot v4.4s, v19.16b, v17.16b
+         sdot v1.4s, v20.16b, v16.16b
+         sdot v5.4s, v21.16b, v17.16b
+         sdot v2.4s, v22.16b, v16.16b
+         sdot v6.4s, v23.16b, v17.16b
+         sdot v3.4s, v24.16b, v16.16b
+         sdot v7.4s, v25.16b, v17.16b
+         cmp $4, $10
+         b.lo 1b
+         add v0.4s, v0.4s, v4.4s
+         add v1.4s, v1.4s, v5.4s
+         add v2.4s, v2.4s, v6.4s
+         add v3.4s, v3.4s, v7.4s
+         2:
+         cmp $4, $11
+         b.hs 3f
+         ldr q16, [$4]
+         ldr q18, [$0]
+         ldr q20, [$1]
+         ldr q22, [$2]
+         ldr q24, [$3]
+         eor v18.16b, v18.16b, v26.16b
+         eor v20.16b, v20.16b, v26.16b
+         eor v22.16b, v22.16b, v26.16b
+         eor v24.16b, v24.16b, v26.16b
+         sdot v0.4s, v18.16b, v16.16b
+         sdot v1.4s, v20.16b, v16.16b
+         sdot v2.4s, v22.16b, v16.16b
+         sdot v3.4s, v24.16b, v16.16b
+         3:
+         ldr q16, [$9, $13]
+         ldr q27, [$14]
+         and v16.16b, v16.16b, v27.16b
+         ldr q18, [$5, $13]
+         ldr q20, [$6, $13]
+         ldr q22, [$7, $13]
+         ldr q24, [$8, $13]
+         eor v18.16b, v18.16b, v26.16b
+         eor v20.16b, v20.16b, v26.16b
+         eor v22.16b, v22.16b, v26.16b
+         eor v24.16b, v24.16b, v26.16b
+         sdot v0.4s, v18.16b, v16.16b
+         sdot v1.4s, v20.16b, v16.16b
+         sdot v2.4s, v22.16b, v16.16b
+         sdot v3.4s, v24.16b, v16.16b
+         addv s0, v0.4s
+         str s0, [$12, #0]
+         addv s1, v1.4s
+         str s1, [$12, #4]
+         addv s2, v2.4s
+         str s2, [$12, #8]
+         addv s3, v3.4s
+         str s3, [$12, #12]"
+            : "=&r"(cur0), "=&r"(cur1), "=&r"(cur2), "=&r"(cur3), "=&r"(cur_x)
+            : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(end32), "r"(end16), "r"(out_ptr), "r"(tail_off), "r"(mask)
+            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+              "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27",
+              "cc", "memory" : "volatile")
+  end
+
   # =========================================================================
   # Tails: the last `len % 16` bytes of a dot product
   # =========================================================================
