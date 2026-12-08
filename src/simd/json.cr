@@ -3,7 +3,7 @@
 # Implements the simdjson branchless 64-byte Stage-1 algorithm with:
 # - Multi-tier 64-byte block classification: AVX-512BW, AVX2, SSSE3, NEON, Scalar
 # - Exact exhaustively verified 8-line backslash-escape carry propagation (R10)
-# - `SIMD.prefix_xor` carry-less quote-parity computation
+# - `SIMD.prefix_xor` carry-less quote-parity computation (PCLMULQDQ/PMULL, selected once per call)
 # - Atomic upfront UTF-8 validation via `SIMD::UTF8.valid?` before mutating `dst` (R16)
 # - `0x20_u8`-padded `< 64`-byte tail stack buffer with structural-only tail masking (R12)
 # - Overflow-safe capacity checks (`structurals.popcount.to_i32 <= dst.size - written`, R16)
@@ -43,6 +43,18 @@ module SIMD::JSON
     AVX2
     AVX512BW
     NEON
+
+    # The suffix of the kernel `classify_64` runs for this tier, for dispatch
+    # events (docs/PLAN.md D8).
+    def suffix : String
+      case self
+      in .scalar?    then "scalar"
+      in .ssse3?     then "ssse3"
+      in .avx2?      then "avx2"
+      in .avx512_bw? then "avx512"
+      in .neon?      then "neon"
+      end
+    end
   end
 
   # :nodoc:
@@ -96,7 +108,9 @@ module SIMD::JSON
       end
     end
 
-    tier = select_tier(backend)
+    # Both kernels are selected once per call; every block then runs them
+    # inline, with no CPU predicate or trace check per block.
+    tier, pxor = CPU.trace? ? select_kernels_traced(len, backend) : {select_tier(backend), SIMD.prefix_xor_word_kernel(backend)}
     ptr = src.to_unsafe
     dst_ptr = dst.to_unsafe
     dst_size = dst.size
@@ -122,7 +136,7 @@ module SIMD::JSON
 
       escaped, prev_escaped = find_escaped(bs_bits, prev_escaped)
       unescaped_quotes = quote_bits & ~escaped
-      in_string = SIMD.prefix_xor(unescaped_quotes, backend: backend) ^ prev_in_string
+      in_string = SIMD.prefix_xor_word(pxor, unescaped_quotes) ^ prev_in_string
       prev_in_string = (in_string.to_i64! >> 63).to_u64!
 
       if (ctrl_bits & in_string) != 0_u64
@@ -167,7 +181,7 @@ module SIMD::JSON
 
       escaped, prev_escaped = find_escaped(bs_bits, prev_escaped)
       unescaped_quotes = quote_bits & ~escaped
-      in_string = SIMD.prefix_xor(unescaped_quotes, backend: backend) ^ prev_in_string
+      in_string = SIMD.prefix_xor_word(pxor, unescaped_quotes) ^ prev_in_string
       prev_in_string = (in_string.to_i64! >> 63).to_u64!
 
       if (ctrl_bits & in_string) != 0_u64
@@ -225,51 +239,45 @@ module SIMD::JSON
     buf[0, count]
   end
 
+  # The selections while a dispatch sink is installed (docs/PLAN.md D8): one
+  # `JSON.index_structural` event for the classifier and one
+  # `SIMD.prefix_xor` event for the quote prefix-XOR, whose `n` is the
+  # number of 64-bit masks (blocks, the padded tail included). Each call
+  # sends them once the kernels are chosen, not once per block; the blocks
+  # run inline after it. No kernel here returns a processed count, so
+  # neither event has `done`.
+  @[NoInline]
+  private def self.select_kernels_traced(len : Int32, backend : Backend) : {ClassifierTier, SIMD::PrefixXorKernel}
+    tier = select_tier(backend)
+    CPU.trace_dispatch("JSON.index_structural", len, backend, tier.suffix)
+    {tier, SIMD.prefix_xor_word_kernel_traced((len - 1) // 64 + 1, backend)} # len > 0
+  end
+
+  # Selects the block classifier once per call, by CPU alone: the best at or
+  # below `backend`'s tier whose features hold (docs/PLAN.md D4). No rung has
+  # a length condition, for `Auto` or an explicit backend: the classifier
+  # runs on every full 64-byte block and on the space-padded tail.
   private def self.select_tier(backend : Backend) : ClassifierTier
-    case backend.family
-    when .scalar?
-      ClassifierTier::Scalar
-    when .auto?
-      {% if flag?(:x86_64) %}
-        if CPU.avx512?
-          ClassifierTier::AVX512BW
-        elsif CPU.supported?(Backend::AVX2)
-          ClassifierTier::AVX2
-        elsif CPU.ssse3?
-          ClassifierTier::SSSE3
-        else
-          ClassifierTier::Scalar
-        end
-      {% elsif flag?(:aarch64) %}
-        if CPU.supported?(Backend::NEON)
-          ClassifierTier::NEON
-        else
-          ClassifierTier::Scalar
-        end
-      {% else %}
-        ClassifierTier::Scalar
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
+    t = CPU.tier(backend)
+    {% if flag?(:x86_64) %}
+      if t >= 4 && CPU.avx512?
+        ClassifierTier::AVX512BW
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
         ClassifierTier::AVX2
-      {% else %}
-        raise ArgumentError.new("AVX2 is not available on this architecture")
-      {% end %}
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        CPU.ssse3? ? ClassifierTier::SSSE3 : ClassifierTier::Scalar
-      {% else %}
-        raise ArgumentError.new("SSE2 is not available on this architecture")
-      {% end %}
-    when .neon?
-      {% if flag?(:aarch64) %}
+      elsif t >= 2 && CPU.ssse3?
+        ClassifierTier::SSSE3
+      else
+        ClassifierTier::Scalar
+      end
+    {% elsif flag?(:aarch64) %}
+      if t >= 1 && CPU.supported?(Backend::NEON)
         ClassifierTier::NEON
-      {% else %}
-        raise ArgumentError.new("NEON is not available on this architecture")
-      {% end %}
-    else
-      raise ArgumentError.new("invalid SIMD backend")
-    end
+      else
+        ClassifierTier::Scalar
+      end
+    {% else %}
+      ClassifierTier::Scalar
+    {% end %}
   end
 
   private def self.classify_64(tier : ClassifierTier, ptr : Pointer(UInt8), out_masks : Pointer(UInt64)) : Nil

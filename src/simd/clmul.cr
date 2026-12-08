@@ -174,8 +174,10 @@ module SIMD
   # EVEX forms `AVX512`; PMULL is `NEON`'s. Each `_by_tier` ladder yields the
   # suffix of the kernel it is about to call; the public method calls it with
   # an empty block, or through its out-of-line `_traced` copy while a
-  # dispatch sink is installed (D8). No kernel returns how many elements it
-  # handled, so no event carries `done`.
+  # dispatch sink is installed (D8). The one-word `prefix_xor` instead
+  # selects through `prefix_xor_word_kernel`, which callers that run it once
+  # per block share, so they select once per call. No kernel returns how many
+  # elements it handled, so no event carries `done`.
   #
   # Choices inside kernels emit no event, because each reaches only its own
   # tier or a lower one: `crc32c_avx512` and `crc32c_avx2` hand an input
@@ -228,35 +230,73 @@ module SIMD
   def self.prefix_xor(mask : UInt64, *, backend : Backend = Backend::Auto) : UInt64
     CPU.validate!(backend)
     return prefix_xor_word_traced(mask, backend) if CPU.trace?
-    prefix_xor_word_by_tier(mask, backend) { }
+    prefix_xor_word(prefix_xor_word_kernel(backend), mask)
   end
 
-  # `prefix_xor_word_by_tier` while a dispatch sink is installed. The event's
-  # `n` is 1: one 64-bit mask.
+  # `prefix_xor(mask)` while a dispatch sink is installed. The event's `n`
+  # is 1: one 64-bit mask.
   @[NoInline]
   private def self.prefix_xor_word_traced(mask : UInt64, backend : Backend) : UInt64
-    ran = "scalar"
-    result = prefix_xor_word_by_tier(mask, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch("SIMD.prefix_xor", 1, backend, ran)
-    result
+    prefix_xor_word(prefix_xor_word_kernel_traced(1, backend), mask)
   end
 
-  private def self.prefix_xor_word_by_tier(mask : UInt64, backend : Backend, &) : UInt64
+  # :nodoc:
+  # The kernels of the one-word `prefix_xor`.
+  enum PrefixXorKernel
+    Scalar
+    PCLMUL
+    PMULL
+
+    # The suffix its dispatch events name (docs/PLAN.md D8).
+    def suffix : String
+      case self
+      in .scalar? then "scalar"
+      in .pclmul? then "pclmul"
+      in .pmull?  then "pmull"
+      end
+    end
+  end
+
+  # :nodoc:
+  # The one-word `prefix_xor`'s ladder: the best kernel at or below
+  # `backend`'s tier whose features hold (docs/PLAN.md D4). `prefix_xor(mask)`
+  # selects with it on every call; a caller that runs the one-word kernel on
+  # many masks (`JSON.index_structural`, once per 64-byte block) selects once
+  # per call, through `prefix_xor_word_kernel_traced` while a dispatch sink is
+  # installed, then runs each mask through `prefix_xor_word`. `backend` must
+  # already be validated.
+  @[AlwaysInline]
+  def self.prefix_xor_word_kernel(backend : Backend) : PrefixXorKernel
     t = CPU.tier(backend)
     {% if flag?(:x86_64) %}
-      if t >= 2 && CPU.pclmulqdq?
-        yield "pclmul"
-        X86::CLMUL.prefix_xor_u64_pclmul(mask)
-      else
-        Scalar.prefix_xor(mask)
-      end
+      t >= 2 && CPU.pclmulqdq? ? PrefixXorKernel::PCLMUL : PrefixXorKernel::Scalar
     {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.pmull?
-        yield "pmull"
-        ARM::NEONCLMUL.prefix_xor_u64_pmull(mask)
-      else
-        Scalar.prefix_xor(mask)
-      end
+      t >= 1 && CPU.pmull? ? PrefixXorKernel::PMULL : PrefixXorKernel::Scalar
+    {% else %}
+      PrefixXorKernel::Scalar
+    {% end %}
+  end
+
+  # :nodoc:
+  # `prefix_xor_word_kernel` while a dispatch sink is installed: reports one
+  # `SIMD.prefix_xor` event, whose `n` is the number of masks the caller
+  # will run through the kernel.
+  @[NoInline]
+  def self.prefix_xor_word_kernel_traced(words : Int32, backend : Backend) : PrefixXorKernel
+    kernel = prefix_xor_word_kernel(backend)
+    CPU.trace_dispatch("SIMD.prefix_xor", words, backend, kernel.suffix)
+    kernel
+  end
+
+  # :nodoc:
+  # Runs `kernel`, from `prefix_xor_word_kernel`, on one mask: no CPU
+  # predicate, no validation and no trace check.
+  @[AlwaysInline]
+  def self.prefix_xor_word(kernel : PrefixXorKernel, mask : UInt64) : UInt64
+    {% if flag?(:x86_64) %}
+      kernel.pclmul? ? X86::CLMUL.prefix_xor_u64_pclmul(mask) : Scalar.prefix_xor(mask)
+    {% elsif flag?(:aarch64) %}
+      kernel.pmull? ? ARM::NEONCLMUL.prefix_xor_u64_pmull(mask) : Scalar.prefix_xor(mask)
     {% else %}
       Scalar.prefix_xor(mask)
     {% end %}

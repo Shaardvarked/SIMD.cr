@@ -3,9 +3,10 @@
 > **Status: executing. R0, A0, Phase A (all 12 domains split by tier, each a
 > pure move), B0–B8, S0 (the SVE backend, D12) and S1 (the SVE pilot: go for
 > `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the utf8
-> pilot, changed D8's call-site pattern (the trace runs out of line). B9–B13
-> (compress, complex, quant, clmul and base64) are done on their branches,
-> with no SVE rung. B14 (json) is next.**
+> pilot, changed D8's call-site pattern (the trace runs out of line). B9–B14
+> (compress, complex, quant, clmul, base64 and json) are done on their
+> branches, with no SVE rung, and every ready-made domain runs per-call
+> tiers. B15 (Track 1) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -1083,6 +1084,34 @@ would change every public signature. A compile-time flag would make the trace
 unavailable in the binary being debugged. Printing-only (the first draft)
 forced the spec to spawn a child per backend.
 
+**A public op called per block.** JSON's Stage-1 runs the one-word
+`SIMD.prefix_xor` on every 64-byte block. Through the public op that cost a
+`trace?` check per block (1.01 to 1.09 times `main`'s time at 4 KiB on an M5
+Pro) and, when tracing, one event per block. JSON instead selects the kernel
+once per call through clmul's `:nodoc:` `prefix_xor_word_kernel` and reports
+one `SIMD.prefix_xor` event per call (B14). A domain that runs another
+domain's op per block does the same.
+
+**B9 to B14's trace cost.** Run 47993379725 on `scratch/b914-trace-bench`
+(never lands): release builds, `Auto`, 4 to 1,024 elements, medians of 11
+interleaved rounds, on Zen 3, 4 and 5, Emerald Rapids, Granite Rapids and
+Neoverse N2. Without the check the converted code took a median 1.00 of
+`main`'s time (mostly 0.95 to 1.05). The check cost a median +0.18 ns per
+call on x86-64 and +0.44 ns on AArch64 at 4 elements; from 64 elements the
+90th percentile was 1.10 of `main`'s time, apart from placement swings on
+Zen 3 and Emerald Rapids. Two structures were measured further:
+
+- **Quant's dot products** went through the shared selector on their
+  untraced path too, and took 1.2 to 1.5 times `main`'s time at 16 to 64
+  bytes on x86-64. With each kernel's floor back in its branch, as before
+  the conversion, 0.95 to 1.25 (run 47993995730); the rest is the check on
+  2 to 4 ns calls.
+- **Compress and expand** take 1.06 times `main`'s time on Neoverse N2 at
+  1,024 8-bit elements. Tracing only their selection did not remove that
+  (it followed the build, with or without the check) and cost 1.13 to 1.40
+  at 4 to 64 elements on Zen 3 and Emerald Rapids (run 47995934775), so the
+  yielding `_passes` structure stays.
+
 ### D9. AVX-512 evidence per stack tip
 
 No hosted runner is sure to have AVX-512, so CI's `avx512` job runs it on
@@ -1297,6 +1326,14 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   lookup at 128 bits. The candidate is a predicated tail (`whilelt` with
   `ld3b`/`st4b`), measured against a NEON kernel with smaller blocks first.
   Explicit `SVE` runs the NEON kernels.
+- **B14 (json): no SVE rung, not measured.** NEON classifies each 64-byte
+  block with `tbl` nibble lookups and builds its bit masks with narrowing
+  adds, because NEON has no movemask. SVE2's `MATCH` could test the
+  structural and whitespace sets directly, and a predicate stores as a bit
+  mask (16 bits per 128-bit vector), avoiding the movemask emulation: the
+  one shape worth measuring (per-block cost at 64 to 4,096 bytes on N2 and
+  V3). The fixed 64-byte block is not vector-length agnostic. Explicit `SVE`
+  runs the NEON classifier.
 
 ### D10. Order
 

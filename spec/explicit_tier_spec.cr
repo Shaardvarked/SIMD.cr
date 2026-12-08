@@ -1073,6 +1073,40 @@ private def base64_rows : Array(ExplicitTier::OpRow)
   ]
 end
 
+# JSON Stage-1 (src/simd/json.cr header, docs/API.md). Each call selects one
+# 64-byte block classifier by CPU alone: AVX-512BW, AVX2, SSSE3 or NEON,
+# else Scalar. There is no length condition: the classifier runs on every
+# full 64-byte block and on the space-padded copy of the tail, so it runs at
+# every length from 1, and at the long length on three full blocks. The
+# same call selects, once, the one-word prefix_xor kernel its blocks run
+# (PCLMULQDQ or PMULL, else Scalar, as `SIMD.prefix_xor(mask)` does), and
+# reports it as one `SIMD.prefix_xor` event, so it has a row of its own.
+# No kernel here returns a processed count, so no event has `done` (D8).
+# The call also passes its backend to `UTF8.valid?`, whose event falls under
+# the same ceiling. It returns before validating or selecting on empty
+# input. The input has no quote, so every prefix is accepted.
+private JSON_ORACLE_INPUT = ("[1, 23, true, null, {}, -4.5e6]\n" * 8).to_slice
+
+private def json_rows : Array(ExplicitTier::OpRow)
+  call = ->(n : Int32, backend : SIMD::Backend) {
+    SIMD::JSON.index_structural(Slice(UInt32).new(n), JSON_ORACLE_INPUT[0, n], backend: backend)
+    nil
+  }
+  [
+    ExplicitTier::OpRow.new("JSON.index_structural", [
+      ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 64),
+      ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 64),
+      ExplicitTier::Rung.new("ssse3", 2, -> { SIMD::CPU.ssse3? }, 64),
+      ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 64),
+    ], call, selects_empty: false),
+    # One mask per 64-byte block, so the row's lengths match the classifier's.
+    ExplicitTier::OpRow.new("SIMD.prefix_xor", [
+      ExplicitTier::Rung.new("pclmul", 2, -> { SIMD::CPU.pclmulqdq? }, 64),
+      ExplicitTier::Rung.new("pmull", 1, -> { SIMD::CPU.pmull? }, 64),
+    ], call, selects_empty: false),
+  ]
+end
+
 private def tier_event(op : String, n : Int32, backend : SIMD::Backend, ran : String, done : Int32? = nil) : SIMD::CPU::DispatchEvent
   SIMD::CPU::DispatchEvent.new(op, n, backend, ran, done)
 end
@@ -1429,6 +1463,16 @@ describe "explicit-tier oracle" do
 
     it "runs every explicit backend's best kernel at or below its tier, at every length" do
       base64_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
+    end
+  end
+
+  describe "JSON" do
+    it "runs today's Auto ladder" do
+      json_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
+    end
+
+    it "runs every explicit backend's best kernel at or below its tier, at every length" do
+      json_rows.flat_map { |row| ExplicitTier.check(row, explicit_backends) }.should be_empty
     end
   end
 

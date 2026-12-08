@@ -1,5 +1,6 @@
 require "json"
 require "./spec_helper"
+require "./support/guard_page"
 
 private module Track3JSONOracle
   # Exact sequential bit-by-bit reference for backslash escaping (R10).
@@ -63,12 +64,11 @@ private module Track3JSONOracle
   end
 end
 
+# Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
+# included: an explicit backend runs the best classifier at or below its
+# tier, at every length (docs/PLAN.md D4).
 private def json_active_backends : Array(SIMD::Backend)
-  backends = [SIMD::Backend::Auto]
-  SIMD.supported_backends.each do |b|
-    backends << b unless backends.includes?(b)
-  end
-  backends
+  [SIMD::Backend::Auto] + explicit_backends
 end
 
 private def assert_json_parity(src : Bytes, *, validate_utf8 : Bool = true, label : String = "")
@@ -331,7 +331,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
       end
     end
 
-    it "rejects undersized dst, read-only dst, overlapping dst/src, and unsupported backends (R11, R16)" do
+    it "rejects undersized dst, read-only dst and overlapping dst/src (R11, R16)" do
       src = "{\"a\":1,\"b\":[2,3,4]}".to_slice
       expected_count = Track3JSONOracle.index_structural_ref(src).size
 
@@ -357,11 +357,89 @@ describe "SIMD::JSON Stage-1 structural indexer" do
           SIMD::JSON.index_structural(overlap_dst, backing, backend: backend)
         end
       end
+    end
 
-      # Unsupported backend raises ArgumentError even on empty input
-      unsupported = {% if flag?(:x86_64) %} SIMD::Backend::NEON {% else %} SIMD::Backend::AVX2 {% end %}
-      expect_raises(ArgumentError) do
-        SIMD::JSON.index_structural(Slice(UInt32).new(4), Bytes.empty, backend: unsupported)
+    # Each call also has a bad argument (a read-only, overlapping or undersized
+    # `dst`, or invalid UTF-8); the backend is reported first.
+    it "rejects every explicit backend this CPU lacks, before any argument check" do
+      src = "{\"a\":1}".to_slice
+      backing = Bytes.new(64, ' '.ord.to_u8)
+      overlap = Slice(UInt32).new(backing.to_unsafe.as(Pointer(UInt32)), 16)
+      read_only = Slice(UInt32).new(Pointer(UInt32).new(0x1000_u64), 4, read_only: true)
+      [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE].each do |backend|
+        next if SIMD::CPU.supported?(backend)
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::JSON.index_structural(Slice(UInt32).new(4), Bytes.empty, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::JSON.index_structural(read_only, src, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::JSON.index_structural(overlap, backing, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::JSON.index_structural(Slice(UInt32).new(1), src, backend: backend) }
+        expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD::JSON.index_structural_copy(Bytes[0x22, 0xff, 0x22], backend: backend) }
+      end
+    end
+  end
+
+  # docs/PLAN.md D8: a traced call reports each selection once, not once per
+  # 64-byte block; the prefix-XOR event's `n` is the number of masks.
+  describe "dispatch events" do
+    it "selects the classifier and the prefix-XOR kernel once per call, whatever the length" do
+      doc = %({"a": [1, "x\\"y"], "b": null})
+      json_active_backends.each do |backend|
+        word = SIMD::CPU.capture_dispatch { SIMD.prefix_xor(1_u64, backend: backend) }
+        [1, 64, 65, 4096].each do |n|
+          src = Bytes.new(n, ' '.ord.to_u8)
+          if n >= doc.bytesize
+            src.copy_from(doc.to_slice)
+          else
+            src[0] = '1'.ord.to_u8
+          end
+          {true, false}.each do |validate|
+            events = SIMD::CPU.capture_dispatch { SIMD::JSON.index_structural_copy(src, validate_utf8: validate, backend: backend) }
+            ops = ["JSON.index_structural", "SIMD.prefix_xor"]
+            ops.unshift("UTF8.valid?") if validate
+            events.map(&.op).should eq(ops), "n=#{n} backend=#{backend} validate_utf8=#{validate}"
+            events.last.n.should eq((n + 63) // 64)
+            events.last.ran.should eq(word[0].ran)
+          end
+        end
+      end
+    end
+  end
+
+  # Every full 64-byte block is read in place and the tail through a padded
+  # copy, so no classifier may touch a byte outside `src` or `dst`.
+  describe "guard pages" do
+    it "never reads or writes outside src or dst at any backend, at block and tail lengths" do
+      source = ("[1, \"a\\\"b\", {\"k\": true}, null, -2.5e3]\n" * 8).to_slice
+      lengths = (0..70).to_a + [127, 128, 129, 191, 192, 193]
+      SIMDTestSupport.with_guarded_start do |src_start|
+        SIMDTestSupport.with_guarded_end do |src_end|
+          SIMDTestSupport.with_guarded_start do |dst_start|
+            SIMDTestSupport.with_guarded_end do |dst_end|
+              lengths.each do |n|
+                # A prefix that ends inside a string would be rejected, so the
+                # input is the longest accepted prefix, padded with spaces to n.
+                input = Bytes.new(n, 0x20_u8)
+                m = n
+                while (Track3JSONOracle.index_structural_ref(source[0, m]) rescue nil).nil?
+                  m -= 1
+                end
+                input.copy_from(source.to_unsafe, m)
+                expected = Track3JSONOracle.index_structural_ref(input)
+                {src_start, src_end - n}.each do |src_ptr|
+                  src = Bytes.new(src_ptr, n)
+                  src.copy_from(input)
+                  {dst_start, dst_end - expected.size * 4}.each do |dst_ptr|
+                    dst = Slice(UInt32).new(dst_ptr.as(Pointer(UInt32)), expected.size)
+                    json_active_backends.each do |backend|
+                      dst.fill(0xdead_beef_u32)
+                      SIMD::JSON.index_structural(dst, src, backend: backend).should eq(expected.size)
+                      dst.to_a.should eq(expected), "n=#{n} backend=#{backend}"
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
       end
     end
   end
