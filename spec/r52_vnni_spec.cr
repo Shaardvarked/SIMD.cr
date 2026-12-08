@@ -11,7 +11,10 @@ require "./support/guard_page"
 # masked tail and across several chunk folds, offsets 0-3 into buffers whose
 # bytes past the end are 255 (any read past the end changes the result), and
 # a guard page. Each _vnni kernel runs after zmm0-31, k1 and k2 are set to
-# all-ones and must match the family's Scalar result exactly; Auto must too.
+# all-ones and must match the family's Scalar result exactly; Auto must too,
+# and so must every explicit backend, which runs the AVX512-VNNI (AVX512),
+# AVX-VNNI (AVX2) or DotProd (NEON, SVE) kernel at every length where the
+# CPU has it (docs/PLAN.md D4).
 module SIMD::X86::GeneratedFamily
   {% for v in [{"", true}, {"_t1", 1}, {"_n", false}] %}
     SIMD::KernelCompiler.compile_family :r52_dot{{v[0].id}}, params: {input: Bytes, src_b: Bytes}, masked_tail: {{v[1]}}, private_kernels: false do
@@ -75,6 +78,9 @@ module R52
   macro check(name, *args)
     %want = SIMD::X86::GeneratedFamily.{{name.id}}({{args.splat}}, backend: SIMD::Backend::Scalar)
     SIMD::X86::GeneratedFamily.{{name.id}}({{args.splat}}).should eq(%want)
+    explicit_backends.each do |%backend|
+      SIMD::X86::GeneratedFamily.{{name.id}}({{args.splat}}, backend: %backend).should eq(%want)
+    end
     {% if flag?(:x86_64) %}
       if R52.avx512?
         SIMDTestSupport.poison_for_cpu
@@ -128,8 +134,7 @@ describe "R52 VNNI byte dot products" do
     SIMD::X86::GeneratedFamily.r52_dot(z, a).should eq(0)
   end
 
-  it "never faults on masked lanes beyond an inaccessible page" do
-    next unless R52.avx512? || R52.avx2?
+  it "never faults on masked lanes or tails beyond an inaccessible page" do
     end_a = R52.guarded
     end_b = R52.guarded
     rng = Random.new(521)

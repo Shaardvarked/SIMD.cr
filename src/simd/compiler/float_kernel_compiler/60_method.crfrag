@@ -7,7 +7,7 @@
     # 6. Method. The remaining elements and the fold are the same Crystal
     # code for every backend; scalar_only runs this loop for all elements.
     {% partial_type = output_kind == "count" ? bits_type : type_name %}
-    {% if avx512 && !scalar_only %}@[TargetFeature("+avx2,+avx512f,+avx512bw,+avx512dq,+avx512vl{% if uses_fma %},+fma{% end %}")]{% elsif isa == :avx2 && !scalar_only %}@[TargetFeature({{uses_fma ? "+avx2,+fma" : "+avx2"}})]{% elsif isa_label == :sse41 && !scalar_only %}@[TargetFeature("+sse4.1")]{% end %}
+    {% if _family_inline && (scalar_only || !(avx512 || isa == :avx2 || isa_label == :sse41)) %}@[AlwaysInline] {% end %}{% if avx512 && !scalar_only %}@[TargetFeature("+avx2,+avx512f,+avx512bw,+avx512dq,+avx512vl{% if uses_fma %},+fma{% end %}")]{% elsif isa == :avx2 && !scalar_only %}@[TargetFeature({{uses_fma ? "+avx2,+fma" : "+avx2"}})]{% elsif isa_label == :sse41 && !scalar_only %}@[TargetFeature("+sse4.1")]{% end %}
     {% if visibility == :private %}private {% end %}def self.{{name.id}}({% for p, i in declared %}{{",".id if i > 0}}{{p.id}} : {{ptypes[p]}}{% end %}) : {% if output_kind == "count" %}Int32{% elsif output_kind == "any" || output_kind == "all" %}Bool{% elsif output_kind == "first" %}Int32?{% elsif summing %}{{element_type}}{% else %}Nil{% end %}
       {% for role in sources %}
         {{"_simd_#{role.id}".id}} = {{role.id}}.to_unsafe

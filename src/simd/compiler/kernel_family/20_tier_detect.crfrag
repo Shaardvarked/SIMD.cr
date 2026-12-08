@@ -7,9 +7,9 @@
     #   lane_count, lanes_used, match_early, multi_dest, n_expr, neon_call, neon_dotprod_call,
     #   neon_dotprod_name, neon_i8mm_call, neon_i8mm_name, neon_name, packed_store, scalar_call,
     #   scalar_name, sparse_lanes, sse2_scalar, sse41_call, sse41_name, sse_call, sse_invoke,
-    #   sse_name, store4_narrow, stores, terminal, tier_trace, tier_vis, use_avx512, use_ext,
-    #   use_neon_dotprod, use_neon_i8mm, use_sse41, use_vnni, uses_cd, uses_fma, uses_lookup64,
-    #   uses_popcount, uses_vbmi2, vnni_min, vnni_ymm_min, vnni_zmm_min
+    #   sse_name, store4_narrow, stores, terminal, tier_inline, tier_trace, tier_vis,
+    #   use_avx512, use_ext, use_neon_dotprod, use_neon_i8mm, use_sse41, use_vnni, uses_cd,
+    #   uses_fma, uses_lookup64, uses_popcount, uses_vbmi2, vnni_min, vnni_ymm_min, vnni_zmm_min
 
     # The integer ops (kernel_compiler.cr) and the float compiler's.
     {% family_store_ops = float_element ? (::SIMD::KernelCompiler::STORE_OPS + ["store_round"]) : ::SIMD::KernelCompiler::STORE_OPS %}
@@ -255,8 +255,9 @@
     # (below that one masked block is slower than R51's scalar loop) and the
     # AVX2 one from 128 elements, where it stops losing to plain AVX2 on
     # short inputs (docs/R52-VNNI.md). `vnni: false` keeps
-    # R51's kernels only. Of the explicit backends, only AVX512 selects a VNNI
-    # kernel: the AVX512-VNNI one, where the CPU has it.
+    # R51's kernels only. An explicit backend runs them at every length
+    # where the CPU has the feature (docs/PLAN.md D4): AVX512 the AVX512-VNNI
+    # one, AVX2 the AVX-VNNI one, and NEON and SVE the DotProd and I8MM ones.
     {% use_vnni = vnni && int_avx512 && terminal == "dot_widen" && (element_type_norm == "UInt8" || element_type_norm == "Int8") %}
     {% use_neon_dotprod = vnni && !float_family && terminal == "dot_widen" && (element_type_norm == "UInt8" || element_type_norm == "Int8") && !byte_mixed %}
     {% use_neon_i8mm = vnni && !float_family && terminal == "dot_widen" && byte_mixed %}
@@ -308,11 +309,19 @@
     {% ext_check = [uses_lookup64 ? "SIMD::CPU.avx512_vbmi?" : nil, uses_popcount ? "SIMD::CPU.avx512_popcnt?" : nil, uses_cd ? "SIMD::CPU.avx512_cd?" : nil, uses_vbmi2 ? "SIMD::CPU.avx512_vbmi2?" : nil].reject { |c| c == nil }.join(" && ") %}
     # Auto's SSE call where a wider kernel is not worth it: the SSE4.1 kernel
     # when there is one and the CPU has it.
-    # Each call also records its kernel in `_simd_ran` for SIMD_TRACE_DISPATCH.
-    {% sse_invoke = use_sse41 ? "(SIMD::CPU.sse41? ? (_simd_ran = \"sse41\"; #{sse41_call}(#{call_args.id})) : (_simd_ran = \"sse2\"; #{sse_call}(#{call_args.id})))" : "(_simd_ran = \"sse2\"; #{sse_call}(#{call_args.id}))" %}
-    {% avx512_invoke = use_ext ? "(#{ext_check.id} ? (_simd_ran = \"avx512_ext\"; #{avx512_ext_call}(#{call_args.id})) : (_simd_ran = \"avx512\"; #{avx512_call}(#{call_args.id})))" : "(_simd_ran = \"avx512\"; #{avx512_call}(#{call_args.id}))" %}
+    # Each call first yields its kernel's suffix, which the dispatcher's traced
+    # copy reports under SIMD_TRACE_DISPATCH (docs/PLAN.md D8).
+    {% sse_invoke = use_sse41 ? "(SIMD::CPU.sse41? ? (yield \"sse41\"; #{sse41_call}(#{call_args.id})) : (yield \"sse2\"; #{sse_call}(#{call_args.id})))" : "(yield \"sse2\"; #{sse_call}(#{call_args.id}))" %}
+    {% avx512_invoke = use_ext ? "(#{ext_check.id} ? (yield \"avx512_ext\"; #{avx512_ext_call}(#{call_args.id})) : (yield \"avx512\"; #{avx512_call}(#{call_args.id})))" : "(yield \"avx512\"; #{avx512_call}(#{call_args.id}))" %}
     {% tier_trace = trace == true %}
     {% tier_vis = private_kernels ? :private : :public %}
+    # The tier kernels without a @[TargetFeature] (the scalar projection, _sse2
+    # and plain _neon) are @[AlwaysInline] when private: the dispatcher and its
+    # traced copy (30_emit_dispatch) both call them, and with two callers LLVM
+    # stopped inlining them into the untraced path. Public kernels
+    # (private_kernels: false) may be called directly, so they keep LLVM's
+    # choice.
+    {% tier_inline = private_kernels %}
     {% if trace == true || trace == :family %}
       {% family_tiers = ["scalar"] %}
       {% if flag?(:x86_64) %}

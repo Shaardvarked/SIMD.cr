@@ -7,7 +7,8 @@
   # Compiles a single unchecked `Float32` or `Float64` SIMD kernel for one ISA tier (`:sse2`, `:sse41`, `:avx2`, `:avx512`, or `:neon`).
   #
   # Usage: prefer `compile_family` for checked multi-tier dispatch. Direct kernels require the caller to validate slice lengths, writability, aliasing, and CPU/OS ISA support before calling. Pass `params:` as a named-tuple literal, `element_type: Float32` or `Float64`, `masked_tail:` (Boolean or minimum element count), `scalar_only: true` for the reference scalar loop, and `trace: true` to print compile-time IR and register allocation. Reductions (`sum_float`, `dot_float`) use deterministic 128-byte pairwise folding so every backend returns identical bits.
-  macro compile_float(name, isa, trace = false, params = nil, element_type = Float32, scalar_only = false, masked_tail = true, visibility = :public, fuse_fma = false, &block)
+  # `_family_inline:` is internal to `compile_family`; leave it unset (see `compile`).
+  macro compile_float(name, isa, trace = false, params = nil, element_type = Float32, scalar_only = false, masked_tail = true, visibility = :public, fuse_fma = false, _family_inline = false, &block)
     {% unless name.is_a?(SymbolLiteral) && name.id.stringify =~ /^[a-z][a-z0-9_]*$/ %}
       {% name.raise "SIMD float kernel: expected a literal lower-case method name" %}
     {% end %}
@@ -25,6 +26,12 @@
     {% end %}
     {% unless visibility == :public || visibility == :private %}
       {% name.raise "SIMD float kernel: visibility must be :public or :private" %}
+    {% end %}
+    {% unless _family_inline.is_a?(BoolLiteral) %}
+      {% _family_inline.raise "SIMD float kernel: _family_inline is internal to compile_family and must be a Boolean literal" %}
+    {% end %}
+    {% if _family_inline && visibility != :private %}
+      {% _family_inline.raise "SIMD float kernel: _family_inline is internal to compile_family, which passes it only with visibility: :private" %}
     {% end %}
     {% unless fuse_fma.is_a?(BoolLiteral) %}
       {% fuse_fma.raise "SIMD float kernel: fuse_fma must be a Boolean literal\n  note: fuse_fma was #{fuse_fma}\n  help: pass fuse_fma: true or fuse_fma: false" %}

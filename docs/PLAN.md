@@ -4,8 +4,8 @@
 > pure move), B0–B14, S0 (the SVE backend, D12) and S1 (the SVE pilot: go
 > for `exp_f32`, no-go for softmax's other passes) are on `main`; B3, the
 > utf8 pilot, changed D8's call-site pattern (the trace runs out of line).
-> B15 (Track 1) is done on its branch, with no SVE rung. B16
-> (compile_family) is next.**
+> B15 (Track 1) and B16 (compile_family) are done on their branches, with no
+> SVE rung. B17 (the final contract) is next.**
 > Drafted on 2026-12-07 against `main` at `fd28cc3`, revised the same day with
 > the owner's answers (the shard has no users, Q4; the Gemini sandbox is the
 > only AVX-512 host, Q6; CI time is to be cut, Q10), audited at `1b40442` by an
@@ -1135,6 +1135,43 @@ a predicate the dispatch and its tracer share (`ssse3_rung?`,
 `sse41_rung?`, `count_byte_class_popcnt?`, `shift_resolve`,
 `fused_mask?`).
 
+**A generated dispatcher keeps its checks outside the traced copy (B16).**
+Since B2, `compile_family`'s dispatchers reported from the dispatcher
+itself, so the untraced path kept the kernel's name and result alive across
+the report (`Family.sum_f32` at 4 elements on x86-64: 15.34 ns on `main`,
+12.92 with every check folded to `false`). They now use the whole-call copy:
+the public method runs its argument checks, then `return
+_simd_<name>_traced(...) if SIMD::CPU.trace?`, then the yielding ladder
+`_simd_<name>_by_tier`. The checks stay out of both copies: inside,
+`validate_family_buffers!` had two callers and LLVM stopped inlining it.
+The kernels that can inline (the scalar projection, `_sse2`, plain
+`_neon`) gain a second caller, and LLVM stopped inlining `sum_f32`'s, so
+`compile_family` generates them `@[AlwaysInline]` (an internal
+`_family_inline` option of `compile` and `compile_float` that only it
+sets) and both copies inline them. Track 1's shape, one ladder and a
+tracer before the kernel, saved four to six callee-saved registers on
+every call here and lost on `dot_u8`.
+
+**B15 and B16's trace cost.** Runs 48005998680, 48013269590 and
+48017213749 on `scratch/b1516-trace-bench*` (never lands): release
+builds, `Auto`, 4 to 64 elements, medians of 11 interleaved rounds, on
+Zen 3, 4 and 5, Ice Lake, Emerald Rapids, Granite Rapids and Neoverse N2
+and V3. On the final code (the third run), the check cost a median +0.24
+ns per call on x86-64 and +0.33 ns on AArch64 for Track 1, and +0.25 and
++0.29 ns for `compile_family`; +0.27 to +0.34 ns at 4 elements; the 90th
+percentile was +0.58 to +0.78 ns. Per cell it moves with placement: the
+last two runs share Track 1's code, yet on the same Zen 4 part
+`count_byte_class` at 4 bytes went from +1.44 to +0.32 ns and
+`abs_wrapping` at 4 from +0.12 to +1.22. CI's disassembly (Crystal
+1.22.3, LLVM 22.1.3) matches the design: a generated dispatcher's
+untraced path is the untraced build's plus the sink compare and its
+branch, and a Track 1 operation also keeps its arguments in callee-saved
+registers across the tracer call (three pushes on x86-64, one `stp` pair
+on arm64). The first versions (the first run) cost a median +0.62 ns on
+x86-64 and +0.38 ns on AArch64 for Track 1, and up to 3.4 ns for
+`compile_family`, whose `sum_f32` at 4 elements now takes 0.85 of
+`main`'s time on x86-64.
+
 ### D9. AVX-512 evidence per stack tip
 
 No hosted runner is sure to have AVX-512, so CI's `avx512` job runs it on
@@ -1365,6 +1402,11 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   of a predicate and `sel`, at 16 to 4,096 bytes), and `find_any_of` and
   `find_any2` to `find_any4`, which SVE2's `MATCH` tests against up to 16
   needles per segment. Explicit `SVE` runs the NEON kernels.
+- **B16 (compile_family): no SVE rung.** `compile_family` emits no SVE
+  kernels, and adding them means a new lowering backend. The one shape worth
+  measuring is `count_match`/`any_match`, with a compare into a predicate,
+  `CNTP` and a `whilelt` tail in place of NEON's movemask emulation. Explicit
+  `SVE` runs the NEON kernels, DotProd and I8MM included.
 
 ### D10. Order
 

@@ -51,11 +51,13 @@ module SIMD::X86::GeneratedFamily
   {% end %}
 end
 
-private R36_BACKENDS = {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}
-private R36_LENGTHS  = [1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1023, 1025]
+private R36_LENGTHS = [1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1023, 1025]
 
+# Auto and every explicit backend this CPU accepts: the UInt8 dot runs its
+# AVX512-VNNI, AVX-VNNI or DotProd kernel at every length under the explicit
+# backend whose tier holds it (docs/PLAN.md D4).
 private def r36_backends
-  R36_BACKENDS.reject { |b| b != SIMD::Backend::Scalar && b != SIMD::Backend::Auto && !SIMD::CPU.supported?(b) }
+  [SIMD::Backend::Auto] + explicit_backends
 end
 
 private def r36_value(type : T.class, i : Int32, salt : Int64) : T forall T

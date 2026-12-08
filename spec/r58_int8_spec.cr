@@ -1,6 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 require "./support/register_poison"
+require "./support/guard_page"
 
 # R58: Int8 graphs and u8 x i8 dot products. Every kernel below is compiled
 # for :sse2, :sse41, :avx2 and :avx512 (masked tail from one element), the
@@ -330,11 +331,11 @@ end
 {% end %}
 
 describe "R58 Int8 families" do
-  it "Auto matches the Scalar backend" do
+  # Every explicit backend runs the dots' VNNI, DotProd or I8MM kernel at
+  # every length where its tier holds one (docs/PLAN.md D4).
+  it "Auto and every explicit backend match the Scalar backend" do
     rng = Random.new(580)
-    backends = [SIMD::Backend::Auto]
-    backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-    backends << SIMD::Backend::AVX2 if R58.avx2?
+    backends = [SIMD::Backend::Auto] + explicit_backends
     ((0..300).to_a + [1000, 4097, 70000]).each do |n|
       a = R58.int8(0, n, 1, rng, -128_i8)
       b = R58.int8(n.odd? ? 3 : 0, n, 0, rng, 127_i8)
@@ -366,6 +367,30 @@ describe "R58 Int8 families" do
       gen.responds_to?(:r58_sum_avx512_vnni).should be_false
     end
   {% end %}
+
+  # Both sources end at an inaccessible page, so a read past either end
+  # faults: the Int8 and u8 x i8 dots at every backend, including the VNNI,
+  # DotProd and I8MM kernels explicit backends now run below Auto's minimums.
+  it "never reads past the end of either source at any backend" do
+    rng = Random.new(581)
+    backends = [SIMD::Backend::Auto] + explicit_backends
+    end_a = SIMDTestSupport.guarded_end
+    end_b = SIMDTestSupport.guarded_end
+    gen = SIMD::X86::GeneratedFamily
+    (0..300).each do |n|
+      a = Slice(Int8).new((end_a - n).as(Int8*), n)
+      u = Bytes.new(end_a - n, n)
+      b = Slice(Int8).new((end_b - n).as(Int8*), n)
+      n.times { |i| u[i] = rng.rand(256).to_u8 }
+      n.times { |i| b[i] = rng.rand(-128..127).to_i8 }
+      want_mixed = gen.r58_mixed(u, b, backend: SIMD::Backend::Scalar)
+      want_dot = gen.r58_dot(a, b, backend: SIMD::Backend::Scalar)
+      backends.each do |be|
+        gen.r58_mixed(u, b, backend: be).should eq(want_mixed), "mixed #{be} n=#{n}"
+        gen.r58_dot(a, b, backend: be).should eq(want_dot), "dot #{be} n=#{n}"
+      end
+    end
+  end
 
   it "rejects mismatched source lengths" do
     expect_raises(ArgumentError, /source length mismatch/) do

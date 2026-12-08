@@ -1,4 +1,5 @@
-    # Re-invokes the per-tier compilers to emit each kernel, then emits the checked public dispatcher that validates buffers and selects a tier.
+    # Re-invokes the per-tier compilers to emit each kernel, then emits the checked public dispatcher that validates buffers and selects a tier
+    # (a private yielding ladder, which the dispatcher inlines, and its out-of-line traced copy).
     # reads: avx2_vnni_call, avx2_vnni_name, avx512_always, avx512_bytes, avx512_ext_name,
     #   avx512_invoke, avx512_name, avx512_popcnt, avx512_vnni_call, avx512_vnni_name, avx_call,
     #   avx_name, byte_cut, byte_mixed, bytes_per_element, call_args, element_type,
@@ -7,23 +8,24 @@
     #   neon_dotprod_call, neon_dotprod_name, neon_i8mm_call, neon_i8mm_name, neon_name,
     #   packed_store, param_types_norm, ranges, scalar_call, scalar_name, sparse_lanes,
     #   sse2_scalar, sse41_call, sse41_name, sse_call, sse_invoke, sse_name, store4_narrow,
-    #   store_lane_counts, stores, terminal, tier_trace, tier_vis, use_avx512, use_ext,
-    #   use_neon_dotprod, use_neon_i8mm, use_sse41, use_vnni, uses_cd, uses_fma, uses_lookup64,
-    #   uses_popcount, uses_vbmi2, vnni_min, vnni_ymm_min, vnni_zmm_min
+    #   store_lane_counts, stores, terminal, tier_inline, tier_trace, tier_vis, use_avx512,
+    #   use_ext, use_neon_dotprod, use_neon_i8mm, use_sse41, use_vnni, uses_cd, uses_fma,
+    #   uses_lookup64, uses_popcount, uses_vbmi2, vnni_min, vnni_ymm_min, vnni_zmm_min
     # emits: (none)
 
     SIMD::KernelCompiler.compile {{scalar_name}}, {% if flag?(:aarch64) %}:neon{% else %}:sse2{% end %}, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% unless float_family %},
-      range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, scalar_only: true, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+      range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, scalar_only: true, visibility: {{tier_vis}}, _family_inline: {{tier_inline}}, fuse_fma: {{fuse_fma}} do
       {{block.body}}
     end
     {% if flag?(:x86_64) %}
       {% if sse2_scalar %}
-        {% if private_kernels %}private {% end %}def self.{{sse_call}}({% for param, i in params.keys %}{{", ".id if i > 0}}{{param.id}} : {{params[param]}}{% end %})
+        {% if tier_inline %}@[AlwaysInline]
+        {% end %}{% if private_kernels %}private {% end %}def self.{{sse_call}}({% for param, i in params.keys %}{{", ".id if i > 0}}{{param.id}} : {{params[param]}}{% end %})
           {{scalar_call}}({{call_args.id}})
         end
       {% else %}
         SIMD::KernelCompiler.compile {{sse_name}}, :sse2, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% unless float_family %},
-          range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+          range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, visibility: {{tier_vis}}, _family_inline: {{tier_inline}}, fuse_fma: {{fuse_fma}} do
           {{block.body}}
         end
       {% end %}
@@ -63,7 +65,7 @@
       {% end %}
     {% elsif flag?(:aarch64) %}
       SIMD::KernelCompiler.compile {{neon_name}}, :neon, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% unless float_family %},
-        range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
+        range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, visibility: {{tier_vis}}, _family_inline: {{tier_inline}}, fuse_fma: {{fuse_fma}} do
         {{block.body}}
       end
       {% if use_neon_dotprod %}
@@ -79,9 +81,25 @@
         end
       {% end %}
     {% end %}
+    # The dispatcher's return type, from the graph's final reduction.
+    {% ret_type = "Nil" %}
+    {% if terminal == "first_match" %}
+      {% ret_type = "Int32?" %}
+    {% elsif terminal == "count_match" %}
+      {% ret_type = "Int32" %}
+    {% elsif terminal == "any_match" || terminal == "all_match" %}
+      {% ret_type = "Bool" %}
+    {% elsif terminal == "sum_widen" || terminal == "dot_widen" %}
+      {% ret_type = (element_type_norm.starts_with?("Int") || byte_mixed) ? "Int64" : "UInt64" %}
+    {% elsif terminal == "min_reduce" || terminal == "max_reduce" %}
+      {% ret_type = "#{element_type}?" %}
+    {% elsif terminal == "sum_wrap" || terminal == "sum_float" || terminal == "dot_float" %}
+      {% ret_type = "#{element_type}" %}
+    {% end %}
+
     # Author's ABI declaration is preserved verbatim, regardless of graph
     # reachability, node scheduling or selected backend.
-    def self.{{name.id}}({% for param, type in params %}{{param.id}} : {{type}}, {% end %}*, backend : SIMD::Backend = SIMD::Backend::Auto) : {% if terminal == "first_match" %}Int32?{% elsif terminal == "count_match" %}Int32{% elsif terminal == "any_match" || terminal == "all_match" %}Bool{% elsif terminal == "sum_wrap" %}{{element_type}}{% elsif terminal == "sum_widen" || terminal == "dot_widen" %}{% if element_type_norm.starts_with?("Int") || byte_mixed %}Int64{% else %}UInt64{% end %}{% elsif terminal == "min_reduce" || terminal == "max_reduce" %}{{element_type}}?{% elsif terminal == "sum_float" || terminal == "dot_float" %}{{element_type}}{% else %}Nil{% end %}
+    def self.{{name.id}}({% for param, type in params %}{{param.id}} : {{type}}, {% end %}*, backend : SIMD::Backend = SIMD::Backend::Auto) : {{ret_type.id}}
       # Rule 1 of the shared error contract (docs/API.md section 2): an
       # unsupported explicit backend is rejected before any buffer check, so the
       # precedence never depends on the graph's shape. Auto never raises here.
@@ -113,33 +131,61 @@
       {% for pair in ranges %}
         raise ArgumentError.new("SIMD family: invalid inclusive range") if {{pair[0].id}} > {{pair[1].id}}
       {% end %}
-      # The kernel this call runs, which SIMD_TRACE_DISPATCH reports once it
-      # returns (docs/PLAN.md D8): every branch below that calls a kernel
-      # sets it. The event names the module that defines this family; that
-      # string is built only while tracing.
+      # SIMD_TRACE_DISPATCH (docs/PLAN.md D8): while a sink is installed the
+      # call runs the out-of-line traced copy; otherwise the ladder is
+      # inlined here with an empty block, and nothing stays alive across its
+      # kernel call. The checks above stay here, outside both copies: a
+      # validator called from two places is no longer inlined. Both calls
+      # pass every argument positionally: Crystal inlines a @[NoInline]
+      # method at a call with named or defaulted arguments (D8).
+      return _simd_{{name.id}}_traced({{call_args.id}}, backend) if SIMD::CPU.trace?
+      _simd_{{name.id}}_by_tier({{call_args.id}}, backend) { }
+    end
+
+    # The dispatcher while a dispatch sink is installed: runs the ladder,
+    # then reports the kernel it ran, once, after that kernel returns. The
+    # `_simd_` prefix keeps this name and the ladder's apart from every
+    # generated family dispatcher and kernel (`<family>`, `<family>_<tier>`),
+    # which start with a letter, and the two suffixes keep two families'
+    # helpers apart.
+    @[NoInline]
+    private def self._simd_{{name.id}}_traced({% for param, type in params %}{{param.id}} : {{type}}, {% end %}backend : SIMD::Backend) : {{ret_type.id}}
       _simd_ran = "scalar"
+      _simd_result = _simd_{{name.id}}_by_tier({{call_args.id}}, backend) { |_simd_kernel| _simd_ran = _simd_kernel }
+      # The event names the module that defines this family; that string is
+      # built only while tracing.
+      SIMD::CPU.trace_dispatch("#{self}.{{name.id}}", {{n_expr.id}}, backend, _simd_ran)
+      _simd_result
+    end
+
+    # The ladder, for arguments the dispatcher has checked: selects a tier
+    # and runs its kernel. Every branch that calls a kernel first yields its
+    # suffix (the scalar projection yields nothing), which the traced copy
+    # reports once the kernel returns; an early `return` leaves this method
+    # only. A yielding method is always inlined.
+    private def self._simd_{{name.id}}_by_tier({% for param, type in params %}{{param.id}} : {{type}}, {% end %}backend : SIMD::Backend, &) : {{ret_type.id}}
       {% if flag?(:x86_64) && (match_early > 0 || (byte_mixed && use_vnni)) %}
         # R59: routes below two vector widths, where the general selection
-        # below would run the scalar projection or SSE2.
+        # below would run the scalar projection or SSE2. Auto only: explicit
+        # AVX512 runs these kernels at every length below, and no other
+        # explicit request reaches their tier.
         if backend.auto?
           {% if match_early > 0 %}
             if {{n_expr.id}} >= {{match_early}} && SIMD::CPU.avx512?{% if avx512_popcnt %} && SIMD::CPU.popcnt?{% end %}
-              _simd_result = {{avx512_invoke.id}}
-              SIMD::CPU.trace_dispatch("#{self}.{{name.id}}", {{n_expr.id}}, backend, _simd_ran) if SIMD::CPU.trace?
-              return _simd_result
+              return {{avx512_invoke.id}}
             end
           {% end %}
           {% if byte_mixed && use_vnni %}
             if {{n_expr.id}} >= {{vnni_min}} && SIMD::CPU.avx512_vnni?
-              _simd_ran = "avx512_vnni"
-              _simd_result = {{avx512_vnni_call}}({{call_args.id}})
-              SIMD::CPU.trace_dispatch("#{self}.{{name.id}}", {{n_expr.id}}, backend, _simd_ran) if SIMD::CPU.trace?
-              return _simd_result
+              yield "avx512_vnni"
+              return {{avx512_vnni_call}}({{call_args.id}})
             end
           {% end %}
         end
       {% end %}
-      {% avx512_bound = avx512_always ? "" : " && #{n_expr.id} <= " + (avx512_bytes > 0 ? "#{avx512_bytes // bytes_per_element}" : "SIMD::CPU.l1d_bytes // #{bytes_per_element}") %}
+      # R49, R56: Auto's AVX-512 upper bound, a speed policy that explicit
+      # requests skip (docs/PLAN.md D4).
+      {% avx512_bound = avx512_always ? "" : " && (!backend.auto? || #{n_expr.id} <= " + (avx512_bytes > 0 ? "#{avx512_bytes // bytes_per_element}" : "SIMD::CPU.l1d_bytes // #{bytes_per_element}") + ")" %}
       {% if flag?(:x86_64) && float_family && uses_fma %}
         # R57: the scalar projection of mul_add_float calls libm's fma when
         # it is built without FMA (about 2 ns an element), so Auto sends
@@ -156,54 +202,55 @@
       {% else %}
         _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}}, exact: true)
       {% end %}
+      # Every request runs the best kernel at or below its tier
+      # (SIMD::CPU.tier) whose complete CPU requirement holds, at every
+      # length (docs/PLAN.md D4; docs/OPS.md lists each kernel's
+      # requirement). Auto reaches only the Scalar, SSE2 and AVX2 branches,
+      # through the selection above, and adds its length policies there;
+      # explicit requests (`!backend.auto?`) skip them.
       _simd_result = case _simd_selected
       when .scalar? then {{scalar_call}}({{call_args.id}})
       {% if flag?(:x86_64) %}
-        {% if use_sse41 %}
-          when .sse2?
-            if backend.auto? && SIMD::CPU.sse41?
-              _simd_ran = "sse41"
+        # Auto (tier 4), SSE2 (tier 1) and SSE41 (tier 2).
+        when .sse2?, .sse41?
+          {% if use_sse41 %}
+            if SIMD::CPU.tier(backend) >= 2 && SIMD::CPU.sse41?
+              yield "sse41"
               {{sse41_call}}({{call_args.id}})
             else
-              _simd_ran = "sse2"
+              yield "sse2"
               {{sse_call}}({{call_args.id}})
             end
-        {% else %}
-          when .sse2?
-            _simd_ran = "sse2"
-            {{sse_call}}({{call_args.id}})
-        {% end %}
-        # Exact-tier request: run the highest SSE2-family kernel this graph
-        # emits at or below SSE4.1.
-        when .sse41?
-          {% if use_sse41 %}
-            _simd_ran = "sse41"
-            {{sse41_call}}({{call_args.id}})
           {% else %}
-            _simd_ran = "sse2"
+            yield "sse2"
             {{sse_call}}({{call_args.id}})
           {% end %}
+        # Auto (tier 4), AVX2 (tier 3) and AVX512 (tier 4). Validation checked
+        # only what the tier requires (AVX512: AVX-512 F/BW/DQ/VL), so each
+        # kernel's own requirement is checked here: the AVX-512 VNNI kernel
+        # needs AVX512-VNNI (N1), a counting AVX-512 kernel's popcntq needs
+        # POPCNT (R4), and the AVX-VNNI kernel AVX-VNNI, a tier-3 feature.
         {% if use_vnni %}
-          when .avx2?
-            if backend.auto? && SIMD::CPU.avx512_vnni? && {{n_expr.id}} >= {{vnni_zmm_min}}
-              _simd_ran = "avx512_vnni"
+          when .avx2?, .avx512?
+            if SIMD::CPU.tier(backend) >= 4 && SIMD::CPU.avx512_vnni? && (!backend.auto? || {{n_expr.id}} >= {{vnni_zmm_min}})
+              yield "avx512_vnni"
               {{avx512_vnni_call}}({{call_args.id}})
             {% if byte_cut > 0 %}
             elsif backend.auto? && {{n_expr.id}} < {{byte_cut}}
               # R59: a byte dot below 64 elements without AVX512-VNNI runs SSE2.
               {{sse_invoke.id}}
             {% end %}
-            elsif backend.auto? && SIMD::CPU.avx512?
+            elsif SIMD::CPU.tier(backend) >= 4 && SIMD::CPU.avx512?
               {{avx512_invoke.id}}
-            elsif backend.auto? && SIMD::CPU.avx_vnni? && {{n_expr.id}} >= {{vnni_ymm_min}}
-              _simd_ran = "avx2_vnni"
+            elsif SIMD::CPU.avx_vnni? && (!backend.auto? || {{n_expr.id}} >= {{vnni_ymm_min}})
+              yield "avx2_vnni"
               {{avx2_vnni_call}}({{call_args.id}})
             else
-              _simd_ran = "avx2"
+              yield "avx2"
               {{avx_call}}({{call_args.id}})
             end
         {% elsif use_avx512 %}
-          when .avx2?
+          when .avx2?, .avx512?
             # R57: a graph with mul_add_float runs its FMA kernels only where
             # SIMD::CPU.fma? holds (SIMD_DISABLE_FEATURES=fma removes both);
             # otherwise the scalar projection, which fuses the same way.
@@ -214,88 +261,64 @@
               # R59: a byte reduction below 128 elements (a dot below 64) runs
               # SSE2, where the wider kernels leave long remainders.
               {{sse_invoke.id}}
-            elsif backend.auto? && SIMD::CPU.avx512?{% else %}if backend.auto? && SIMD::CPU.avx512?{% end %}{% if avx512_popcnt %} && SIMD::CPU.popcnt?{% end %}{{avx512_bound.id}}
+            elsif SIMD::CPU.tier(backend) >= 4 && SIMD::CPU.avx512?{% else %}if SIMD::CPU.tier(backend) >= 4 && SIMD::CPU.avx512?{% end %}{% if avx512_popcnt %} && SIMD::CPU.popcnt?{% end %}{{avx512_bound.id}}
               {{avx512_invoke.id}}
             else
-              _simd_ran = "avx2"
+              yield "avx2"
               {{avx_call}}({{call_args.id}})
             end
         {% elsif uses_fma %}
-          when .avx2?
+          when .avx2?, .avx512?
             if SIMD::CPU.fma?
-              _simd_ran = "avx2"
+              yield "avx2"
               {{avx_call}}({{call_args.id}})
             else
               {{scalar_call}}({{call_args.id}})
             end
         {% elsif store4_narrow %}
-          when .avx2?
+          when .avx2?, .avx512?
             if backend.auto? && {{n_expr.id}} > SIMD::CPU.l1d_bytes // {{bytes_per_element}}
               {{sse_invoke.id}}
             else
-              _simd_ran = "avx2"
+              yield "avx2"
               {{avx_call}}({{call_args.id}})
             end
         {% else %}
-          when .avx2?
-            _simd_ran = "avx2"
+          when .avx2?, .avx512?
+            yield "avx2"
             {{avx_call}}({{call_args.id}})
         {% end %}
-        # Exact-tier request (docs/PLAN.md D4): the first kernel of this
-        # graph's AVX-512 ladder whose complete CPU requirement holds, at any
-        # length. Validation checked only AVX-512 F/BW/DQ/VL, so the VNNI
-        # kernel needs AVX512-VNNI (N1) and a counting kernel's popcntq needs
-        # POPCNT (R4); without them the next kernel down runs.
-        when .avx512?
-          {% if use_vnni %}
-            if SIMD::CPU.avx512_vnni?
-              _simd_ran = "avx512_vnni"
-              {{avx512_vnni_call}}({{call_args.id}})
-            else
-              {{avx512_invoke.id}}
-            end
-          {% elsif use_avx512 && avx512_popcnt %}
-            if SIMD::CPU.popcnt?
-              {{avx512_invoke.id}}
-            else
-              _simd_ran = "avx2"
-              {{avx_call}}({{call_args.id}})
-            end
-          {% elsif use_avx512 %}
-            {{avx512_invoke.id}}
-          {% else %}
-            _simd_ran = "avx2"
-            {{avx_call}}({{call_args.id}})
-          {% end %}
       {% elsif flag?(:aarch64) %}
+        # Auto (tier 2), NEON (tier 1) and SVE (tier 2). DotProd and I8MM are
+        # NEON's tier (D4), so every request here takes them where the CPU
+        # has them.
         {% if use_neon_dotprod %}
           when .neon?, .sve?
-            if backend.auto? && SIMD::CPU.dotprod?
-              _simd_ran = "neon_dotprod"
+            if SIMD::CPU.dotprod?
+              yield "neon_dotprod"
               {{neon_dotprod_call}}({{call_args.id}})
             else
-              _simd_ran = "neon"
+              yield "neon"
               {{neon_call}}({{call_args.id}})
             end
         {% elsif use_neon_i8mm %}
           when .neon?, .sve?
-            if backend.auto? && SIMD::CPU.i8mm?
-              _simd_ran = "neon_i8mm"
+            if SIMD::CPU.i8mm?
+              yield "neon_i8mm"
               {{neon_i8mm_call}}({{call_args.id}})
             else
-              _simd_ran = "neon"
+              yield "neon"
               {{neon_call}}({{call_args.id}})
             end
         {% else %}
           when .neon?, .sve?
-            _simd_ran = "neon"
+            yield "neon"
             {{neon_call}}({{call_args.id}})
         {% end %}
       {% end %}
       else
         raise ArgumentError.new("SIMD family: unsupported backend for this architecture")
       end
-      SIMD::CPU.trace_dispatch("#{self}.{{name.id}}", {{n_expr.id}}, backend, _simd_ran) if SIMD::CPU.trace?
       _simd_result
     end
   end

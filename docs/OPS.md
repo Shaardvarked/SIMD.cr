@@ -308,24 +308,29 @@ Let `lane_count = 16 / element_bytes` (`16` for 8-bit, `8` for 16-bit, `4` for 3
 - `n < lane_count`: **Scalar** (unless an early AVX-512, FMA, or `u8 × i8` VNNI route applies).
 - `lane_count <= n < 2 * lane_count`: **SSE2** (or **SSE4.1** if `use_sse41 && CPU.sse41?`) on x86-64; **NEON** on AArch64.
 - `n >= 2 * lane_count`: **AVX2** (or promoted AVX-512 / VNNI tier) on x86-64; **NEON** (or DotProd/I8MM) on AArch64.
-- **Explicit family backends** (`Scalar`, `SSE2`, `AVX2`, `NEON`) bypass size thresholds and never silently promote to SSE4.1, AVX-512, VNNI, or DotProd/I8MM, while always enforcing `SIMD::CPU.validate!(backend)`.
-- **Explicit exact-tier requests** (`SSE41`, `AVX512`) are validated the same way and then pick the generated kernel at any length: `SSE41` runs `_sse41` when the graph emits it (else `_sse2`); `AVX512` runs the first of `_avx512_vnni`, `_avx512_ext` and `_avx512` that the graph emits and whose requirement below holds, else `_avx2`. Validation checks only what the backend's tier requires (`AVX512`: AVX-512 F/BW/DQ/VL), so each kernel's own requirement is checked at the call. Ready-made operations outside the compiler map the same requests onto their `SSE2`/`AVX2` family dispatcher through `SIMD::Backend#family`.
+- **Explicit backends** (`Scalar`, `SSE2`, `SSE41`, `AVX2`, `AVX512`, `NEON`, `SVE`) are checked with `SIMD::CPU.validate!(backend)` before any buffer check, then run, at every length, the best kernel the graph emits at or below the backend's tier (`SIMD::CPU.tier`: `Scalar` 0; `SSE2` 1, `SSE41` 2, `AVX2` 3, `AVX512` 4; `NEON` 1, `SVE` 2) whose requirement in the table below holds. Validation checks only what the tier itself requires (`AVX2`: AVX2; `AVX512`: AVX-512 F/BW/DQ/VL), so each kernel's own requirement is checked at the call. Explicit requests skip every policy `Auto` applies for speed: the size thresholds above, the AVX-512 cache bounds and short-input routes, the VNNI windows, the FMA floor and the detours to SSE2/SSE4.1 or to the scalar projection (section 3). Each backend's kernels, best first:
+  - `Scalar`: `_scalar`.
+  - `SSE2`: `_sse2`.
+  - `SSE41`: `_sse41` where the graph emits it, else `_sse2`.
+  - `AVX2`: `_avx2_vnni` where the CPU has AVX-VNNI, else `_avx2`; a graph with `mul_add_float` runs the scalar projection where the CPU lacks FMA.
+  - `AVX512`: `_avx512_vnni` where the CPU has AVX512-VNNI, else `_avx512_ext` where it has the graph's extensions, else `_avx512` (a counting graph needs POPCNT too), else `_avx2`. A graph with `_avx512_vnni` always has `_avx512`, so `AVX512` never runs `_avx2_vnni`.
+  - `NEON` and `SVE`: `_neon_dotprod` or `_neon_i8mm` where the CPU has DotProd or I8MM, else `_neon`.
 
 Every generated kernel runs only where its complete CPU requirement holds, under every backend that can reach it (Auto adds its length policies on top):
 
-| Kernel | Emitted for | Requires |
-| --- | --- | --- |
-| `_scalar` | every graph | — |
-| `_sse2` | every graph on x86-64 (the scalar projection where the graph has no SSE2 lowering) | SSE2 |
-| `_sse41` | `pshufb` lanes, an op that lowers differently with SSE4.1, or a mixed-width graph | SSE2, SSSE3, SSE4.1 (`CPU.sse41?`) |
-| `_avx2` | every graph on x86-64 | AVX2; and FMA (`CPU.fma?`) when the graph uses `mul_add_float` |
-| `_avx2_vnni` | `UInt8` or `Int8` `dot_widen` with `vnni: true` | AVX-VNNI (`CPU.avx_vnni?`) |
-| `_avx512` | integer graphs, except interleaving stores of two or four planes (R68); float graphs with one store, except those kept on AVX2 (`div_float`, `sqrt_float`, `rsqrt_float`) | AVX-512 F/BW/DQ/VL (`CPU.avx512?`); and POPCNT (`CPU.popcnt?`) for a `count_match` graph, whose terminal uses `popcntq` |
-| `_avx512_ext` | integer graphs with `lookup64`, a popcount, `tzcnt`, `lzcnt` or a 16-bit rotate | `_avx512`'s, and each extension the graph uses: VBMI (`lookup64`), BITALG/VPOPCNTDQ (popcount, `tzcnt`, 8- and 16-bit `lzcnt`), CD (32- and 64-bit `lzcnt`), VBMI2 (16-bit rotates) |
-| `_avx512_vnni` | `UInt8` or `Int8` `dot_widen` with `vnni: true` | AVX512-VNNI (`CPU.avx512_vnni?`) |
-| `_neon` | every graph on AArch64 | NEON |
-| `_neon_dotprod` | `UInt8` or `Int8` `dot_widen` (same signedness) with `vnni: true` | DotProd (`CPU.dotprod?`) |
-| `_neon_i8mm` | `UInt8` × `Int8` `dot_widen` with `vnni: true` | I8MM (`CPU.i8mm?`) |
+| Kernel | Tier | Emitted for | Requires |
+| --- | ---: | --- | --- |
+| `_scalar` | 0 | every graph | — |
+| `_sse2` | 1 | every graph on x86-64 (the scalar projection where the graph has no SSE2 lowering) | SSE2 |
+| `_sse41` | 2 | `pshufb` lanes, an op that lowers differently with SSE4.1, or a mixed-width graph | SSE2, SSSE3, SSE4.1 (`CPU.sse41?`) |
+| `_avx2` | 3 | every graph on x86-64 | AVX2; and FMA (`CPU.fma?`) when the graph uses `mul_add_float` |
+| `_avx2_vnni` | 3 | `UInt8` or `Int8` `dot_widen` with `vnni: true` | AVX-VNNI (`CPU.avx_vnni?`) |
+| `_avx512` | 4 | integer graphs, except interleaving stores of two or four planes (R68); float graphs with one store, except those kept on AVX2 (`div_float`, `sqrt_float`, `rsqrt_float`) | AVX-512 F/BW/DQ/VL (`CPU.avx512?`); and POPCNT (`CPU.popcnt?`) for a `count_match` graph, whose terminal uses `popcntq` |
+| `_avx512_ext` | 4 | integer graphs with `lookup64`, a popcount, `tzcnt`, `lzcnt` or a 16-bit rotate | `_avx512`'s, and each extension the graph uses: VBMI (`lookup64`), BITALG/VPOPCNTDQ (popcount, `tzcnt`, 8- and 16-bit `lzcnt`), CD (32- and 64-bit `lzcnt`), VBMI2 (16-bit rotates) |
+| `_avx512_vnni` | 4 | `UInt8` or `Int8` `dot_widen` with `vnni: true` | AVX512-VNNI (`CPU.avx512_vnni?`) |
+| `_neon` | 1 | every graph on AArch64 | NEON |
+| `_neon_dotprod` | 1 | `UInt8` or `Int8` `dot_widen` (same signedness) with `vnni: true` | DotProd (`CPU.dotprod?`) |
+| `_neon_i8mm` | 1 | `UInt8` × `Int8` `dot_widen` with `vnni: true` | I8MM (`CPU.i8mm?`) |
 
 ### 2. x86-64 SSE2 & SSE4.1 Rules
 
@@ -347,14 +352,14 @@ Every generated kernel runs only where its complete CPU requirement holds, under
   - **Cache bounds**: Plain stores run `_avx512` only while `n <= SIMD::CPU.l1d_bytes // bytes_per_element`; `sum_float` uses an `8192`-byte (`8 KiB`) bound. Reductions (other than `sum_float`), `store_packed`, float `store_sat`, and `lookup64` run `_avx512` at all sizes. Integer `count_match` additionally requires `CPU.popcnt?`.
   - **Short-input early routes**: Integer match reductions (`count_match`/`first_match`/`any_match`/`all_match`) enter AVX-512 from `masked_tail` minimum (`6` elements, or `2` for 64-bit). Float `sum_float`/`dot_float` enter from `1` element; integer-converting float stores enter from `4` elements.
 - **AVX-512 extension tier (`_avx512_ext`)**: Emitted and preferred over `_avx512` whenever all required extension checks pass: `lookup64` (`CPU.avx512_vbmi?`), `popcount`/`tzcnt`/8–16-bit `lzcnt` (`CPU.avx512_popcnt?`), 32/64-bit `lzcnt` (`CPU.avx512_cd?`), or 16-bit rotates (`CPU.avx512_vbmi2?`).
-- **VNNI (`UInt8`/`Int8` `dot_widen` with `vnni: true`)**: `_avx512_vnni` runs from `28` elements (`16` for mixed `UInt8 × Int8`); `_avx2_vnni` runs from `128` elements. Without AVX512-VNNI, byte dots below `64` elements and other byte reductions below `128` elements drop to SSE2/SSE4.1.
+- **VNNI (`UInt8`/`Int8` `dot_widen` with `vnni: true`)**: under `Auto`, `_avx512_vnni` runs from `28` elements (`16` for mixed `UInt8 × Int8`) and `_avx2_vnni` from `128` elements; explicit `AVX512` runs `_avx512_vnni`, and `AVX2` runs `_avx2_vnni`, at every length. Without AVX512-VNNI, byte dots below `64` elements and other byte reductions below `128` elements drop to SSE2/SSE4.1.
 - **FMA (`mul_add_float`/`mul_sub_float`/`neg_mul_add_float`)**: Requires `CPU.fma?` (otherwise runs `_scalar` with `::Math.fma`); under `Auto`, enters FMA from `1` element for reductions and `3` elements for stores.
 - **Sparse deinterleave**: Reading only a single lane from every 2- or 4-lane interleaved source routes to `_scalar` under `Auto` on x86-64.
 
 ### 4. AArch64 NEON Rules
 
 - Emits `_neon` for all integer and float graphs.
-- For 8-bit `dot_widen` (when `vnni: true`): emits `_neon_dotprod` (`CPU.dotprod?`) for homogeneous `UInt8`/`Int8` dots and `_neon_i8mm` (`CPU.i8mm?`) for mixed `UInt8 × Int8` dots.
+- For 8-bit `dot_widen` (when `vnni: true`): emits `_neon_dotprod` (`CPU.dotprod?`) for homogeneous `UInt8`/`Int8` dots and `_neon_i8mm` (`CPU.i8mm?`) for mixed `UInt8 × Int8` dots. `Auto`, `NEON` and `SVE` run them wherever the CPU has the feature: DotProd and I8MM are NEON's tier.
 
 ## Troubleshooting & Common Compile-Time Diagnostics
 

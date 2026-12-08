@@ -25,6 +25,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`tools/rosetta_x86.sh` and `tools/rosetta_spec.sh`:** run x86-64 builds, the spec suite and scripts such as `tools/verify_consumer.sh` on an Apple-silicon Mac under Rosetta 2, covering SSE2 to AVX2 (no AVX-512). `tools/rosetta_known.txt` lists Rosetta translation defects that native x86-64 passes, so the runner reports them as known and fails on anything else; the first, AVX2 `vpsrlvq`/`vpsllvq` reading only 32 bits of each 64-bit count, has a reproducer in `tools/probes/rosetta/variable_shift.cr`.
 - **`tools/remote_check.mjs`:** runs named checks (`avx512`, `spec:FILE`, `suite`, `checkpoint[:NAMES]`) on another machine, chiefly one with AVX-512 hardware, and prints one paste-back report: commit, host, toolchain, `SIMD::CPU.features`, a result table and failure excerpts. `tools/verify_checkpoint.mjs` gains `--only NAMES` (a subset of its gates; `name*` matches a prefix) and `--list`.
 ### Changed
+- **`compile_family` dispatchers run per-call tiers:** a generated dispatcher's explicit backend runs the best kernel the graph emits at or below its tier, at every length.
+  - **`AVX2`** runs the AVX-VNNI kernel of an 8-bit `dot_widen` where the CPU has AVX-VNNI; it ran AVX2's.
+  - **`NEON` and `SVE`** run the DotProd or I8MM kernel where the CPU has it; they ran the widening NEON kernel.
+  - **`Auto`, `Scalar`, `SSE2`, `SSE41` and `AVX512`** are unchanged.
+  - **Results:** bit-identical at every backend.
+  - **Size policies:** every length policy is a speed policy (PLAN D4), so explicit requests skip them all; FMA and every extension predicate stay.
+  - **Docs:** `docs/OPS.md`'s rule, which said explicit backends never promote to VNNI or DotProd/I8MM, now states the tier rule.
+  - **Trace:** with tracing off, a dispatcher no longer keeps the kernel's name and result alive across the report: tracing runs in an out-of-line copy, and the kernels that can inline are inlined into both copies. On CI's x86-64 runners a 4-element `Float32` sum takes 0.85 of the time it did.
+  - **Specs:** `spec/explicit_tier_spec.cr` covers one graph per size policy and kernel kind.
 - **Track 1 runs per-call tiers** (the byte search and counting, element-wise, predicate, extrema, clamp, lookup and packed-mask operations in `SIMD`): each call still picks a kernel family, by length under `Auto` or by its backend at every length, and an explicit backend runs only kernels at or below its tier.
   - **`SSE41`** runs the SSSE3 kernels of `abs_wrapping` and `lookup16_zero` and the SSE4.1 kernels of `Int32`/`UInt32` `min`, `max` and `mul`, as `Auto` does; it ran SSE2's (`lookup16_zero`: the scalar code).
   - **`SSE2`** runs the scalar code for `find_any_of` with five or more distinct needles; it ran SSSE3.

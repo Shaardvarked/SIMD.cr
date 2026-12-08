@@ -15,7 +15,11 @@
   # A named-tuple params: declaration pins the generated positional ABI.
   # Legacy calls retain first-live-use bound ordering for R06/R07 compatibility.
   # trace: true prints the actual IR/allocation/operand trace at compile time.
-  macro compile(name, isa, trace = false, params = nil, range_lowering = :saturating, element_type = UInt8, scalar_only = false, fold_linear = true, masked_tail = true, vnni = false, vbmi = false, vpopcnt = false, cd = false, vbmi2 = false, dotprod = false, i8mm = false, visibility = :public, fuse_fma = false, &block)
+  # `_family_inline:` is internal to `compile_family`; leave it unset. It marks
+  # a family's private tier kernels that carry no @[TargetFeature] (the
+  # scalar projection, SSE2 and plain NEON) @[AlwaysInline], because the
+  # family's dispatcher and its traced copy (docs/PLAN.md D8) both call them.
+  macro compile(name, isa, trace = false, params = nil, range_lowering = :saturating, element_type = UInt8, scalar_only = false, fold_linear = true, masked_tail = true, vnni = false, vbmi = false, vpopcnt = false, cd = false, vbmi2 = false, dotprod = false, i8mm = false, visibility = :public, fuse_fma = false, _family_inline = false, &block)
     {% element_type_norm = element_type.stringify.gsub(/^::/, "") %}
     # R44: Float32/Float64 graphs have their own pipeline (float_kernel_compiler.cr).
     {% if element_type_norm == "Float32" || element_type_norm == "Float64" %}
@@ -42,7 +46,7 @@
           {% name.raise "SIMD kernel: expected a sequence of operations without block arguments" %}
         {% end %}
       {% end %}
-      SIMD::KernelCompiler.compile_float({{name}}, {{isa}}, trace: {{trace}}, params: {{params}}, element_type: {{element_type}}, scalar_only: {{scalar_only}}, masked_tail: {{masked_tail}}, visibility: {{visibility}}, fuse_fma: {{fuse_fma}}) do
+      SIMD::KernelCompiler.compile_float({{name}}, {{isa}}, trace: {{trace}}, params: {{params}}, element_type: {{element_type}}, scalar_only: {{scalar_only}}, masked_tail: {{masked_tail}}, visibility: {{visibility}}, fuse_fma: {{fuse_fma}}, _family_inline: {{_family_inline}}) do
         {{block.body}}
       end
     {% else %}
@@ -86,6 +90,8 @@
     {% if i8mm && isa != :neon && !scalar_only %}{% i8mm.raise "SIMD kernel: i8mm: true requires :neon" %}{% end %}
     {% if dotprod && i8mm && !scalar_only %}{% i8mm.raise "SIMD kernel: dotprod and i8mm cannot both be true on the same graph" %}{% end %}
     {% unless visibility == :public || visibility == :private %}{% name.raise "SIMD kernel: visibility must be :public or :private" %}{% end %}
+    {% unless _family_inline.is_a?(BoolLiteral) %}{% _family_inline.raise "SIMD kernel: _family_inline is internal to compile_family and must be a Boolean literal" %}{% end %}
+    {% if _family_inline && visibility != :private %}{% _family_inline.raise "SIMD kernel: _family_inline is internal to compile_family, which passes it only with visibility: :private" %}{% end %}
     {% unless fuse_fma.is_a?(BoolLiteral) %}{% fuse_fma.raise "SIMD kernel: fuse_fma must be a Boolean literal" %}{% end %}
     {% if fuse_fma %}{% fuse_fma.raise "SIMD kernel: fuse_fma is only supported for Float32 and Float64 graphs" %}{% end %}
     {% unless block && block.args.empty? && !block.body.is_a?(Nop) %}

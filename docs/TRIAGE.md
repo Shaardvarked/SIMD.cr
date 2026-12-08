@@ -51,8 +51,8 @@ validated, silently downgraded, the wart documented in
 [TECH_DEBT.md](TECH_DEBT.md) item 3. Every ready-made domain now runs per-call
 tiers ([PLAN.md](PLAN.md) Phase B, B3 to B14), so its explicit backends run
 their own tier's kernels, AVX-512 included. Track 1 follows the same rule
-(B15); it has no AVX-512 kernels, so its `AVX512` runs AVX2's. B17 retires
-this entry.
+(B15); it has no AVX-512 kernels, so its `AVX512` runs AVX2's. So do
+`compile_family`'s generated dispatchers (B16). B17 retires this entry.
 
 **Per-domain fix.** [PLAN.md](PLAN.md)'s Phase B procedure: every explicit
 backend runs the best kernel at or below its tier, at every length (D4),
