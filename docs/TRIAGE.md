@@ -52,6 +52,7 @@ dispatch trace (P1-2) landed in Phase B (B0 to B17), recorded in `CHANGELOG.md`.
 | Item | Evidence / location | Fix |
 | --- | --- | --- |
 | `docs/BENCHMARKS.md` has no x86-64 numbers | Only an Apple M5 Pro environment header is recorded | Collect SSE2/AVX2/AVX-512 rows on real x86 hardware with the same header; explicit `AVX2` and `AVX512` now compare the two tiers per call |
+| `dot_i8_i8` from 16 to 63 bytes on AArch64 | `Auto` runs the widening NEON kernel there, and on the Apple M5 Pro it took about 1.15x the `Scalar` backend's compiled loop at every DotProd/I8MM mask (`docs/BENCHMARKS.md`, "Without I8MM") | Measure on Linux ARM64 (`ubuntu-24.04-arm`); if the compiled loop wins there too, run `Scalar` below 64 bytes for `dot_i8_i8` |
 
 ## P2-A — Remaining `.crfrag` ergonomics
 
@@ -128,23 +129,6 @@ no flag for stays off. Add a Windows ARM64 runner to CI.
 
 **Done when:** a Windows ARM64 CI job runs the suite and records the detected
 features, as the Linux and macOS ARM64 jobs do.
-
-### P2-B4. `dot_u8_i8` and `gemv_u8_i8_i32` on chips without I8MM
-
-Without I8MM (Apple M1, which is also GitHub's `macos-15` runner) both ops keep
-the widening NEON kernel, and on the M5 Pro that kernel is slower than the
-`Scalar` backend's compiled loop at large sizes: `dot_u8_i8` at 1 Mi took
-97,410 ns on explicit `NEON` against 62,860 ns on `Scalar`. Reproduction:
-`SIMD_DISABLE_FEATURES=i8mm crystal run --release examples/benchmark.cr` and
-compare the `Auto` and `Scalar` rows.
-
-**Fix.** On DotProd-only chips use `sdot` with a bias: flip each `UInt8` lane's
-top bit (`x ^ 0x80` is `x - 128` as `Int8`), then add `128 * sum(b)` back, so
-the result stays the exact wrapping `Int32` sum. Re-measure the widening kernel
-against `Scalar` afterwards and drop it where the compiled loop wins.
-
-**Done when:** with `i8mm` masked, `Auto` is at least as fast as `Scalar` at
-every benchmarked size, and parity specs pass with each feature masked.
 
 ## P3 — Trigger-based, do not start early
 

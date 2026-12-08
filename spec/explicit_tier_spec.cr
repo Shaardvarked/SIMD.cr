@@ -1063,9 +1063,9 @@ end
 # quantize_sym_f32_to_i8's max-abs pass and dequantize_sym_i8_to_f32 run
 # AVX-512F from 16 elements, AVX2 from 8 and SSE2 from 4; its quantize pass
 # runs every tier from 16. On AArch64 Auto chooses by length first: FEAT_I8MM
-# (`usdot`: dot_u8_i8, gemv) or FEAT_DotProd (`sdot`: dot_i8_i8) from 64
-# bytes (gemv: 32 columns), else the widening NEON kernel from 16 bytes
-# (fall-through); the max-abs pass runs NEON from 4 elements, the quantize
+# (`usdot`: dot_u8_i8, gemv), else FEAT_DotProd (`sdot`: dot_i8_i8, and
+# dot_u8_i8 and gemv with a bias) from 64 bytes (gemv: 32 columns), else the
+# widening NEON kernel from 16 bytes (fall-through); the max-abs pass runs NEON from 4 elements, the quantize
 # pass and dequantize from 16. The quantize pass and dequantize report how
 # many elements they handled; the dot kernels and the max-abs pass return a
 # reduction and gemv a row of sums, so theirs carry no `done` (D8), and each
@@ -1073,15 +1073,17 @@ end
 # operation returns before dispatch on empty input (gemv: when `k` is 0). An
 # event's `n` is the length, or `k` for gemv. `quantize_sym_f32_to_i8` reports
 # each pass, `/max_abs` then `/quantize`.
-private def quant_dot_rungs(ext : String, ext_predicate : Proc(Bool), ext_w : Int32, ext_min : Int32) : Array(ExplicitTier::Rung)
+private def quant_dot_rungs(exts : Array({String, Proc(Bool)}), ext_w : Int32, ext_min : Int32) : Array(ExplicitTier::Rung)
   [
     ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? }, 64, auto_min: 64),
     # AVX-VNNI: VEX-encoded vpdpbusd, a tier-3 feature (D4).
     ExplicitTier::Rung.new("avx_vnni", 3, -> { SIMD::CPU.avx_vnni? }, 32, auto_min: 32),
     ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 16, auto_min: 16),
     ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, 8, auto_min: 8),
+  ] + exts.map { |(ext, predicate)|
     # DotProd and I8MM belong to NEON's tier (D4).
-    ExplicitTier::Rung.new(ext, 1, ext_predicate, ext_w, auto_min: ext_min),
+    ExplicitTier::Rung.new(ext, 1, predicate, ext_w, auto_min: ext_min)
+  } + [
     ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 16, auto_min: 16),
   ]
 end
@@ -1123,17 +1125,19 @@ end
 private def quant_rows : Array(ExplicitTier::OpRow)
   guard = ExplicitTier::Shape::SelectThenGuard
   i8mm = -> { SIMD::CPU.i8mm? }
+  dotprod = -> { SIMD::CPU.dotprod? }
+  u8i8 = [{"neon_i8mm", i8mm}, {"neon_dotprod", dotprod}]
   [
-    ExplicitTier::OpRow.new("Quant.dot_u8_i8", quant_dot_rungs("neon_i8mm", i8mm, 64, 64), ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTier::OpRow.new("Quant.dot_u8_i8", quant_dot_rungs(u8i8, 64, 64), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.dot_u8_i8(quant_u8(n), quant_i8(n), backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
-    ExplicitTier::OpRow.new("Quant.dot_i8_i8", quant_dot_rungs("neon_dotprod", -> { SIMD::CPU.dotprod? }, 64, 64), ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTier::OpRow.new("Quant.dot_i8_i8", quant_dot_rungs([{"neon_dotprod", dotprod}], 64, 64), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.dot_i8_i8(quant_i8(n), quant_i8(n, 59), backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
     # Five rows, so the 4-row kernel and the one-row kernel both run.
-    ExplicitTier::OpRow.new("Quant.gemv_u8_i8_i32", quant_dot_rungs("neon_i8mm", i8mm, 32, 32), ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTier::OpRow.new("Quant.gemv_u8_i8_i32", quant_dot_rungs(u8i8, 32, 32), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.gemv_u8_i8_i32(Slice(Int32).new(5, 0), quant_u8(5 * n), quant_i8(n), 5, n, backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),

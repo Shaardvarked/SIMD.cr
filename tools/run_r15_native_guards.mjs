@@ -25,9 +25,10 @@ q=invoke('must-fault',...guardCommand(exe,['--negative-read']));
 const fault=q.r.signal==='SIGSEGV'||(q.r.status===11&&/Invalid memory access \(signal 11\)/.test(q.r.stderr||''));
 if(!fault||q.r.error)throw Error('R15 must-fault control did not fault as expected');
 q.info.intentional_fault=true;
-// `sve2` masks SVE2 and `sve` both; on a host without SVE they repeat the
-// unmasked run.
-for(const mask of ['', 'sve2', 'sve', 'neon']){
+// `i8mm` leaves DotProd, so SIMD::Quant's `UInt8 x Int8` ops run their biased
+// `sdot` kernels. `sve2` masks SVE2 and `sve` both; on a host without SVE they
+// repeat the unmasked run.
+for(const mask of ['', 'i8mm', 'sve2', 'sve', 'neon']){
  const label='conformance-'+(mask||'all');q=invoke(label,...guardCommand(exe,[]),{SIMD_DISABLE_FEATURES:mask});
  const match=/R15 NATIVE GUARD PASS: (\d+) protected memory assertions/.exec(q.r.stdout||'');
  if(q.r.status!==0||q.r.error||q.r.signal||!match||Number(match[1])===0)throw Error('R15 protected memory native run failed: '+label);

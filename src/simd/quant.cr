@@ -1,11 +1,11 @@
 # Track 4: Vectorized Quantization (`SIMD::Quant`).
 #
 # Provides hardware-accelerated quantized INT8/U8xI8 primitives:
-# - `dot_u8_i8`: wrapping `Int32` dot product of `UInt8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON I8MM / NEON)
+# - `dot_u8_i8`: wrapping `Int32` dot product of `UInt8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON I8MM / NEON DotProd / NEON)
 # - `dot_i8_i8`: wrapping `Int32` dot product of `Int8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON DotProd / NEON)
 # - `quantize_sym_f32_to_i8`: symmetric per-tensor absmax quantization (`Float32 -> Int8`)
 # - `dequantize_sym_i8_to_f32`: symmetric dequantization (`Int8 -> Float32`)
-# - `gemv_u8_i8_i32`: quantized row-major `y = A * x` with 4-row micro-kernel (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON I8MM / NEON)
+# - `gemv_u8_i8_i32`: quantized row-major `y = A * x` with 4-row micro-kernel (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON I8MM / NEON DotProd / NEON)
 #
 # Each call selects its kernels by CPU once, the best at or below the
 # backend's tier (docs/PLAN.md D4). `Auto` then runs them only from the
@@ -65,9 +65,12 @@ module SIMD::Quant
   # `neon_ext` is the AArch64 extension the calling op may use:
   # `TIER_NEON_DOTPROD` (`sdot`, `Int8 x Int8`) or `TIER_NEON_I8MM` (`usdot`,
   # `UInt8 x Int8`), or `TIER_NEON` when an `Auto` call is below the minimum
-  # length above, so a short call never reads the extension features.
-  # Without that feature, or when it is masked with `SIMD_DISABLE_FEATURES`,
-  # the widening NEON kernel runs.
+  # length above, so a short call never reads the extension features. A
+  # `UInt8 x Int8` op without I8MM takes DotProd where the CPU has it (Apple
+  # M1, Neoverse N1): `sdot` with each `UInt8` biased by `^ 0x80` and
+  # `128 * sum` of the signed operand added back. Without either feature, or
+  # when they are masked with `SIMD_DISABLE_FEATURES`, the widening NEON
+  # kernel runs.
   private def self.resolve_dot_tier(backend : SIMD::Backend, neon_ext : Int32) : Int32
     t = SIMD::CPU.tier(backend)
     {% if flag?(:x86_64) %}
@@ -89,6 +92,8 @@ module SIMD::Quant
         TIER_NEON_DOTPROD
       elsif neon_ext == TIER_NEON_I8MM && SIMD::CPU.i8mm?
         TIER_NEON_I8MM
+      elsif neon_ext == TIER_NEON_I8MM && SIMD::CPU.dotprod?
+        TIER_NEON_DOTPROD
       else
         TIER_NEON
       end
@@ -258,6 +263,8 @@ module SIMD::Quant
       case tier
       when TIER_NEON_I8MM
         return dot_u8_i8_neon_i8mm(a_ptr, b_ptr, len)
+      when TIER_NEON_DOTPROD
+        return dot_u8_i8_neon_dotprod(a_ptr, b_ptr, len)
       when TIER_NEON
         acc, done = SIMD::ARM::NEONQuant.dot_u8_i8_neon(a_ptr, b_ptr, len) if exact || len >= 16
       end
@@ -571,6 +578,9 @@ module SIMD::Quant
       if tier == TIER_NEON_I8MM
         gemv_u8_i8_i32_neon_i8mm(y_ptr, a_ptr, x_ptr, m, k)
         return
+      elsif tier == TIER_NEON_DOTPROD
+        gemv_u8_i8_i32_neon_dotprod(y_ptr, a_ptr, x_ptr, m, k)
+        return
       end
     {% end %}
     # Rows four at a time with the set's 4-row kernel, then one at a time
@@ -690,6 +700,17 @@ module SIMD::Quant
     end
 
     @[NoInline]
+    private def self.dot_u8_i8_neon_dotprod(a_ptr : Pointer(UInt8), b_ptr : Pointer(Int8), len : Int32) : Int32
+      acc, done = SIMD::ARM::NEONQuant.dot_u8_i8_neon_dotprod(a_ptr, b_ptr, len)
+      i = done
+      while i < len
+        acc = acc &+ (a_ptr[i].to_i32 &* b_ptr[i].to_i32)
+        i += 1
+      end
+      acc
+    end
+
+    @[NoInline]
     private def self.dot_i8_i8_neon_dotprod(a_ptr : Pointer(Int8), b_ptr : Pointer(Int8), len : Int32) : Int32
       acc, done = SIMD::ARM::NEONQuant.dot_i8_i8_neon_dotprod(a_ptr, b_ptr, len)
       i = done
@@ -755,6 +776,79 @@ module SIMD::Quant
         # B form 13).
         acc, done = if k >= NEON_DOT_EXT_MIN
                       SIMD::ARM::NEONQuant.dot_u8_i8_neon_i8mm(ar, x_ptr, k)
+                    else
+                      SIMD::ARM::NEONQuant.dot_u8_i8_neon(ar, x_ptr, k)
+                    end
+        j = done
+        while j < k
+          acc = acc &+ (ar[j].to_i32 &* x_ptr[j].to_i32)
+          j += 1
+        end
+        y_ptr[r] = acc
+        r += 1
+      end
+    end
+
+    # `gemv_u8_i8_i32` on DotProd without I8MM (`Auto` from
+    # `NEON_GEMV_EXT_MIN` columns, explicit backends at every `k`), out of
+    # line for the reason above. The 4-row kernel returns biased sums
+    # (`sum((a - 128) * x)` over its columns), so `128 * sum(x)` over the
+    # same columns is added to each, computed once per call.
+    @[NoInline]
+    private def self.gemv_u8_i8_i32_neon_dotprod(
+      y_ptr : Pointer(Int32),
+      a_ptr : Pointer(UInt8),
+      x_ptr : Pointer(Int8),
+      m : Int32,
+      k : Int32,
+    ) : Nil
+      k64 = k.to_i64
+      vl = (k & ~15).to_i64
+      bias = 0_i32
+      j = 0
+      while j < vl
+        bias = bias &+ x_ptr[j].to_i32
+        j += 1
+      end
+      bias = bias &* 128
+      out4 = StaticArray(Int32, 4).new(0_i32)
+
+      r = 0
+      while r + 4 <= m
+        a0 = a_ptr + r.to_i64 * k64
+        a1 = a0 + k64
+        a2 = a1 + k64
+        a3 = a2 + k64
+        # Writes all four sums when `vl > 0`; given 0 (an explicit backend
+        # below 16 columns) it writes nothing, `out4` stays zero, and so does
+        # `bias`.
+        SIMD::ARM::NEONQuant.gemv4_u8_i8_neon_dotprod(a0, a1, a2, a3, x_ptr, vl, out4.to_unsafe)
+        s0 = out4[0] &+ bias
+        s1 = out4[1] &+ bias
+        s2 = out4[2] &+ bias
+        s3 = out4[3] &+ bias
+        j = vl.to_i32
+        while j < k
+          xv = x_ptr[j].to_i32
+          s0 = s0 &+ (a0[j].to_i32 &* xv)
+          s1 = s1 &+ (a1[j].to_i32 &* xv)
+          s2 = s2 &+ (a2[j].to_i32 &* xv)
+          s3 = s3 &+ (a3[j].to_i32 &* xv)
+          j += 1
+        end
+        y_ptr[r] = s0
+        y_ptr[r + 1] = s1
+        y_ptr[r + 2] = s2
+        y_ptr[r + 3] = s3
+        r += 4
+      end
+
+      while r < m
+        ar = a_ptr + r.to_i64 * k64
+        # As in the I8MM path: rows shorter than the dot kernel's 64-byte
+        # minimum keep the widening kernel (Phase B form 13).
+        acc, done = if k >= NEON_DOT_EXT_MIN
+                      SIMD::ARM::NEONQuant.dot_u8_i8_neon_dotprod(ar, x_ptr, k)
                     else
                       SIMD::ARM::NEONQuant.dot_u8_i8_neon(ar, x_ptr, k)
                     end

@@ -138,7 +138,56 @@ What this table shows:
   elements up, over five more interleaved runs.
 - GitHub's `macos-15` runners (Apple M1) have DotProd but no I8MM: there
   `dot_i8_i8` takes the `sdot` kernel, and `dot_u8_i8` and `gemv_u8_i8_i32`
-  keep the widening kernels.
+  now take a biased `sdot` kernel (below).
+
+### Without I8MM, and without DotProd
+
+On a chip with DotProd but not I8MM, `dot_u8_i8` and `gemv_u8_i8_i32` run
+`sdot` on their `UInt8` lanes flipped by `^ 0x80` (`x - 128` read as `Int8`),
+then add back `128 * sum` of the `Int8` operand. For gemv that sum is
+computed once per call. On a chip with neither, the widening kernels run;
+`dot_u8_i8_neon` and `dot_i8_i8_neon` now take 32 bytes per iteration into
+eight accumulators from 64 bytes.
+
+Measured on the M5 Pro, with the features masked by `SIMD_DISABLE_FEATURES`.
+Each cell is a median of 11 interleaved rounds through the public API, in ns
+per call. `Scalar` comes from the same run as `Auto`. Other processes kept
+about eight cores busy, so differences under about 10% are noise.
+
+| Size | Op | Mask | Scalar | Auto | Auto / Scalar |
+| --- | --- | --- | ---: | ---: | ---: |
+| 64 elements | `dot_u8_i8` | `i8mm` | 7.7 | 4.6 | 0.60 |
+| 1 Ki elements | `dot_u8_i8` | `i8mm` | 73.0 | 18.6 | 0.26 |
+| 1 Mi elements | `dot_u8_i8` | `i8mm` | 73,015 | 19,679 | 0.27 |
+| 64 x 64 | `gemv_u8_i8_i32` | `i8mm` | 270.4 | 54.1 | 0.20 |
+| 64 x 16,384 | `gemv_u8_i8_i32` | `i8mm` | 57,758 | 10,981 | 0.19 |
+| 1 Ki elements | `dot_u8_i8` | `i8mm,dotprod` | 69.7 | 37.8 | 0.54 |
+| 1 Mi elements | `dot_u8_i8` | `i8mm,dotprod` | 66,435 | 33,618 | 0.51 |
+| 1 Ki elements | `dot_i8_i8` | `i8mm,dotprod` | 33.6 | 34.1 | 1.01 |
+| 1 Mi elements | `dot_i8_i8` | `i8mm,dotprod` | 35,420 | 33,552 | 0.95 |
+| 64 x 16,384 | `gemv_u8_i8_i32` | `i8mm,dotprod` | 62,129 | 47,249 | 0.76 |
+
+What this table shows:
+
+- **The biased `sdot` kernel costs about as much as `usdot`.** It adds one
+  `eor` and one `sdot` (for the sum) per 16 bytes. Called directly, it took
+  18.6 µs at 1 Mi against the I8MM kernel's 18.4. The old widening kernel
+  took 94.5 µs, and the `Scalar` loop 73.5.
+- **The gemv kernel is slower than the I8MM one while the matrix is in
+  cache**, because each row block needs its own `eor`. Through the API it
+  took 1.2x I8MM's time at 64 x 64 (54.1 against 45.1 ns) and 1.26x at
+  64 x 1,024. Called directly, at 64 x 1,024, it took 1.55x. At 1 MiB
+  (64 x 16,384) memory sets the pace, and both took about 11 µs. Called
+  directly, it is 2.1x as fast as the widening gemv there.
+- **The widening kernels no longer lose to the `Scalar` loop at large
+  sizes.** Called directly, the eight-accumulator `dot_u8_i8_neon` took
+  36.2 µs at 1 Mi, against 96.5 µs before and 74.1 µs for `Scalar`. Up to
+  128 bytes it stays within 0.2 ns of the two-accumulator version.
+  `dot_i8_i8` now matches LLVM's own loop at large sizes, where it was 2.8x
+  slower.
+- **Short inputs still favour the loop for `Int8 x Int8`.** From 16 to 63
+  bytes, `Auto` runs the widening kernel there and took about 1.15x
+  `Scalar`'s time at every mask (TRIAGE P2).
 
 ## Kernels vs LLVM auto-vectorization (`tools/bench_vs_autovec.cr`)
 
