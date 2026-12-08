@@ -24,9 +24,11 @@ crystal run --release tools/bench_vs_autovec.cr  # kernels vs a plain auto-vecto
 | LLVM | 15.0.7 |
 | Build | `--release` (the same LLVM pipeline for kernels and baselines) |
 
-These numbers describe this machine only. x86-64 (SSE2/SSE4.1/AVX2/AVX-512)
-was **not** measured here; run the same two commands on the target CPU before
-making a decision, and record a new environment header when you do.
+These numbers describe this machine only. The x86-64 numbers (SSE2 to
+AVX-512) are from GitHub's runners, with their own environment table, in
+[x86-64 on CI runners](#x86-64-on-ci-runners-examplesbenchmarkcr-toolsbench_vs_autoveccr);
+run the same two commands on the target CPU before making a decision, and
+record a new environment header when you do.
 
 ## Methodology
 
@@ -258,3 +260,111 @@ softmax, which runs it between NEON passes over the same freshly written
 elements, slowed by up to 1.9 times (21.1 to 40.0 ns at 3 elements on a V3),
 hence the 16-element threshold. S1 also measured SVE kernels for softmax's
 other four passes; none beat NEON, and PLAN.md D12 records the numbers.
+
+## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
+
+These numbers come from GitHub's `ubuntu-latest` runners, not the machine
+above: run 48157011541, from the `scratch/x86-bench` branch (commit
+`5c3f77b`), which never lands. Each job built both programs in release
+with Crystal 1.22.3 (LLVM 22.1.3) and ran them three times. Each cell is
+the median of the three runs, and each run reports a median of five samples.
+
+The runners are 4-vCPU VMs on shared hosts. At 1 KiB and above, a cell's
+three runs spanned 1-3% at the median. At the 90th percentile they spanned
+9-11% on Zen 4 and 22% on the Xeon. Smaller cells move more: on the Xeon one
+`Auto` cell measured 8.2 ns in one run and 12.2 ns in the other two. Read
+only large ratios.
+
+| Field | Zen 4 | Granite Rapids |
+| --- | --- | --- |
+| CPU | AMD EPYC 9V74 (Azure) | Intel Xeon 6975P-C (AWS) |
+| ISA detected | AVX2, FMA, AVX-512 with VNNI, VBMI2, BITALG/VPOPCNTDQ, BF16, GFNI, VPCLMULQDQ; no AVX-VNNI, no AVX512-FP16 | the same plus AVX-VNNI and AVX512-FP16 |
+| L1 data cache | 32 KiB | 48 KiB |
+| OS | Linux 7.0 (Azure kernel) | Linux 7.0 (AWS kernel) |
+| Crystal | 1.22.3, LLVM 22.1.3 | 1.22.3, LLVM 22.1.3 |
+
+Four jobs drew three Zen 4 VMs and one Granite Rapids. Two of the Zen 4 VMs
+agreed within 1% at the median cell, and the tables show one of them. The
+third reported a Zen 3 feature set: no AVX-512, no GFNI, but VPCLMULQDQ. Its
+hypervisor masks those features, because `SIMD::CPU` reads GFNI straight
+from CPUID. Each column is an explicit backend, except `Auto`; ns per call,
+lower is better.
+
+### Byte search and counting
+
+| CPU | Buffer | Op | Auto | Scalar | SSE2 | SSE41 | AVX2 | AVX512 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zen 4 | 15 B | find last | 7.8 | 10.2 | 11.2 | 11.5 | 12.8 | 12.6 |
+| Zen 4 | 15 B | count | 12.0 | 14.2 | 21.8 | 22.1 | 16.4 | 16.2 |
+| Zen 4 | 64 B | find last | 8.4 | 23.6 | 11.6 | 10.7 | 10.5 | 10.4 |
+| Zen 4 | 64 B | count | 7.0 | 45.9 | 10.0 | 10.3 | 10.0 | 9.8 |
+| Zen 4 | 1 KiB | find last | 17.4 | 292.0 | 62.9 | 63.6 | 19.8 | 19.8 |
+| Zen 4 | 1 KiB | count | 14.5 | 570.0 | 104.8 | 104.2 | 17.3 | 17.1 |
+| Zen 4 | 1 MiB | find last | 17,962 | 287,212 | 64,382 | 64,292 | 17,923 | 17,930 |
+| Zen 4 | 1 MiB | count | 14,135 | 573,063 | 105,382 | 105,261 | 14,245 | 14,082 |
+| Xeon | 15 B | find last | 9.4 | 10.9 | 10.9 | 11.2 | 11.7 | 11.8 |
+| Xeon | 15 B | count | 7.7 | 10.8 | 25.5 | 16.9 | 9.8 | 9.7 |
+| Xeon | 64 B | find last | 6.1 | 30.5 | 7.5 | 7.3 | 7.8 | 7.9 |
+| Xeon | 64 B | count | 5.4 | 37.5 | 8.8 | 8.8 | 6.3 | 6.5 |
+| Xeon | 1 KiB | find last | 24.4 | 281.4 | 83.8 | 83.4 | 16.7 | 15.8 |
+| Xeon | 1 KiB | count | 16.6 | 412.2 | 92.5 | 93.9 | 15.0 | 17.9 |
+| Xeon | 1 MiB | find last | 13,133 | 273,300 | 73,162 | 73,144 | 13,098 | 13,091 |
+| Xeon | 1 MiB | count | 13,486 | 409,052 | 91,452 | 91,746 | 13,953 | 14,889 |
+
+### 8-bit dot products and GEMV
+
+| CPU | Size | Op | Auto | Scalar | SSE2 | SSE41 | AVX2 | AVX512 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zen 4 | 64 | `dot_u8_i8` | 11.1 | 13.2 | 12.2 | 11.3 | 11.6 | 10.9 |
+| Zen 4 | 1 Ki | `dot_u8_i8` | 12.2 | 167.0 | 77.7 | 78.8 | 27.4 | 12.3 |
+| Zen 4 | 1 Mi | `dot_u8_i8` | 21,576 | 161,200 | 71,981 | 72,282 | 24,823 | 21,592 |
+| Zen 4 | 64 | `dot_i8_i8` | 12.2 | 14.9 | 12.5 | 12.2 | 12.4 | 11.8 |
+| Zen 4 | 1 Ki | `dot_i8_i8` | 16.3 | 200.4 | 78.3 | 79.8 | 28.2 | 16.5 |
+| Zen 4 | 1 Mi | `dot_i8_i8` | 21,628 | 196,527 | 72,233 | 72,144 | 24,710 | 21,577 |
+| Zen 4 | 64 x 64 | `gemv_u8_i8_i32` | 111.6 | 500.2 | 221.8 | 222.0 | 141.5 | 110.9 |
+| Zen 4 | 64 x 1,024 | `gemv_u8_i8_i32` | 593.0 | 6,782 | 2,354 | 2,356 | 1,285 | 594.3 |
+| Zen 4 | 64 x 16,384 | `gemv_u8_i8_i32` | 12,922 | 109,397 | 37,314 | 37,433 | 19,969 | 12,804 |
+| Xeon | 64 | `dot_u8_i8` | 5.3 | 11.2 | 9.6 | 10.6 | 6.5 | 6.4 |
+| Xeon | 1 Ki | `dot_u8_i8` | 12.2 | 171.1 | 69.4 | 68.6 | 12.0 | 9.1 |
+| Xeon | 1 Mi | `dot_u8_i8` | 32,142 | 172,804 | 67,396 | 66,920 | 30,698 | 28,322 |
+| Xeon | 64 | `dot_i8_i8` | 7.6 | 12.7 | 9.9 | 10.0 | 6.9 | 7.8 |
+| Xeon | 1 Ki | `dot_i8_i8` | 13.5 | 184.0 | 77.5 | 78.9 | 17.5 | 13.9 |
+| Xeon | 1 Mi | `dot_i8_i8` | 30,908 | 186,949 | 76,214 | 76,298 | 35,900 | 30,157 |
+| Xeon | 64 x 64 | `gemv_u8_i8_i32` | 104.7 | 505.5 | 207.0 | 207.9 | 104.3 | 104.3 |
+| Xeon | 64 x 1,024 | `gemv_u8_i8_i32` | 452.7 | 7,324 | 2,747 | 2,727 | 613.4 | 459.9 |
+| Xeon | 64 x 16,384 | `gemv_u8_i8_i32` | 7,945 | 117,205 | 42,493 | 42,414 | 10,723 | 7,442 |
+
+`tools/bench_vs_autovec.cr`, kernel speedup over a plain loop LLVM
+vectorizes itself (medians of three runs):
+
+| CPU | Elements | `count_byte` | `add_u8` | `dot_f32` |
+| --- | ---: | ---: | ---: | ---: |
+| Zen 4 | 4,096 | 28.1x | 33.5x | 21.0x |
+| Zen 4 | 1,048,576 | 25.5x | 15.2x | 10.0x |
+| Xeon | 4,096 | 23.7x | 26.1x | 20.7x |
+| Xeon | 1,048,576 | 25.8x | 4.5x | 2.3x |
+
+What these show:
+
+- **The vector kernels win by 15-33x from 1 KiB.** At 1 KiB, the AVX2
+  kernels run `count` 27-33x faster than `Scalar` and `find last` 15-17x.
+  SSE2 runs them 3.4-5.4x faster. At 1 MiB AVX2 and AVX-512 stream at
+  59-80 GB/s.
+- **AVX-512 adds nothing to byte search.** From 64 B up, `AVX512` and `AVX2`
+  are within 2% of each other on Zen 4. On the Xeon they are within 20%,
+  in either direction.
+- **AVX512-VNNI is where AVX-512 pays.** On Zen 4, which has no AVX-VNNI,
+  `AVX2` runs the widening `vpmaddubsw` kernels. There `AVX512` is 2.2x as
+  fast for `dot_u8_i8` at 1 Ki elements and for gemv at 64 x 1,024, and 1.7x
+  for `dot_i8_i8`. On the Xeon, `AVX2` is already AVX-VNNI, and `AVX512` is
+  1.3x as fast.
+- **At 1 Mi elements the dot products run at memory speed.** Their two
+  operands are 2 MiB. On Zen 4, `AVX512` and `Auto` are equal there, and
+  `AVX2` is within 15%.
+- **Below 64 elements `Auto` runs the scalar loop on these CPUs.** The
+  AVX512-VNNI kernels start at 64 elements. On the Xeon, explicit `AVX2`
+  (AVX-VNNI, which starts at 32) took 0.69-0.84 of `Auto`'s time at 32-47
+  elements in every run. `docs/TRIAGE.md` lists this.
+- **At 15 bytes `Auto` beat every explicit backend for byte search**,
+  explicit `Scalar` included: by 1.5-2.4 ns over the fastest of them on both CPUs. The difference is
+  in the dispatch path, not the kernel; it has not been investigated.
