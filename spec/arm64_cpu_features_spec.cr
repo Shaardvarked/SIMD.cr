@@ -98,8 +98,9 @@ describe "SIMD::CPU AArch64 features" do
         # Apple Silicon does not implement SVE/SVE2.
         hw.sve?.should be_false
         hw.sve2?.should be_false
-      {% elsif !flag?(:linux) %}
-        # Windows / BSD / other AArch64 OSes retain baseline NEON only.
+      {% elsif !flag?(:linux) && !flag?(:win32) %}
+        # BSD and other AArch64 OSes retain baseline NEON only; Linux (HWCAP)
+        # and Windows (IsProcessorFeaturePresent) report the optional features.
         hw.dotprod?.should be_false
         hw.i8mm?.should be_false
         hw.sve?.should be_false

@@ -115,21 +115,6 @@ accumulation order differs. A new tier's kernels must also report under
 `gemm` at a few sizes and the decision, positive or negative, is recorded in
 `docs/BENCHMARKS.md` and `docs/TECH_DEBT.md`.
 
-### P2-B3. AArch64 feature detection on Windows
-
-`SIMD::CPU` detects DotProd, I8MM, PMULL, FP16 and BF16 only on Linux (HWCAP)
-and macOS (sysctl); other AArch64 OSes keep baseline NEON. Crystal ships
-official Windows ARM64 builds, so there the shard runs NEON-only kernels: no
-PMULL CRC32C, no native BF16, no `sdot`/`usdot` quant. Reproduction:
-`grep -n 'Windows / BSD' src/simd/runtime/cpu.cr`.
-
-**Fix.** Query `IsProcessorFeaturePresent` (e.g.
-`PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE` for DotProd); a feature Windows exposes
-no flag for stays off. Add a Windows ARM64 runner to CI.
-
-**Done when:** a Windows ARM64 CI job runs the suite and records the detected
-features, as the Linux and macOS ARM64 jobs do.
-
 ## P3 — Trigger-based, do not start early
 
 - **Generate per-tier kernels from one op spec** instead of hand-writing each

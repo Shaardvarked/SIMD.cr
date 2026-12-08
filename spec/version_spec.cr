@@ -1,7 +1,9 @@
 require "./spec_helper"
 
+# A Windows checkout may convert line endings to CRLF; `$` in a multiline
+# regex does not match before "\r", so the docs are read with LF endings.
 private def repo_file(path : String) : String
-  File.read(File.join(__DIR__, "..", path))
+  File.read(File.join(__DIR__, "..", path)).gsub("\r\n", "\n")
 end
 
 # Every place that states the current release must move with SIMD::VERSION, so

@@ -67,7 +67,7 @@ Every `SIMD::Backend` has a tier (`SIMD::CPU.tier`), and every operation, ready-
 | x86-64 | `AVX2` | 3 | AVX2 | AVX, AVX2, FMA, F16C, BMI1, BMI2, LZCNT; AVX-VNNI; VEX-encoded VPCLMULQDQ and GFNI |
 | x86-64 | `AVX512` | 4 | AVX-512 F/BW/DQ/VL, AVX2 | AVX-512 F/BW/DQ/VL/CD and every EVEX extension: VNNI, VBMI, VBMI2, VPOPCNTDQ/BITALG, BF16, FP16, VPCLMULQDQ, GFNI |
 | AArch64 | `NEON` | 1 | NEON | NEON, DotProd, I8MM, FP16, BF16, PMULL |
-| AArch64 | `SVE` | 2 | SVE (reported by Linux; macOS has none) | SVE, SVE2 and SVE2's optional extensions |
+| AArch64 | `SVE` | 2 | SVE (reported by Linux or Windows; macOS has none) | SVE, SVE2 and SVE2's optional extensions |
 | any | `Auto` | 4 on x86-64, 2 on AArch64 | always | every tier above, with the size policies |
 
 The tiers are this library's own. They follow the order of the x86-64 microarchitecture levels but are not the psABI levels: `supported?` checks less than a level requires, and the levels do not place the optional extensions. Each operation's **Accelerated ISA Tiers** column below lists its kernels (for `compile_family`, see [OPS.md](OPS.md#tier-selection--dispatch-rules-compile_family)), and `SIMD_TRACE_DISPATCH=1` prints the kernel each call ran ([README](../README.md#tracing-which-kernel-runs-simd_trace_dispatch)). `SIMD.supported_backends` lists the explicit backends a CPU accepts in this table's order.
