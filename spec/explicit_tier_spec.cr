@@ -1059,7 +1059,9 @@ end
 # kernel by CPU alone and then runs it only from one block of that kernel's
 # width, so on Auto a shorter input runs Scalar, not a narrower kernel
 # (select-then-guard). The 8-bit dot products and gemv run AVX512-VNNI from
-# 64 bytes (gemv: columns), AVX-VNNI from 32, AVX2 from 16 and SSE2 from 8.
+# 64 bytes (gemv: columns), AVX-VNNI from 32, AVX2 from 16 and SSE2 from 8,
+# except that the dot products run AVX512-VNNI from 16 bytes, as one masked
+# block below 64.
 # quantize_sym_f32_to_i8's max-abs pass and dequantize_sym_i8_to_f32 run
 # AVX-512F from 16 elements, AVX2 from 8 and SSE2 from 4; its quantize pass
 # runs every tier from 16. On AArch64 Auto chooses by length first: FEAT_I8MM
@@ -1073,9 +1075,9 @@ end
 # operation returns before dispatch on empty input (gemv: when `k` is 0). An
 # event's `n` is the length, or `k` for gemv. `quantize_sym_f32_to_i8` reports
 # each pass, `/max_abs` then `/quantize`.
-private def quant_dot_rungs(exts : Array({String, Proc(Bool)}), ext_w : Int32, ext_min : Int32) : Array(ExplicitTier::Rung)
+private def quant_dot_rungs(exts : Array({String, Proc(Bool)}), ext_w : Int32, ext_min : Int32, avx512_min : Int32 = 64) : Array(ExplicitTier::Rung)
   [
-    ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? }, 64, auto_min: 64),
+    ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? }, 64, auto_min: avx512_min),
     # AVX-VNNI: VEX-encoded vpdpbusd, a tier-3 feature (D4).
     ExplicitTier::Rung.new("avx_vnni", 3, -> { SIMD::CPU.avx_vnni? }, 32, auto_min: 32),
     ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 16, auto_min: 16),
@@ -1128,11 +1130,11 @@ private def quant_rows : Array(ExplicitTier::OpRow)
   dotprod = -> { SIMD::CPU.dotprod? }
   u8i8 = [{"neon_i8mm", i8mm}, {"neon_dotprod", dotprod}]
   [
-    ExplicitTier::OpRow.new("Quant.dot_u8_i8", quant_dot_rungs(u8i8, 64, 64), ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTier::OpRow.new("Quant.dot_u8_i8", quant_dot_rungs(u8i8, 64, 64, 16), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.dot_u8_i8(quant_u8(n), quant_i8(n), backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
-    ExplicitTier::OpRow.new("Quant.dot_i8_i8", quant_dot_rungs([{"neon_dotprod", dotprod}], 64, 64), ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTier::OpRow.new("Quant.dot_i8_i8", quant_dot_rungs([{"neon_dotprod", dotprod}], 64, 64, 16), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.dot_i8_i8(quant_i8(n), quant_i8(n, 59), backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),

@@ -254,7 +254,7 @@ jobs:
           fi
           X86_DISASM="${{ runner.temp }}/track4-guards/guards.disasm"
           "$LLVM_OBJDUMP" -d "${{ runner.temp }}/track4-guards/guards" > "$X86_DISASM"
-          for insn in vcvtph2ps vdpbf16ps vpopcntq vpopcntb vfmaddsub231ps vzeroupper; do
+          for insn in vcvtph2ps vdpbf16ps vpopcntq vpopcntb vfmaddsub231ps vpdpbusd vzeroupper; do
             if ! grep -qE "\b${insn}\b" "$X86_DISASM"; then
               echo "ERROR: Missing expected x86-64 Track 4 instruction: ${insn}" >&2
               exit 1

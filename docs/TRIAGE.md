@@ -51,7 +51,7 @@ dispatch trace (P1-2) landed in Phase B (B0 to B17), recorded in `CHANGELOG.md`.
 
 | Item | Evidence / location | Fix |
 | --- | --- | --- |
-| `Auto` skips AVX-VNNI below 64 elements on CPUs with both VNNI kinds | `dot_u8_i8`/`dot_i8_i8` resolve to the AVX512-VNNI kernels, which start at 64 elements; below that `Auto` runs the scalar loop. On a Xeon 6975P-C, explicit `AVX2` (AVX-VNNI, from 32) took 0.69-0.84 of `Auto`'s time at 32-47 elements (`docs/BENCHMARKS.md`, x86-64 on CI runners). Zen 4 has no AVX-VNNI | Under `Auto`, run the AVX-VNNI kernel from 32 elements where AVX512-VNNI's floor is not met; measure on a Sapphire Rapids or later runner |
+| `gemv_u8_i8_i32` leaves partial column blocks to scalar code | With AVX512-VNNI, the 4-row kernel and the one-row dot kernel stop at `k & ~63`, and their last `k % 64` columns run as a scalar loop, four rows at a time; below 64 columns `Auto` runs no vector kernel. On AArch64 the same holds for the last `k % 16` columns. The dot products finish both cases with one masked block (`DOT_MASKED_MIN` in `src/simd/quant.cr`; `docs/BENCHMARKS.md`) | A masked tail for the 4-row kernels, `vmovdqu8` under a `k` mask on AVX-512 and the overlapping block with a table mask on NEON; measure on CI's Zen 4, Zen 5, Granite Rapids and Neoverse runners |
 
 ## P2-B — AArch64 extensions the hardware has but the library does not use
 

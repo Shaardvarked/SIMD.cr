@@ -118,16 +118,16 @@ module SIMD::X86::Quant
   # Tails: the last `len % 64` bytes of a dot product
   # =========================================================================
   #
-  # The two kernels above stop at `len & ~63`. When at least one 64-byte
-  # block ran and `r` bytes (1 to 63) remain, `SIMD::Quant` calls one of
-  # these with `a` and `b` at the first of them: one 64-byte block loaded by
-  # `vmovdqu8` under a zeroing mask of the low `r` bits (`bzhi` of all ones).
-  # The bytes past the `r` load as 0, and a 0 byte adds 0 to every
-  # `vpdpbusd` sum: in `dot_i8_i8` the `b` operand is 0 there, so its lanes
-  # drop out of both the biased sum and `128 * sum(b)`. AVX-512 suppresses
-  # faults on masked-out bytes, so the block may reach past the slice into
-  # an unmapped page. One block replaces a scalar loop of up to 63
-  # multiply-adds.
+  # The two kernels above stop at `len & ~63`. When `r` bytes remain after
+  # them, or make up the whole input, and `r` is from `DOT_MASKED_MIN` (16)
+  # to 63, `SIMD::Quant` calls one of these with `a` and `b` at the first of
+  # them: one 64-byte block loaded by `vmovdqu8` under a zeroing mask of the
+  # low `r` bits (`bzhi` of all ones). The bytes past the first `r` load as
+  # 0, and a 0 byte adds 0 to every `vpdpbusd` sum: in `dot_i8_i8` the `b`
+  # operand is 0 there, so its lanes drop out of both the biased sum and
+  # `128 * sum(b)`. AVX-512 suppresses faults on masked-out bytes, so the
+  # block may reach past the slice into an unmapped page. One block replaces
+  # a scalar loop of up to 63 multiply-adds.
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vnni,+bmi2")]
   def self.dot_u8_i8_tail_avx512_vnni(a : Pointer(UInt8), b : Pointer(Int8), r : Int32) : Int32

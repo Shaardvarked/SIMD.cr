@@ -7,6 +7,7 @@
 #             SIMD.jaccard_bits (Bytes & Slice(UInt64)), SIMD.tanimoto_distance_bits (Bytes & Slice(UInt64))
 #             SIMD::Complex (mul_f32, mul_conj_f32, magnitude_sq_f32, mul_f64, mul_conj_f64, magnitude_sq_f64)
 #             including 3-arena out-of-place and in-place (dst == a, dst == b, dst == a == b)
+#   - Wave 5: SIMD::Quant (dot_u8_i8, dot_i8_i8) at every partial 64-byte block
 #
 # All slices abut PROT_NONE on both :left and :right edges using 3 independent GuardArenas,
 # with canary-tail checks on every write buffer and 3 must-fault SIGSEGV controls.
@@ -627,6 +628,40 @@ require "../src/simd"
             (pairs + extra).times { |i| gmag64_wide[i] = f64_canary }
             SIMD::Complex.magnitude_sq_f64(gmag64_wide[0, pairs], ga64, backend: backend)
             extra.times { |j| raise "Complex.magnitude_sq_f64 canary clobbered n=#{len} #{backend}" unless gmag64_wide[pairs + j] == f64_canary }
+            assertions += 1
+          end
+        end
+      end
+
+      # --- Wave 5: SIMD::Quant dot products ---
+      # Every length to 136 puts each partial 64-byte block alone and after
+      # one full block. The AVX512-VNNI dot products load a whole 64-byte
+      # block under a byte mask there, so at the :right edge the bytes masked
+      # off lie in the protected page; on AArch64 the tail block overlaps the
+      # summed bytes instead and must end at the slice's end.
+      quant_lengths = (0..136).to_a + [191, 192, 193, 255, 256, 257, 1000]
+      quant_lengths.each do |len|
+        ref_u8 = Slice(UInt8).new(len) { |i| (i &* 73 &+ 19).to_u8! }
+        ref_a = Slice(Int8).new(len) { |i| (i &* 151 &+ 7).to_i8! }
+        ref_b = Slice(Int8).new(len) { |i| (i &* 29 &+ 101).to_i8! }
+        want_u8i8 = SIMD::Quant.dot_u8_i8(ref_u8, ref_b, backend: SIMD::Backend::Scalar)
+        want_i8i8 = SIMD::Quant.dot_i8_i8(ref_a, ref_b, backend: SIMD::Backend::Scalar)
+
+        {:left, :right}.each do |edge|
+          g_u8 = arena_a.slice(UInt8, len, edge)
+          g_a = arena_b.slice(Int8, len, edge)
+          g_b = arena_c.slice(Int8, len, edge)
+          ref_u8.copy_to(g_u8)
+          ref_a.copy_to(g_a)
+          ref_b.copy_to(g_b)
+
+          backends.each do |backend|
+            got = SIMD::Quant.dot_u8_i8(g_u8, g_b, backend: backend)
+            raise "Quant.dot_u8_i8 mismatch n=#{len} #{edge} #{backend}: got=#{got} want=#{want_u8i8}" unless got == want_u8i8
+            assertions += 1
+
+            got = SIMD::Quant.dot_i8_i8(g_a, g_b, backend: backend)
+            raise "Quant.dot_i8_i8 mismatch n=#{len} #{edge} #{backend}: got=#{got} want=#{want_i8i8}" unless got == want_i8i8
             assertions += 1
           end
         end

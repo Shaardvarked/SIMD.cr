@@ -59,6 +59,15 @@ module SIMD::Quant
   # :nodoc:
   private NEON_GEMV_EXT_MIN = 32
 
+  # The fewest bytes the AVX512-VNNI dot products sum as one masked 64-byte
+  # block: a whole input below 64 bytes, or what is left after the 64-byte
+  # blocks. Fewer bytes run the scalar loop, which on CI's Zen 4, Zen 5 and
+  # Granite Rapids runners was as fast or faster below 16 bytes and slower
+  # from 16 (docs/BENCHMARKS.md). Explicit `AVX512` uses the same floor,
+  # as every kernel leaves its last partial block to the scalar loop.
+  # :nodoc:
+  private DOT_MASKED_MIN = 16
+
   # Selects the 8-bit dot-product kernel set by CPU alone: the best at or
   # below `backend`'s tier whose features hold (docs/PLAN.md D4).
   # AVX-VNNI belongs to `AVX2`'s tier, DotProd and I8MM to `NEON`'s.
@@ -124,12 +133,13 @@ module SIMD::Quant
   end
 
   # The length from which a dot-product kernel set does any work: one block
-  # of its main loop (gemv: of columns). The DotProd/I8MM sets need none,
-  # because `Auto` selects them only from `NEON_DOT_EXT_MIN` or
-  # `NEON_GEMV_EXT_MIN`.
-  private def self.dot_min(tier : Int32) : Int32
+  # of its main loop (gemv: of columns). The dot products pass
+  # `DOT_MASKED_MIN` as `avx512_min`, because they start AVX512-VNNI with a
+  # masked block. The DotProd/I8MM sets need none, because `Auto` selects
+  # them only from `NEON_DOT_EXT_MIN` or `NEON_GEMV_EXT_MIN`.
+  private def self.dot_min(tier : Int32, avx512_min : Int32 = 64) : Int32
     case tier
-    when TIER_AVX512_VNNI     then 64
+    when TIER_AVX512_VNNI     then avx512_min
     when TIER_AVX_VNNI        then 32
     when TIER_AVX2, TIER_NEON then 16
     when TIER_SSE2            then 8
@@ -157,10 +167,10 @@ module SIMD::Quant
   # `neon_ext` from `ext_min` and runs the set from one block (`dot_min`),
   # Scalar below it, not a narrower set; explicit backends run it at every
   # length (docs/PLAN.md D4). Yields the set's suffix, then returns the set.
-  private def self.dot_select(len : Int32, backend : SIMD::Backend, neon_ext : Int32, ext_min : Int32, &) : Int32
+  private def self.dot_select(len : Int32, backend : SIMD::Backend, neon_ext : Int32, ext_min : Int32, avx512_min : Int32 = 64, &) : Int32
     exact = !backend.auto?
     tier = resolve_dot_tier(backend, (exact || len >= ext_min) ? neon_ext : TIER_NEON)
-    tier = TIER_SCALAR unless exact || len >= dot_min(tier)
+    tier = TIER_SCALAR unless exact || len >= dot_min(tier, avx512_min)
     yield tier_suffix(tier)
     tier
   end
@@ -170,9 +180,9 @@ module SIMD::Quant
   # name. The dot kernels return a sum and gemv rows of them, so the event
   # has no `done`, and the work runs inline after it.
   @[NoInline]
-  private def self.dot_select_traced(op : String, len : Int32, backend : SIMD::Backend, neon_ext : Int32, ext_min : Int32) : Int32
+  private def self.dot_select_traced(op : String, len : Int32, backend : SIMD::Backend, neon_ext : Int32, ext_min : Int32, avx512_min : Int32 = 64) : Int32
     ran = "scalar"
-    tier = dot_select(len, backend, neon_ext, ext_min) { |kernel| ran = kernel }
+    tier = dot_select(len, backend, neon_ext, ext_min, avx512_min) { |kernel| ran = kernel }
     SIMD::CPU.trace_dispatch(op, len, backend, ran)
     tier
   end
@@ -244,7 +254,7 @@ module SIMD::Quant
     # `dot_select`. Routing every call through it cost up to 1.5 times
     # `main`'s time at 16 to 64 bytes on CI's runners (docs/PLAN.md D8).
     exact = !backend.auto?
-    tier = SIMD::CPU.trace? ? dot_select_traced("Quant.dot_u8_i8", len, backend, TIER_NEON_I8MM, NEON_DOT_EXT_MIN) : resolve_dot_tier(backend, (exact || len >= NEON_DOT_EXT_MIN) ? TIER_NEON_I8MM : TIER_NEON)
+    tier = SIMD::CPU.trace? ? dot_select_traced("Quant.dot_u8_i8", len, backend, TIER_NEON_I8MM, NEON_DOT_EXT_MIN, DOT_MASKED_MIN) : resolve_dot_tier(backend, (exact || len >= NEON_DOT_EXT_MIN) ? TIER_NEON_I8MM : TIER_NEON)
     acc = 0_i32
     done = 0
 
@@ -254,7 +264,9 @@ module SIMD::Quant
         if exact || len >= 64
           acc, done = SIMD::X86::Quant.dot_u8_i8_avx512_vnni(a_ptr, b_ptr, len)
           return acc if done == len
-          return acc &+ SIMD::X86::Quant.dot_u8_i8_tail_avx512_vnni(a_ptr + done, b_ptr + done, len &- done) if done > 0
+          return acc &+ SIMD::X86::Quant.dot_u8_i8_tail_avx512_vnni(a_ptr + done, b_ptr + done, len &- done) if len &- done >= DOT_MASKED_MIN
+        elsif len >= DOT_MASKED_MIN
+          return SIMD::X86::Quant.dot_u8_i8_tail_avx512_vnni(a_ptr, b_ptr, len)
         end
       when TIER_AVX_VNNI
         acc, done = SIMD::X86::Quant.dot_u8_i8_avx_vnni(a_ptr, b_ptr, len) if exact || len >= 32
@@ -306,7 +318,7 @@ module SIMD::Quant
     b_ptr = b.to_unsafe
     # Resolved inline as in `dot_u8_i8`, with each kernel's floor in its branch.
     exact = !backend.auto?
-    tier = SIMD::CPU.trace? ? dot_select_traced("Quant.dot_i8_i8", len, backend, TIER_NEON_DOTPROD, NEON_DOT_EXT_MIN) : resolve_dot_tier(backend, (exact || len >= NEON_DOT_EXT_MIN) ? TIER_NEON_DOTPROD : TIER_NEON)
+    tier = SIMD::CPU.trace? ? dot_select_traced("Quant.dot_i8_i8", len, backend, TIER_NEON_DOTPROD, NEON_DOT_EXT_MIN, DOT_MASKED_MIN) : resolve_dot_tier(backend, (exact || len >= NEON_DOT_EXT_MIN) ? TIER_NEON_DOTPROD : TIER_NEON)
     acc = 0_i32
     done = 0
 
@@ -316,7 +328,9 @@ module SIMD::Quant
         if exact || len >= 64
           acc, done = SIMD::X86::Quant.dot_i8_i8_avx512_vnni(a_ptr, b_ptr, len)
           return acc if done == len
-          return acc &+ SIMD::X86::Quant.dot_i8_i8_tail_avx512_vnni(a_ptr + done, b_ptr + done, len &- done) if done > 0
+          return acc &+ SIMD::X86::Quant.dot_i8_i8_tail_avx512_vnni(a_ptr + done, b_ptr + done, len &- done) if len &- done >= DOT_MASKED_MIN
+        elsif len >= DOT_MASKED_MIN
+          return SIMD::X86::Quant.dot_i8_i8_tail_avx512_vnni(a_ptr, b_ptr, len)
         end
       when TIER_AVX_VNNI
         acc, done = SIMD::X86::Quant.dot_i8_i8_avx_vnni(a_ptr, b_ptr, len) if exact || len >= 32

@@ -411,10 +411,72 @@ What these show:
 - **At 1 Mi elements the dot products run at memory speed.** Their two
   operands are 2 MiB. On Zen 4, `AVX512` and `Auto` are equal there, and
   `AVX2` is within 15%.
-- **Below 64 elements `Auto` runs the scalar loop on these CPUs.** The
-  AVX512-VNNI kernels start at 64 elements. On the Xeon, explicit `AVX2`
-  (AVX-VNNI, which starts at 32) took 0.69-0.84 of `Auto`'s time at 32-47
-  elements in every run. `docs/TRIAGE.md` lists this.
+- **Below 64 elements `Auto` ran the scalar loop on these CPUs.** In this
+  run the AVX512-VNNI kernels started at 64 elements. On the Xeon, explicit
+  `AVX2` (AVX-VNNI, which starts at 32) took 0.69-0.84 of `Auto`'s time at
+  32-47 elements in every run. A masked block now starts `Auto` at 16 (next
+  section).
 - **At 15 bytes `Auto` beat every explicit backend for byte search**,
   explicit `Scalar` included: by 1.5-2.4 ns over the fastest of them on both CPUs. The difference is
   in the dispatch path, not the kernel; it has not been investigated.
+
+### The last `len % 64` bytes, and inputs below 64: one masked block
+
+The AVX512-VNNI dot kernels stop at `len & ~63`, and `Auto` started them at
+64 bytes. So the last 1-63 bytes, or a whole input below 64 bytes, ran as a
+scalar loop. That loop cost more than the vector work: in run 48157011541
+above, `Auto` took 17.7 ns for a 127-element `dot_u8_i8` on the Xeon and
+7.9 ns at 128. Now, once 16 or more bytes are left, one 64-byte block
+finishes them: `vmovdqu8` loads it under a `k` mask of the bytes left, which
+zeroes the rest, and AVX-512 suppresses faults on the bytes masked off. Fewer
+than 16 bytes still run the scalar loop.
+
+Run 48173014644, from the `scratch/x86-bench` branch, compared four builds;
+the branch never lands. Each job ran the builds alternately seven times, and
+each cell is the median of the seven runs; each run reports a median of
+seven samples. The jobs drew two Xeon 6975P-C, two AMD EPYC 9V45 (Zen 5),
+one EPYC 9V74 (Zen 4) and one EPYC 7763 (Zen 3, without AVX-512). Each ratio
+is `Auto`'s time after over before, from one job per CPU; the second Xeon
+agreed within 0.07, the second Zen 5 within 0.16.
+
+| Length | Bytes past the last 64-byte block | Xeon `dot_u8_i8` | Xeon `dot_i8_i8` | Zen 5 `dot_u8_i8` | Zen 5 `dot_i8_i8` | Zen 4 `dot_u8_i8` | Zen 4 `dot_i8_i8` |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 16 | 0.73 | 0.73 | 0.85 | 0.91 | 0.85 | 0.80 |
+| 31 | 31 | 0.56 | 0.45 | 0.67 | 0.57 | 0.63 | 0.59 |
+| 48 | 48 | 0.51 | 0.47 | 0.54 | 0.57 | 0.67 | 0.60 |
+| 63 | 63 | 0.41 | 0.35 | 0.47 | 0.37 | 0.47 | 0.46 |
+| 64 | 0 | 1.00 | 1.11 | 0.85 | 0.96 | 1.00 | 1.10 |
+| 65 | 1 | 1.12 | 1.11 | 1.21 | 1.02 | 1.07 | 1.00 |
+| 79 | 15 | 1.25 | 0.91 | 1.03 | 1.00 | 1.10 | 0.95 |
+| 80 | 16 | 0.90 | 0.95 | 1.03 | 0.99 | 1.12 | 1.10 |
+| 95 | 31 | 0.69 | 0.62 | 0.74 | 0.66 | 0.84 | 0.82 |
+| 127 | 63 | 0.42 | 0.41 | 0.53 | 0.58 | 0.60 | 0.54 |
+| 128 | 0 | 1.09 | 1.04 | 0.92 | 0.99 | 1.03 | 0.97 |
+| 255 | 63 | 0.42 | 0.42 | 0.57 | 0.58 | 0.60 | 0.50 |
+| 256 | 0 | 1.05 | 0.99 | 0.98 | 0.89 | 0.93 | 0.93 |
+| 1000 | 40 | 0.63 | 0.69 | 0.70 | 0.67 | 0.74 | 0.66 |
+| 1024 | 0 | 1.02 | 0.92 | 0.98 | 0.90 | 1.10 | 0.94 |
+
+- **Below 64 bytes `Auto` takes 0.35-0.91 of its previous time.** One masked
+  block costs about the same at every length from 16 to 63: 4.9-5.1 ns on
+  the Xeon, where the scalar loop took 6.7-6.8 ns at 16 bytes and 12.1-14.2
+  ns at 63. On the Xeon this also beats explicit AVX-VNNI, which took
+  0.69-0.84 of the old `Auto` at 32-47 bytes in run 48157011541; the masked
+  block took 0.54-0.62 at 32 and 40.
+- **A remainder of 31 bytes or more takes 0.41-0.93.** At 16 bytes left the
+  block about breaks even (0.90-1.12 at 80 and 144 bytes), which is why it
+  starts there.
+- **Multiples of 64, and remainders below 16, run the same instructions as
+  before**, plus the compare of the bytes left against 16. They measured
+  0.85-1.26, which is within this harness's code-placement noise:
+  - On the Zen 3 runner, which has no AVX-512 and so runs none of this code,
+    `Auto` moved 0.77-1.10 between the same builds.
+  - At 65 and 79 bytes on the Xeon, a build that differed from this one only
+    below 64 bytes measured 0.88-1.02.
+  - So unchanged code measured up to 25% apart between builds whose
+    layouts differ.
+- **Two other designs were measured in the same run:**
+  - A masked block for every remainder, from 1 byte, took 1.10-1.28 at 65
+    bytes on all three CPUs. Below 16 bytes the scalar loop is cheaper.
+  - The 16-byte floor without the block below 64 bytes matched this design
+    above 64 bytes and left inputs below 64 to the scalar loop.
