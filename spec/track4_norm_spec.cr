@@ -713,7 +713,9 @@ describe SIMD::Math do
 
   {% if flag?(:x86_64) %}
     describe "SIMD_DISABLE_FEATURES fallback tiers" do
-      it "passes rmsnorm and layernorm under SIMD_DISABLE_FEATURES=avx512, fma, and avx512,fma" do
+      # Tagged `no-avx512-children`: its masks remove all of AVX-512, so the
+      # children run what a CPU without it runs; CI skips it under Intel SDE.
+      it "passes rmsnorm and layernorm under SIMD_DISABLE_FEATURES=avx512, fma, and avx512,fma", tags: "no-avx512-children" do
         next if ENV["TRACK4_NORM_SUBPROC"]? == "1"
         exe = Process.executable_path
         next unless exe

@@ -181,7 +181,9 @@ describe "SIMD::CPU AArch64 features" do
     end
   end
 
-  it "accepts AArch64 SIMD_DISABLE_FEATURES tokens in subprocesses" do
+  # Tagged `no-avx512-children`: the probe reads AArch64 features only;
+  # CI skips it under Intel SDE, where its build and runs are emulated.
+  it "accepts AArch64 SIMD_DISABLE_FEATURES tokens in subprocesses", tags: "no-avx512-children" do
     repo_root = File.expand_path("..", __DIR__)
     src_path = File.join(repo_root, "src")
     tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
