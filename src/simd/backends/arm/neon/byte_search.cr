@@ -877,17 +877,23 @@ module SIMD::ARM::NEON
   def self.find_any_nibble_verified(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
     return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < WIDTH
 
+    # One 16-byte block per step (label 1) up to the block ending at the input's
+    # end, which is taken last (label 3), so no scalar tail runs. A candidate byte is checked against
+    # the bitmap and the scan resumes after its block when none passes; the
+    # last block may then be scanned again from a candidate block before it,
+    # and its candidates there already failed and fail again.
     ptr = haystack.to_unsafe
-    limit = (haystack.size & ~15).to_i64
-    offset = 0_i64
-    while offset < limit
-      cur_offset = offset
-      next_offset = 0_i64
+    last = (haystack.size - WIDTH).to_i64
+    start = 0_i64
+    loop do
+      offset = 0_i64
       bits = 0_u64
       asm("ldr q1, [$4]
            ldr q2, [$5]
            movi v3.16b, #0x0f
            mov $0, $6
+           cmp $0, $3
+           b.hs 3f
            1:
            ldr q0, [$2, $0]
            and v4.16b, v0.16b, v3.16b
@@ -901,13 +907,22 @@ module SIMD::ARM::NEON
            add $0, $0, #16
            cmp $0, $3
            b.lo 1b
+           3:
+           mov $0, $3
+           ldr q0, [$2, $0]
+           and v4.16b, v0.16b, v3.16b
+           ushr v5.16b, v0.16b, #4
+           tbl v4.16b, {v1.16b}, v4.16b
+           tbl v5.16b, {v2.16b}, v5.16b
+           cmtst v0.16b, v4.16b, v5.16b
+           shrn v0.8b, v0.8h, #4
+           fmov $1, d0
            2:"
-              : "=&r"(next_offset), "=&r"(bits)
-              : "r"(ptr), "r"(limit), "r"(lo_lut), "r"(hi_lut), "r"(cur_offset)
+              : "=&r"(offset), "=&r"(bits)
+              : "r"(ptr), "r"(last), "r"(lo_lut), "r"(hi_lut), "r"(start)
               : "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory"
               : "volatile")
-      offset = next_offset
-      break if bits == 0_u64
+      return nil if bits == 0_u64
 
       while bits != 0_u64
         lane = (bits.trailing_zeros_count >> 2).to_i32
@@ -916,9 +931,8 @@ module SIMD::ARM::NEON
         return idx if (bitmap[(b >> 6).to_i32] & (1_u64 << (b & 63))) != 0_u64
         bits &= ~(0xf_u64 << (lane << 2))
       end
-      offset += WIDTH.to_i64
+      return nil if offset == last
+      start = ::Math.min(offset + WIDTH, last)
     end
-
-    Scalar.find_any_of_bitmap(haystack, bitmap, limit.to_i32)
   end
 end
