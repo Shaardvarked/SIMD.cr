@@ -14,6 +14,7 @@ require "./simd/backends/scalar/byte_search"
   require "./simd/backends/x86/avx2/numeric"
   require "./simd/backends/x86/avx2/byte_search"
   require "./simd/backends/x86/avx2/short_byte_search"
+  require "./simd/backends/x86/avx512/byte_search"
   require "./simd/backends/x86/shift_reduce"
   require "./simd/backends/x86/extended_integer"
 {% elsif flag?(:aarch64) %}
@@ -66,6 +67,25 @@ module SIMD
   @[AlwaysInline]
   private def self.sse41_rung?(selected : Backend, backend : Backend) : Bool
     selected.sse2? && CPU.tier(backend) >= 2 && CPU.sse41?
+  end
+
+  # :nodoc: The input length from which `Auto` runs the AVX-512 byte scans
+  # (`X86::AVX512`) on a CPU with AVX-512. From 512 bytes they measured faster
+  # than the AVX2 kernels, or within 7%, on every CI runner with AVX-512 (Xeon
+  # 6975P-C and 8370C, Zen 4, Zen 5); from 256 to 511 one Zen 4 run measured
+  # up to 1.20 (docs/BENCHMARKS.md).
+  AVX512_SCAN_MIN = 512
+
+  # :nodoc: `trace_resolve` for an operation that selects with
+  # `CPU.resolve_wide`, which can return `AVX512`.
+  @[NoInline]
+  private def self.trace_resolve_wide(op : String, n : Int32, backend : Backend, minimum : Int32, wide_min : Int32) : Nil
+    selected = CPU.resolve_wide(backend, n, minimum, wide_min)
+    if selected.avx512?
+      CPU.trace_dispatch(op, n, backend, "avx512")
+    else
+      trace_resolved(op, n, backend, selected)
+    end
   end
 
   # :nodoc: Whether a call whose selection is the NEON family runs the
@@ -152,8 +172,8 @@ module SIMD
   end
 
   def self.find_byte(input : Bytes, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32?
-    trace_resolve("SIMD.find_byte", input.size, backend, 16) if CPU.trace?
-    selected = CPU.resolve(backend, input.size, 16)
+    trace_resolve_wide("SIMD.find_byte", input.size, backend, 16, AVX512_SCAN_MIN) if CPU.trace?
+    selected = CPU.resolve_wide(backend, input.size, 16, AVX512_SCAN_MIN)
     case selected
     when .scalar? then Scalar.find_byte(input, needle)
     when .sse2?
@@ -167,6 +187,12 @@ module SIMD
         X86::AVX2.find_byte(input, needle)
       {% else %}
         raise ArgumentError.new("AVX2 is not available on this architecture")
+      {% end %}
+    when .avx512?
+      {% if flag?(:x86_64) %}
+        X86::AVX512.find_byte(input, needle)
+      {% else %}
+        raise ArgumentError.new("AVX512 is not available on this architecture")
       {% end %}
     when .neon?
       {% if flag?(:aarch64) %}
@@ -187,8 +213,8 @@ module SIMD
   end
 
   def self.count_byte(input : Bytes, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32
-    trace_resolve("SIMD.count_byte", input.size, backend, 16) if CPU.trace?
-    selected = CPU.resolve(backend, input.size, 16)
+    trace_resolve_wide("SIMD.count_byte", input.size, backend, 16, AVX512_SCAN_MIN) if CPU.trace?
+    selected = CPU.resolve_wide(backend, input.size, 16, AVX512_SCAN_MIN)
     case selected
     when .scalar? then Scalar.count_byte(input, needle)
     when .sse2?
@@ -202,6 +228,12 @@ module SIMD
         X86::AVX2.count_byte(input, needle)
       {% else %}
         raise ArgumentError.new("AVX2 is not available on this architecture")
+      {% end %}
+    when .avx512?
+      {% if flag?(:x86_64) %}
+        X86::AVX512.count_byte(input, needle)
+      {% else %}
+        raise ArgumentError.new("AVX512 is not available on this architecture")
       {% end %}
     when .neon?
       {% if flag?(:aarch64) %}
@@ -221,8 +253,8 @@ module SIMD
   end
 
   def self.first_non_ascii(input : Bytes, *, backend : Backend = Backend::Auto) : Int32?
-    trace_resolve("SIMD.first_non_ascii", input.size, backend, 16) if CPU.trace?
-    selected = CPU.resolve(backend, input.size, 16)
+    trace_resolve_wide("SIMD.first_non_ascii", input.size, backend, 16, AVX512_SCAN_MIN) if CPU.trace?
+    selected = CPU.resolve_wide(backend, input.size, 16, AVX512_SCAN_MIN)
     case selected
     when .scalar? then Scalar.first_non_ascii(input)
     when .sse2?
@@ -236,6 +268,12 @@ module SIMD
         X86::AVX2.first_non_ascii(input)
       {% else %}
         raise ArgumentError.new("AVX2 is not available on this architecture")
+      {% end %}
+    when .avx512?
+      {% if flag?(:x86_64) %}
+        X86::AVX512.first_non_ascii(input)
+      {% else %}
+        raise ArgumentError.new("AVX512 is not available on this architecture")
       {% end %}
     when .neon?
       {% if flag?(:aarch64) %}

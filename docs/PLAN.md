@@ -129,8 +129,11 @@ detection), P2-B2 (SME spike), P2-A2 (fragment parse probe).
 Out of scope, not planned:
 
 - **AVX-512 kernels for Track 1** (`SIMD.add`, `find_byte`, packed masks). No
-  TRIAGE item asks for them and nothing measures a need. D4 still covers Track 1:
-  explicit `AVX512` there runs the AVX2 kernels, because no tier-4 kernel exists.
+  TRIAGE item asked for them. Since 2026-12-09 a spike measured a need
+  (`docs/BENCHMARKS.md`), and `find_byte`, `count_byte`, `first_non_ascii` and
+  `first_mismatch` have AVX-512 kernels; D4 covers them as any tier-4
+  kernel. Track 1's other operations still run the AVX2 kernels for
+  explicit `AVX512`.
 - **AArch64 backend layout.** `arm/neon/<domain>.cr` is already tier-first.
 
 ## Why this block, and why in this order

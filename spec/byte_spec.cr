@@ -1,5 +1,7 @@
 require "./spec_helper"
 
+# Every example runs each explicit backend the CPU accepts, AVX512 included:
+# find_byte, count_byte and first_non_ascii have AVX-512 kernels.
 describe "SIMD byte operations" do
   it "finds first byte accurately through every offset, length and backend" do
     sizes = (0..74).to_a + [95, 96, 97, 127, 128, 129, 255, 256, 257, 1023, 1024, 1025]

@@ -653,6 +653,33 @@ module SIMD::CPU
     end
   end
 
+  # :nodoc: `resolve` for an operation whose AVX2 family has an AVX-512 kernel
+  # above it (Track 1's `find_byte`, `count_byte`, `first_non_ascii` and
+  # `first_mismatch`): `AVX512` where that kernel runs, for `Auto` from
+  # `wide_min` elements on a CPU with AVX-512 and for an explicit `AVX512` at
+  # every length, else what `resolve` returns. The test sits in this
+  # out-of-line call, not in the dispatcher's AVX2 branch, so a dispatcher's
+  # AVX2 path stays the jump-table entry and call it was. Its `Auto` policy is
+  # `resolve`'s with that one line added; keep the two in step.
+  def self.resolve_wide(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32) : SIMD::Backend
+    raise ArgumentError.new("SIMD length must be non-negative (got #{length})") if length < 0
+    raise ArgumentError.new("SIMD minimum must be non-negative (got #{minimum})") if minimum < 0
+    if requested.auto?
+      return SIMD::Backend::Scalar if length < minimum
+      {% if flag?(:x86_64) %}
+        return SIMD::Backend::AVX512 if length >= wide_min && avx512?
+      {% end %}
+      return SIMD::Backend::AVX2 if FEATURES.avx2? && length.to_i64 >= minimum.to_i64 * 2_i64
+      return SIMD::Backend::SSE2 if FEATURES.sse2?
+      return SIMD::Backend::NEON if FEATURES.neon?
+      SIMD::Backend::Scalar
+    else
+      validate!(requested)
+      return SIMD::Backend::AVX512 if requested.avx512?
+      requested.family
+    end
+  end
+
   def self.validate!(backend : SIMD::Backend) : Nil
     raise ArgumentError.new("unsupported SIMD backend for this CPU/OS: #{backend}") unless supported?(backend)
   end

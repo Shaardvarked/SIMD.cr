@@ -111,11 +111,14 @@ ready-made domain runs per-call tiers ([PLAN.md](PLAN.md) Phase B, B3 to B14);
 before Phase B most gated them inside their `when .auto?` branch, so explicit
 `AVX512` ran AVX2's kernels.
 
-**Track 1 has no AVX-512 at all.** `SIMD.add`, `find_byte`, `count_byte`,
-min/max, shifts, and the packed-mask operations top out at 256-bit AVX2;
-AVX-512 exists only in the Track 2–4 domain files and in generated compiler
-kernels. Explicit `AVX512` runs their AVX2 kernels, the best at or below its
-tier (B15).
+**Track 1 has AVX-512 only for four byte scans.** `find_byte`,
+`count_byte`, `first_non_ascii` and `first_mismatch` have AVX-512 kernels
+(`backends/x86/avx512/byte_search.cr`, `SIMD::X86::AVX512`), which their
+AVX2 branch runs for explicit `AVX512` at every length and for `Auto` from
+`SIMD::AVX512_SCAN_MIN` bytes, on a CPU with AVX-512. `SIMD.add`, min/max,
+shifts, the packed-mask operations and the other byte operations top out at
+256-bit AVX2; explicit `AVX512` runs their AVX2 kernels, the best at or
+below its tier (B15).
 
 **In the compiler, AVX-512 is a rewrite pass, not a separate kernel.**
 `62`–`65_lower_x86_*.crfrag` emit AVX2 (VEX) asm; `75_evex.crfrag` rewrites

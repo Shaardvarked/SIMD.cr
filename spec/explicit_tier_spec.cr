@@ -1353,8 +1353,11 @@ end
 # runs an AVX2+POPCNT kernel from 4,096 bytes for every class but ASCII
 # digits. find_any2, find_any3 and find_any_of up to 16 unique needles run an
 # SVE2 kernel (`sve2`, SVE's tier) where the CPU has SVE2: explicit SVE at
-# every length, Auto inside the windows `track1_rungs` takes. Track 1 has no AVX-512 kernel and no other SVE one, so AVX512
-# runs AVX2's and SVE NEON's. Every kernel finishes its own tail and none returns a processed
+# every length, Auto inside the windows `track1_rungs` takes. find_byte,
+# count_byte, first_non_ascii and first_mismatch run an AVX-512 kernel
+# (`avx512`) where the CPU has AVX-512: explicit AVX512 at every length, Auto
+# from `SIMD::AVX512_SCAN_MIN` bytes. Track 1's other operations have no
+# AVX-512 kernel and no other SVE one, so AVX512 runs AVX2's and SVE NEON's. Every kernel finishes its own tail and none returns a processed
 # count, so no event carries `done`; `w` is the kernel's vector in elements.
 # A call that delegates to another public operation reports as that one
 # (equal_bytes? as first_mismatch, less_mask as greater_mask,
@@ -1366,11 +1369,16 @@ private TRACK1_BYTES = Bytes.new(8192) { |i| (i &* 37 &+ 11).to_u8! }
 
 # `sve2` is Auto's SVE2 window pair `{low, high}`: from `low` to `min - 1`
 # and from `high` (one window from `low` where they are equal); explicit SVE
-# takes the kernel at every length either way.
-private def track1_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = true, tier2 : {String, Proc(Bool)}? = nil, auto_floor : Int32 = 0, sve2 : {Int32, Int32}? = nil) : Array(ExplicitTier::Rung)
+# takes the kernel at every length either way. `avx512` is the length from
+# which Auto takes the AVX-512 kernel; explicit AVX512 takes it at every
+# length.
+private def track1_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = true, tier2 : {String, Proc(Bool)}? = nil, auto_floor : Int32 = 0, sve2 : {Int32, Int32}? = nil, avx512 : Int32? = nil) : Array(ExplicitTier::Rung)
   sse_min = Math.max(min, auto_floor)
   sse_max = SIMD::CPU.features.avx2? ? 2 * min - 1 : nil
   rungs = [] of ExplicitTier::Rung
+  if low = avx512
+    rungs << ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 64, auto_min: low)
+  end
   if windows = sve2
     low, high = windows
     if low == high
@@ -1400,6 +1408,7 @@ end
 # Byte search, counting and comparison (docs/API.md section 3).
 private def track1_byte_rows : Array(ExplicitTier::OpRow)
   bytes = track1_rungs(16)
+  scans = track1_rungs(16, avx512: SIMD::AVX512_SCAN_MIN)
   ssse3 = {"ssse3", -> { SIMD::CPU.ssse3? }}
   nibble = track1_rungs(16, sse2: false, tier2: ssse3)
   # Auto's SVE2 windows (docs/API.md section 3): two to four needles from 6
@@ -1409,13 +1418,13 @@ private def track1_byte_rows : Array(ExplicitTier::OpRow)
   any4 = track1_rungs(16, sve2: {6, 56})
   match_nibble = track1_rungs(16, sse2: false, tier2: ssse3, sve2: {4, 4})
   rows = [
-    track1_row("SIMD.find_byte", bytes) { |n, backend| SIMD.find_byte(TRACK1_BYTES[0, n], 0x00_u8, backend: backend); nil },
-    track1_row("SIMD.count_byte", bytes) { |n, backend| SIMD.count_byte(TRACK1_BYTES[0, n], 0x30_u8, backend: backend); nil },
-    track1_row("SIMD.first_non_ascii", bytes) { |n, backend| SIMD.first_non_ascii(Bytes.new(n, 0x41_u8), backend: backend); nil },
+    track1_row("SIMD.find_byte", scans) { |n, backend| SIMD.find_byte(TRACK1_BYTES[0, n], 0x00_u8, backend: backend); nil },
+    track1_row("SIMD.count_byte", scans) { |n, backend| SIMD.count_byte(TRACK1_BYTES[0, n], 0x30_u8, backend: backend); nil },
+    track1_row("SIMD.first_non_ascii", scans) { |n, backend| SIMD.first_non_ascii(Bytes.new(n, 0x41_u8), backend: backend); nil },
     track1_row("SIMD.find_any2", any2) { |n, backend| SIMD.find_any2(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, backend: backend); nil },
     track1_row("SIMD.find_any3", any3) { |n, backend| SIMD.find_any3(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, 0x02_u8, backend: backend); nil },
-    track1_row("SIMD.first_mismatch", bytes) { |n, backend| SIMD.first_mismatch(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
-    track1_row("SIMD.first_mismatch", bytes) { |n, backend| SIMD.equal_bytes?(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
+    track1_row("SIMD.first_mismatch", scans) { |n, backend| SIMD.first_mismatch(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
+    track1_row("SIMD.first_mismatch", scans) { |n, backend| SIMD.equal_bytes?(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
     # find_byte_range returns nil before selecting on empty input.
     track1_row("SIMD.find_byte_range", bytes, selects_empty: false) { |n, backend| SIMD.find_byte_range(TRACK1_BYTES[0, n], 0x30_u8, 0x39_u8, backend: backend); nil },
     track1_row("SIMD.count_byte_range", bytes) { |n, backend| SIMD.count_byte_range(TRACK1_BYTES[0, n], 0x30_u8, 0x39_u8, backend: backend); nil },

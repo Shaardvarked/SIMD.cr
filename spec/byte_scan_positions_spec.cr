@@ -4,7 +4,10 @@ require "./spec_helper"
 # 64 bytes per step from 64 bytes, locate a match vector by vector, and finish
 # the last 16 to 63 bytes in an overlapping 16-byte loop, so each length from
 # 0 to 160 and a few past 256 and 1,024 cross every one of those paths. The
-# bytes around each slice match too, so a read past either end would answer.
+# AVX-512 kernels (explicit AVX512) take 256 bytes per step, then up to three
+# 64-byte blocks and the block ending at the input's end; the lengths around
+# each multiple of 64 up to 576 cross those. The bytes around each slice
+# match too, so a read past either end would answer.
 describe "SIMD byte scans" do
   it "return every single match position at every length" do
     filler = 0x67_u8
@@ -13,7 +16,7 @@ describe "SIMD byte scans" do
     four = "\"\\\n\r".to_slice
     six = "{}[]:,".to_slice
     spaces = Bytes[0x20, 0x09, 0x0a, 0x0d]
-    sizes = (0..160).to_a + [255, 256, 257, 1023, 1024, 1025]
+    sizes = (0..160).to_a + (3..9).flat_map { |k| [64 * k - 1, 64 * k, 64 * k + 1] } + [1023, 1024, 1025]
     ops = {
       "find_byte"       => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_byte(input, 0x22_u8, backend: b) },
       "first_non_ascii" => ->(input : Bytes, b : SIMD::Backend) { SIMD.first_non_ascii(input, backend: b) },
@@ -63,6 +66,26 @@ describe "SIMD byte scans" do
           got = SIMD.first_mismatch(a, b, backend: backend)
           fail "first_mismatch size=#{size} position=#{position} backend=#{backend}: got #{got.inspect}" unless got == position
           b[position] = filler
+        end
+      end
+    end
+  end
+
+  # count_byte at every length to 600 and around 1, 2 and 16 KiB (AVX-512's
+  # byte-lane counters from 2 KiB, summed every 63 steps of 256 bytes), on a
+  # slice of a larger buffer whose bytes around it match too: each kernel's
+  # last block (AVX2's and AVX-512's overlap bytes already counted and clear
+  # them) must count only the slice's own bytes, once.
+  it "counts every byte at every length" do
+    buffer = Bytes.new(17_000) { |i| ((i &* 7) % 3).to_u8 }
+    sizes = (0..600).to_a + [1023, 1024, 1025, 2047, 2048, 2049, 16_127, 16_128, 16_129, 16_384, 16_639]
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+      sizes.each do |size|
+        input = buffer[64, size]
+        3_u8.times do |needle|
+          got = SIMD.count_byte(input, needle, backend: backend)
+          expected = SIMD::Scalar.count_byte(input, needle)
+          fail "count_byte size=#{size} needle=#{needle} backend=#{backend}: got #{got}, expected #{expected}" unless got == expected
         end
       end
     end
