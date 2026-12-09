@@ -343,8 +343,8 @@ end
 
 private def oracle_dot_row : ExplicitTier::OpRow
   ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_dot_u8", [
-    # AVX512-VNNI from 28 elements, so from the AVX2 branch's 32.
-    ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? }, 64, auto_min: 32),
+    # AVX512-VNNI from 21 elements, through the early route.
+    ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? }, 64, auto_min: 21),
     # Below 64 elements, a byte dot without AVX512-VNNI runs SSE2.
     oracle_byte_cut_rung(63),
     ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 64, auto_min: 32),
@@ -401,7 +401,9 @@ private def oracle_policy_rows : Array(ExplicitTier::OpRow)
   l1d = SIMD::CPU.l1d_bytes
   sparse = [] of ExplicitTier::Rung
   {% if flag?(:x86_64) %}
-    # Auto runs the scalar projection at every size on x86-64.
+    # Auto runs the AVX2 kernel from 32 elements (not AVX-512's, even on
+    # an AVX-512 host) and the scalar projection below that, or without AVX2.
+    sparse << ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 16, auto_min: 32, auto_only: true)
     sparse << ExplicitTier::Rung.new("scalar", 0, -> { true }, 1, auto_only: true)
   {% end %}
   [
@@ -452,10 +454,12 @@ private def oracle_policy_rows : Array(ExplicitTier::OpRow)
       ExplicitTierFamilies.oracle_rgba(Bytes.new(4 * n), oracle_bytes(n, 1), oracle_bytes(n, 2), oracle_bytes(n, 3), oracle_bytes(n, 4), backend: backend)
       nil
     }),
-    # One lane of a four-lane source. Auto runs the scalar projection on
-    # x86-64 at every size; `_sse2` is the projection too (the graph
+    # One lane of a four-lane source (a UInt16 store). On x86-64 Auto runs
+    # the AVX2 kernel from 32 elements and the scalar projection below
+    # (the `sparse` rungs); `_sse2` is the projection too (the graph
     # deinterleaves with pshufb) and `_sse41` deinterleaves. 8 lanes; the
-    # x86-64 rungs have no Auto window, because Auto never reaches them.
+    # rungs below have no Auto window, because Auto reaches them only
+    # through `sparse`.
     ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_lane_mix", sparse + [
       ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 32),
       ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 16),

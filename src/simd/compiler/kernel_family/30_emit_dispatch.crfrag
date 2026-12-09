@@ -6,7 +6,7 @@
     #   element_type_norm, extra_dests, float_early, float_family, int_avx512, lane_count,
     #   lane_counts, lanes_used, match_early, mixed, multi_dest, n_expr, neon_call,
     #   neon_dotprod_call, neon_dotprod_name, neon_i8mm_call, neon_i8mm_name, neon_name,
-    #   packed_store, param_types_norm, ranges, scalar_call, scalar_name, sparse_lanes,
+    #   packed_store, param_types_norm, ranges, scalar_call, scalar_name, sparse_avx2, sparse_lanes,
     #   sse2_scalar, sse41_call, sse41_name, sse_call, sse_invoke, sse_name, store4_narrow,
     #   store_lane_counts, stores, terminal, tier_inline, tier_trace, tier_vis, use_avx512,
     #   use_ext, use_neon_dotprod, use_neon_i8mm, use_sse41, use_vnni, uses_cd, uses_fma,
@@ -164,7 +164,7 @@
     # reports once the kernel returns; an early `return` leaves this method
     # only. A yielding method is always inlined.
     private def self._simd_{{name.id}}_by_tier({% for param, type in params %}{{param.id}} : {{type}}, {% end %}backend : SIMD::Backend, &) : {{ret_type.id}}
-      {% if flag?(:x86_64) && (match_early > 0 || (byte_mixed && use_vnni)) %}
+      {% if flag?(:x86_64) && (match_early > 0 || use_vnni) %}
         # Routes below two vector widths, where the general selection
         # below would run the scalar projection or SSE2. Auto only: explicit
         # AVX512 runs these kernels at every length below, and no other
@@ -175,7 +175,7 @@
               return {{avx512_invoke.id}}
             end
           {% end %}
-          {% if byte_mixed && use_vnni %}
+          {% if use_vnni %}
             if {{n_expr.id}} >= {{vnni_min}} && SIMD::CPU.avx512_vnni?
               yield "avx512_vnni"
               return {{avx512_vnni_call}}({{call_args.id}})
@@ -198,6 +198,13 @@
         # Short inputs go to the AVX-512 kernel through the AVX2 branch.
         _simd_selected = backend.auto? && SIMD::CPU.avx512? && {{n_expr.id}} >= {{float_early}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% elsif flag?(:x86_64) && sparse_lanes %}
+        {% if sparse_avx2 %}
+          # The AVX2 kernel, not AVX-512's, even on an AVX-512 host.
+          if backend.auto? && {{n_expr.id}} >= 32 && SIMD::CPU.features.avx2?
+            yield "avx2"
+            return {{avx_call}}({{call_args.id}})
+          end
+        {% end %}
         _simd_selected = backend.auto? ? SIMD::Backend::Scalar : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% else %}
         _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
