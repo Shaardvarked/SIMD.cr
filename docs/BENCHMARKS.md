@@ -1409,6 +1409,117 @@ runs, it took 0.80-1.00 of its time on the M5 Pro from 16 bytes to 1 KiB,
 over in both (12 needles at 1,024 bytes: 90 to 133 ns before, 94 to 169
 after).
 
+## AVX-512 byte scans: `find_byte`, `count_byte`, `first_non_ascii`, `first_mismatch`
+
+Track 1 had no AVX-512 kernel; [PLAN.md](PLAN.md) left them out of scope
+because nothing measured a need. A spike of an AVX-512 `find_byte` (scratch branch, CI run
+48247575896) took 0.56-0.84 of the AVX2 kernel's time from 256 bytes on CI's
+Xeon 6975P-C and Platinum 8573C runners and 0.92-1.10 on the EPYC 9V74 and
+9V45. These four scans now have AVX-512 kernels: 256 bytes per step, the
+finds combining four 64-byte blocks in vector registers and testing one
+mask, the count adding each block's mask with `popcnt` (from 2 KiB into
+byte-lane counters instead, which measured faster on Zen 4 from 4 KiB and
+no faster anywhere below 2 KiB); the bytes left past the last step run with
+no loop, and an input below 64 bytes is one block loaded under a length
+mask.
+
+Explicit `AVX512` against explicit `AVX2` in one build, alternating, CI run
+48263841678 (five Xeon 6975P-C jobs, one Xeon Platinum 8370C, two Zen 4; Zen
+3 has no AVX-512), each cell the median of the jobs' medians of four runs,
+AVX2's ns per call in parentheses. The input is the 20-letter one of the
+x86-64 sections above: `find_byte` and `first_non_ascii` find nothing,
+`count_byte` counts one byte in 20 and `first_mismatch` compares equal
+inputs.
+
+`find_byte`:
+
+| Bytes | Xeon 6975P-C | Xeon 8370C | Zen 4 |
+| ---: | ---: | ---: | ---: |
+| 32 | 0.99 (4.8) | 1.04 (5.6) | 1.23 (4.7) |
+| 64 | 1.53 (3.4) | 1.18 (5.3) | 1.37 (4.4) |
+| 128 | 1.05 (4.9) | 1.14 (5.7) | 1.23 (4.7) |
+| 256 | 0.93 (6.0) | 0.87 (7.7) | 1.17 (5.7) |
+| 512 | 0.87 (7.3) | 0.88 (9.4) | 1.02 (7.2) |
+| 1,024 | 0.75 (10.3) | 0.64 (13.9) | 0.82 (10.3) |
+| 4,096 | 0.71 (29.8) | 0.54 (42.2) | 0.74 (30.6) |
+| 16,384 | 0.78 (108.8) | 0.56 (157.1) | 0.83 (108.6) |
+| 65,536 | 0.72 (560.8) | 0.64 (645.1) | 1.00 (560.4) |
+
+`count_byte`:
+
+| Bytes | Xeon 6975P-C | Xeon 8370C | Zen 4 |
+| ---: | ---: | ---: | ---: |
+| 32 | 0.95 (4.9) | 1.04 (5.6) | 1.11 (5.2) |
+| 64 | 0.85 (6.0) | 0.94 (6.8) | 1.04 (6.0) |
+| 128 | 0.87 (6.2) | 0.99 (7.1) | 1.02 (6.3) |
+| 256 | 0.89 (7.0) | 0.87 (8.6) | 1.06 (6.8) |
+| 512 | 0.83 (8.2) | 0.85 (9.7) | 0.87 (8.4) |
+| 1,024 | 0.80 (10.2) | 0.88 (13.0) | 0.80 (11.6) |
+| 4,096 | 0.68 (35.8) | 0.84 (34.7) | 0.94 (31.3) |
+| 16,384 | 0.93 (108.0) | 0.99 (120.2) | 0.96 (115.9) |
+| 65,536 | 0.75 (569.8) | 0.75 (630.8) | 1.00 (560.6) |
+
+`first_non_ascii`:
+
+| Bytes | Xeon 6975P-C | Xeon 8370C | Zen 4 |
+| ---: | ---: | ---: | ---: |
+| 32 | 0.98 (5.6) | 1.04 (6.5) | 1.15 (5.5) |
+| 64 | 1.14 (5.4) | 1.20 (6.2) | 1.31 (5.2) |
+| 128 | 1.19 (5.3) | 1.24 (6.2) | 1.31 (5.2) |
+| 256 | 1.03 (6.2) | 0.99 (7.8) | 1.20 (5.9) |
+| 512 | 0.94 (7.4) | 1.07 (8.6) | 1.07 (7.1) |
+| 1,024 | 0.89 (9.3) | 0.88 (12.4) | 0.93 (9.2) |
+| 4,096 | 0.46 (34.1) | 0.58 (33.2) | 0.89 (22.7) |
+| 16,384 | 0.68 (80.3) | 0.58 (118.6) | 1.03 (76.3) |
+| 65,536 | 0.83 (420.2) | 0.66 (615.6) | 1.00 (559.2) |
+
+`first_mismatch`:
+
+| Bytes | Xeon 6975P-C | Xeon 8370C | Zen 4 |
+| ---: | ---: | ---: | ---: |
+| 32 | 0.80 (7.1) | 0.86 (8.2) | 0.89 (7.3) |
+| 64 | 0.89 (6.6) | 0.94 (7.7) | 0.96 (6.8) |
+| 128 | 0.89 (7.0) | 0.97 (8.0) | 0.96 (7.0) |
+| 256 | 0.88 (7.6) | 0.88 (8.9) | 0.96 (7.5) |
+| 512 | 0.88 (8.8) | 0.86 (11.2) | 0.86 (9.3) |
+| 1,024 | 0.79 (12.1) | 0.72 (15.9) | 0.85 (13.0) |
+| 4,096 | 0.62 (41.7) | 0.74 (48.8) | 1.00 (39.8) |
+| 16,384 | 0.66 (148.2) | 0.74 (187.8) | 1.03 (155.8) |
+| 65,536 | 0.87 (834.6) | 0.65 (1291.3) | 1.00 (1118.0) |
+
+From 1 KiB the AVX-512 kernels took 0.46-0.99 of the AVX2 kernels' time on
+the two Xeons and 0.74-1.03 on Zen 4, whose AVX-512 units execute 512-bit
+operations as two 256-bit halves. The earlier round with the same kernels
+(run 48262984563: two Xeon 6975P-C, six Zen 4 and one Zen 5 job) measured
+0.53-0.96, 0.75-1.03 and, on the one Zen 5, 0.49-1.16 from 1 KiB.
+
+`Auto` takes them from 512 bytes (`SIMD::AVX512_SCAN_MIN`). From 512 every
+cell of both runs on the Xeons and Zen 4 lies between 0.46 and 1.07. From 256
+to 511 the Xeons measured 0.78-1.04, but Zen 4 measured 0.85-1.00 at 256
+bytes in one run and 0.96-1.20 in the other. Below 256 the AVX-512
+`first_mismatch` and, on the Xeons, `count_byte` stay faster, while
+`find_byte` and `first_non_ascii` mostly do not; explicit `AVX512` runs them
+there anyway, as a tier ceiling (D4), at up to 1.53 (`find_byte`, 64 bytes,
+Xeon 6975P-C).
+
+The AVX-512 kernels are selected by `CPU.resolve_wide`, a copy of
+`CPU.resolve` that returns `AVX512` where they run, so the dispatchers' AVX2
+path is the jump-table entry and call it was. A first version tested the
+rung inside the AVX2 branch, where `CPU.tier(backend)` became a second jump
+table. Comparing builds below 1 KiB measured where unchanged code landed,
+not the change: in run 48264287634 explicit `AVX2`, which runs the same AVX2
+kernel in both builds through a selection one compare longer, took
+0.74-1.65 of its time before from 32 to 1,023 bytes (0.74-0.93 for
+`first_mismatch`, 1.00-1.65 for the others) and `Auto` 0.66-1.61; one run
+earlier, without the explicit-`AVX2` timings in the benchmark, `Auto` read
+0.82-1.44 below 256 bytes.
+
+The four kernels were checked against `Scalar` at every length to 700 and
+every match position to 300 (and the last 300 beyond), at offsets 0, 1 and
+63 into a larger buffer, and on 2,000 random inputs to 5 KiB plus lengths around the
+count's 2 KiB switch and its sums every 63 steps: 2.85 million cases per
+runner, no failure, on Xeon 6975P-C and 8370C, Zen 4 and Zen 5.
+
 ## SME `fmopa` gemm spike on the M5 Pro (TRIAGE P2-B2)
 
 `tools/probes/sme/gemm_f32_spike.cr` is a standalone program, not part of
