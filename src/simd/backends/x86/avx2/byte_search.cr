@@ -3,7 +3,7 @@
 module SIMD::X86::AVX2
   @[TargetFeature("+avx2")]
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
-    return Scalar.find_any2(input, first, second) if input.size < WIDTH
+    return SSE2.find_any2(input, first, second) if input.size < WIDTH
 
     base = input.to_unsafe
     n = input.size.to_u64
@@ -168,7 +168,7 @@ module SIMD::X86::AVX2
   # the scalar tail never reads outside the slice.
   @[TargetFeature("+avx2")]
   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8) : Int32?
-    return Scalar.find_any3(input, first, second, third) if input.size < WIDTH
+    return SSE2.find_any3(input, first, second, third) if input.size < WIDTH
 
     base = input.to_unsafe
     n = input.size.to_u64
@@ -359,7 +359,7 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.find_any4(input : Bytes, n0 : UInt8, n1 : UInt8, n2 : UInt8, n3 : UInt8) : Int32?
-    return Scalar.find_any4(input, n0, n1, n2, n3) if input.size < WIDTH
+    return SSE2.find_any4(input, n0, n1, n2, n3) if input.size < WIDTH
 
     base = input.to_unsafe
     n = input.size.to_u64
@@ -580,10 +580,7 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.find_any_nibble_exact(haystack : Bytes, lo_lut : StaticArray(UInt8, 16), hi_lut : StaticArray(UInt8, 16), bitmap : StaticArray(UInt64, 4)) : Int32?
-    return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < 16
-    if haystack.size < WIDTH
-      return CPU.ssse3? ? SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut, hi_lut, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
-    end
+    return SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut, hi_lut, bitmap) if haystack.size < WIDTH
 
     base = haystack.to_unsafe
     n = haystack.size.to_u64
@@ -808,20 +805,20 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.find_any_nibble_verified(haystack : Bytes, lo_lut : StaticArray(UInt8, 16), hi_lut : StaticArray(UInt8, 16), bitmap : StaticArray(UInt64, 4)) : Int32?
-    return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < 16
-    if haystack.size < WIDTH
-      return CPU.ssse3? ? SSE2.find_any_nibble_verified_ssse3(haystack, lo_lut, hi_lut, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
-    end
+    return SSE2.find_any_nibble_verified_ssse3(haystack, lo_lut, hi_lut, bitmap) if haystack.size < WIDTH
 
+    # One 32-byte block per step (label 1), the block ending at the input's end
+    # taken last, as in SSE2.find_any_nibble_verified_ssse3: a candidate byte is
+    # checked against the bitmap and the scan resumes after its block when none
+    # passes, so there is no scalar tail.
     base = haystack.to_unsafe
-    limit = (haystack.size & ~31).to_u64
+    last = (haystack.size - WIDTH).to_u64
     lo_ptr = lo_lut.to_unsafe
     hi_ptr = hi_lut.to_unsafe
     mask_0f = 0x0f_u64
-    offset = 0_u64
-    while offset < limit
-      cur_offset = offset
-      next_offset = 0_u64
+    start = 0_u64
+    loop do
+      offset = 0_u64
       bits = 0_u32
       asm("vbroadcasti128 ($4), %ymm1
            vbroadcasti128 ($5), %ymm2
@@ -844,32 +841,34 @@ module SIMD::X86::AVX2
            jnz 2f
            addq $$32, $0
            cmpq $3, $0
-           jb 1b
+           jbe 1b
+           subq $$32, $0
+           cmpq $3, $0
+           je 2f
+           movq $3, $0
+           jmp 1b
          2:
            vzeroupper"
-              : "=&r"(next_offset), "=&r"(bits)
-              : "r"(base), "r"(limit), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f), "r"(cur_offset)
+              : "=&r"(offset), "=&r"(bits)
+              : "r"(base), "r"(last), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f), "r"(start)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
               : "volatile")
-      offset = next_offset
-      break if bits == 0_u32
+      return nil if bits == 0_u32
 
       while bits != 0_u32
-        tz = bits.trailing_zeros_count
-        idx = offset.to_i + tz
+        idx = offset.to_i + bits.trailing_zeros_count
         b = haystack.unsafe_fetch(idx)
         return idx if (bitmap.unsafe_fetch((b >> 6).to_i32) & (1_u64 << (b & 63))) != 0_u64
         bits &= bits &- 1_u32
       end
-      offset += WIDTH.to_u64
+      return nil if offset == last
+      start = ::Math.min(offset + WIDTH, last)
     end
-
-    Scalar.find_any_of_bitmap(haystack, bitmap, limit.to_i)
   end
 
   @[TargetFeature("+avx2")]
   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
-    return Scalar.first_mismatch(left, right) if left.size < WIDTH
+    return SSE2.first_mismatch(left, right) if left.size < WIDTH
 
     base = left.to_unsafe
     n = left.size.to_u64
@@ -1032,7 +1031,7 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.find_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32?
-    return Scalar.find_byte_range(input, low, high) if input.size < WIDTH
+    return SSE2.find_byte_range(input, low, high) if input.size < WIDTH
 
     base = input.to_unsafe
     n = input.size.to_u64
@@ -1193,7 +1192,7 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32
-    return Scalar.count_byte_range(input, low, high) if input.size < WIDTH
+    return SSE2.count_byte_range(input, low, high) if input.size < WIDTH
 
     base = input.to_unsafe
     n = input.size.to_u64
@@ -1315,7 +1314,7 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.find_byte_class(input : Bytes, byte_class : SIMD::ByteClass) : Int32?
-    return Scalar.find_byte_class(input, byte_class) if input.size < WIDTH
+    return SSE2.find_byte_class(input, byte_class) if input.size < WIDTH
     return find_byte_range(input, 0x30_u8, 0x39_u8) if byte_class.ascii_digit?
 
     fold, r1_low_minus, r1_high_plus, r2_low_minus, r2_high_plus, equal = byte_class_plan(byte_class)
@@ -1584,7 +1583,7 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.count_byte_class(input : Bytes, byte_class : SIMD::ByteClass) : Int32
-    return Scalar.count_byte_class(input, byte_class) if input.size < WIDTH
+    return SSE2.count_byte_class(input, byte_class) if input.size < WIDTH
     return count_byte_range(input, 0x30_u8, 0x39_u8) if byte_class.ascii_digit?
 
     fold, r1_low_minus, r1_high_plus, r2_low_minus, r2_high_plus, equal = byte_class_plan(byte_class)

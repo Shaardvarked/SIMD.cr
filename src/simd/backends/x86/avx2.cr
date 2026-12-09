@@ -14,7 +14,7 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
-    return Scalar.find_byte(input, needle) if input.size < WIDTH
+    return SSE2.find_byte(input, needle) if input.size < WIDTH
 
     # 128 bytes per step (label 1): four compares or-ed into one mask to
     # test, a match then located in the step (label 7). The 1 to 127 bytes
@@ -154,7 +154,7 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.count_byte(input : Bytes, needle : UInt8) : Int32
-    return Scalar.count_byte(input, needle) if input.size < WIDTH
+    return SSE2.count_byte(input, needle) if input.size < WIDTH
     # From 32 to 63 bytes the P04-B two-load POPCNT kernel stays faster.
     return short_count_byte_popcnt(input, needle) if input.size < 64 && CPU.popcnt?
 
@@ -248,7 +248,7 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.first_non_ascii(input : Bytes) : Int32?
-    return Scalar.first_non_ascii(input) if input.size < WIDTH
+    return SSE2.first_non_ascii(input) if input.size < WIDTH
 
     base = input.to_unsafe
     n = input.size.to_u64

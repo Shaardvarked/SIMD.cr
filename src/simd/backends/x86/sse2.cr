@@ -1,4 +1,6 @@
-# x86-64 SSE2 baseline: fixed 128-bit blocks, unaligned loads and scalar tails.
+# x86-64 SSE2 baseline: fixed 128-bit blocks and unaligned loads. The byte
+# scans end on the block that finishes at the input's end (masked for the
+# counts), so they have no scalar tail; the other kernels keep one.
 # Register clobbers name XMM aliases, including for instructions modifying YMM.
 # No fixed-register value is expected to survive the asm boundary.
 
@@ -6,83 +8,205 @@
 module SIMD::X86::SSE2
   WIDTH = 16
 
+  # Sixteen 0x00 then sixteen 0xFF: the 16 bytes from offset k keep only the
+  # last k bytes of a block. The count kernels mask the block ending at the
+  # input's end with it, so the bytes they already counted are not counted again.
+  private COUNT_TAIL_MASK = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"
+
+  @[AlwaysInline]
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+    return Scalar.find_byte(input, needle) if input.size < WIDTH
+
     base = input.to_unsafe
-    broadcast = needle.to_u64 &* 0x0101010101010101_u64
-    i = 0
-    if input.size >= WIDTH
-      loop do
-        bits = 0_u32
-        asm("movq $2, %xmm1
+    last = (input.size - WIDTH).to_u64
+    w = needle.to_u64 &* 0x0101010101010101_u64
+    if input.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # (skipped at 16 bytes), with no loop; a match in the first is the earliest.
+      head = 0_u32
+      tail = 0_u32
+      asm("movq $4, %xmm1
            pshufd $$0, %xmm1, %xmm1
-           movdqu ($1), %xmm0
+           movdqu ($2), %xmm0
            pcmpeqb %xmm1, %xmm0
-           pmovmskb %xmm0, $0"
-                : "=r"(bits)
-                : "r"(base + i), "r"(broadcast)
-                : "xmm0", "xmm1", "memory"
-                : "volatile")
-        return i + bits.trailing_zeros_count if bits != 0_u32
-        break if i >= input.size - WIDTH
-        i = input.size - i <= WIDTH * 2 ? input.size - WIDTH : i + WIDTH
-      end
+           pmovmskb %xmm0, $0
+           xorl $1, $1
+           testq $3, $3
+           jz 1f
+           movdqu ($2,$3), %xmm0
+           pcmpeqb %xmm1, %xmm0
+           pmovmskb %xmm0, $1
+         1:"
+              : "=&r"(head), "=&r"(tail)
+              : "r"(base), "r"(last), "r"(w)
+              : "xmm0", "xmm1", "cc", "memory"
+              : "volatile")
+      return head.trailing_zeros_count.to_i if head != 0_u32
+      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
       return nil
     end
-    while i < input.size
-      return i if input[i] == needle
-      i += 1
-    end
+
+    # One 16-byte block per step (label 1). The block ending at the input's end
+    # may overlap the one before it; it is taken last, so there is no scalar tail.
+    offset = 0_u64
+    bits = 0_u32
+    asm("movq $4, %xmm1
+         pshufd $$0, %xmm1, %xmm1
+         xorq $0, $0
+         .p2align 5
+       1:
+         movdqu ($2,$0), %xmm0
+         pcmpeqb %xmm1, %xmm0
+         pmovmskb %xmm0, $1
+         testl $1, $1
+         jnz 2f
+         addq $$16, $0
+         cmpq $3, $0
+         jbe 1b
+         subq $$16, $0
+         cmpq $3, $0
+         je 2f
+         movq $3, $0
+         jmp 1b
+       2:"
+            : "=&r"(offset), "=&r"(bits)
+            : "r"(base), "r"(last), "r"(w)
+            : "xmm0", "xmm1", "cc", "memory"
+            : "volatile")
+    return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
     nil
   end
 
+  @[AlwaysInline]
   def self.count_byte(input : Bytes, needle : UInt8) : Int32
+    return Scalar.count_byte(input, needle) if input.size < WIDTH
+
     base = input.to_unsafe
-    broadcast = needle.to_u64 &* 0x0101010101010101_u64
-    count = 0
-    i = 0
-    while i <= input.size - WIDTH
-      bits = 0_u32
-      asm("movq $2, %xmm1
+    last = (input.size - WIDTH).to_u64
+    tail_mask = COUNT_TAIL_MASK.to_unsafe + (input.size & (WIDTH - 1))
+    w = needle.to_u64 &* 0x0101010101010101_u64
+    total = 0_u64
+    if input.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # masked (skipped at 16 bytes), with no loop.
+      asm("movq $4, %xmm1
            pshufd $$0, %xmm1, %xmm1
+           pxor %xmm14, %xmm14
            movdqu ($1), %xmm0
            pcmpeqb %xmm1, %xmm0
-           pmovmskb %xmm0, $0"
-              : "=r"(bits)
-              : "r"(base + i), "r"(broadcast)
-              : "xmm0", "xmm1", "memory"
+           psadbw %xmm14, %xmm0
+           movdqa %xmm0, %xmm15
+           testq $2, $2
+           jz 1f
+           movdqu ($1,$2), %xmm0
+           pcmpeqb %xmm1, %xmm0
+           movdqu ($3), %xmm13
+           pand %xmm13, %xmm0
+           psadbw %xmm14, %xmm0
+           paddq %xmm0, %xmm15
+         1:
+           pshufd $$0xee, %xmm15, %xmm13
+           paddq %xmm13, %xmm15
+           movq %xmm15, $0"
+              : "=&r"(total)
+              : "r"(base), "r"(last), "r"(tail_mask), "r"(w)
+              : "xmm0", "xmm1", "xmm13", "xmm14", "xmm15", "cc", "memory"
               : "volatile")
-      count += bits.popcount
-      i += WIDTH
+      return (total // 255).to_i
     end
-    while i < input.size
-      count += 1 if input[i] == needle
-      i += 1
-    end
-    count
+
+    # One 16-byte block per step (label 1), then the block ending at the input's
+    # end with the bytes already counted cleared by COUNT_TAIL_MASK (skipped at
+    # label 3 when the length is a multiple of 16), so there is no scalar tail.
+    # psadbw against zero sums 255 per matching byte.
+    offset = 0_u64
+    asm("movq $5, %xmm1
+         pshufd $$0, %xmm1, %xmm1
+         pxor %xmm14, %xmm14
+         pxor %xmm15, %xmm15
+         xorq $1, $1
+         .p2align 5
+       1:
+         movdqu ($2,$1), %xmm0
+         pcmpeqb %xmm1, %xmm0
+         psadbw %xmm14, %xmm0
+         paddq %xmm0, %xmm15
+         addq $$16, $1
+         cmpq $3, $1
+         jbe 1b
+         subq $$16, $1
+         cmpq $3, $1
+         je 3f
+         movdqu ($2,$3), %xmm0
+         pcmpeqb %xmm1, %xmm0
+         movdqu ($4), %xmm13
+         pand %xmm13, %xmm0
+         psadbw %xmm14, %xmm0
+         paddq %xmm0, %xmm15
+       3:
+         pshufd $$0xee, %xmm15, %xmm13
+         paddq %xmm13, %xmm15
+         movq %xmm15, $0"
+            : "=&r"(total), "=&r"(offset)
+            : "r"(base), "r"(last), "r"(tail_mask), "r"(w)
+            : "xmm0", "xmm1", "xmm13", "xmm14", "xmm15", "cc", "memory"
+            : "volatile")
+    (total // 255).to_i
   end
 
+  @[AlwaysInline]
   def self.first_non_ascii(input : Bytes) : Int32?
+    return Scalar.first_non_ascii(input) if input.size < WIDTH
+
     base = input.to_unsafe
-    i = 0
-    if input.size >= WIDTH
-      loop do
-        bits = 0_u32
-        asm("movdqu ($1), %xmm0
-           pmovmskb %xmm0, $0"
-                : "=r"(bits)
-                : "r"(base + i)
-                : "xmm0", "memory"
-                : "volatile")
-        return i + bits.trailing_zeros_count if bits != 0_u32
-        break if i >= input.size - WIDTH
-        i = input.size - i <= WIDTH * 2 ? input.size - WIDTH : i + WIDTH
-      end
+    last = (input.size - WIDTH).to_u64
+    if input.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # (skipped at 16 bytes), with no loop; a match in the first is the earliest.
+      head = 0_u32
+      tail = 0_u32
+      asm("movdqu ($2), %xmm0
+           pmovmskb %xmm0, $0
+           xorl $1, $1
+           testq $3, $3
+           jz 1f
+           movdqu ($2,$3), %xmm0
+           pmovmskb %xmm0, $1
+         1:"
+              : "=&r"(head), "=&r"(tail)
+              : "r"(base), "r"(last)
+              : "xmm0", "cc", "memory"
+              : "volatile")
+      return head.trailing_zeros_count.to_i if head != 0_u32
+      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
       return nil
     end
-    while i < input.size
-      return i if input[i] >= 128_u8
-      i += 1
-    end
+
+    # One 16-byte block per step (label 1). The block ending at the input's end
+    # may overlap the one before it; it is taken last, so there is no scalar tail.
+    offset = 0_u64
+    bits = 0_u32
+    asm("xorq $0, $0
+         .p2align 5
+       1:
+         movdqu ($2,$0), %xmm0
+         pmovmskb %xmm0, $1
+         testl $1, $1
+         jnz 2f
+         addq $$16, $0
+         cmpq $3, $0
+         jbe 1b
+         subq $$16, $0
+         cmpq $3, $0
+         je 2f
+         movq $3, $0
+         jmp 1b
+       2:"
+            : "=&r"(offset), "=&r"(bits)
+            : "r"(base), "r"(last)
+            : "xmm0", "cc", "memory"
+            : "volatile")
+    return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
     nil
   end
 

@@ -1,84 +1,238 @@
 # SSE2 byte-set membership and pairwise equality. Broadcast and comparison
 # use only baseline SSE2 opcodes; the result is a first-set-bit index.
 module SIMD::X86::SSE2
+  @[AlwaysInline]
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+    return Scalar.find_any2(input, first, second) if input.size < WIDTH
+
     base = input.to_unsafe
+    last = (input.size - WIDTH).to_u64
     a = first.to_u64 &* 0x0101010101010101_u64
     b = second.to_u64 &* 0x0101010101010101_u64
-    i = 0
-    if input.size >= WIDTH
-      loop do
-        bits = 0_u32
-        asm("movq $2, %xmm1
-             pshufd $$0, %xmm1, %xmm1
-             movq $3, %xmm2
-             pshufd $$0, %xmm2, %xmm2
-             movdqu ($1), %xmm0
-             movdqa %xmm0, %xmm3
-             pcmpeqb %xmm1, %xmm0
-             pcmpeqb %xmm2, %xmm3
-             por %xmm3, %xmm0
-             pmovmskb %xmm0, $0"
-                : "=r"(bits)
-                : "r"(base + i), "r"(a), "r"(b)
-                : "xmm0", "xmm1", "xmm2", "xmm3", "memory"
-                : "volatile")
-        return i + bits.trailing_zeros_count if bits != 0_u32
-        break if i >= input.size - WIDTH
-        i = input.size - i <= WIDTH * 2 ? input.size - WIDTH : i + WIDTH
-      end
+    if input.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # (skipped at 16 bytes), with no loop; a match in the first is the earliest.
+      head = 0_u32
+      tail = 0_u32
+      asm("movq $4, %xmm1
+           pshufd $$0, %xmm1, %xmm1
+           movq $5, %xmm2
+           pshufd $$0, %xmm2, %xmm2
+           movdqu ($2), %xmm0
+           movdqa %xmm0, %xmm3
+           pcmpeqb %xmm1, %xmm0
+           pcmpeqb %xmm2, %xmm3
+           por %xmm3, %xmm0
+           pmovmskb %xmm0, $0
+           xorl $1, $1
+           testq $3, $3
+           jz 1f
+           movdqu ($2,$3), %xmm0
+           movdqa %xmm0, %xmm3
+           pcmpeqb %xmm1, %xmm0
+           pcmpeqb %xmm2, %xmm3
+           por %xmm3, %xmm0
+           pmovmskb %xmm0, $1
+         1:"
+              : "=&r"(head), "=&r"(tail)
+              : "r"(base), "r"(last), "r"(a), "r"(b)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "cc", "memory"
+              : "volatile")
+      return head.trailing_zeros_count.to_i if head != 0_u32
+      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
       return nil
     end
-    Scalar.find_any2(input, first, second)
+
+    # One 16-byte block per step (label 1). The block ending at the input's end
+    # may overlap the one before it; it is taken last, so there is no scalar tail.
+    offset = 0_u64
+    bits = 0_u32
+    asm("movq $4, %xmm1
+         pshufd $$0, %xmm1, %xmm1
+         movq $5, %xmm2
+         pshufd $$0, %xmm2, %xmm2
+         xorq $0, $0
+         .p2align 5
+       1:
+         movdqu ($2,$0), %xmm0
+         movdqa %xmm0, %xmm3
+         pcmpeqb %xmm1, %xmm0
+         pcmpeqb %xmm2, %xmm3
+         por %xmm3, %xmm0
+         pmovmskb %xmm0, $1
+         testl $1, $1
+         jnz 2f
+         addq $$16, $0
+         cmpq $3, $0
+         jbe 1b
+         subq $$16, $0
+         cmpq $3, $0
+         je 2f
+         movq $3, $0
+         jmp 1b
+       2:"
+            : "=&r"(offset), "=&r"(bits)
+            : "r"(base), "r"(last), "r"(a), "r"(b)
+            : "xmm0", "xmm1", "xmm2", "xmm3", "cc", "memory"
+            : "volatile")
+    return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
+    nil
   end
 
+  @[AlwaysInline]
   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8) : Int32?
+    return Scalar.find_any3(input, first, second, third) if input.size < WIDTH
+
     base = input.to_unsafe
+    last = (input.size - WIDTH).to_u64
     a = first.to_u64 &* 0x0101010101010101_u64
     b = second.to_u64 &* 0x0101010101010101_u64
     c = third.to_u64 &* 0x0101010101010101_u64
-    i = 0
-    if input.size >= WIDTH
-      loop do
-        bits = 0_u32
-        asm("movq $2, %xmm1
-             pshufd $$0, %xmm1, %xmm1
-             movq $3, %xmm2
-             pshufd $$0, %xmm2, %xmm2
-             movq $4, %xmm3
-             pshufd $$0, %xmm3, %xmm3
-             movdqu ($1), %xmm0
-             movdqa %xmm0, %xmm4
-             movdqa %xmm0, %xmm5
-             pcmpeqb %xmm1, %xmm0
-             pcmpeqb %xmm2, %xmm4
-             pcmpeqb %xmm3, %xmm5
-             por %xmm4, %xmm0
-             por %xmm5, %xmm0
-             pmovmskb %xmm0, $0"
-                : "=r"(bits)
-                : "r"(base + i), "r"(a), "r"(b), "r"(c)
-                : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "memory"
-                : "volatile")
-        return i + bits.trailing_zeros_count if bits != 0_u32
-        break if i >= input.size - WIDTH
-        i = input.size - i <= WIDTH * 2 ? input.size - WIDTH : i + WIDTH
-      end
+    if input.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # (skipped at 16 bytes), with no loop; a match in the first is the earliest.
+      head = 0_u32
+      tail = 0_u32
+      asm("movq $4, %xmm1
+           pshufd $$0, %xmm1, %xmm1
+           movq $5, %xmm2
+           pshufd $$0, %xmm2, %xmm2
+           movq $6, %xmm3
+           pshufd $$0, %xmm3, %xmm3
+           movdqu ($2), %xmm0
+           movdqa %xmm0, %xmm4
+           movdqa %xmm0, %xmm5
+           pcmpeqb %xmm1, %xmm0
+           pcmpeqb %xmm2, %xmm4
+           pcmpeqb %xmm3, %xmm5
+           por %xmm4, %xmm0
+           por %xmm5, %xmm0
+           pmovmskb %xmm0, $0
+           xorl $1, $1
+           testq $3, $3
+           jz 1f
+           movdqu ($2,$3), %xmm0
+           movdqa %xmm0, %xmm4
+           movdqa %xmm0, %xmm5
+           pcmpeqb %xmm1, %xmm0
+           pcmpeqb %xmm2, %xmm4
+           pcmpeqb %xmm3, %xmm5
+           por %xmm4, %xmm0
+           por %xmm5, %xmm0
+           pmovmskb %xmm0, $1
+         1:"
+              : "=&r"(head), "=&r"(tail)
+              : "r"(base), "r"(last), "r"(a), "r"(b), "r"(c)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "cc", "memory"
+              : "volatile")
+      return head.trailing_zeros_count.to_i if head != 0_u32
+      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
       return nil
     end
-    Scalar.find_any3(input, first, second, third)
+
+    # One 16-byte block per step (label 1). The block ending at the input's end
+    # may overlap the one before it; it is taken last, so there is no scalar tail.
+    offset = 0_u64
+    bits = 0_u32
+    asm("movq $4, %xmm1
+         pshufd $$0, %xmm1, %xmm1
+         movq $5, %xmm2
+         pshufd $$0, %xmm2, %xmm2
+         movq $6, %xmm3
+         pshufd $$0, %xmm3, %xmm3
+         xorq $0, $0
+         .p2align 5
+       1:
+         movdqu ($2,$0), %xmm0
+         movdqa %xmm0, %xmm4
+         movdqa %xmm0, %xmm5
+         pcmpeqb %xmm1, %xmm0
+         pcmpeqb %xmm2, %xmm4
+         pcmpeqb %xmm3, %xmm5
+         por %xmm4, %xmm0
+         por %xmm5, %xmm0
+         pmovmskb %xmm0, $1
+         testl $1, $1
+         jnz 2f
+         addq $$16, $0
+         cmpq $3, $0
+         jbe 1b
+         subq $$16, $0
+         cmpq $3, $0
+         je 2f
+         movq $3, $0
+         jmp 1b
+       2:"
+            : "=&r"(offset), "=&r"(bits)
+            : "r"(base), "r"(last), "r"(a), "r"(b), "r"(c)
+            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "cc", "memory"
+            : "volatile")
+    return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
+    nil
   end
 
+  @[AlwaysInline]
   def self.find_any4(input : Bytes, n0 : UInt8, n1 : UInt8, n2 : UInt8, n3 : UInt8) : Int32?
     return Scalar.find_any4(input, n0, n1, n2, n3) if input.size < WIDTH
 
     base = input.to_unsafe
-    limit = (input.size & ~15).to_u64
-    repeat = 0x0101010101010101_u64
-    w0 = n0.to_u64 &* repeat
-    w1 = n1.to_u64 &* repeat
-    w2 = n2.to_u64 &* repeat
-    w3 = n3.to_u64 &* repeat
+    last = (input.size - WIDTH).to_u64
+    w0 = n0.to_u64 &* 0x0101010101010101_u64
+    w1 = n1.to_u64 &* 0x0101010101010101_u64
+    w2 = n2.to_u64 &* 0x0101010101010101_u64
+    w3 = n3.to_u64 &* 0x0101010101010101_u64
+    if input.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # (skipped at 16 bytes), with no loop; a match in the first is the earliest.
+      head = 0_u32
+      tail = 0_u32
+      asm("movq $4, %xmm1
+           pshufd $$0, %xmm1, %xmm1
+           movq $5, %xmm2
+           pshufd $$0, %xmm2, %xmm2
+           movq $6, %xmm3
+           pshufd $$0, %xmm3, %xmm3
+           movq $7, %xmm4
+           pshufd $$0, %xmm4, %xmm4
+           movdqu ($2), %xmm0
+           movdqa %xmm0, %xmm5
+           movdqa %xmm0, %xmm6
+           movdqa %xmm0, %xmm7
+           pcmpeqb %xmm1, %xmm0
+           pcmpeqb %xmm2, %xmm5
+           pcmpeqb %xmm3, %xmm6
+           pcmpeqb %xmm4, %xmm7
+           por %xmm5, %xmm0
+           por %xmm6, %xmm7
+           por %xmm7, %xmm0
+           pmovmskb %xmm0, $0
+           xorl $1, $1
+           testq $3, $3
+           jz 1f
+           movdqu ($2,$3), %xmm0
+           movdqa %xmm0, %xmm5
+           movdqa %xmm0, %xmm6
+           movdqa %xmm0, %xmm7
+           pcmpeqb %xmm1, %xmm0
+           pcmpeqb %xmm2, %xmm5
+           pcmpeqb %xmm3, %xmm6
+           pcmpeqb %xmm4, %xmm7
+           por %xmm5, %xmm0
+           por %xmm6, %xmm7
+           por %xmm7, %xmm0
+           pmovmskb %xmm0, $1
+         1:"
+              : "=&r"(head), "=&r"(tail)
+              : "r"(base), "r"(last), "r"(w0), "r"(w1), "r"(w2), "r"(w3)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "cc", "memory"
+              : "volatile")
+      return head.trailing_zeros_count.to_i if head != 0_u32
+      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
+      return nil
+    end
+
+    # One 16-byte block per step (label 1). The block ending at the input's end
+    # may overlap the one before it; it is taken last, so there is no scalar tail.
     offset = 0_u64
     bits = 0_u32
     asm("movq $4, %xmm1
@@ -90,6 +244,7 @@ module SIMD::X86::SSE2
          movq $7, %xmm4
          pshufd $$0, %xmm4, %xmm4
          xorq $0, $0
+         .p2align 5
        1:
          movdqu ($2,$0), %xmm0
          movdqa %xmm0, %xmm5
@@ -107,20 +262,18 @@ module SIMD::X86::SSE2
          jnz 2f
          addq $$16, $0
          cmpq $3, $0
-         jb 1b
+         jbe 1b
+         subq $$16, $0
+         cmpq $3, $0
+         je 2f
+         movq $3, $0
+         jmp 1b
        2:"
             : "=&r"(offset), "=&r"(bits)
-            : "r"(base), "r"(limit), "r"(w0), "r"(w1), "r"(w2), "r"(w3)
+            : "r"(base), "r"(last), "r"(w0), "r"(w1), "r"(w2), "r"(w3)
             : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "cc", "memory"
             : "volatile")
     return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
-
-    i = limit.to_i
-    while i < input.size
-      value = input.unsafe_fetch(i)
-      return i if value == n0 || value == n1 || value == n2 || value == n3
-      i += 1
-    end
     nil
   end
 
@@ -129,10 +282,63 @@ module SIMD::X86::SSE2
     return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < WIDTH
 
     base = haystack.to_unsafe
-    limit = (haystack.size & ~15).to_u64
+    last = (haystack.size - WIDTH).to_u64
     lo_ptr = lo_lut.to_unsafe
     hi_ptr = hi_lut.to_unsafe
     mask_0f = 0x0f0f0f0f0f0f0f0f_u64
+    if haystack.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # (skipped at 16 bytes), with no loop; a match in the first is the earliest.
+      head = 0_u32
+      tail = 0_u32
+      asm("movdqu ($4), %xmm1
+           movdqu ($5), %xmm2
+           movq $6, %xmm3
+           pshufd $$0, %xmm3, %xmm3
+           pxor %xmm4, %xmm4
+           movdqu ($2), %xmm0
+           movdqa %xmm0, %xmm5
+           pand %xmm3, %xmm5
+           movdqa %xmm0, %xmm6
+           psrlw $$4, %xmm6
+           pand %xmm3, %xmm6
+           movdqa %xmm1, %xmm7
+           movdqa %xmm2, %xmm8
+           pshufb %xmm5, %xmm7
+           pshufb %xmm6, %xmm8
+           pand %xmm8, %xmm7
+           pcmpeqb %xmm4, %xmm7
+           pmovmskb %xmm7, $0
+           xorl $$65535, $0
+           xorl $1, $1
+           testq $3, $3
+           jz 1f
+           movdqu ($2,$3), %xmm0
+           movdqa %xmm0, %xmm5
+           pand %xmm3, %xmm5
+           movdqa %xmm0, %xmm6
+           psrlw $$4, %xmm6
+           pand %xmm3, %xmm6
+           movdqa %xmm1, %xmm7
+           movdqa %xmm2, %xmm8
+           pshufb %xmm5, %xmm7
+           pshufb %xmm6, %xmm8
+           pand %xmm8, %xmm7
+           pcmpeqb %xmm4, %xmm7
+           pmovmskb %xmm7, $1
+           xorl $$65535, $1
+         1:"
+              : "=&r"(head), "=&r"(tail)
+              : "r"(base), "r"(last), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "cc", "memory"
+              : "volatile")
+      return head.trailing_zeros_count.to_i if head != 0_u32
+      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
+      return nil
+    end
+
+    # One 16-byte block per step (label 1). The block ending at the input's end
+    # may overlap the one before it; it is taken last, so there is no scalar tail.
     offset = 0_u64
     bits = 0_u32
     asm("movdqu ($4), %xmm1
@@ -141,6 +347,7 @@ module SIMD::X86::SSE2
          pshufd $$0, %xmm3, %xmm3
          pxor %xmm4, %xmm4
          xorq $0, $0
+         .p2align 5
        1:
          movdqu ($2,$0), %xmm0
          movdqa %xmm0, %xmm5
@@ -156,34 +363,40 @@ module SIMD::X86::SSE2
          pcmpeqb %xmm4, %xmm7
          pmovmskb %xmm7, $1
          xorl $$65535, $1
-         testl $1, $1
          jnz 2f
          addq $$16, $0
          cmpq $3, $0
-         jb 1b
+         jbe 1b
+         subq $$16, $0
+         cmpq $3, $0
+         je 2f
+         movq $3, $0
+         jmp 1b
        2:"
             : "=&r"(offset), "=&r"(bits)
-            : "r"(base), "r"(limit), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f)
+            : "r"(base), "r"(last), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f)
             : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "cc", "memory"
             : "volatile")
     return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
-
-    Scalar.find_any_of_bitmap(haystack, bitmap, limit.to_i)
+    nil
   end
 
   @[TargetFeature("+ssse3")]
   def self.find_any_nibble_verified_ssse3(haystack : Bytes, lo_lut : StaticArray(UInt8, 16), hi_lut : StaticArray(UInt8, 16), bitmap : StaticArray(UInt64, 4)) : Int32?
     return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < WIDTH
 
+    # As find_any_nibble_exact_ssse3's loop, but a candidate byte is checked
+    # against the bitmap and the scan resumes after its block when none passes.
+    # The block ending at the input's end may be scanned again from a candidate
+    # block before it; its candidates there already failed and fail again.
     base = haystack.to_unsafe
-    limit = (haystack.size & ~15).to_u64
+    last = (haystack.size - WIDTH).to_u64
     lo_ptr = lo_lut.to_unsafe
     hi_ptr = hi_lut.to_unsafe
     mask_0f = 0x0f0f0f0f0f0f0f0f_u64
-    offset = 0_u64
-    while offset < limit
-      cur_offset = offset
-      next_offset = 0_u64
+    start = 0_u64
+    loop do
+      offset = 0_u64
       bits = 0_u32
       asm("movdqu ($4), %xmm1
            movdqu ($5), %xmm2
@@ -191,6 +404,7 @@ module SIMD::X86::SSE2
            pshufd $$0, %xmm3, %xmm3
            pxor %xmm4, %xmm4
            movq $7, $0
+           .p2align 5
          1:
            movdqu ($2,$0), %xmm0
            movdqa %xmm0, %xmm5
@@ -206,127 +420,265 @@ module SIMD::X86::SSE2
            pcmpeqb %xmm4, %xmm7
            pmovmskb %xmm7, $1
            xorl $$65535, $1
-           testl $1, $1
            jnz 2f
            addq $$16, $0
            cmpq $3, $0
-           jb 1b
+           jbe 1b
+           subq $$16, $0
+           cmpq $3, $0
+           je 2f
+           movq $3, $0
+           jmp 1b
          2:"
-              : "=&r"(next_offset), "=&r"(bits)
-              : "r"(base), "r"(limit), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f), "r"(cur_offset)
+              : "=&r"(offset), "=&r"(bits)
+              : "r"(base), "r"(last), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f), "r"(start)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "cc", "memory"
               : "volatile")
-      offset = next_offset
-      break if bits == 0_u32
+      return nil if bits == 0_u32
 
       while bits != 0_u32
-        tz = bits.trailing_zeros_count
-        idx = offset.to_i + tz
+        idx = offset.to_i + bits.trailing_zeros_count
         b = haystack.unsafe_fetch(idx)
         return idx if (bitmap.unsafe_fetch((b >> 6).to_i32) & (1_u64 << (b & 63))) != 0_u64
         bits &= bits &- 1_u32
       end
-      offset += WIDTH.to_u64
+      return nil if offset == last
+      start = ::Math.min(offset + WIDTH, last)
     end
-
-    Scalar.find_any_of_bitmap(haystack, bitmap, limit.to_i)
   end
 
+  @[AlwaysInline]
   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
-    a = left.to_unsafe
-    b = right.to_unsafe
-    i = 0
-    if left.size >= WIDTH
-      loop do
-        bits = 0_u32
-        asm("movdqu ($1), %xmm0
-             movdqu ($2), %xmm1
-             pcmpeqb %xmm1, %xmm0
-             pmovmskb %xmm0, $0"
-                : "=r"(bits)
-                : "r"(a + i), "r"(b + i)
-                : "xmm0", "xmm1", "memory"
-                : "volatile")
-        difference = (~bits) & 0xffff_u32
-        return i + difference.trailing_zeros_count if difference != 0_u32
-        break if i >= left.size - WIDTH
-        i = left.size - i <= WIDTH * 2 ? left.size - WIDTH : i + WIDTH
-      end
-      return nil
-    end
-    Scalar.first_mismatch(left, right)
-  end
+    return Scalar.first_mismatch(left, right) if left.size < WIDTH
 
-  def self.find_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32?
-    base = input.to_unsafe
-    low_broadcast = low.to_u64 &* 0x0101010101010101_u64
-    high_broadcast = high.to_u64 &* 0x0101010101010101_u64
-    i = 0
-    if input.size >= WIDTH
-      loop do
-        bits = 0_u32
-        asm("movq $2, %xmm1
-             pshufd $$0, %xmm1, %xmm1
-             movq $3, %xmm2
-             pshufd $$0, %xmm2, %xmm2
-             pxor %xmm7, %xmm7
-             movdqu ($1), %xmm0
-             movdqa %xmm1, %xmm3
-             psubusb %xmm0, %xmm3
-             pcmpeqb %xmm7, %xmm3
-             movdqa %xmm0, %xmm4
-             psubusb %xmm2, %xmm4
-             pcmpeqb %xmm7, %xmm4
-             pand %xmm4, %xmm3
-             pmovmskb %xmm3, $0"
-                : "=r"(bits)
-                : "r"(base + i), "r"(low_broadcast), "r"(high_broadcast)
-                : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm7", "memory"
-                : "volatile")
-        return i + bits.trailing_zeros_count if bits != 0_u32
-        break if i >= input.size - WIDTH
-        i = input.size - i <= WIDTH * 2 ? input.size - WIDTH : i + WIDTH
-      end
-      return nil
-    end
-    Scalar.find_byte_range(input, low, high)
-  end
-
-  def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32
-    base = input.to_unsafe
-    low_broadcast = low.to_u64 &* 0x0101010101010101_u64
-    high_broadcast = high.to_u64 &* 0x0101010101010101_u64
-    count = 0
-    i = 0
-    while i <= input.size - WIDTH
-      bits = 0_u32
-      asm("movq $2, %xmm1
-           pshufd $$0, %xmm1, %xmm1
-           movq $3, %xmm2
-           pshufd $$0, %xmm2, %xmm2
-           pxor %xmm7, %xmm7
-           movdqu ($1), %xmm0
-           movdqa %xmm1, %xmm3
-           psubusb %xmm0, %xmm3
-           pcmpeqb %xmm7, %xmm3
-           movdqa %xmm0, %xmm4
-           psubusb %xmm2, %xmm4
-           pcmpeqb %xmm7, %xmm4
-           pand %xmm4, %xmm3
-           pmovmskb %xmm3, $0"
-              : "=r"(bits)
-              : "r"(base + i), "r"(low_broadcast), "r"(high_broadcast)
-              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm7", "memory"
+    base = left.to_unsafe
+    last = (left.size - WIDTH).to_u64
+    other = right.to_unsafe
+    if left.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # (skipped at 16 bytes), with no loop; a match in the first is the earliest.
+      head = 0_u32
+      tail = 0_u32
+      asm("movdqu ($2), %xmm0
+           movdqu ($4), %xmm1
+           pcmpeqb %xmm1, %xmm0
+           pmovmskb %xmm0, $0
+           xorl $$65535, $0
+           xorl $1, $1
+           testq $3, $3
+           jz 1f
+           movdqu ($2,$3), %xmm0
+           movdqu ($4,$3), %xmm1
+           pcmpeqb %xmm1, %xmm0
+           pmovmskb %xmm0, $1
+           xorl $$65535, $1
+         1:"
+              : "=&r"(head), "=&r"(tail)
+              : "r"(base), "r"(last), "r"(other)
+              : "xmm0", "xmm1", "cc", "memory"
               : "volatile")
-      count += bits.popcount
-      i += WIDTH
+      return head.trailing_zeros_count.to_i if head != 0_u32
+      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
+      return nil
     end
-    while i < input.size
-      value = input[i]
-      count += 1 if value >= low && value <= high
-      i += 1
+
+    # One 16-byte block per step (label 1). The block ending at the input's end
+    # may overlap the one before it; it is taken last, so there is no scalar tail.
+    offset = 0_u64
+    bits = 0_u32
+    asm("xorq $0, $0
+         .p2align 5
+       1:
+         movdqu ($2,$0), %xmm0
+         movdqu ($4,$0), %xmm1
+         pcmpeqb %xmm1, %xmm0
+         pmovmskb %xmm0, $1
+         xorl $$65535, $1
+         jnz 2f
+         addq $$16, $0
+         cmpq $3, $0
+         jbe 1b
+         subq $$16, $0
+         cmpq $3, $0
+         je 2f
+         movq $3, $0
+         jmp 1b
+       2:"
+            : "=&r"(offset), "=&r"(bits)
+            : "r"(base), "r"(last), "r"(other)
+            : "xmm0", "xmm1", "cc", "memory"
+            : "volatile")
+    return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
+    nil
+  end
+
+  @[AlwaysInline]
+  def self.find_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32?
+    return Scalar.find_byte_range(input, low, high) if input.size < WIDTH
+
+    base = input.to_unsafe
+    last = (input.size - WIDTH).to_u64
+    low_word = low.to_u64 &* 0x0101010101010101_u64
+    span_word = (high &- low).to_u64 &* 0x0101010101010101_u64
+    if input.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # (skipped at 16 bytes), with no loop; a match in the first is the earliest.
+      head = 0_u32
+      tail = 0_u32
+      asm("movq $4, %xmm1
+           pshufd $$0, %xmm1, %xmm1
+           movq $5, %xmm2
+           pshufd $$0, %xmm2, %xmm2
+           pxor %xmm3, %xmm3
+           movdqu ($2), %xmm0
+           psubb %xmm1, %xmm0
+           psubusb %xmm2, %xmm0
+           pcmpeqb %xmm3, %xmm0
+           pmovmskb %xmm0, $0
+           xorl $1, $1
+           testq $3, $3
+           jz 1f
+           movdqu ($2,$3), %xmm0
+           psubb %xmm1, %xmm0
+           psubusb %xmm2, %xmm0
+           pcmpeqb %xmm3, %xmm0
+           pmovmskb %xmm0, $1
+         1:"
+              : "=&r"(head), "=&r"(tail)
+              : "r"(base), "r"(last), "r"(low_word), "r"(span_word)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "cc", "memory"
+              : "volatile")
+      return head.trailing_zeros_count.to_i if head != 0_u32
+      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
+      return nil
     end
-    count
+
+    # One 16-byte block per step (label 1). The block ending at the input's end
+    # may overlap the one before it; it is taken last, so there is no scalar tail.
+    offset = 0_u64
+    bits = 0_u32
+    asm("movq $4, %xmm1
+         pshufd $$0, %xmm1, %xmm1
+         movq $5, %xmm2
+         pshufd $$0, %xmm2, %xmm2
+         pxor %xmm3, %xmm3
+         xorq $0, $0
+         .p2align 5
+       1:
+         movdqu ($2,$0), %xmm0
+         psubb %xmm1, %xmm0
+         psubusb %xmm2, %xmm0
+         pcmpeqb %xmm3, %xmm0
+         pmovmskb %xmm0, $1
+         testl $1, $1
+         jnz 2f
+         addq $$16, $0
+         cmpq $3, $0
+         jbe 1b
+         subq $$16, $0
+         cmpq $3, $0
+         je 2f
+         movq $3, $0
+         jmp 1b
+       2:"
+            : "=&r"(offset), "=&r"(bits)
+            : "r"(base), "r"(last), "r"(low_word), "r"(span_word)
+            : "xmm0", "xmm1", "xmm2", "xmm3", "cc", "memory"
+            : "volatile")
+    return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
+    nil
+  end
+
+  @[AlwaysInline]
+  def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32
+    return Scalar.count_byte_range(input, low, high) if input.size < WIDTH
+
+    base = input.to_unsafe
+    last = (input.size - WIDTH).to_u64
+    tail_mask = COUNT_TAIL_MASK.to_unsafe + (input.size & (WIDTH - 1))
+    low_word = low.to_u64 &* 0x0101010101010101_u64
+    span_word = (high &- low).to_u64 &* 0x0101010101010101_u64
+    total = 0_u64
+    if input.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # masked (skipped at 16 bytes), with no loop.
+      asm("movq $4, %xmm1
+           pshufd $$0, %xmm1, %xmm1
+           movq $5, %xmm2
+           pshufd $$0, %xmm2, %xmm2
+           pxor %xmm3, %xmm3
+           pxor %xmm14, %xmm14
+           movdqu ($1), %xmm0
+           psubb %xmm1, %xmm0
+           psubusb %xmm2, %xmm0
+           pcmpeqb %xmm3, %xmm0
+           psadbw %xmm14, %xmm0
+           movdqa %xmm0, %xmm15
+           testq $2, $2
+           jz 1f
+           movdqu ($1,$2), %xmm0
+           psubb %xmm1, %xmm0
+           psubusb %xmm2, %xmm0
+           pcmpeqb %xmm3, %xmm0
+           movdqu ($3), %xmm13
+           pand %xmm13, %xmm0
+           psadbw %xmm14, %xmm0
+           paddq %xmm0, %xmm15
+         1:
+           pshufd $$0xee, %xmm15, %xmm13
+           paddq %xmm13, %xmm15
+           movq %xmm15, $0"
+              : "=&r"(total)
+              : "r"(base), "r"(last), "r"(tail_mask), "r"(low_word), "r"(span_word)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm13", "xmm14", "xmm15", "cc", "memory"
+              : "volatile")
+      return (total // 255).to_i
+    end
+
+    # One 16-byte block per step (label 1), then the block ending at the input's
+    # end with the bytes already counted cleared by COUNT_TAIL_MASK (skipped at
+    # label 3 when the length is a multiple of 16), so there is no scalar tail.
+    # psadbw against zero sums 255 per matching byte.
+    offset = 0_u64
+    asm("movq $5, %xmm1
+         pshufd $$0, %xmm1, %xmm1
+         movq $6, %xmm2
+         pshufd $$0, %xmm2, %xmm2
+         pxor %xmm3, %xmm3
+         pxor %xmm14, %xmm14
+         pxor %xmm15, %xmm15
+         xorq $1, $1
+         .p2align 5
+       1:
+         movdqu ($2,$1), %xmm0
+         psubb %xmm1, %xmm0
+         psubusb %xmm2, %xmm0
+         pcmpeqb %xmm3, %xmm0
+         psadbw %xmm14, %xmm0
+         paddq %xmm0, %xmm15
+         addq $$16, $1
+         cmpq $3, $1
+         jbe 1b
+         subq $$16, $1
+         cmpq $3, $1
+         je 3f
+         movdqu ($2,$3), %xmm0
+         psubb %xmm1, %xmm0
+         psubusb %xmm2, %xmm0
+         pcmpeqb %xmm3, %xmm0
+         movdqu ($4), %xmm13
+         pand %xmm13, %xmm0
+         psadbw %xmm14, %xmm0
+         paddq %xmm0, %xmm15
+       3:
+         pshufd $$0xee, %xmm15, %xmm13
+         paddq %xmm13, %xmm15
+         movq %xmm15, $0"
+            : "=&r"(total), "=&r"(offset)
+            : "r"(base), "r"(last), "r"(tail_mask), "r"(low_word), "r"(span_word)
+            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm13", "xmm14", "xmm15", "cc", "memory"
+            : "volatile")
+    (total // 255).to_i
   end
 end
 
@@ -352,20 +704,89 @@ module SIMD::X86::SSE2
     end
   end
 
+  @[AlwaysInline]
   def self.find_byte_class(input : Bytes, byte_class : SIMD::ByteClass) : Int32?
     return Scalar.find_byte_class(input, byte_class) if input.size < WIDTH
     return find_byte_range(input, 0x30_u8, 0x39_u8) if byte_class.ascii_digit?
 
     fold, r1_low_minus, r1_high_plus, r2_low_minus, r2_high_plus, equal = byte_class_plan(byte_class)
     repeat = 0x0101010101010101_u64
+    base = input.to_unsafe
+    last = (input.size - WIDTH).to_u64
     fold_word = fold.to_u64 &* repeat
     r1_low_word = r1_low_minus.to_u64 &* repeat
     r1_high_word = r1_high_plus.to_u64 &* repeat
     r2_low_word = r2_low_minus.to_u64 &* repeat
     r2_high_word = r2_high_plus.to_u64 &* repeat
     equal_word = equal.to_u64 &* repeat
-    base = input.to_unsafe
-    limit = (input.size & ~15).to_u64
+    if input.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # (skipped at 16 bytes), with no loop; a match in the first is the earliest.
+      head = 0_u32
+      tail = 0_u32
+      asm("movq $4, %xmm1
+           pshufd $$0, %xmm1, %xmm1
+           movq $5, %xmm2
+           pshufd $$0, %xmm2, %xmm2
+           movq $6, %xmm3
+           pshufd $$0, %xmm3, %xmm3
+           movq $7, %xmm4
+           pshufd $$0, %xmm4, %xmm4
+           movq $8, %xmm5
+           pshufd $$0, %xmm5, %xmm5
+           movq $9, %xmm6
+           pshufd $$0, %xmm6, %xmm6
+           movdqu ($2), %xmm0
+           movdqa %xmm0, %xmm7
+           por %xmm1, %xmm7
+           movdqa %xmm0, %xmm8
+           pcmpgtb %xmm2, %xmm8
+           movdqa %xmm3, %xmm9
+           pcmpgtb %xmm0, %xmm9
+           pand %xmm9, %xmm8
+           movdqa %xmm7, %xmm9
+           pcmpgtb %xmm4, %xmm9
+           movdqa %xmm5, %xmm10
+           pcmpgtb %xmm7, %xmm10
+           pand %xmm10, %xmm9
+           por %xmm9, %xmm8
+           movdqa %xmm0, %xmm9
+           pcmpeqb %xmm6, %xmm9
+           por %xmm9, %xmm8
+           pmovmskb %xmm8, $0
+           xorl $1, $1
+           testq $3, $3
+           jz 1f
+           movdqu ($2,$3), %xmm0
+           movdqa %xmm0, %xmm7
+           por %xmm1, %xmm7
+           movdqa %xmm0, %xmm8
+           pcmpgtb %xmm2, %xmm8
+           movdqa %xmm3, %xmm9
+           pcmpgtb %xmm0, %xmm9
+           pand %xmm9, %xmm8
+           movdqa %xmm7, %xmm9
+           pcmpgtb %xmm4, %xmm9
+           movdqa %xmm5, %xmm10
+           pcmpgtb %xmm7, %xmm10
+           pand %xmm10, %xmm9
+           por %xmm9, %xmm8
+           movdqa %xmm0, %xmm9
+           pcmpeqb %xmm6, %xmm9
+           por %xmm9, %xmm8
+           pmovmskb %xmm8, $1
+         1:"
+              : "=&r"(head), "=&r"(tail)
+              : "r"(base), "r"(last), "r"(fold_word), "r"(r1_low_word), "r"(r1_high_word), "r"(r2_low_word), "r"(r2_high_word), "r"(equal_word)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "cc", "memory"
+              : "volatile")
+      return head.trailing_zeros_count.to_i if head != 0_u32
+      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
+      return nil
+    end
+
+    # One 16-byte block per step (label 1). The block ending at the input's end
+    # may overlap the one before it; it is taken last, so there is no scalar tail.
     offset = 0_u64
     bits = 0_u32
     asm("movq $4, %xmm1
@@ -381,6 +802,7 @@ module SIMD::X86::SSE2
          movq $9, %xmm6
          pshufd $$0, %xmm6, %xmm6
          xorq $0, $0
+         .p2align 5
        1:
          movdqu ($2,$0), %xmm0
          movdqa %xmm0, %xmm7
@@ -404,53 +826,128 @@ module SIMD::X86::SSE2
          jnz 2f
          addq $$16, $0
          cmpq $3, $0
-         jb 1b
+         jbe 1b
+         subq $$16, $0
+         cmpq $3, $0
+         je 2f
+         movq $3, $0
+         jmp 1b
        2:"
             : "=&r"(offset), "=&r"(bits)
-            : "r"(base), "r"(limit), "r"(fold_word), "r"(r1_low_word), "r"(r1_high_word), "r"(r2_low_word), "r"(r2_high_word), "r"(equal_word)
+            : "r"(base), "r"(last), "r"(fold_word), "r"(r1_low_word), "r"(r1_high_word), "r"(r2_low_word), "r"(r2_high_word), "r"(equal_word)
             : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "cc", "memory"
             : "volatile")
     return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
-
-    i = limit.to_i
-    while i < input.size
-      return i if Scalar.byte_class?(input[i], byte_class)
-      i += 1
-    end
     nil
   end
 
+  @[AlwaysInline]
   def self.count_byte_class(input : Bytes, byte_class : SIMD::ByteClass) : Int32
     return Scalar.count_byte_class(input, byte_class) if input.size < WIDTH
     return count_byte_range(input, 0x30_u8, 0x39_u8) if byte_class.ascii_digit?
 
     fold, r1_low_minus, r1_high_plus, r2_low_minus, r2_high_plus, equal = byte_class_plan(byte_class)
     repeat = 0x0101010101010101_u64
+    base = input.to_unsafe
+    last = (input.size - WIDTH).to_u64
+    tail_mask = COUNT_TAIL_MASK.to_unsafe + (input.size & (WIDTH - 1))
     fold_word = fold.to_u64 &* repeat
     r1_low_word = r1_low_minus.to_u64 &* repeat
     r1_high_word = r1_high_plus.to_u64 &* repeat
     r2_low_word = r2_low_minus.to_u64 &* repeat
     r2_high_word = r2_high_plus.to_u64 &* repeat
     equal_word = equal.to_u64 &* repeat
-    base = input.to_unsafe
-    limit = (input.size & ~15).to_u64
     total = 0_u64
+    if input.size < 2 * WIDTH
+      # 16 to 31 bytes: the block at 0, then the block ending at the input's end
+      # masked (skipped at 16 bytes), with no loop.
+      asm("movq $4, %xmm1
+           pshufd $$0, %xmm1, %xmm1
+           movq $5, %xmm2
+           pshufd $$0, %xmm2, %xmm2
+           movq $6, %xmm3
+           pshufd $$0, %xmm3, %xmm3
+           movq $7, %xmm4
+           pshufd $$0, %xmm4, %xmm4
+           movq $8, %xmm5
+           pshufd $$0, %xmm5, %xmm5
+           movq $9, %xmm6
+           pshufd $$0, %xmm6, %xmm6
+           pxor %xmm14, %xmm14
+           movdqu ($1), %xmm0
+           movdqa %xmm0, %xmm7
+           por %xmm1, %xmm7
+           movdqa %xmm0, %xmm8
+           pcmpgtb %xmm2, %xmm8
+           movdqa %xmm3, %xmm9
+           pcmpgtb %xmm0, %xmm9
+           pand %xmm9, %xmm8
+           movdqa %xmm7, %xmm9
+           pcmpgtb %xmm4, %xmm9
+           movdqa %xmm5, %xmm10
+           pcmpgtb %xmm7, %xmm10
+           pand %xmm10, %xmm9
+           por %xmm9, %xmm8
+           movdqa %xmm0, %xmm9
+           pcmpeqb %xmm6, %xmm9
+           por %xmm9, %xmm8
+           psadbw %xmm14, %xmm8
+           movdqa %xmm8, %xmm15
+           testq $2, $2
+           jz 1f
+           movdqu ($1,$2), %xmm0
+           movdqa %xmm0, %xmm7
+           por %xmm1, %xmm7
+           movdqa %xmm0, %xmm8
+           pcmpgtb %xmm2, %xmm8
+           movdqa %xmm3, %xmm9
+           pcmpgtb %xmm0, %xmm9
+           pand %xmm9, %xmm8
+           movdqa %xmm7, %xmm9
+           pcmpgtb %xmm4, %xmm9
+           movdqa %xmm5, %xmm10
+           pcmpgtb %xmm7, %xmm10
+           pand %xmm10, %xmm9
+           por %xmm9, %xmm8
+           movdqa %xmm0, %xmm9
+           pcmpeqb %xmm6, %xmm9
+           por %xmm9, %xmm8
+           movdqu ($3), %xmm13
+           pand %xmm13, %xmm8
+           psadbw %xmm14, %xmm8
+           paddq %xmm8, %xmm15
+         1:
+           pshufd $$0xee, %xmm15, %xmm13
+           paddq %xmm13, %xmm15
+           movq %xmm15, $0"
+              : "=&r"(total)
+              : "r"(base), "r"(last), "r"(tail_mask), "r"(fold_word), "r"(r1_low_word), "r"(r1_high_word), "r"(r2_low_word), "r"(r2_high_word), "r"(equal_word)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm13", "xmm14", "xmm15", "cc", "memory"
+              : "volatile")
+      return (total // 255).to_i
+    end
+
+    # One 16-byte block per step (label 1), then the block ending at the input's
+    # end with the bytes already counted cleared by COUNT_TAIL_MASK (skipped at
+    # label 3 when the length is a multiple of 16), so there is no scalar tail.
+    # psadbw against zero sums 255 per matching byte.
     offset = 0_u64
-    asm("movq $4, %xmm1
+    asm("movq $5, %xmm1
          pshufd $$0, %xmm1, %xmm1
-         movq $5, %xmm2
+         movq $6, %xmm2
          pshufd $$0, %xmm2, %xmm2
-         movq $6, %xmm3
+         movq $7, %xmm3
          pshufd $$0, %xmm3, %xmm3
-         movq $7, %xmm4
+         movq $8, %xmm4
          pshufd $$0, %xmm4, %xmm4
-         movq $8, %xmm5
+         movq $9, %xmm5
          pshufd $$0, %xmm5, %xmm5
-         movq $9, %xmm6
+         movq $10, %xmm6
          pshufd $$0, %xmm6, %xmm6
-         pxor %xmm11, %xmm11
-         pxor %xmm12, %xmm12
+         pxor %xmm14, %xmm14
+         pxor %xmm15, %xmm15
          xorq $1, $1
+         .p2align 5
        1:
          movdqu ($2,$1), %xmm0
          movdqa %xmm0, %xmm7
@@ -469,27 +966,43 @@ module SIMD::X86::SSE2
          movdqa %xmm0, %xmm9
          pcmpeqb %xmm6, %xmm9
          por %xmm9, %xmm8
-         movdqa %xmm11, %xmm9
-         psubb %xmm8, %xmm9
-         psadbw %xmm11, %xmm9
-         paddq %xmm9, %xmm12
+         psadbw %xmm14, %xmm8
+         paddq %xmm8, %xmm15
          addq $$16, $1
          cmpq $3, $1
-         jb 1b
-         movdqa %xmm12, %xmm9
-         psrldq $$8, %xmm9
-         paddq %xmm9, %xmm12
-         movq %xmm12, $0"
+         jbe 1b
+         subq $$16, $1
+         cmpq $3, $1
+         je 3f
+         movdqu ($2,$3), %xmm0
+         movdqa %xmm0, %xmm7
+         por %xmm1, %xmm7
+         movdqa %xmm0, %xmm8
+         pcmpgtb %xmm2, %xmm8
+         movdqa %xmm3, %xmm9
+         pcmpgtb %xmm0, %xmm9
+         pand %xmm9, %xmm8
+         movdqa %xmm7, %xmm9
+         pcmpgtb %xmm4, %xmm9
+         movdqa %xmm5, %xmm10
+         pcmpgtb %xmm7, %xmm10
+         pand %xmm10, %xmm9
+         por %xmm9, %xmm8
+         movdqa %xmm0, %xmm9
+         pcmpeqb %xmm6, %xmm9
+         por %xmm9, %xmm8
+         movdqu ($4), %xmm13
+         pand %xmm13, %xmm8
+         psadbw %xmm14, %xmm8
+         paddq %xmm8, %xmm15
+       3:
+         pshufd $$0xee, %xmm15, %xmm13
+         paddq %xmm13, %xmm15
+         movq %xmm15, $0"
             : "=&r"(total), "=&r"(offset)
-            : "r"(base), "r"(limit), "r"(fold_word), "r"(r1_low_word), "r"(r1_high_word), "r"(r2_low_word), "r"(r2_high_word), "r"(equal_word)
-            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "cc", "memory"
+            : "r"(base), "r"(last), "r"(tail_mask), "r"(fold_word), "r"(r1_low_word), "r"(r1_high_word), "r"(r2_low_word), "r"(r2_high_word), "r"(equal_word)
+            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm13", "xmm14", "xmm15", "cc", "memory"
             : "volatile")
-    count = total.to_i
-    i = limit.to_i
-    while i < input.size
-      count += 1 if Scalar.byte_class?(input[i], byte_class)
-      i += 1
-    end
-    count
+    (total // 255).to_i
   end
 end
