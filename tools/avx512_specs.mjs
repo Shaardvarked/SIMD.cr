@@ -128,7 +128,13 @@ export function junitSeconds(xml) {
 // Each example in a JUnit XML report: its file, name and seconds.
 export function junitExamples(xml) {
   const unescape = t =>
-    t.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    t
+      .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
   const examples = [];
   for (const [tag] of xml.matchAll(/<testcase\s[^>]*>/g)) {
     const file = /\sfile="([^"]*)"/.exec(tag);
