@@ -362,6 +362,7 @@ module SIMD
 end
 
 require "./simd/ops/numeric"
+require "./simd/byte_set"
 require "./simd/ops/byte_search"
 
 require "./simd/ops/shift_reduce"

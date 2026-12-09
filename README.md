@@ -173,7 +173,7 @@ All ready-made operations are buffer-oriented and allocation-free (`dst` is call
 ### Core Byte Search & `String` UTF-8 Semantics
 
 - **Operations:** `find_byte`, `count_byte`, `first_non_ascii`, `find_any2`, `find_any3`, `find_any_of`, `first_mismatch`, `equal_bytes?`, `find_byte_range`, `count_byte_range`, `find_byte_class`, `count_byte_class` (using `SIMD::ByteClass`: `AsciiDigit`, `AsciiHexDigit`, `AsciiWhitespace`, `AsciiIdentifierStart`, `AsciiIdentifierContinue`), `select_byte_range`, and in-place `xor!`.
-- **Multi-needle `find_any_of`:** Dispatches to specialized 1–4 needle kernels, an exact SSSE3/AVX2 nibble-LUT kernel for 5–8 unique needles, and a verified nibble-LUT + 256-bit bitmap kernel for 9–255 unique needles.
+- **Multi-needle `find_any_of`:** Dispatches to specialized 1–4 needle kernels, an exact SSSE3/AVX2 nibble-LUT kernel for 5–8 unique needles, and a verified nibble-LUT + 256-bit bitmap kernel for 9–255 unique needles. Each call builds those tables from `needles`; a `SIMD::ByteSet` builds them once for a scanner that searches for the same bytes many times (`SIMD.find_any_of(line, SIMD::ByteSet.new(",;\t\n"))`).
 - **`String` overloads:** Zero-copy over `String#to_slice`. **Raw UTF-8 byte semantics apply:** indices are 0-based byte offsets (not Unicode codepoint indices), counts are byte counts, and `find_any_of` matches each individual UTF-8 byte of `needles` independently.
 
 ### Numeric Arithmetic, Extrema, Shifts & Packed Masks

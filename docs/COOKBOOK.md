@@ -23,9 +23,10 @@ require "simd"
 
 # 1. Tokenize a query/header line with multi-needle delimiter search.
 #    find_any_of dispatches to 1–4 needle kernels, a 5–8 needle nibble-LUT,
-#    or a 9–255 needle LUT+bitmap automatically.
+#    or a 9–255 needle LUT+bitmap automatically. A SIMD::ByteSet builds the
+#    needle tables once instead of on every call.
 line = "user=alice;role=admin&region=us-central\n"
-delims = "=;&\n"
+delims = SIMD::ByteSet.new("=;&\n")
 pos = 0
 tokens = [] of String
 

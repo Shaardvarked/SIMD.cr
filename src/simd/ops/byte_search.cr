@@ -384,7 +384,9 @@ module SIMD
   end
 
   # Finds the earliest byte in `haystack` equal to any byte in `needles`.
-  # Returns `nil` when either slice is empty or no byte matches.
+  # Returns `nil` when either slice is empty or no byte matches. Each call
+  # builds lookup tables from `needles`; a scan that searches for the same
+  # bytes many times can build them once with `SIMD::ByteSet`.
   def self.find_any_of(haystack : Bytes, needles : Bytes, *, backend : Backend = Backend::Auto) : Int32?
     # Length and backend checks here, as before; the selection follows the trace.
     CPU.resolve(backend, haystack.size, 16)
@@ -399,32 +401,51 @@ module SIMD
 
     bitmap = StaticArray(UInt64, 4).new(0_u64)
     uniq = StaticArray(UInt8, 16).new(0_u8)
-    uniq_count = 0
-    needles.each do |b|
-      word_idx = (b >> 6).to_i32
-      bit = 1_u64 << (b & 63)
-      if (bitmap.unsafe_fetch(word_idx) & bit) == 0_u64
-        bitmap[word_idx] |= bit
-        uniq[uniq_count] = b if uniq_count < 16
-        uniq_count += 1
-      end
-    end
+    lo = StaticArray(UInt8, 16).new(0_u8)
+    hi = StaticArray(UInt8, 16).new(0_u8)
+    count = ByteSet.build_bitmap(needles, bitmap.to_unsafe, uniq.to_unsafe)
+    find_any_of_built(haystack, count, uniq.to_unsafe, bitmap.to_unsafe, lo.to_unsafe, hi.to_unsafe, needles, backend)
+  end
 
-    return find_byte(haystack, uniq[0], backend: backend) if uniq_count == 1
-    return find_any2(haystack, uniq[0], uniq[1], backend: backend) if uniq_count == 2
-    return find_any3(haystack, uniq[0], uniq[1], uniq[2], backend: backend) if uniq_count == 3
-    if uniq_count == 4
+  # Finds the earliest byte in `haystack` that is in `set`. Returns `nil` when
+  # `haystack` or `set` is empty or no byte matches. Runs the kernels
+  # `find_any_of(haystack, needles)` runs for the same bytes, without building
+  # their tables.
+  def self.find_any_of(haystack : Bytes, set : ByteSet, *, backend : Backend = Backend::Auto) : Int32?
+    CPU.resolve(backend, haystack.size, 16)
+    return nil if haystack.empty? || set.empty?
+    find_any_of_built(haystack, set.size, set.uniq_ptr, set.bitmap_ptr, set.lo_ptr, set.hi_ptr, nil, backend)
+  end
+
+  # Finds the earliest byte in `haystack`'s raw UTF-8 bytes (`String#to_slice`)
+  # that is in `set`. Returns a 0-based byte offset (not a Unicode codepoint
+  # index), or `nil` if not found.
+  def self.find_any_of(haystack : String, set : ByteSet, *, backend : Backend = Backend::Auto) : Int32?
+    find_any_of(haystack.to_slice, set, backend: backend)
+  end
+
+  # :nodoc: find_any_of's selection for `count` distinct needles, with
+  # `bitmap` and the first 16 of them (`uniq`) built by
+  # `ByteSet.build_bitmap`. The nibble tables `lo` and `hi` are built here
+  # from `needles`, only where a nibble kernel runs; `nil` means they are
+  # built (a `ByteSet`'s).
+  private def self.find_any_of_built(haystack : Bytes, count : Int32, uniq : Pointer(UInt8), bitmap : Pointer(UInt64),
+                                     lo : Pointer(UInt8), hi : Pointer(UInt8), needles : Bytes?, backend : Backend) : Int32?
+    return find_byte(haystack, uniq[0], backend: backend) if count == 1
+    return find_any2(haystack, uniq[0], uniq[1], backend: backend) if count == 2
+    return find_any3(haystack, uniq[0], uniq[1], uniq[2], backend: backend) if count == 3
+    if count == 4
       return find_any4_dispatch(haystack, uniq[0], uniq[1], uniq[2], uniq[3], backend)
     end
-    return 0 if uniq_count == 256
+    return 0 if count == 256
 
     {% if flag?(:aarch64) %}
       # SVE2's MATCH table holds up to 16 needles; more run NEON's verified
       # nibble kernel.
-      if uniq_count <= 16 && sve2_rung?(CPU.resolve(backend, haystack.size, 16), backend, haystack.size, SVE2_MANY_LOW, SVE2_MANY_LOW)
+      if count <= 16 && sve2_rung?(CPU.resolve(backend, haystack.size, 16), backend, haystack.size, SVE2_MANY_LOW, SVE2_MANY_LOW)
         trace_resolve_sve2("SIMD.find_any_of", haystack.size, backend, 16, SVE2_MANY_LOW, SVE2_MANY_LOW) if CPU.trace?
-        lo, hi = ARM::SVE.needle_words(uniq.to_unsafe, uniq_count)
-        return ARM::SVE.find_any_match(haystack, lo, hi)
+        words_lo, words_hi = ARM::SVE.needle_words(uniq, count)
+        return ARM::SVE.find_any_match(haystack, words_lo, words_hi)
       end
     {% end %}
 
@@ -435,67 +456,52 @@ module SIMD
       # Explicit SSE2 runs the scalar bitmap.
       ssse3 = ssse3_rung?(selected, backend)
     {% end %}
-    if uniq_count <= 8
-      lo_lut = StaticArray(UInt8, 16).new(0_u8)
-      hi_lut = StaticArray(UInt8, 16).new(0_u8)
-      uniq_count.times do |k|
-        b = uniq.unsafe_fetch(k)
-        bit = 1_u8 << k
-        lo_lut[b & 0x0F] |= bit
-        hi_lut[b >> 4] |= bit
-      end
+    ByteSet.build_nibbles(count, uniq, needles, lo, hi) if needles
+    if count <= 8
       case selected
       when .avx2?
         {% if flag?(:x86_64) %}
-          X86::AVX2.find_any_nibble_exact(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe)
+          X86::AVX2.find_any_nibble_exact(haystack, lo, hi, bitmap)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
+          Scalar.find_any_of_bitmap(haystack, bitmap)
         {% end %}
       when .sse2?
         {% if flag?(:x86_64) %}
-          ssse3 ? X86::SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe) : Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
+          ssse3 ? X86::SSE2.find_any_nibble_exact_ssse3(haystack, lo, hi, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
+          Scalar.find_any_of_bitmap(haystack, bitmap)
         {% end %}
       when .neon?
         {% if flag?(:aarch64) %}
-          ARM::NEON.find_any_nibble_exact(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe)
+          ARM::NEON.find_any_nibble_exact(haystack, lo, hi, bitmap)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
+          Scalar.find_any_of_bitmap(haystack, bitmap)
         {% end %}
       else
-        Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
+        Scalar.find_any_of_bitmap(haystack, bitmap)
       end
     else
-      lo_lut = StaticArray(UInt8, 16).new(0_u8)
-      hi_lut = StaticArray(UInt8, 16).new(0_u8)
-      needles.each do |b|
-        bucket = (b >> 4) & 7
-        bit = 1_u8 << bucket
-        lo_lut[b & 0x0F] |= bit
-        hi_lut[b >> 4] |= bit
-      end
       case selected
       when .avx2?
         {% if flag?(:x86_64) %}
-          X86::AVX2.find_any_nibble_verified(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe)
+          X86::AVX2.find_any_nibble_verified(haystack, lo, hi, bitmap)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
+          Scalar.find_any_of_bitmap(haystack, bitmap)
         {% end %}
       when .sse2?
         {% if flag?(:x86_64) %}
-          ssse3 ? X86::SSE2.find_any_nibble_verified_ssse3(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe) : Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
+          ssse3 ? X86::SSE2.find_any_nibble_verified_ssse3(haystack, lo, hi, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
+          Scalar.find_any_of_bitmap(haystack, bitmap)
         {% end %}
       when .neon?
         {% if flag?(:aarch64) %}
-          ARM::NEON.find_any_nibble_verified(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe)
+          ARM::NEON.find_any_nibble_verified(haystack, lo, hi, bitmap)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
+          Scalar.find_any_of_bitmap(haystack, bitmap)
         {% end %}
       else
-        Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
+        Scalar.find_any_of_bitmap(haystack, bitmap)
       end
     end
   end
