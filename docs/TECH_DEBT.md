@@ -104,4 +104,7 @@ SME tier for the matrix-shaped operations is worth its cost. That cost belongs
 to this item: one more set of hand-written kernels, in a mode whose blocks
 must clobber every Z and P register, that no GitHub-hosted runner can execute.
 They would be verified on local hardware only, so the tier must stay small
-(gemm, then gemv) and keep the NEON kernels as its tested fallback.
+(gemm, then gemv) and keep the NEON kernels as its tested fallback. Built
+for gemm on 2026-12-09: two kernels (f32 and f64 panels), run by the suite
+on the M5 Pro and under QEMU in CI's `sve` job, with NEON's kernels below
+them for every CPU without SME and every masked run.

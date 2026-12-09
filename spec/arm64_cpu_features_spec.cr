@@ -109,6 +109,35 @@ describe "SIMD::CPU AArch64 features" do
     {% end %}
   end
 
+  it "defines SME and SME_F64F64 after BF16, masked by sme, sme_f64f64 and neon" do
+    SIMD::CPU::Feature::SME.value.should eq(SIMD::CPU::Feature::BF16.value << 1)
+    SIMD::CPU::Feature::SME_F64F64.value.should eq(SIMD::CPU::Feature::SME.value << 1)
+    SIMD::CPU::Feature::SME_F64F64.sme_f64f64?.should be_true
+    SIMD::CPU::Feature::SME.sme_f64f64?.should be_false
+
+    with_sme = SIMD::CPU::Feature::NEON | SIMD::CPU::Feature::DOTPROD | SIMD::CPU::Feature::SME | SIMD::CPU::Feature::SME_F64F64
+    no_sme = SIMD::CPU._spec_apply_disabled(with_sme, "sme")
+    no_sme.should eq(SIMD::CPU::Feature::NEON | SIMD::CPU::Feature::DOTPROD)
+    no_f64 = SIMD::CPU._spec_apply_disabled(with_sme, "sme_f64f64")
+    no_f64.sme?.should be_true
+    no_f64.sme_f64f64?.should be_false
+    SIMD::CPU._spec_apply_disabled(with_sme, "neon").should eq(SIMD::CPU::Feature::None)
+
+    # The predicates follow the features, and F64F64 needs SME; the
+    # streaming vector length is read only where SME is.
+    SIMD::CPU.sme?.should eq(SIMD::CPU.features.sme? && SIMD::CPU.features.neon?)
+    SIMD::CPU.sme_f64f64?.should eq(SIMD::CPU.features.sme_f64f64? && SIMD::CPU.sme?)
+    if SIMD::CPU.sme?
+      SIMD::CPU.sme_vector_bytes.should be >= 16
+      (SIMD::CPU.sme_vector_bytes & (SIMD::CPU.sme_vector_bytes - 1)).should eq(0)
+    else
+      SIMD::CPU.sme_vector_bytes.should eq(0)
+    end
+    {% if flag?(:x86_64) %}
+      SIMD::CPU.hardware_features.sme?.should be_false
+    {% end %}
+  end
+
   it "cascades neon and sve in apply_disabled and handles individual AArch64 tokens" do
     # Empty or nil setting leaves features unchanged.
     SIMD::CPU._spec_apply_disabled(all_arm, nil).should eq(all_arm)
@@ -201,6 +230,8 @@ describe "SIMD::CPU AArch64 features" do
         i8mm: SIMD::CPU.i8mm?,
         sve: SIMD::CPU.sve?,
         sve2: SIMD::CPU.sve2?,
+        sme: SIMD::CPU.sme?,
+        sme_f64f64: SIMD::CPU.sme_f64f64?,
         best: SIMD::CPU.best.to_s,
       }.to_json)
     CRYSTAL
@@ -224,6 +255,13 @@ describe "SIMD::CPU AArch64 features" do
       neon_res["i8mm"].as_bool.should be_false
       neon_res["sve"].as_bool.should be_false
       neon_res["sve2"].as_bool.should be_false
+      neon_res["sme"].as_bool.should be_false
+      neon_res["sme_f64f64"].as_bool.should be_false
+
+      sme_res = run_probe.call("sme")
+      sme_res["sme"].as_bool.should be_false
+      sme_res["sme_f64f64"].as_bool.should be_false
+      run_probe.call("sme_f64f64")["sme_f64f64"].as_bool.should be_false
 
       run_probe.call("dotprod")["dotprod"].as_bool.should be_false
       run_probe.call("asimddp")["dotprod"].as_bool.should be_false

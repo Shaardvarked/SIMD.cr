@@ -727,6 +727,56 @@ over before:
 - **Ice Lake gained nothing at 1 x 1000 x 256** (f32 0.90-1.04, f64
   0.94-1.05): it runs f64 there at 7-8 GFLOP/s either way.
 
+## SME gemm on the M5 Pro: `fmopa` panels in NEON's tier
+
+`gemm_f32` and `gemm_f64` run SME `fmopa` panels where the CPU has
+FEAT_SME (and FEAT_SME_F64F64 for f64): `Auto` on the shapes below,
+explicit `NEON` at every shape. One call computes a panel of one streaming
+vector of rows (16 for f32 at the M5 Pro's 512 bits; two vectors, 16 rows,
+for f64) across all columns, for a block of k: it transposes the panel's A
+through ZA tile 0, then accumulates each block of four vectors of columns
+in ZA's tiles (four 16 x 16 for f32, eight 8 x 8 for f64) and applies alpha
+and beta row by row. The spike's kernel needed m a multiple of 16 and n of
+64; these are predicated at every edge, vector-length agnostic, and block
+k by 512 (f32) or 256 (f64). With NEON's blocks of 64 instead, a probe
+matched the NEON tiles bit for bit, so `fmopa` rounds once per product;
+the coarser blocks ran up to 1.6x as fast at 256 and above.
+
+Measured on the Apple M5 Pro with official Crystal 1.22.2 (LLVM 15): one
+benchmark binary run as two processes, with `SIMD_DISABLE_FEATURES=sme`
+(NEON's kernels) and without, alternating for five rounds, at the user-
+interactive QoS. Other work shared the machine (load average 13-27), so
+single shapes vary: on 335 shapes where both sides ran NEON's kernels, the
+ratios spread 0.69-1.34 around a median of 0.98. Explicit `NEON`, time
+with SME over time without:
+
+| Shape | f32 | f64 |
+| --- | ---: | ---: |
+| 16 x 16 x 16 | 1.78-2.22 | 1.19-1.46 |
+| 24 x 24 x 24 | 0.67-0.91 | 0.79-1.00 |
+| 32 x 32 x 32 | 0.37-0.92 | 0.44-0.57 |
+| 64 x 64 x 64 | 0.23-0.40 | 0.35-0.72 |
+| 128 x 128 x 128 | 0.13-0.20 | 0.19-0.37 |
+| 256 x 256 x 256 | 0.15-0.17 | 0.11-0.37 |
+| 512 x 512 x 512 | 0.13-0.26 | 0.12-0.46 |
+| 1024 x 1024 x 1024 | 0.13-0.20 | 0.27-0.33 |
+
+- **f32 runs at 228-470 GFLOP/s from 128**, against 53-85 for NEON; f64 at
+  84-259, against 16-42, as an 8 x 8 `fmopa` does a quarter of a 16 x 16's
+  work.
+- **`Auto`'s rule comes from a grid** of m 1-32, n 16-1,024 and k 8-256 and
+  60 random shapes up to 300 (`gemm_sme_auto_f32?` and
+  `gemm_sme_auto_f64?` in `src/simd/linalg.cr`). On the 194 f32 and 150
+  f64 shapes it takes, SME took a median of 0.24 and 0.25 of the time,
+  and at most 0.87 and 0.88.
+- **Where it loses:** below 24 cubed, and on narrow or thin shapes where a
+  panel's rows or columns are mostly padding. For f64, NEON's 4 x 8 tiles
+  beat it at 4 rows (1.14-3.57); with 2 or 3 rows SME beats NEON's one-row
+  kernels from n x k of about 16,384 and 4,096.
+- **The fixed cost:** at 16 x 16 x 16, one panel, SME took 216-256 ns
+  against 112-126 ns for NEON. `smstart`, `smstop` and the transpose are
+  why small shapes stay on NEON.
+
 ## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
 
 These numbers come from GitHub's `ubuntu-latest` runners, not the machine

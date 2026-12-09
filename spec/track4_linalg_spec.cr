@@ -349,6 +349,8 @@ describe SIMD::LinAlg do
         {8, 28, 13}, {9, 44, 23}, {6, 23, 70},
         # B's rows 4 KiB apart and m >= 64: gemm packs B's tiles.
         {66, 1024, 70},
+        # Over SME's 512 steps of k a block, which then adds to C.
+        {19, 70, 530},
       ]
       params = [
         {1.0_f32, 0.0_f32},
@@ -433,6 +435,8 @@ describe SIMD::LinAlg do
         {8, 28, 13}, {9, 44, 23}, {6, 23, 70},
         # B's rows 4 KiB apart and m >= 64: gemm packs B's tiles.
         {66, 512, 70},
+        # Over SME's 256 steps of k a block (f64), which then adds to C.
+        {19, 70, 270},
       ]
       params = [
         {1.0_f64, 0.0_f64},

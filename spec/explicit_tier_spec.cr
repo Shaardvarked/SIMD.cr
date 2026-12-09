@@ -48,6 +48,7 @@ module ExplicitTier
     "neon"          => 1,
     "neon_dotprod"  => 1,
     "neon_i8mm"     => 1,
+    "neon_sme"      => 1, # FEAT_SME extends NEON's tier for gemm (D4)
     "pmull"         => 1, # AArch64 FEAT_PMULL (pmull, pmull2)
     "bf16"          => 1, # AArch64 FEAT_BF16 (bfcvtn, bfdot)
     "sve"           => 2,
@@ -126,7 +127,8 @@ module ExplicitTier
       in .fall_through?
         candidates.find(&.auto_window?(n)).try(&.suffix) || "scalar"
       in .select_then_guard?
-        if first = candidates.first?
+        # Auto never selects an `explicit_only` rung, here as in a FallThrough row.
+        if first = candidates.reject(&.explicit_only).first?
           rung = first
           while !rung.auto_window?(n) && (floor = rung.auto_min) && n < floor &&
                 (down = rung.step_down) && (lower = candidates.find { |c| c.suffix == down })
@@ -897,14 +899,20 @@ end
 # the kernels vectorize: the length for axpy, `k` for gemv and `n` for gemm;
 # each operation returns before dispatch when it is 0. `w` is the vector in
 # elements for axpy and gemv, the tile's width (NR) for gemm.
-private def linalg_rungs(w512 : Int32, w256 : Int32, w128 : Int32, guarded : Bool) : Array(ExplicitTier::Rung)
-  [
+private def linalg_rungs(w512 : Int32, w256 : Int32, w128 : Int32, guarded : Bool, sme : Proc(Bool)? = nil) : Array(ExplicitTier::Rung)
+  rungs = [
     ExplicitTier::Rung.new("avx512_fma", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.fma? }, w512, auto_min: guarded ? w512 : nil),
     ExplicitTier::Rung.new("avx2_fma", 3, -> { SIMD::CPU.fma? }, w256, auto_min: guarded ? w256 : nil),
     ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, w256, auto_min: guarded ? w256 : nil),
     ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, w128, auto_min: guarded ? w128 : nil),
-    ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, w128, auto_min: guarded ? w128 : nil),
   ]
+  # gemm's SME set: Auto takes it from shapes this row (k = 3) never
+  # reaches, explicit NEON at every shape.
+  if sme
+    rungs << ExplicitTier::Rung.new("neon_sme", 1, sme, w128, explicit_only: true)
+  end
+  rungs << ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, w128, auto_min: guarded ? w128 : nil)
+  rungs
 end
 
 private def linalg_rows : Array(ExplicitTier::OpRow)
@@ -916,7 +924,7 @@ private def linalg_rows : Array(ExplicitTier::OpRow)
     # One 512-, 256- and 128-bit vector; gemm's tiles are two vectors wide
     # (4 x 4 on SSE2 and NEON, which is two vectors only for Float64).
     vector{{bits}} = linalg_rungs({{512 // bits}}, {{256 // bits}}, {{128 // bits}}, true)
-    tiles{{bits}} = linalg_rungs({{1024 // bits}}, {{512 // bits}}, 4, false)
+    tiles{{bits}} = linalg_rungs({{1024 // bits}}, {{512 // bits}}, 4, false, {{ bits == 32 ? "-> { SIMD::CPU.sme? }".id : "-> { SIMD::CPU.sme_f64f64? }".id }})
     rows << ExplicitTier::OpRow.new("LinAlg.axpy_f{{bits}}", vector{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
       SIMD::LinAlg.axpy_f{{bits}}(input{{bits}}.call(n), {{t}}.new(1.5), input{{bits}}.call(n), backend: backend)
       nil

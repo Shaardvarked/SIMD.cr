@@ -81,6 +81,7 @@ numbers of tiers per file:
 | --- | --- | --- |
 | `backends/scalar.cr` + `backends/scalar/<area>.cr` | feature area | Trusted, architecture-independent reference oracle (`numeric.cr`, `byte_search.cr`); `scalar.cr` holds the core module. Every differential test compares against this. |
 | `backends/arm/neon.cr` + `backends/arm/neon/<domain>.cr` | domain | AArch64's NEON family; the folder *is* the family. Optional extensions are method-level `@[TargetFeature]` tiers inside the domain files: PMULL (`+aes`) in `clmul.cr`, BF16 (`+bf16`) in `half_float.cr`, DotProd/I8MM (`+dotprod`/`+i8mm`) in `quant.cr`. `neon.cr` holds the shared helpers. |
+| `backends/arm/sme/<domain>.cr` | extension, then domain | AArch64's SME kernels, an extension of NEON's tier ([PLAN.md](PLAN.md) D4) kept apart because they run in streaming mode, where NEON instructions are illegal on CPUs without FEAT_SME_FA64: `@[TargetFeature("+sme")]` kernels in their own module (`SIMD::ARM::SMELinAlg`). `linalg.cr` (gemm's f32 and f64 panels) so far. |
 | `backends/arm/sve/<domain>.cr` | tier, then domain | AArch64's SVE tier ([PLAN.md](PLAN.md) D12): vector-length-agnostic `@[TargetFeature("+sve")]` kernels that reopen the domain module, like `x86/avx512/`; no `sve.cr` beside it. `math.cr` (`exp_f32`) so far. |
 | `backends/x86/sse2.cr` + `backends/x86/sse2/<area>.cr` | feature area | Track 1 SSE2 kernels (`numeric.cr`, `byte_search.cr`); `sse2.cr` holds the shared module. |
 | `backends/x86/avx2.cr` + `backends/x86/avx2/<area>.cr` | feature area | Track 1 AVX2 kernels (`numeric.cr`, `byte_search.cr`, `short_byte_search.cr`). |
@@ -252,7 +253,8 @@ The header sits above the fragment's own prose, separated by a blank line, so it
   │      • NEON baseline; Linux getauxval(AT_HWCAP/2), macOS            │
   │        sysctlbyname("hw.optional.arm.FEAT_*") or Windows            │
   │        IsProcessorFeaturePresent(PF_ARM_*) -> PMULL, DOTPROD,       │
-  │        I8MM, FP16, BF16 (+ SVE/SVE2 on Linux and Windows)           │
+  │        I8MM, FP16, BF16, SME, SME_F64F64 (+ SVE/SVE2 on Linux and   │
+  │        Windows)                                                     │
   │      • L1d: /sys/devices/system/cpu/cpu0/cache (Linux) or           │
   │        hw.l1dcachesize (macOS)                                      │
   └───────────────────────────────┬─────────────────────────────────────┘
@@ -270,8 +272,10 @@ The header sits above the fragment's own prose, separated by a blank line, so it
   │    fma   ──▶ clears FMA, all AVX512* (AVX-512F implies FMA3)        │
   │    avx512 ─▶ clears AVX512 + VNNI/VBMI/POPCNT/CD/VBMI2/BF16/FP16    │
   │    pclmulqdq ─▶ clears PCLMULQDQ, VPCLMULQDQ                        │
-  │    neon  ──▶ clears NEON, DOTPROD, I8MM, SVE, SVE2, PMULL, FP16,BF16│
+  │    neon  ──▶ clears NEON, DOTPROD, I8MM, SVE, SVE2, PMULL, FP16,    │
+  │              BF16, SME, SME_F64F64                                  │
   │    sve   ──▶ clears SVE, SVE2                                       │
+  │    sme   ──▶ clears SME, SME_F64F64                                 │
   └───────────────────────────────┬─────────────────────────────────────┘
                                   ▼
   ┌─────────────────────────────────────────────────────────────────────┐

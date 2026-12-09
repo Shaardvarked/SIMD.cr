@@ -6,7 +6,11 @@
 # (checked on 1.22.2, LLVM 15.0.7) as well as Homebrew's (1.22.1, LLVM 23.1.4,
 # which needs MACOSX_DEPLOYMENT_TARGET=26.0 to link):
 #
-#   crystal run --release tools/probes/sme/gemm_f32_spike.cr
+#   SIMD_DISABLE_FEATURES=sme crystal run --release tools/probes/sme/gemm_f32_spike.cr
+#
+# The library now runs gemm on SME itself (`src/simd/backends/arm/sme/`), so
+# `Auto` takes SME at these sizes: mask it, as above, to compare the spike's
+# kernel with NEON's.
 #
 # The kernel computes C = A * B (alpha 1, beta 0) for row-major A (m x k),
 # B (k x n) and C (m x n), with m a multiple of 16 and n a multiple of 64. For

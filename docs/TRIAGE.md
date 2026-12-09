@@ -53,44 +53,33 @@ No P2 items are open.
 
 ## P2-B — AArch64 extensions the hardware has but the library does not use
 
-### P2-B2. SME for matrix-shaped operations: spike done, tier to build
+### P2-B2. SME for matrix-shaped operations: gemm done
 
-**Spike done (2026-12-08): positive.** One `fmopa` f32 gemm kernel
-(`tools/probes/sme/gemm_f32_spike.cr`) ran 2.1-3.0x as fast as the library's
-NEON gemm at 64 x 64 and 15-18x at 1,024 on the M5 Pro, within 4.5e-6 of
-`Scalar` (`docs/BENCHMARKS.md`; the cost is in `docs/TECH_DEBT.md` item 2).
-Building the tier needs: `SIMD::CPU` detection of FEAT_SME and the streaming
-vector length; a place in the tier model (an AArch64 extension of NEON's
-tier, as DotProd and I8MM are, picked by `Auto` from a measured size); edges
-for `m % 16` and `n % 64` and alpha/beta; the `SIMD_TRACE_DISPATCH` event and
-explicit-tier ladder rung; and, for any SME2 multi-vector instruction, a
-gate on LLVM 16 or later (the spike's SME and streaming SVE instructions
-assemble on LLVM 15). Against NEON's 4 x 16 gemm tiles, which replaced the
-4 x 4 ones the spike first measured, SME took 1.00-1.05 of NEON's time at
-64 and 0.11-0.16 at 1,024, so `Auto` would take it from about 128.
+**Built (2026-12-09).** `gemm_f32` and `gemm_f64` run SME `fmopa` panels
+(`src/simd/backends/arm/sme/linalg.cr`) as an extension of NEON's tier, as
+DotProd and I8MM are (docs/PLAN.md D4): `SIMD::CPU.sme?` and
+`sme_f64f64?` detect FEAT_SME and FEAT_SME_F64F64 on Linux (HWCAP2), macOS
+(`hw.optional.arm.FEAT_*`) and Windows (`PF_ARM_SME*`), `sme_vector_bytes`
+reads the streaming vector length, `SIMD_DISABLE_FEATURES` masks them with
+`sme`, `sme_f64f64` or `neon`, and the dispatch trace names the set
+`neon_sme`. `Auto` runs it on the shapes where it measured faster than
+NEON's kernels on the M5 Pro, explicit `NEON` at every shape. On the M5 Pro
+it took 0.12-0.27 of NEON's time for f32 from 64 x 64 x 64 and 0.19-0.43
+for f64 (`docs/BENCHMARKS.md`). The kernels are vector-length agnostic and
+predicated at every edge; the spike's SME instructions all assemble on LLVM
+15, and only f64's target feature changed its name in LLVM 16
+(`sme-f64` to `sme-f64f64`), which the kernel file selects by version.
 
-Background, measured on the Apple M5 Pro: FEAT_SME, SME2 and
-SME2p1 with a 512-bit streaming vector length, and no FEAT_SME_FA64, so NEON is
-illegal inside streaming mode and a kernel is pure streaming SVE + SME between
-`smstart`/`smstop`. SME2 needs LLVM 16 or later: the official macOS Crystal
-tarball bundles LLVM 15.0.7, which assembles SME but rejects `+sme2`, while
-Homebrew's Crystal on LLVM 23.1.4 assembled and ran an SME2 multi-vector
-`fmla` (the official Windows builds use LLVM 23.1.1). The shard is unreleased,
-so develop on a current LLVM; if LLVM 15 is still a target at the first
-release, gate SME2 code on `compare_versions(Crystal::LLVM_VERSION, "16.0.0") >= 0`.
+**Verification.** No GitHub-hosted runner has SME. The suite runs the
+kernels on the M5 Pro (explicit `NEON` at every gemm shape, guard pages
+included) and in CI's `sve` job under QEMU's `-cpu max`, which exposes SME
+and which the job now requires; elsewhere CI only compiles them. Under QEMU
+the linalg and tier specs also passed at streaming vector lengths of 128,
+256, 512 and 2,048 bits.
 
-Candidates are matrix-shaped only: `LinAlg.gemm_f32`/`gemm_f64` (`fmopa`; the
-M5 Pro has SME_F64F64) and `Quant.gemv_u8_i8_i32` (8-bit outer products).
-
-**Risk.** No GitHub-hosted ARM runner has SME, so the kernels would be
-verified only on local hardware; `smstart`/`smstop` add a fixed cost per call;
-float results differ from the NEON kernels within tolerance because the
-accumulation order differs. A new tier's kernels must also report under
-`SIMD_TRACE_DISPATCH=1`, to show which path ran.
-
-**Done when:** one `fmopa` f32 `gemm` kernel has been measured against the NEON
-`gemm` at a few sizes and the decision, positive or negative, is recorded in
-`docs/BENCHMARKS.md` and `docs/TECH_DEBT.md`.
+**Remaining candidates.** `Quant.gemv_u8_i8_i32` (8-bit outer products,
+`smopa`/`usmopa`) and SME2's multi-vector loads (LLVM 16 or later), each
+worth a measurement first.
 
 ## P3 — Trigger-based, do not start early
 

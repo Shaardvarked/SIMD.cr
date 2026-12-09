@@ -14,6 +14,7 @@ require "./core"
   require "./backends/x86/avx512/linalg"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/linalg"
+  require "./backends/arm/sme/linalg"
 {% end %}
 
 module SIMD::LinAlg
@@ -31,6 +32,9 @@ module SIMD::LinAlg
   private TIER_AVX512_FMA = 4
   # :nodoc:
   private TIER_NEON = 5
+  # NEON's tier with SME for gemm (docs/PLAN.md D4, docs/TRIAGE.md P2-B2).
+  # :nodoc:
+  private TIER_NEON_SME = 6
 
   # Selects, once per call and by CPU alone, the kernel set an operation runs:
   # the best at or below `backend`'s tier whose features hold (docs/PLAN.md
@@ -66,6 +70,7 @@ module SIMD::LinAlg
     when TIER_AVX2       then "avx2"
     when TIER_SSE2       then "sse2"
     when TIER_NEON       then "neon"
+    when TIER_NEON_SME   then "neon_sme"
     else                      "scalar"
     end
   end
@@ -918,6 +923,107 @@ module SIMD::LinAlg
     end
   end
 
+  # Whether `Auto` runs gemm on SME, from the shape: measured on the Apple
+  # M5 Pro against NEON's kernels, in alternating runs (docs/BENCHMARKS.md).
+  # An f32 panel is 16 rows by 64 columns, and SME runs it 5-8x as fast as
+  # NEON when full: it wins from 8 rows with 32 columns and n * k of 1,024,
+  # from 3 rows with 64 columns, 16 steps of k and n * k of 2,048, and with
+  # fewer rows from larger n * k, as NEON's one-row kernels are slower than
+  # its tiles. An f64 panel is 16 rows by 32 columns at a quarter of the f32
+  # rate: SME wins from 8 rows, 32 columns and 16 steps of k, or with 2 or
+  # 3 rows and more n * k; NEON's 4 x 8 tiles beat it at 4 rows, so NEON
+  # keeps 4 to 7.
+  # Explicit `NEON` runs SME at every shape.
+  private def self.gemm_sme_auto_f32?(m : Int32, n : Int32, k : Int32) : Bool
+    nk = n.to_i64 * k
+    if m >= 8
+      n >= 32 && nk >= 1024
+    elsif m >= 3
+      n >= 64 && k >= 16 && nk >= 2048
+    elsif m == 2
+      n >= 64 && k >= 16 && nk >= 4096
+    else
+      n >= 64 && k >= 16 && nk >= 65536
+    end
+  end
+
+  # The f64 rule; see `gemm_sme_auto_f32?`.
+  private def self.gemm_sme_auto_f64?(m : Int32, n : Int32, k : Int32) : Bool
+    nk = n.to_i64 * k
+    if m >= 8
+      n >= 32 && k >= 16
+    elsif m == 3
+      n >= 64 && nk >= 4096
+    elsif m == 2
+      n >= 64 && nk >= 16384
+    else
+      false
+    end
+  end
+
+  # gemm on SME: one panel of C per call (`SIMD::ARM::SMELinAlg`), one
+  # streaming vector of rows (f32) or two (f64) across all n columns, for
+  # each block of k. Blocks of 512 steps of k (256 for f64) ran up to 1.6x
+  # as fast as NEON's 64, as C is read and written once per block.
+  {% if flag?(:aarch64) %}
+    private def self.gemm_f32_sme(c_ptr : Pointer(Float32), a_ptr : Pointer(Float32), b_ptr : Pointer(Float32), m : Int32, n : Int32, k : Int32, alpha : Float32, beta : Float32) : Nil
+      buf = uninitialized StaticArray(Float32, 8192)
+      rows = SIMD::CPU.sme_vector_bytes // 4
+      kc = ::Math.min(512, 8192 // rows)
+      gemm_sme_panels(c_ptr, a_ptr, b_ptr, m, n, k, alpha, beta, buf.to_unsafe, rows, kc, 4) do |params, ab|
+        SIMD::ARM::SMELinAlg.gemm_panel_f32_sme(params, ab)
+      end
+    end
+
+    private def self.gemm_f64_sme(c_ptr : Pointer(Float64), a_ptr : Pointer(Float64), b_ptr : Pointer(Float64), m : Int32, n : Int32, k : Int32, alpha : Float64, beta : Float64) : Nil
+      buf = uninitialized StaticArray(Float64, 4096)
+      rows = SIMD::CPU.sme_vector_bytes // 4
+      kc = ::Math.min(256, 4096 // rows)
+      gemm_sme_panels(c_ptr, a_ptr, b_ptr, m, n, k, alpha, beta, buf.to_unsafe, rows, kc, 8) do |params, ab|
+        SIMD::ARM::SMELinAlg.gemm_panel_f64_sme(params, ab)
+      end
+    end
+
+    # The blocks of k and the panels of rows, shared by both types: beta
+    # applies to the first block, and later blocks add to C.
+    @[AlwaysInline]
+    private def self.gemm_sme_panels(c_ptr : Pointer(T), a_ptr : Pointer(T), b_ptr : Pointer(T), m : Int32, n : Int32, k : Int32, alpha : T, beta : T, buf : Pointer(T), rows : Int32, kc : Int32, esz : Int64, &) : Nil forall T
+      k64 = k.to_i64
+      n64 = n.to_i64
+      params = StaticArray(UInt64, 11).new(0_u64)
+      ab = StaticArray(T, 2).new(T.zero)
+      ab[0] = alpha
+      params[1] = (k64 * esz).to_u64
+      params[3] = (n64 * esz).to_u64
+      params[5] = (n64 * esz).to_u64
+      params[8] = n.to_u64
+      params[9] = buf.address
+      pc = 0
+      while pc < k
+        kc_len = ::Math.min(kc, k - pc)
+        ab[1] = pc == 0 ? beta : T.new(1)
+        params[10] = (pc == 0 && beta == T.zero) ? 0_u64 : 1_u64
+        params[6] = kc_len.to_u64
+        params[2] = (b_ptr + pc.to_i64 * n64).address
+        i = 0
+        while i < m
+          params[0] = (a_ptr + i.to_i64 * k64 + pc).address
+          params[4] = (c_ptr + i.to_i64 * n64).address
+          params[7] = ::Math.min(rows, m - i).to_u64
+          yield params.to_unsafe, ab.to_unsafe
+          i += rows
+        end
+        pc += kc
+      end
+    end
+  {% else %}
+    private def self.gemm_f32_sme(c_ptr : Pointer(Float32), a_ptr : Pointer(Float32), b_ptr : Pointer(Float32), m : Int32, n : Int32, k : Int32, alpha : Float32, beta : Float32) : Nil
+    end
+
+    private def self.gemm_f64_sme(c_ptr : Pointer(Float64), a_ptr : Pointer(Float64), b_ptr : Pointer(Float64), m : Int32, n : Int32, k : Int32, alpha : Float64, beta : Float64) : Nil
+    end
+  {% end %}
+
   # Lane masks for the AVX2 gemm `_mask` kernels: at `+ (8 - c)` the first c
   # Int32 lanes are set, and at `+ (8 - 2 * c)` the first c Int64 lanes.
   private GEMM_AVX2_MASK = StaticArray[-1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -970,17 +1076,21 @@ module SIMD::LinAlg
 
     a_ptr = a.to_unsafe
     b_ptr = b.to_unsafe
-    tier = SIMD::CPU.trace? ? gemm_f32_select_traced(n, backend) : gemm_f32_select(backend) { }
-    gemm_f32_tiles(c_ptr, a_ptr, b_ptr, m, n, k, alpha, beta, tier)
+    tier = SIMD::CPU.trace? ? gemm_f32_select_traced(m, n, k, backend) : gemm_f32_select(m, n, k, backend) { }
+    if tier == TIER_NEON_SME
+      gemm_f32_sme(c_ptr, a_ptr, b_ptr, m, n, k, alpha, beta)
+    else
+      gemm_f32_tiles(c_ptr, a_ptr, b_ptr, m, n, k, alpha, beta, tier)
+    end
   end
 
   # `gemm_f32_select` while a dispatch sink is installed (docs/PLAN.md
   # D8): one event per call, not one per tile, sent once the set is chosen;
   # the tiles run inline after it.
   @[NoInline]
-  private def self.gemm_f32_select_traced(n : Int32, backend : SIMD::Backend) : Int32
+  private def self.gemm_f32_select_traced(m : Int32, n : Int32, k : Int32, backend : SIMD::Backend) : Int32
     ran = "scalar"
-    tier = gemm_f32_select(backend) { |kernel| ran = kernel }
+    tier = gemm_f32_select(m, n, k, backend) { |kernel| ran = kernel }
     SIMD::CPU.trace_dispatch("LinAlg.gemm_f32", n, backend, ran)
     tier
   end
@@ -989,8 +1099,11 @@ module SIMD::LinAlg
   # suffix. gemm has no length condition: the tiles run the set's kernels
   # wherever they fit and scalar code elsewhere, so the set is the selection
   # at every shape.
-  private def self.gemm_f32_select(backend : SIMD::Backend, &) : Int32
+  private def self.gemm_f32_select(m : Int32, n : Int32, k : Int32, backend : SIMD::Backend, &) : Int32
     tier = resolve_tier(backend)
+    if tier == TIER_NEON && SIMD::CPU.sme? && (!backend.auto? || gemm_sme_auto_f32?(m, n, k))
+      tier = TIER_NEON_SME
+    end
     yield tier_suffix(tier)
     tier
   end
@@ -1209,17 +1322,21 @@ module SIMD::LinAlg
 
     a_ptr = a.to_unsafe
     b_ptr = b.to_unsafe
-    tier = SIMD::CPU.trace? ? gemm_f64_select_traced(n, backend) : gemm_f64_select(backend) { }
-    gemm_f64_tiles(c_ptr, a_ptr, b_ptr, m, n, k, alpha, beta, tier)
+    tier = SIMD::CPU.trace? ? gemm_f64_select_traced(m, n, k, backend) : gemm_f64_select(m, n, k, backend) { }
+    if tier == TIER_NEON_SME
+      gemm_f64_sme(c_ptr, a_ptr, b_ptr, m, n, k, alpha, beta)
+    else
+      gemm_f64_tiles(c_ptr, a_ptr, b_ptr, m, n, k, alpha, beta, tier)
+    end
   end
 
   # `gemm_f64_select` while a dispatch sink is installed (docs/PLAN.md
   # D8): one event per call, not one per tile, sent once the set is chosen;
   # the tiles run inline after it.
   @[NoInline]
-  private def self.gemm_f64_select_traced(n : Int32, backend : SIMD::Backend) : Int32
+  private def self.gemm_f64_select_traced(m : Int32, n : Int32, k : Int32, backend : SIMD::Backend) : Int32
     ran = "scalar"
-    tier = gemm_f64_select(backend) { |kernel| ran = kernel }
+    tier = gemm_f64_select(m, n, k, backend) { |kernel| ran = kernel }
     SIMD::CPU.trace_dispatch("LinAlg.gemm_f64", n, backend, ran)
     tier
   end
@@ -1228,8 +1345,11 @@ module SIMD::LinAlg
   # suffix. gemm has no length condition: the tiles run the set's kernels
   # wherever they fit and scalar code elsewhere, so the set is the selection
   # at every shape.
-  private def self.gemm_f64_select(backend : SIMD::Backend, &) : Int32
+  private def self.gemm_f64_select(m : Int32, n : Int32, k : Int32, backend : SIMD::Backend, &) : Int32
     tier = resolve_tier(backend)
+    if tier == TIER_NEON && SIMD::CPU.sme_f64f64? && (!backend.auto? || gemm_sme_auto_f64?(m, n, k))
+      tier = TIER_NEON_SME
+    end
     yield tier_suffix(tier)
     tier
   end

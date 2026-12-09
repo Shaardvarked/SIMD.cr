@@ -788,9 +788,11 @@ jobs:
           qemu-aarch64 --version | head -1
       # Sets SVE_RUNS for the steps below: `native` when the runner has SVE,
       # else 128, then 256, 512 and 2048 (bits, run under QEMU). It fails
-      # unless SIMD::CPU detects SVE and SVE2 under QEMU, so a change in QEMU
-      # cannot leave the SVE paths unrun while every spec still passes.
-      - name: Choose the runs; check QEMU exposes SVE and SVE2
+      # unless SIMD::CPU detects SVE, SVE2, SME and SME_F64F64 under QEMU, so
+      # a change in QEMU cannot leave the SVE paths, or gemm's SME kernels
+      # (which explicit NEON runs at every shape), unrun while every spec
+      # still passes. No GitHub-hosted runner has SME; QEMU is its only CI.
+      - name: Choose the runs; check QEMU exposes SVE, SVE2 and SME
         run: |
           printf 'require "./src/simd/core"\nputs SIMD::CPU.features\n' > sve_features.cr
           crystal build -o "$RUNNER_TEMP/features" sve_features.cr
@@ -799,7 +801,7 @@ jobs:
           echo "host: $host"
           emulated=$(qemu-aarch64 -cpu max,sve-default-vector-length=32 "$RUNNER_TEMP/features")
           echo "under QEMU: $emulated"
-          for f in SVE SVE2; do has "$emulated" $f || { echo "QEMU does not expose $f"; exit 1; }; done
+          for f in SVE SVE2 SME SME_F64F64; do has "$emulated" $f || { echo "QEMU does not expose $f"; exit 1; }; done
           if has "$host" SVE; then runs=native; else runs=128; echo "This runner has no SVE: 128 bits run under QEMU."; fi
           echo "SVE_RUNS=$runs 256 512 2048" >> "$GITHUB_ENV"
       - name: Build the spec suite
