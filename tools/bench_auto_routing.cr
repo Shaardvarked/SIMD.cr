@@ -83,6 +83,38 @@ module RoutingBench
     store(:dst, add_wrap(load_lane(:input, 1, 2), 1_u32))
   end
 
+  # The other widths: a UInt16 of four and a UInt64 of two, counted and
+  # stored.
+  SIMD::KernelCompiler.compile_family :rt_lane4_u16_count,
+    params: {input: Slice(UInt16), k: UInt16},
+    element_type: UInt16,
+    masked_tail: true,
+    private_kernels: false do
+    count_match(cmp_eq(load_lane(:input, 1, 4), :k))
+  end
+
+  SIMD::KernelCompiler.compile_family :rt_lane2_u64_count,
+    params: {input: Slice(UInt64), k: UInt64},
+    element_type: UInt64,
+    masked_tail: true,
+    private_kernels: false do
+    count_match(cmp_eq(load_lane(:input, 0, 2), :k))
+  end
+
+  SIMD::KernelCompiler.compile_family :rt_lane2_u16_store,
+    params: {dst: Slice(UInt16), input: Slice(UInt16)},
+    element_type: UInt16,
+    private_kernels: false do
+    store(:dst, add_wrap(load_lane(:input, 1, 2), 1_u16))
+  end
+
+  SIMD::KernelCompiler.compile_family :rt_lane2_u64_store,
+    params: {dst: Slice(UInt64), input: Slice(UInt64)},
+    element_type: UInt64,
+    private_kernels: false do
+    store(:dst, add_wrap(load_lane(:input, 1, 2), 1_u64))
+  end
+
   SIMD::KernelCompiler.compile_family :rt_lane_mix_u16,
     params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)},
     element_type: UInt16,
@@ -168,13 +200,13 @@ module RoutingBenchRun
       got = {{dst_type}}.new(bench_n)
       RoutingBench.{{family.id}}(got, *args)
       raise "{{family.id}} Auto n=#{bench_n}" unless got == want
-      cells = [median_ns { RoutingBench.{{family.id}}(got, *args); got[0].to_i64 }] of Float64?
+      cells = [median_ns { RoutingBench.{{family.id}}(got, *args); got[0].to_i64! }] of Float64?
       {% for s in suffixes %}
         if RoutingBenchRun.runs?({{s}})
           got = {{dst_type}}.new(bench_n)
           RoutingBench.{{family.id}}_{{s.id}}(got, *args)
           raise "{{family.id}}_{{s.id}} n=#{bench_n}" unless got == want
-          cells << median_ns { RoutingBench.{{family.id}}_{{s.id}}(got, *args); got[0].to_i64 }
+          cells << median_ns { RoutingBench.{{family.id}}_{{s.id}}(got, *args); got[0].to_i64! }
         else
           cells << nil
         end
@@ -240,6 +272,18 @@ module RoutingBenchRun
     end
     table(:rt_lane4_plus_count, ["scalar", "sse2", "sse41", "avx2", "avx512", "avx512_ext"], lane_lengths) do |n|
       {bytes(4 * n, 4), bytes(n, 5), 0x2A_u8}
+    end
+    table(:rt_lane4_u16_count, ["scalar", "sse2", "sse41", "avx2", "avx512", "avx512_ext"], lane_lengths) do |n|
+      {Slice(UInt16).new(4 * n) { |i| (i &* 7).to_u16! }, 42_u16}
+    end
+    table(:rt_lane2_u64_count, ["scalar", "sse2", "sse41", "avx2", "avx512", "avx512_ext"], lane_lengths) do |n|
+      {Slice(UInt64).new(2 * n) { |i| (i % 5).to_u64 }, 3_u64}
+    end
+    store_table(:rt_lane2_u16_store, Slice(UInt16), ["scalar", "sse2", "sse41", "avx2", "avx512"], lane_lengths) do |n|
+      {Slice(UInt16).new(2 * n) { |i| (i &* 31).to_u16! }}
+    end
+    store_table(:rt_lane2_u64_store, Slice(UInt64), ["scalar", "sse2", "sse41", "avx2", "avx512"], lane_lengths) do |n|
+      {Slice(UInt64).new(2 * n) { |i| i.to_u64 &* 0x9E3779B97F4A7C15_u64 }}
     end
     store_table(:rt_lane4_store, Bytes, ["scalar", "sse2", "sse41", "avx2", "avx512"], lane_lengths) do |n|
       {bytes(4 * n, 6), bytes(n, 7)}
