@@ -639,6 +639,47 @@ before:
   Its guard-page cases include a 6 x 46 x 9 gemm, whose rows end in a
   masked block, against a protected page.
 
+## AVX2 gemm: the columns left run as masked blocks too
+
+The AVX2 tiles are 4 x 16 (f32) and 4 x 8 (f64), and their one-row kernels
+8 and 4 wide, so up to 7 (f32) or 3 (f64) columns per row ran as scalar
+code. With FMA, new `_mask` kernels (4 x 8 and 1 x 8 f32, 4 x 4 and 1 x 4
+f64) take them as the AVX-512 ones do. AVX2 has no mask registers:
+`vmaskmovps`/`vmaskmovpd` take a vector whose sign bits pick the lanes,
+loaded from a table (`GEMM_AVX2_MASK`, `params[8]` points into it), and
+they suppress faults on the other lanes too. The rules match AVX-512's: a
+row group's columns left run 8 (or 4) at a time with the last block masked,
+a row's last partial block runs masked after its full unmasked blocks, and
+a single column stays scalar. Plain AVX2 without FMA keeps the scalar code.
+
+Run 48215618523 (`scratch/gemm-avx2-edges`, never lands), five alternating
+rounds: `Auto` on Zen 3 and explicit `AVX2` on the AVX-512 machines. Time
+after over before:
+
+| Shape (m x n x k) | Zen 3 | Zen 4 | Zen 5 | Xeon 6975P-C |
+| --- | ---: | ---: | ---: | ---: |
+| f32 128 x 127 x 128 | 0.59-0.63 | 0.63-0.64 | 0.62-0.69 | 0.61-0.64 |
+| f32 256 x 255 x 256 | 0.74-0.79 | 0.76-0.79 | 0.76-0.82 | 0.74-0.77 |
+| f32 64 x 30 x 64 | 0.35-0.37 | 0.39-0.40 | 0.39-0.46 | 0.35-0.38 |
+| f32 3 x 47 x 64 | 0.62-0.65 | 0.63-0.64 | 0.67-0.75 | 0.60-0.69 |
+| f64 128 x 127 x 128 | 0.83-0.87 | 0.82-0.87 | 0.85-1.05 | 0.85-0.87 |
+| f64 64 x 20 x 64 | 0.58-0.60 | 0.62-0.65 | 0.49-0.72 | 0.66-0.68 |
+
+- **Zen 3 runs f32 128 x 127 x 128 at 73-75 GFLOP/s**, from 44-47.
+- **The masked stores did not cost the AMD cores**: Zen 3, 4 and 5 gained
+  as much as the Xeon.
+- **`Auto` on the AMD AVX-512 machines ran slower on shapes this change
+  does not reach**: medians of 1.06-1.10 for f32 1 x 1000 x 256 and
+  1.04-1.09 for f64 3 x 47 x 64 on Zen 4 and all three Zen 5 jobs, against
+  0.98-0.99 on the Xeon. Those shapes run only the AVX-512 one-row kernels,
+  which did not change; the row tail gained a branch they skip. The cause
+  was not found. Those kernels keep a single FMA chain, so each k step
+  waits out the FMA latency.
+- **The linalg spec passed natively in debug and release** on all six
+  runners, and under Rosetta, whose top tier is AVX2 with FMA; there a lane
+  mask one column too wide fails two examples and writes into the guard
+  page.
+
 ## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
 
 These numbers come from GitHub's `ubuntu-latest` runners, not the machine

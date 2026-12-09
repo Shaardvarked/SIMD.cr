@@ -581,6 +581,130 @@ module SIMD::X86::LinAlg
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
   end
 
+  # One row by up to 8 columns under the lane mask at `params[8]`.
+  @[TargetFeature("+avx2,+fma")]
+  def self.gemm_1x8_f32_avx2_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($4), $0
+         movq 16($4), $1
+         movq 64($4), $3
+         vmovdqu ($3), %ymm15
+         movq 24($4), $2
+         movq 48($4), $3
+         vxorps %ymm0, %ymm0, %ymm0
+         1:
+         vmaskmovps 0($1), %ymm15, %ymm1
+         vbroadcastss ($0), %ymm2
+         vfmadd231ps %ymm1, %ymm2, %ymm0
+         addq $$4, $0
+         addq $2, $1
+         decq $3
+         jnz 1b
+         vbroadcastss 0($5), %ymm2
+         vmulps %ymm2, %ymm0, %ymm0
+         movq 32($4), $0
+         movq 56($4), $3
+         testq $3, $3
+         jz 2f
+         vbroadcastss 4($5), %ymm2
+         vmaskmovps 0($0), %ymm15, %ymm1
+         vfmadd231ps %ymm2, %ymm1, %ymm0
+         2:
+         vmaskmovps %ymm0, %ymm15, 0($0)
+         vzeroupper"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+  end
+
+  # Four rows by up to 8 columns under a lane mask: `params[8]` points at
+  # 8 lanes whose sign bits pick the block's columns. `vmaskmovps` neither
+  # loads nor stores the other lanes, so it reads nothing past the matrix.
+  @[TargetFeature("+avx2,+fma")]
+  def self.gemm_4x8_f32_avx2_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
+    a0 = 0_u64
+    a1 = 0_u64
+    a2 = 0_u64
+    a3 = 0_u64
+    bptr = 0_u64
+    ld = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($7), $0
+         movq 8($7), $5
+         leaq ($0, $5, 1), $1
+         leaq ($1, $5, 1), $2
+         leaq ($2, $5, 1), $3
+         movq 16($7), $4
+         movq 64($7), $6
+         vmovdqu ($6), %ymm15
+         movq 24($7), $5
+         movq 48($7), $6
+         vxorps %ymm0, %ymm0, %ymm0
+         vxorps %ymm1, %ymm1, %ymm1
+         vxorps %ymm2, %ymm2, %ymm2
+         vxorps %ymm3, %ymm3, %ymm3
+         1:
+         vmaskmovps 0($4), %ymm15, %ymm8
+         vbroadcastss ($0), %ymm10
+         vfmadd231ps %ymm8, %ymm10, %ymm0
+         vbroadcastss ($1), %ymm11
+         vfmadd231ps %ymm8, %ymm11, %ymm1
+         vbroadcastss ($2), %ymm12
+         vfmadd231ps %ymm8, %ymm12, %ymm2
+         vbroadcastss ($3), %ymm13
+         vfmadd231ps %ymm8, %ymm13, %ymm3
+         addq $$4, $0
+         addq $$4, $1
+         addq $$4, $2
+         addq $$4, $3
+         addq $5, $4
+         decq $6
+         jnz 1b
+         vbroadcastss 0($8), %ymm10
+         vmulps %ymm10, %ymm0, %ymm0
+         vmulps %ymm10, %ymm1, %ymm1
+         vmulps %ymm10, %ymm2, %ymm2
+         vmulps %ymm10, %ymm3, %ymm3
+         movq 32($7), $0
+         movq 40($7), $5
+         movq 56($7), $6
+         testq $6, $6
+         jz 2f
+         vbroadcastss 4($8), %ymm11
+         vmaskmovps 0($0), %ymm15, %ymm8
+         vfmadd231ps %ymm11, %ymm8, %ymm0
+         vmaskmovps %ymm0, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovps 0($0), %ymm15, %ymm8
+         vfmadd231ps %ymm11, %ymm8, %ymm1
+         vmaskmovps %ymm1, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovps 0($0), %ymm15, %ymm8
+         vfmadd231ps %ymm11, %ymm8, %ymm2
+         vmaskmovps %ymm2, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovps 0($0), %ymm15, %ymm8
+         vfmadd231ps %ymm11, %ymm8, %ymm3
+         vmaskmovps %ymm3, %ymm15, 0($0)
+         jmp 3f
+         2:
+         vmaskmovps %ymm0, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovps %ymm1, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovps %ymm2, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovps %ymm3, %ymm15, 0($0)
+         3:
+         vzeroupper"
+            : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ld), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+  end
+
   @[TargetFeature("+avx2,+fma")]
   def self.gemm_4x8_f64_avx2_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
     a0 = 0_u64
@@ -722,6 +846,130 @@ module SIMD::X86::LinAlg
          vmovupd %ymm0, 0($0)
          vzeroupper"
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+  end
+
+  # One row by up to 4 columns under the lane mask at `params[8]`.
+  @[TargetFeature("+avx2,+fma")]
+  def self.gemm_1x4_f64_avx2_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($4), $0
+         movq 16($4), $1
+         movq 64($4), $3
+         vmovdqu ($3), %ymm15
+         movq 24($4), $2
+         movq 48($4), $3
+         vxorpd %ymm0, %ymm0, %ymm0
+         1:
+         vmaskmovpd 0($1), %ymm15, %ymm1
+         vbroadcastsd ($0), %ymm2
+         vfmadd231pd %ymm1, %ymm2, %ymm0
+         addq $$8, $0
+         addq $2, $1
+         decq $3
+         jnz 1b
+         vbroadcastsd 0($5), %ymm2
+         vmulpd %ymm2, %ymm0, %ymm0
+         movq 32($4), $0
+         movq 56($4), $3
+         testq $3, $3
+         jz 2f
+         vbroadcastsd 8($5), %ymm2
+         vmaskmovpd 0($0), %ymm15, %ymm1
+         vfmadd231pd %ymm2, %ymm1, %ymm0
+         2:
+         vmaskmovpd %ymm0, %ymm15, 0($0)
+         vzeroupper"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+  end
+
+  # Four rows by up to 4 columns under a lane mask: `params[8]` points at
+  # 4 lanes whose sign bits pick the block's columns. `vmaskmovpd` neither
+  # loads nor stores the other lanes, so it reads nothing past the matrix.
+  @[TargetFeature("+avx2,+fma")]
+  def self.gemm_4x4_f64_avx2_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
+    a0 = 0_u64
+    a1 = 0_u64
+    a2 = 0_u64
+    a3 = 0_u64
+    bptr = 0_u64
+    ld = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($7), $0
+         movq 8($7), $5
+         leaq ($0, $5, 1), $1
+         leaq ($1, $5, 1), $2
+         leaq ($2, $5, 1), $3
+         movq 16($7), $4
+         movq 64($7), $6
+         vmovdqu ($6), %ymm15
+         movq 24($7), $5
+         movq 48($7), $6
+         vxorpd %ymm0, %ymm0, %ymm0
+         vxorpd %ymm1, %ymm1, %ymm1
+         vxorpd %ymm2, %ymm2, %ymm2
+         vxorpd %ymm3, %ymm3, %ymm3
+         1:
+         vmaskmovpd 0($4), %ymm15, %ymm8
+         vbroadcastsd ($0), %ymm10
+         vfmadd231pd %ymm8, %ymm10, %ymm0
+         vbroadcastsd ($1), %ymm11
+         vfmadd231pd %ymm8, %ymm11, %ymm1
+         vbroadcastsd ($2), %ymm12
+         vfmadd231pd %ymm8, %ymm12, %ymm2
+         vbroadcastsd ($3), %ymm13
+         vfmadd231pd %ymm8, %ymm13, %ymm3
+         addq $$8, $0
+         addq $$8, $1
+         addq $$8, $2
+         addq $$8, $3
+         addq $5, $4
+         decq $6
+         jnz 1b
+         vbroadcastsd 0($8), %ymm10
+         vmulpd %ymm10, %ymm0, %ymm0
+         vmulpd %ymm10, %ymm1, %ymm1
+         vmulpd %ymm10, %ymm2, %ymm2
+         vmulpd %ymm10, %ymm3, %ymm3
+         movq 32($7), $0
+         movq 40($7), $5
+         movq 56($7), $6
+         testq $6, $6
+         jz 2f
+         vbroadcastsd 8($8), %ymm11
+         vmaskmovpd 0($0), %ymm15, %ymm8
+         vfmadd231pd %ymm11, %ymm8, %ymm0
+         vmaskmovpd %ymm0, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovpd 0($0), %ymm15, %ymm8
+         vfmadd231pd %ymm11, %ymm8, %ymm1
+         vmaskmovpd %ymm1, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovpd 0($0), %ymm15, %ymm8
+         vfmadd231pd %ymm11, %ymm8, %ymm2
+         vmaskmovpd %ymm2, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovpd 0($0), %ymm15, %ymm8
+         vfmadd231pd %ymm11, %ymm8, %ymm3
+         vmaskmovpd %ymm3, %ymm15, 0($0)
+         jmp 3f
+         2:
+         vmaskmovpd %ymm0, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovpd %ymm1, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovpd %ymm2, %ymm15, 0($0)
+         addq $5, $0
+         vmaskmovpd %ymm3, %ymm15, 0($0)
+         3:
+         vzeroupper"
+            : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ld), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
   end

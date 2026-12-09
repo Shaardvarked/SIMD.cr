@@ -717,14 +717,23 @@ module SIMD::LinAlg
         j += w
       end
       {% if flag?(:x86_64) %}
-        # AVX-512 takes a last block of two or more columns under a mask; a
-        # single column is cheaper as the scalar code below.
+        # AVX-512, and AVX2 with FMA, take a last block of two or more
+        # columns under a mask; a single column is cheaper as the scalar
+        # code below.
         if tier == TIER_AVX512_FMA && j + 2 <= j_end
           params[0] = a_row.address
           params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
           params[4] = (c_row + j.to_i64).address
           params[8] = (1_u64 << (j_end - j)) &- 1
           SIMD::X86::LinAlg.gemm_1x16_f32_avx512_fma_mask(params, ab)
+          j = j_end
+        end
+        if tier == TIER_AVX2_FMA && j + 2 <= j_end
+          params[0] = a_row.address
+          params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+          params[4] = (c_row + j.to_i64).address
+          params[8] = (GEMM_AVX2_MASK.to_unsafe + (8 - 1 * (j_end - j))).address
+          SIMD::X86::LinAlg.gemm_1x8_f32_avx2_fma_mask(params, ab)
           j = j_end
         end
       {% end %}
@@ -798,14 +807,23 @@ module SIMD::LinAlg
         j += w
       end
       {% if flag?(:x86_64) %}
-        # AVX-512 takes a last block of two or more columns under a mask; a
-        # single column is cheaper as the scalar code below.
+        # AVX-512, and AVX2 with FMA, take a last block of two or more
+        # columns under a mask; a single column is cheaper as the scalar
+        # code below.
         if tier == TIER_AVX512_FMA && j + 2 <= j_end
           params[0] = a_row.address
           params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
           params[4] = (c_row + j.to_i64).address
           params[8] = (1_u64 << (j_end - j)) &- 1
           SIMD::X86::LinAlg.gemm_1x8_f64_avx512_fma_mask(params, ab)
+          j = j_end
+        end
+        if tier == TIER_AVX2_FMA && j + 2 <= j_end
+          params[0] = a_row.address
+          params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+          params[4] = (c_row + j.to_i64).address
+          params[8] = (GEMM_AVX2_MASK.to_unsafe + (8 - 2 * (j_end - j))).address
+          SIMD::X86::LinAlg.gemm_1x4_f64_avx2_fma_mask(params, ab)
           j = j_end
         end
       {% end %}
@@ -827,6 +845,10 @@ module SIMD::LinAlg
       j += 1
     end
   end
+
+  # Lane masks for the AVX2 gemm `_mask` kernels: at `+ (8 - c)` the first c
+  # Int32 lanes are set, and at `+ (8 - 2 * c)` the first c Int64 lanes.
+  private GEMM_AVX2_MASK = StaticArray[-1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0]
 
   # gemm packs a panel's full B tiles when B's row stride is a multiple of
   # 4 KiB, where a tile's rows fall in the same few L1 sets, and at least
@@ -1017,6 +1039,17 @@ module SIMD::LinAlg
                   params[4] = (c_ptr + i.to_i64 * n_i64 + j.to_i64).address
                   params[8] = (1_u64 << cols) &- 1
                   SIMD::X86::LinAlg.gemm_4x16_f32_avx512_fma_mask(params.to_unsafe, ab.to_unsafe)
+                  j += cols
+                end
+                # AVX2 with FMA does the same 8 columns at a time, under a lane
+                # mask.
+                while tier == TIER_AVX2_FMA && j + 2 <= j_end
+                  cols = j_end - j < 8 ? j_end - j : 8
+                  params[0] = (a_ptr + i.to_i64 * k_i64 + pc.to_i64).address
+                  params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+                  params[4] = (c_ptr + i.to_i64 * n_i64 + j.to_i64).address
+                  params[8] = (GEMM_AVX2_MASK.to_unsafe + (8 - 1 * cols)).address
+                  SIMD::X86::LinAlg.gemm_4x8_f32_avx2_fma_mask(params.to_unsafe, ab.to_unsafe)
                   j += cols
                 end
               {% end %}
@@ -1245,6 +1278,17 @@ module SIMD::LinAlg
                   params[4] = (c_ptr + i.to_i64 * n_i64 + j.to_i64).address
                   params[8] = (1_u64 << cols) &- 1
                   SIMD::X86::LinAlg.gemm_4x8_f64_avx512_fma_mask(params.to_unsafe, ab.to_unsafe)
+                  j += cols
+                end
+                # AVX2 with FMA does the same 4 columns at a time, under a lane
+                # mask.
+                while tier == TIER_AVX2_FMA && j + 2 <= j_end
+                  cols = j_end - j < 4 ? j_end - j : 4
+                  params[0] = (a_ptr + i.to_i64 * k_i64 + pc.to_i64).address
+                  params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+                  params[4] = (c_ptr + i.to_i64 * n_i64 + j.to_i64).address
+                  params[8] = (GEMM_AVX2_MASK.to_unsafe + (8 - 2 * cols)).address
+                  SIMD::X86::LinAlg.gemm_4x4_f64_avx2_fma_mask(params.to_unsafe, ab.to_unsafe)
                   j += cols
                 end
               {% end %}
