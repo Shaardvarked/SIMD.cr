@@ -215,7 +215,7 @@ All ready-made operations are buffer-oriented and allocation-free (`dst` is call
 
 For reproducible fallback testing, set `SIMD_DISABLE_FEATURES` to a comma-separated list of tokens before starting a process. It can only remove detected features (never enable unsupported instructions); unknown tokens raise `ArgumentError`.
 
-All **55** supported tokens from `src/simd/runtime/cpu.cr`:
+All **57** supported tokens from `src/simd/runtime/cpu.cr`:
 
 | Category                         | Token(s) & Aliases                                                                                                 | Effect                                                                                              |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |

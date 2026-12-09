@@ -271,7 +271,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
   end
 
   describe "compile_family element_type inference" do
-    it "infers element_type across all 8 homogeneous types, store_packed, and mixed u8 x i8" do
+    it "infers element_type for the 8- to 32-bit integer types, Float32 and Float64, store_packed, and mixed u8 x i8" do
       n = 35
       u8a = Bytes.new(n) { |i| i.to_u8 }
       u8b = Bytes.new(n) { |i| (i * 3).to_u8 }
@@ -633,7 +633,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         err4.should_not contain("Division by 0")
       end
 
-      it "fixes element_type inference for Slice(Int64), store_sat/store_round, and non-dot_widen u8/i8" do
+      it "rejects Slice(Int128) and asks for element_type on store_sat, store_round and a u8/i8 graph without dot_widen" do
         code_sat = <<-CR
       require "simd/compiler"
       module P

@@ -98,7 +98,7 @@
       {% if signed_kind %}
         {% range_lowering.raise "SIMD kernel: #{element_type} signed :minmax lowering unsupported" %}
       {% elsif element_kind == :u64 %}
-        {% range_lowering.raise "SIMD kernel: UInt64 :minmax lowering unsupported (requires AVX-512 or NEON unsigned qword min/max)" %}
+        {% range_lowering.raise "SIMD kernel: UInt64 :minmax lowering unsupported (requires AVX-512 unsigned qword min/max; :neon accepts it and compares instead)" %}
       {% elsif element_kind == :u32 %}
         {% range_lowering.raise "SIMD kernel: UInt32 SSE2 :minmax lowering unsupported (requires non-SSE2 unsigned dword min/max)" %}
       {% else %}

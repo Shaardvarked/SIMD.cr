@@ -463,8 +463,9 @@ module SIMD::CPU
     FEATURES.avxvnni? && FEATURES.avx2?
   end
 
-  # FMA3 with AVX state. Every AVX-512 CPU has it (AVX512F implies it);
-  # an AVX2 kernel with mul_add_float runs only when this holds.
+  # FMA3 together with AVX2 (FMA3 detection already requires AVX state).
+  # Every AVX-512 CPU has it (AVX512F implies it); an AVX2 kernel with
+  # mul_add_float runs only when this holds.
   def self.fma? : Bool
     FEATURES.fma? && FEATURES.avx2?
   end

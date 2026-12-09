@@ -15,7 +15,8 @@
 # - No read or write past the logical slice length.
 # - @[TargetFeature] per tier, full Win64 xmm6-xmm15/ymm6-ymm15/zmm6-zmm15 clobbers,
 #   vzeroupper on every exit path, AAPCS64 v0-v7/v16-v31 only, earlyclobber "=&r".
-# - Constants need no runtime heap allocation (`private LUT_* = StaticArray[...]`).
+# - Constants need no runtime heap allocation (`LUT_* = StaticArray[...]`, `# :nodoc:` in
+#   `SIMD::MathDetail`).
 # - All validation runs before any write and before any `empty?` early return.
 
 require "./core"

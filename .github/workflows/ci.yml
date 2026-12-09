@@ -387,9 +387,9 @@ jobs:
       - name: Native ARM64 half-float, math, distance, complex and quant specs (FEAT_BF16 masked)
         if: runner.os == 'Linux'
         run: SIMD_DISABLE_FEATURES=arm_bf16 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_*.cr --warnings all --error-on-warnings
-      # Every ARM64 runner: macos-15 (Apple M1) has DotProd but no I8MM, so
-      # it is the only lane where dot_i8_i8 runs sdot while dot_u8_i8 and
-      # gemv_u8_i8_i32 fall back to the widening kernels.
+      # Every ARM64 runner. macos-15 (Apple M1) has DotProd but no I8MM, so
+      # there dot_i8_i8 runs sdot, and dot_u8_i8 and gemv_u8_i8_i32 run sdot
+      # with the UInt8 operand biased by ^ 0x80, except under the DotProd mask.
       - name: Native ARM64 quant specs (DotProd masked)
         run: SIMD_DISABLE_FEATURES=dotprod SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/track4_quant_spec.cr --warnings all --error-on-warnings
       - name: Native ARM64 quant specs (I8MM masked)

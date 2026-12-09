@@ -308,4 +308,4 @@ SIMD_DISABLE_FEATURES=avx2,ssse3 crystal spec
 SIMD_DISABLE_FEATURES=all crystal spec
 ```
 
-See the full 55-token `SIMD_DISABLE_FEATURES` table in [README.md](../README.md#cpu-feature-dispatch--simd_disable_features) and the complete compiler op reference in [docs/OPS.md](OPS.md).
+See the full `SIMD_DISABLE_FEATURES` token table in [README.md](../README.md#cpu-feature-dispatch--simd_disable_features) and the complete compiler op reference in [docs/OPS.md](OPS.md).

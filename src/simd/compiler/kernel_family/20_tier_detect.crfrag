@@ -150,11 +150,12 @@
     {% avx512_ext_name = (":" + name.id.stringify + "_avx512_ext").id %}
     {% avx512_ext_call = (name.id.stringify + "_avx512_ext").id %}
     # A graph that stores to two or more destinations runs its scalar
-    # projection on the SSE2 and SSE4.1 tiers. Its 16-byte kernel alternates
-    # destinations every 16 bytes and measured 0.62-0.87x the projection
-    # (sums and differences, min and max planes, a saturating and a
-    # truncating plane with a sum) from 4,096 elements, and ties it beyond L1
-    # at best. AVX2 and AVX-512 keep their kernels.
+    # projection on the SSE2 tier, and on SSE4.1 too unless it uses pshufb
+    # for its lanes (below), which keeps its _sse41 kernel. Its 16-byte
+    # kernel alternates destinations every 16 bytes and measured 0.62-0.87x
+    # the projection (sums and differences, min and max planes, a saturating
+    # and a truncating plane with a sum) from 4,096 elements, and ties it
+    # beyond L1 at best. AVX2 and AVX-512 keep their kernels.
     # Deinterleaving uses pshufb, and so does the three-plane
     # interleaving store (two and four planes interleave with SSE2 unpacks).
     # An interleaved destination holds lanes * n elements (checked with the

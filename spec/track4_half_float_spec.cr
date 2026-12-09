@@ -143,7 +143,7 @@ describe SIMD::FP16 do
     end
   end
 
-  it "matches scalar across sizes 0..129 and 257 for to_f32, from_f32, dot_f32, and l2_squared_f32" do
+  it "matches scalar at sizes 0..68, 127..129 and 257 for to_f32, from_f32, dot_f32, and l2_squared_f32" do
     lengths = (0..68).to_a + [127, 128, 129, 257]
     max_n = 257
     f_a = Slice(Float32).new(max_n) { |i| (((i * 37 + 11) % 211) - 105).to_f32 / 16.0_f32 }
@@ -354,7 +354,7 @@ describe SIMD::BF16 do
     end
   end
 
-  it "matches scalar across sizes 0..129 and 257 for to_f32, from_f32, dot_f32, and l2_squared_f32" do
+  it "matches scalar at sizes 0..68, 127..129 and 257 for to_f32, from_f32, dot_f32, and l2_squared_f32" do
     lengths = (0..68).to_a + [127, 128, 129, 257]
     max_n = 257
     f_a = Slice(Float32).new(max_n) { |i| (((i * 29 + 5) % 193) - 96).to_f32 / 8.0_f32 }

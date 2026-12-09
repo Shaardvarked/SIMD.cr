@@ -58,10 +58,12 @@
     # vector never gets a masked tail.
     # `masked_tail: N` forces a minimum of N elements; `false` turns it off.
     # A vnni dot product runs its tail at any length, also without a
-    # main loop: a lone masked block beats the scalar loop from about 28
-    # bytes, and a minimum check costs about 0.5 ns on every call, so the
-    # family's Auto sends shorter inputs to the AVX-512 kernel without VNNI
-    # instead.
+    # main loop. A lone masked block beats the scalar loop from about 28
+    # bytes, and a minimum check would cost about 0.5 ns on every call, so
+    # the kernel has none and the family's Auto keeps shorter inputs off it:
+    # CPU.resolve sends fewer than 16 byte elements to Scalar and 16-31 to
+    # SSE2 or SSE4.1, so the kernel runs from 32 (a u8 x i8 dot from 16; see
+    # vnni_zmm_min in kernel_family/20_tier_detect.crfrag).
     # An interleaved load or store cannot be byte-masked per
     # output element, so deinterleaving and interleaving kernels keep the
     # scalar tail.

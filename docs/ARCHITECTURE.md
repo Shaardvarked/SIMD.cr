@@ -26,8 +26,8 @@ The shard is organized around a tiny zero-kernel core (`src/simd/core.cr`), inde
                        |          src/simd/core.cr            |
                        | VERSION, Backend, ByteClass,         |
                        | # :nodoc: shells (Scalar/X86/ARM)    |
-                       |  ├── ./cpu.cr   (CPUID/auxv/sysctl)  |
-                       |  └── ./validation.cr (overlap/RO)    |
+                       | ├── ./runtime/cpu (CPUID/auxv/sysctl)|
+                       | └── ./runtime/validation (overlap/RO)|
                        +------------------+-------------------+
                                           |
           +-------------------------------+-------------------------------+
@@ -39,14 +39,14 @@ The shard is organized around a tiny zero-kernel core (`src/simd/core.cr`), inde
 | (import a la      |         |                       |         | (Opt-in DSL; NOT  |
 |  carte, no full   |         |  ├── scalar + scalar/*|         |  loaded by        |
 |  shard compile):  |         |  ├── x86/* or arm/*   |         |  require "simd")  |
-|  • compress.cr    |         |  ├── numeric, search, |         |  ├── kernel_      |
-|  • clmul.cr       |         |  │   shift_reduce,    |         |  │   compiler.cr  |
-|  • utf8.cr        |         |  │   lookup, logical, |         |  ├── float_kernel |
-|  • base64.cr      |         |  │   predicates, etc. |         |  │   _compiler.cr |
-|  • json.cr ──┐    |         |  ├── packed_masks.cr  |         |  ├── family_      |
-|  • half_float│    |         |  └── requires all     |         |  │   validation.cr|
-|  • math.cr   │    |         |      standalone       |         |  ├── kernel_      |
-|  • distances │    |         |      domains          |         |  │   family.cr    |
+|  • compress.cr    |         |  ├── ops/numeric,     |         |  ├── int_compiler |
+|  • clmul.cr       |         |  │   byte_search,     |         |  ├── float_       |
+|  • utf8.cr        |         |  │   shift_reduce,    |         |  │   compiler     |
+|  • base64.cr      |         |  │   lookup, logical, |         |  │   (each loads  |
+|  • json.cr ──┐    |         |  │   predicates, ...  |         |  │   core and a   |
+|  • half_float│    |         |  └── requires all     |         |  │   compiler/*)  |
+|  • math.cr   │    |         |      standalone       |         |  ├── compiler/    |
+|  • distances │    |         |      domains          |         |  │   kernel_family|
 |  • complex.cr│    |         +-----------------------+         |  └── x86/generated|
 |  (json ->    v    |                                           |      _composition |
 |   utf8 + clmul)   |  Each standalone domain loads its own     +-------------------+
@@ -87,7 +87,7 @@ numbers of tiers per file:
 | `backends/x86/avx2.cr` + `backends/x86/avx2/<area>.cr` | feature area | Track 1 AVX2 kernels (`numeric.cr`, `byte_search.cr`, `short_byte_search.cr`). |
 | `backends/x86/<domain>.cr` (12 files) | domain | Tracks 2–4: `base64`, `clmul`, `complex`, `compress`, `distances`, `half_float`, `json`, `linalg`, `math`, `norm`, `quant`, `utf8`. Each opens one `SIMD::X86::<Domain>` module (`SIMD::Math` for math, `SIMD::HalfFloatDetail` for half_float). A domain not yet split by tier holds its SSE2/SSSE3/SSE4.1/AVX2/AVX-512 kernels side by side; a split domain keeps here its constants, the macros they use and helpers several tiers share. |
 | `backends/x86/{sse2,avx2,avx512}/<domain>.cr` | tier, then domain | The kernels of each of the 12 domains (`base64`, `json`, `utf8`, `math`, `half_float`, `distances`, `linalg`, `norm`, `compress`, `complex`, `quant`, `clmul`) split by tier, reopening the same module: `sse2/` tiers 1–2 (SSE2, SSSE3, SSE4.1, legacy PCLMULQDQ/GFNI), `avx2/` tier 3 (VEX: AVX2, FMA, F16C, AVX-VNNI), `avx512/` tier 4 (any AVX-512 feature). `tools/x86_backend_layout.cr` places each item and proves each split a pure move (see Multi-Layer Verification). |
-| `backends/x86/<feature-area>.cr` (13 files) | feature area, tiers inside | Track 1 extensions that reopen `SIMD::X86::SSE2`/`SSSE3`/`SSE41`/`AVX2` directly: `shift_reduce`, `predicates`, `packed_*`, `logical`, `lookup`, `ordered_extrema`, `range_arithmetic`, `variable_shift`, `integer_helpers`, `extended_integer`, `float_extensions`, `composition`, `generated_composition`. |
+| `backends/x86/<feature-area>.cr` (16 files) | feature area, tiers inside | Track 1 extensions that reopen `SIMD::X86::SSE2`/`SSSE3`/`SSE41`/`AVX2` directly: `shift_reduce`, `predicates`, `packed_codec`, `packed_integer`, `packed_masks`, `packed_selection`, `logical`, `lookup`, `ordered_extrema`, `range_arithmetic`, `variable_shift`, `integer_helpers`, `extended_integer`, `float_extensions`, `composition`, `generated_composition`. |
 
 One convention holds across all three trees: a tier's shared base module file
 sits **beside** its folder, never inside it — `scalar.cr`/`scalar/`,
@@ -95,14 +95,15 @@ sits **beside** its folder, never inside it — `scalar.cr`/`scalar/`,
 Crystal resolves `require "./backends/scalar"` to the file, so the base module
 and its folder never collide.
 
-**AVX-512 has a directory but no module.** `x86/avx512/` holds the AVX-512
-kernels of the 12 domains, and has no `avx512.cr` beside it: there
-is no `SIMD::X86::AVX512`. It is a *method-level* tier: 103
-`@[TargetFeature("+avx512...")]` methods live in the 12 domains above,
-named with an `_avx512` suffix (`SIMD::X86::Compress.compress_8_avx512`,
-`SIMD::X86::CLMUL.crc32c_avx512`, `SIMD::X86::Complex.mul_f32_avx512`). There is
-no `SIMD::X86::AVX512`, and the 15 distinct feature strings name the
-sub-extension each kernel needs (`+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma`,
+**AVX-512 has a directory but no base module.** `x86/avx512/` holds the
+AVX-512 kernels of the 12 domains, plus `byte_search.cr`, the only file that
+defines a `SIMD::X86::AVX512` module (for Track 1's byte scans, below). It
+has no `avx512.cr` beside it. For the domains, AVX-512 is a *method-level* tier:
+`@[TargetFeature("+avx512...")]` methods in each domain's own module, named
+with an `_avx512` suffix (`SIMD::X86::Compress.compress_8_avx512`,
+`SIMD::X86::CLMUL.crc32c_avx512`, `SIMD::X86::Complex.mul_f32_avx512`). Each
+feature string names the sub-extensions its kernel needs
+(`+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma`,
 `+avx512vbmi2,+popcnt`, `+avx512vnni`, `+vpclmulqdq`, `+avx512bf16`,
 `+avx512fp16`, `+gfni`, ...). Call sites gate them with the matching
 `SIMD::CPU.avx512?` / `avx512_vbmi2?` / `avx512_bf16?` predicate. Every
@@ -131,7 +132,7 @@ with the L1-cache bounds that keep wide stores out of memory-bound sizes.
 ### Namespace Isolation & Compile-Time Footprint
 - `src/simd/core.cr` declares `# :nodoc:` shells for `SIMD::Scalar`, `SIMD::X86`, and `SIMD::ARM`. Because every standalone domain requires `./core` first, reopening those internal namespaces never leaks implementation details into `crystal docs`.
 - `src/simd/runtime/validation.cr` houses `SIMD::Validation` (`bytesize_u64`, `regions_overlap?`, `validate_writable!`) plus the shared `packed_byte_count` and `validate_packed_mask!` helpers used by `packed_masks.cr` and standalone `compress.cr`.
-- `src/simd/compiler.cr` requires `./core` (never `../simd`), keeping compiler-only consumers free of the ready-made kernel suite and ensuring `require "simd"` never parses the macro compiler.
+- `src/simd/compiler.cr` loads `./core` through `int_compiler.cr` and `float_compiler.cr` (never `../simd`), keeping compiler-only consumers free of the ready-made kernel suite and ensuring `require "simd"` never parses the macro compiler.
 
 ## `.crfrag` Compile-Time Macro Compiler Pipeline
 

@@ -81,8 +81,9 @@ module SIMD::KernelCompiler
     check_source_lengths!(readers, check_non_negative!(input))
   end
 
-  # Float graphs whose slices hold different storage types. Lengths
-  # must match; a destination may alias a source exactly only when both have
+  # One destination of a graph whose slices hold different storage types:
+  # a mixed float graph, a 16- or 32-bit integer graph with a narrower
+  # slice, or a UInt8 graph with a Slice(Int8). Lengths must match; a destination may alias a source exactly only when both have
   # the same element size, and may not overlap one of another size at all.
 
   # :nodoc:

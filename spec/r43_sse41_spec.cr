@@ -265,7 +265,7 @@ r43_mul_checks(Int32, i32, i64)
 
 {% if flag?(:x86_64) %}
   describe "SSE4.1 kernel dispatch" do
-    it "uses the SSE4.1 kernel only for Auto, and only where it differs" do
+    it "compiles an SSE4.1 kernel only where SSE4.1 lowers the op differently" do
       SIMD::X86::GeneratedFamily.responds_to?(:r43_min_u8_sse41).should be_false
       SIMD::X86::GeneratedFamily.responds_to?(:r43_min_i16_sse41).should be_false
       SIMD::X86::GeneratedFamily.responds_to?(:r43_min_u16_sse41).should be_true

@@ -410,7 +410,7 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
   end
 
   describe "neg_wrap(a) = 0 &- a" do
-    it "computes two's-complement wrapping negation across all 6 integer types including MIN values" do
+    it "computes two's-complement wrapping negation on the 8- to 32-bit integer types including MIN values" do
       R76_LENGTHS.each do |n|
         in_u8 = Bytes.new(n) { |i| i == 0 ? 0_u8 : (i == 1 ? 128_u8 : (i == 2 ? 255_u8 : ((i * 29) & 0xFF).to_u8)) }
         exp_u8 = Bytes.new(n) { |i| 0_u8 &- in_u8[i] }

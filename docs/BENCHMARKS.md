@@ -41,8 +41,9 @@ record a new environment header when you do.
 - `examples/benchmark.cr` reports nanoseconds per call at 19 sizes; the table
   below keeps four sizes (sub-vector, one/two vectors, cache-resident, 1 MiB).
   It runs the `SIMD::Quant` dot products at the same 19 sizes and
-  `gemv_u8_i8_i32` at four shapes; that table keeps the same four sizes plus 16
-  and 128 elements, either side of where `Auto` switches kernels.
+  `gemv_u8_i8_i32` at six shapes (64 rows by 15, 24, 64, 127, 1,024 and 16,384
+  columns); that table keeps the same four sizes plus 16 and 128 elements,
+  either side of where `Auto` switches kernels, and four of the gemv shapes.
 - `tools/bench_vs_autovec.cr` reports nanoseconds per element for a 4 KiB and a
   1 MiB buffer.
 - No CPU frequency pinning, no core isolation, no thread pinning: treat small
@@ -360,12 +361,15 @@ free to vectorize it (no virtual dispatch, no bounds checks). `add_u8` writes a
 
 Read these ratios with the caveat that they are **not** equally hard baselines:
 
-- `add_u8` is the honest comparison. LLVM does vectorize it, and the explicit
-  kernel is still ~2.6x faster because the loop carries an accumulator that
-  serializes the reduction; the kernel keeps the add in one register and
-  reduces once.
+- `add_u8` compares two vectorized loops, but not equal work. LLVM does
+  vectorize the baseline, which also adds every stored byte into the `Int64`
+  total it returns; the timed `SIMD.add` block only stores the sums and reads
+  back one element. The ~2.6x includes the cost of that widening sum, which
+  the kernel side does not do.
 - `count_byte` is also fair: the loop is vectorizable but LLVM emits a wider
-  compare-and-accumulate sequence than the kernel's movemask-plus-popcount.
+  compare-and-accumulate sequence than the kernel's, which subtracts each
+  `cmeq` mask into byte-lane counters, 64 bytes per step, and widens them
+  (`uaddlp`/`uadalp`) once per 16,320 bytes.
 - `dot_f32` is **not** a fair fight. LLVM may not reassociate a floating-point
   reduction without `-ffast-math`, so the baseline stays scalar; most of the
   5.2x is vectorization itself, not kernel quality. Use `SIMD.dot_f32` for the

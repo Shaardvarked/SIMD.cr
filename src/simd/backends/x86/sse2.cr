@@ -1,7 +1,7 @@
 # x86-64 SSE2 baseline: fixed 128-bit blocks and unaligned loads. The byte
 # scans end on the block that finishes at the input's end (masked for the
 # counts), so they have no scalar tail; the other kernels keep one.
-# Register clobbers name XMM aliases, including for instructions modifying YMM.
+# Register clobbers name the XMM registers each asm block writes.
 # No fixed-register value is expected to survive the asm boundary.
 
 # :nodoc:

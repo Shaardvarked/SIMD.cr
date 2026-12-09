@@ -369,7 +369,7 @@ describe "mixed-width families" do
   end
 
   {% if flag?(:x86_64) %}
-    it "has SSE4.1 kernels for mixed graphs, and only the scalar projection on SSE2 for an SSE4.1 saturation" do
+    it "has SSE4.1 kernels for mixed-width graphs and an AVX-512 kernel for the widening graph" do
       gen = SIMD::X86::GeneratedFamily
       gen.responds_to?(:r61_widen_sse41).should be_true
       gen.responds_to?(:r61_scale8_sse41).should be_true

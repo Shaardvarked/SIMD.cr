@@ -312,7 +312,7 @@ Let `lane_count = 16 / element_bytes` (`16` for 8-bit, `8` for 16-bit, `4` for 3
   - `Scalar`: `_scalar`.
   - `SSE2`: `_sse2`.
   - `SSE41`: `_sse41` where the graph emits it, else `_sse2`.
-  - `AVX2`: `_avx2_vnni` where the CPU has AVX-VNNI, else `_avx2`; a graph with `mul_add_float` runs the scalar projection where the CPU lacks FMA.
+  - `AVX2`: `_avx2_vnni` where the CPU has AVX-VNNI, else `_avx2`; a graph with a fused multiply-add (`mul_add_float`, `mul_sub_float`, `neg_mul_add_float`) runs the scalar projection where the CPU lacks FMA.
   - `AVX512`: `_avx512_vnni` where the CPU has AVX512-VNNI, else `_avx512_ext` where it has the graph's extensions, else `_avx512` (a counting graph needs POPCNT too), else `_avx2`. A graph with `_avx512_vnni` always has `_avx512`, so `AVX512` never runs `_avx2_vnni`.
   - `NEON` and `SVE`: `_neon_dotprod` or `_neon_i8mm` where the CPU has DotProd or I8MM, else `_neon`.
 
@@ -325,7 +325,7 @@ Every generated kernel runs only where its complete CPU requirement holds, under
 | `_sse41` | 2 | `pshufb` lanes, an op that lowers differently with SSE4.1, or a mixed-width graph | SSE2, SSSE3, SSE4.1 (`CPU.sse41?`) |
 | `_avx2` | 3 | every graph on x86-64 | AVX2; and FMA (`CPU.fma?`) when the graph uses `mul_add_float` |
 | `_avx2_vnni` | 3 | `UInt8` or `Int8` `dot_widen` with `vnni: true` | AVX-VNNI (`CPU.avx_vnni?`) |
-| `_avx512` | 4 | integer graphs, except interleaving stores of two or four planes (R68); float graphs with one store, except those kept on AVX2 (`div_float`, `sqrt_float`, `rsqrt_float`) | AVX-512 F/BW/DQ/VL (`CPU.avx512?`); and POPCNT (`CPU.popcnt?`) for a `count_match` graph, whose terminal uses `popcntq` |
+| `_avx512` | 4 | integer graphs, except interleaving stores of two or four planes (R68); float graphs with one store or a `sum_float`, `dot_float`, `any_match`, `first_match` or `all_match` terminal, except those that use `div_float`, `sqrt_float` or `rsqrt_float` (kept on AVX2) | AVX-512 F/BW/DQ/VL (`CPU.avx512?`); POPCNT (`CPU.popcnt?`) for a `count_match` graph, whose terminal uses `popcntq`; and FMA (`CPU.fma?`) for a graph with a fused multiply-add (`mul_add_float`, `mul_sub_float`, `neg_mul_add_float`) |
 | `_avx512_ext` | 4 | integer graphs with `lookup64`, a popcount, `tzcnt`, `lzcnt` or a 16-bit rotate | `_avx512`'s, and each extension the graph uses: VBMI (`lookup64`), BITALG/VPOPCNTDQ (popcount, `tzcnt`, 8- and 16-bit `lzcnt`), CD (32- and 64-bit `lzcnt`), VBMI2 (16-bit rotates) |
 | `_avx512_vnni` | 4 | `UInt8` or `Int8` `dot_widen` with `vnni: true` | AVX512-VNNI (`CPU.avx512_vnni?`) |
 | `_neon` | 1 | every graph on AArch64 | NEON |

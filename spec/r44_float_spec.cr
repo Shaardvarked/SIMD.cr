@@ -247,7 +247,7 @@ r44_checks Float32, f32
 r44_checks Float64, f64
 
 describe "float family dispatch" do
-  it "compiles only scalar, SSE2 and AVX2 kernels" do
+  it "compiles scalar, SSE2 and AVX2 kernels for a float sum, and no SSE4.1 kernel" do
     g = SIMD::X86::GeneratedFamily
     g.responds_to?(:r44_sum_f32_scalar).should be_true
     {% if flag?(:x86_64) %}
