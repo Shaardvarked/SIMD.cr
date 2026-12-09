@@ -7,6 +7,11 @@
 module SIMD::X86::AVX2
   WIDTH = 32
 
+  # 32 zero bytes, then 32 0xFF bytes: the 32 bytes from offset k keep the last
+  # k bytes of a block. The count kernels mask the block ending at the input's
+  # end with it, so the bytes they already counted are not counted again.
+  private COUNT_TAIL_MASK = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"
+
   @[TargetFeature("+avx2")]
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
     return Scalar.find_byte(input, needle) if input.size < WIDTH
@@ -150,52 +155,95 @@ module SIMD::X86::AVX2
   @[TargetFeature("+avx2")]
   def self.count_byte(input : Bytes, needle : UInt8) : Int32
     return Scalar.count_byte(input, needle) if input.size < WIDTH
-    if input.size < 64
-      # POPCNT is independent of AVX2. Keep the original SSE2 fallback.
-      return short_count_byte_popcnt(input, needle) if CPU.popcnt?
-      return SSE2.count_byte(input, needle)
-    end
+    # From 32 to 63 bytes the P04-B two-load POPCNT kernel stays faster.
+    return short_count_byte_popcnt(input, needle) if input.size < 64 && CPU.popcnt?
 
+    # 128 bytes per step (label 1): four compares, each match -1, added and
+    # subtracted from one byte-lane counter, widened by `vpsadbw` into 64-bit
+    # totals once per 62 steps (a lane gains at most 4 per step, and the tail
+    # at most 4 more). The 0 to 127 bytes left run as up to three whole blocks
+    # and, for the last 1 to 31, the block ending at the input's end, its bytes
+    # already counted cleared with COUNT_TAIL_MASK (label 4), so no scalar tail
+    # runs. `count_byte_range` and `count_byte_class` share this layout.
     base = input.to_unsafe
-    limit = (input.size & ~31).to_u64
-    offset = 0_u64
+    n = input.size.to_u64
     total = 0_u64
-    # Each comparison produces either 0 or 0xff. Subtracting that byte
-    # from zero turns each match into a byte containing 1; vpsadbw safely
-    # reduces groups of eight bytes into 64-bit counters. Accumulation is
-    # wide from the start, so even very long inputs cannot wrap byte lanes.
-    # The needle vector is broadcast once, before the entire loop.
-    asm("vmovq $4, %xmm1
+    offset = 0_u64
+    steps = 0_u64
+    last = 0_u64
+    asm("vmovq $7, %xmm1
          vpbroadcastb %xmm1, %ymm1
          vpxor %ymm7, %ymm7, %ymm7
-         vpxor %ymm6, %ymm6, %ymm6
+         vpxor %ymm0, %ymm0, %ymm0
+         vpxor %ymm15, %ymm15, %ymm15
          xorq $1, $1
+         cmpq $$128, $5
+         jb 2f
+         leaq -128($5), $3
+       3:
+         movl $$62, ${2:k}
        1:
-         vmovdqu ($2,$1), %ymm0
-         vpcmpeqb %ymm1, %ymm0, %ymm0
-         vpsubb %ymm0, %ymm7, %ymm0
-         vpsadbw %ymm7, %ymm0, %ymm0
-         vpaddq %ymm0, %ymm6, %ymm6
-         addq $$32, $1
+         vmovdqu ($4,$1), %ymm8
+         vmovdqu 32($4,$1), %ymm9
+         vmovdqu 64($4,$1), %ymm10
+         vmovdqu 96($4,$1), %ymm11
+         vpcmpeqb %ymm1, %ymm8, %ymm8
+         vpcmpeqb %ymm1, %ymm9, %ymm9
+         vpcmpeqb %ymm1, %ymm10, %ymm10
+         vpcmpeqb %ymm1, %ymm11, %ymm11
+         vpaddb %ymm9, %ymm8, %ymm8
+         vpaddb %ymm11, %ymm10, %ymm10
+         vpaddb %ymm10, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+         addq $$128, $1
          cmpq $3, $1
-         jb 1b
-         vextracti128 $$1, %ymm6, %xmm4
-         vpaddq %xmm4, %xmm6, %xmm6
-         vpsrldq $$8, %xmm6, %xmm4
-         vpaddq %xmm4, %xmm6, %xmm6
-         vmovq %xmm6, $0"
-            : "=&r"(total), "=&r"(offset)
-            : "r"(base), "r"(limit), "r"(needle.to_u64)
-            : "ymm0", "ymm1", "ymm4", "ymm6", "ymm7", "cc", "memory"
+         ja 2f
+         decl ${2:k}
+         jnz 1b
+         vpsadbw %ymm7, %ymm15, %ymm12
+         vpaddq %ymm12, %ymm0, %ymm0
+         vpxor %ymm15, %ymm15, %ymm15
+         jmp 3b
+       2:
+         movq $5, $2
+         subq $1, $2
+         cmpq $$32, $2
+         jb 4f
+         vmovdqu ($4,$1), %ymm8
+         vpcmpeqb %ymm1, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+         cmpq $$64, $2
+         jb 4f
+         vmovdqu 32($4,$1), %ymm8
+         vpcmpeqb %ymm1, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+         cmpq $$96, $2
+         jb 4f
+         vmovdqu 64($4,$1), %ymm8
+         vpcmpeqb %ymm1, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+       4:
+         andl $$31, ${2:k}
+         jz 6f
+         vmovdqu -32($4,$5), %ymm8
+         vpcmpeqb %ymm1, %ymm8, %ymm8
+         vmovdqu ($6,$2), %ymm13
+         vpand %ymm13, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+       6:
+         vpsadbw %ymm7, %ymm15, %ymm12
+         vpaddq %ymm12, %ymm0, %ymm0
+         vextracti128 $$1, %ymm0, %xmm12
+         vpaddq %xmm12, %xmm0, %xmm0
+         vpsrldq $$8, %xmm0, %xmm12
+         vpaddq %xmm12, %xmm0, %xmm0
+         vmovq %xmm0, $0
+         vzeroupper"
+            : "=&r"(total), "=&r"(offset), "=&r"(steps), "=&r"(last)
+            : "r"(base), "r"(n), "r"(COUNT_TAIL_MASK.to_unsafe), "r"(needle.to_u64)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
-    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-    count = total.to_i
-    i = limit.to_i
-    while i < input.size
-      count += 1 if input[i] == needle
-      i += 1
-    end
-    count
+    total.to_i
   end
 
   @[TargetFeature("+avx2")]

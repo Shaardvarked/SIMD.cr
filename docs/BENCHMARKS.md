@@ -885,6 +885,156 @@ classify some bytes twice (up to 1.51 for the four-needle `find_any_of` and
 at 64 and 96 bytes). The
 *Byte search and counting* table at the top predates this change.
 
+## x86-64 byte counts: 128 bytes per step, no scalar tail
+
+The AVX2 count kernels (`count_byte`, `count_byte_range` and
+`count_byte_class`, which `Auto` runs on every x86-64 CPU with AVX2; from 4
+KiB `count_byte_class` runs a separate POPCNT kernel, unchanged here) reduced
+every 32-byte block with `vpsadbw` into 64-bit counters, and counted the last
+`len % 32` bytes, up to 31, with a scalar loop. Below 64 bytes
+`count_byte_range` and `count_byte_class` ran the SSE2 kernels. Now:
+
+- They take 128 bytes per step: four compares, each match -1, added
+  together and subtracted from one byte-lane counter, which `vpsadbw` widens
+  into 64-bit totals once per 62 steps.
+- What is left, 0 to 127 bytes, or a whole input from 32 to 127 bytes, runs
+  as up to three whole blocks and, for the last 1 to 31 bytes, the block
+  ending at the input's end with the bytes already counted cleared by a
+  64-byte mask (`COUNT_TAIL_MASK`). No scalar tail runs.
+- `count_byte_range` and `count_byte_class` start at 32 bytes. `count_byte`
+  keeps the two-load POPCNT kernel from 32 to 63 bytes where the CPU has
+  POPCNT.
+- `count_byte_range` tests `x - low <= high - low` with `vpminub` and one
+  compare.
+
+*Before* is `main` at `533a1a8` (the find change above); *after* is this
+change. Public API, `Auto`, on the lowercase text with spaces of the NEON
+counts section: `count_byte` counts `e`, `count_byte_range` `a` to `m`, and
+`count_byte_class` `AsciiWhitespace`. The fourth column calls the AVX2
+`count_byte_class` block kernel directly, the one `Auto` runs below 4 KiB.
+In each job (run 48244942516: four Zen 3, two Zen 4, four Xeon 6975P-C and
+two `macos-15-intel` Core i7-8700B jobs) the two builds ran alternately, four
+times each, each run printing the median of nine timed loops; a cell is the
+median per CPU of *after / before*, with *before* in ns per call in
+parentheses. The program and workflow are on the `scratch/x86-byte-scans`
+branch (commit `4bdfdb4`), which never lands. The unchanged POPCNT kernel,
+timed alongside as a control, read 0.97-1.00 from 64 bytes on the Linux
+runners and 0.82-1.07 on the Core i7.
+
+Zen 3 (EPYC 7763), 4 jobs:
+
+| Bytes | `count_byte` | `count_byte_range` | `count_byte_class` | class, block kernel |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 1.18 (3.5) | 0.64 (6.8) | 0.88 (7.8) | 0.85 (6.2) |
+| 48 | 1.18 (3.4) | 0.46 (8.7) | 0.79 (9.0) | 0.75 (7.5) |
+| 63 | 1.18 (3.4) | 0.17 (23.3) | 0.42 (16.9) | 0.37 (15.0) |
+| 64 | 1.45 (3.4) | 1.08 (4.1) | 1.04 (7.2) | 1.06 (5.6) |
+| 65 | 1.14 (4.4) | 0.83 (5.3) | 1.04 (7.8) | 1.05 (6.2) |
+| 96 | 1.25 (3.8) | 0.88 (5.0) | 1.04 (7.8) | 1.03 (6.3) |
+| 100 | 0.81 (6.2) | 0.56 (7.8) | 0.88 (9.9) | 0.85 (8.4) |
+| 127 | 0.32 (15.7) | 0.16 (27.6) | 0.30 (28.8) | 0.26 (27.3) |
+| 128 | 1.30 (4.1) | 0.89 (5.6) | 1.04 (8.7) | 1.00 (7.5) |
+| 129 | 1.06 (5.0) | 0.76 (6.6) | 1.00 (9.3) | 1.04 (8.0) |
+| 200 | 0.64 (9.2) | 0.45 (12.5) | 0.68 (15.6) | 0.74 (13.4) |
+| 256 | 1.18 (5.2) | 0.74 (8.3) | 0.97 (12.2) | 0.91 (11.7) |
+| 1,024 | 0.75 (15.7) | 0.56 (27.5) | 0.85 (40.2) | 0.86 (38.9) |
+| 4,096 | 0.56 (62.7) | 0.43 (105.5) | 1.00 (120.0) | 0.79 (147.6) |
+| 16,384 | 0.63 (231.9) | 0.46 (399.3) | 0.99 (439.8) | 0.80 (567.7) |
+| 65,536 | 0.71 (914.7) | 0.51 (1,582.0) | 1.00 (1,730.1) | 0.79 (2,250.3) |
+| 1,048,576 | 0.83 (24,368.8) | 0.78 (26,460.2) | 1.02 (28,276.3) | 0.83 (36,483.9) |
+
+Zen 4 (EPYC 9V74), 2 jobs:
+
+| Bytes | `count_byte` | `count_byte_range` | `count_byte_class` | class, block kernel |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 1.31 (2.8) | 0.52 (6.4) | 0.87 (6.3) | 0.90 (4.9) |
+| 48 | 1.30 (2.8) | 0.43 (8.3) | 0.81 (7.4) | 0.82 (6.1) |
+| 63 | 1.31 (2.8) | 0.17 (20.9) | 0.46 (13.2) | 0.40 (12.4) |
+| 64 | 1.51 (2.8) | 0.99 (3.6) | 1.00 (6.0) | 1.06 (4.7) |
+| 65 | 1.22 (3.4) | 0.93 (4.1) | 1.04 (6.3) | 1.12 (4.9) |
+| 96 | 1.29 (3.0) | 0.86 (4.2) | 1.00 (6.6) | 1.06 (5.2) |
+| 100 | 0.75 (5.2) | 0.59 (7.0) | 0.89 (8.0) | 0.93 (6.6) |
+| 127 | 0.29 (13.4) | 0.19 (22.2) | 0.34 (20.9) | 0.29 (20.7) |
+| 128 | 1.17 (3.6) | 0.89 (4.7) | 0.96 (7.5) | 0.99 (6.1) |
+| 129 | 1.04 (4.0) | 0.84 (5.2) | 1.04 (7.7) | 1.09 (6.4) |
+| 200 | 0.57 (7.7) | 0.46 (10.5) | 0.76 (12.1) | 0.81 (10.3) |
+| 256 | 1.06 (4.7) | 0.72 (7.2) | 0.93 (10.5) | 0.89 (10.0) |
+| 1,024 | 0.72 (13.7) | 0.52 (23.5) | 0.86 (34.0) | 0.83 (33.8) |
+| 4,096 | 0.60 (49.8) | 0.44 (88.3) | 1.00 (99.1) | 0.79 (127.6) |
+| 16,384 | 0.55 (200.3) | 0.41 (348.2) | 1.00 (393.1) | 0.79 (491.4) |
+| 65,536 | 0.70 (807.0) | 0.48 (1,373.9) | 1.01 (1,513.9) | 0.79 (1,947.6) |
+| 1,048,576 | 0.83 (14,334.2) | 0.56 (22,779.5) | 1.00 (24,997.5) | 0.80 (31,762.8) |
+
+Xeon 6975P-C, 4 jobs:
+
+| Bytes | `count_byte` | `count_byte_range` | `count_byte_class` | class, block kernel |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 1.26 (2.7) | 0.57 (5.0) | 0.87 (5.1) | 0.92 (3.9) |
+| 48 | 1.26 (2.7) | 0.47 (6.7) | 0.92 (5.6) | 0.82 (5.0) |
+| 63 | 1.26 (2.7) | 0.17 (18.6) | 0.36 (14.2) | 0.34 (12.1) |
+| 64 | 1.39 (2.4) | 1.00 (3.1) | 1.00 (5.0) | 0.95 (4.3) |
+| 65 | 1.21 (3.0) | 0.93 (3.6) | 1.05 (5.2) | 1.15 (4.3) |
+| 96 | 1.33 (2.8) | 0.92 (3.6) | 0.98 (5.6) | 0.92 (5.3) |
+| 100 | 0.92 (4.0) | 0.51 (7.1) | 0.82 (7.5) | 0.89 (6.5) |
+| 127 | 0.23 (16.1) | 0.14 (26.1) | 0.29 (21.4) | 0.28 (20.7) |
+| 128 | 1.18 (3.1) | 0.86 (4.2) | 0.94 (6.6) | 0.92 (6.2) |
+| 129 | 1.08 (3.6) | 0.72 (5.4) | 1.09 (6.8) | 1.08 (6.3) |
+| 200 | 0.60 (7.3) | 0.38 (11.7) | 0.78 (11.9) | 0.82 (10.8) |
+| 256 | 1.13 (4.4) | 0.65 (7.1) | 0.88 (11.9) | 0.90 (11.2) |
+| 1,024 | 0.61 (15.2) | 0.46 (27.6) | 0.80 (42.7) | 0.83 (40.8) |
+| 4,096 | 0.50 (56.8) | 0.49 (99.0) | 1.00 (143.7) | 0.81 (158.7) |
+| 16,384 | 0.50 (216.4) | 0.47 (382.1) | 1.00 (555.9) | 0.81 (619.6) |
+| 65,536 | 0.68 (830.9) | 0.53 (1,524.6) | 1.00 (2,210.7) | 0.82 (2,461.5) |
+| 1,048,576 | 0.68 (13,418.1) | 0.55 (24,451.6) | 1.00 (35,240.8) | 0.82 (39,377.3) |
+
+Core i7-8700B (`macos-15-intel`), 2 jobs:
+
+| Bytes | `count_byte` | `count_byte_range` | `count_byte_class` | class, block kernel |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 1.29 (4.8) | 0.49 (11.9) | 0.85 (9.8) | 0.71 (8.4) |
+| 48 | 1.32 (5.0) | 0.38 (14.8) | 1.24 (10.0) | 0.78 (10.5) |
+| 63 | 1.56 (4.8) | 0.26 (27.3) | 0.28 (39.3) | 0.19 (37.7) |
+| 64 | 1.47 (5.1) | 1.03 (5.7) | 1.65 (8.1) | 1.05 (8.1) |
+| 65 | 1.12 (6.0) | 0.77 (7.5) | 1.41 (8.2) | 1.03 (9.3) |
+| 96 | 1.19 (5.7) | 0.71 (7.6) | 1.24 (8.5) | 0.99 (8.8) |
+| 100 | 0.64 (11.7) | 0.41 (14.1) | 0.96 (12.6) | 0.71 (13.6) |
+| 127 | 0.16 (43.9) | 0.11 (51.9) | 0.28 (40.8) | 0.21 (42.5) |
+| 128 | 1.38 (5.9) | 0.81 (7.3) | 1.06 (11.2) | 0.92 (9.9) |
+| 129 | 1.10 (7.4) | 0.63 (9.9) | 1.26 (10.3) | 0.99 (10.4) |
+| 200 | 0.45 (18.5) | 0.30 (23.5) | 0.82 (21.6) | 0.57 (20.7) |
+| 256 | 1.07 (8.4) | 0.73 (12.4) | 0.97 (14.9) | 0.90 (14.4) |
+| 1,024 | 0.74 (22.9) | 0.51 (33.7) | 0.78 (51.3) | 0.83 (45.6) |
+| 4,096 | 0.54 (89.4) | 0.45 (118.8) | 1.00 (166.2) | 0.77 (175.4) |
+| 16,384 | 0.45 (320.1) | 0.46 (441.6) | 0.92 (677.8) | 0.78 (685.1) |
+| 65,536 | 0.61 (1,214.0) | 0.50 (2,138.5) | 0.88 (3,177.3) | 0.74 (2,914.7) |
+| 1,048,576 | 0.76 (27,228.2) | 0.58 (45,522.6) | 1.02 (53,627.1) | 0.79 (53,646.8) |
+
+From 4 to 64 KiB, `count_byte` took 0.45-0.71 of its old time,
+`count_byte_range` 0.41-0.53 and the class block kernel 0.74-0.82; at 1 MiB,
+where memory bandwidth bounds them, 0.55-0.83. At 127 bytes, where the scalar
+loop ran 31 bytes, all three took 0.11-0.34, and `count_byte_range` 0.17-0.64
+from 32 to 63 bytes, where SSE2 ran.
+
+The costs:
+
+- `count_byte`: 1.06-1.51 at multiples of 32 from 64 to 256 bytes, where the
+  old loop left no tail (2.4 to 8.4 ns before), and 1.04-1.22 at 65 and 129.
+- `count_byte` from 32 to 63 bytes: 1.18-1.31 (up to 1.56 on the Core i7),
+  though it runs the same POPCNT kernel as before; the path through
+  `AVX2.count_byte` compiles to the same instructions in both builds, and the
+  cause was not found.
+- The class block kernel: 1.04-1.15 at 65 and 129 bytes. `count_byte_class`
+  through `Auto` read up to 1.65 on the Core i7 at 64 to 129 bytes and
+  0.94-1.09 on the others.
+
+The POPCNT kernel stays `Auto`'s choice for `count_byte_class` from 4 KiB:
+there the block kernel took 0.82-0.92 of its time on the Xeon 6975P-C and the
+Core i7 but 0.99-1.07 on Zen 3 and Zen 4. An earlier version counted the
+whole blocks left with a loop and popcounted the last block's mask in
+Crystal, which compiles to a bit-twiddling sequence without POPCNT;
+`count_byte` read 1.35-2.07 from 32 to 96 bytes (run 48242638825). The
+*Byte search and counting* table at the top predates this change.
+
 ## SME `fmopa` gemm spike on the M5 Pro (TRIAGE P2-B2)
 
 `tools/probes/sme/gemm_f32_spike.cr` is a standalone program, not part of

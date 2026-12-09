@@ -1194,50 +1194,104 @@ module SIMD::X86::AVX2
   @[TargetFeature("+avx2")]
   def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32
     return Scalar.count_byte_range(input, low, high) if input.size < WIDTH
-    return SSE2.count_byte_range(input, low, high) if input.size < 64
 
     base = input.to_unsafe
-    limit = (input.size & ~31).to_u64
-    offset = 0_u64
+    n = input.size.to_u64
     total = 0_u64
-    asm("vmovq $4, %xmm1
+    offset = 0_u64
+    steps = 0_u64
+    last = 0_u64
+    asm("vmovq $7, %xmm1
          vpbroadcastb %xmm1, %ymm1
-         vmovq $5, %xmm2
+         vmovq $8, %xmm2
          vpbroadcastb %xmm2, %ymm2
          vpxor %ymm7, %ymm7, %ymm7
-         vpxor %ymm6, %ymm6, %ymm6
+         vpxor %ymm0, %ymm0, %ymm0
+         vpxor %ymm15, %ymm15, %ymm15
          xorq $1, $1
+         cmpq $$128, $5
+         jb 2f
+         leaq -128($5), $3
+       3:
+         movl $$62, ${2:k}
        1:
-         vmovdqu ($2,$1), %ymm0
-         vpsubusb %ymm0, %ymm1, %ymm3
-         vpcmpeqb %ymm7, %ymm3, %ymm3
-         vpsubusb %ymm2, %ymm0, %ymm4
-         vpcmpeqb %ymm7, %ymm4, %ymm4
-         vpand %ymm3, %ymm4, %ymm3
-         vpsubb %ymm3, %ymm7, %ymm3
-         vpsadbw %ymm7, %ymm3, %ymm3
-         vpaddq %ymm3, %ymm6, %ymm6
-         addq $$32, $1
+         vmovdqu ($4,$1), %ymm8
+         vmovdqu 32($4,$1), %ymm9
+         vmovdqu 64($4,$1), %ymm10
+         vmovdqu 96($4,$1), %ymm11
+         vpsubb %ymm1, %ymm8, %ymm8
+         vpminub %ymm2, %ymm8, %ymm12
+         vpcmpeqb %ymm12, %ymm8, %ymm8
+         vpsubb %ymm1, %ymm9, %ymm9
+         vpminub %ymm2, %ymm9, %ymm12
+         vpcmpeqb %ymm12, %ymm9, %ymm9
+         vpsubb %ymm1, %ymm10, %ymm10
+         vpminub %ymm2, %ymm10, %ymm12
+         vpcmpeqb %ymm12, %ymm10, %ymm10
+         vpsubb %ymm1, %ymm11, %ymm11
+         vpminub %ymm2, %ymm11, %ymm12
+         vpcmpeqb %ymm12, %ymm11, %ymm11
+         vpaddb %ymm9, %ymm8, %ymm8
+         vpaddb %ymm11, %ymm10, %ymm10
+         vpaddb %ymm10, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+         addq $$128, $1
          cmpq $3, $1
-         jb 1b
-         vextracti128 $$1, %ymm6, %xmm4
-         vpaddq %xmm4, %xmm6, %xmm6
-         vpsrldq $$8, %xmm6, %xmm4
-         vpaddq %xmm4, %xmm6, %xmm6
-         vmovq %xmm6, $0"
-            : "=&r"(total), "=&r"(offset)
-            : "r"(base), "r"(limit), "r"(low.to_u64), "r"(high.to_u64)
-            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm6", "ymm7", "cc", "memory"
+         ja 2f
+         decl ${2:k}
+         jnz 1b
+         vpsadbw %ymm7, %ymm15, %ymm12
+         vpaddq %ymm12, %ymm0, %ymm0
+         vpxor %ymm15, %ymm15, %ymm15
+         jmp 3b
+       2:
+         movq $5, $2
+         subq $1, $2
+         cmpq $$32, $2
+         jb 4f
+         vmovdqu ($4,$1), %ymm8
+         vpsubb %ymm1, %ymm8, %ymm8
+         vpminub %ymm2, %ymm8, %ymm12
+         vpcmpeqb %ymm12, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+         cmpq $$64, $2
+         jb 4f
+         vmovdqu 32($4,$1), %ymm8
+         vpsubb %ymm1, %ymm8, %ymm8
+         vpminub %ymm2, %ymm8, %ymm12
+         vpcmpeqb %ymm12, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+         cmpq $$96, $2
+         jb 4f
+         vmovdqu 64($4,$1), %ymm8
+         vpsubb %ymm1, %ymm8, %ymm8
+         vpminub %ymm2, %ymm8, %ymm12
+         vpcmpeqb %ymm12, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+       4:
+         andl $$31, ${2:k}
+         jz 6f
+         vmovdqu -32($4,$5), %ymm8
+         vpsubb %ymm1, %ymm8, %ymm8
+         vpminub %ymm2, %ymm8, %ymm12
+         vpcmpeqb %ymm12, %ymm8, %ymm8
+         vmovdqu ($6,$2), %ymm13
+         vpand %ymm13, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+       6:
+         vpsadbw %ymm7, %ymm15, %ymm12
+         vpaddq %ymm12, %ymm0, %ymm0
+         vextracti128 $$1, %ymm0, %xmm12
+         vpaddq %xmm12, %xmm0, %xmm0
+         vpsrldq $$8, %xmm0, %xmm12
+         vpaddq %xmm12, %xmm0, %xmm0
+         vmovq %xmm0, $0
+         vzeroupper"
+            : "=&r"(total), "=&r"(offset), "=&r"(steps), "=&r"(last)
+            : "r"(base), "r"(n), "r"(COUNT_TAIL_MASK.to_unsafe), "r"(low.to_u64), "r"((high &- low).to_u64)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
-    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-    count = total.to_i
-    i = limit.to_i
-    while i < input.size
-      value = input[i]
-      count += 1 if value >= low && value <= high
-      i += 1
-    end
-    count
+    total.to_i
   end
 end
 
@@ -1531,64 +1585,170 @@ module SIMD::X86::AVX2
   @[TargetFeature("+avx2")]
   def self.count_byte_class(input : Bytes, byte_class : SIMD::ByteClass) : Int32
     return Scalar.count_byte_class(input, byte_class) if input.size < WIDTH
-    return SSE2.count_byte_class(input, byte_class) if input.size < 64
     return count_byte_range(input, 0x30_u8, 0x39_u8) if byte_class.ascii_digit?
 
     fold, r1_low_minus, r1_high_plus, r2_low_minus, r2_high_plus, equal = byte_class_plan(byte_class)
     base = input.to_unsafe
-    limit = (input.size & ~31).to_u64
+    n = input.size.to_u64
     total = 0_u64
     offset = 0_u64
-    asm("vmovq $4, %xmm1
+    steps = 0_u64
+    last = 0_u64
+    asm("vmovq $7, %xmm1
          vpbroadcastb %xmm1, %ymm1
-         vmovq $5, %xmm2
+         vmovq $8, %xmm2
          vpbroadcastb %xmm2, %ymm2
-         vmovq $6, %xmm3
+         vmovq $9, %xmm3
          vpbroadcastb %xmm3, %ymm3
-         vmovq $7, %xmm4
+         vmovq $10, %xmm4
          vpbroadcastb %xmm4, %ymm4
-         vmovq $8, %xmm5
+         vmovq $11, %xmm5
          vpbroadcastb %xmm5, %ymm5
-         vmovq $9, %xmm6
+         vmovq $12, %xmm6
          vpbroadcastb %xmm6, %ymm6
-         vpxor %ymm11, %ymm11, %ymm11
-         vpxor %ymm12, %ymm12, %ymm12
+         vpxor %ymm7, %ymm7, %ymm7
+         vpxor %ymm0, %ymm0, %ymm0
+         vpxor %ymm15, %ymm15, %ymm15
          xorq $1, $1
+         cmpq $$128, $5
+         jb 2f
+         leaq -128($5), $3
+       3:
+         movl $$62, ${2:k}
        1:
-         vmovdqu ($2,$1), %ymm0
-         vpor %ymm1, %ymm0, %ymm7
-         vpcmpgtb %ymm2, %ymm0, %ymm8
-         vpcmpgtb %ymm0, %ymm3, %ymm9
-         vpand %ymm9, %ymm8, %ymm8
-         vpcmpgtb %ymm4, %ymm7, %ymm9
-         vpcmpgtb %ymm7, %ymm5, %ymm10
-         vpand %ymm10, %ymm9, %ymm9
-         vpor %ymm9, %ymm8, %ymm8
-         vpcmpeqb %ymm6, %ymm0, %ymm9
-         vpor %ymm9, %ymm8, %ymm8
-         vpsubb %ymm8, %ymm11, %ymm9
-         vpsadbw %ymm11, %ymm9, %ymm9
-         vpaddq %ymm9, %ymm12, %ymm12
-         addq $$32, $1
+         vmovdqu ($4,$1), %ymm8
+         vmovdqu 32($4,$1), %ymm9
+         vmovdqu 64($4,$1), %ymm10
+         vmovdqu 96($4,$1), %ymm11
+         vpor %ymm1, %ymm8, %ymm12
+         vpcmpgtb %ymm2, %ymm8, %ymm13
+         vpcmpgtb %ymm8, %ymm3, %ymm14
+         vpand %ymm14, %ymm13, %ymm13
+         vpcmpgtb %ymm4, %ymm12, %ymm14
+         vpcmpgtb %ymm12, %ymm5, %ymm12
+         vpand %ymm12, %ymm14, %ymm14
+         vpor %ymm14, %ymm13, %ymm13
+         vpcmpeqb %ymm6, %ymm8, %ymm8
+         vpor %ymm13, %ymm8, %ymm8
+         vpor %ymm1, %ymm9, %ymm12
+         vpcmpgtb %ymm2, %ymm9, %ymm13
+         vpcmpgtb %ymm9, %ymm3, %ymm14
+         vpand %ymm14, %ymm13, %ymm13
+         vpcmpgtb %ymm4, %ymm12, %ymm14
+         vpcmpgtb %ymm12, %ymm5, %ymm12
+         vpand %ymm12, %ymm14, %ymm14
+         vpor %ymm14, %ymm13, %ymm13
+         vpcmpeqb %ymm6, %ymm9, %ymm9
+         vpor %ymm13, %ymm9, %ymm9
+         vpor %ymm1, %ymm10, %ymm12
+         vpcmpgtb %ymm2, %ymm10, %ymm13
+         vpcmpgtb %ymm10, %ymm3, %ymm14
+         vpand %ymm14, %ymm13, %ymm13
+         vpcmpgtb %ymm4, %ymm12, %ymm14
+         vpcmpgtb %ymm12, %ymm5, %ymm12
+         vpand %ymm12, %ymm14, %ymm14
+         vpor %ymm14, %ymm13, %ymm13
+         vpcmpeqb %ymm6, %ymm10, %ymm10
+         vpor %ymm13, %ymm10, %ymm10
+         vpor %ymm1, %ymm11, %ymm12
+         vpcmpgtb %ymm2, %ymm11, %ymm13
+         vpcmpgtb %ymm11, %ymm3, %ymm14
+         vpand %ymm14, %ymm13, %ymm13
+         vpcmpgtb %ymm4, %ymm12, %ymm14
+         vpcmpgtb %ymm12, %ymm5, %ymm12
+         vpand %ymm12, %ymm14, %ymm14
+         vpor %ymm14, %ymm13, %ymm13
+         vpcmpeqb %ymm6, %ymm11, %ymm11
+         vpor %ymm13, %ymm11, %ymm11
+         vpaddb %ymm9, %ymm8, %ymm8
+         vpaddb %ymm11, %ymm10, %ymm10
+         vpaddb %ymm10, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+         addq $$128, $1
          cmpq $3, $1
-         jb 1b
-         vextracti128 $$1, %ymm12, %xmm9
-         vpaddq %xmm9, %xmm12, %xmm12
-         vpsrldq $$8, %xmm12, %xmm9
-         vpaddq %xmm9, %xmm12, %xmm12
-         vmovq %xmm12, $0"
-            : "=&r"(total), "=&r"(offset)
-            : "r"(base), "r"(limit), "r"(fold.to_u64), "r"(r1_low_minus.to_u64), "r"(r1_high_plus.to_u64), "r"(r2_low_minus.to_u64), "r"(r2_high_plus.to_u64), "r"(equal.to_u64)
-            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "cc", "memory"
+         ja 2f
+         decl ${2:k}
+         jnz 1b
+         vpsadbw %ymm7, %ymm15, %ymm12
+         vpaddq %ymm12, %ymm0, %ymm0
+         vpxor %ymm15, %ymm15, %ymm15
+         jmp 3b
+       2:
+         movq $5, $2
+         subq $1, $2
+         cmpq $$32, $2
+         jb 4f
+         vmovdqu ($4,$1), %ymm8
+         vpor %ymm1, %ymm8, %ymm12
+         vpcmpgtb %ymm2, %ymm8, %ymm13
+         vpcmpgtb %ymm8, %ymm3, %ymm14
+         vpand %ymm14, %ymm13, %ymm13
+         vpcmpgtb %ymm4, %ymm12, %ymm14
+         vpcmpgtb %ymm12, %ymm5, %ymm12
+         vpand %ymm12, %ymm14, %ymm14
+         vpor %ymm14, %ymm13, %ymm13
+         vpcmpeqb %ymm6, %ymm8, %ymm8
+         vpor %ymm13, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+         cmpq $$64, $2
+         jb 4f
+         vmovdqu 32($4,$1), %ymm8
+         vpor %ymm1, %ymm8, %ymm12
+         vpcmpgtb %ymm2, %ymm8, %ymm13
+         vpcmpgtb %ymm8, %ymm3, %ymm14
+         vpand %ymm14, %ymm13, %ymm13
+         vpcmpgtb %ymm4, %ymm12, %ymm14
+         vpcmpgtb %ymm12, %ymm5, %ymm12
+         vpand %ymm12, %ymm14, %ymm14
+         vpor %ymm14, %ymm13, %ymm13
+         vpcmpeqb %ymm6, %ymm8, %ymm8
+         vpor %ymm13, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+         cmpq $$96, $2
+         jb 4f
+         vmovdqu 64($4,$1), %ymm8
+         vpor %ymm1, %ymm8, %ymm12
+         vpcmpgtb %ymm2, %ymm8, %ymm13
+         vpcmpgtb %ymm8, %ymm3, %ymm14
+         vpand %ymm14, %ymm13, %ymm13
+         vpcmpgtb %ymm4, %ymm12, %ymm14
+         vpcmpgtb %ymm12, %ymm5, %ymm12
+         vpand %ymm12, %ymm14, %ymm14
+         vpor %ymm14, %ymm13, %ymm13
+         vpcmpeqb %ymm6, %ymm8, %ymm8
+         vpor %ymm13, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+       4:
+         andl $$31, ${2:k}
+         jz 6f
+         vmovdqu -32($4,$5), %ymm8
+         vpor %ymm1, %ymm8, %ymm12
+         vpcmpgtb %ymm2, %ymm8, %ymm13
+         vpcmpgtb %ymm8, %ymm3, %ymm14
+         vpand %ymm14, %ymm13, %ymm13
+         vpcmpgtb %ymm4, %ymm12, %ymm14
+         vpcmpgtb %ymm12, %ymm5, %ymm12
+         vpand %ymm12, %ymm14, %ymm14
+         vpor %ymm14, %ymm13, %ymm13
+         vpcmpeqb %ymm6, %ymm8, %ymm8
+         vpor %ymm13, %ymm8, %ymm8
+         vmovdqu ($6,$2), %ymm13
+         vpand %ymm13, %ymm8, %ymm8
+         vpsubb %ymm8, %ymm15, %ymm15
+       6:
+         vpsadbw %ymm7, %ymm15, %ymm12
+         vpaddq %ymm12, %ymm0, %ymm0
+         vextracti128 $$1, %ymm0, %xmm12
+         vpaddq %xmm12, %xmm0, %xmm0
+         vpsrldq $$8, %xmm0, %xmm12
+         vpaddq %xmm12, %xmm0, %xmm0
+         vmovq %xmm0, $0
+         vzeroupper"
+            : "=&r"(total), "=&r"(offset), "=&r"(steps), "=&r"(last)
+            : "r"(base), "r"(n), "r"(COUNT_TAIL_MASK.to_unsafe), "r"(fold.to_u64), "r"(r1_low_minus.to_u64), "r"(r1_high_plus.to_u64), "r"(r2_low_minus.to_u64), "r"(r2_high_plus.to_u64), "r"(equal.to_u64)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
-    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-    count = total.to_i
-    i = limit.to_i
-    while i < input.size
-      count += 1 if Scalar.byte_class?(input[i], byte_class)
-      i += 1
-    end
-    count
+    total.to_i
   end
 
   # POPCNT is not implied by AVX2. All callers must check CPU.popcnt?.
