@@ -13,6 +13,8 @@ crystal run --release tools/bench_vs_autovec.cr  # kernels vs a plain auto-vecto
 crystal run --release tools/bench_auto_routing.cr # x86-64: Auto vs every compile_family kernel where Auto's routing is in question
 ```
 
+On x86-64 runners: `gh workflow run bench.yml` (or push a `bench/<name>` branch) runs the last two on four GitHub-hosted machines and puts each report in the run summary.
+
 ## Environment Recorded Here
 
 | Field | Value |

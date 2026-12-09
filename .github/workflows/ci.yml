@@ -1,6 +1,8 @@
 name: Crystal SIMD verification
 on:
   push:
+    # bench/** branches run only bench.yml.
+    branches-ignore: ['bench/**']
   pull_request:
   workflow_dispatch:
 
