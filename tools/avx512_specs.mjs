@@ -22,12 +22,16 @@
 // for DEBUG_SDE_SECONDS, then the slowest examples as comments. CI's
 // `avx512` job prints this for every part.
 //
-// Shards balance the seconds each file took in a debug build under
-// `sde64 -spr` (CI run 47887162146, 2026-12-07; track4_norm as measured
-// alone in run 47893319803, after its fallback-tier child stopped rerunning
-// other files' examples); a file not listed counts as DEFAULT_SECONDS. Each file goes, largest first, to the shard with the least
-// time so far (ties: the lower shard), so a shard's files are fixed by the
-// spec tree alone.
+// Shards balance the seconds each file's examples took in a debug build
+// under `sde64 -spr` on an AMD EPYC 7763, with the examples tagged
+// `no-avx512-children` left out as CI's parts leave them out under SDE: the
+// mean of two jobs of run 48193119362 (scratch/sde-probe2, 2026-12-09), each
+// running all 52 files in one binary (--seconds); no file differed by more
+// than 3 s between them. No remaining example reruns the part's binary, so a
+// file's seconds no longer depend on the files it shares a part with. A file
+// not listed counts as DEFAULT_SECONDS. Each file goes, largest first, to
+// the shard with the least time so far (ties: the lower shard), so a shard's
+// files are fixed by the spec tree alone.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -43,29 +47,58 @@ export function avx512Specs() {
 }
 
 const DEBUG_SDE_SECONDS = {
-  'track4_ml_activations_spec.cr': 151,
-  'dispatch_spec.cr': 94,
-  'phase4_fallback_dispatch_spec.cr': 84,
-  'r62_small_ops_spec.cr': 59,
-  'arm64_cpu_features_spec.cr': 52,
-  'r61_mixed_widths_spec.cr': 52,
-  'track4_fp16_arith_spec.cr': 48,
-  'track4_bf16_arith_spec.cr': 43,
-  'r58_int8_spec.cr': 33,
-  'r51_masked_tail_spec.cr': 26,
-  'r68_store_lanes_spec.cr': 24,
+  'phase4_fallback_dispatch_spec.cr': 86,
+  'r62_small_ops_spec.cr': 60,
+  'r61_mixed_widths_spec.cr': 53,
+  'dispatch_spec.cr': 51,
+  'track4_fp16_arith_spec.cr': 45,
+  'track4_bf16_arith_spec.cr': 44,
+  'r58_int8_spec.cr': 36,
+  'r51_masked_tail_spec.cr': 28,
+  'r68_store_lanes_spec.cr': 25,
   'r57_fma_spec.cr': 21,
-  'r66_deinterleave_spec.cr': 17,
+  'r52_vnni_spec.cr': 18,
+  'r66_deinterleave_spec.cr': 18,
   'r65_multi_output_spec.cr': 16,
   'r72_rsqrt_spec.cr': 16,
-  'r52_vnni_spec.cr': 14,
   'r56_float_tail_spec.cr': 13,
-  'track4_norm_spec.cr': 10,
   'r53_registers_spec.cr': 8,
   'r50_avx512_integer_spec.cr': 7,
+  'explicit_tier_spec.cr': 6,
   'track2_bitops_shifts_spec.cr': 6,
+  'track2_compress_expand_spec.cr': 6,
+  'track4_half_float_spec.cr': 5,
   'r49_avx512_spec.cr': 4,
-  'track4_half_float_spec.cr': 3,
+  'track3_utf8_spec.cr': 4,
+  'track4_linalg_spec.cr': 3,
+  'r36_dot_widen_spec.cr': 2,
+  'track2_int64_compiler_spec.cr': 2,
+  'track3_base64_spec.cr': 2,
+  'arm64_cpu_features_spec.cr': 1,
+  'compiler_matrix_coverage_spec.cr': 1,
+  'compiler_parity_spec.cr': 1,
+  'r59_auto_spec.cr': 1,
+  'r69_smell_fixes_spec.cr': 1,
+  'r74_ergonomics_spec.cr': 1,
+  'r75_scalars_literals_visibility_spec.cr': 1,
+  'r76_core_ops_spec.cr': 1,
+  'r77_expression_sugar_spec.cr': 1,
+  'r78_float_match_clamp_fma_spec.cr': 1,
+  'tier_selection_spec.cr': 1,
+  'track2_cpu_features_spec.cr': 1,
+  'track3_clmul_gfni_spec.cr': 1,
+  'track3_cpu_features_spec.cr': 1,
+  'track3_json_spec.cr': 1,
+  'track4_complex_spec.cr': 1,
+  'track4_cpu_features_spec.cr': 1,
+  'track4_distances_spec.cr': 1,
+  'track4_float_distances_spec.cr': 1,
+  'track4_math_f64_spec.cr': 1,
+  'track4_math_spec.cr': 1,
+  'track4_ml_activations_spec.cr': 1,
+  'track4_norm_spec.cr': 1,
+  'track4_quant_spec.cr': 1,
+  'validation_precedence_spec.cr': 1,
 };
 const DEFAULT_SECONDS = 2;
 
