@@ -92,4 +92,21 @@ describe "P03-B2 scanner byte classes" do
     SIMD.find_byte_class(bytes, SIMD::ByteClass::AsciiIdentifierContinue).should eq(2)
     SIMD.count_byte_class(bytes, SIMD::ByteClass::AsciiIdentifierContinue).should eq(5)
   end
+
+  # The NEON class-count kernel keeps per-lane byte counts for at most 255
+  # steps of 64 bytes (16,320 bytes) before widening them; with every byte
+  # in the class, each lane reaches 255.
+  it "counts every byte of long all-matching inputs across the NEON widening step" do
+    [16_319, 16_320, 16_335, 16_336, 16_384, 32_640, 32_719, 49_031].each do |size|
+      letters = Bytes.new(size, 0x61_u8)
+      mixed = Bytes.new(size) { |i| i % 3 == 0 ? 0x20_u8 : 0x5f_u8 }
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+        SIMD::ByteClass.each do |byte_class|
+          SIMD.count_byte_class(letters, byte_class, backend: backend).should eq(expected_byte_class?(0x61_u8, byte_class) ? size : 0)
+        end
+        SIMD.count_byte_class(mixed, SIMD::ByteClass::AsciiWhitespace, backend: backend).should eq((size + 2) // 3)
+        SIMD.count_byte_class(mixed, SIMD::ByteClass::AsciiIdentifierContinue, backend: backend).should eq(size - (size + 2) // 3)
+      end
+    end
+  end
 end

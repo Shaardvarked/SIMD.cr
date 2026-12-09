@@ -56,33 +56,10 @@ module SIMD::ARM::NEON
 
   def self.count_byte(input : Bytes, needle : UInt8) : Int32
     ptr = input.to_unsafe
-    value = needle.to_u32
     limit = (input.size & ~15).to_i64
     count = 0
     if limit > 0
-      total = 0_i64
-      offset = 0_i64
-      block_count = 0_u64
-      # Per-byte 0xff comparisons are shifted into zero-or-one lanes; addv
-      # then sums at most 16, so the byte-lane reduction cannot overflow.
-      asm("dup v1.16b, ${5:w}
-           mov $0, #0
-           mov $1, #0
-           1:
-           ldr q0, [$3, $1]
-           cmeq v0.16b, v0.16b, v1.16b
-           ushr v0.16b, v0.16b, #7
-           addv b0, v0.16b
-           umov ${2:w}, v0.b[0]
-           add $0, $0, $2
-           add $1, $1, #16
-           cmp $1, $4
-           b.lo 1b"
-              : "=&r"(total), "=&r"(offset), "=&r"(block_count)
-              : "r"(ptr), "r"(limit), "r"(value)
-              : "v0", "v1", "cc", "memory"
-              : "volatile")
-      count = total.to_i32
+      count = count_equal_blocks(ptr, (input.size & ~63).to_i64, limit, needle.to_u32)
     end
     i = limit.to_i32
     while i < input.size
@@ -90,6 +67,77 @@ module SIMD::ARM::NEON
       i += 1
     end
     count
+  end
+
+  # Counts the bytes equal to `value` in the first `limit` bytes of `ptr`
+  # (`limit` a multiple of 16, `limit64` of 64, `limit64 <= limit`). A
+  # match compares to -1, so subtracting the comparison counts it in its byte
+  # lane: four lanes per 64-byte step, at most 255 steps (16,320 bytes)
+  # before they widen into 32-bit lanes, then 16-byte steps, at most three,
+  # whose lanes (at most 3 each) one byte-wide `addv` sums. The old kernel's
+  # `addv` and `umov` every 16 bytes chained each block to the last.
+  @[AlwaysInline]
+  private def self.count_equal_blocks(ptr : Pointer(UInt8), limit64 : Int64, limit : Int64, value : UInt32) : Int32
+    total = 0_u32
+    cur = ptr
+    chunk_end = ptr
+    asm("dup v1.16b, ${6:w}
+         mov $1, $3
+         cmp $1, $4
+         b.hs 4f
+         movi v24.16b, #0
+         1:
+         mov $2, #16320
+         add $2, $2, $1
+         cmp $2, $4
+         csel $2, $4, $2, hi
+         movi v20.16b, #0
+         movi v21.16b, #0
+         movi v22.16b, #0
+         movi v23.16b, #0
+         2:
+         ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$1], #64
+         cmeq v16.16b, v16.16b, v1.16b
+         cmeq v17.16b, v17.16b, v1.16b
+         cmeq v18.16b, v18.16b, v1.16b
+         cmeq v19.16b, v19.16b, v1.16b
+         sub v20.16b, v20.16b, v16.16b
+         sub v21.16b, v21.16b, v17.16b
+         sub v22.16b, v22.16b, v18.16b
+         sub v23.16b, v23.16b, v19.16b
+         cmp $1, $2
+         b.lo 2b
+         uaddlp v20.8h, v20.16b
+         uadalp v20.8h, v21.16b
+         uadalp v20.8h, v22.16b
+         uadalp v20.8h, v23.16b
+         uadalp v24.4s, v20.8h
+         cmp $1, $4
+         b.lo 1b
+         addv s24, v24.4s
+         fmov ${0:w}, s24
+         b 5f
+         4:
+         mov ${0:w}, wzr
+         5:
+         cmp $1, $5
+         b.hs 7f
+         movi v20.16b, #0
+         6:
+         ldr q16, [$1], #16
+         cmeq v16.16b, v16.16b, v1.16b
+         sub v20.16b, v20.16b, v16.16b
+         cmp $1, $5
+         b.lo 6b
+         addv b20, v20.16b
+         umov ${2:w}, v20.b[0]
+         add ${0:w}, ${0:w}, ${2:w}
+         7:"
+            : "=&r"(total), "=&r"(cur), "=&r"(chunk_end)
+            : "r"(ptr), "r"(ptr + limit64), "r"(ptr + limit), "r"(value)
+            : "v1", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "cc", "memory"
+            : "volatile")
+    total.to_i32
   end
 
   def self.first_non_ascii(input : Bytes) : Int32?

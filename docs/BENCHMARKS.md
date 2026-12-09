@@ -491,6 +491,84 @@ gained at short lengths. Alone, timed with the needle table built once
 the NEON kernels at every length from 1 byte to 64 KiB and every needle
 count from 2 to 16 on both CPUs.
 
+## NEON byte counts: 64 bytes per step
+
+`count_byte`, `count_byte_range` and `count_byte_class` (the NEON kernels,
+which `Auto` runs from 16 bytes on every AArch64 CPU) used to reduce each
+16-byte block before loading the next: `addv` and `umov` into a general
+register for `count_byte`, `uaddlp` and `uadalp` into one 32-bit accumulator
+for the others, so every block waited on the one before. They now take 64
+bytes per step: four compares, each subtracted from its own byte-lane counter
+(a match compares to -1), and widen the counters into 32-bit lanes once per
+255 steps (16,320 bytes), the most a byte lane can count. Up to three 16-byte
+steps follow, summed by one byte-wide `addv`; the scalar tail is unchanged.
+`count_byte_range` tests `x - low <= high - low` (unsigned), one compare
+instead of two and an `and`.
+
+*Before* is `main` at `4d0ada8`; *after* is this change on top of the SVE2
+byte-search change (which does not touch these operations). Public API,
+`Auto`, on lowercase text with spaces: `count_byte` counts `e`,
+`count_byte_range` `a` to `m`, and `count_byte_class` `AsciiWhitespace`. In
+each job (run 48233867039: four N2, two V3 and two `macos-15` M1 jobs) the
+two builds ran alternately, five times each, each run printing the median of
+nine timed loops; a cell is the median of those per CPU, in ns per call,
+*before → after (ratio)*. The program and workflow are on the
+`scratch/neon-byte-counts` branch (commit `f6a2462`), which never lands. The
+M1 jobs run in virtual machines whose samples varied by up to 2.5 times
+between runs, so read their short lengths loosely.
+
+Neoverse N2:
+
+| Bytes | `count_byte` | `count_byte_range` | `count_byte_class` |
+| ---: | ---: | ---: | ---: |
+| 16 | 2.7 → 2.8 (1.04) | 3.4 → 3.3 (0.96) | 3.8 → 3.8 (1.01) |
+| 32 | 3.3 → 3.0 (0.89) | 4.2 → 3.8 (0.89) | 4.4 → 4.3 (0.99) |
+| 64 | 4.4 → 4.4 (1.00) | 5.8 → 5.1 (0.89) | 6.3 → 6.5 (1.05) |
+| 100 | 8.0 → 7.2 (0.90) | 9.1 → 8.1 (0.88) | 10.8 → 10.0 (0.92) |
+| 256 | 14.4 → 7.6 (0.52) | 17.1 → 9.5 (0.56) | 21.9 → 17.1 (0.78) |
+| 1,024 | 56.9 → 21.9 (0.39) | 65.5 → 30.5 (0.47) | 86.3 → 59.6 (0.69) |
+| 4,096 | 226.7 → 78.3 (0.35) | 260.2 → 115.9 (0.45) | 355.4 → 229.4 (0.65) |
+| 65,536 | 3,629.8 → 1,218.9 (0.34) | 4,164.3 → 1,820.6 (0.44) | 5,837.8 → 3,639.6 (0.62) |
+| 1,048,576 | 58,812.1 → 22,423.0 (0.38) | 68,068.8 → 32,769.3 (0.48) | 94,176.8 → 59,191.9 (0.63) |
+
+Neoverse V3:
+
+| Bytes | `count_byte` | `count_byte_range` | `count_byte_class` |
+| ---: | ---: | ---: | ---: |
+| 16 | 2.5 → 2.8 (1.12) | 2.4 → 2.5 (1.07) | 2.5 → 2.8 (1.12) |
+| 32 | 3.2 → 2.8 (0.89) | 2.9 → 2.8 (0.98) | 3.4 → 3.1 (0.92) |
+| 64 | 4.4 → 3.5 (0.79) | 5.0 → 3.8 (0.76) | 6.4 → 5.6 (0.87) |
+| 100 | 7.0 → 5.3 (0.76) | 7.0 → 5.6 (0.81) | 9.1 → 8.0 (0.87) |
+| 256 | 12.8 → 6.7 (0.52) | 18.2 → 9.4 (0.52) | 23.8 → 16.9 (0.71) |
+| 1,024 | 50.4 → 21.9 (0.43) | 71.6 → 31.9 (0.45) | 93.7 → 62.0 (0.66) |
+| 4,096 | 200.8 → 81.7 (0.41) | 285.7 → 122.2 (0.43) | 374.0 → 242.3 (0.65) |
+| 65,536 | 3,208.0 → 1,287.7 (0.40) | 4,570.1 → 1,927.2 (0.42) | 5,987.3 → 3,854.9 (0.64) |
+| 1,048,576 | 51,313.4 → 20,601.8 (0.40) | 73,160.0 → 30,890.7 (0.42) | 95,926.8 → 61,636.6 (0.64) |
+
+Apple M1 (`macos-15` runners):
+
+| Bytes | `count_byte` | `count_byte_range` | `count_byte_class` |
+| ---: | ---: | ---: | ---: |
+| 16 | 3.7 → 4.0 (1.09) | 2.8 → 3.5 (1.23) | 3.1 → 3.3 (1.06) |
+| 32 | 3.3 → 4.0 (1.19) | 3.5 → 3.3 (0.93) | 4.0 → 3.6 (0.90) |
+| 64 | 4.8 → 4.7 (0.96) | 4.7 → 4.5 (0.96) | 4.7 → 5.8 (1.24) |
+| 100 | 10.2 → 8.5 (0.84) | 9.3 → 7.8 (0.84) | 8.6 → 8.7 (1.01) |
+| 256 | 9.1 → 6.4 (0.71) | 10.0 → 8.1 (0.81) | 13.9 → 13.2 (0.95) |
+| 1,024 | 27.5 → 14.8 (0.54) | 45.0 → 20.6 (0.46) | 53.2 → 38.6 (0.73) |
+| 4,096 | 118.8 → 50.1 (0.42) | 237.2 → 71.7 (0.30) | 248.1 → 143.4 (0.58) |
+| 65,536 | 2,121.3 → 752.7 (0.35) | 4,608.9 → 1,117.1 (0.24) | 4,325.0 → 2,156.8 (0.50) |
+| 1,048,576 | 36,360.4 → 13,521.9 (0.37) | 75,355.2 → 18,220.8 (0.24) | 72,100.0 → 34,524.0 (0.48) |
+
+From 256 bytes every count took 0.24-0.95 of its previous time, and from
+4 KiB 0.24-0.65 on all three CPUs. From 16 to 100 bytes, where a call is 2.5
+to 11 ns, N2 read 0.88-1.05 and V3 0.76-1.12; the cost left at 16 bytes,
+one block, is up to 0.3 ns. An earlier version reduced the 16-byte steps the
+way it widens the 64-byte ones (`uaddlp`, `uadalp`, then a 32-bit `addv`) and
+took 1.00-1.43 of the old time from 16 to 48 bytes; summing at most three
+steps with one byte-wide `addv`, and skipping the 64-byte reduction when no
+64-byte step ran, removed most of that. The *Byte search and counting* table
+at the top predates this change.
+
 ## SME `fmopa` gemm spike on the M5 Pro (TRIAGE P2-B2)
 
 `tools/probes/sme/gemm_f32_spike.cr` is a standalone program, not part of
