@@ -371,6 +371,54 @@ elements, slowed by up to 1.9 times (21.1 to 40.0 ns at 3 elements on a V3),
 hence the 16-element threshold. S1 also measured SVE kernels for softmax's
 other four passes; none beat NEON, and PLAN.md D12 records the numbers.
 
+## SME `fmopa` gemm spike on the M5 Pro (TRIAGE P2-B2)
+
+`tools/probes/sme/gemm_f32_spike.cr` is a standalone program, not part of
+the library. It runs one SME f32 gemm kernel against the library's NEON gemm
+(`SIMD::LinAlg.gemm_f32` under `Auto`) and `Scalar`, on square matrices, with
+alpha 1 and beta 0. It uses only SME and streaming SVE instructions, which
+LLVM 15 assembles; it was built with the official Crystal 1.22.2 on LLVM
+15.0.7 and with Homebrew's Crystal 1.22.1 on LLVM 23.1.4, and the two
+builds' timings did not differ beyond the noise. The M5 Pro reports
+FEAT_SME and SME2 with a 64-byte streaming vector length (16 f32 lanes) and
+no FEAT_SME_FA64, so NEON is illegal in streaming mode.
+
+The kernel packs each 16-row panel of A, transposed, then, inside one
+`smstart`/`smstop`, accumulates every 16 x 64 block of C in the four f32 ZA
+tiles. Per step of `k` that is one load of the packed A column, four loads
+of B's row and four `fmopa` (16 x 16 outer products, 256 multiply-adds each).
+The spike needs `m % 16 == 0` and `n % 64 == 0`.
+
+Eight runs (three on LLVM 23, then five alternating LLVM 15 and LLVM 23)
+while other work kept the load average at 20-32. Each cell is the median of
+seven samples; the load makes the ranges wide, and the absolute rates are
+lower bounds:
+
+| Size | `Scalar`, ms | NEON, ms | SME, ms | NEON GFLOP/s | SME GFLOP/s | SME / NEON |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 0.07-0.10 | 0.011-0.013 | 0.0039-0.0059 | 41-47 | 89-134 | 0.34-0.48 |
+| 128 | 0.61-0.76 | 0.094-0.11 | 0.017-0.040 | 40-45 | 106-244 | 0.18-0.39 |
+| 256 | 5.8-8.3 | 0.78-1.43 | 0.072-0.18 | 24-43 | 184-469 | 0.077-0.17 |
+| 512 | 62-141 | 7.7-12.5 | 0.35-0.98 | 21-35 | 275-769 | 0.043-0.092 |
+| 1,024 | - | 56.9-113.0 | 3.2-6.2 | 19-38 | 344-662 | 0.055-0.066 |
+
+- **SME wins at every size in every run, by 2.1-3.0x at 64 and 15-18x at
+  1,024.** The
+  largest relative difference from `Scalar`'s result was 4.5e-6, from the
+  different order of the sums.
+- **Much of the gap is the NEON gemm's own.** Its 4 x 4 register tiles read
+  A and B unpacked, and it falls from 41-47 GFLOP/s at 64 to 19-38 at 1,024. A
+  packed NEON kernel would narrow the gap, but not past SME's 16 x 64 block
+  per `k`.
+- **`smstart` and `smstop` zero every Z and P register.** The first version
+  listed only the five Z registers it used as clobbered. Floats the compiler
+  kept in V registers across the call came back as zero, and the timings
+  read infinite. A streaming block must clobber all of `z0`-`z31` and
+  `p0`-`p15`.
+- **Decision: positive.** An SME tier for `gemm_f32` is worth building; see
+  `docs/TRIAGE.md` P2-B2 for what it needs. No GitHub-hosted runner has SME,
+  so it would be verified on local hardware only (`docs/TECH_DEBT.md` item 2).
+
 ## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
 
 These numbers come from GitHub's `ubuntu-latest` runners, not the machine

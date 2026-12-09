@@ -1710,7 +1710,8 @@ Ordered by the author's recommendation; each becomes its own plan.
    Windows 11 24H2 / Server 2025; older Windows returns 0, leaving the feature
    off. Add a `windows-11-arm` CI job (Q9).
 4. **P2-B2: SME/SME2 spike.** As TRIAGE describes; uses B1's trace.
-   Time-boxed; the outcome is a measurement.
+   Time-boxed; the outcome is a measurement. Done 2026-12-08: positive, and
+   TRIAGE P2-B2 now lists what an SME tier for `gemm_f32` needs.
 5. **P2-A2: fragment parse-probe spike.** As TRIAGE describes.
 
 ## Questions

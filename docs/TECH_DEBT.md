@@ -95,3 +95,12 @@ in `src/simd/ops/numeric.cr` is the seam). Start with the Track 3/4 domains
 that share a shape (hamming, distance, complex); leave the hand-tuned byte
 search alone. Trigger: adding AVX10/SVE2, or the second time an LLVM update
 invalidates a hand-written block.
+
+**SME (TRIAGE P2-B2, decided 2026-12-08).** An SME `fmopa` f32 gemm spike
+(`tools/probes/sme/gemm_f32_spike.cr`) ran 2.1-3.0x as fast as the NEON gemm
+at 64 x 64 and 15-18x at 1,024 on the Apple M5 Pro (`docs/BENCHMARKS.md`), so
+an SME tier for the matrix-shaped operations is worth its cost. That cost
+belongs to this item: one more set of hand-written kernels, in a mode whose
+blocks must clobber every Z and P register, that no GitHub-hosted runner can
+execute. They would be verified on local hardware only, so the tier must stay
+small (gemm, then gemv) and keep the NEON kernels as its tested fallback.

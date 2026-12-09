@@ -53,9 +53,22 @@ No P2 items are open.
 
 ## P2-B — AArch64 extensions the hardware has but the library does not use
 
-### P2-B2. Spike: SME/SME2 for matrix-shaped operations
+### P2-B2. SME for matrix-shaped operations: spike done, tier to build
 
-**Idea, not yet a plan.** Measured on the Apple M5 Pro: FEAT_SME, SME2 and
+**Spike done (2026-12-08): positive.** One `fmopa` f32 gemm kernel
+(`tools/probes/sme/gemm_f32_spike.cr`) ran 2.1-3.0x as fast as the library's
+NEON gemm at 64 x 64 and 15-18x at 1,024 on the M5 Pro, within 4.5e-6 of
+`Scalar` (`docs/BENCHMARKS.md`; the cost is in `docs/TECH_DEBT.md` item 2).
+Building the tier needs: `SIMD::CPU` detection of FEAT_SME and the streaming
+vector length; a place in the tier model (an AArch64 extension of NEON's
+tier, as DotProd and I8MM are, picked by `Auto` from a measured size); edges
+for `m % 16` and `n % 64` and alpha/beta; the `SIMD_TRACE_DISPATCH` event and
+explicit-tier ladder rung; and, for any SME2 multi-vector instruction, a
+gate on LLVM 16 or later (the spike's SME and streaming SVE instructions
+assemble on LLVM 15). A packed NEON gemm should be measured alongside,
+since much of the gap is the NEON kernel's.
+
+Background, measured on the Apple M5 Pro: FEAT_SME, SME2 and
 SME2p1 with a 512-bit streaming vector length, and no FEAT_SME_FA64, so NEON is
 illegal inside streaming mode and a kernel is pure streaming SVE + SME between
 `smstart`/`smstop`. SME2 needs LLVM 16 or later: the official macOS Crystal
