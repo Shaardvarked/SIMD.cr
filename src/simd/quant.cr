@@ -49,15 +49,20 @@ module SIMD::Quant
   # Minimum lengths for the DotProd/I8MM kernels under `Auto`. A
   # `@[TargetFeature]` kernel cannot be inlined into this baseline
   # dispatcher, while the widening NEON kernel is, so on short inputs the
-  # call costs more than `sdot`/`usdot` saves: measured on the Apple M5 Pro,
-  # the dot kernels lose below 48 bytes and win from 64 (docs/BENCHMARKS.md).
-  # The gemv micro-kernels, with their masked block for the last `k % 16`
-  # columns, won from 24 columns on CI's Neoverse N2 and V3 runners with 64
-  # rows and with 5; from 20 they lost up to 12% with 5 rows. Shorter inputs
-  # keep the widening kernel. These are speed policies, so an explicit
-  # backend ignores them (docs/PLAN.md D4).
+  # call costs more than `sdot`/`usdot` saves. With their masked block for
+  # the last `len % 16` bytes, the dot kernels took 0.73-0.87 of the
+  # widening kernel's time from 32 to 63 bytes on CI's Neoverse N2 runners,
+  # 0.78-0.97 from 36 on V3 (0.99-1.09 at 32) and 0.83-0.99 on the Apple M5
+  # Pro. Below 32 N2 still gained, but `usdot` took 1.01-1.27 of the
+  # widening kernel's time on V3, and both took 1.24-1.48 at 16 bytes on the
+  # M5 Pro (docs/BENCHMARKS.md). gemv's rows past the last multiple of four
+  # use the same floor. The gemv micro-kernels, with their masked block for
+  # the last `k % 16` columns, won from 24 columns on CI's Neoverse N2 and V3
+  # runners with 64 rows and with 5; from 20 they lost up to 12% with 5 rows.
+  # Shorter inputs keep the widening kernel. These are speed policies, so an
+  # explicit backend ignores them (docs/PLAN.md D4).
   # :nodoc:
-  private NEON_DOT_EXT_MIN = 64
+  private NEON_DOT_EXT_MIN = 32
   # :nodoc:
   private NEON_GEMV_EXT_MIN = 24
 
@@ -863,8 +868,8 @@ module SIMD::Quant
 
       while r < m
         ar = a_ptr + r.to_i64 * k64
-        # The dot kernel's own minimum is 64 bytes; shorter rows keep the
-        # widening kernel. Both are NEON's tier, so this speed choice inside
+        # The dot kernels' `Auto` floor (`NEON_DOT_EXT_MIN`); shorter rows keep
+        # the widening kernel. Both are NEON's tier, so this speed choice inside
         # the I8MM path stays for explicit backends too (docs/PLAN.md, Phase
         # B form 13).
         acc, done = if k >= NEON_DOT_EXT_MIN
@@ -938,8 +943,8 @@ module SIMD::Quant
 
       while r < m
         ar = a_ptr + r.to_i64 * k64
-        # As in the I8MM path: rows shorter than the dot kernel's 64-byte
-        # minimum keep the widening kernel (Phase B form 13).
+        # As in the I8MM path: rows shorter than `NEON_DOT_EXT_MIN` keep the
+        # widening kernel (Phase B form 13).
         acc, done = if k >= NEON_DOT_EXT_MIN
                       SIMD::ARM::NEONQuant.dot_u8_i8_neon_dotprod(ar, x_ptr, k)
                     else
@@ -991,8 +996,8 @@ module SIMD::Quant
       while r < m
         ar = a_ptr + r.to_i64 * k64
         tail_a = ar + (k &- 16)
-        # As in `gemv_u8_i8_i32_neon_i8mm`, rows below the dot kernel's
-        # 64-byte minimum keep the widening kernel, with its own tail.
+        # As in `gemv_u8_i8_i32_neon_i8mm`, rows below `NEON_DOT_EXT_MIN`
+        # keep the widening kernel, with its own tail.
         y_ptr[r] = if k >= NEON_DOT_EXT_MIN
                      acc, _ = SIMD::ARM::NEONQuant.dot_u8_i8_neon_i8mm(ar, x_ptr, k)
                      acc &+ SIMD::ARM::NEONQuant.dot_u8_i8_tail_i8mm(tail_a, tail_x, rest)

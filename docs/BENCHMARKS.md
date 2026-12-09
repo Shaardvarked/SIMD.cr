@@ -243,6 +243,47 @@ widening kernel under the `dotprod,i8mm` mask.
   31 bytes, but 1.08-1.20 at 48. At the other lengths from 15 to 63 bytes it
   ranged 0.89-1.07.
 
+### DotProd and I8MM from 32 bytes
+
+`Auto` took the DotProd/I8MM dot kernels from 64 bytes, a floor set on the
+M5 Pro before they had a masked tail. With the tail they beat the widening
+kernel from 32 bytes, so `NEON_DOT_EXT_MIN` is now 32. gemv's rows past the
+last multiple of four use the same floor.
+
+Runs 48198093461 and 48198231662 (`scratch/arm-dot-ab`, never lands)
+compared the code before and after: ten jobs on Neoverse N2 and two on V3,
+seven alternating rounds each, with no mask and under `dotprod,i8mm`.
+`Auto`'s time after over before:
+
+| Length | `dot_u8_i8` and `dot_i8_i8`, N2 | V3 | M5 Pro | gemv, 5 rows, N2 |
+| --- | ---: | ---: | ---: | ---: |
+| 32 | 0.80-0.87 | 0.99-1.09 | 0.97-0.99 | 0.92-0.93 |
+| 36-47 | 0.76-0.81 | 0.87-0.96 | 0.83-0.97 | 0.89-0.91 |
+| 48-63 | 0.73-0.81 | 0.78-0.97 | 0.89-0.91 | 0.85-0.92 |
+
+The M5 Pro column comes from seven local rounds while other work kept its
+load average near 21.
+
+- **Everything else measured 0.88-1.10** (1,992 cells: lengths below 32 and
+  from 64, the `dotprod,i8mm` mask, and `Scalar`); 1,882 of them were within
+  5%. gemv with 64 rows never reaches the row path and measured 0.97-1.05.
+- **Exactly 32 bytes on V3** is the one cell that did not gain: 0.99-1.09
+  in two jobs. From 36 bytes V3 took 0.78-0.97.
+- **A floor below 32 would cost V3 and the M5 Pro.** Run 48200946393 (nine
+  N2 and three V3 jobs, seven rounds) timed explicit `NEON`, which runs the
+  DotProd/I8MM kernels at every length, against `Auto`, which runs the
+  widening kernel below 32. From 16 to 31 bytes N2 took 0.91-1.02 for
+  `dot_u8_i8` and 0.78-0.93 for `dot_i8_i8`, but V3 took 1.01-1.27 for
+  `dot_u8_i8` (`usdot`) and 0.88-1.11 for `dot_i8_i8`. On the M5 Pro both
+  took 1.24-1.48 at 16 bytes and 0.75-1.33 from 17 to 31, at load average
+  near 20. From 32, where both run the same kernel, V3 still spread
+  0.86-1.22, so its cells are wide.
+- **Running `Scalar` below 32 bytes, where the extension exists, was
+  measured and rejected** (run 48197696245). It took 0.69-1.00 of the
+  widening kernel's time on N2, but 1.11-1.34 at 16, 20, 28 and 31 bytes on
+  V3 and 1.06-1.27 at 28 and 31 on the M5 Pro. Its feature check also cost
+  2-14% with the extensions masked.
+
 ### `gemv_u8_i8_i32`'s last `k % 16` columns: one masked block per row
 
 The I8MM and biased-DotProd 4-row gemv kernels stop at `k & ~15`. The
