@@ -1035,6 +1035,180 @@ Crystal, which compiles to a bit-twiddling sequence without POPCNT;
 `count_byte` read 1.35-2.07 from 32 to 96 bytes (run 48242638825). The
 *Byte search and counting* table at the top predates this change.
 
+## x86-64 SSE2 byte scans: no scalar tail, 16 to 31 bytes without a loop
+
+The SSE2 byte-scan kernels are what `Auto` runs from 16 to 31 bytes on every
+x86-64 CPU (from 32 it runs AVX2 where the CPU has it) and at every length on
+a CPU without AVX2. Eight of them (`find_byte`, `first_non_ascii`,
+`find_any2`, `find_any3`, `find_byte_range`, `first_mismatch`, `count_byte`
+and `count_byte_range`) were a Crystal loop around one asm block per 16-byte
+block, the six with needles broadcasting them again for every block; the others
+(`find_any_of`'s four-needle and nibble kernels, `find_byte_class` and
+`count_byte_class`) were asm loops whose last 1 to 15 bytes ran in a scalar
+loop, as the counts' did. Now:
+
+- Each is one asm loop with its setup before it. The finds take the 16-byte
+  block ending at the input's end last, which may overlap the one before it.
+  The counts take that block with the bytes already counted cleared by a
+  32-byte mask (`COUNT_TAIL_MASK`), and skip it when the length is a
+  multiple of 16; they sum matches with `psadbw` against zero, 255 per byte.
+- From 16 to 31 bytes there is no loop: the block at 0 and, unless the input
+  is exactly 16 bytes, the block ending at the input's end. A find returns
+  the first block's match when it has one.
+- The kernels that need no SSSE3 are `@[AlwaysInline]`. LLVM inlined the
+  per-block kernels into the dispatchers and not the larger new ones, and the
+  call cost about a cycle at 16 bytes.
+- `find_byte_range` and `count_byte_range` test `x - low` (wrapping) against
+  `high - low` with one saturating subtract: three instructions where there
+  were seven.
+- The loops start on a 32-byte boundary.
+- The AVX2 kernels hand inputs below 32 bytes, which only explicit `AVX2` and
+  `AVX512` requests give them, to these kernels; they ran Scalar there.
+  AVX2's verified nibble kernel (`find_any_of` with more than eight distinct
+  needles) takes the block ending at the input's end last, where a scalar
+  loop ran up to 31 bytes.
+
+*Before* is `main` at `3332c0f`; *after* is this change and the next one
+(tables passed by pointer), which changes only `find_any_of` with five or
+more needles: those rows are in the next section. Public API on 20 letters
+from `g` to `z` with no match: `find_byte` looks for `"`, `find_any2` for `"`
+and `\`, `find_any3` and the four-needle `find_any_of` add newline (and
+carriage return), `find_byte_range` looks for `0` to `9`, `find_byte_class`
+and `count_byte_class` use `AsciiWhitespace`, `first_mismatch` compares
+equal slices, `count_byte` counts `j` and `count_byte_range` `a` to `m`. In
+each job (run 48254806565: four Xeon 6975P-C, two Zen 3, four Zen 4 and two
+`macos-15-intel` Core i7-8700B jobs) the two builds ran alternately, four
+times each, each run printing the median of nine timed loops; a cell is the
+median per CPU of *after / before*, with *before* in ns per call in
+parentheses. The program and workflow are on the `scratch/x86-byte-scans`
+branch (commit `d986cf2`), which never lands.
+
+`Auto`, 16 to 31 bytes (bytes across the top):
+
+Xeon 6975P-C, 4 jobs:
+
+| Operation | 16 | 17 | 20 | 24 | 31 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `find_byte` | 1.17 (1.6) | 0.92 (2.2) | 0.92 (2.2) | 0.92 (2.2) | 0.91 (2.2) |
+| `first_non_ascii` | 1.16 (1.6) | 0.90 (2.2) | 0.90 (2.2) | 0.90 (2.2) | 0.90 (2.2) |
+| `find_any2` | 1.08 (1.8) | 0.78 (2.8) | 0.78 (2.8) | 0.76 (2.8) | 0.77 (2.8) |
+| `find_any3` | 0.97 (2.2) | 0.75 (3.4) | 0.74 (3.4) | 0.75 (3.4) | 0.75 (3.4) |
+| `find_any_of`, 4 needles | 0.98 (7.9) | 0.93 (8.6) | 0.76 (10.6) | 0.62 (13.1) | 0.46 (17.8) |
+| `find_byte_range` | 1.17 (4.9) | 0.98 (5.5) | 0.99 (5.5) | 0.99 (5.4) | 0.99 (5.5) |
+| `find_byte_class` | 0.95 (3.8) | 1.04 (3.9) | 0.75 (5.4) | 0.62 (6.7) | 0.40 (10.1) |
+| `first_mismatch` | 0.96 (3.6) | 0.75 (5.1) | 0.76 (5.0) | 0.76 (5.0) | 0.75 (5.0) |
+| `count_byte` | 0.79 (3.7) | 0.76 (4.1) | 0.53 (5.9) | 0.39 (8.0) | 0.27 (11.6) |
+| `count_byte_range` | 0.78 (5.3) | 0.75 (6.0) | 0.50 (9.1) | 0.35 (12.9) | 0.22 (20.7) |
+| `count_byte_class` | 1.00 (3.7) | 0.98 (4.6) | 0.73 (6.1) | 0.55 (8.1) | 0.38 (11.8) |
+
+Zen 3 (EPYC 7763), 2 jobs:
+
+| Operation | 16 | 17 | 20 | 24 | 31 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `find_byte` | 1.22 (2.8) | 0.91 (3.4) | 0.91 (3.4) | 0.91 (3.4) | 0.91 (3.4) |
+| `first_non_ascii` | 1.12 (2.5) | 0.90 (3.1) | 0.90 (3.1) | 0.90 (3.1) | 0.90 (3.1) |
+| `find_any2` | 1.10 (3.1) | 0.78 (4.4) | 0.78 (4.4) | 0.78 (4.4) | 0.78 (4.4) |
+| `find_any3` | 1.18 (3.4) | 0.76 (5.3) | 0.76 (5.3) | 0.76 (5.3) | 0.76 (5.3) |
+| `find_any_of`, 4 needles | 1.05 (11.8) | 0.98 (13.1) | 0.84 (15.3) | 0.69 (18.4) | 0.53 (24.0) |
+| `find_byte_range` | 1.14 (6.9) | 0.96 (7.8) | 0.96 (7.8) | 0.96 (7.8) | 0.96 (7.8) |
+| `find_byte_class` | 1.05 (6.2) | 1.05 (6.8) | 0.88 (8.1) | 0.75 (9.5) | 0.56 (12.8) |
+| `first_mismatch` | 0.95 (6.5) | 0.82 (7.2) | 0.83 (7.2) | 0.83 (7.2) | 0.83 (7.2) |
+| `count_byte` | 1.00 (4.4) | 0.83 (5.3) | 0.54 (8.1) | 0.42 (10.4) | 0.28 (15.8) |
+| `count_byte_range` | 0.91 (6.9) | 0.84 (7.8) | 0.60 (10.9) | 0.44 (14.9) | 0.30 (21.5) |
+| `count_byte_class` | 1.10 (6.2) | 1.14 (6.9) | 0.93 (8.4) | 0.76 (10.3) | 0.53 (14.7) |
+
+Zen 4 (EPYC 9V74), 4 jobs:
+
+| Operation | 16 | 17 | 20 | 24 | 31 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `find_byte` | 1.13 (1.9) | 0.84 (2.6) | 0.84 (2.6) | 0.84 (2.6) | 0.84 (2.6) |
+| `first_non_ascii` | 1.26 (1.6) | 0.91 (2.1) | 0.93 (2.1) | 0.94 (2.1) | 0.93 (2.1) |
+| `find_any2` | 1.21 (2.1) | 0.81 (3.0) | 0.81 (3.0) | 0.80 (3.0) | 0.81 (3.0) |
+| `find_any3` | 1.20 (2.2) | 0.73 (3.7) | 0.72 (3.7) | 0.72 (3.7) | 0.72 (3.7) |
+| `find_any_of`, 4 needles | 0.97 (7.6) | 0.99 (8.0) | 0.85 (9.2) | 0.69 (11.5) | 0.53 (15.1) |
+| `find_byte_range` | 1.22 (4.3) | 1.03 (4.9) | 1.03 (4.9) | 1.03 (4.9) | 1.03 (4.9) |
+| `find_byte_class` | 0.96 (4.2) | 1.07 (4.4) | 0.87 (5.4) | 0.72 (6.4) | 0.55 (8.5) |
+| `first_mismatch` | 1.06 (3.9) | 0.90 (4.5) | 0.90 (4.5) | 0.90 (4.5) | 0.91 (4.5) |
+| `count_byte` | 0.97 (3.0) | 0.82 (3.6) | 0.56 (5.3) | 0.42 (7.0) | 0.27 (11.1) |
+| `count_byte_range` | 0.95 (4.3) | 0.84 (5.0) | 0.59 (7.2) | 0.42 (10.1) | 0.28 (15.2) |
+| `count_byte_class` | 1.03 (3.9) | 1.12 (4.3) | 0.90 (5.5) | 0.73 (6.7) | 0.55 (9.0) |
+
+Core i7-8700B (`macos-15-intel`), 2 jobs:
+
+| Operation | 16 | 17 | 20 | 24 | 31 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `find_byte` | 0.78 (6.7) | 0.73 (8.0) | 0.74 (8.0) | 0.73 (8.1) | 0.73 (8.3) |
+| `first_non_ascii` | 1.11 (2.5) | 0.86 (3.3) | 0.86 (3.3) | 0.85 (3.4) | 0.85 (3.3) |
+| `find_any2` | 1.07 (5.3) | 0.93 (6.3) | 0.96 (6.3) | 0.93 (6.4) | 0.93 (6.5) |
+| `find_any3` | 1.06 (6.8) | 0.90 (8.2) | 0.90 (8.4) | 0.91 (8.3) | 0.90 (8.4) |
+| `find_any_of`, 4 needles | 0.91 (11.7) | 0.90 (12.9) | 0.70 (16.3) | 0.54 (21.7) | 0.38 (30.8) |
+| `find_byte_range` | 1.08 (5.3) | 0.75 (8.0) | 0.74 (8.1) | 0.73 (8.1) | 0.82 (8.1) |
+| `find_byte_class` | 1.25 (5.8) | 1.15 (7.0) | 0.87 (9.2) | 0.64 (12.2) | 0.44 (17.3) |
+| `first_mismatch` | 0.80 (3.9) | 0.74 (4.4) | 0.69 (4.4) | 0.68 (4.4) | 0.68 (4.5) |
+| `count_byte` | 0.70 (4.9) | 0.70 (5.1) | 0.54 (6.8) | 0.37 (9.9) | 0.25 (14.7) |
+| `count_byte_range` | 1.13 (5.4) | 1.09 (5.9) | 0.82 (7.9) | 0.65 (10.6) | 0.40 (16.2) |
+| `count_byte_class` | 1.10 (6.6) | 0.99 (8.4) | 0.65 (13.1) | 0.43 (20.2) | 0.28 (30.4) |
+
+From 17 to 31 bytes `find_byte`, `first_non_ascii`, `find_any2`, `find_any3`
+and `first_mismatch` took 0.68-0.96 of their time and `find_byte_range`
+0.73-1.03. Where the scalar loop ran, the gain grows with the bytes it took:
+at 31 bytes the four-needle `find_any_of`, `find_byte_class` and the counts
+took 0.22-0.56.
+
+Explicit `SSE2` (what a CPU without AVX2 runs), the range from 32 to 100
+bytes / the range at 1 and 4 KiB, with *before* at 4 KiB in ns:
+
+| Operation | Xeon 6975P-C | Zen 3 | Zen 4 | Core i7-8700B |
+| --- | ---: | ---: | ---: | ---: |
+| `find_byte` | 0.69-1.10 / 0.41-0.49 (271) | 0.76-1.00 / 0.49-0.55 (295) | 0.59-0.92 / 0.40 (253) | 0.56-0.84 / 0.25-0.34 (460) |
+| `first_non_ascii` | 0.84-1.11 / 0.43-0.53 (267) | 0.74-1.00 / 0.50-0.51 (315) | 0.69-0.95 / 0.39-0.40 (246) | 0.69-1.09 / 0.39 (285) |
+| `find_any2` | 0.60-0.94 / 0.38-0.45 (323) | 0.74-0.99 / 0.50-0.52 (325) | 0.55-0.89 / 0.39-0.40 (267) | 0.61-0.85 / 0.38-0.40 (424) |
+| `find_any3` | 0.66-0.92 / 0.42-0.46 (380) | 0.54-0.87 / 0.35 (485) | 0.52-0.75 / 0.40 (351) | 0.64-0.91 / 0.41-0.43 (511) |
+| `find_any_of`, 4 needles | 0.67-1.03 / 0.99-1.00 (201) | 0.76-1.08 / 1.01 (255) | 0.78-1.08 / 1.00-1.01 (216) | 0.71-1.11 / 1.11-1.21 (265) |
+| `find_byte_range` | 0.92-1.40 / 0.37-0.45 (334) | 0.86-1.14 / 0.52-0.53 (328) | 0.76-1.18 / 0.46-0.48 (307) | 0.59-1.02 / 0.27-0.29 (789) |
+| `find_byte_class` | 0.81-1.11 / 0.98-1.00 (259) | 0.90-1.09 / 1.00-1.01 (289) | 0.89-1.14 / 1.12-1.13 (223) | 0.70-1.01 / 0.99 (355) |
+| `first_mismatch` | 0.99-1.34 / 0.36-0.47 (320) | 1.02-1.18 / 0.48 (354) | 0.98-1.11 / 0.49-0.50 (282) | 0.76-0.94 / 0.40-0.46 (360) |
+| `count_byte` | 0.39-0.74 / 0.31 (370) | 0.37-0.83 / 0.19-0.21 (477) | 0.31-0.76 / 0.21-0.24 (378) | 0.35-0.71 / 0.21-0.24 (601) |
+| `count_byte_range` | 0.35-0.79 / 0.26-0.30 (478) | 0.44-0.88 / 0.30-0.32 (569) | 0.40-0.78 / 0.32 (444) | 0.52-0.86 / 0.23-0.26 (646) |
+| `count_byte_class` | 0.61-1.29 / 0.93 (312) | 0.80-1.09 / 1.00-1.01 (330) | 0.80-1.03 / 0.92 (245) | 0.50-0.98 / 0.89-0.92 (398) |
+
+From 1 KiB the eight kernels that ran per block took 0.19-0.55 of their
+time. The three that were asm loops already read 0.89-1.21 there: their
+loops are the same instructions, placed elsewhere. The *Byte search and
+counting* table at the top predates this change.
+
+The costs:
+
+- At exactly 16 bytes, where the old kernels ran one block and returned, the
+  new ones also test the length and branch past the second block.
+  `find_byte`, `first_non_ascii`, `find_any2`, `find_any3` and
+  `find_byte_range` read 1.06-1.26 (1.6 to 6.9 ns before), except
+  `find_byte` on the Core i7 (0.78) and `find_any3` on the Xeon (0.97); the
+  others read 0.70-1.25.
+- At 17 bytes, where the old kernels took one block and one byte,
+  `find_byte_class` and `count_byte_class` read up to 1.15 and
+  `count_byte_range` 1.09 on the Core i7.
+- Explicit `SSE2` from 32 to 64 bytes: `find_byte_range` up to 1.40 (Xeon,
+  at 32), `first_mismatch` up to 1.34 (Xeon, at 40) and `count_byte_class`
+  up to 1.29 (Xeon, at 32); the others up to 1.11.
+- The AVX2 kernels `Auto` runs from 64 bytes changed only in placement,
+  except the verified nibble kernel (next section); they read 0.79-1.30, the
+  top `count_byte_range` on the Core i7.
+
+Considered and dropped:
+
+- From 16 to 31 bytes, both blocks' masks joined without a branch
+  (`head | tail << (n - 16)`), in kernels not yet inlined: at 16 bytes the
+  finds read 1.24-1.56 on the Xeons (run 48251001834).
+- Pinning the general registers of every SSE2 and AVX2 byte-scan loop and
+  placing each so that no branch in it crosses or ends on a 32-byte boundary
+  (the JCC erratum of Skylake-derived cores): the layout was then the same
+  with LLVM 15 and 23, and every loop met the rule, but from 64 bytes
+  the Core i7-8700B read 0.73-1.39 of `main`'s time where only placement
+  differed, and Zen 4's explicit `SSE2` 0.54-1.67 of the same build without
+  it (run 48253897689). The erratum is not all that placement
+  decides on these cores.
+
 ## SME `fmopa` gemm spike on the M5 Pro (TRIAGE P2-B2)
 
 `tools/probes/sme/gemm_f32_spike.cr` is a standalone program, not part of
