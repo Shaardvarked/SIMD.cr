@@ -65,8 +65,9 @@ tier, as DotProd and I8MM are, picked by `Auto` from a measured size); edges
 for `m % 16` and `n % 64` and alpha/beta; the `SIMD_TRACE_DISPATCH` event and
 explicit-tier ladder rung; and, for any SME2 multi-vector instruction, a
 gate on LLVM 16 or later (the spike's SME and streaming SVE instructions
-assemble on LLVM 15). A packed NEON gemm should be measured alongside,
-since much of the gap is the NEON kernel's.
+assemble on LLVM 15). Against NEON's 4 x 16 gemm tiles, which replaced the
+4 x 4 ones the spike first measured, SME took 1.00-1.05 of NEON's time at
+64 and 0.11-0.16 at 1,024, so `Auto` would take it from about 128.
 
 Background, measured on the Apple M5 Pro: FEAT_SME, SME2 and
 SME2p1 with a 512-bit streaming vector length, and no FEAT_SME_FA64, so NEON is

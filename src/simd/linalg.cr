@@ -801,7 +801,7 @@ module SIMD::LinAlg
             when TIER_AVX2_FMA   then {16, 8}
             when TIER_AVX2       then {16, 8}
             when TIER_SSE2       then {4, 4}
-            when TIER_NEON       then {4, 4}
+            when TIER_NEON       then {16, 4}
             else                      {0, 0}
             end
 
@@ -859,10 +859,21 @@ module SIMD::LinAlg
                   when TIER_SSE2       then SIMD::X86::LinAlg.gemm_4x4_f32_sse2(params.to_unsafe, ab.to_unsafe)
                   end
                 {% elsif flag?(:aarch64) %}
-                  SIMD::ARM::NEONLinAlg.gemm_4x4_f32_neon(params.to_unsafe, ab.to_unsafe) if tier == TIER_NEON
+                  SIMD::ARM::NEONLinAlg.gemm_4x16_f32_neon(params.to_unsafe, ab.to_unsafe) if tier == TIER_NEON
                 {% end %}
                 j += nr
               end
+              {% if flag?(:aarch64) %}
+                # NEON's 4 x 16 tiles leave up to 15 columns: the 4 x 4
+                # kernel takes their multiples of 4 before the row tails.
+                while tier == TIER_NEON && j + 4 <= j_end
+                  params[0] = (a_ptr + i.to_i64 * k_i64 + pc.to_i64).address
+                  params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+                  params[4] = (c_ptr + i.to_i64 * n_i64 + j.to_i64).address
+                  SIMD::ARM::NEONLinAlg.gemm_4x4_f32_neon(params.to_unsafe, ab.to_unsafe)
+                  j += 4
+                end
+              {% end %}
               if j < j_end
                 r = 0
                 while r < 4
@@ -971,7 +982,7 @@ module SIMD::LinAlg
             when TIER_AVX2_FMA   then {8, 4}
             when TIER_AVX2       then {8, 4}
             when TIER_SSE2       then {4, 2}
-            when TIER_NEON       then {4, 2}
+            when TIER_NEON       then {8, 2}
             else                      {0, 0}
             end
 
@@ -1029,10 +1040,21 @@ module SIMD::LinAlg
                   when TIER_SSE2       then SIMD::X86::LinAlg.gemm_4x4_f64_sse2(params.to_unsafe, ab.to_unsafe)
                   end
                 {% elsif flag?(:aarch64) %}
-                  SIMD::ARM::NEONLinAlg.gemm_4x4_f64_neon(params.to_unsafe, ab.to_unsafe) if tier == TIER_NEON
+                  SIMD::ARM::NEONLinAlg.gemm_4x8_f64_neon(params.to_unsafe, ab.to_unsafe) if tier == TIER_NEON
                 {% end %}
                 j += nr
               end
+              {% if flag?(:aarch64) %}
+                # NEON's 4 x 8 tiles leave up to 7 columns: the 4 x 4 kernel
+                # takes a multiple of 4 before the row tails.
+                while tier == TIER_NEON && j + 4 <= j_end
+                  params[0] = (a_ptr + i.to_i64 * k_i64 + pc.to_i64).address
+                  params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+                  params[4] = (c_ptr + i.to_i64 * n_i64 + j.to_i64).address
+                  SIMD::ARM::NEONLinAlg.gemm_4x4_f64_neon(params.to_unsafe, ab.to_unsafe)
+                  j += 4
+                end
+              {% end %}
               if j < j_end
                 r = 0
                 while r < 4

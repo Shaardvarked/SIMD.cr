@@ -418,6 +418,60 @@ lower bounds:
 - **Decision: positive.** An SME tier for `gemm_f32` is worth building; see
   `docs/TRIAGE.md` P2-B2 for what it needs. No GitHub-hosted runner has SME,
   so it would be verified on local hardware only (`docs/TECH_DEBT.md` item 2).
+- **Against the 4 x 16 NEON gemm that replaced the 4 x 4 one** (next
+  section), three runs at load average 23-31 gave SME / NEON 1.00-1.05 at
+  64, 0.56-0.60 at 128, 0.29-0.34 at 256, 0.17-0.21 at 512 and 0.11-0.16
+  at 1,024, with NEON at 63-97 GFLOP/s. SME no longer gains at 64, so the
+  tier would start near 128; the decision stands for larger sizes.
+
+## NEON gemm: 4 x 16 (f32) and 4 x 8 (f64) register tiles
+
+`gemm_f32` and `gemm_f64` ran 4 x 4 register tiles on NEON, kept to v0-v7
+so that the callee-saved v8-v15 stay untouched. That is four accumulators:
+each step of `k` was one B load, four scalar A loads and four `fmla` that
+waited on the previous step's, so the kernels were latency-bound. The new
+tiles keep sixteen accumulators in v16-v31, which the procedure-call
+standard leaves caller-saved: 4 x 16 for f32 and 4 x 8 for f64. Each `ldr q`
+of an A row brings four (f32) or two (f64) of its `k` values, which `fmla`
+by lane uses in turn, so a step of `k` is four B loads, a quarter or half
+of a load per A row and sixteen `fmla`. The 4 x 4 kernels take the columns
+the new tiles leave, in multiples of 4.
+
+Each element still adds its products in `k` order, so the results are bit
+for bit those of the 4 x 4 kernels: a hash of C over 1,008 shapes (m up
+to 13, n up to 47, k up to 70), two alpha/beta pairs and `Auto`, `NEON` and
+`Scalar` was the same before and after.
+
+Run 48202641393 (`scratch/arm-gemm-ab`, never lands): ten Neoverse N2 jobs
+and two V3, five alternating rounds each. `Auto`'s time after over before:
+
+| Shape (m x n x k) | f32, N2 | f32, V3 | f64, N2 | f64, V3 |
+| --- | ---: | ---: | ---: | ---: |
+| 16 x 16 x 16 | 0.66-0.75 | 0.69-0.70 | 0.55-0.56 | 0.53-0.54 |
+| 64 x 64 x 64 | 0.71-0.73 | 0.67-0.68 | 0.50 | 0.51 |
+| 128 x 128 x 128 | 0.59-0.63 | 0.67-0.68 | 0.51-0.52 | 0.51 |
+| 256 x 256 x 256 | 0.48-0.53 | 0.66-0.67 | 0.52-0.53 | 0.51 |
+| 512 x 512 x 512 | 0.36-0.39 | 0.61 | 0.54-0.55 | 0.51 |
+| 1,024 x 1,024 x 1,024 | 0.37-0.39 | 0.53-0.54 | 0.49-0.55 | 0.51-0.52 |
+| 4 x 1,024 x 1,024 | 0.59-0.70 | 0.53-0.60 | 0.57-0.71 | 0.56-0.64 |
+| 4 x 4,096 x 256 | 0.65-0.92 | 0.51-0.54 | 0.54-0.76 | 0.59-0.62 |
+| 64 x 30 x 64 | 0.89-0.92 | 0.88 | 0.62-0.63 | 0.62 |
+| 64 x 20 x 64 | 0.78-0.80 | 0.73-0.74 | 0.60-0.61 | 0.61 |
+| 5 x 64 x 64 | 0.79-0.84 | 0.77-0.79 | 0.65-0.66 | 0.64 |
+| 7 x 17 x 9 | 0.93-0.98 | 0.82-0.93 | 0.83-0.86 | 0.78-0.79 |
+
+- **f32 now runs at 45-52 GFLOP/s on N2 at every square size from 32**,
+  where it ran 37-38 at 64 and fell to 17-19 at 512 and 1,024. V3 reaches
+  48-50, and f64 runs at 20-26 on both (11-13 before).
+- **On the Apple M5 Pro**, in three local rounds at load average 20-22, f32
+  took 0.32-0.64 of its previous time at every square size from 16 to
+  1,024, at up to 123 GFLOP/s, and f64 0.43-0.74. The narrow f64 shapes,
+  memory-bound and dominated by the machine's load, ranged 0.71-1.60 at
+  4 x 1,024 x 1,024 over eight rounds and 0.45-1.20 at 4 x 4,096 x 256
+  over five; N2 and V3 took 0.54-0.76 at both.
+- **Shapes with columns left to scalar code gain least** (f32 64 x 30 x 64:
+  0.88-0.92). There the two scalar columns cost more than the 28 tiled
+  ones.
 
 ## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
 
