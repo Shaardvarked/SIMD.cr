@@ -868,19 +868,17 @@ module SIMD::ARM::NEON
     end
   end
 
-  def self.find_any_nibble_exact(haystack : Bytes, lo_lut : StaticArray(UInt8, 16), hi_lut : StaticArray(UInt8, 16), bitmap : StaticArray(UInt64, 4)) : Int32?
+  def self.find_any_nibble_exact(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
     return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < WIDTH
 
-    find_nibble_lut_exact(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe)
+    find_nibble_lut_exact(haystack, lo_lut, hi_lut)
   end
 
-  def self.find_any_nibble_verified(haystack : Bytes, lo_lut : StaticArray(UInt8, 16), hi_lut : StaticArray(UInt8, 16), bitmap : StaticArray(UInt64, 4)) : Int32?
+  def self.find_any_nibble_verified(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
     return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < WIDTH
 
     ptr = haystack.to_unsafe
     limit = (haystack.size & ~15).to_i64
-    lo_ptr = lo_lut.to_unsafe
-    hi_ptr = hi_lut.to_unsafe
     offset = 0_i64
     while offset < limit
       cur_offset = offset
@@ -905,7 +903,7 @@ module SIMD::ARM::NEON
            b.lo 1b
            2:"
               : "=&r"(next_offset), "=&r"(bits)
-              : "r"(ptr), "r"(limit), "r"(lo_ptr), "r"(hi_ptr), "r"(cur_offset)
+              : "r"(ptr), "r"(limit), "r"(lo_lut), "r"(hi_lut), "r"(cur_offset)
               : "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory"
               : "volatile")
       offset = next_offset
@@ -915,7 +913,7 @@ module SIMD::ARM::NEON
         lane = (bits.trailing_zeros_count >> 2).to_i32
         idx = offset.to_i32 + lane
         b = haystack.unsafe_fetch(idx)
-        return idx if (bitmap.unsafe_fetch((b >> 6).to_i32) & (1_u64 << (b & 63))) != 0_u64
+        return idx if (bitmap[(b >> 6).to_i32] & (1_u64 << (b & 63))) != 0_u64
         bits &= ~(0xf_u64 << (lane << 2))
       end
       offset += WIDTH.to_i64

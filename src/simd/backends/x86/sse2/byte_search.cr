@@ -278,13 +278,11 @@ module SIMD::X86::SSE2
   end
 
   @[TargetFeature("+ssse3")]
-  def self.find_any_nibble_exact_ssse3(haystack : Bytes, lo_lut : StaticArray(UInt8, 16), hi_lut : StaticArray(UInt8, 16), bitmap : StaticArray(UInt64, 4)) : Int32?
+  def self.find_any_nibble_exact_ssse3(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
     return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < WIDTH
 
     base = haystack.to_unsafe
     last = (haystack.size - WIDTH).to_u64
-    lo_ptr = lo_lut.to_unsafe
-    hi_ptr = hi_lut.to_unsafe
     mask_0f = 0x0f0f0f0f0f0f0f0f_u64
     if haystack.size < 2 * WIDTH
       # 16 to 31 bytes: the block at 0, then the block ending at the input's end
@@ -329,7 +327,7 @@ module SIMD::X86::SSE2
            xorl $$65535, $1
          1:"
               : "=&r"(head), "=&r"(tail)
-              : "r"(base), "r"(last), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f)
+              : "r"(base), "r"(last), "r"(lo_lut), "r"(hi_lut), "r"(mask_0f)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "cc", "memory"
               : "volatile")
       return head.trailing_zeros_count.to_i if head != 0_u32
@@ -374,7 +372,7 @@ module SIMD::X86::SSE2
          jmp 1b
        2:"
             : "=&r"(offset), "=&r"(bits)
-            : "r"(base), "r"(last), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f)
+            : "r"(base), "r"(last), "r"(lo_lut), "r"(hi_lut), "r"(mask_0f)
             : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "cc", "memory"
             : "volatile")
     return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
@@ -382,7 +380,7 @@ module SIMD::X86::SSE2
   end
 
   @[TargetFeature("+ssse3")]
-  def self.find_any_nibble_verified_ssse3(haystack : Bytes, lo_lut : StaticArray(UInt8, 16), hi_lut : StaticArray(UInt8, 16), bitmap : StaticArray(UInt64, 4)) : Int32?
+  def self.find_any_nibble_verified_ssse3(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
     return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < WIDTH
 
     # As find_any_nibble_exact_ssse3's loop, but a candidate byte is checked
@@ -391,8 +389,6 @@ module SIMD::X86::SSE2
     # block before it; its candidates there already failed and fail again.
     base = haystack.to_unsafe
     last = (haystack.size - WIDTH).to_u64
-    lo_ptr = lo_lut.to_unsafe
-    hi_ptr = hi_lut.to_unsafe
     mask_0f = 0x0f0f0f0f0f0f0f0f_u64
     start = 0_u64
     loop do
@@ -431,7 +427,7 @@ module SIMD::X86::SSE2
            jmp 1b
          2:"
               : "=&r"(offset), "=&r"(bits)
-              : "r"(base), "r"(last), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f), "r"(start)
+              : "r"(base), "r"(last), "r"(lo_lut), "r"(hi_lut), "r"(mask_0f), "r"(start)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "cc", "memory"
               : "volatile")
       return nil if bits == 0_u32
@@ -439,7 +435,7 @@ module SIMD::X86::SSE2
       while bits != 0_u32
         idx = offset.to_i + bits.trailing_zeros_count
         b = haystack.unsafe_fetch(idx)
-        return idx if (bitmap.unsafe_fetch((b >> 6).to_i32) & (1_u64 << (b & 63))) != 0_u64
+        return idx if (bitmap[(b >> 6).to_i32] & (1_u64 << (b & 63))) != 0_u64
         bits &= bits &- 1_u32
       end
       return nil if offset == last

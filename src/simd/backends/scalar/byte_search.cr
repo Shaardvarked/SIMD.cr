@@ -20,11 +20,11 @@ module SIMD::Scalar
     nil
   end
 
-  def self.find_any_of_bitmap(haystack : Bytes, bitmap : StaticArray(UInt64, 4), start : Int32 = 0) : Int32?
+  def self.find_any_of_bitmap(haystack : Bytes, bitmap : Pointer(UInt64), start : Int32 = 0) : Int32?
     i = start
     while i < haystack.size
       b = haystack.unsafe_fetch(i)
-      return i if (bitmap.unsafe_fetch((b >> 6).to_i32) & (1_u64 << (b & 63))) != 0_u64
+      return i if (bitmap[(b >> 6).to_i32] & (1_u64 << (b & 63))) != 0_u64
       i += 1
     end
     nil
@@ -34,7 +34,7 @@ module SIMD::Scalar
     return nil if haystack.empty? || needles.empty?
     bitmap = StaticArray(UInt64, 4).new(0_u64)
     needles.each { |b| bitmap[(b >> 6).to_i32] |= (1_u64 << (b & 63)) }
-    find_any_of_bitmap(haystack, bitmap)
+    find_any_of_bitmap(haystack, bitmap.to_unsafe)
   end
 
   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?

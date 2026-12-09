@@ -447,24 +447,24 @@ module SIMD
       case selected
       when .avx2?
         {% if flag?(:x86_64) %}
-          X86::AVX2.find_any_nibble_exact(haystack, lo_lut, hi_lut, bitmap)
+          X86::AVX2.find_any_nibble_exact(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap)
+          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
         {% end %}
       when .sse2?
         {% if flag?(:x86_64) %}
-          ssse3 ? X86::SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut, hi_lut, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
+          ssse3 ? X86::SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe) : Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap)
+          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
         {% end %}
       when .neon?
         {% if flag?(:aarch64) %}
-          ARM::NEON.find_any_nibble_exact(haystack, lo_lut, hi_lut, bitmap)
+          ARM::NEON.find_any_nibble_exact(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap)
+          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
         {% end %}
       else
-        Scalar.find_any_of_bitmap(haystack, bitmap)
+        Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
       end
     else
       lo_lut = StaticArray(UInt8, 16).new(0_u8)
@@ -478,24 +478,24 @@ module SIMD
       case selected
       when .avx2?
         {% if flag?(:x86_64) %}
-          X86::AVX2.find_any_nibble_verified(haystack, lo_lut, hi_lut, bitmap)
+          X86::AVX2.find_any_nibble_verified(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap)
+          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
         {% end %}
       when .sse2?
         {% if flag?(:x86_64) %}
-          ssse3 ? X86::SSE2.find_any_nibble_verified_ssse3(haystack, lo_lut, hi_lut, bitmap) : Scalar.find_any_of_bitmap(haystack, bitmap)
+          ssse3 ? X86::SSE2.find_any_nibble_verified_ssse3(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe) : Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap)
+          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
         {% end %}
       when .neon?
         {% if flag?(:aarch64) %}
-          ARM::NEON.find_any_nibble_verified(haystack, lo_lut, hi_lut, bitmap)
+          ARM::NEON.find_any_nibble_verified(haystack, lo_lut.to_unsafe, hi_lut.to_unsafe, bitmap.to_unsafe)
         {% else %}
-          Scalar.find_any_of_bitmap(haystack, bitmap)
+          Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
         {% end %}
       else
-        Scalar.find_any_of_bitmap(haystack, bitmap)
+        Scalar.find_any_of_bitmap(haystack, bitmap.to_unsafe)
       end
     end
   end

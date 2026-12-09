@@ -579,13 +579,11 @@ module SIMD::X86::AVX2
   end
 
   @[TargetFeature("+avx2")]
-  def self.find_any_nibble_exact(haystack : Bytes, lo_lut : StaticArray(UInt8, 16), hi_lut : StaticArray(UInt8, 16), bitmap : StaticArray(UInt64, 4)) : Int32?
+  def self.find_any_nibble_exact(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
     return SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut, hi_lut, bitmap) if haystack.size < WIDTH
 
     base = haystack.to_unsafe
     n = haystack.size.to_u64
-    lo_ptr = lo_lut.to_unsafe
-    hi_ptr = hi_lut.to_unsafe
     mask_0f = 0x0f_u64
     offset = 0_u64
     bits = 0_u64
@@ -797,14 +795,14 @@ module SIMD::X86::AVX2
        9:
          vzeroupper"
             : "=&r"(offset), "=&r"(bits), "=&r"(tmp)
-            : "r"(base), "r"(n), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f)
+            : "r"(base), "r"(n), "r"(lo_lut), "r"(hi_lut), "r"(mask_0f)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
   @[TargetFeature("+avx2")]
-  def self.find_any_nibble_verified(haystack : Bytes, lo_lut : StaticArray(UInt8, 16), hi_lut : StaticArray(UInt8, 16), bitmap : StaticArray(UInt64, 4)) : Int32?
+  def self.find_any_nibble_verified(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
     return SSE2.find_any_nibble_verified_ssse3(haystack, lo_lut, hi_lut, bitmap) if haystack.size < WIDTH
 
     # One 32-byte block per step (label 1), the block ending at the input's end
@@ -813,8 +811,6 @@ module SIMD::X86::AVX2
     # passes, so there is no scalar tail.
     base = haystack.to_unsafe
     last = (haystack.size - WIDTH).to_u64
-    lo_ptr = lo_lut.to_unsafe
-    hi_ptr = hi_lut.to_unsafe
     mask_0f = 0x0f_u64
     start = 0_u64
     loop do
@@ -850,7 +846,7 @@ module SIMD::X86::AVX2
          2:
            vzeroupper"
               : "=&r"(offset), "=&r"(bits)
-              : "r"(base), "r"(last), "r"(lo_ptr), "r"(hi_ptr), "r"(mask_0f), "r"(start)
+              : "r"(base), "r"(last), "r"(lo_lut), "r"(hi_lut), "r"(mask_0f), "r"(start)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
               : "volatile")
       return nil if bits == 0_u32
@@ -858,7 +854,7 @@ module SIMD::X86::AVX2
       while bits != 0_u32
         idx = offset.to_i + bits.trailing_zeros_count
         b = haystack.unsafe_fetch(idx)
-        return idx if (bitmap.unsafe_fetch((b >> 6).to_i32) & (1_u64 << (b & 63))) != 0_u64
+        return idx if (bitmap[(b >> 6).to_i32] & (1_u64 << (b & 63))) != 0_u64
         bits &= bits &- 1_u32
       end
       return nil if offset == last
