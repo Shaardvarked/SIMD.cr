@@ -680,6 +680,53 @@ after over before:
   mask one column too wide fails two examples and writes into the guard
   page.
 
+## x86 gemm: one-row kernels with 8, 4 or 2 accumulators
+
+The rows past the last group of four, and every row when m is below four,
+ran one vector of columns per call: AVX-512 1 x 16 (f32) and 1 x 8 (f64),
+AVX2 1 x 8 and 1 x 4. One accumulator waits out the FMA latency at every
+step of k. New kernels keep 8, 4 or 2 vectors, one accumulator each:
+AVX-512 1 x 128, 1 x 64 and 1 x 32 f32 and 1 x 64, 1 x 32 and 1 x 16 f64,
+and AVX2 with FMA half those widths. A row runs the widest that fits, then
+the one-vector and masked kernels. Each column still adds its products in
+k order, so the results are the same bits.
+
+Run 48217217098 and its rerun (`scratch/gemm-x86-rows`, never lands), 12
+jobs with five alternating rounds each: seven Zen 4, two Xeon 6975P-C and
+one each of Zen 3, Zen 5 and Ice Lake (Xeon 8370C). `Auto`'s time after
+over before:
+
+| Shape (m x n x k) | Zen 3 | Zen 4 | Zen 5 | Ice Lake | Xeon 6975P-C |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| f32 1 x 64 x 64 | 0.29-0.32 | 0.42-0.56 | 0.44-0.49 | 0.53-0.61 | 0.33-0.47 |
+| f32 1 x 1024 x 1024 | 0.22-0.23 | 0.33-0.37 | 0.44-0.48 | 0.85-0.87 | 0.68-0.80 |
+| f32 2 x 512 x 512 | 0.32-0.33 | 0.39-0.42 | 0.55-0.57 | 0.57-1.00 | 0.45-0.53 |
+| f32 3 x 128 x 128 | 0.30-0.33 | 0.52-0.58 | 0.37-0.39 | 0.50-0.54 | 0.37-0.40 |
+| f32 7 x 200 x 64 | 0.47-0.50 | 0.56-0.77 | 0.56-0.58 | 0.67-0.76 | 0.57-0.67 |
+| f64 1 x 64 x 64 | 0.24-0.26 | 0.38-0.59 | 0.30-0.31 | 0.49-0.52 | 0.34-0.35 |
+| f64 2 x 512 x 512 | 0.20-0.21 | 0.28-0.29 | 0.44-0.51 | 0.94-0.98 | 0.61-0.78 |
+| f64 3 x 47 x 64 | 0.46-0.48 | 0.69-0.97 | 0.65-0.68 | 0.84-0.96 | 0.64-0.74 |
+
+- **Zen 5 runs f32 3 x 128 x 128 at 146-151 GFLOP/s**, from 56-57, and Zen
+  3 f32 1 x 1024 x 1024 at 23-24, from 5.
+- **Explicit `AVX2` on the AVX-512 machines took 0.18-0.36** at f32 1 x 64
+  x 64, 3 x 128 x 128 and 2 x 512 x 512 on Zen 4 and Zen 5.
+- **Same bits:** a hash of C over 1,920 calls (m 1-7, n 1-200, k 1-70,
+  f32 and f64, two alpha/beta pairs) matched the old code under `Auto`,
+  `AVX512`, `AVX2`, `SSE2` and `Scalar` on all 12 jobs. The linalg spec
+  passed in debug and release on every job.
+- **Shapes without such rows hold:** 128 x 128 x 128 has job medians of
+  0.98-1.02.
+- **Eight accumulators or four:** both runs also timed 4 and 2. In job
+  medians at f32 1 x 1024 x 1024, the AMD cores do better with eight: Zen
+  3 0.23 against 0.35, Zen 4 0.34-0.36 against 0.46-0.47. The Intel cores'
+  AVX-512 does better with four where B's rows are 4 KiB apart: the Xeon
+  6975P-C 0.69 and 0.78 against 0.63 and 0.64, Ice Lake 0.86 against 0.81.
+  AVX2's eight 32-byte accumulators read as much of each row as AVX-512's
+  four and ran as fast on the Xeon.
+- **Ice Lake gained nothing at 1 x 1000 x 256** (f32 0.90-1.04, f64
+  0.94-1.05): it runs f64 there at 7-8 GFLOP/s either way.
+
 ## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
 
 These numbers come from GitHub's `ubuntu-latest` runners, not the machine

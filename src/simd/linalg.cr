@@ -700,6 +700,42 @@ module SIMD::LinAlg
           end
         end
       {% end %}
+      {% if flag?(:x86_64) %}
+        # AVX-512, and AVX2 with FMA, run a row 8, 4 or 2 vectors at a time,
+        # one accumulator each: a single accumulator waits out the FMA
+        # latency at every step of k. The one-vector and masked kernels
+        # below take the columns left.
+        while tier == TIER_AVX512_FMA && j + 32 <= j_end
+          params[0] = a_row.address
+          params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+          params[4] = (c_row + j.to_i64).address
+          if j + 128 <= j_end
+            SIMD::X86::LinAlg.gemm_1x128_f32_avx512_fma(params, ab)
+            j += 128
+          elsif j + 64 <= j_end
+            SIMD::X86::LinAlg.gemm_1x64_f32_avx512_fma(params, ab)
+            j += 64
+          else
+            SIMD::X86::LinAlg.gemm_1x32_f32_avx512_fma(params, ab)
+            j += 32
+          end
+        end
+        while tier == TIER_AVX2_FMA && j + 16 <= j_end
+          params[0] = a_row.address
+          params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+          params[4] = (c_row + j.to_i64).address
+          if j + 64 <= j_end
+            SIMD::X86::LinAlg.gemm_1x64_f32_avx2_fma(params, ab)
+            j += 64
+          elsif j + 32 <= j_end
+            SIMD::X86::LinAlg.gemm_1x32_f32_avx2_fma(params, ab)
+            j += 32
+          else
+            SIMD::X86::LinAlg.gemm_1x16_f32_avx2_fma(params, ab)
+            j += 16
+          end
+        end
+      {% end %}
       while j + w <= j_end
         params[0] = a_row.address
         params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
@@ -788,6 +824,42 @@ module SIMD::LinAlg
           params[4] = (c_row + j.to_i64).address
           SIMD::ARM::NEONLinAlg.gemm_1x16_f64_neon(params, ab)
           j += 16
+        end
+      {% end %}
+      {% if flag?(:x86_64) %}
+        # AVX-512, and AVX2 with FMA, run a row 8, 4 or 2 vectors at a time,
+        # one accumulator each: a single accumulator waits out the FMA
+        # latency at every step of k. The one-vector and masked kernels
+        # below take the columns left.
+        while tier == TIER_AVX512_FMA && j + 16 <= j_end
+          params[0] = a_row.address
+          params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+          params[4] = (c_row + j.to_i64).address
+          if j + 64 <= j_end
+            SIMD::X86::LinAlg.gemm_1x64_f64_avx512_fma(params, ab)
+            j += 64
+          elsif j + 32 <= j_end
+            SIMD::X86::LinAlg.gemm_1x32_f64_avx512_fma(params, ab)
+            j += 32
+          else
+            SIMD::X86::LinAlg.gemm_1x16_f64_avx512_fma(params, ab)
+            j += 16
+          end
+        end
+        while tier == TIER_AVX2_FMA && j + 8 <= j_end
+          params[0] = a_row.address
+          params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+          params[4] = (c_row + j.to_i64).address
+          if j + 32 <= j_end
+            SIMD::X86::LinAlg.gemm_1x32_f64_avx2_fma(params, ab)
+            j += 32
+          elsif j + 16 <= j_end
+            SIMD::X86::LinAlg.gemm_1x16_f64_avx2_fma(params, ab)
+            j += 16
+          else
+            SIMD::X86::LinAlg.gemm_1x8_f64_avx2_fma(params, ab)
+            j += 8
+          end
         end
       {% end %}
       while j + w <= j_end

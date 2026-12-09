@@ -407,6 +407,169 @@ module SIMD::X86::LinAlg
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
   end
 
+  # One row by 128 columns in 8 accumulators, so 8 FMA chains run at
+  # once; each column still adds its products in k order.
+  @[TargetFeature("+avx512f,+fma")]
+  def self.gemm_1x128_f32_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($4), $0
+         movq 16($4), $1
+         movq 24($4), $2
+         movq 48($4), $3
+         vxorps %zmm0, %zmm0, %zmm0
+         vxorps %zmm1, %zmm1, %zmm1
+         vxorps %zmm2, %zmm2, %zmm2
+         vxorps %zmm3, %zmm3, %zmm3
+         vxorps %zmm4, %zmm4, %zmm4
+         vxorps %zmm5, %zmm5, %zmm5
+         vxorps %zmm6, %zmm6, %zmm6
+         vxorps %zmm7, %zmm7, %zmm7
+         1:
+         vbroadcastss ($0), %zmm15
+         vfmadd231ps 0($1), %zmm15, %zmm0
+         vfmadd231ps 64($1), %zmm15, %zmm1
+         vfmadd231ps 128($1), %zmm15, %zmm2
+         vfmadd231ps 192($1), %zmm15, %zmm3
+         vfmadd231ps 256($1), %zmm15, %zmm4
+         vfmadd231ps 320($1), %zmm15, %zmm5
+         vfmadd231ps 384($1), %zmm15, %zmm6
+         vfmadd231ps 448($1), %zmm15, %zmm7
+         addq $$4, $0
+         addq $2, $1
+         decq $3
+         jnz 1b
+         vbroadcastss 0($5), %zmm15
+         vmulps %zmm15, %zmm0, %zmm0
+         vmulps %zmm15, %zmm1, %zmm1
+         vmulps %zmm15, %zmm2, %zmm2
+         vmulps %zmm15, %zmm3, %zmm3
+         vmulps %zmm15, %zmm4, %zmm4
+         vmulps %zmm15, %zmm5, %zmm5
+         vmulps %zmm15, %zmm6, %zmm6
+         vmulps %zmm15, %zmm7, %zmm7
+         movq 32($4), $0
+         movq 56($4), $3
+         testq $3, $3
+         jz 2f
+         vbroadcastss 4($5), %zmm15
+         vfmadd231ps 0($0), %zmm15, %zmm0
+         vfmadd231ps 64($0), %zmm15, %zmm1
+         vfmadd231ps 128($0), %zmm15, %zmm2
+         vfmadd231ps 192($0), %zmm15, %zmm3
+         vfmadd231ps 256($0), %zmm15, %zmm4
+         vfmadd231ps 320($0), %zmm15, %zmm5
+         vfmadd231ps 384($0), %zmm15, %zmm6
+         vfmadd231ps 448($0), %zmm15, %zmm7
+         2:
+         vmovups %zmm0, 0($0)
+         vmovups %zmm1, 64($0)
+         vmovups %zmm2, 128($0)
+         vmovups %zmm3, 192($0)
+         vmovups %zmm4, 256($0)
+         vmovups %zmm5, 320($0)
+         vmovups %zmm6, 384($0)
+         vmovups %zmm7, 448($0)
+         vzeroupper"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+  end
+
+  # One row by 64 columns in 4 accumulators, so 4 FMA chains run at
+  # once; each column still adds its products in k order.
+  @[TargetFeature("+avx512f,+fma")]
+  def self.gemm_1x64_f32_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($4), $0
+         movq 16($4), $1
+         movq 24($4), $2
+         movq 48($4), $3
+         vxorps %zmm0, %zmm0, %zmm0
+         vxorps %zmm1, %zmm1, %zmm1
+         vxorps %zmm2, %zmm2, %zmm2
+         vxorps %zmm3, %zmm3, %zmm3
+         1:
+         vbroadcastss ($0), %zmm15
+         vfmadd231ps 0($1), %zmm15, %zmm0
+         vfmadd231ps 64($1), %zmm15, %zmm1
+         vfmadd231ps 128($1), %zmm15, %zmm2
+         vfmadd231ps 192($1), %zmm15, %zmm3
+         addq $$4, $0
+         addq $2, $1
+         decq $3
+         jnz 1b
+         vbroadcastss 0($5), %zmm15
+         vmulps %zmm15, %zmm0, %zmm0
+         vmulps %zmm15, %zmm1, %zmm1
+         vmulps %zmm15, %zmm2, %zmm2
+         vmulps %zmm15, %zmm3, %zmm3
+         movq 32($4), $0
+         movq 56($4), $3
+         testq $3, $3
+         jz 2f
+         vbroadcastss 4($5), %zmm15
+         vfmadd231ps 0($0), %zmm15, %zmm0
+         vfmadd231ps 64($0), %zmm15, %zmm1
+         vfmadd231ps 128($0), %zmm15, %zmm2
+         vfmadd231ps 192($0), %zmm15, %zmm3
+         2:
+         vmovups %zmm0, 0($0)
+         vmovups %zmm1, 64($0)
+         vmovups %zmm2, 128($0)
+         vmovups %zmm3, 192($0)
+         vzeroupper"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+  end
+
+  # One row by 32 columns in 2 accumulators, so 2 FMA chains run at
+  # once; each column still adds its products in k order.
+  @[TargetFeature("+avx512f,+fma")]
+  def self.gemm_1x32_f32_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($4), $0
+         movq 16($4), $1
+         movq 24($4), $2
+         movq 48($4), $3
+         vxorps %zmm0, %zmm0, %zmm0
+         vxorps %zmm1, %zmm1, %zmm1
+         1:
+         vbroadcastss ($0), %zmm15
+         vfmadd231ps 0($1), %zmm15, %zmm0
+         vfmadd231ps 64($1), %zmm15, %zmm1
+         addq $$4, $0
+         addq $2, $1
+         decq $3
+         jnz 1b
+         vbroadcastss 0($5), %zmm15
+         vmulps %zmm15, %zmm0, %zmm0
+         vmulps %zmm15, %zmm1, %zmm1
+         movq 32($4), $0
+         movq 56($4), $3
+         testq $3, $3
+         jz 2f
+         vbroadcastss 4($5), %zmm15
+         vfmadd231ps 0($0), %zmm15, %zmm0
+         vfmadd231ps 64($0), %zmm15, %zmm1
+         2:
+         vmovups %zmm0, 0($0)
+         vmovups %zmm1, 64($0)
+         vzeroupper"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+  end
+
   # One row by up to 16 columns, under the column mask in params[8].
   @[TargetFeature("+avx512f,+fma")]
   def self.gemm_1x16_f32_avx512_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
@@ -669,6 +832,169 @@ module SIMD::X86::LinAlg
          vfmadd231pd %zmm2, %zmm1, %zmm0
          2:
          vmovupd %zmm0, 0($0)
+         vzeroupper"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+  end
+
+  # One row by 64 columns in 8 accumulators, so 8 FMA chains run at
+  # once; each column still adds its products in k order.
+  @[TargetFeature("+avx512f,+fma")]
+  def self.gemm_1x64_f64_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($4), $0
+         movq 16($4), $1
+         movq 24($4), $2
+         movq 48($4), $3
+         vxorpd %zmm0, %zmm0, %zmm0
+         vxorpd %zmm1, %zmm1, %zmm1
+         vxorpd %zmm2, %zmm2, %zmm2
+         vxorpd %zmm3, %zmm3, %zmm3
+         vxorpd %zmm4, %zmm4, %zmm4
+         vxorpd %zmm5, %zmm5, %zmm5
+         vxorpd %zmm6, %zmm6, %zmm6
+         vxorpd %zmm7, %zmm7, %zmm7
+         1:
+         vbroadcastsd ($0), %zmm15
+         vfmadd231pd 0($1), %zmm15, %zmm0
+         vfmadd231pd 64($1), %zmm15, %zmm1
+         vfmadd231pd 128($1), %zmm15, %zmm2
+         vfmadd231pd 192($1), %zmm15, %zmm3
+         vfmadd231pd 256($1), %zmm15, %zmm4
+         vfmadd231pd 320($1), %zmm15, %zmm5
+         vfmadd231pd 384($1), %zmm15, %zmm6
+         vfmadd231pd 448($1), %zmm15, %zmm7
+         addq $$8, $0
+         addq $2, $1
+         decq $3
+         jnz 1b
+         vbroadcastsd 0($5), %zmm15
+         vmulpd %zmm15, %zmm0, %zmm0
+         vmulpd %zmm15, %zmm1, %zmm1
+         vmulpd %zmm15, %zmm2, %zmm2
+         vmulpd %zmm15, %zmm3, %zmm3
+         vmulpd %zmm15, %zmm4, %zmm4
+         vmulpd %zmm15, %zmm5, %zmm5
+         vmulpd %zmm15, %zmm6, %zmm6
+         vmulpd %zmm15, %zmm7, %zmm7
+         movq 32($4), $0
+         movq 56($4), $3
+         testq $3, $3
+         jz 2f
+         vbroadcastsd 8($5), %zmm15
+         vfmadd231pd 0($0), %zmm15, %zmm0
+         vfmadd231pd 64($0), %zmm15, %zmm1
+         vfmadd231pd 128($0), %zmm15, %zmm2
+         vfmadd231pd 192($0), %zmm15, %zmm3
+         vfmadd231pd 256($0), %zmm15, %zmm4
+         vfmadd231pd 320($0), %zmm15, %zmm5
+         vfmadd231pd 384($0), %zmm15, %zmm6
+         vfmadd231pd 448($0), %zmm15, %zmm7
+         2:
+         vmovupd %zmm0, 0($0)
+         vmovupd %zmm1, 64($0)
+         vmovupd %zmm2, 128($0)
+         vmovupd %zmm3, 192($0)
+         vmovupd %zmm4, 256($0)
+         vmovupd %zmm5, 320($0)
+         vmovupd %zmm6, 384($0)
+         vmovupd %zmm7, 448($0)
+         vzeroupper"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+  end
+
+  # One row by 32 columns in 4 accumulators, so 4 FMA chains run at
+  # once; each column still adds its products in k order.
+  @[TargetFeature("+avx512f,+fma")]
+  def self.gemm_1x32_f64_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($4), $0
+         movq 16($4), $1
+         movq 24($4), $2
+         movq 48($4), $3
+         vxorpd %zmm0, %zmm0, %zmm0
+         vxorpd %zmm1, %zmm1, %zmm1
+         vxorpd %zmm2, %zmm2, %zmm2
+         vxorpd %zmm3, %zmm3, %zmm3
+         1:
+         vbroadcastsd ($0), %zmm15
+         vfmadd231pd 0($1), %zmm15, %zmm0
+         vfmadd231pd 64($1), %zmm15, %zmm1
+         vfmadd231pd 128($1), %zmm15, %zmm2
+         vfmadd231pd 192($1), %zmm15, %zmm3
+         addq $$8, $0
+         addq $2, $1
+         decq $3
+         jnz 1b
+         vbroadcastsd 0($5), %zmm15
+         vmulpd %zmm15, %zmm0, %zmm0
+         vmulpd %zmm15, %zmm1, %zmm1
+         vmulpd %zmm15, %zmm2, %zmm2
+         vmulpd %zmm15, %zmm3, %zmm3
+         movq 32($4), $0
+         movq 56($4), $3
+         testq $3, $3
+         jz 2f
+         vbroadcastsd 8($5), %zmm15
+         vfmadd231pd 0($0), %zmm15, %zmm0
+         vfmadd231pd 64($0), %zmm15, %zmm1
+         vfmadd231pd 128($0), %zmm15, %zmm2
+         vfmadd231pd 192($0), %zmm15, %zmm3
+         2:
+         vmovupd %zmm0, 0($0)
+         vmovupd %zmm1, 64($0)
+         vmovupd %zmm2, 128($0)
+         vmovupd %zmm3, 192($0)
+         vzeroupper"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+  end
+
+  # One row by 16 columns in 2 accumulators, so 2 FMA chains run at
+  # once; each column still adds its products in k order.
+  @[TargetFeature("+avx512f,+fma")]
+  def self.gemm_1x16_f64_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($4), $0
+         movq 16($4), $1
+         movq 24($4), $2
+         movq 48($4), $3
+         vxorpd %zmm0, %zmm0, %zmm0
+         vxorpd %zmm1, %zmm1, %zmm1
+         1:
+         vbroadcastsd ($0), %zmm15
+         vfmadd231pd 0($1), %zmm15, %zmm0
+         vfmadd231pd 64($1), %zmm15, %zmm1
+         addq $$8, $0
+         addq $2, $1
+         decq $3
+         jnz 1b
+         vbroadcastsd 0($5), %zmm15
+         vmulpd %zmm15, %zmm0, %zmm0
+         vmulpd %zmm15, %zmm1, %zmm1
+         movq 32($4), $0
+         movq 56($4), $3
+         testq $3, $3
+         jz 2f
+         vbroadcastsd 8($5), %zmm15
+         vfmadd231pd 0($0), %zmm15, %zmm0
+         vfmadd231pd 64($0), %zmm15, %zmm1
+         2:
+         vmovupd %zmm0, 0($0)
+         vmovupd %zmm1, 64($0)
          vzeroupper"
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
