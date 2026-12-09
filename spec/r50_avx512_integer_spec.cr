@@ -204,8 +204,8 @@ module SIMD::X86::GeneratedFamily
   end
 
   {% if flag?(:x86_64) %}
-    # UInt16 and UInt32 :minmax exist only above SSE2, so these are kernels,
-    # not families; the AVX-512 kernel is checked against the AVX2 kernel.
+    # UInt16 and UInt32 :minmax need AVX2 or AVX-512 (SSE2 and SSE4.1 reject it), so these are
+    # kernels, not families; the AVX-512 kernel is checked against the AVX2 kernel.
     {% for cfg in [{UInt16, "Slice(UInt16)", "u16"}, {UInt32, "Slice(UInt32)", "u32"}] %}
       {% for isa in [:avx2, :avx512] %}
         SIMD::KernelCompiler.compile :r50_minmax_{{cfg[2].id}}_{{isa.id}}, {{isa}}, params: {dst: {{cfg[1].id}}, input: {{cfg[1].id}}, lo: {{cfg[0]}}, hi: {{cfg[0]}}, yes: {{cfg[1].id}}, no: {{cfg[1].id}}}, element_type: {{cfg[0]}}, range_lowering: :minmax do
@@ -219,8 +219,9 @@ module SIMD::X86::GeneratedFamily
     {% end %}
   {% end %}
 
-  # Register pressure: the pressure-estimate spec's largest graphs that keep the vector sum and
-  # the smallest that fall back to the per-block widening loop.
+  # Register pressure on SSE2/AVX2: for 32-bit, the largest graphs that keep the vector sum and
+  # the smallest that fall back to the per-block widening loop. The 16-bit pairs sit one graph
+  # below their boundary, so both keep the vector sum; r41_pair_bias_spec.cr tests that boundary.
   {% for cfg in [{UInt32, "u32", 14, 14, true}, {Int32, "i32", 12, 13, false}, {Int16, "i16", 11, 12, false}, {UInt16, "u16", 10, 11, false}] %}
     {% type = cfg[0] %}{% tag = cfg[1] %}
     {% for side in [{"fit", cfg[2], false}, {"edge", cfg[3], cfg[4]}] %}

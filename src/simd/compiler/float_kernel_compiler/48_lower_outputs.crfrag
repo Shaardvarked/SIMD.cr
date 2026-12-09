@@ -258,7 +258,8 @@
     # that minimum. Default minimums, measured on Granite Rapids:
     # one element for sums and dots (1.6-2.3x over
     # the scalar remainder); four for a store that converts to integers or
-    # loads integers (1.1-1.5x); none for counts and for other stores, where
+    # loads another type (integers, or Float32 in a Float64 graph; 1.1-1.5x);
+    # none for counts and for other stores, where
     # LLVM's vectorized remainder loop is as fast and the tail's checks cost
     # 7-11% at exact multiples of the block.
     {% tail_converts = store_op != "" && store_op != "store" && !stype["dst"].starts_with?("Float") %}

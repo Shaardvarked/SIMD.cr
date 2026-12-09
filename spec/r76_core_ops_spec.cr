@@ -5,7 +5,7 @@ require "file_utils"
 # The DSL ops bit_and_not, neg_wrap and abs_wrap, and mask_xor in float
 # graphs (float_kernel_compiler).
 module R76Kernels
-  # --- bit_and_not (a & ~b, non-commutative) across all 6 integer types ---
+  # --- bit_and_not (a & ~b, non-commutative) across the 8- to 32-bit integer types ---
   SIMD::KernelCompiler.compile_family :u8_bit_and_not,
     params: {dst: Bytes, input: Bytes, src_b: Bytes},
     masked_tail: 1,
@@ -91,7 +91,7 @@ module R76Kernels
     store(:dst, r2)
   end
 
-  # --- neg_wrap (0 &- a) across all 6 integer types ---
+  # --- neg_wrap (0 &- a) across the 8- to 32-bit integer types ---
   SIMD::KernelCompiler.compile_family :u8_neg_wrap,
     params: {dst: Bytes, input: Bytes},
     masked_tail: 1,
@@ -159,7 +159,7 @@ module R76Kernels
     store(:dst, s2)
   end
 
-  # --- abs_wrap (signed only: Int8, Int16, Int32) ---
+  # --- abs_wrap (signed only; Int8, Int16 and Int32 here, Int64 not covered) ---
   SIMD::KernelCompiler.compile_family :i8_abs_wrap,
     params: {dst: Slice(Int8), input: Slice(Int8)},
     masked_tail: 1,

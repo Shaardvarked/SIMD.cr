@@ -31,7 +31,7 @@ module R44R72GuardKernels
     dot_float(d, d)
   end
 
-  # Converting loads (Bytes/Int16/UInt16/Int32 -> Float32) and store_sat / store_round.
+  # Converting loads (Bytes/Int16/UInt16 -> Float32) and store_sat.
   SIMD::KernelCompiler.compile_family :r48_pixel_sat,
     params: {dst: Bytes, input: Bytes, gain: Float32, bias: Float32}, element_type: Float32 do
     x = load(:input)
@@ -107,7 +107,7 @@ module R44R72GuardKernels
     sum_float(r)
   end
 
-  # Int8 and u8 x i8 VNNI dot + Int8 saturating store.
+  # Int8 and u8 x i8 VNNI dot + Int8 saturating add and store.
   SIMD::KernelCompiler.compile_family :r58_i8_dot,
     params: {input: Slice(Int8), src_b: Slice(Int8)}, element_type: Int8 do
     x = load(:input)

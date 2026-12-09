@@ -1,4 +1,4 @@
-        # x86 lowering chain, continued: per-lane variable shifts and the logical bit-ops.
+        # x86 lowering chain, continued: per-lane variable shifts, constant and variable rotates, lzcnt and tzcnt.
         # reads: a, avx512, b, d, element_bytes, instructions, isa, mov_a, node, op, pand_op,
         #   pandn_op, por_op, prefix, pxor_op, scratch, scratch2, shuf_regs, sse41, zero
         # emits: (none)

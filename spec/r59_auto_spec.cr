@@ -3,8 +3,8 @@ require "../src/simd/compiler"
 
 # Auto routes short integer inputs differently on AVX-512 hosts (match
 # terminals to the masked AVX-512 kernel from 6 elements, byte reductions to
-# SSE2 below 128, byte dots below 64, wider reductions to AVX2 from one
-# 512-bit block to 128 elements, u8 x i8 dots to AVX512-VNNI from 16). Each
+# SSE2 below 128, byte dots below 64, u8 x i8 dots to AVX512-VNNI from 16;
+# wider reductions take AVX-512 at every length). Each
 # family's Auto result must equal its Scalar backend at every length 0-300
 # and around the route boundaries, at offsets 0-3 into buffers whose
 # elements past the end match the search and are extreme values, so a read

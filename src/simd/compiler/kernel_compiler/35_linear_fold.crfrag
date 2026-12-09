@@ -9,7 +9,8 @@
     # positive terms added and negative terms subtracted. The rewrite is kept
     # only when it leaves strictly fewer live add/sub operations and no more
     # simultaneously live values; otherwise the authored graph is used
-    # unchanged. Exact for every element type. `fold_linear: false` opts out.
+    # unchanged. Exact for 8-, 16- and 32-bit elements; 64-bit graphs are
+    # never folded. `fold_linear: false` opts out.
     {% if fold_linear && element_bytes < 8 %}
       {% lin_bits = element_bytes * 8 %}
       {% lin_mod = 1_i64 << lin_bits %}

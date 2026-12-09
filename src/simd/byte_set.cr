@@ -1,7 +1,7 @@
 module SIMD
   # A set of bytes prepared for repeated `SIMD.find_any_of` searches. Building
   # it does the work `find_any_of(haystack, needles)` repeats on every call:
-  # the distinct bytes, a 256-bit membership bitmap and, for five or more
+  # the distinct bytes, a 256-bit membership bitmap and, for 5 to 255
   # distinct bytes, the two 16-byte nibble tables its kernels read. A scanner
   # that looks for the same bytes many times builds the set once.
   #

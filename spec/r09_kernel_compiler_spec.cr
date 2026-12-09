@@ -166,7 +166,7 @@ describe "unified UInt16 kernel compiler" do
       [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
         next unless SIMD::CPU.supported?(backend)
         dst = Slice(UInt16).new(input.size)
-        # Every value must fail both singleton range predicates.
+        # No value is in both singleton ranges ({0} and {65535}), so :and matches nothing.
         r09_word_call(backend, :and, dst, input, {0_u16, 0_u16, 65535_u16, 65535_u16}, yes, no).should be_nil
         dst.all? { |x| x == 0xfffe_u16 }.should be_true
       end

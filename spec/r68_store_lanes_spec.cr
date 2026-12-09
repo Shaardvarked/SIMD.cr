@@ -11,8 +11,8 @@ require "./support/guard_page"
 # interleaving kernel turns off) and must match its scalar projection in
 # every destination and result, over plane lengths 0-300 and longer, at
 # offsets into buffers whose elements past the end are extreme values, and
-# must not write past any destination. Every zmm and k register is set to
-# all-ones before each call.
+# must not write past any destination. zmm0-zmm31 and k1-k3 (xmm0-xmm15
+# without AVX-512) are set to all-ones before each call.
 module R68Kernels
   macro g(name, params, element_type, sse2 = true, &block)
     {% for isa in (sse2 ? [:sse2, :sse41, :avx2, :avx512] : [:sse41, :avx2, :avx512]) %}
@@ -88,7 +88,6 @@ module R68Kernels
     a = load(:src_a)
     store_lanes(:dst, r, g, b, a)
   end
-  # 32-bit pairs, triples and quads.
   # An interleaved pair, a plain sum plane and a widening sum of it.
   SIMD::KernelCompiler.compile :mixed_ref, :sse2, scalar_only: true, params: {dst: Bytes, dst_s: Bytes, input: Bytes, src_b: Bytes}, element_type: UInt8 do
     a = load(:input)
@@ -108,6 +107,7 @@ module R68Kernels
       sum_widen(s)
     end
   {% end %}
+  # 32-bit pairs, triples and quads.
   g :p2d, {dst: Slice(UInt32), input: Slice(UInt32), src_b: Slice(UInt32)}, UInt32 do
     a = load(:input)
     b = load(:src_b)

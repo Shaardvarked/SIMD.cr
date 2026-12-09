@@ -241,7 +241,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
 
   describe "non-ASCII UTF-8 bytes inside strings" do
     it "never misclassifies 0x80..0xFF UTF-8 sequences as structural or control characters" do
-      # Includes 2-byte (é, ñ, Ω), 3-byte (日本語, €, —), and 4-byte (🚀, 𝄞) UTF-8 chars
+      # Includes 2-byte (é, ï, Ω), 3-byte (日本語, €, —), and 4-byte (🚀, 𝄞) UTF-8 chars
       # covering high bytes across 0x80..0xF4, including low nibbles matching 0x09,0x0A,0x0C,0x0D,0x0B.
       utf8_payload = "café naïve Ω 日本語 € — 🚀 𝄞 𐍈 \u{0080}\u{00A0}\u{07FF}\u{0800}\u{FFFF}\u{10FFFF}"
       (0..65).each do |pad|
@@ -263,7 +263,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
         (" " * 64) + "\"abc",               # opening quote in < 64B tail
         "{\"k\":\"" + ("a" * 58),           # exact 64 bytes, unclosed
         "{\"k\":\"" + ("a" * 59),           # 65 bytes (tail = 1), unclosed
-        "{\"k\":\"" + ("a" * 120) + "\\\"", # > 128 bytes, ends with escaped quote
+        "{\"k\":\"" + ("a" * 120) + "\\\"", # exactly 128 bytes, ends with escaped quote
       ]
 
       unclosed_cases.each do |s|

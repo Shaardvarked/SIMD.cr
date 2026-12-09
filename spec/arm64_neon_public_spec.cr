@@ -163,7 +163,7 @@ describe "direct public SIMD.* NEON parity" do
             aliased.should eq(ref)
           end
 
-          # Invalid bound detection at first, middle, and tail positions with zero writes to dst
+          # Invalid bound detection at the last position (n - 1) with zero writes to dst
           [1, 5, 16, 17, 35].each do |n|
             vals = Slice({{type}}).new(n, {{type}}.new!(5))
             lo = Slice({{type}}).new(n, {{type}}.new!(1))

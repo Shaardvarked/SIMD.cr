@@ -433,8 +433,8 @@ module SIMD
   # :nodoc: find_any_of's selection for `count` distinct needles, with
   # `bitmap` and the first 16 of them (`uniq`) built by
   # `ByteSet.build_bitmap`. The nibble tables `lo` and `hi` are built here
-  # from `needles`, only where a nibble kernel runs; `nil` means they are
-  # built (a `ByteSet`'s).
+  # from `needles` on every path except SVE2's; `nil` means they are
+  # already built (a `ByteSet`'s).
   private def self.find_any_of_built(haystack : Bytes, count : Int32, uniq : Pointer(UInt8), bitmap : Pointer(UInt64),
                                      lo : Pointer(UInt8), hi : Pointer(UInt8), needles : Bytes?, backend : Backend) : Int32?
     return find_byte(haystack, uniq[0], backend: backend) if count == 1

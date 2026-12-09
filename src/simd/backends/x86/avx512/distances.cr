@@ -117,7 +117,7 @@ module SIMD::X86::Distances
     {inter, uni}
   end
 
-  # --- hamming_bytes: AVX-512BW (+POPCNT and SWAR), AVX2 (+POPCNT and SWAR), SSE2 (+POPCNT and SWAR) ---
+  # --- hamming_bytes: AVX-512BW (+POPCNT and SWAR); AVX2 and SSE2 in avx2/, sse2/ ---
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+popcnt")]
   def self.hamming_bytes_avx512_popcnt(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64) : UInt64
@@ -401,7 +401,7 @@ module SIMD::X86::Distances
   end
 
   # ---------------------------------------------------------------------------
-  # Float32 fused 3-accumulator cosine parts {dot, norm_a_sq, norm_b_sq}
+  # Float32 fused cosine parts {dot, norm_a_sq, norm_b_sq}, two accumulators each
   # Widens Float32 loads to Float64 before accumulation to match scalar range/precision.
   # ---------------------------------------------------------------------------
 
@@ -501,7 +501,7 @@ module SIMD::X86::Distances
   end
 
   # ---------------------------------------------------------------------------
-  # Float64 fused 3-accumulator cosine parts {dot, norm_a_sq, norm_b_sq}
+  # Float64 fused cosine parts {dot, norm_a_sq, norm_b_sq}, two accumulators each
   # ---------------------------------------------------------------------------
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma")]

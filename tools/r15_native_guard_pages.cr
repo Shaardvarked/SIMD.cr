@@ -46,8 +46,8 @@ require "./probes/r15_neon/graphs"
     SPACE = PAGE * 2
     TOTAL = SPACE + PAGE * 2
     SIZES = [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1023, 1024, 1025, 2048]
-    # Every length up to 80 covers the widening kernels below the 64-byte
-    # (dot) and 32-column (gemv) DotProd/I8MM thresholds, each 16-byte
+    # Every length up to 80 covers the widening kernels below the 32-byte
+    # (dot) and 24-column (gemv) DotProd/I8MM floors, each 16-byte
     # remainder count after one 64-byte iteration, and each 32/16/tail split
     # of the I8MM gemv micro-kernel; the rest add longer main loops.
     QUANT_SIZES = (0..80).to_a + [95, 96, 97, 111, 112, 113, 127, 128, 129, 255, 256, 257, 1023, 1024, 1025, 2048]
@@ -205,7 +205,7 @@ require "./probes/r15_neon/graphs"
     end
 
     def self.test_track1_guards(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
-      # Byte search and numeric ops: shrn movemask searches, find_any_nibble_verified, clamp, packed_masks, store_packed, dot_widen
+      # Byte search and numeric ops: shrn movemask searches, find_any_nibble_exact (6 needles), clamp, packed_masks, store_packed, dot_widen
       mapped(n, edge) do |buf|
         mapped(n, edge) do |other|
           mapped(n, edge) do |dst|
@@ -311,7 +311,7 @@ require "./probes/r15_neon/graphs"
     # SIMD::Quant ready-made kernels with every operand flush against a
     # PROT_NONE page: the DotProd/I8MM kernels, where the CPU has them and
     # they are not masked, under NEON and SVE at every length and under Auto
-    # from 64 bytes (gemv: 32 columns); the widening kernels under Auto below
+    # from 32 bytes (gemv: 24 columns); the widening kernels under Auto below
     # that and wherever DotProd/I8MM are absent or masked; and the scalar
     # path under Scalar. gemv uses m = 4 (the micro-kernel's last row touches
     # the guard) and m = 5 (the single-row tail does).

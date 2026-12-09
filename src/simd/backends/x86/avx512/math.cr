@@ -688,7 +688,7 @@ module SIMD::Math
 
   {% end %}
 
-  # ===================== Float64 trig kernels (AVX-512 / AVX2 / SSE2) ========
+  # ===================== Float64 trig kernels (AVX-512) ======================
 
   # :nodoc:
   macro define_trig_f64_avx512(fn_name, mode)

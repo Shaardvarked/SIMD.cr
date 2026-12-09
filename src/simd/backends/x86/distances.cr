@@ -22,6 +22,6 @@ end
 # x86-64 vectorized Float32 and Float64 distance kernels.
 #
 # AVX-512F+FMA (2x unrolled), AVX2+FMA (2x unrolled), AVX2 non-FMA and SSE2 versions
-# of dot product, squared L2 distance, and fused 3-accumulator cosine parts.
+# of dot product, squared L2 distance, and fused cosine parts (dot, |a|^2, |b|^2 in one pass).
 module SIMD::X86::Distances
 end

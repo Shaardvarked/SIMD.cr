@@ -159,7 +159,7 @@ require "../src/simd"
       u64_canary = 0xdead_beef_cafe_babe_u64
 
       lengths.each do |len|
-        # --- prefix_xor (UInt64 slices, count capped at 64 so 512 bytes fits easily) ---
+        # --- prefix_xor (UInt64 slices, at most 74 elements so 592 bytes fits easily) ---
         if len <= 68 || len >= 255
           u64_len = len <= 68 ? len : (len - 255 + 69)
           ref_u64 = make_u64s(u64_len)

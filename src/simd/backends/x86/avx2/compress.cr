@@ -3,7 +3,8 @@
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Compress
   # =========================================================================
-  # AVX2 kernels (stores bounded by `selected`, vzeroupper, StaticArray LUTs)
+  # AVX2 kernels (compress stores bounded by `selected`, expand loads by `src_len`;
+  # vzeroupper, StaticArray LUTs)
   # =========================================================================
 
   @[TargetFeature("+avx2")]
@@ -286,7 +287,8 @@ module SIMD::X86::Compress
     s
   end
 
-  # BMI2+AVX2 8-bit compress with no LUT; pdepq/imulq/pextq operands are in AT&T order.
+  # BMI2+AVX2 8-bit compress with no shuffle LUT (pdepq/imulq/pextq, operands in AT&T order,
+  # build the vpshufb control); the popcount LUT still advances the output index.
   @[TargetFeature("+avx2,+bmi2")]
   def self.compress_8_avx2_bmi2(dst : Pointer(UInt8), src : Pointer(UInt8), mask : Pointer(UInt8), src_len : Int32, selected : Int32) : Int32
     vec_limit = (src_len & ~7).to_i64

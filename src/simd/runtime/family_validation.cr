@@ -6,8 +6,8 @@ module SIMD::KernelCompiler
     size
   end
 
-  # The checks every validator below shares. A destination holds `length`
-  # elements and is writable; every source holds `length` elements.
+  # Checks the plain-length validators below use: a destination holds
+  # `length` elements and is writable; every source holds `length` elements.
   private def self.check_destination!(dst : Slice, length : Int) : Nil
     raise ArgumentError.new("SIMD family: destination length mismatch") unless dst.size == length
     raise ArgumentError.new("SIMD family: destination is read-only") if dst.read_only?

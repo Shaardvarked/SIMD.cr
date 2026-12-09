@@ -81,7 +81,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
         expect_raises(ArgumentError, /non-negative/) { SIMD.first_non_ascii(neg_u8, backend: bk) }
         expect_raises(ArgumentError, /non-negative/) { SIMD.xor!(neg_u8, 0x5A_u8, backend: bk) }
 
-        # 2. Extended byte search (src/simd/byte_search.cr)
+        # 2. Extended byte search (src/simd/ops/byte_search.cr)
         expect_raises(ArgumentError, /non-negative/) { SIMD.find_any2(neg_u8, 0x41_u8, 0x42_u8, backend: bk) }
         expect_raises(ArgumentError, /non-negative/) { SIMD.find_any3(neg_u8, 0x41_u8, 0x42_u8, 0x43_u8, backend: bk) }
 
@@ -117,8 +117,8 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
       neg_i32 = ApiEdgeCases.neg_slice(Int32, neg_len)
 
       backends.each do |bk|
-        # 3. Shift and reduce (src/simd/shift_reduce.cr)
-        # Matching negative lengths with Auto hit `backend.auto? && dst.size < 64` at shift_reduce.cr:83
+        # 3. Shift and reduce (src/simd/ops/shift_reduce.cr)
+        # Matching negative lengths with Auto hit `shift_resolve`'s `backend.auto? && n < 64`
         expect_raises(ArgumentError, /non-negative/) { SIMD.shift_left(neg_u32, neg_u32, 3_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.shift_left(neg_u32, valid_u32, 3_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.shift_left(valid_u32, neg_u32, 3_u32, backend: bk) }
@@ -166,7 +166,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
       neg_f64 = ApiEdgeCases.neg_slice(Float64, neg_len)
 
       backends.each do |bk|
-        # 4. Numeric (src/simd/numeric.cr)
+        # 4. Numeric (src/simd/ops/numeric.cr)
         {% for op in [:add, :sub] %}
           expect_raises(ArgumentError, /non-negative/) { SIMD.{{op.id}}(neg_u8, neg_u8, neg_u8, backend: bk) }
           expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.{{op.id}}(neg_u8, valid_u8, valid_u8, backend: bk) }
@@ -219,7 +219,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
           expect_raises(ArgumentError, /non-negative/) { SIMD.{{op.id}}(neg_u32, neg_u32, neg_u32, backend: bk) }
         {% end %}
 
-        # 5. Predicates (src/simd/predicates.cr)
+        # 5. Predicates (src/simd/ops/predicates.cr)
         {% for op in [:less_mask, :not_equal_mask, :less_equal_mask, :greater_equal_mask] %}
           expect_raises(ArgumentError, /non-negative/) { SIMD.{{op.id}}(neg_i16, neg_i16, neg_i16, backend: bk) }
           expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.{{op.id}}(neg_i16, valid_i16, valid_i16, backend: bk) }
@@ -228,7 +228,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
           expect_raises(ArgumentError, /non-negative/) { SIMD.{{op.id}}(neg_u32, neg_u32, neg_u32, backend: bk) }
         {% end %}
 
-        # 6. Logical (src/simd/logical.cr)
+        # 6. Logical (src/simd/ops/logical.cr)
         expect_raises(ArgumentError, /non-negative/) { SIMD.bit_not(neg_u32, neg_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.bit_not(neg_u32, valid_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.bit_not(valid_u32, neg_u32, backend: bk) }
@@ -238,7 +238,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.bit_andnot(valid_u32, neg_u32, valid_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.bit_andnot(valid_u32, valid_u32, neg_u32, backend: bk) }
 
-        # 7. Lookup (src/simd/lookup.cr)
+        # 7. Lookup (src/simd/ops/lookup.cr)
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.lookup16_zero(neg_u8, valid_table, valid_u8, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.lookup16_zero(valid_u8, valid_table, neg_u8, backend: bk) }
         expect_raises(ArgumentError, /lookup table must contain exactly 16 bytes/) { SIMD.lookup16_zero(valid_u8, neg_u8, valid_u8, backend: bk) }
@@ -270,7 +270,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
       neg_f64 = ApiEdgeCases.neg_slice(Float64, neg_len)
 
       backends.each do |bk|
-        # 8. Packed integer (src/simd/packed_integer.cr)
+        # 8. Packed integer (src/simd/ops/packed_integer.cr)
         expect_raises(ArgumentError, /non-negative/) { SIMD.mul(neg_i32, neg_i32, neg_i32, backend: bk) }
         expect_raises(ArgumentError, /non-negative/) { SIMD.mul(neg_u32, neg_u32, neg_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.mul(neg_u32, valid_u32, valid_u32, backend: bk) }
@@ -289,7 +289,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.narrow_saturating(neg_u8, valid_u16, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.narrow_saturating(valid_u8, neg_u16, backend: bk) }
 
-        # 9. Packed masks (src/simd/packed_masks.cr)
+        # 9. Packed masks (src/simd/ops/packed_masks.cr)
         expect_raises(ArgumentError, /length mismatch|negative logical mask length|non-negative/) { SIMD.range_mask_packed(neg_u8, valid_u8, 0_u8, 10_u8, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|negative logical mask length|non-negative/) { SIMD.range_mask_packed(valid_packed, neg_u8, 0_u8, 10_u8, backend: bk) }
         expect_raises(ArgumentError, /negative logical mask length|non-negative/) { SIMD.range_mask_packed(neg_u8, neg_u8, 0_u8, 10_u8, backend: bk) }
@@ -333,7 +333,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
         expect_raises(ArgumentError, /length mismatch|negative logical mask length|non-negative/) { SIMD.select_mask_packed_u16(valid_u16, valid_packed, valid_u16, neg_u16, backend: bk) }
         expect_raises(ArgumentError, /negative logical mask length|non-negative/) { SIMD.select_mask_packed_u16(neg_u16, neg_u8, neg_u16, neg_u16, backend: bk) }
 
-        # 10. Variable shift (src/simd/variable_shift.cr)
+        # 10. Variable shift (src/simd/ops/variable_shift.cr)
         expect_raises(ArgumentError, /non-negative/) { SIMD.shift_left(neg_u32, neg_u32, neg_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.shift_left(neg_u32, valid_u32, valid_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.shift_left(valid_u32, neg_u32, valid_u32, backend: bk) }
@@ -348,7 +348,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.shift_right_arithmetic(valid_i32, neg_i32, valid_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.shift_right_arithmetic(valid_i32, valid_i32, neg_u32, backend: bk) }
 
-        # 11. Integer helpers (src/simd/integer_helpers.cr)
+        # 11. Integer helpers (src/simd/ops/integer_helpers.cr)
         {% for op in [:average_ceil, :average_floor, :abs_diff] %}
           expect_raises(ArgumentError, /non-negative/) { SIMD.{{op.id}}(neg_u8, neg_u8, neg_u8, backend: bk) }
           expect_raises(ArgumentError, /non-negative/) { SIMD.{{op.id}}(neg_u16, neg_u16, neg_u16, backend: bk) }
@@ -364,7 +364,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.select_bits(neg_u32, valid_u32, valid_u32, valid_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.select_bits(valid_u32, neg_u32, valid_u32, valid_u32, backend: bk) }
 
-        # 12. Float extensions (src/simd/float_extensions.cr)
+        # 12. Float extensions (src/simd/ops/float_extensions.cr)
         {% for op in [:abs_bits, :negate_bits, :sqrt] %}
           expect_raises(ArgumentError, /non-negative/) { SIMD.{{op.id}}(neg_f32, neg_f32, backend: bk) }
           expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.{{op.id}}(neg_f32, valid_f32, backend: bk) }
@@ -1099,7 +1099,7 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
       SIMD::Scalar.sqrt(exp_f64_sqrt, f64_a)
       SIMD::Scalar.max_num(exp_f64_max, f64_a, f64_b)
 
-      # 4-slice SIMD.clamp (element offset +1 / +3 and unaligned byte offset)
+      # 4-slice SIMD.clamp (each slice at a different unaligned byte offset, off to off + 3)
       c_val_raw = Bytes.new(n * 4 + 16)
       c_lo_raw = Bytes.new(n * 4 + 16)
       c_hi_raw = Bytes.new(n * 4 + 16)

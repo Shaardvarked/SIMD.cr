@@ -2,16 +2,16 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "./support/register_poison"
 
-# Small operations: popcount (every integer element type), lookup64
+# Small operations: popcount (8-, 16- and 32-bit integer types), lookup64
 # (table[v & 63] over a literal 64-byte table, UInt8) and the float roundings
 # floor_float, ceil_float, round_float (to nearest even) and trunc_float.
 # Every kernel below is compiled for each ISA that lowers it (:sse2 only for
 # popcount; :sse41, :avx2, :avx512 with a masked tail from one element, and
 # the _ext kernels with vpermb and vpopcnt) and must return exactly what the
 # scalar projection returns over lengths 0-300 and longer inputs, at offsets
-# into buffers whose elements past the end are set, with every zmm and k
-# register set to all-ones before each AVX call. A store must not write past
-# dst. Float results are compared bit for bit (signed zeros, NaN).
+# into buffers whose elements past the end are set, with zmm0-zmm31 and
+# k1-k3 (xmm0-xmm15 without AVX-512) set to all-ones before each AVX call. A
+# store must not write past dst. Float results are compared bit for bit (signed zeros, NaN).
 module R62Kernels
   T64A = [11, 48, 85, 122, 159, 196, 233, 14, 51, 88, 125, 162, 199, 236, 17, 54,
           91, 128, 165, 202, 239, 20, 57, 94, 131, 168, 205, 242, 23, 60, 97, 134,
@@ -125,7 +125,8 @@ module R62Kernels
   end
   {% end %}
 
-  # Two lookup64 tables (ten shuffle constants) fit 16 ymm registers.
+  # Two lookup64 tables (eight shuffle constants once identical ones are shared) fit 16 ymm
+  # registers.
   {% for isa in [:avx2, :avx512] %}
     SIMD::KernelCompiler.compile :lu2_{{isa.id}}, {{isa}}, params: {dst: Bytes, input: Bytes} do
       x = load(:input)

@@ -200,8 +200,10 @@ module SIMD::ARM::NEONQuant
   # dot instructions do not wait on each other, then single 16-byte blocks
   # into the first one. The other three are zeroed and folded only when the
   # main loop runs. Both pointers advance with post-indexed loads. Returns
-  # `{sum, done}` with `done = len & ~15`; the caller adds the scalar tail.
-  # `SIMD::Quant` calls these from 64 bytes, but any `len` is valid.
+  # `{sum, done}` with `done = len & ~15`; the caller finishes the last
+  # `len % 16` bytes (one masked `_tail_` block in the dot products, a scalar
+  # loop in gemv's plain row path). `SIMD::Quant`'s `Auto` calls these from
+  # `NEON_DOT_EXT_MIN` (32) bytes, but any `len` is valid.
 
   @[TargetFeature("+i8mm")]
   def self.dot_u8_i8_neon_i8mm(a : Pointer(UInt8), b : Pointer(Int8), len : Int32) : Tuple(Int32, Int32)
@@ -311,7 +313,8 @@ module SIMD::ARM::NEONQuant
   # of ones, in four accumulators of its own (v20, v21, v24, v25) so that no
   # accumulator takes two dependent `sdot`s per iteration. Otherwise the
   # structure of `dot_i8_i8_neon_dotprod`. Returns `{sum, done}` with
-  # `done = len & ~15`; the caller adds the scalar tail.
+  # `done = len & ~15`; the caller finishes the last `len % 16` bytes, as
+  # above.
   @[TargetFeature("+dotprod")]
   def self.dot_u8_i8_neon_dotprod(a : Pointer(UInt8), b : Pointer(Int8), len : Int32) : Tuple(Int32, Int32)
     vec_limit = len & ~15

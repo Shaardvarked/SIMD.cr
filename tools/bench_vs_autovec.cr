@@ -1,9 +1,10 @@
 require "../src/simd"
 
 # Compares the ready-made kernels against the equivalent plain Crystal loop
-# that LLVM is free to auto-vectorize. Every result is checked against the
-# scalar oracle before timing, and each case reports the median of five warm
-# samples, so a speedup is only printed for a workload that actually works.
+# that LLVM is free to auto-vectorize. Each case reports the median of five
+# warm samples. Before timing, only the autovec count_byte is checked against
+# the scalar oracle and SIMD.add's byte sum against the autovec loop's;
+# SIMD.count_byte and both dot_f32 results are not checked.
 #
 # This is a local microbenchmark, not a release gate: it measures one machine
 # and one compiler build. Record results with docs/BENCHMARKS.md's environment

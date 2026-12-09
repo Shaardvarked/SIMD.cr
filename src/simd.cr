@@ -436,7 +436,7 @@ require "./simd/ops/ordered_extrema"
   require "./simd/backends/x86/ordered_extrema"
 {% end %}
 
-# Integer range clamp plus scalar-oracle widened 32-bit saturation.
+# Integer range clamp and 32-bit saturating add/sub.
 require "./simd/ops/range_arithmetic"
 {% if flag?(:x86_64) %}
   require "./simd/backends/x86/range_arithmetic"

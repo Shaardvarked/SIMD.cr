@@ -9,8 +9,9 @@ require "./support/canary_buffers"
 # and :avx512 (both the default tail and a masked tail from one element) and
 # must store exactly what the scalar projection does, in every destination,
 # over lengths 0-300 and longer, at offsets into buffers whose elements past
-# the end are extreme values, and must not write past any destination. Every
-# zmm and k register is set to all-ones before each AVX2 or AVX-512 call.
+# the end are extreme values, and must not write past any destination.
+# zmm0-zmm31 and k1-k3 (xmm0-xmm15 without AVX-512) are set to all-ones
+# before each AVX2 or AVX-512 call.
 module R65Kernels
   macro g(name, params, element_type, sse2 = true, &block)
     {% for isa in (sse2 ? [:sse2, :sse41, :avx2, :avx512] : [:sse41, :avx2, :avx512]) %}

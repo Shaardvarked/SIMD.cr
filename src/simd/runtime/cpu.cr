@@ -729,8 +729,8 @@ module SIMD::CPU
     !@@dispatch_sink.nil?
   end
 
-  # :nodoc: Called by a selection point after its kernel returns, only when
-  # `trace?` is true.
+  # :nodoc: Called by a selection point, only when `trace?` is true: before its
+  # kernel runs, or after it returns where the event reports `done`.
   def self.trace_dispatch(op : String, n : Int, requested : SIMD::Backend, ran : String, done : Int? = nil) : Nil
     if sink = @@dispatch_sink
       sink.call(DispatchEvent.new(op, n.to_i32, requested, ran, done.try(&.to_i32)))

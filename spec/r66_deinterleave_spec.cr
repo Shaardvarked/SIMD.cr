@@ -10,7 +10,8 @@ require "./support/guard_page"
 # off) and must match its scalar projection in every destination and
 # result, over plane lengths 0-300 and longer, at offsets into buffers whose
 # elements past the end are extreme values, and must not write past any
-# destination. Every zmm and k register is set to all-ones before each call.
+# destination. zmm0-zmm31 and k1-k3 (xmm0-xmm15 without AVX-512) are set to
+# all-ones before each call.
 module R66Kernels
   macro g(name, params, element_type, &block)
     {% for isa in [:sse41, :avx2, :avx512] %}

@@ -43,9 +43,9 @@ private def make_i8_data(n : Int32, seed : UInt32) : Slice(Int8)
 end
 
 # Lengths below, at and around every block size the NEON kernels use: the
-# 16-byte vector, the DotProd/I8MM 64-byte main loop (also the length where
-# `Auto` switches to it) and its 16-byte remainder blocks, and the I8MM gemv
-# 32-column loop, each with a tail.
+# 16-byte vector, the DotProd/I8MM 64-byte main loop and its 16-byte remainder
+# blocks, `Auto`'s 32-byte floor for those kernels, and the I8MM gemv 32-column
+# loop, each with a tail.
 private QUANT_DOT_LENGTHS = [
   0, 1, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 79, 80, 81,
   95, 96, 97, 111, 112, 113, 127, 128, 129, 191, 192, 193, 255, 256, 257, 513,
@@ -453,7 +453,8 @@ describe SIMD::Quant do
   describe "gemv_u8_i8_i32" do
     # Five rows run the 4-row kernel and then the one-row path, and `k` takes
     # every remainder of a 64-column block, alone and after one block or two,
-    # where AVX512-VNNI sums the last `k % 64` columns as one masked block.
+    # where AVX512-VNNI sums the last `k % 64` columns as one masked block
+    # once there are enough of them (2 after a block, 16 without one).
     it "matches row-wise dot_u8_i8 at every column count to 160 on all backends" do
       m = 5
       (1..160).each do |k|
@@ -550,7 +551,7 @@ describe SIMD::Quant do
 
     it "wraps inside every 32-bit accumulator lane of the micro-kernel and tail row" do
       # k = 2^20 + 15: each of a row's 8 usdot lanes collects k / 8 products
-      # of 255 * -128, past 2^32. Row 4 takes the single-row tail path.
+      # of 255 * -128, past -2^31. Row 4 takes the single-row tail path.
       m = 5
       k = 1_048_591
       a = Slice(UInt8).new(m * k, 255_u8)

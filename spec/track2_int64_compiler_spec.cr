@@ -139,7 +139,7 @@ module Track2Int64Kernels
     store(:dst, r2)
   end
 
-  # Unsigned comparisons + choose (including the case where a dies at cmp_lt_unsigned)
+  # Unsigned comparisons + choose (a stays live past cmp_lt_unsigned; see u64_cmp_lt_reuse_a)
   SIMD::KernelCompiler.compile_family :u64_cmp_choose,
     params: {dst: Slice(UInt64), input: Slice(UInt64), src_b: Slice(UInt64), yes: Slice(UInt64), no: Slice(UInt64)},
     element_type: UInt64 do

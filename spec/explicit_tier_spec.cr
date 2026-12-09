@@ -60,7 +60,7 @@ module ExplicitTier
   # evaluated live. `w` is its vector block in elements, for the progress
   # check. `auto_min`/`auto_max` bound the lengths at which Auto takes it (nil:
   # unbounded on that side). `explicit_min` is a floor kept for explicit
-  # requests (nil except D9's FP16 exception). An `auto_only` rung is an Auto
+  # requests (no operation row sets one). An `auto_only` rung is an Auto
   # detour to a lower tier or to Scalar, which explicit requests skip. An
   # `explicit_only` rung is one Auto never takes, because it measured no
   # faster than the rung below it (D12's SVE rungs). `step_down` names the

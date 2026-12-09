@@ -2,13 +2,14 @@
     #   need_zero, nodes, nregs, signed_kind, sse41, sum_acc, terminal
     # emits: dot_bias_vec, widen_vec
 
-    # UInt8 and 32-bit sum_widen add whole 64-bit lanes into a vector
-    # accumulator and fold it once after the loop (like dot_widen) instead of
-    # reducing every block to a GPR. 16-bit keeps the per-block GPR fold.
-    # It needs more fixed registers than the per-block fold (the lane
-    # accumulator, H, and the Int32 bias), so 32-bit graphs whose worst-case
-    # live vector count leaves no room keep the per-block GPR fold: no graph
-    # that allocated before the vector accumulator existed can fail to allocate now.
+    # x86 sum_widen adds whole 64-bit lanes into a vector accumulator and
+    # folds it once after the loop (like dot_widen) instead of reducing every
+    # block to a GPR. 8-bit graphs (psadbw) always do. For 16- and 32-bit it
+    # needs more fixed registers than the per-block fold (the lane
+    # accumulator, H, the 16-bit pmaddwd ones, the UInt16 and Int32 biases),
+    # so those graphs whose worst-case live vector count leaves no room keep
+    # the per-block GPR fold: no graph that allocated before the vector
+    # accumulator existed can fail to allocate now.
     {% widen_vec = terminal == "sum_widen" && isa != :neon %}
     # Account for late-reserved invariants (conv_zero, sat_const) that are
     # allocated after widen_vec/dot_bias_vec selection (in 54_alloc_fixed).

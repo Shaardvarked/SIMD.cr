@@ -12,8 +12,9 @@ require "./support/register_poison"
 # store exactly what the scalar projection does over lengths 0-300 and
 # longer, at offsets into buffers whose elements past the end are extreme
 # values (a read past the end changes the result), with each type's MIN and
-# MAX in the data. Every zmm and k register is set to all-ones before each
-# AVX2 or AVX-512 call, and a store must not write past dst.
+# MAX in the data. zmm0-zmm31 and k1-k3 (xmm0-xmm15 without AVX-512) are
+# set to all-ones before each AVX2 or AVX-512 call, and a store must not
+# write past dst.
 module R61Kernels
   macro g(name, params, element_type, sse2 = true, &block)
     {% for isa in (sse2 ? [:sse2, :sse41, :avx2, :avx512] : [:sse41, :avx2, :avx512]) %}

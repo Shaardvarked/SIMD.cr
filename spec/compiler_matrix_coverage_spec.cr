@@ -1245,7 +1245,7 @@ describe "Compiler matrix & lowering branch coverage" do
         next unless SIMD::CPU.avx512?
 
         MatrixHelpers::SWEEP_LENGTHS.each do |n|
-          # Float32: mixed, all-false, first-lane, last-lane, tail-only
+          # Float32: mixed, all-false, first-lane, last-lane (in the tail when n is not a block multiple)
           f32_cases = [{MatrixHelpers.gen_f32(n, 0), MatrixHelpers.gen_f32(n, 3)}]
           if n > 0
             f32_cases << {Slice(Float32).new(n, 5.0_f32), Slice(Float32).new(n, 1.0_f32)}

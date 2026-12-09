@@ -42,7 +42,7 @@ module SIMD::X86::GeneratedFamily
       store(:dst, r)
     end
 
-    # All six comparisons, the three mask operations and choose; m1 is used
+    # All six comparisons, mask_and, mask_or, mask_not and choose; m1 is used
     # again after its first choose, so AVX-512 must copy it first.
     r49_graph :r49_masks_{{s.id}}, {dst: Slice({{t.id}}), input: Slice({{t.id}}), src_b: Slice({{t.id}}), lo: {{t.id}}}, {{t.id}} do
       a = load(:input)

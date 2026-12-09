@@ -8,7 +8,8 @@
 #   SIMD_DISABLE_FEATURES=i8mm crystal run --release tools/probes/track4_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=neon crystal run --release tools/probes/track4_arm64/native_conformance.cr
 #
-# Also cross-compiled in local verification for aarch64-unknown-linux-gnu.
+# CI runs it natively on its Linux and macOS ARM64 runners, and its verify job cross-compiles
+# it for aarch64-unknown-linux-gnu to check the disassembly.
 require "../../../src/simd"
 
 {% if flag?(:aarch64) %}
@@ -232,19 +233,19 @@ require "../../../src/simd"
           SIMD::Math.log_f32(ip, ip, backend: bk)
           check_slice_f32(ip, want_log, "log_f32 inplace n=#{n} #{bk}")
 
-          # sin_f32 + canary + in-place
+          # sin_f32 + canary
           dst = Slice(Float32).new(n + extra, canary)
           SIMD::Math.sin_f32(dst[0, n], src_s, backend: bk)
           check_slice_f32(dst[0, n], want_sin, "sin_f32 n=#{n} #{bk}")
           extra.times { |j| check(dst[n + j], canary, "sin_f32 canary n=#{n} j=#{j} #{bk}") }
 
-          # cos_f32 + canary + in-place
+          # cos_f32 + canary
           dst = Slice(Float32).new(n + extra, canary)
           SIMD::Math.cos_f32(dst[0, n], src_s, backend: bk)
           check_slice_f32(dst[0, n], want_cos, "cos_f32 n=#{n} #{bk}")
           extra.times { |j| check(dst[n + j], canary, "cos_f32 canary n=#{n} j=#{j} #{bk}") }
 
-          # sincos_f32 + canary + in-place sin==src and cos==src
+          # sincos_f32 + canary + in-place sin==src
           s_dst = Slice(Float32).new(n + extra, canary)
           c_dst = Slice(Float32).new(n + extra, canary)
           SIMD::Math.sincos_f32(s_dst[0, n], c_dst[0, n], src_s, backend: bk)
@@ -403,9 +404,10 @@ require "../../../src/simd"
     end
 
     # Every length to 130 covers the switch from the widening kernels to
-    # DotProd/I8MM at 64 bytes (dot) and 32 columns (gemv), each 16-byte
-    # remainder count after one and two 64-byte iterations, and each
-    # 32/16/tail split of the I8MM gemv micro-kernel.
+    # DotProd/I8MM at 32 bytes (dot) and each 16-byte remainder count after
+    # one and two 64-byte iterations. QUANT_GEMV_K covers each 32/16/tail
+    # split of the I8MM gemv micro-kernel and steps over gemv's 24-column
+    # switch (17 to 31).
     QUANT_SIZES  = (0..130).to_a + [191, 192, 193, 255, 256, 257, 1023, 1024, 1025, 4111]
     QUANT_GEMV_K = [0, 1, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 80, 95, 96, 97, 129, 255, 257]
 
@@ -421,9 +423,10 @@ require "../../../src/simd"
     end
 
     # SIMD::Quant 8-bit dot products and gemv on the DotProd (`sdot`) and
-    # I8MM (`usdot`) tiers under Auto, the widening kernels under NEON, and
-    # the scalar path, against an independent oracle. Run once unmasked and
-    # once each with `dotprod` and `i8mm` masked.
+    # I8MM (`usdot`) tiers where the CPU has them (under Auto only from the
+    # floors above), the widening kernels elsewhere, and the scalar path,
+    # against an independent oracle. Run once unmasked and once each with
+    # `dotprod` and `i8mm` masked.
     def self.run_quant : Nil
       backends = [SIMD::Backend::Scalar] + active_backends
       QUANT_SIZES.each do |n|
@@ -485,7 +488,7 @@ require "../../../src/simd"
       run_quant_direct_kernels
     end
 
-    # `Auto` enters the DotProd/I8MM kernels only from 64 bytes (dot) and 32
+    # `Auto` enters the DotProd/I8MM kernels only from 32 bytes (dot) and 24
     # columns (gemv), so call them directly at every length too: their
     # shorter paths stay correct if those thresholds change.
     def self.run_quant_direct_kernels : Nil

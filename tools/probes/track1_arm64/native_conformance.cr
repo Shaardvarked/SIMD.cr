@@ -208,7 +208,7 @@ require "../../../src/simd/compiler"
     end
 
     # 7. dot_widen (UInt8, Int8, mixed u8 x i8) via compile_family
-    #    Auto -> _neon_dotprod / _neon_i8mm when supported; explicit Backend::NEON -> baseline _neon.
+    #    Auto and Backend::NEON -> _neon_dotprod / _neon_i8mm when supported, else baseline _neon.
     SIMD::KernelCompiler.compile_family :dot_u8,
       params: {input: Bytes, src_b: Bytes},
       element_type: UInt8,
@@ -529,7 +529,7 @@ require "../../../src/simd/compiler"
         end
       end
 
-      # 2. byte_search, find_any_of (>4 needles -> find_any_nibble_verified), predicates,
+      # 2. byte_search, find_any_of (6 needles -> find_any_nibble_exact, or SVE2 MATCH), predicates,
       #    packed_masks, numeric, logical, lookup, integer_helpers, clamp
       SIZES.each do |n|
         a = Bytes.new(n) { |i| ((i * 37 + 11) & 0x7F).to_u8 }

@@ -29,12 +29,11 @@ module SIMD::X86::GeneratedFamily
       end
 
       # K live derived vectors force fewer unrolled accumulators (sum_wrap:
-      # 4/2/1 at K = 10/12/14), and for 16/32-bit sum_widen the per-block
-      # fallback (16-bit at K = 12 and 14, 32-bit at K = 14). Since the exact
-      # register-pressure estimate UInt32 at K = 14 takes the vector path;
-      # r40_pressure_estimate_spec.cr keeps a UInt32 fallback graph. Since the
-      # pair-sum bias 16-bit K = 12 takes the vector path too;
-      # r41_pair_bias_spec.cr keeps 16-bit fallback graphs.
+      # 4/2/1 at K = 10/12/14), and on SSE2/AVX2 sum_widen's per-block
+      # fallback for UInt16 at K = 12 and 14 and for Int16 and Int32 at K = 14.
+      # UInt32 at K = 14 takes the vector path; r40_pressure_estimate_spec.cr
+      # keeps a UInt32 fallback graph and r41_pair_bias_spec.cr the 16-bit
+      # boundary graphs.
       {% for k in [10, 12, 14] %}
         SIMD::KernelCompiler.compile_family :r37_p{{k}}_{{term.id}}_{{tag.id}},
           params: {input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: false do

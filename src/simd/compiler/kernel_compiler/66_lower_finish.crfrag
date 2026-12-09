@@ -1,4 +1,4 @@
-        # Closes the lowering chain and the per-node loop: releases scratch registers and emits the copy-back finish.
+        # Closes the lowering chain and the per-node loop: releases scratch, lane/store scratch, invariant-copy and dying input registers, then checks for leaks.
         # reads: allocation, args, id, inv_copy, lane_leader, lane_scratch, node, nodes, op,
         #   owners, prefix, result, scratch, scratch2, store_scratch
         # emits: (none)

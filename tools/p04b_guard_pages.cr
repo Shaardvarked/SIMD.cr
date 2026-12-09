@@ -618,8 +618,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
     end
 
     # The compiler_fixtures/r08_graphs.cr kernels (opt-in min/max range lowering, mask
-    # xor/and/or graphs) at PROT_NONE boundaries. Independent no/all/last-hit oracle
-    # and exact aliases.
+    # xor/and/or graphs) at PROT_NONE boundaries. Independent last-hit oracle (no hit
+    # only at n = 0) and exact aliases.
     def self.verify_r08(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 15, 16, 17, 31, 32, 33, 65, 257, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|

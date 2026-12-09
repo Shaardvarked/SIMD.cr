@@ -560,7 +560,7 @@ describe SIMD::Math do
         sc_c[0].should eq(1.0_f64)
         sc_c[1].should eq(1.0_f64)
 
-        # Subnormals
+        # Subnormals and finite normals (+/-0.5, +/-1.25, 1e5)
         [2, 3, 4, 5, 6, 7, 13, 14, 15].each do |idx|
           ulp_diff_f64(s_dst[idx], ::Math.sin(src[idx])).should be <= 2_u64
           ulp_diff_f64(c_dst[idx], ::Math.cos(src[idx])).should be <= 2_u64

@@ -5,11 +5,12 @@ require "./support/register_poison"
 # AVX-512 integer kernels allocate zmm0-zmm31. Each graph here keeps
 # about twenty vectors live (18 chained add/sub values, then 18 more adds),
 # more than the 16 registers of SSE2 and AVX2, so it compiles only for
-# :avx512 and must use zmm16 and up. Every terminal kind and integer
-# element type, lengths across the masked tail, offsets 0 and 1 into
-# buffers whose elements past the end would change the result, each kernel
-# run after zmm0-zmm31, k1 and k2 are set to all-ones. A store must leave
-# the bytes past the end of its destination untouched.
+# :avx512 and must use zmm16 and up. Widening and wrapping sums, min or
+# max, dot (8- and 16-bit), count and store terminals over UInt8, UInt16,
+# Int16, UInt32 and Int32, lengths across the masked tail, offsets 0 and 1
+# into buffers whose elements past the end would change the result, each
+# kernel run after zmm0-zmm31 and k1-k3 are set to all-ones. A store must
+# leave the bytes past the end of its destination untouched.
 module R53Kernels
   macro g(name, type, terminal, tail = true)
     {% slice = type.stringify == "UInt8" ? "Bytes" : "Slice(#{type})" %}

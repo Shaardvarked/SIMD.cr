@@ -161,7 +161,7 @@ const after = build(commit, 'commit');
 say(`  commit IR sha256 ${after.sha} (${after.ir.length} bytes, ${after.seconds})`);
 
 // Informational: methods defined in the commit's changed x86 backend files
-// that no spec instantiates.
+// that have no definition of their own in the IR (inlined, or never instantiated).
 // Names built by macro interpolation (`exp_f32_{{suffix.id}}`) are skipped.
 const changed = git('diff', '--name-only', '--diff-filter=AM', parent, commit, '--', 'src/simd/backends/x86')
   .split('\n')

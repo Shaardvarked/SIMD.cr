@@ -1,7 +1,7 @@
 # Per-lane integer clamp that validates all low/high bounds before
 # writing. The output may alias any input exactly, not partially.
-# Int32/UInt32 saturating arithmetic uses a widened scalar intermediate;
-# these overloads are portable first, without an unproven x86 shortcut.
+# Int32/UInt32 saturating add/sub: the scalar reference below widens to
+# Int64; the public functions dispatch to the AVX2, SSE2 and NEON kernels.
 module SIMD::Scalar
   {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32] %}
     def self.clamp(dst : Slice({{type}}), values : Slice({{type}}), low : Slice({{type}}), high : Slice({{type}})) : Nil

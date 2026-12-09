@@ -53,7 +53,7 @@ module SIMD::MathDetail
     0xc2d00000_u32, # [10] off 40:  CLAMP_LO      = -104.0_f32
     0x42b20000_u32, # [11] off 44:  CLAMP_HI      = +89.0_f32
     0x42b17218_u32, # [12] off 48:  EXP_OVERFLOW  = 88.722839_f32 (>= -> +Inf)
-    0xc2cff1b5_u32, # [13] off 52:  EXP_UNDERFLOW = -103.972076_f32 (<= -> +0.0)
+    0xc2cff1b5_u32, # [13] off 52:  EXP_UNDERFLOW = -103.97208_f32 (<= -> +0.0)
     0x7f800000_u32, # [14] off 56:  POS_INF       = +Inf
     0x0000007f_u32, # [15] off 60:  BIAS_127      = 127_i32
     0x7fffffff_u32, # [16] off 64:  ABS_MASK
@@ -207,8 +207,8 @@ module SIMD::MathDetail
     0x40d0000000000000_u64, # [2]  off 16:  TRIG_MAX = 16384.0
     0x3fe45f306dc9c883_u64, # [3]  off 24:  INV_PIO2 = 2 / pi
     0x4338000000000000_u64, # [4]  off 32:  SHIFTER  = 1.5 * 2^52
-    0x3ff921fb54440000_u64, # [5]  off 40:  PIO2_1   (38 significant bits)
-    0x3d868c234c4c0000_u64, # [6]  off 48:  PIO2_2   (38 significant bits)
+    0x3ff921fb54440000_u64, # [5]  off 40:  PIO2_1   (35 significant bits)
+    0x3d868c234c4c0000_u64, # [6]  off 48:  PIO2_2   (35 significant bits)
     0x3b298a2e03707345_u64, # [7]  off 56:  PIO2_3   (53 significant bits)
     0xbfc5555555555555_u64, # [8]  off 64:  SIN_C1   = -1/3!
     0x3f81111111111111_u64, # [9]  off 72:  SIN_C2   = 1/5!
@@ -998,7 +998,7 @@ module SIMD::Math
   end
 
   # ---------------------------------------------------------------------------
-  # Vectorized softmax (3 passes, numerically stable, no allocation)
+  # Vectorized softmax (5 passes: max, subtract, exp, sum, scale; numerically stable, no allocation)
   # ---------------------------------------------------------------------------
 
   private def self.softmax_max_f32_dispatch(s : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Float32
@@ -1170,7 +1170,7 @@ module SIMD::Math
     {% end %}
   end
 
-  # Numerically stable 3-pass vectorized Float32 softmax; allocates nothing.
+  # Numerically stable 5-pass vectorized Float32 softmax; allocates nothing.
   def self.softmax_f32(dst : Slice(Float32), src : Slice(Float32), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
     validate_unary!(dst, src, backend)
     return if dst.empty?
@@ -1381,7 +1381,7 @@ module SIMD::Math
     {% end %}
   end
 
-  # Numerically stable 3-pass vectorized Float64 softmax; allocates nothing.
+  # Numerically stable 5-pass vectorized Float64 softmax; allocates nothing.
   def self.softmax_f64(dst : Slice(Float64), src : Slice(Float64), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
     validate_unary_f64!(dst, src, backend)
     return if dst.empty?

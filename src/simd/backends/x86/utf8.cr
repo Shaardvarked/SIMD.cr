@@ -8,8 +8,8 @@
 # - AVX-512BW computes `must23` with `vpcmpgtb %zmm_zero, %zmm_is34, %k1` then
 #   `vmovdqu8 %zmm_0x80, %zmm_must23{%k1}{z}`.
 # - Every `psrlw $$4`/`vpsrlw $$4` is followed by a `0x0F` mask (`pand`/`vpand`/`vpandq`).
-# - Each asm block lists the xmm/ymm/zmm/k1 registers it touches as clobbers (Win64-safe) and
-#   runs `vzeroupper` on both the normal and the early-exit path.
+# - Each asm block lists the xmm/ymm/zmm/k1 registers it touches as clobbers (Win64-safe); the
+#   AVX2 and AVX-512 blocks run `vzeroupper` on both the normal and the early-exit path.
 # - The LUTs are module-level compile-time `StaticArray` constants; nothing is heap-allocated.
 # - Nothing is read past `len`: a tail shorter than `VEC_BYTES` is copied into a
 #   zero-initialized 64-byte stack buffer.

@@ -52,9 +52,10 @@
     #
     # The masked block costs about as much as a full one, so it runs only
     # when the tail holds enough elements to beat the scalar loop (measured):
-    # 6 for a mask terminal, 8 for a reduction
-    # whose main loop ran (20 for a byte dot) and 8 per source stream for a
-    # store. A store whose minimum reaches a full vector never gets a tail.
+    # 6 for a mask terminal, 8 for a reduction whose main loop ran (20 for
+    # a byte dot) and 8 per source stream for a store; with 64-bit lanes 2,
+    # 2 and 2 per stream (at most 6). A kernel whose minimum reaches a full
+    # vector never gets a masked tail.
     # `masked_tail: N` forces a minimum of N elements; `false` turns it off.
     # A vnni dot product runs its tail at any length, also without a
     # main loop: a lone masked block beats the scalar loop from about 28

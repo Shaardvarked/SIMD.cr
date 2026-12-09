@@ -6,7 +6,7 @@
 //   node tools/kernel_compiler_fragments.mjs --compare REV
 //   node tools/kernel_compiler_fragments.mjs --locate integer|float|family LINE
 //
-// src/simd/compiler/kernel_compiler.cr and src/simd/compiler/float_kernel_compiler.cr each hold
+// src/simd/compiler/kernel_compiler.cr, float_kernel_compiler.cr and kernel_family.cr each hold
 // one `{{ %w(...).map { |part| read_file(...) }.join("").id }}` expression that
 // pastes their macro back together while Crystal reads the file. The fragments
 // (*.crfrag) are not Crystal on their own, so they carry another extension:

@@ -4,7 +4,7 @@
 #   crystal run --release tools/probes/track2_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=neon crystal run --release tools/probes/track2_arm64/native_conformance.cr
 #
-# Also cross-compiled in local verification for aarch64-unknown-linux-gnu.
+# CI runs it natively on its Linux and macOS ARM64 runners.
 require "../../../src/simd"
 require "../../../src/simd/compiler"
 

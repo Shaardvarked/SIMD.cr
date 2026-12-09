@@ -16,7 +16,7 @@ module R77Kernels
     store(:dst, choose(in_digit, x &- 48, masked))
   end
 
-  # Auto-fusion symmetry: a & ~b, ~b & a, and a & ~(b | c)
+  # Auto-fusion symmetry: a & ~b, ~a & b, and a & ~(b | c)
   SIMD::KernelCompiler.compile_family :u8_and_not_fusion,
     params: {dst: Bytes, input: Bytes, src_b: Bytes, src_c: Bytes},
     masked_tail: 1 do
@@ -29,7 +29,7 @@ module R77Kernels
     store(:dst, (r1 | r2) ^ r3)
   end
 
-  # Mask sugar: !m, ~m, m1 & ~m2, ~m2 & m1, m1 & !m2, !m2 & m1, m1 | m2, m1 ^ m2
+  # Mask sugar: !m, ~m, m1 & ~m2, ~m1 & m2, m1 & !m2, !m1 & m2, m1 | m2, m1 ^ m2
   SIMD::KernelCompiler.compile_family :u8_mask_sugar,
     params: {dst: Bytes, input: Bytes, src_b: Bytes},
     masked_tail: 1 do
@@ -113,7 +113,7 @@ module R77Kernels
     store(:dst, choose(~sel, branch_b, branch_a))
   end
 
-  # Float32: rsqrt_float(x * x + y * y) and store(:dst, x * r)
+  # Float32: rsqrt_float(x * x + y * y + 1.0) and store(:dst, x * r)
   SIMD::KernelCompiler.compile_family :f32_normalise,
     params: {dst: Slice(Float32), input: Slice(Float32), src_y: Slice(Float32)},
     masked_tail: 1,

@@ -2,7 +2,7 @@
 # backends/x86/json.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::JSON
-  # Classifies 64 bytes at `ptr` using AVX-512BW and writes the 5 bitmasks into `out`:
+  # Classifies 64 bytes at `ptr` using AVX-512BW and writes the 5 bitmasks into `out_masks`:
   #   out_masks[0] = bs_bits ('\\')
   #   out_masks[1] = quote_bits ('"')
   #   out_masks[2] = op_bits ('{', '}', '[', ']', ':', ',')

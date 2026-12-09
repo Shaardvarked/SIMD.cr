@@ -25,9 +25,9 @@
     {% unless scalar_only %}
     # 3. Physical register ownership. -1 free, -2 invariant, -3 scratch;
     # nonnegative owners are stable SSA node IDs. No spill path exists.
-    # AVX-512 has 32 vector registers (EVEX encodes zmm16-zmm31); every
-    # other ISA has 16. The allocator still takes the lowest free register,
-    # so a kernel only reaches zmm16+ when it needs more than 16.
+    # AVX-512 (EVEX encodes zmm16-zmm31) and NEON have 32 vector registers;
+    # SSE2, SSE4.1 and AVX2 have 16. The allocator still takes the lowest free
+    # register, so an AVX-512 kernel only reaches zmm16+ when it needs more than 16.
     # SIMD_TEST_AVX512_REGISTERS=16 at compile time restores the 16-register
     # allocator for matched A/B measurements (development only).
     {% nregs = (avx512 && env("SIMD_TEST_AVX512_REGISTERS") != "16") || isa == :neon ? 32 : 16 %}
@@ -235,7 +235,8 @@
         {% shuf_consts << packed_weights unless shuf_consts.includes?(packed_weights) %}
       {% end %}
     {% end %}
-    # At most five 16-byte lookup tables, plus the nibble mask they share.
+    # At most six of these 16-byte constants: the lookup tables, the nibble
+    # mask they share and the byte_swap mask (so five tables without byte_swap).
     {% max_tables16 = 5 %}
     {% if legacy_consts > max_tables16 + 1 %}{% raise "SIMD kernel: unsupported register pressure: at most five distinct lookup tables" %}{% end %}
     # Each lookup64 table without vbmi holds four registers, so cap

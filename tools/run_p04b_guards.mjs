@@ -1,4 +1,4 @@
-// Standalone native guard-page probe, including a must-fault positive control.
+// Standalone native guard-page probe, including a must-fault negative control (--negative-read).
 // Does not run in the main spec process, so a memory fault is isolated.
 import { spawnSync } from 'node:child_process';
 import { guardCommand } from './guard_exec.mjs';

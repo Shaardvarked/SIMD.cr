@@ -15,8 +15,9 @@
 //
 // Active gates (every one must pass):
 //   format              shards check + crystal tool format --check
-//   fragments           the compile and compile_float macros are assembled from
-//                       src/simd/{kernel,float_kernel}_compiler/*.crfrag in order
+//   fragments           the compile, compile_float and compile_family macros are assembled
+//                       in order from src/simd/compiler/{kernel_compiler,float_kernel_compiler,
+//                       kernel_family}/*.crfrag
 //   verify              tools/verify.sh (shards check, format, spec inventory,
 //                       fragments, debug + release specs, smoke, consumer)
 //   debug:high-registers crystal spec with SIMD_TEST_HIGH_REGISTERS=1 (zmm16-zmm31)

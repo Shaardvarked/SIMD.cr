@@ -39,7 +39,8 @@ module SIMD::LinAlg
   # Selects, once per call and by CPU alone, the kernel set an operation runs:
   # the best at or below `backend`'s tier whose features hold (docs/PLAN.md
   # D4). axpy and gemv then guard the call on one vector of input for `Auto`
-  # only; gemm has no length condition.
+  # only; gemm has no length floor (on AArch64 its `Auto` also weighs SME by
+  # shape, in `gemm_f32_select`/`gemm_f64_select`).
   private def self.resolve_tier(backend : SIMD::Backend) : Int32
     t = SIMD::CPU.tier(backend)
     {% if flag?(:x86_64) %}
@@ -1096,9 +1097,10 @@ module SIMD::LinAlg
   end
 
   # Selects gemm's kernel set once per call (docs/PLAN.md D4) and yields its
-  # suffix. gemm has no length condition: the tiles run the set's kernels
-  # wherever they fit and scalar code elsewhere, so the set is the selection
-  # at every shape.
+  # suffix. gemm has no length floor: the tiles run the set's kernels
+  # wherever they fit and scalar code elsewhere. With SME, `Auto` picks SME or
+  # NEON by shape (`gemm_sme_auto_f32?`/`_f64?`); explicit NEON takes SME at
+  # every shape.
   private def self.gemm_f32_select(m : Int32, n : Int32, k : Int32, backend : SIMD::Backend, &) : Int32
     tier = resolve_tier(backend)
     if tier == TIER_NEON && SIMD::CPU.sme? && (!backend.auto? || gemm_sme_auto_f32?(m, n, k))
@@ -1342,9 +1344,10 @@ module SIMD::LinAlg
   end
 
   # Selects gemm's kernel set once per call (docs/PLAN.md D4) and yields its
-  # suffix. gemm has no length condition: the tiles run the set's kernels
-  # wherever they fit and scalar code elsewhere, so the set is the selection
-  # at every shape.
+  # suffix. gemm has no length floor: the tiles run the set's kernels
+  # wherever they fit and scalar code elsewhere. With SME, `Auto` picks SME or
+  # NEON by shape (`gemm_sme_auto_f32?`/`_f64?`); explicit NEON takes SME at
+  # every shape.
   private def self.gemm_f64_select(m : Int32, n : Int32, k : Int32, backend : SIMD::Backend, &) : Int32
     tier = resolve_tier(backend)
     if tier == TIER_NEON && SIMD::CPU.sme_f64f64? && (!backend.auto? || gemm_sme_auto_f64?(m, n, k))

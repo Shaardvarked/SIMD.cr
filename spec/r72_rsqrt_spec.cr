@@ -8,8 +8,9 @@ require "./support/canary_buffers"
 # vrsqrt14 estimate). Every kernel below is compiled for :sse2, :sse41,
 # :avx2 and :avx512 (masked tail from one element) and must return exactly
 # what the scalar projection returns over lengths 0-300 and longer inputs, at
-# offsets into buffers whose elements past the end are set, with every zmm
-# and k register set to all-ones before each AVX call. The scalar projection
+# offsets into buffers whose elements past the end are set, with zmm0-zmm31
+# and k1-k3 (xmm0-xmm15 without AVX-512) set to all-ones before each AVX
+# call. The scalar projection
 # itself must be `1 / Math.sqrt(x)` in the element type. Float results are
 # compared bit for bit (signed zeros, infinities), any NaN matching any NaN.
 module R72Kernels

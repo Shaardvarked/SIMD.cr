@@ -23,8 +23,8 @@ module SIMD::X86::AVX2
     # ending at the input's end and overlapping bytes already searched, so no
     # scalar tail runs. Their compares are or-ed and tested once; a match is
     # located block by block, in order. The other AVX2 find kernels here and
-    # in avx2/byte_search.cr share this layout. `bits` is 0 when nothing
-    # matched.
+    # in avx2/byte_search.cr share this layout, except find_any_nibble_verified,
+    # which takes one 32-byte block per step. `bits` is 0 when nothing matched.
     base = input.to_unsafe
     n = input.size.to_u64
     offset = 0_u64

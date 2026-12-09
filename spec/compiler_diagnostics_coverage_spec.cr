@@ -110,8 +110,9 @@ describe "Compiler compile-time diagnostics coverage" do
 
       cases = [] of DiagnosticProbe::Case
 
-      # Row 1: Desugar depth > 8 (float clamp, 15_desugar.crfrag:99)
-      # Depth 0 is store, depth 1..8 are nested add_float(..., :k), depth 8 is clamp(x, :lo, :hi)
+      # Row 1: Desugar depth > 8 (float clamp, 15_desugar.crfrag)
+      # Depth 0 is store, depths 1..8 are nested add_float(..., :lo); clamp(x, :lo, :hi) would be
+      # depth 9, so the depth-8 add_float's child check raises, not clamp's own depth check
       clamp_nested = "clamp(x, :lo, :hi)"
       8.times { clamp_nested = "add_float(#{clamp_nested}, :lo)" }
       cases << {
@@ -129,7 +130,7 @@ describe "Compiler compile-time diagnostics coverage" do
         expected: "expression nesting exceeds maximum depth of 8",
       }
 
-      # Row 2: Desugar depth > 8 (general expr, 15_desugar.crfrag:250)
+      # Row 2: Desugar depth > 8 (general expr, 15_desugar.crfrag)
       int_nested = "x"
       9.times { int_nested = "add_wrap(#{int_nested}, x)" }
       cases << {
@@ -146,7 +147,7 @@ describe "Compiler compile-time diagnostics coverage" do
         expected: "expression nesting exceeds maximum depth of 8",
       }
 
-      # Row 3: Desugar > 128 steps (15_desugar.crfrag:270)
+      # Row 3: Desugar > 128 steps (15_desugar.crfrag)
       tree7 = DiagnosticProbe.balanced_tree(7)
       cases << {
         tag: "desugar_exceeds_128_steps",
@@ -162,7 +163,7 @@ describe "Compiler compile-time diagnostics coverage" do
         expected: "expression is too large to desugar (exceeds 128 steps)",
       }
 
-      # Row 4: > 64 float ops (float_kernel_compiler/20_parse.crfrag:230)
+      # Row 4: > 64 float ops (float_kernel_compiler/20_parse.crfrag)
       float_chain = String.build do |io|
         io << "x = load(:input)\n"
         io << "v0 = add_float(x, :k)\n"
@@ -183,7 +184,7 @@ describe "Compiler compile-time diagnostics coverage" do
         expected: "SIMD float kernel: graph exceeds 64 operations",
       }
 
-      # Row 5: > 128 normalized int ops (kernel_compiler/32_parse_cse.crfrag:151)
+      # Row 5: > 128 normalized int ops (kernel_compiler/32_parse_cse.crfrag)
       int_chain = String.build do |io|
         io << "x = load(:input)\n"
         io << "v0 = add_wrap(x, :k)\n"
@@ -203,7 +204,7 @@ describe "Compiler compile-time diagnostics coverage" do
         expected: "SIMD kernel: graph exceeds 128 normalized operations",
       }
 
-      # Row 6: Reserved `backend` param (kernel_family/10_options_infer.crfrag:33)
+      # Row 6: Reserved `backend` param (kernel_family/10_options_infer.crfrag)
       cases << {
         tag: "family_reserved_backend",
         src: <<-CR,
@@ -218,7 +219,7 @@ describe "Compiler compile-time diagnostics coverage" do
         expected: "parameter name 'backend' is reserved for the dispatcher keyword argument",
       }
 
-      # Row 7: Invalid option types - compile (kernel_compiler/10_options.crfrag:47-55,65)
+      # Row 7: Invalid option types - compile (kernel_compiler/10_options.crfrag)
       cases << {
         tag: "compile_bad_scalar_only",
         src: <<-CR,
@@ -284,7 +285,7 @@ describe "Compiler compile-time diagnostics coverage" do
         expected: "range_lowering must be :saturating or :minmax",
       }
 
-      # Row 8: Invalid option types - compile_float (float_kernel_compiler/10_options.crfrag:6,12,21,24,52)
+      # Row 8: Invalid option types - compile_float (float_kernel_compiler/10_options.crfrag)
       cases << {
         tag: "float_bad_name",
         src: <<-CR,
@@ -350,7 +351,7 @@ describe "Compiler compile-time diagnostics coverage" do
         expected: "element_type must be Float32 or Float64",
       }
 
-      # Row 9: Invalid option types - compile_family (kernel_family/10_options_infer.crfrag:41,44,53,59)
+      # Row 9: Invalid option types - compile_family (kernel_family/10_options_infer.crfrag)
       cases << {
         tag: "family_bad_range_lowering",
         src: <<-CR,
@@ -404,7 +405,7 @@ describe "Compiler compile-time diagnostics coverage" do
       }
 
       {% if flag?(:x86_64) %}
-        # Row 10: Pressure exhaustion - 50_hoist_invariants.crfrag:69, 195, 206
+        # Row 10: Pressure exhaustion - 50_hoist_invariants.crfrag
         cases << {
           tag: "pressure_hoisted_11",
           src: <<-CR,
@@ -480,7 +481,7 @@ describe "Compiler compile-time diagnostics coverage" do
           expected: "distinct lookup64 tables",
         }
 
-        # Row 11: Pressure exhaustion - 54_alloc_fixed.crfrag:10, 18, 49
+        # Row 11: Pressure exhaustion - 54_alloc_fixed.crfrag
         # 6 hoisted params (<= 10) + 2 distinct lookup64 tables (2 shared + 8 quarter regs = 10 shuf_consts)
         # => shuf_base = 6, shuf_consts occupies 6..15, so sum_acc = 16 >= 16.
         cases << {

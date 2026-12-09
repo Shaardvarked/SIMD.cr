@@ -1,11 +1,12 @@
     # reads: avx512, body, used
     # emits: body, used
 
-    # EVEX pass. VEX-only forms become their AVX-512 equivalents:
-    # compares write k1 and are expanded back to canonical lane masks
-    # (an all-ones idiom becomes vpternlogd), vpblendvb selects through
-    # k1, bitwise ops and moves take an element-size suffix. A form with no
-    # mapping fails the compile instead of assembling a wrong kernel.
+    # EVEX pass. The lowerings already emit suffixed bitwise ops and moves
+    # and vpblendm through k1 on :avx512; this pass rewrites the VEX compares:
+    # they write k1 and are expanded back to canonical lane masks (an
+    # all-ones idiom becomes vpternlogd). Any VEX-only form left (vpblendvb,
+    # unsuffixed vpxor/vpand/vpor, vmovdqa/vmovdqu, ...) fails the compile
+    # instead of assembling a wrong kernel.
     {% if avx512 %}
       {% body = body.gsub(/vpcmpeq[bwdq] (%[xyz]mm\d+), \1, \1/, "vpternlogd $$0xff, \\1, \\1, \\1") %}
       {% body = body.gsub(/vpcmp(eq|gt)([bwdq]) ([^,\s]+), ([^,\s]+), ([^,\s]+)/, "vpcmp\\1\\2 \\3, \\4, %k1\nvpmovm2\\2 %k1, \\5") %}

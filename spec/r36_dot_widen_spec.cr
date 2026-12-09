@@ -132,8 +132,9 @@ end
     end
 
     it "places an extreme product in every lane and tail position" do
-      # Covers the Int16 MIN*MIN lane, whose pmaddwd pair sum is 2^31, and the
-      # Int32 sign corrections, in each lane of each block and in the tail.
+      # Puts one MIN*MIN product (Int16: 2^30, beside a 1*MAX partner in its
+      # pmaddwd pair) and the Int32 sign corrections in each lane of each
+      # block and in the tail. The 2^31 pair sum is in the corner test above.
       {33, 70}.each do |n|
         n.times do |position|
           x = Slice({{type}}).new(n) { |i| i == position ? {{type}}::MIN : {{type}}.new(1) }

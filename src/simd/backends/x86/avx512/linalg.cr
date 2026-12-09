@@ -249,7 +249,7 @@ module SIMD::X86::LinAlg
   # =========================================================================
   # GEMM: register-tiled 4xNR and 1xW micro-kernels
   #
-  # Parameter block `params : Pointer(UInt64)` (8 x UInt64 on caller's stack):
+  # Parameter block `params : Pointer(UInt64)` (9 x UInt64 on caller's stack):
   #   [0] = a0 address
   #   [1] = lda_bytes
   #   [2] = b0 address

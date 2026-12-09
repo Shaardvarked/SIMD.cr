@@ -16,7 +16,7 @@ module SIMD
   # Select one of two byte inputs per position according to whether input[i]
   # lies in the inclusive unsigned [low, high] range. Return the position of
   # the first matching element, or nil. No mask or intermediate output is
-  # allocated. All five slices have equal length; dst may exactly alias any
+  # allocated. All four slices have equal length; dst may exactly alias any
   # input slice but may not partially overlap any input slice. Input slices
   # may overlap one another. All preconditions are checked before the first
   # write, including the writable destination and feature-gate check.

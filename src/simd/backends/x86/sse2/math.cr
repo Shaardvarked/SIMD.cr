@@ -1216,6 +1216,7 @@ module SIMD::Math
   define_trig_f64_sse2 cos_f64_sse2_chunk, 1
   define_trig_f64_sse2 sincos_f64_sse2_chunk, 2
 
+  # ==================== GELU: SSE4.1 and SSE2 (4xF32), SSE2 (2xF64) ===========
   # :nodoc:
   macro define_gelu_f32_sse(suffix, use_sse41)
     {% if use_sse41 %}@[TargetFeature("+sse4.1")]{% end %}
@@ -1499,6 +1500,7 @@ module SIMD::Math
 
   {% end %}
 
+  # ==================== Softmax passes: SSE2 (4xF32 and 2xF64) ================
   private def self.softmax_max_f32_sse2(src : Pointer(Float32), len : Int32) : Float32
     vec_limit = (len & ~3).to_i64
     return -Float32::INFINITY if vec_limit == 0

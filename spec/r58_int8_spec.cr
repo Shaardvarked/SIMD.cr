@@ -7,11 +7,12 @@ require "./support/guard_page"
 # for :sse2, :sse41, :avx2 and :avx512 (masked tail from one element), the
 # dot products also as vpdpbusd kernels (AVX-VNNI on ymm, AVX512-VNNI on
 # zmm), and each must return exactly what the scalar projection returns over
-# lengths 0-300 and across the VNNI chunk folds, at offsets 0-3 into buffers
-# whose bytes past the end are extreme values (a read past the end changes
-# the result), with the extreme products (-128 * -128, -128 * 127,
-# 255 * -128) in the data. Every zmm and k register is set to all-ones
-# before each AVX-512 or AVX2 call, and a store must not write past dst.
+# lengths 0-300 and across the VNNI chunk folds, at offsets 0, 1 and 3
+# (stores: 0 and 2) into buffers whose bytes past the end are extreme values
+# (a read past the end changes the result), with the extreme products
+# (-128 * -128, -128 * 127, 255 * -128) in the data. zmm0-zmm31 and k1-k3
+# (xmm0-xmm15 without AVX-512) are set to all-ones before each AVX-512 or
+# AVX2 call, and a store must not write past dst.
 module R58Kernels
   macro g(name, params, element_type = Int8, vnni = false, &block)
     {% for isa in [:sse2, :sse41, :avx2] %}

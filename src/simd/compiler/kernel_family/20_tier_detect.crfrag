@@ -163,10 +163,14 @@
     {% lanes_used = !lane_counts.empty? || !store_lane_counts.empty? %}
     # A graph that reads one lane of each interleaved source, every
     # source having 2 or 4 lanes, runs its scalar projection under Auto on
-    # x86-64. LLVM vectorises a power-of-two stride with shifts and packs,
-    # and one plane of 2 or 4 (a byte of four, a UInt32 of two, a byte of
-    # four added to a plain source) measured 0.52-1.1x the projection on
-    # SSE4.1, AVX2 and AVX-512; one plane of three stays 2-6x faster.
+    # x86-64, except where an early route in 30_emit_dispatch.crfrag comes
+    # first: on an AVX-512 host a count, search, any or all graph runs the
+    # AVX-512 kernel from match_early elements, and a u8 x i8 dot runs
+    # AVX512-VNNI from 16. LLVM vectorises a power-of-two stride with shifts
+    # and packs, and one plane of 2 or 4 (a byte of four, a UInt32 of two, a
+    # byte of four added to a plain source) measured 0.52-1.1x the
+    # projection on SSE4.1, AVX2 and AVX-512; one plane of three stays 2-6x
+    # faster.
     {% sparse_lanes = !lane_counts.empty? && lane_counts.keys.all? { |k| (lane_counts[k] == 2 || lane_counts[k] == 4) && lane_picks[k].size == 1 } %}
     # An interleaved :input holds lanes * n elements; routing sizes are n.
     {% n_expr = lane_counts["input"] ? "(input.size // #{lane_counts["input"]})" : "input.size" %}
@@ -183,32 +187,39 @@
     {% popcount_store = uses_popcount && has_any_store %}
     # The SSE tiers, decided here from the facts above and nowhere else.
     # The _sse2 entry is the scalar projection when an op has no SSE2
-    # lowering (lookups, float rounding), the graph deinterleaves or stores
-    # three planes (pshufb), uses FMA, saturates from 32 bits into a
-    # destination that needs SSE4.1, is a mixed graph with a plain store,
-    # stores popcounts or stores to several destinations (each described
-    # above).
+    # lowering (lookups, float rounding, variable shifts and rotates), the
+    # graph deinterleaves or stores three planes (pshufb), uses FMA,
+    # saturates from 32 bits into a destination that needs SSE4.1, is a
+    # mixed-width integer graph with a plain store, stores popcounts or
+    # stores to several destinations (each described above).
     {% sse2_scalar = sse2_missing_op || pshufb_lanes || uses_fma || sat_sse41 || plain_store || popcount_store || multi_dest %}
     # A separate _sse41 kernel, which Auto calls on SSE4.1 hardware, exists
     # when the graph needs pshufb for its lanes (it is then the SSE tier's
     # only kernel), or has an op that lowers differently with SSE4.1 or is a
-    # mixed-width graph, unless it only widens a copy, stores to several
-    # destinations or uses FMA.
+    # mixed-width integer graph, unless it only widens a copy, stores to
+    # several destinations or uses FMA. A graph with a variable shift or
+    # rotate never gets one.
     {% use_sse41 = !uses_var_shift_rot && (pshufb_lanes || ((sse41_op || int_mixed) && !widen_copy && !multi_dest && !uses_fma)) %}
-    # The AVX-512 kernel wins only for float graphs that store (sums and
-    # counts keep the fixed 32-partial order and gain nothing, and division
-    # and square root are slower at 512 bits). A saturating store gains at
-    # every size; other stores only while the call's data fits in L1
-    # (SIMD::CPU.l1d_bytes, from CPUID), since 512-bit streaming from L2 or
-    # memory is slower.
+    # Float graphs get an AVX-512 kernel for stores, sums, dots and any,
+    # first and all searches, unless they divide or take a square root
+    # (slower at 512 bits); counts keep the fixed partial-sum order and gain
+    # nothing. A saturating store gains at every size; other stores only
+    # while the call's data fits in L1 (SIMD::CPU.l1d_bytes, from CPUID),
+    # since 512-bit streaming from L2 or memory is slower. The searches have
+    # no size bound.
     # With masked tails (float_kernel_compiler.cr) a float sum or dot
     # also gains: a dot at every size (1.1-1.3x over AVX2 in and beyond
     # cache, 1.6-2x below one block) and a sum while the input is at most
     # 8 KiB (1.2-2x; beyond, AVX2's two loads per cycle win). For these and
     # for stores that convert to integers, Auto calls the AVX-512 kernel from
     # one element (sums, dots) or four (stores) instead of the SSE2 or Scalar
-    # kernels for short inputs (1.8-3.5x there); plain float stores keep
-    # SSE2 below 8 elements (AVX-512 was 0.6-0.9x). Counts keep AVX2 (0.9x).
+    # kernels for short inputs (1.8-3.5x there); with a fused multiply-add
+    # the FMA route in 30_emit_dispatch.crfrag starts it instead, from one
+    # element (no store) or three (a store). Other float graphs follow
+    # SIMD::CPU.resolve: Scalar below one 16-byte vector (4 Float32 or 2
+    # Float64 elements), SSE2 below two, then AVX-512, so plain Float32
+    # stores keep SSE2 at 4-7 elements (AVX-512 was 0.6-0.9x). Counts keep
+    # AVX2 (0.9x).
     {% use_avx512 = false %}
     {% avx512_always = false %}
     {% avx512_bytes = 0 %}
@@ -247,14 +258,17 @@
     # four lanes with pshufb, keeps AVX2 (2.7x the loop at 64K pixels).
     {% use_avx512 = false if !store_lane_counts.empty? && !store_lane_counts.values.includes?(3) %}
     {% store4_narrow = store_lane_counts.values.includes?(4) && lane_counts.empty? %}
-    # Int8 and u8 x i8 dot products get them too, with the same
-    # thresholds (measured: VNNI ties plain AVX2 at 64-112 elements and wins
-    # from 128, 1.5-3.5x from 256).
     # A UInt8 dot product also gets vpdpbusd kernels (AVX512-VNNI on
-    # zmm, AVX-VNNI on ymm). Auto prefers the AVX-512 one from 28 elements
-    # (below that one masked block is slower than the plain AVX-512 kernel's
-    # scalar loop) and the AVX2 one from 128 elements, where it stops losing
-    # to plain AVX2 on short inputs. `vnni: false` keeps
+    # zmm, AVX-VNNI on ymm). Auto prefers the AVX2 one from 128 elements,
+    # where it stops losing to plain AVX2 on short inputs, and the AVX-512
+    # one from 32: its minimum, vnni_zmm_min, is 28 (below that one masked
+    # block is slower than the plain AVX-512 kernel's scalar loop), but
+    # CPU.resolve sends fewer than 32 byte elements to Scalar or SSE2 before
+    # that test is reached. Int8 and u8 x i8 dot products get them too, with
+    # the same thresholds (measured: VNNI ties plain AVX2 at 64-112 elements
+    # and wins from 128, 1.5-3.5x from 256), except that a u8 x i8 dot runs
+    # AVX512-VNNI from 16 elements (see the short-input routing below).
+    # `vnni: false` keeps
     # only the kernels without VNNI. An explicit backend runs them at every length
     # where the CPU has the feature (docs/PLAN.md D4): AVX512 the AVX512-VNNI
     # one, AVX2 the AVX-VNNI one, and NEON and SVE the DotProd and I8MM ones.
@@ -268,16 +282,18 @@
       {% params.raise "SIMD family: at least one supported Slice or Bytes parameter is required (input was #{params[:input].id})" %}
     {% end %}
     {% lane_count = element_type_norm == "UInt8" || element_type_norm == "Int8" ? 16 : ((element_type_norm == "UInt32" || element_type_norm == "Int32" || element_type_norm == "Float32") ? 4 : ((element_type_norm == "Float64" || element_type_norm == "UInt64" || element_type_norm == "Int64") ? 2 : 8)) %}
-    # Auto routing for short integer inputs on AVX-512 hosts, kept only
-    # where an A/B against the earlier routing won.
-    # - A count, search, any or all graph (no store) runs the AVX-512 kernel
-    #   from its masked-tail minimum (6 elements) instead of the scalar loop
-    #   or SSE2 (1.5-2.3x for bytes from 6 to 31 elements).
-    # - A byte reduction runs SSE2 (or SSE4.1) below 128 elements, a byte dot
-    #   below 64 unless AVX512-VNNI runs it, where AVX2 and AVX-512 blocks
-    #   leave long remainders (1.2-1.6x).
-    # - A u8 x i8 dot runs AVX512-VNNI from 16 elements (no bias correction,
-    #   so one masked block beats SSE2).
+    # Auto routing for short integer inputs, kept only where an A/B against
+    # the earlier routing won.
+    # - On an AVX-512 host, a count, search, any or all graph (no store)
+    #   runs the AVX-512 kernel from its masked-tail minimum (6 elements, 2
+    #   for 64-bit elements, or the `masked_tail:` count; never with
+    #   `masked_tail: false`) instead of the scalar loop or SSE2 (1.5-2.3x
+    #   for bytes from 6 to 31 elements).
+    # - On any AVX2 host, a byte reduction runs SSE2 (or SSE4.1) below 128
+    #   elements, a byte dot below 64 unless AVX512-VNNI runs it, where AVX2
+    #   and AVX-512 blocks leave long remainders (1.2-1.6x).
+    # - On an AVX512-VNNI host, a u8 x i8 dot runs AVX512-VNNI from 16
+    #   elements (no bias correction, so one masked block beats SSE2).
     {% masked_tail_min = (element_type_norm == "UInt64" || element_type_norm == "Int64") ? 2 : 6 %}
     {% match_early = 0 %}
     {% if int_avx512 && stores == 0 && ["count_match", "first_match", "any_match", "all_match"].includes?(terminal) %}
@@ -290,12 +306,15 @@
       {% byte_sum_cut = 128 %}
       {% byte_cut = terminal == "dot_widen" ? byte_dot_cut : byte_sum_cut %}
     {% end %}
-    # Element counts where Auto starts the VNNI kernels (see the VNNI and Int8 notes above).
+    # Auto's minimums for the VNNI kernels (see the VNNI note above).
     {% vnni_zmm_min = 28 %}
     {% vnni_ymm_min = 128 %}
     {% vnni_min = byte_mixed ? 16 : vnni_zmm_min %}
-    # A lookup64 or popcount graph also gets an _avx512_ext kernel with
-    # vpermb (AVX512-VBMI) and vpopcntb/w/d (AVX512-BITALG, -VPOPCNTDQ).
+    # A graph with lookup64, popcount, tzcnt, lzcnt or a 16-bit rotate also
+    # gets an _avx512_ext kernel: vpermb for lookup64 (AVX512-VBMI),
+    # vpopcntb/w/d/q for popcount, tzcnt and 8/16-bit lzcnt (AVX512-BITALG,
+    # -VPOPCNTDQ), vplzcntd/q for 32/64-bit lzcnt (AVX512-CD) and
+    # vpshldw/vpshrdw for 16-bit rotates (AVX512-VBMI2).
     # Auto calls it wherever it would call the _avx512 kernel and the CPU
     # has the features, and so does explicit AVX512.
     {% use_ext = int_avx512 && (uses_lookup64 || uses_popcount || uses_cd || uses_vbmi2) %}

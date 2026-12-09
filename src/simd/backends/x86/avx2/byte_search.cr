@@ -1,5 +1,6 @@
-# AVX2 membership and comparison. Full blocks stay inside one asm loop;
-# scalar tails are bounded and none of these operations writes the input.
+# AVX2 membership and comparison. Full blocks stay inside one asm loop, except in
+# find_any_nibble_verified, which re-enters its asm after each candidate block the
+# bitmap rejects; scalar tails are bounded and none of these operations writes the input.
 module SIMD::X86::AVX2
   @[TargetFeature("+avx2")]
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
@@ -164,8 +165,8 @@ module SIMD::X86::AVX2
 
   # Keep the three needle vectors alive inside one opaque asm region. If
   # broadcast/setup were split into separate asm calls, LLVM could legally
-  # reuse the registers between them. Only complete 32-byte blocks are read;
-  # the scalar tail never reads outside the slice.
+  # reuse the registers between them. Every load is a full 32-byte block inside
+  # the slice, the last overlapping bytes already searched, so no scalar tail runs.
   @[TargetFeature("+avx2")]
   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8) : Int32?
     return SSE2.find_any3(input, first, second, third) if input.size < WIDTH

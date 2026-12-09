@@ -1,5 +1,6 @@
-# SSE2 byte-set membership and pairwise equality. Broadcast and comparison
-# use only baseline SSE2 opcodes; the result is a first-set-bit index.
+# SSE2 byte-set, byte-range and byte-class search and counting, and pairwise
+# equality. Broadcast and comparison use only baseline SSE2 opcodes, except in
+# the two SSSE3 nibble kernels (pshufb). Finds return a first-set-bit index.
 module SIMD::X86::SSE2
   @[AlwaysInline]
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?

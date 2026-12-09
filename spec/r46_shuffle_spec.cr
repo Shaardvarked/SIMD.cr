@@ -15,8 +15,8 @@ macro r46_swap_families(t, st, suffix)
       store(:dst, a)
     end
 
-    # x stays live past its swap (no reuse); byte_swap(byte_swap(c)) is c;
-    # d dies at its swap (reuse).
+    # x and d stay live past their swaps (no reuse); byte_swap(byte_swap(c))
+    # is c; h dies at its swap (reuse).
     SIMD::KernelCompiler.compile_family :r46_mix_{{suffix.id}},
       params: {dst: {{st}}, input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
       x = load(:input)

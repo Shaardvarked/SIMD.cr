@@ -7,8 +7,10 @@
 
         {% elsif op == "dot_widen" %}
           # Exact widened products summed into 64-bit lanes of the
-          # reserved accumulator. Neither input register is written before
-          # both have been read, so dot_widen(x, x) (one register) is legal.
+          # reserved accumulator. The byte paths widen a in place before
+          # reading b, so dot_widen(x, x) (one register) takes their `same`
+          # branch, which never reads b; every other path reads both inputs
+          # before writing either.
           {% s = "#{prefix.id}#{scratch}" %}{% t = "#{prefix.id}#{scratch2}" %}
           {% acc = "#{prefix.id}#{sum_acc}" %}
           {% same = args[0] == args[1] %}

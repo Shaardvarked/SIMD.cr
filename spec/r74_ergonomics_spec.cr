@@ -63,7 +63,7 @@ module R74Kernels
     end
   {% end %}
 
-  # Inferred element_type on compile_family for all 8 homogeneous types.
+  # Inferred element_type on compile_family for the 8- to 32-bit integer types, Float32 and Float64.
   SIMD::KernelCompiler.compile_family :infer_u8,
     params: {dst: Bytes, input: Bytes, src_b: Bytes} do
     x = load(:input)

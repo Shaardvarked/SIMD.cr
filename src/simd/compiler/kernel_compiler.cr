@@ -1,9 +1,9 @@
-# Experimental, opt-in UInt8/UInt16/Int16/UInt32/Int32 vector/mask graph compiler
+# Experimental, opt-in 8- to 64-bit (signed and unsigned) integer vector/mask graph compiler
 # (Float32/Float64 graphs: float_kernel_compiler.cr). All IR and register state is
 # macro-local; generated methods contain only scalar control flow and one asm.
 module SIMD::KernelCompiler
   # The `compile` macro is one macro split by phase into the ordered fragments
-  # below (src/simd/kernel_compiler/*.crfrag). They are read and joined here
+  # below (src/simd/compiler/kernel_compiler/*.crfrag). They are read and joined here
   # while Crystal reads this file, before the macro is defined, so Crystal
   # sees one macro, character for character the same as one file would give.
   # A fragment is not Crystal on its own: it may open a `{% for %}` or an

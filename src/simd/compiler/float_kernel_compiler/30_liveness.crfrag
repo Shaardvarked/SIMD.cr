@@ -33,9 +33,10 @@
       {% ppar_items << {key: "i32_hi", expr: "2147483648.0_f64", node_id: nil} %}
     {% end %}
     # One general-purpose register per pointer, plus offset, limit and the
-    # partial sums or destination: x86-64 inline asm has 15 to give (AArch64
-    # has 26). Scalar parameters share one more pointer. (When AVX-512
-    # masked_tail is active, 50_region_tail.crfrag enforces the exact ceiling.)
+    # partial sums or destination: x86-64 inline asm has 15 to give (14 on
+    # macOS, where rbp is the frame pointer; AArch64 has 26). Scalar
+    # parameters share one more pointer. This is a first bound; for every
+    # vector kernel 50_region_tail.crfrag checks the exact operand count.
     {% max_sources = neon ? 20 : 12 %}
     {% if !scalar_only && sources.size + (ppar_items.empty? ? 0 : 1) > max_sources %}
       {% raise "SIMD float kernel: a graph reads at most #{max_sources} source slices (one general-purpose register each; scalar parameters together take one of the #{max_sources})" %}

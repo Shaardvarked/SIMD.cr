@@ -30,9 +30,10 @@
     {% end %}
     {% unless has_store || terminal != "" %}{% block.body.raise "SIMD kernel: graph has no observable output" %}{% end %}
     {% if narrow_store && (element_bytes == 1 || element_bytes == 8) %}{% name.raise "SIMD kernel: store_trunc/store_sat need a 16- or 32-bit element_type" %}{% end %}
-    # `vnni: true` lowers a UInt8 dot_widen with vpdpbusd (AVX512-VNNI on
-    # :avx512, the VEX-encoded AVX-VNNI on :avx2). The caller must check the
-    # CPU feature (SIMD::CPU.avx512_vnni? / SIMD::CPU.avx_vnni?).
+    # `vnni: true` lowers an 8-bit dot_widen (UInt8, Int8 or UInt8 x Int8)
+    # with vpdpbusd (AVX512-VNNI on :avx512, the VEX-encoded AVX-VNNI on
+    # :avx2). The caller must check the CPU feature
+    # (SIMD::CPU.avx512_vnni? / SIMD::CPU.avx_vnni?).
     {% if vnni && !scalar_only %}
       {% unless (isa == :avx2 || avx512) && terminal == "dot_widen" && element_bytes == 1 %}
         {% vnni.raise "SIMD kernel: vnni: true needs :avx2 or :avx512 and a UInt8 or Int8 dot_widen graph" %}
@@ -75,14 +76,16 @@
       {% end %}
     {% end %}
     # Min/max terminals keep one running vector extremum in the operation's
-    # own value domain. SSE2 lacks unsigned word/dword min/max and compare,
-    # so those two shapes run in sign-flipped (biased) signed order.
+    # own value domain. A shape whose order has no native min/max or compare
+    # runs sign-flipped (biased): UInt16/UInt32 on plain SSE2 and UInt64 on
+    # SSE2/SSE4.1/AVX2 in signed order, Int8 on plain SSE2 in unsigned order.
     {% reduce_minmax = terminal == "min_reduce" || terminal == "max_reduce" %}
     {% reduce_biased = reduce_minmax && ((isa == :sse2 && !sse41 && (element_kind == :u16 || element_kind == :u32 || element_kind == :i8)) || (element_kind == :u64 && !avx512 && isa != :neon)) %}
     # Native vector min/max: SSE2 has pminub/pminsw (and max), SSE4.1 adds
-    # pminuw/pminsd/pminud, AVX2 has all five; 64-bit min/max requires AVX-512
-    # (vpminsq/vpminuq/vpmaxsq/vpmaxuq). Elsewhere min_value, max_value
-    # and clamp_value are lowered to compare/choose primitives.
+    # pminsb/pminuw/pminsd/pminud, so it and AVX2 have all six; 64-bit
+    # min/max requires AVX-512 (vpminsq/vpminuq/vpmaxsq/vpmaxuq). Elsewhere
+    # min_value, max_value and clamp_value are lowered to compare/choose
+    # primitives.
     {% native_minmax = element_bytes == 8 ? avx512 : (isa == :neon || isa == :avx2 || (isa == :sse2 && (sse41 || element_kind == :u8 || element_kind == :i16))) %}
     # pminsb/pmaxsb are SSE4.1, so plain SSE2 Int8 min/max use compare/choose.
     {% if !has_store && params.is_a?(NilLiteral) %}{% name.raise "SIMD kernel: reduction-only graph requires explicit params:" %}{% end %}
@@ -110,7 +113,7 @@
     # A 16- or 32-bit graph may read narrower integer slices (extended
     # by the slice's own signedness on load) and, through store_trunc or
     # store_sat, write a narrower one. role_storage maps such a role to its
-    # storage {bytes, signed, type}; full-width roles have no entry.
+    # storage {bytes, signed, scalar}; full-width roles have no entry.
     {% role_storage = {} of Nil => Nil %}
     {% narrow_types = {"Bytes" => {bytes: 1, signed: false, scalar: "UInt8"}, "Slice(UInt8)" => {bytes: 1, signed: false, scalar: "UInt8"}, "Slice(Int8)" => {bytes: 1, signed: true, scalar: "Int8"}, "Slice(UInt16)" => {bytes: 2, signed: false, scalar: "UInt16"}, "Slice(Int16)" => {bytes: 2, signed: true, scalar: "Int16"}} %}
     {% unless params.is_a?(NilLiteral) || params.is_a?(NamedTupleLiteral) %}

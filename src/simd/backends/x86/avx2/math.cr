@@ -970,6 +970,7 @@ module SIMD::Math
   define_trig_f64_avx2_kernels avx2_fma, "+avx2,+fma", true
   define_trig_f64_avx2_kernels avx2, "+avx2", false
 
+  # ==================== GELU: AVX2+FMA and AVX2 (8xF32, 4xF64) ================
   # :nodoc:
   macro define_gelu_f32_avx2(suffix, target_feat, use_fma)
     @[TargetFeature({{target_feat}})]
@@ -1177,6 +1178,7 @@ module SIMD::Math
   define_gelu_f64_avx2 avx2_fma, "+avx2,+fma", true
   define_gelu_f64_avx2 avx2, "+avx2", false
 
+  # ==================== Softmax passes: AVX2 (8xF32 and 4xF64) ================
   @[TargetFeature("+avx2")]
   private def self.softmax_max_f32_avx2(src : Pointer(Float32), len : Int32) : Float32
     vec_limit = (len & ~7).to_i64

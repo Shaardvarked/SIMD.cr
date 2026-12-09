@@ -2,7 +2,7 @@
 # backends/x86/json.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::JSON
-  # Classifies 64 bytes at `ptr` (4x16B) using SSSE3 and writes the 5 bitmasks into `out`.
+  # Classifies 64 bytes at `ptr` (4x16B) using SSSE3 and writes the 5 bitmasks into `out_masks`.
   @[TargetFeature("+ssse3")]
   def self.classify_64_ssse3(ptr : Pointer(UInt8), out_masks : Pointer(UInt64)) : Nil
     lut = LUT_SSSE3.to_unsafe

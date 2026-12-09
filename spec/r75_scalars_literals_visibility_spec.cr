@@ -294,7 +294,7 @@ module R75Kernels
     dot_widen(:u8_c, y)
   end
 
-  # --- sum_widen with hoisted param/const_lit (+ shared store and !widen_vec fallback) ---
+  # --- sum_widen with hoisted param/const_lit (+ shared store and high register pressure) ---
   SIMD::KernelCompiler.compile_family :rt02_sum_u8_a,
     params: {input: Bytes, a: UInt8},
     masked_tail: 1 do
@@ -351,7 +351,7 @@ module R75Kernels
     sum_widen(:a)
   end
 
-  # High-pressure Int16 and Int32 sum_widen(:a) forcing !widen_vec fallback on 16-reg x86
+  # High-pressure Int16 and Int32 sum_widen(:a); on 16-reg x86 they still keep the vector sum
   SIMD::KernelCompiler.compile_family :rt02_sum_i16_high_pressure,
     params: {
       dst: Slice(Int16), input: Slice(Int16),

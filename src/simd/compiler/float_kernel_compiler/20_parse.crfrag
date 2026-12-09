@@ -5,7 +5,7 @@
 
     # 2. Grammar, typing, value numbering and normalization. Values are
     # :float (elements) or :mask (comparison results); a mask is only read by
-    # mask_*, choose and count_match.
+    # mask_*, choose, count_match, any_match, first_match and all_match.
     {% catalog = {
          "load"          => {args: [:source], type: :float},
          "add_float"     => {args: [:float, :float], type: :float},

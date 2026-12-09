@@ -4,8 +4,9 @@
 # - Stores are sized to fit and never write past the end of the output.
 # - AVX2 encode uses two 16-byte loads under `src_idx + 28 <= src_len`, so it reads
 #   nothing before or past the input.
-# - Clobbers name the Win64 registers xmm6..xmm15/ymm6..ymm15/zmm6..zmm15 plus k1/k2, cc and
-#   memory; broadcasts take UInt32 GPR operands; every AVX2/AVX-512 exit runs vzeroupper.
+# - Clobbers name the vector registers each block touches (SSSE3) or all 16 (AVX2, AVX-512),
+#   so Win64's callee-saved xmm6..xmm15 are covered, plus k1 (and k2 in AVX-512 decode), cc
+#   and memory; broadcasts take UInt32 GPR operands; every AVX2/AVX-512 exit runs vzeroupper.
 # - Verified bit-extraction constants (0x0FC0_FC00, 0x0400_0040, 0x003F_03F0,
 #   0x0100_0010) and AVX-512VBMI vpermi2b + raw bit-7 OR decode validation.
 module SIMD::X86::Base64

@@ -197,8 +197,9 @@ module SVESpike
     res >= 0 ? res.to_i32 : nil
   end
 
-  # 64 bytes per iteration; returns the offset where the 16-byte kernel takes
-  # over: the matching 64-byte block, or the first unscanned byte.
+  # 64 bytes per iteration, stopping at the matching 64-byte block or the first
+  # unscanned byte, where the 16-byte kernel takes over. Returns the index of
+  # the first match, or nil.
   def self.neon4_any2(hay : Bytes, first : UInt8, second : UInt8) : Int32?
     n = hay.size
     i = 0_i64

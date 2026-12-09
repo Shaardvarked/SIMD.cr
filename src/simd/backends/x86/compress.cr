@@ -3,7 +3,8 @@
 # - Zen 4 rule: no memory-destination vpcompress{b,w,d,q} or vcompress{ps,pd}. Compaction is
 #   a reg-to-reg vpcompress* %zmm0, %zmm1{%k1}{z} followed by a plain or masked vmovdqu*.
 # - safe_dst_limit is bounded by `selected`, not dst.size, so dst[selected...] is left untouched.
-# - The BMI2+AVX2 8-bit compress uses no LUT; its pdepq/imulq/pextq operands are in AT&T order.
+# - The BMI2+AVX2 8-bit compress builds its vpshufb control with pdepq/imulq/pextq (operands
+#   in AT&T order) instead of a shuffle LUT; it still reads the popcount LUT.
 # - AVX-512 kernels carry their @[TargetFeature], use the safe mask
 #   k_out = n == 0 ? 0 : (~0_u64 >> (64 - n)) and list "k1"/"k2" as clobbers.
 #   Every AVX2/AVX-512 asm block ends with vzeroupper.

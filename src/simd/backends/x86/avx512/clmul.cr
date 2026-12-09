@@ -33,7 +33,7 @@ module SIMD::X86::CLMUL
     end
   end
 
-  # --- Castagnoli CRC-32C (AVX-512 VPCLMULQDQ, AVX2 VPCLMULQDQ, SSE PCLMULQDQ) ---
+  # --- Castagnoli CRC-32C (AVX-512 VPCLMULQDQ; AVX2 and SSE PCLMULQDQ in avx2/, sse2/) ---
 
   @[TargetFeature("+avx512f,+avx512dq,+avx512vl,+vpclmulqdq")]
   def self.crc32c_avx512(data : Pointer(UInt8), len : Int32, init : UInt32) : UInt32
@@ -120,7 +120,7 @@ module SIMD::X86::CLMUL
     SIMD::Scalar.crc32c_raw(data + limit16.to_i32, rem, crc_out ^ 0xFFFF_FFFF_u32)
   end
 
-  # --- GFNI byte-wise affine transform (AVX-512 GFNI, AVX2 GFNI, legacy SSE GFNI) ---
+  # --- GFNI byte-wise affine transform (AVX-512; AVX2 and legacy SSE GFNI in avx2/, sse2/) ---
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+gfni")]
   def self.gf2p8affine_avx512(dst : Pointer(UInt8), src : Pointer(UInt8), len : Int32, matrix : UInt64, imm : UInt8) : Nil

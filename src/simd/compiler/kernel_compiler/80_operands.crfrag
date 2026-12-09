@@ -17,7 +17,8 @@
     {% output_names << "sum_native" if terminal == "sum_wrap" %}
     {% output_names << "widen_sum" if terminal == "sum_widen" %}
     # The vector-widened sum uses widen_chunk only as the unrolled-loop bound
-    # or for the Int32 bias, so a one-accumulator UInt8/UInt32 loop omits it.
+    # or for the Int8/UInt16/Int16/Int32 bias corrections, so a
+    # one-accumulator UInt8/UInt32 loop omits it.
     {% output_names << "widen_chunk" if (terminal == "sum_widen" || terminal == "dot_widen") && body.includes?("@widen_chunk") %}
     {% output_names << "widen_sum" if terminal == "dot_widen" %}
     {% output_names << "reduce_native" if reduce_minmax %}

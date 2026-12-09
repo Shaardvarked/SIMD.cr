@@ -5,8 +5,8 @@
 #
 # - Every `psrlw $$4`/`vpsrlw $$4` is followed directly by a `0x0F` mask.
 # - `vpbroadcastb` GPR operands are widened to `UInt32` (`0x20_u32`). Each asm block declares
-#   the Win64 callee-saved xmm/ymm/zmm registers it touches, `"k1"`..`"k7"`, `"cc"` and
-#   `"memory"`, and runs `vzeroupper`.
+#   the xmm/ymm/zmm registers it touches (Win64-safe), `"cc"` and `"memory"`; the AVX-512
+#   block also declares `"k1"`..`"k5"`. The AVX2 and AVX-512 blocks run `vzeroupper`.
 # - The nibble-hash LUTs have `high_nibble_lut[8..15] == 0_u8`, so no byte >= 0x80 matches
 #   a nibble-hash class.
 module SIMD::X86::JSON

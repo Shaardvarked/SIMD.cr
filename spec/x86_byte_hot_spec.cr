@@ -2,7 +2,7 @@ require "./spec_helper"
 
 # Run native AVX2 explicitly so an Auto backend does not quietly route to a
 # scalar/SSE implementation on small buffers. The scalar path remains the
-# semantic oracle; FFI differential evidence lives in tools/simde_compare.
+# semantic oracle.
 describe "x86 AVX2 byte scan kernels" do
   {% if flag?(:x86_64) %}
     if SIMD::CPU.supported?(SIMD::Backend::AVX2)

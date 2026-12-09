@@ -1,4 +1,4 @@
-        # x86 lowering chain, continued: load_lane plus the arithmetic, shift, extrema and widen rules, emitted as VEX/SSE forms for 75_evex to rewrite.
+        # x86 lowering chain, continued: load_lane plus the arithmetic, shift, extrema and widen rules, as SSE or VEX mnemonics (zmm forms assemble as EVEX).
         # reads: a, all_ones, avx512, b, bound_regs, conv_zero, d, element_bytes, element_kind,
         #   id, instructions, isa, lane_bytes, lane_leader, lane_scratch, mov_u, node, nodes,
         #   op, pand_op, por_op, prefix, pxor_op, result, scratch, scratch2, shuf_regs,
@@ -244,7 +244,7 @@
             {% end %}
           {% end %}
         {% elsif op == "add_sat" || op == "sub_sat" || op == "avg_round" %}
-          # Unsigned saturating (UInt8/UInt16), signed saturating (Int16)
+          # Unsigned saturating (UInt8/UInt16), signed saturating (Int8/Int16)
           # and rounding average (pavg: (a + b + 1) >> 1, unsigned).
           {% width = element_bytes == 2 ? "w" : "b" %}
           {% opcode = op == "avg_round" ? "pavg#{width.id}" : "p#{(op == "add_sat" ? "add" : "sub").id}#{(signed_kind ? "s" : "us").id}#{width.id}" %}

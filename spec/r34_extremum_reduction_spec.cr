@@ -41,8 +41,9 @@ module SIMD::X86::GeneratedFamily
 
     # The extremum loop keeps up to four independent accumulators in
     # registers the graph body leaves free. These graphs hold 8, 10 and 12
-    # derived vectors live, which on SSE2/AVX2 leaves room for 4, 2 and 1
-    # accumulators respectively, so all three loop shapes are exercised.
+    # derived vectors live, which leaves room for 4, 4 and 2 accumulators on
+    # AVX2; on SSE2 for 4, 4 and 2 (UInt8, Int16), 4, 2 and 1 (UInt16, Int32)
+    # or 4, 1 and 1 (UInt32), so all three loop shapes are exercised.
     {% for k in [8, 10, 12] %}
       SIMD::KernelCompiler.compile_family :r35_pressure{{k}}_min_{{tag.id}},
         params: {input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: false do
@@ -127,8 +128,8 @@ end
 
     it "respects element signedness at the sign-bit boundary" do
       half = ({{type}}::MAX.to_i64 - {{type}}::MIN.to_i64 + 1) // 2
-      # The two values on either side of the 2^(bits-1) unsigned midpoint;
-      # for signed types these are MAX/MIN, for unsigned 0x7f../0x80...
+      # The two values on either side of the middle of the type's range:
+      # -1/0 for signed types (sign bit set/clear), 0x7f../0x80.. for unsigned.
       below = ({{type}}::MIN.to_i64 + half - 1)
       above = ({{type}}::MIN.to_i64 + half)
       a = {{type}}.new(below)

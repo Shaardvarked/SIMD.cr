@@ -5,8 +5,9 @@
     # emits: conv_zero, dot_bias, dot_corr, noff_shifts, sat_const, sum_acc, vnni_bias, vnni_q,
     #   vnni_s, widen_bias, widen_hi, widen_ones, widen_zero
 
-    # NEON keeps every reduction in a vector accumulator, mask
-    # terminals and sum_widen included (x86 folds those through GPRs).
+    # NEON keeps every reduction in a vector accumulator, mask terminals and
+    # sum_widen included (x86 folds mask terminals through GPRs, and
+    # sum_widen too when 52_pressure_est turns widen_vec off).
     {% neon_acc = isa == :neon && ["count_match", "any_match", "all_match", "sum_widen"].includes?(terminal) %}
     {% if isa == :neon && (neon_acc || terminal == "sum_wrap" || terminal == "dot_widen" || reduce_minmax) %}
       {% sum_acc = -1 %}
@@ -37,15 +38,16 @@
         {% prologue << (element_bytes == 8 ? "movq @reduce_identity@, %xmm#{sum_acc}\npunpcklqdq %xmm#{sum_acc}, %xmm#{sum_acc}" : "movq @reduce_identity@, %xmm#{sum_acc}\npshufd $$0, %xmm#{sum_acc}, %xmm#{sum_acc}") %}
       {% end %}
     {% end %}
-    # The widened terminal folds each vector block to a 64-bit GPR before
-    # moving to the next block. Unlike sum_wrap, no narrow SIMD accumulator
-    # can overflow during a long reduction. Constants are reserved only for
-    # instruction forms that need them.
+    # Widened terminals add into 64-bit lanes: the vector accumulator, or
+    # a 64-bit GPR per block for sum_widen without widen_vec. Unlike
+    # sum_wrap, no narrow SIMD accumulator can overflow during a long
+    # reduction. Constants are reserved only for instruction forms that need them.
     {% widen_next = sum_acc + (terminal == "sum_wrap" || terminal == "dot_widen" || widen_vec || reduce_minmax || neon_acc ? 1 : 0) %}
     {% widen_zero = -1 %}{% widen_ones = -1 %}{% widen_bias = -1 %}
-    # Int8 sums (psadbw), byte products and zero-extended UInt8 dot
+    # 8-bit sums (psadbw), byte products and zero-extended UInt8 dot
     # operands read the zero register; Int8 x Int8 products sign-extend
-    # without it, and vpdpbusd takes a u8 x i8 pair as it is.
+    # without it (vnni reads it for the vpsadbw byte sum), and vpdpbusd
+    # takes a u8 x i8 pair as it is.
     {% byte_mul = element_bytes == 1 && nodes.any? { |n| n[:live] && n[:op] == "mul_wrap" } %}
     {% byte_dot_zero = terminal == "dot_widen" && element_bytes == 1 && (mixed_dot ? !vnni : (element_kind == :u8 || vnni)) %}
     {% if isa != :neon && (terminal == "sum_widen" || (terminal == "dot_widen" && element_bytes == 1) || byte_mul) %}
@@ -136,10 +138,10 @@
     # vpdpbusd multiplies unsigned bytes of one input by signed bytes of
     # the other and adds four products to each dword of the (unrolled)
     # accumulator. The second input is read as b ^ 0x80 = b - 128, so the
-    # loop sums a * (b - 128) in dwords and 128 * sum(a) (vpsadbw) in the
-    # qword accumulator S. The dwords are folded into the qword accumulator
-    # Q every 8192 blocks, before they can overflow (|change| <= 4 * 255 *
-    # 128 per block and dword).
+    # loop sums a * (b - 128) in dwords and sum(a) (vpsadbw) in the qword
+    # accumulator S; 128 * S is added after the loop. The dwords are folded
+    # into the qword accumulator Q every 8192 blocks, before they can
+    # overflow (|change| <= 4 * 255 * 128 per block and dword).
     {% vnni_q = -1 %}{% vnni_s = -1 %}{% vnni_bias = -1 %}
     {% if vnni && mixed_dot %}
       # A u8 x i8 dot needs no bias and no byte-sum correction.

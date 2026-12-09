@@ -538,7 +538,7 @@ describe "SIMD::FP16 arithmetic" do
     n = 50_005
     a = Slice(UInt16).new(n) do |i|
       if i < 10_000
-        # Midpoint-biased normal values near 1.0..4.0
+        # Midpoint-biased normal values of magnitude [1, 2), so a * b lies in [1, 4)
         (0x3C00_u16 + (rng.rand(1024).to_u16)) | (rng.rand(2) == 0 ? 0_u16 : 0x8000_u16)
       else
         rng.rand(0x10000).to_u16
@@ -553,7 +553,7 @@ describe "SIMD::FP16 arithmetic" do
     end
     c = Slice(UInt16).new(n) do |i|
       if i < 10_000
-        # Tiny subnormals (±2^-24..±15*2^-24) that trigger double-rounding when added to exact midpoints
+        # Tiny subnormals (±2^-24..±16*2^-24) that trigger double-rounding when added to exact midpoints
         (1_u16 + rng.rand(16).to_u16) | (rng.rand(2) == 0 ? 0_u16 : 0x8000_u16)
       else
         rng.rand(0x10000).to_u16

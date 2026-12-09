@@ -9,7 +9,8 @@
 
     {% int_suffix = {"UInt8" => "u8", "Int8" => "i8", "UInt16" => "u16", "Int16" => "i16", "UInt32" => "u32", "Int32" => "i32", "UInt64" => "u64", "Int64" => "i64"} %}
     # 6. Method emission. Scalar tails are a second projection of
-    # the normalized IR. One optional store precedes the final reduction.
+    # the normalized IR. Stores (at most one per destination) precede the
+    # optional final reduction.
     # pshufb mask tables for interleaved loads and for the
     # three-plane interleaving store, one emitter over the layout table
     # (40_liveness). Load mask (lane l, chunk j) gathers the bytes of

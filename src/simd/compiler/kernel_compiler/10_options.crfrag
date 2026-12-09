@@ -57,9 +57,10 @@
       {% isa.raise "SIMD kernel: expected symbol name and isa :sse2, :sse41, :avx2, :avx512 or :neon" %}
     {% end %}
     # :sse41 is the SSE2 kernel (16-byte xmm registers, same allocator,
-    # loop and tail) with the SSE4.1 instructions pmulld, pmuldq and
-    # pmin/pmax{uw,sd,ud} where an operation has them. Every other decision
-    # below sees isa == :sse2; `sse41` selects the few lowerings that differ.
+    # loop and tail) with the SSSE3 and SSE4.1 instructions (pshufb, pabs,
+    # pmaddubsw, pmulld, pmuldq, pmin/pmax{sb,uw,sd,ud}, pmovsx/pmovzx,
+    # packusdw, pcmpeqq) where an operation has them. Every other decision
+    # below sees isa == :sse2; `sse41` selects the lowerings that differ.
     # The caller must check SSE4.1 support (SIMD::CPU.sse41?) before calling.
     {% isa_label = isa %}
     {% sse41 = isa == :sse41 %}
@@ -67,7 +68,8 @@
     # :avx512 is the AVX2 kernel on 64-byte zmm registers. Every
     # decision below sees isa == :avx2; `avx512` selects the lowerings that
     # differ (opmask terminals, packed stores, the 512-bit horizontal fold),
-    # and a final pass rewrites VEX-only forms into their EVEX equivalents.
+    # and a final pass rewrites VEX compares into k1 forms and rejects any
+    # VEX-only form left.
     {% avx512 = isa == :avx512 %}
     {% isa = :avx2 if avx512 %}
     {% unless name.id.stringify =~ /^[a-z][a-z0-9_]*$/ %}

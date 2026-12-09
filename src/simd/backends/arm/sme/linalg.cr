@@ -6,7 +6,8 @@
 # Each call computes one panel of C: up to one streaming vector of rows
 # (f32), or two (f64), across all n columns, for one block of k. Inside one
 # `smstart`/`smstop` it first transposes the panel's block of A through ZA
-# tile 0 (rows in as horizontal slices, columns out as vertical ones) into
+# tile 0, and tile 1 for f64's second vector of rows (rows in as horizontal
+# slices, columns out as vertical ones) into
 # `params[9]`, then runs each block of four vectors of columns: per step of
 # k, one load of the packed A column (two for f64), four loads of B's row
 # and four `fmopa` outer products (eight for f64, over ZA's eight 64-bit

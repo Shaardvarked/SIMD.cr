@@ -142,8 +142,9 @@
     {% if fuse_fma && !float_family %}
       {% fuse_fma.raise "SIMD family: fuse_fma is only supported for Float32 and Float64 families" %}
     {% end %}
-    # A separate SSE4.1 kernel only where an operation lowers
-    # differently with SSE4.1 (pmulld, pmuldq, pmin/pmax{uw,sd,ud}); Auto
+    # A separate SSE4.1 kernel only where the graph lowers differently with
+    # SSE4.1 or SSSE3 (pmulld, pmuldq, pmin/pmax, pshufb, pcmpeqq, roundps,
+    # pmovzx and more; use_sse41 in 20_tier_detect.crfrag decides); Auto
     # selects it on SSE2 hardware that has SSE4.1. Explicit SSE2 stays SSE2.
     {% wide_element = ["UInt16", "UInt32", "Int32"].includes?(element_type_norm) %}
     # Int8 min/max use pminsb/pmaxsb (SSE4.1); plain SSE2 compares.
@@ -212,11 +213,11 @@
     {% uses_popcount = false %}
     {% uses_fma = false %}
     {% sat_sse41 = false %}
-    # A mixed graph whose output is a plain store (no store_sat or
-    # store_trunc, no reduction) runs its scalar projection on the SSE2 tier:
-    # the SSE2 kernel uses the same interleaves as LLVM's loop for the
-    # projection, which has one index register to the kernel's two, and
-    # measured 2-9% slower. A graph that only
+    # A mixed-width integer graph (int_mixed) with a plain store, to any of
+    # its destinations and with or without a final reduction, runs its
+    # scalar projection on the SSE2 tier: the SSE2 kernel uses the same
+    # interleaves as LLVM's loop for the projection, which has one index
+    # register to the kernel's two, and measured 2-9% slower. A graph that only
     # loads and stores (a widening copy such as Bytes into Slice(UInt16))
     # gets no _sse41 kernel either: SSE4.1 gives it nothing to compute and
     # measured 8-14% slower than the projection at 256 and 4,096 elements.

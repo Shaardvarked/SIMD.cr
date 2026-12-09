@@ -2,7 +2,8 @@
 #
 # A float graph loads Float32 or Float64 slices, combines them with
 # element-wise operations, and ends in exactly one output: a store, a
-# sum_float(v), a dot_float(a, b) or a count_match(mask). `compile`
+# sum_float(v), a dot_float(a, b), or a count_match, any_match, first_match
+# or all_match of a mask. `compile`
 # and `compile_family` route Float32/Float64 element types here; the integer
 # pipeline is untouched.
 #
@@ -12,8 +13,10 @@
 # scalar parameters (any other declared name of the element type, read as a
 # symbol and broadcast once before the loop). Every operation is exact in
 # IEEE arithmetic (no approximate reciprocal, and no fused multiply-add
-# except the explicit mul_add_float, which the scalar projection fuses
-# too), so every backend returns the same bits, NaN payloads aside.
+# except mul_add_float, mul_sub_float and neg_mul_add_float, written out or
+# contracted from a * b +/- c under `fuse_fma: true`, which the scalar
+# projection fuses too), so every backend returns the same bits, NaN
+# payloads aside.
 # rsqrt_float(x) is 1.0 / sqrt_float(x): the square root and the
 # divide each rounded, never the rsqrtps or vrsqrt14 estimate.
 # min_float(a, b) is `a < b ? a : b` and max_float(a, b) is `a > b ? a : b`
@@ -26,11 +29,13 @@
 # are then folded pairwise, p[j] += p[j + h] for h = B/2, B/4, ..., 1, and
 # p[0] is the result. A dot product multiplies each pair, rounds the
 # product, and sums the products the same way: no fused multiply-add. The
-# vector kernels hold the partial sums in four AVX2 or eight SSE2
-# accumulators (or in memory when the graph needs more registers), handle
-# whole 128-byte blocks, and leave the remaining elements and the fold to
-# Crystal code shared with the Scalar projection. The result is not the
-# left-to-right sum, and NaN payloads may differ between backends.
+# vector kernels hold the partial sums in two AVX-512, four AVX2 or eight
+# SSE2 or NEON accumulators (or in memory when the graph needs more
+# registers) and handle whole 128-byte blocks; an AVX-512 kernel also adds
+# the remaining elements in one masked block unless `masked_tail:` says
+# otherwise. Any other remaining elements, and the fold, are Crystal code
+# shared with the Scalar projection. The result is not the left-to-right
+# sum, and NaN payloads may differ between backends.
 module SIMD::KernelCompiler
   {% unless @type.has_constant?("RESERVED_PARAM_NAMES") %}
     # :nodoc:
@@ -43,7 +48,7 @@ module SIMD::KernelCompiler
   {% end %}
 
   # The `compile_float` macro is split by phase into the ordered fragments
-  # below (src/simd/float_kernel_compiler/*.crfrag), joined here before the
+  # below (src/simd/compiler/float_kernel_compiler/*.crfrag), joined here before the
   # macro is defined, exactly as in kernel_compiler.cr.
   {{ %w(
        10_options 15_desugar 20_parse 30_liveness 40_registers 45_lower_ops 48_lower_outputs

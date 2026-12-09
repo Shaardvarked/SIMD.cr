@@ -26,9 +26,9 @@ module SIMD::ARM::NEON
       # exit. The first vector is tested before anything else, so the 64-byte
       # step adds no instructions for a 16-byte input; from 64 bytes the step
       # starts at 0 and tests those 16 bytes again. The other NEON find
-      # kernels (here and in neon/byte_search.cr) share the layout; those
-      # with longer per-vector work test `last >= 48` before the first
-      # vector instead, which measured as fast.
+      # kernels (here and in neon/byte_search.cr) share the layout;
+      # `first_mismatch`, `find_any2`/`3`/`4` and the nibble-LUT kernel test
+      # `last >= 48` before the first vector instead, which measured as fast.
       tmp = 0_i64
       asm("dup v1.16b, ${5:w}
            mov $0, #0

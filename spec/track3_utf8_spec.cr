@@ -81,7 +81,7 @@ describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
       end
     end
 
-    # Cross 16-, 32-, and 64-byte boundaries at every offset 0..63
+    # Cross 16-, 32-, and 64-byte boundaries at every offset 0..64
     multibyte_seqs = [
       Bytes[0xC2_u8, 0x80_u8],
       Bytes[0xDF_u8, 0xBF_u8],
@@ -104,7 +104,7 @@ describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
   end
 
   it "accepts mixed ASCII-fast-path and non-ASCII blocks across >512 bytes" do
-    # Alternate 64B ASCII blocks and 64B multibyte blocks (exercising fast-path transitions)
+    # Alternate 64B ASCII blocks and 80B multibyte blocks (exercising fast-path transitions)
     mb_chunk = ("é€😀a" * 8).to_slice # 80 bytes
     ascii_chunk = Bytes.new(64, 'x'.ord.to_u8)
     parts = [ascii_chunk, mb_chunk, ascii_chunk, ascii_chunk, mb_chunk, ascii_chunk, mb_chunk, ascii_chunk]
@@ -170,7 +170,7 @@ describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
       utf8_oracle(seq).should be_false
       assert_all_backends(seq, false, "standalone #{name}")
 
-      # Place at every boundary offset 0..64 inside a 192-byte ASCII buffer
+      # Place at offsets around the 16-, 32- and 64-byte boundaries and at 127, then 64 ASCII bytes
       [0, 1, 13, 14, 15, 16, 29, 30, 31, 32, 61, 62, 63, 64, 127].each do |offset|
         buf = Bytes.new(offset + seq.size + 64, 'a'.ord.to_u8)
         (buf.to_unsafe + offset).copy_from(seq.to_unsafe, seq.size)

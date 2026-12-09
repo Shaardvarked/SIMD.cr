@@ -9,9 +9,10 @@ require "./support/guard_page"
 # store, sum, dot, count), Float32 and Float64, converting loads, register and
 # memory accumulators: each kernel with masked_tail: 1 (tail at every length)
 # must return the same bits as the scalar projection for every length 0-200
-# and 255-257, 1,023 and 4,097, at offsets 0-3 into buffers whose elements past
-# the end would change the result, with -0.0, NaN, infinities and denormals in
-# the data. A store must leave the elements past the end of dst untouched.
+# and 255-257, 1,023 and 4,097, at offsets 0, 1 and 3 (stores: 0 and 2) into
+# buffers whose elements past the end would change the result, with -0.0,
+# NaN, infinities and denormals in the data. A store must leave the elements
+# past the end of dst untouched.
 module R56Kernels
   macro g(name, params, element_type = Float32, &block)
     SIMD::KernelCompiler.compile :{{name.id}}_x512, :avx512, masked_tail: 1, params: {{params}}, element_type: {{element_type}} do
@@ -258,8 +259,6 @@ module R56
     buf[off, n]
   end
 
-  # kind 0: narrow values (many matches and equal elements); 1: full range;
-  # 2: the type's edges.
   # Two pages of data followed by an inaccessible page; returns a pointer
   # to the first byte of the inaccessible page.
   def self.guarded : UInt8*
