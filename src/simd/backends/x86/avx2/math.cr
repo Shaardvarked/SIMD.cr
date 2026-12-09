@@ -971,6 +971,7 @@ module SIMD::Math
   define_trig_f64_avx2_kernels avx2, "+avx2", false
 
   # ==================== GELU: AVX2+FMA and AVX2 (8xF32, 4xF64) ================
+
   # :nodoc:
   macro define_gelu_f32_avx2(suffix, target_feat, use_fma)
     @[TargetFeature({{target_feat}})]

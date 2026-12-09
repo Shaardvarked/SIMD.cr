@@ -1217,6 +1217,7 @@ module SIMD::Math
   define_trig_f64_sse2 sincos_f64_sse2_chunk, 2
 
   # ==================== GELU: SSE4.1 and SSE2 (4xF32), SSE2 (2xF64) ===========
+
   # :nodoc:
   macro define_gelu_f32_sse(suffix, use_sse41)
     {% if use_sse41 %}@[TargetFeature("+sse4.1")]{% end %}
