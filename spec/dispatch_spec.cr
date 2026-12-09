@@ -160,7 +160,9 @@ describe SIMD do
     end
   end
 
-  it "hides internal CPU constants and LibSIMDDarwin from crystal docs JSON" do
+  # Tagged `no-avx512-children`: the child is the compiler, which runs no
+  # SIMD kernel; CI skips it under Intel SDE, where it would be emulated.
+  it "hides internal CPU constants and LibSIMDDarwin from crystal docs JSON", tags: "no-avx512-children" do
     repo_root = File.expand_path("..", __DIR__)
     out_io = IO::Memory.new
     err_io = IO::Memory.new

@@ -712,9 +712,19 @@ jobs:
               echo "FP16_SPECS=1" >> "$GITHUB_ENV"
             fi
           fi
+      # Under SDE the part leaves out the examples tagged
+      # `no-avx512-children`. Each starts child processes that need no
+      # AVX-512 (masks that remove all of it, the compiler, an AArch64-only
+      # probe), and SDE emulates every child too: a debug part's binary
+      # takes 18-38 s to start there against 0.03 s natively, and these four
+      # examples took about 390 s. The verify jobs, and natively run parts,
+      # still run them.
       - name: Run them
         if: matrix.part != 'guards'
-        run: $RUN_UNDER "$RUNNER_TEMP/avx512_specs" --no-color --junit_output "$RUNNER_TEMP/junit.xml"
+        run: |
+          skip=()
+          if [ -n "$RUN_UNDER" ]; then skip=(--tag '~no-avx512-children'); fi
+          $RUN_UNDER "$RUNNER_TEMP/avx512_specs" --no-color --junit_output "$RUNNER_TEMP/junit.xml" "${skip[@]}"
       - name: Run the AVX512-FP16 specs under SDE
         if: env.FP16_SPECS == '1'
         run: $FP16_UNDER "$RUNNER_TEMP/avx512_fp16_specs" --no-color --junit_output "$RUNNER_TEMP/junit_fp16.xml"

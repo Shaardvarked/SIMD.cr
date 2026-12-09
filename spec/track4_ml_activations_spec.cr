@@ -622,7 +622,9 @@ describe SIMD::Math do
 
   {% if flag?(:x86_64) %}
     describe "SIMD_DISABLE_FEATURES fallback tiers" do
-      it "passes gelu_f32 and gelu_f64 under SIMD_DISABLE_FEATURES=avx512 and fma" do
+      # Tagged `no-avx512-children`: its masks remove all of AVX-512, so the
+      # children run what a CPU without it runs; CI skips it under Intel SDE.
+      it "passes gelu_f32 and gelu_f64 under SIMD_DISABLE_FEATURES=avx512 and fma", tags: "no-avx512-children" do
         next if ENV["ML_ACTIVATIONS_SUBPROC"]? == "1"
         exe = Process.executable_path
         next unless exe
