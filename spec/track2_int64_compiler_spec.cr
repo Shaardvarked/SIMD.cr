@@ -108,7 +108,7 @@ module Track2Int64Kernels
     store(:dst, bit_xor(add_wrap(x, y), add_wrap(z, add_wrap(w, q))))
   end
 
-  # byte_swap & popcount
+  # byte_swap and popcount
   SIMD::KernelCompiler.compile_family :i64_swap_pop,
     params: {dst: Slice(Int64), input: Slice(Int64)},
     element_type: Int64 do
@@ -215,7 +215,7 @@ module Track2Int64Kernels
     store(:dst, cl)
   end
 
-  # between + choose + match terminals (Int64 & UInt64)
+  # between + choose + match terminals (Int64 and UInt64)
   SIMD::KernelCompiler.compile_family :i64_between_count,
     params: {input: Slice(Int64), lo: Int64, hi: Int64},
     element_type: Int64 do
@@ -230,7 +230,7 @@ module Track2Int64Kernels
     count_match(between(a, :lo, :hi))
   end
 
-  # UInt64 between where bound is also used as scalar param (tests u32_u64_biased_bound split!)
+  # UInt64 between where a bound is also used as a scalar param (tests the u32_u64_biased_bound split)
   SIMD::KernelCompiler.compile_family :u64_between_and_param,
     params: {dst: Slice(UInt64), input: Slice(UInt64), lo: UInt64, hi: UInt64},
     element_type: UInt64 do
@@ -257,7 +257,7 @@ module Track2Int64Kernels
     all_match(between(load(:input), :lo, :hi))
   end
 
-  # Reductions: sum_wrap, min_reduce, max_reduce (Int64 & UInt64)
+  # Reductions: sum_wrap, min_reduce, max_reduce (Int64 and UInt64)
   SIMD::KernelCompiler.compile_family :i64_sum_wrap,
     params: {input: Slice(Int64)},
     element_type: Int64 do

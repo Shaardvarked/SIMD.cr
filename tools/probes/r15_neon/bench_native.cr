@@ -1,4 +1,4 @@
-# Native ARM64 benchmark; not a cross-execution test. Results are NOT available
+# Native ARM64 benchmark; not a cross-execution test. There are no results
 # until this program runs on hardware with an eligible NEON backend.
 require "./graphs"
 

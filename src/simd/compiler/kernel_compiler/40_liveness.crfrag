@@ -76,8 +76,8 @@
       {% lane_bytes[lay_k] = lay_planes %}
       {% lane_slots[lay_k] = (0...(lay_k * 16)).map { |lay_i| lay_slots[lay_i] } %}
     {% end %}
-    # Post-normalization invariants are assertions on the actual macro IR,
-    # never an independent secondary approximation of its dependency graph.
+    # The checks after normalization are assertions on the macro IR itself,
+    # not on a separate approximation of its dependency graph.
     {% for node, index in nodes %}
       {% unless node[:id] == index %}{% raise "SIMD kernel: internal SSA identity mismatch at #{index}" %}{% end %}
       {% if node[:live] %}

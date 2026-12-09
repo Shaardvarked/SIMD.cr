@@ -1,5 +1,5 @@
 # Executable on a real Linux/macOS AArch64 machine with Crystal installed.
-# On x86 hosts, cross-compiling it proves codegen only, NOT native correctness.
+# On x86 hosts, cross-compiling it proves codegen only, not native correctness.
 require "./graphs"
 
 {% if flag?(:aarch64) %}

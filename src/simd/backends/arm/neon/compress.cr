@@ -1,9 +1,8 @@
 # AArch64 NEON branchless stream compaction (compress) and expansion (expand).
 #
-# Enforces:
-# - safe_dst_limit is bounded by `selected` (NOT dst.size), keeping dst[selected...] untouched.
-# - All shuffle LUTs are module-level private StaticArray constants passed via .to_unsafe.
-# - Mask and tight-fit src loads never read past buffer bounds.
+# - safe_dst_limit is bounded by `selected`, not dst.size, so dst[selected...] is left untouched.
+# - The shuffle LUTs are module-level private StaticArray constants passed via .to_unsafe.
+# - Mask loads and tight-fit src loads do not read past the buffer bounds.
 module SIMD::ARM::NEONCompress
   private macro build_lut_popcnt_8
     StaticArray[
@@ -244,7 +243,7 @@ module SIMD::ARM::NEONCompress
     s
   end
 
-  # 64-bit compress: uses ext + bsl when m == 2 (zero LUT needed for 2 lanes).
+  # 64-bit compress: uses ext + bsl when m == 2 (2 lanes need no LUT).
   def self.compress_64(dst : Pointer(UInt64), src : Pointer(UInt64), mask : Pointer(UInt8), src_len : Int32, selected : Int32) : Int32
     vec_limit = (src_len & ~1).to_i64
     safe_dst_limit = selected >= 2 ? (selected - 2).to_i64 : -1_i64

@@ -1,6 +1,5 @@
-# Manually audited `abs_wrapping` and integer min/max instruction paths. 128-bit
-# optional ISAs are independently CPUID-gated at their callers; explicit SSE2
-# uses SSE2 only.
+# `abs_wrapping` and integer min/max instruction paths. 128-bit optional ISAs
+# are CPUID-gated independently at their callers; explicit SSE2 uses SSE2 only.
 module SIMD::X86::SSE2
   # SSE2 wrapping abs: (x XOR (x < 0 ? -1 : 0)) - sign_mask.
   # INT16_MIN intentionally remains INT16_MIN, matching PABSW semantics.

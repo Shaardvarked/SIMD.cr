@@ -6,7 +6,7 @@
 #
 # Auto takes a kernel from one block of input; an explicit backend caps the
 # call at its tier (SSSE3 is tier SSE41) and runs that kernel at every length.
-# `CPU.validate!(backend)` runs unconditionally, empty input included.
+# `CPU.validate!(backend)` runs on every call, empty input included.
 require "./core"
 
 {% if flag?(:x86_64) %}
@@ -79,7 +79,7 @@ module SIMD::UTF8
   end
 
   # :nodoc:
-  # Pure scalar RFC 3629 UTF-8 validator (zero allocation).
+  # Scalar RFC 3629 UTF-8 validator; allocates nothing.
   def self.valid_scalar(ptr : Pointer(UInt8), len : Int32) : Bool
     i = 0
     while i < len

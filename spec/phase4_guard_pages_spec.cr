@@ -1,9 +1,9 @@
 require "./spec_helper"
 require "./support/guard_page"
 
-# Guard-page boundary verification (guarded_start + guarded_end) across
-# lengths 0..130 for the public APIs each example names, to guarantee zero
-# under-read, under-write, over-read, or over-write past logical slice bounds.
+# Guard-page boundary checks (guarded_start and guarded_end) across lengths
+# 0..130 for the public APIs each example names, so that any under-read,
+# under-write, over-read or over-write past the slice bounds faults.
 private module Phase4GuardHelper
   def self.slice_at(ptr : UInt8*, n : Int32, at_end : Bool, _type : T.class) : Slice(T) forall T
     bytes = n * sizeof(T)
@@ -138,7 +138,7 @@ describe "guard-page boundary safety across lengths 0..130" do
         n.times { |i| u[i] = (0x41 + (i % 26)).to_u8 }
         SIMD::UTF8.valid?(u).should be_true
 
-        # Base64 encode & decode
+        # Base64 encode and decode
         enc_len = SIMD::Base64.encoded_size(n)
         enc = Phase4GuardHelper.slice_at(p2, enc_len, at_end, UInt8)
         dec = Phase4GuardHelper.slice_at(p3, SIMD::Base64.max_decoded_size(enc_len), at_end, UInt8)
@@ -166,7 +166,7 @@ describe "guard-page boundary safety across lengths 0..130" do
         n.times { |i| u64_src[i] = (i.to_u64 * 0x0101_0101_u64) ^ 0x55AA_u64 }
         SIMD.prefix_xor(u64_dst, u64_src)
 
-        # Compress / Expand (UInt32)
+        # Compress and expand (UInt32)
         pbytes = (n + 7) // 8
         c_src = Phase4GuardHelper.slice_at(p1, n, at_end, UInt32)
         c_dst = Phase4GuardHelper.slice_at(p2, n, at_end, UInt32)
@@ -198,7 +198,7 @@ describe "guard-page boundary safety across lengths 0..130" do
         SIMD.jaccard_bits(da, db)
         SIMD.tanimoto_distance_bits(da, db)
 
-        # FP16 & BF16
+        # FP16 and BF16
         f_src = Phase4GuardHelper.slice_at(p1, n, at_end, Float32)
         h_buf = Phase4GuardHelper.slice_at(p2, n, at_end, UInt16)
         f_dst = Phase4GuardHelper.slice_at(p3, n, at_end, Float32)

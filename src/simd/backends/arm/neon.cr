@@ -23,8 +23,8 @@ module SIMD::ARM::NEON
       # then located vector by vector. It returns to the 16-byte loop for the
       # last 16 to 63 bytes, overlapping bytes already searched, or to the
       # not-found exit when it consumed the whole input. It sits after that
-      # exit. The first vector is tested before anything else, so a 16-byte
-      # input runs no more instructions than before; from 64 bytes the step
+      # exit. The first vector is tested before anything else, so the 64-byte
+      # step adds no instructions for a 16-byte input; from 64 bytes the step
       # starts at 0 and tests those 16 bytes again. The other NEON find
       # kernels (here and in neon/byte_search.cr) share the layout; those
       # with longer per-vector work test `last >= 48` before the first
@@ -135,8 +135,8 @@ module SIMD::ARM::NEON
   # match compares to -1, so subtracting the comparison counts it in its byte
   # lane: four lanes per 64-byte step, at most 255 steps (16,320 bytes)
   # before they widen into 32-bit lanes, then 16-byte steps, at most three,
-  # whose lanes (at most 3 each) one byte-wide `addv` sums. The old kernel's
-  # `addv` and `umov` every 16 bytes chained each block to the last.
+  # whose lanes (at most 3 each) one byte-wide `addv` sums. An `addv` and
+  # `umov` every 16 bytes would chain each block to the last.
   @[AlwaysInline]
   private def self.count_equal_blocks(ptr : Pointer(UInt8), limit64 : Int64, limit : Int64, value : UInt32) : Int32
     total = 0_u32

@@ -1,24 +1,22 @@
 # IEEE 754 binary16 (`SIMD::FP16`) and BFloat16 (`SIMD::BF16`)
 # conversion, F32-accumulated dot products, and L2 squared distance kernels.
 #
-# Buffer representation:
-# - All half-precision buffers use `Slice(UInt16)` (raw little-endian bit patterns).
+# Half-precision buffers are `Slice(UInt16)` holding raw little-endian bit patterns.
 #
-# Invariants:
-# - `FP16.to_f32_scalar` subnormal normalization uses `e = 113_u32` (0/65,536 mismatches vs hardware).
-# - `BF16.from_f32` enforces FTZ on F32 subnormals + RNE + NaN quieting, bit-exact on all backends.
-#   `BF16.dot_f32` enforces DAZ on BF16 subnormal inputs, bit-exact on all backends. Its result is
+# - `FP16.to_f32_scalar` normalizes subnormals with `e = 113_u32` (0/65,536 mismatches vs hardware).
+# - `BF16.from_f32` applies FTZ to F32 subnormals, RNE and NaN quieting, bit-exact on all backends.
+#   `BF16.dot_f32` applies DAZ to BF16 subnormal inputs, bit-exact on all backends. Its result is
 #   otherwise specified to a tolerance: summation order differs by backend, and native
 #   `vdpbf16ps`/`bfdot` also flush subnormal intermediate results to zero.
-# - Baseline AArch64 NEON uses `fcvtl`/`fcvtl2`/`fcvtn`/`fcvtn2`/`shll`/`shll2` (never `ushll #16`)
+# - Baseline AArch64 NEON uses `fcvtl`/`fcvtl2`/`fcvtn`/`fcvtn2`/`shll`/`shll2` (not `ushll #16`)
 #   with no `@[TargetFeature]`; ARM BF16 uses `@[TargetFeature("+bf16")]` (`bfcvtn`/`bfcvtn2`/`bfdot`).
-# - ABI: exact x86-64 `@[TargetFeature]` annotations, full Win64 xmm/ymm/zmm clobbers, `vzeroupper`
+# - ABI: x86-64 `@[TargetFeature]` annotations, full Win64 xmm/ymm/zmm clobbers, `vzeroupper`
 #   on every AVX/AVX2/AVX-512 exit path, AAPCS64 caller-saved `v0`-`v7`/`v16`-`v31` only, no `"+r"`
 #   post-increment on AArch64, and earlyclobber `"=&r"` where outputs are written before inputs are consumed.
-# - All constant vectors live in module-level `private` `StaticArray` constants (zero heap allocation).
+# - All constant vectors are module-level `private` `StaticArray` constants (no heap allocation).
 # - No read past `src.size` and no write past `dst.size`.
 # - `CPU.validate!(backend)`, `size < 0`, length match, `validate_writable!`, and `regions_overlap?`
-#   execute unconditionally before any write and before any `empty?` early return.
+#   run before any write and before any `empty?` early return.
 #
 # Each operation selects one kernel per call. Auto takes each kernel from one block of its width;
 # an explicit backend runs the best kernel at or below its tier at every length (docs/PLAN.md D4).
@@ -58,7 +56,7 @@ module SIMD::FP16
     end
   end
 
-  # Float32 -> IEEE 754 binary16 bit-exact Round-to-Nearest-Even (RNE) scalar oracle.
+  # Float32 -> IEEE 754 binary16 bit-exact round-to-nearest-even (RNE) scalar oracle.
   def self.from_f32_scalar(v : Float32) : UInt16
     u = v.unsafe_as(UInt32)
     sign = ((u >> 16) & 0x8000_u32).to_u16
@@ -770,7 +768,7 @@ module SIMD::BF16
     (h.to_u32 << 16).unsafe_as(Float32)
   end
 
-  # Float32 -> BFloat16 scalar oracle (FTZ on F32 subnormals + RNE + NaN quieting).
+  # Float32 -> BFloat16 scalar oracle (FTZ on F32 subnormals, RNE and NaN quieting).
   # Matches Intel `vcvtneps2bf16` bit-for-bit. ARM `bfcvtn` flushes only when FPCR.FZ is set,
   # so the native AArch64 kernel pre-flushes subnormal inputs to match.
   def self.from_f32_scalar(v : Float32) : UInt16

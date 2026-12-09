@@ -44,7 +44,7 @@ module SIMD::X86::AVX2
     dest, lookup, source = dst.to_unsafe, table.to_unsafe, indices.to_unsafe
     processed = 0_u64
     limit = indices.size.to_u64 & ~31_u64
-    # Both 128-bit halves receive the SAME table. The valid-index mask corrects
+    # Both 128-bit halves receive the same table. The valid-index mask corrects
     # PSHUFB's low-nibble wrapping for 16..127, not just its high-bit zeroing.
     asm("xorq $0, $0
          testq $4, $4

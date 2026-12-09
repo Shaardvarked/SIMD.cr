@@ -3,7 +3,7 @@
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Compress
   # =========================================================================
-  # AVX-512 Kernels (Zen 4 rule: reg-to-reg vpcompress* + plain/masked store)
+  # AVX-512 kernels (Zen 4 rule: reg-to-reg vpcompress* + plain/masked store)
   # =========================================================================
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+popcnt")]

@@ -1,7 +1,7 @@
 # AArch64 NEON numeric, predicate, range clamp, ordered extrema, logical,
 # lookup, and integer helper kernels.
-# Note: add(Float32) and mul(Float32) live in neon.cr and are intentionally
-# omitted here to avoid duplicate method definitions.
+# add(Float32) and mul(Float32) live in neon.cr and are left out here to avoid
+# duplicate method definitions.
 module SIMD::ARM::NEON
   # :nodoc:
   macro neon_binary_kernel(name, type, lanes, shape, opcode)
@@ -307,7 +307,7 @@ module SIMD::ARM::NEON
     end
   {% end %}
 
-  # Bit-exact IEEE number-preferential floating extrema (NEVER fminnm/fmaxnm).
+  # Bit-exact IEEE number-preferential floating extrema, not fminnm/fmaxnm.
   # Preserves left unquieted NaN bits on NaN-vs-NaN, returns the numeric value
   # on NaN-vs-number, and resolves ±0.0 ties deterministically.
   {% for entry in [{Float32, 4, "4s"}, {Float64, 2, "2d"}] %}

@@ -87,7 +87,7 @@
          "param"           => {scratch: 0, reuse: [] of Nil},
          "const_lit"       => {scratch: 0, reuse: [] of Nil},
          # A lane group allocates its lanes and scratch itself (60);
-         # 50_registers.crfrag mirrors that count in its peak estimators.
+         # 52_pressure_est.crfrag mirrors that count in its peak estimate.
          "load_lane"       => {scratch: 0, reuse: [] of Nil},
          "between"         => {scratch: (isa == :sse2 && element_bytes == 8) ? 2 : (isa == :neon || range_lowering == :saturating ? 1 : 0), reuse: [] of Nil},
          "mask_or"         => {scratch: 0, reuse: [0, 1]},
@@ -139,7 +139,7 @@
          "store_trunc"     => {scratch: 1, reuse: [] of Nil},
          "store_sat"       => {scratch: 1, reuse: [] of Nil},
          # store_lanes allocates its scratch itself (60);
-         # 50_registers.crfrag mirrors that count in its peak estimators.
+         # 52_pressure_est.crfrag mirrors that count in its peak estimate.
          "store_lanes"     => {scratch: 0, reuse: [] of Nil},
          "first_match"     => {scratch: 0, reuse: [] of Nil},
          "count_match"     => {scratch: isa == :neon && element_bytes < 4 ? 1 : 0, reuse: [] of Nil},

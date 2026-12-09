@@ -444,7 +444,7 @@ module FuzzMacroGraphs
           with_sentinel(Int32, n, -987654321) { |q0| with_sentinel(Int32, n, -987654321) { |q1| with_sentinel(Int32, n, -987654321) { |q2| with_sentinel(Int32, n, -987654321) { |q3| assert_eq(k.g31_multi_out_4_sum_direct_avx512(q0, q1, q2, q3, i32a, i32b) == r31_s && q0 == r31_0 && q1 == r31_1 && q2 == r31_2 && q3 == r31_3, "g31 n=#{n} avx512") } } } }
         end
 
-        # g32, g33, g34, g35, g36 (load_lane & store_lanes)
+        # g32, g33, g34, g35, g36 (load_lane and store_lanes)
         r32_0 = Slice(Int16).new(n); r32_1 = Slice(Int16).new(n); r32_2 = Slice(Int16).new(n)
         k.g32_load_lane_2_i16(r32_0, r32_1, r32_2, i16_2, backend: sc)
         r33_0 = Bytes.new(n); r33_1 = Bytes.new(n); r33_2 = Bytes.new(n)
@@ -727,7 +727,7 @@ module FuzzMacroGraphs
           with_sentinel_f32(n) { |d| k.g56_f32_cmp_le_ne_direct_avx512(d, f32a, f32b); assert_eq(same_slice?(d, ref_f32), "g56 n=#{n} avx512") }
         end
 
-        # g57, g58, g59 (Float32/Float64 store_trunc & Float64 converting loads + store_round)
+        # g57, g58, g59 (Float32/Float64 store_trunc, and Float64 converting loads + store_round)
         f32_conv_a = Slice(Float32).new(n) { |i| ((@rng.rand - 0.5) * 20000.0).to_f32 }
         f32_conv_b = Slice(Float32).new(n) { |i| ((@rng.rand - 0.5) * 20000.0).to_f32 }
         f64_conv_a = Slice(Float64).new(n) { |i| (@rng.rand - 0.5) * 200000.0 }
@@ -751,7 +751,7 @@ module FuzzMacroGraphs
           with_sentinel(Int32, n, -987654321) { |d| k.g59_f64_store_trunc_i32_direct_avx512(d, f64_conv_a); assert_eq(d == ref_i32_59, "g59 n=#{n} avx512") }
         end
 
-        # g60, g61 (Float32 & Float64 IEEE-754 edge values for sqrt/rsqrt/div)
+        # g60, g61 (Float32 and Float64 IEEE-754 edge values for sqrt/rsqrt/div)
         edge32_vals = [0.0_f32, -0.0_f32, -1.0_f32, -4.0_f32, Float32::NAN, Float32::INFINITY, -Float32::INFINITY, 1.0e-40_f32, 1.0_f32, 4.0_f32]
         edge64_vals = [0.0_f64, -0.0_f64, -1.0_f64, -4.0_f64, Float64::NAN, Float64::INFINITY, -Float64::INFINITY, 1.0e-315_f64, 1.0_f64, 4.0_f64]
         e32a = Slice(Float32).new(n) { |i| edge32_vals[i % edge32_vals.size] }
@@ -896,7 +896,7 @@ module FuzzMacroGraphs
           with_sentinel(UInt8, packed_n, 0xA5_u8) { |d| k.g73_i8_store_packed_matches_direct_avx512(d, i8a, i8b); assert_eq(d == ref_pack73, "g73 n=#{n} avx512") }
         end
 
-        # g74 (Int8 cmp_le_signed + any_match) & g75 (Int8 cmp_ge_signed + all_match)
+        # g74 (Int8 cmp_le_signed + any_match) and g75 (Int8 cmp_ge_signed + all_match)
         r74 = k.g74_i8_any_match(i8a, i8b, backend: sc)
         r75 = k.g75_i8_all_match(i8a, i8b, backend: sc)
         @backends.each do |bk|

@@ -1,14 +1,14 @@
-# AArch64 NEON + FEAT_PMULL Carry-Less Multiply,
-# Castagnoli CRC-32C, split-nibble GF(2)^8 affine transform, and native `rbit` bit_reverse_bytes.
+# AArch64 NEON and FEAT_PMULL kernels: carry-less multiply, Castagnoli CRC-32C, a
+# split-nibble GF(2)^8 affine transform, and native `rbit` for bit_reverse_bytes.
 #
-# Enforces:
-# - LLVM 22 AArch64 Rule: All pmull/pmull2 methods use @[TargetFeature("+aes")] (NOT "+pmull").
-# - Keeps all NEON registers strictly in AAPCS64 caller-saved v0-v7 / v16-v31
-#   (never touches callee-saved v8-v15) and lists all clobbers explicitly.
-# - Zero heap allocation for LUTs (module-level private StaticArray constants).
-# - Zero out-of-bounds over-reads or over-writes past exact logical bounds.
+# - Methods that use pmull/pmull2 carry @[TargetFeature("+aes")], not "+pmull" (LLVM 22,
+#   AArch64).
+# - NEON registers stay in AAPCS64 caller-saved v0-v7 / v16-v31, never v8-v15, and every
+#   clobber is listed.
+# - The LUTs are module-level private StaticArray constants, not heap allocations.
+# - No load or store goes past the logical bounds of its buffer.
 module SIMD::ARM::NEONCLMUL
-  # Reflected Castagnoli CRC-32C folding & Barrett reduction constants.
+  # Reflected Castagnoli CRC-32C folding and Barrett reduction constants.
   private CRC_K512 = StaticArray[
     0x0000_0000_740e_ef02_u64, # rev_33(x^544 mod P)
     0x0000_0000_9e4a_ddf8_u64, # rev_33(x^480 mod P)
@@ -29,7 +29,7 @@ module SIMD::ARM::NEONCLMUL
     0x0000_0000_ffff_ffff_u64, # low-32-bit mask
   ]
 
-  # --- Scalar 64x64->128 Carry-Less Multiply (LLVM 22: @[TargetFeature("+aes")]) ---
+  # --- Scalar 64x64->128 carry-less multiply ---
 
   @[TargetFeature("+aes")]
   def self.clmul64_pmull(a : UInt64, b : UInt64) : {UInt64, UInt64}
@@ -236,7 +236,7 @@ module SIMD::ARM::NEONCLMUL
     SIMD::Scalar.crc32c_raw(data + limit16.to_i32, rem, crc_out ^ 0xFFFF_FFFF_u32)
   end
 
-  # --- Split-Nibble LUT GF(2)^8 Affine Transform (baseline NEON `tbl`) ---
+  # --- Split-nibble LUT GF(2)^8 affine transform (baseline NEON `tbl`) ---
 
   def self.nibble_lut_neon(dst : Pointer(UInt8), src : Pointer(UInt8), len : Int32, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8)) : Nil
     vec_limit = len & ~15
@@ -282,7 +282,7 @@ module SIMD::ARM::NEONCLMUL
     nibble_lut_neon(dst, src, len, lo_lut.to_unsafe, hi_lut.to_unsafe)
   end
 
-  # --- Native NEON `rbit` Byte Bit-Reversal (unrolled 4x = 64B/iter -> 16B -> scalar tail) ---
+  # --- Native NEON `rbit` byte bit reversal (unrolled 4x = 64B/iter -> 16B -> scalar tail) ---
 
   def self.bit_reverse_bytes_neon(dst : Pointer(UInt8), src : Pointer(UInt8), len : Int32) : Nil
     limit64 = len & ~63

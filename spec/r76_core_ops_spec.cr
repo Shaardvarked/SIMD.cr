@@ -200,7 +200,7 @@ module R76Kernels
     store(:dst, s2)
   end
 
-  # --- mask_xor in float_kernel_compiler (Float32 & Float64) ---
+  # --- mask_xor in float_kernel_compiler (Float32 and Float64) ---
   SIMD::KernelCompiler.compile_family :f32_mask_xor_choose,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)},
     masked_tail: 1,

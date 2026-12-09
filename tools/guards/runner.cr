@@ -111,7 +111,7 @@
         end
       end
 
-      # 2. Converting loads & store_sat
+      # 2. Converting loads and store_sat
       begin
         inp = arenas[0].slice(UInt8, n, edge)
         dst = arenas[1].slice(UInt8, n, edge)
@@ -177,7 +177,7 @@
         end
       end
 
-      # 5. Int8 & u8 x i8 VNNI dot + Int8 sat
+      # 5. Int8 and u8 x i8 VNNI dot + Int8 sat
       begin
         a = arenas[0].slice(Int8, n, edge)
         b = arenas[1].slice(Int8, n, edge)
@@ -198,7 +198,7 @@
         end
       end
 
-      # 6. Mixed-width narrow loads & store_sat / store_trunc
+      # 6. Mixed-width narrow loads and store_sat / store_trunc
       begin
         a = arenas[0].slice(UInt8, n, edge)
         b = arenas[1].slice(Int8, n, edge)
@@ -229,7 +229,7 @@
         end
       end
 
-      # 7. popcount & lookup64
+      # 7. popcount and lookup64
       begin
         a = arenas[0].slice(UInt16, n, edge)
         dst = arenas[1].slice(UInt16, n, edge)
@@ -371,7 +371,7 @@
         end
       end
 
-      # 11. Float64 store + Float64 store_round (Float32) & store_trunc (Int32)
+      # 11. Float64 store + Float64 store_round (Float32) and store_trunc (Int32)
       begin
         a = arenas[0].slice(Float64, n, edge)
         b = arenas[1].slice(Float64, n, edge)
@@ -512,7 +512,7 @@
         fill_f32(b32, 65)
         fill_f32(c32, 66)
 
-        # Pass 1: No-match full scan (thresh = 100.0 > max(fill_f32) = 32.125) reaches the right PROT_NONE guard page.
+        # Pass 1: no match (thresh = 100.0 > max(fill_f32) = 32.125), so the scan reaches the right PROT_NONE guard page.
         ref_any_none = k.r78_f32_any_match(a32, 100.0_f32, backend: sc)
         ref_first_none = k.r78_f32_first_match(a32, b32, 100.0_f32, backend: sc)
         check(!ref_any_none && ref_first_none.nil?, "r78_f32_nomatch_ref n=#{n} edge=#{edge}")
@@ -615,7 +615,7 @@
           m.times do |j|
             needles[j] = (0x80 + ((j * 29 + (n & 0x0F)) & 0x7F)).to_u8
           end
-          # Pass 1: Guaranteed no-match full scan to the right PROT_NONE guard page.
+          # Pass 1: a full scan with no match, up to the right PROT_NONE guard page.
           ref_pos = SIMD.find_any_of(haystack, needles, backend: sc)
           check(ref_pos.nil?, "r78_find_any_of_nomatch_ref n=#{n} m=#{m} edge=#{edge}")
           backends.each do |bk|

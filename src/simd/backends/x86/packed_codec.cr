@@ -125,7 +125,7 @@ module SIMD::X86::AVX2
   end
 end
 
-# Validate the complete canonical lane mask *before* packing begins.
+# Validate the complete canonical lane mask before packing begins.
 # Each vector lane must be zero or all ones. Compare both values at the lane
 # width (byte/word), OR their equality masks, and require every bit set.
 # The trailing elements remain scalar; no load crosses the caller's slice.

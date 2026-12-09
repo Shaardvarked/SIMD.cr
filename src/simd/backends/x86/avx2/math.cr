@@ -468,11 +468,11 @@ module SIMD::Math
 
   end
 
-  # ===================== AVX2+FMA & AVX2 (8xF32) =============================
+  # ==================== AVX2+FMA and AVX2 (8xF32) ============================
   define_avx2_kernels avx2_fma, "+avx2,+fma", true
   define_avx2_kernels avx2, "+avx2", false
 
-  # ===================== AVX2+FMA & AVX2 (4xF64) =============================
+  # ==================== AVX2+FMA and AVX2 (4xF64) ============================
 
   # :nodoc:
   macro define_avx2_f64_kernels(suffix, target_feat, use_fma)

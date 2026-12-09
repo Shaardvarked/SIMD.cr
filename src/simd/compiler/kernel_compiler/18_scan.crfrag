@@ -104,7 +104,7 @@
     {% end %}
     # Explicit ABI syntax: params: {dst: Bytes, input: Bytes, low: UInt8,
     #                            high: UInt8, yes: Bytes, no: Bytes}
-    # Declaration order is the *only* source of positional order when present.
+    # When present, the declaration order alone sets the positional order.
     {% declared = [] of Nil %}
     {% signed_byte_roles = [] of Nil %}
     # A 16- or 32-bit graph may read narrower integer slices (extended

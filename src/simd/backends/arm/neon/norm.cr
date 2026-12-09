@@ -1,7 +1,7 @@
-# AArch64 NEON Normalization Kernels (`rmsnorm_f32/f64`, `layernorm_f32/f64`).
+# AArch64 NEON normalization kernels (`rmsnorm_f32/f64`, `layernorm_f32/f64`).
 #
-# Strictly uses AAPCS64 caller-saved registers `v0..v7` (ZERO `v8..v15` touches),
-# earlyclobber `"=&r"` loop indices, and `"cc", "memory" : "volatile"`.
+# Uses AAPCS64 caller-saved registers `v0..v7`, never `v8..v15`, earlyclobber `"=&r"`
+# loop indices, and `"cc", "memory" : "volatile"`.
 
 # :nodoc:
 module SIMD::ARM::NEONNorm
@@ -176,7 +176,7 @@ module SIMD::ARM::NEONNorm
   end
 
   # =========================================================================
-  # RMSNorm Scale Passes: Float32 & Float64
+  # RMSNorm scale passes: Float32 and Float64
   # =========================================================================
 
   def self.rmsnorm_scale_f32_neon(dst : Pointer(Float32), src : Pointer(Float32), len : Int32, inv_rms : Float64) : Int32
@@ -286,7 +286,7 @@ module SIMD::ARM::NEONNorm
   end
 
   # =========================================================================
-  # LayerNorm Affine Passes: Float32
+  # LayerNorm affine passes: Float32
   # =========================================================================
 
   def self.layernorm_affine_f32_neon(dst : Pointer(Float32), src : Pointer(Float32), len : Int32, mean : Float64, inv_std : Float64) : Int32
@@ -421,7 +421,7 @@ module SIMD::ARM::NEONNorm
   end
 
   # =========================================================================
-  # LayerNorm Affine Passes: Float64
+  # LayerNorm affine passes: Float64
   # =========================================================================
 
   def self.layernorm_affine_f64_neon(dst : Pointer(Float64), src : Pointer(Float64), len : Int32, mean : Float64, inv_std : Float64) : Int32

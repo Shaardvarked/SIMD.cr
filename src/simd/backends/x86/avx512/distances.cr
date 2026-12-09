@@ -2,7 +2,7 @@
 # backends/x86/distances.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Distances
-  # --- AVX-512VPOPCNTDQ + BITALG: hamming_bits & bit_set_counts ---
+  # --- AVX-512VPOPCNTDQ + BITALG: hamming_bits and bit_set_counts ---
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+avx512vpopcntdq,+avx512bitalg")]
   def self.hamming_bits_avx512(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64) : UInt64
@@ -148,7 +148,7 @@ module SIMD::X86::Distances
     total
   end
 
-  # AVX-512BW SWAR fallback when `!CPU.popcnt?` (zero `popcntq` emitted).
+  # AVX-512BW SWAR fallback when `!CPU.popcnt?` (emits no `popcntq`).
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl")]
   def self.hamming_bytes_avx512_swar(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64) : UInt64
     vec_limit = nbytes & ~63_u64
@@ -173,7 +173,7 @@ module SIMD::X86::Distances
   end
 
   # ---------------------------------------------------------------------------
-  # Float32 Dot Product
+  # Float32 dot product
   # ---------------------------------------------------------------------------
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma")]
@@ -229,7 +229,7 @@ module SIMD::X86::Distances
   end
 
   # ---------------------------------------------------------------------------
-  # Float64 Dot Product
+  # Float64 dot product
   # ---------------------------------------------------------------------------
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma")]
@@ -283,7 +283,7 @@ module SIMD::X86::Distances
   end
 
   # ---------------------------------------------------------------------------
-  # Float32 Squared L2 Distance
+  # Float32 squared L2 distance
   # ---------------------------------------------------------------------------
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma")]
@@ -343,7 +343,7 @@ module SIMD::X86::Distances
   end
 
   # ---------------------------------------------------------------------------
-  # Float64 Squared L2 Distance
+  # Float64 squared L2 distance
   # ---------------------------------------------------------------------------
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma")]
@@ -401,7 +401,7 @@ module SIMD::X86::Distances
   end
 
   # ---------------------------------------------------------------------------
-  # Float32 Fused 3-Accumulator Cosine Parts {dot, norm_a_sq, norm_b_sq}
+  # Float32 fused 3-accumulator cosine parts {dot, norm_a_sq, norm_b_sq}
   # Widens Float32 loads to Float64 before accumulation to match scalar range/precision.
   # ---------------------------------------------------------------------------
 
@@ -501,7 +501,7 @@ module SIMD::X86::Distances
   end
 
   # ---------------------------------------------------------------------------
-  # Float64 Fused 3-Accumulator Cosine Parts {dot, norm_a_sq, norm_b_sq}
+  # Float64 fused 3-accumulator cosine parts {dot, norm_a_sq, norm_b_sq}
   # ---------------------------------------------------------------------------
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma")]

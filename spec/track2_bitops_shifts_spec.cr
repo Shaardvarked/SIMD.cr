@@ -176,7 +176,7 @@ module Track2Wave3Kernels
     store(:dst, bit_xor(rotl_const(a, 11), rotr_const(a, 37)))
   end
 
-  # ---- Variable rotates (16/32/64-bit, including the 2-scratch AVX2 16-bit form & VBMI2 register reuse) ----
+  # ---- Variable rotates (16/32/64-bit, including the 2-scratch AVX2 16-bit form and VBMI2 register reuse) ----
   SIMD::KernelCompiler.compile_family :u16_rotl_var,
     params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)},
     element_type: UInt16 do
@@ -224,7 +224,7 @@ module Track2Wave3Kernels
     store(:dst, rotr_var(load(:input), load(:src_b)))
   end
 
-  # ---- lzcnt & tzcnt across all 8 integer widths ----
+  # ---- lzcnt and tzcnt across all 8 integer widths ----
   SIMD::KernelCompiler.compile_family :u8_lzcnt,
     params: {dst: Bytes, input: Bytes},
     element_type: UInt8 do

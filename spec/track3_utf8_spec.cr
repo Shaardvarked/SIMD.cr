@@ -200,7 +200,7 @@ describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
   end
 
   it "rejects ASCII block immediately following an incomplete multibyte sequence across 16/32/64B block boundaries" do
-    # Specifically exercises the prev_incomplete + ASCII fast-path guard!
+    # Exercises the prev_incomplete + ASCII fast-path guard.
     incomplete_endings = [
       Bytes[0xC2_u8],                   # 2-byte lead at block end (N-1)
       Bytes[0xE2_u8],                   # 3-byte lead at N-1

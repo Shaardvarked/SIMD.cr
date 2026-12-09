@@ -10,7 +10,7 @@ require "../../../src/simd/compiler"
 
 {% if flag?(:aarch64) %}
   module Track2Arm64Families
-    # 1. 64-bit integer kernel compiler (Int64 & UInt64)
+    # 1. 64-bit integer kernel compiler (Int64 and UInt64)
     SIMD::KernelCompiler.compile_family :i64_arith_cmp,
       params: {dst: Slice(Int64), input: Slice(Int64), src_b: Slice(Int64), lo: Int64, hi: Int64},
       element_type: Int64 do

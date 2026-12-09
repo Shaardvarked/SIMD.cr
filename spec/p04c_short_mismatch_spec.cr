@@ -1,6 +1,6 @@
 require "./spec_helper"
 
-# 49..63 SSE2/AVX2 mismatch uses one opaque ASM block with only in-bounds
+# 49..63 SSE2/AVX2 mismatch uses one opaque asm block with only in-bounds
 # unaligned loads. Every possible mismatch position must return the first hit.
 # Explicit AVX512 runs the AVX-512 kernel, one block loaded under a mask below
 # 64 bytes.

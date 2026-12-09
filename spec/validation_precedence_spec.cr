@@ -3,10 +3,10 @@ require "../src/simd/compiler"
 require "./support/compiler_fixtures/r10_graphs"
 
 # Pins the precedence half of the shared error contract (docs/API.md section 2):
-# an unsupported explicit backend raises *before any argument check*, while
-# `Backend::Auto` — which never raises for that reason — still reports the
-# argument error. One pair of examples per dispatch style, so a regression in
-# any single style is attributable:
+# an unsupported explicit backend raises before any argument is checked, while
+# `Backend::Auto`, which never raises for that reason, still reports the
+# argument error. There is one pair of examples per dispatch style, so a
+# regression points at the style it is in:
 #
 #   A. macro-generated `SIMD` op       (`define_numeric_operation`)
 #   B. hand-written `SIMD` op          (`abs_wrapping`)

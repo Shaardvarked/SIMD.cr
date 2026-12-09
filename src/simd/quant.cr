@@ -1,6 +1,6 @@
-# Vectorized Quantization (`SIMD::Quant`).
+# Vectorized quantization (`SIMD::Quant`).
 #
-# Provides hardware-accelerated quantized INT8/U8xI8 primitives:
+# Quantized INT8/U8xI8 primitives:
 # - `dot_u8_i8`: wrapping `Int32` dot product of `UInt8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON I8MM / NEON DotProd / NEON)
 # - `dot_i8_i8`: wrapping `Int32` dot product of `Int8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON DotProd / NEON)
 # - `quantize_sym_f32_to_i8`: symmetric per-tensor absmax quantization (`Float32 -> Int8`)

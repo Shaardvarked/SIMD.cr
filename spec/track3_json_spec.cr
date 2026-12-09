@@ -209,7 +209,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
       run_lengths.each do |bs_len|
         paddings.each do |pad|
           # For odd bs_len, the quote right after the run is escaped, so follow with a real closing quote.
-          # For even bs_len, the quote right after the run closes the string!
+          # For even bs_len, the quote right after the run closes the string.
           tail_quote = bs_len.odd? ? "\\\"end\"" : "\"tail\":1"
           json = if bs_len.odd?
                    (" " * pad) + "{\"" + ("\\" * bs_len) + "\"x\":1}"
@@ -322,7 +322,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
         expect_raises(SIMD::JSON::Error, /UTF-8/) do
           SIMD::JSON.index_structural(dst, invalid, validate_utf8: true, backend: backend)
         end
-        # Atomicity: dst must be completely untouched!
+        # Atomicity: dst must be left untouched.
         dst.all? { |v| v == canary }.should be_true
 
         # With validate_utf8: false, indexing succeeds

@@ -1,5 +1,5 @@
 # IEEE-defined number-preferential floating extrema.
-# One NaN returns the numeric operand. Two NaNs return the LEFT operand's
+# One NaN returns the numeric operand. Two NaNs return the left operand's
 # exact bits (including its payload); quiet/signaling state is not normalized.
 # Equal numeric values retain left bits, except signed-zero ties: minimum
 # returns -0 if either input is -0; maximum returns +0 if either is +0.

@@ -20,8 +20,8 @@ module SIMD
 
   # :nodoc: Whether not_equal_mask and less_equal_mask run their fused
   # kernel for `selected`. The 256-bit x86-64 path and NEON fuse comparison
-  # and inversion into one traversal. Other backends retain the audited
-  # composition of two passes until separately tuned.
+  # and inversion into one traversal. Other backends keep the two-pass
+  # composition until they are tuned separately.
   @[AlwaysInline]
   private def self.fused_mask?(selected : Backend) : Bool
     {% if flag?(:x86_64) %}

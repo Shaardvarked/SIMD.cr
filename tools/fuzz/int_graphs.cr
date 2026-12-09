@@ -33,7 +33,7 @@ module FuzzMacroGraphs
       store(:dst, e)
     end
 
-    # 2. UInt8 saturating & avg_round
+    # 2. UInt8 saturating and avg_round
     fuzz_graph :g02_u8_sat_avg, {dst: Bytes, input: Bytes, src_b: Bytes, src_c: Bytes}, UInt8 do
       x = load(:input)
       y = load(:src_b)

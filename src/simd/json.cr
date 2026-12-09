@@ -1,13 +1,14 @@
-# SIMD JSON Stage-1 Structural Indexer (`SIMD::JSON`).
+# SIMD JSON Stage-1 structural indexer (`SIMD::JSON`).
 #
-# Implements the simdjson branchless 64-byte Stage-1 algorithm with:
-# - Multi-tier 64-byte block classification: AVX-512BW, AVX2, SSSE3, NEON, Scalar
-# - Exact exhaustively verified 8-line backslash-escape carry propagation
-# - `SIMD.prefix_xor` carry-less quote-parity computation (PCLMULQDQ/PMULL, selected once per call)
-# - Atomic upfront UTF-8 validation via `SIMD::UTF8.valid?` before mutating `dst`
-# - `0x20_u8`-padded `< 64`-byte tail stack buffer with structural-only tail masking
-# - Overflow-safe capacity checks (`structurals.popcount.to_i32 <= dst.size - written`)
-# - Pre-write `SIMD::Validation.validate_writable!(dst)` and overlap rejection
+# Follows simdjson's branchless Stage-1 algorithm over 64-byte blocks:
+# - Block classification on AVX-512BW, AVX2, SSSE3, NEON or Scalar.
+# - Backslash-escape carry propagation by an exhaustively verified 8-line formula.
+# - Quote parity from the carry-less `SIMD.prefix_xor` (PCLMULQDQ/PMULL), selected once per call.
+# - UTF-8 validation of the whole input via `SIMD::UTF8.valid?` before `dst` is written.
+# - The `< 64`-byte tail goes through a stack buffer padded with `0x20_u8`; only its
+#   structurals are masked to the tail length.
+# - Capacity checks that cannot overflow (`structurals.popcount.to_i32 <= dst.size - written`).
+# - `SIMD::Validation.validate_writable!(dst)` and overlap rejection run before any write.
 require "./core"
 require "./utf8"
 require "./clmul"
@@ -84,8 +85,8 @@ module SIMD::JSON
   # - `SIMD::JSON::Error`: unclosed string at EOF, unescaped control char (`< 0x20`)
   #   inside a string, or invalid UTF-8 (when `validate_utf8: true`).
   #
-  # Note: When mid-stream validation or destination-capacity overflow errors are
-  # raised, `dst` contents are unspecified.
+  # When a mid-stream validation error or a destination-capacity overflow is raised,
+  # `dst` contents are unspecified.
   def self.index_structural(
     dst : Slice(UInt32),
     src : Bytes,
@@ -167,7 +168,7 @@ module SIMD::JSON
 
     rem = len - offset
     if rem > 0
-      # Initialize < 64-byte tail buffer exclusively to 0x20_u8 (never 0x00).
+      # The < 64-byte tail buffer is filled with spaces (0x20_u8), not 0x00.
       tail = StaticArray(UInt8, 64).new(0x20_u8)
       tail.to_unsafe.copy_from(ptr + offset, rem)
 
@@ -192,7 +193,7 @@ module SIMD::JSON
       scalar_mask = ~(op_bits | ws_bits | quote_bits) & ~in_string
       pseudo_structurals = scalar_mask & ~((scalar_mask << 1) | prev_scalar)
 
-      # Do NOT mask ws_bits, ctrl_bits, or in_string; mask ONLY structurals.
+      # Only the structurals are masked to the tail; ws_bits, ctrl_bits and in_string are not.
       structurals = (real_structurals | (unescaped_quotes & in_string) | pseudo_structurals) & ((1_u64 << rem) &- 1_u64)
 
       count = structurals.popcount.to_i32

@@ -1,11 +1,11 @@
 # Protected-page checks of compress/expand and the generated bit-op kernels:
-#   - SIMD.compress & SIMD.expand across all 10 element types (UInt8..Float64),
+#   - SIMD.compress and SIMD.expand across all 10 element types (UInt8..Float64),
 #     tight-fit dst/src/mask abutting PROT_NONE on both :left and :right edges,
 #     plus over-sized dst canary checks (no read past the input's end, no write
 #     past the selected elements).
 #   - 64-bit integer (Int64/UInt64), lzcnt, tzcnt, shl_var and rotl_var
 #     generated kernel families abutting PROT_NONE on :left and :right edges.
-# Production code is Crystal + inline ASM; this is a development-only runner.
+# Production code is Crystal and inline asm; this is a development-only runner.
 require "c/sys/mman"
 require "c/unistd"
 require "../src/simd"

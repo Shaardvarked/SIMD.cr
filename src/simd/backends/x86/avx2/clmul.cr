@@ -151,7 +151,7 @@ module SIMD::X86::CLMUL
     end
   end
 
-  # --- Split-Nibble LUT Kernels (Non-GFNI AVX2 / SSSE3 fallback for gf2p8affine & bit_reverse_bytes) ---
+  # --- Split-nibble LUT kernels (non-GFNI AVX2 / SSSE3 fallback for gf2p8affine and bit_reverse_bytes) ---
 
   @[TargetFeature("+avx2")]
   def self.nibble_lut_avx2(dst : Pointer(UInt8), src : Pointer(UInt8), len : Int32, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8)) : Nil

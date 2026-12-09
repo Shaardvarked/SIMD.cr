@@ -3,8 +3,8 @@
 #     SIMD::BF16 (to_f32, from_f32, dot_f32, l2_squared_f32)
 #   - SIMD::Math (exp_f32, log_f32, sin_f32, cos_f32, sincos_f32, tanh_f32, sigmoid_f32)
 #     including out-of-place, in-place (dst == src, sin_dst == src, cos_dst == src), and 3-arena sincos
-#   - SIMD.hamming_bits (Bytes & Slice(UInt64)), SIMD.hamming_bytes,
-#     SIMD.jaccard_bits (Bytes & Slice(UInt64)), SIMD.tanimoto_distance_bits (Bytes & Slice(UInt64))
+#   - SIMD.hamming_bits (Bytes and Slice(UInt64)), SIMD.hamming_bytes,
+#     SIMD.jaccard_bits (Bytes and Slice(UInt64)), SIMD.tanimoto_distance_bits (Bytes and Slice(UInt64))
 #   - SIMD::Complex (mul_f32, mul_conj_f32, magnitude_sq_f32, mul_f64, mul_conj_f64, magnitude_sq_f64)
 #     including 3-arena out-of-place and in-place (dst == a, dst == b, dst == a == b)
 #   - SIMD::Quant (dot_u8_i8, dot_i8_i8, gemv_u8_i8_i32) at every partial 64-byte block
@@ -148,7 +148,7 @@ require "../src/simd"
       f64_canary = -9876.5_f64
       u16_canary = 0xa55a_u16
 
-      # --- FP16 & BF16 ---
+      # --- FP16 and BF16 ---
       lengths.each do |len|
         ref_f32_a = make_f32(len, 1)
         ref_f32_b = make_f32(len, 2)
@@ -210,7 +210,7 @@ require "../src/simd"
             extra.times { |j| raise "FP16.to_f32 canary clobbered n=#{len} #{backend}" unless g_f32_wide[len + j] == f32_canary }
             assertions += 1
 
-            # FP16.dot_f32 & l2_squared_f32
+            # FP16.dot_f32 and l2_squared_f32
             len.times { |i| g_h_b[i] = fp16_b[i] }
             got_dot = SIMD::FP16.dot_f32(g_h_a, g_h_b, backend: backend)
             raise "FP16.dot_f32 mismatch n=#{len} #{edge} #{backend}: got=#{got_dot} want=#{want_fp16_dot}" unless close_f32?(got_dot, want_fp16_dot, 5e-4_f32, 1e-4_f32)
@@ -246,7 +246,7 @@ require "../src/simd"
             extra.times { |j| raise "BF16.to_f32 canary clobbered n=#{len} #{backend}" unless g_f32_wide[len + j] == f32_canary }
             assertions += 1
 
-            # BF16.dot_f32 & l2_squared_f32
+            # BF16.dot_f32 and l2_squared_f32
             len.times { |i| g_h_b[i] = bf16_b[i] }
             got_bdot = SIMD::BF16.dot_f32(g_h_a, g_h_b, backend: backend)
             raise "BF16.dot_f32 mismatch n=#{len} #{edge} #{backend}: got=#{got_bdot} want=#{want_bf16_dot}" unless close_f32?(got_bdot, want_bf16_dot, 5e-4_f32, 1e-4_f32)
@@ -412,7 +412,7 @@ require "../src/simd"
         end
       end
 
-      # --- Bit/Byte Distances ---
+      # --- Bit and byte distances ---
       lengths.each do |len|
         bytes_a = make_bytes(len, 11_u32)
         bytes_b = make_bytes(len, 47_u32)

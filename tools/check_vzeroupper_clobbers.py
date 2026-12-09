@@ -620,7 +620,7 @@ def check_file(path: Path):
 
         block_errors = []
         for clobbers in branch_clobbers:
-            # Rule 1 & Rule 2: vzeroupper clobber completeness
+            # Rules 1 and 2: vzeroupper clobber completeness
             if has_vzeroupper:
                 is_avx512 = uses_zmm or any(c.startswith("zmm") for c in clobbers) or ctx_avx512
                 if is_avx512:

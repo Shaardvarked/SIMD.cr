@@ -1,6 +1,7 @@
-# `SIMD::Math` Vectorized Float32 Transcendentals.
+# `SIMD::Math`: vectorized transcendentals, GELU and softmax for Float32 and Float64.
 #
-# Public API:
+# The Float32 functions and their error bounds (each also has an `_f64` form, and
+# `gelu_f32`, `gelu_f64`, `softmax_f32` and `softmax_f64` are here too):
 # - `SIMD::Math.exp_f32`     (<= 1 ULP on FMA/NEON, <= 3 ULP on non-FMA)
 # - `SIMD::Math.log_f32`     (<= 1 ULP on FMA/NEON, <= 3 ULP on non-FMA)
 # - `SIMD::Math.sin_f32`     (<= 2 ULP, 4-part Cody-Waite up to |x| <= 16384.0)
@@ -9,13 +10,12 @@
 # - `SIMD::Math.tanh_f32`    (<= 2 ULP, uniform copysign preserving -0.0)
 # - `SIMD::Math.sigmoid_f32` (<= 2 ULP, overflow-safe across [-110, +110], +/-Inf, NaN)
 #
-# Invariants:
-# - All stdlib math calls qualified as `::Math.*` (never `LibM.*f` or unqualified `Math.*`).
+# - All stdlib math calls are qualified as `::Math.*` (not `LibM.*f` or unqualified `Math.*`).
 # - 4-part Cody-Waite pi/2 reduction on |x|, XOR x_sign into sin, uniform copysign on tanh.
 # - No read or write past the logical slice length.
-# - Exact @[TargetFeature] tiers, full Win64 xmm6-xmm15/ymm6-ymm15/zmm6-zmm15 clobbers,
+# - @[TargetFeature] per tier, full Win64 xmm6-xmm15/ymm6-ymm15/zmm6-zmm15 clobbers,
 #   vzeroupper on every exit path, AAPCS64 v0-v7/v16-v31 only, earlyclobber "=&r".
-# - Zero runtime heap allocation for constants (`private LUT_* = StaticArray[...]`).
+# - Constants need no runtime heap allocation (`private LUT_* = StaticArray[...]`).
 # - All validation runs before any write and before any `empty?` early return.
 
 require "./core"
@@ -34,7 +34,7 @@ require "./norm"
 # :nodoc:
 module SIMD::MathDetail
   # ---------------------------------------------------------------------------
-  # Zero-allocation constant tables
+  # Constant tables (no allocation)
   # ---------------------------------------------------------------------------
 
   # Shared constants for exp_f32, sigmoid_f32, and tanh_f32 (byte offset = index * 4).
@@ -266,7 +266,7 @@ module SIMD::Math
   end
 
   # ---------------------------------------------------------------------------
-  # Scalar Oracles (always ::Math.*)
+  # Scalar oracles (::Math.* only)
   # ---------------------------------------------------------------------------
 
   private def self.exp_f32_scalar(dst : Pointer(Float32), src : Pointer(Float32), len : Int32) : Nil
@@ -390,7 +390,7 @@ module SIMD::Math
   end
 
   # ---------------------------------------------------------------------------
-  # Trig Chunk Driver (handles |x| > 16384 or non-finite lanes via ::Math.*)
+  # Trig chunk driver (handles |x| > 16384 or non-finite lanes via ::Math.*)
   # ---------------------------------------------------------------------------
 
   private def self.run_trig_loop(dst : Pointer(Float32), src : Pointer(Float32), len : Int32, width : Int32, is_cos : Bool, &chunk : Int32, Int32 -> Int32) : Int32
@@ -432,7 +432,7 @@ module SIMD::Math
   end
 
   # ---------------------------------------------------------------------------
-  # Public API & Multi-Tier Dispatch
+  # Public API and multi-tier dispatch
   # ---------------------------------------------------------------------------
 
   # :nodoc:
@@ -637,7 +637,7 @@ module SIMD::Math
   end
 
   # ---------------------------------------------------------------------------
-  # Float64 Transcendentals
+  # Float64 transcendentals
   # ---------------------------------------------------------------------------
 
   private def self.validate_unary_f64!(dst : Slice(Float64), src : Slice(Float64), backend : SIMD::Backend) : Nil
@@ -998,7 +998,7 @@ module SIMD::Math
   end
 
   # ---------------------------------------------------------------------------
-  # Vectorized Softmax (Zero-Allocation 3-Pass Numerically Stable Softmax)
+  # Vectorized softmax (3 passes, numerically stable, no allocation)
   # ---------------------------------------------------------------------------
 
   private def self.softmax_max_f32_dispatch(s : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Float32
@@ -1170,7 +1170,7 @@ module SIMD::Math
     {% end %}
   end
 
-  # Numerically stable, zero-allocation 3-pass vectorized Float32 softmax.
+  # Numerically stable 3-pass vectorized Float32 softmax; allocates nothing.
   def self.softmax_f32(dst : Slice(Float32), src : Slice(Float32), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
     validate_unary!(dst, src, backend)
     return if dst.empty?
@@ -1381,7 +1381,7 @@ module SIMD::Math
     {% end %}
   end
 
-  # Numerically stable, zero-allocation 3-pass vectorized Float64 softmax.
+  # Numerically stable 3-pass vectorized Float64 softmax; allocates nothing.
   def self.softmax_f64(dst : Slice(Float64), src : Slice(Float64), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
     validate_unary_f64!(dst, src, backend)
     return if dst.empty?

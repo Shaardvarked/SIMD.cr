@@ -125,7 +125,7 @@ describe "direct public SIMD.* NEON parity" do
     end
 
     it "handles nibble false-positive collisions in find_any_of verified path without skipping real matches" do
-      # 0x02 and 0x81 share bucket 0 (bit 0) -> 0x01 and 0x82 are false positives!
+      # 0x02 and 0x81 share bucket 0 (bit 0), so 0x01 and 0x82 are false positives.
       needles = Bytes[0x02_u8, 0x81_u8, 0x13_u8, 0x24_u8, 0x35_u8, 0x46_u8, 0x57_u8, 0x68_u8, 0x79_u8, 0x9a_u8]
       Arm64PublicSpecHelper.backends.each do |backend|
         [16, 17, 31, 32, 47, 65].each do |n|
@@ -378,7 +378,7 @@ describe "direct public SIMD.* NEON parity" do
           got.should eq(ref)
         end
 
-        # Float32 & Float64 add, sub, mul, div
+        # Float32 and Float64 add, sub, mul, div
         {% for type in [Float32, Float64] %}
           [0, 1, 2, 3, 4, 5, 17, 33].each do |n|
             a = Arm64PublicSpecHelper.slice_for({{type}}, n, 0x9191_u32 &+ n.to_u32)

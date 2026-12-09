@@ -327,7 +327,7 @@ require "../../../src/simd"
           check(dec_std[0, w5], raw, "b64 std dec data n=#{n} #{bk}")
           extra.times { |j| check(dec_std[w5 + j], canary, "b64 std dec canary n=#{n} j=#{j} #{bk}") }
 
-          # decode_urlsafe (unpadded & padded) — tight-fit + canary tail
+          # decode_urlsafe (unpadded and padded) — tight-fit + canary tail
           tight_dec_url = Bytes.new(n, canary)
           wt6 = SIMD::Base64.decode_urlsafe(tight_dec_url, want_url_unpad, backend: bk)
           check(wt6, n, "b64 url dec unpad tight count n=#{n} #{bk}")
@@ -473,7 +473,7 @@ require "../../../src/simd"
         end
       end
 
-      # Unescaped control characters (< 0x20) inside strings (short & past 64B boundary)
+      # Unescaped control characters (< 0x20) inside strings (short, and past a 64B boundary)
       [0x00_u8, 0x01_u8, 0x09_u8, 0x0a_u8, 0x0d_u8, 0x1f_u8].each do |ctrl|
         [0, 64].each do |prefix_len|
           io = IO::Memory.new

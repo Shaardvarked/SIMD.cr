@@ -1,10 +1,9 @@
-# AArch64 NEON Interleaved Complex Arithmetic Kernels.
+# AArch64 NEON kernels for interleaved complex arithmetic.
 #
-# Strictly uses AAPCS64 caller-saved v0-v7 registers.
+# Only AAPCS64 caller-saved v0-v7 are used, never v8-v15, and no `"+r"` post-increment.
 
 module SIMD::ARM::NEONComplex
   # Baseline AArch64 NEON: `ldp` + `uzp1`/`uzp2` + `fmul`/`fmls`/`fmla` + `zip1`/`zip2` + `stp`.
-  # Strictly caller-saved v0-v7 (zero v8-v15 clobbers), no `"+r"` post-increment.
 
   def self.mul_f32_neon(dst : Pointer(Float32), a : Pointer(Float32), b : Pointer(Float32), len : Int32) : Nil
     vec_limit = len & ~7

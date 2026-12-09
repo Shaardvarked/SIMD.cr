@@ -1,6 +1,6 @@
-# x86-64 SIMD Normalization Kernels (`rmsnorm_f32/f64`, `layernorm_f32/f64`).
+# x86-64 SIMD normalization kernels (`rmsnorm_f32/f64`, `layernorm_f32/f64`).
 #
-# Provides AVX-512F(+FMA), AVX2(+FMA), and SSE2 kernels for:
+# AVX-512F(+FMA), AVX2(+FMA) and SSE2 kernels for:
 # - Float64-widened reductions (`sum_f32`, `sum_sq_f32`, `sum_centered_sq_f32`)
 # - Float64 reductions (`sum_f64`, `sum_sq_f64`, `sum_centered_sq_f64`)
 # - RMSNorm scale passes (`rmsnorm_scale_f32`, `rmsnorm_scale_w_f32`, `rmsnorm_scale_f64`, `rmsnorm_scale_w_f64`)

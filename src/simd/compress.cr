@@ -251,7 +251,7 @@ module SIMD
     {% raw_type = spec[1] %}
 
     # Compacts elements of `src` where the corresponding packed bit in `mask` is 1
-    # into `dst[0...selected]`. Leaves `dst[selected...]` strictly untouched.
+    # into `dst[0...selected]`. Leaves `dst[selected...]` untouched.
     # Exact in-place `dst.to_unsafe == src.to_unsafe` is supported; partial overlap raises.
     def self.compress(dst : Slice({{elem_type}}), src : Slice({{elem_type}}), mask : Bytes, *, backend : Backend = Backend::Auto) : Int32
       CPU.validate!(backend)

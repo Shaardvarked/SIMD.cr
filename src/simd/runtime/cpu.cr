@@ -1,5 +1,5 @@
-# CPU and OS feature detection is independent of the kernels. Optional machine
-# instructions must never execute before their CPU *and OS* support is known.
+# CPU and OS feature detection is independent of the kernels. An optional machine
+# instruction runs only once both its CPU support and its OS support are known.
 module SIMD::CPU
   @[Flags]
   enum Feature
@@ -34,8 +34,8 @@ module SIMD::CPU
     SME
     SME_F64F64
 
-    # Crystal underscores `I8MM` to `i8_mm?` and `F16C` to `f16_c?`; provide
-    # convenient aliases matching the standard feature names.
+    # Crystal underscores `I8MM` to `i8_mm?` and `F16C` to `f16_c?`; these
+    # aliases use the standard feature names.
     def i8mm? : Bool
       i8_mm?
     end
@@ -251,7 +251,7 @@ module SIMD::CPU
           max_sub7, ebx7, ecx7, edx7 = cpuid(7_u32, 0_u32)
           # BMI2 (pdep/pext/bzhi) is a GPR extension independent of XCR0/AVX state.
           result |= Feature::BMI2 if (ebx7 & (1_u32 << 8)) != 0
-          # Legacy SSE GFNI (gf2p8affineqb xmm) requires only SSE2 + CPUID(7,0).ECX[8].
+          # Legacy SSE GFNI (gf2p8affineqb xmm) requires only SSE2 and CPUID(7,0).ECX[8].
           # VEX/EVEX forms are gated via CPU.gfni_avx2? and CPU.gfni_avx512?.
           result |= Feature::GFNI if (ecx7 & (1_u32 << 8)) != 0
         end
@@ -261,11 +261,11 @@ module SIMD::CPU
           # FMA3 (leaf 1 ECX bit 12) is VEX-encoded and needs only the
           # AVX state checked above.
           result |= Feature::FMA if (ecx1 & (1_u32 << 12)) != 0
-          # F16C (leaf 1 ECX bit 29) is VEX-encoded and requires AVX + XCR0 XMM/YMM state.
+          # F16C (leaf 1 ECX bit 29) is VEX-encoded and requires AVX and XCR0 XMM/YMM state.
           result |= Feature::F16C if (ecx1 & (1_u32 << 29)) != 0
           if max_leaf >= 7_u32
             result |= Feature::AVX2 if (ebx7 & (1_u32 << 5)) != 0
-            # VEX.256 vpclmulqdq requires CPUID(7,0).ECX[10] + PCLMULQDQ (leaf 1 ECX bit 1) + AVX OS state (gated on AVX2).
+            # VEX.256 vpclmulqdq requires CPUID(7,0).ECX[10], PCLMULQDQ (leaf 1 ECX bit 1) and AVX OS state (gated on AVX2).
             # EVEX.512 vpclmulqdq additionally requires CPU.avx512? (checked via CPU.vpclmulqdq_avx512?).
             result |= Feature::VPCLMULQDQ if result.avx2? && result.pclmulqdq? && (ecx7 & (1_u32 << 10)) != 0
             # AVX-VNNI (leaf 7 subleaf 1, EAX bit 4) is VEX-encoded and
@@ -379,10 +379,10 @@ module SIMD::CPU
       when "arm_bf16"                                                                                                         then result &= ~Feature::BF16
       when "fp16"                                                                                                             then result &= ~(Feature::AVX512FP16 | Feature::FP16)
       when "bf16"                                                                                                             then result &= ~(Feature::AVX512BF16 | Feature::BF16)
-        # Intentional: sse41/ssse3 do NOT cascade to AVX2/AVX512: each token removes only what it names.
+        # sse41 and ssse3 do not cascade to AVX2/AVX512: sse41 clears SSE4.1 only, ssse3 clears SSSE3 and SSE4.1.
       when "ssse3"                     then result &= ~(Feature::SSSE3 | Feature::SSE41)
       when "sse41", "sse4.1", "sse4_1" then result &= ~Feature::SSE41
-        # Intentional: POPCNT and BMI2 are independent scalar GPR features and are preserved under "sse2" (use "all" or explicit tokens to clear them too).
+        # By design "sse2" keeps POPCNT and BMI2, which are independent scalar GPR features (use "all" or explicit tokens to clear them too).
       when "sse2"               then result &= ~(Feature::SSE2 | Feature::SSSE3 | Feature::SSE41 | Feature::AVX2 | Feature::AVX512 | Feature::AVX512VNNI | Feature::AVXVNNI | Feature::FMA | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::PCLMULQDQ | Feature::VPCLMULQDQ | Feature::GFNI | Feature::F16C | Feature::AVX512BF16 | Feature::AVX512FP16)
       when "neon"               then result &= ~(Feature::NEON | Feature::DOTPROD | Feature::I8MM | Feature::SVE | Feature::SVE2 | Feature::PMULL | Feature::FP16 | Feature::BF16 | Feature::SME | Feature::SME_F64F64)
       when "dotprod", "asimddp" then result &= ~Feature::DOTPROD
@@ -469,7 +469,7 @@ module SIMD::CPU
     FEATURES.fma? && FEATURES.avx2?
   end
 
-  # POPCNT is independent of AVX2. Never infer it from backend eligibility.
+  # POPCNT is independent of AVX2. Do not infer it from backend eligibility.
   def self.popcnt? : Bool
     FEATURES.popcnt?
   end
@@ -484,12 +484,12 @@ module SIMD::CPU
     FEATURES.pclmulqdq? && FEATURES.sse2?
   end
 
-  # 256-bit VEX VPCLMULQDQ (requires PCLMULQDQ + AVX2 + AVX OS state).
+  # 256-bit VEX VPCLMULQDQ (requires PCLMULQDQ, AVX2 and AVX OS state).
   def self.vpclmulqdq? : Bool
     FEATURES.vpclmulqdq? && FEATURES.pclmulqdq? && FEATURES.avx2?
   end
 
-  # 512-bit EVEX VPCLMULQDQ (requires PCLMULQDQ + AVX-512 tier).
+  # 512-bit EVEX VPCLMULQDQ (requires PCLMULQDQ and the AVX-512 tier).
   def self.vpclmulqdq_avx512? : Bool
     FEATURES.vpclmulqdq? && FEATURES.pclmulqdq? && avx512?
   end

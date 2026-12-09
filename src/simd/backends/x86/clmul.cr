@@ -7,9 +7,9 @@
 # - Every asm block declares all the xmm/ymm/zmm/k registers it touches as clobbers
 #   (Win64-safe), and every AVX2/AVX-512 asm block ends with vzeroupper.
 # - Lookup tables are module-level private StaticArray constants; nothing is heap-allocated.
-# - No read or write goes past the exact logical bounds of the input or output.
+# - No read or write goes past the logical bounds of the input or output.
 module SIMD::X86::CLMUL
-  # Reflected Castagnoli CRC-32C folding & Barrett reduction constants.
+  # Reflected Castagnoli CRC-32C folding and Barrett reduction constants.
   private CRC_K512 = StaticArray[
     0x0000_0000_740e_ef02_u64, # rev_33(x^544 mod P)
     0x0000_0000_9e4a_ddf8_u64, # rev_33(x^480 mod P)

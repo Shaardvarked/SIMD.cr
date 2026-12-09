@@ -117,7 +117,7 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
       neg_i32 = ApiEdgeCases.neg_slice(Int32, neg_len)
 
       backends.each do |bk|
-        # 3. Shift & reduce (src/simd/shift_reduce.cr)
+        # 3. Shift and reduce (src/simd/shift_reduce.cr)
         # Matching negative lengths with Auto hit `backend.auto? && dst.size < 64` at shift_reduce.cr:83
         expect_raises(ArgumentError, /non-negative/) { SIMD.shift_left(neg_u32, neg_u32, 3_u32, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.shift_left(neg_u32, valid_u32, 3_u32, backend: bk) }

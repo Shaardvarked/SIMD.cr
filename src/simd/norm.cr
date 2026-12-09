@@ -1,4 +1,4 @@
-# Vectorized Normalization (`SIMD::Math.rmsnorm_f32/f64`, `SIMD::Math.layernorm_f32/f64`).
+# Vectorized normalization (`SIMD::Math.rmsnorm_f32/f64`, `SIMD::Math.layernorm_f32/f64`).
 #
 # - `rmsnorm_f32` / `rmsnorm_f64`: 2-pass Root Mean Square Layer Normalization with Float64
 #   sum-of-squares accumulation (overflow/underflow-safe across 1e-25_f32..1e20_f32).

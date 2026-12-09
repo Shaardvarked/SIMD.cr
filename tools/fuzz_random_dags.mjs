@@ -455,7 +455,7 @@ function generateIntGraph(idx, opts = {}) {
   const avx512Cd = t.bits >= 32 && liveLzcnt && (wave3Spec?.forceCd ? true : rng.bool(0.5));
   const avx512Vbmi2 = liveRot16 && (wave3Spec?.forceVbmi2 ? true : rng.bool(0.5));
 
-  // Runtime scalar values (ensuring lo <= hi!; BigInt for 64-bit)
+  // Runtime scalar values (lo <= hi; BigInt for 64-bit)
   let loVal = 0;
   let hiVal = 0;
   if (t.signed) {

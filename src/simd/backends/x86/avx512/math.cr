@@ -401,7 +401,7 @@ module SIMD::Math
   end
 
   # ===========================================================================
-  # x86-64 Vectorized Float64 Transcendental Kernels
+  # x86-64 vectorized Float64 transcendental kernels
   # ===========================================================================
 
   # ============================ AVX-512F (8xF64) =============================
@@ -688,7 +688,7 @@ module SIMD::Math
 
   {% end %}
 
-  # ===================== Float64 Trig Kernels (AVX-512 / AVX2 / SSE2) ========
+  # ===================== Float64 trig kernels (AVX-512 / AVX2 / SSE2) ========
 
   # :nodoc:
   macro define_trig_f64_avx512(fn_name, mode)
@@ -778,7 +778,7 @@ module SIMD::Math
   define_trig_f64_avx512 sincos_f64_avx512_chunk, 2
 
   # ===========================================================================
-  # x86-64 ML Activations: GELU (f32/f64) & Softmax Pass Kernels
+  # x86-64 ML activations: GELU (f32/f64) and softmax pass kernels
   # ===========================================================================
 
   # ========================== GELU Float32 ===================================
@@ -943,7 +943,7 @@ module SIMD::Math
 
   {% end %}
 
-  # ===================== Softmax Float32 Pass Kernels ========================
+  # ===================== Softmax Float32 pass kernels ========================
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl")]
   private def self.softmax_max_f32_avx512(src : Pointer(Float32), len : Int32) : Float32
@@ -1064,7 +1064,7 @@ module SIMD::Math
     vec_limit.to_i32
   end
 
-  # ===================== Softmax Float64 Pass Kernels ========================
+  # ===================== Softmax Float64 pass kernels ========================
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl")]
   private def self.softmax_max_f64_avx512(src : Pointer(Float64), len : Int32) : Float64

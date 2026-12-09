@@ -2,7 +2,7 @@
 # backends/x86/compress.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Compress
-  # 8-byte popcntq loads ONLY while byte_idx + 8 <= mask.size; trailing 0..7 bytes byte-by-byte.
+  # 8-byte popcntq loads only while byte_idx + 8 <= mask.size; trailing 0..7 bytes byte-by-byte.
   @[TargetFeature("+popcnt")]
   def self.count_mask_bits_popcnt(mask : Bytes) : Int32
     len = mask.size
@@ -32,7 +32,7 @@ module SIMD::X86::Compress
   end
 
   # =========================================================================
-  # SSSE3 Kernels (pshufb + module-level StaticArray LUTs)
+  # SSSE3 kernels (pshufb and module-level StaticArray LUTs)
   # =========================================================================
 
   @[TargetFeature("+ssse3")]

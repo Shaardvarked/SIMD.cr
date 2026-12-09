@@ -4,20 +4,22 @@ require "../src/simd/compiler"
 
 # Compile-time negative diagnostic coverage for `compile`, `compile_float`, and `compile_family`.
 #
-# Documented exclusion:
-# The three horizontal-fold scratch checks at `src/simd/kernel_compiler/74_region_folds.crfrag:6`
-# ("sum horizontal scratch"), `:30` ("sum_widen horizontal scratch"), and `:103`
-# ("extremum horizontal scratch") are defensive unreachable invariants and are intentionally
-# omitted here:
-# - By the time lowering reaches `74_region_folds.crfrag`, all body SSA registers have already
-#   been released (`owners[r] = -1`), leaving only fixed invariants (`-2`) occupied.
-# - Surviving body lowering (`load(:input)` + terminal op) already requires at least 1 free
-#   register for `sum_wrap`/`sum_widen` and at least 2 free registers for `:sse2` `Int32`
-#   `min_reduce` (`20_op_tables.crfrag:131` sets `scratch: 1` for `:sse2 && !sse41 && element_bytes == 4`,
-#   plus 1 register for the loaded input).
-# - Furthermore, `72_region_loops.crfrag:72-75` reserves `fold_reserve` (`2` for `:sse2` 32-bit
-#   `min_reduce`, `1` otherwise) so dynamic unrolling never consumes fold scratch registers.
-#   Any graph lacking those registers fails earlier during body allocation (`60_lower_setup.crfrag`).
+# Not covered here: the horizontal-fold scratch checks in
+# `src/simd/compiler/kernel_compiler/74_region_folds.crfrag`. Three of them ("sum horizontal
+# scratch", "sum_widen horizontal scratch" and "extremum horizontal scratch") are defensive
+# checks that no graph can reach:
+# - By the time lowering reaches `74_region_folds.crfrag`, all body SSA registers have been
+#   released (`owners[r] = -1`), leaving only fixed invariants (`-2`) occupied.
+# - Body lowering (`load(:input)` plus the terminal op) already needs at least 1 free register
+#   for `sum_wrap`/`sum_widen`. `min_reduce` takes scratch on top of the loaded input
+#   (`20_op_tables.crfrag`): 1 on `:sse2` without SSE4.1 for 4-byte elements, and for 8-byte
+#   elements on AVX2 and below, 2 on `:sse2` and 1 elsewhere.
+# - `72_region_loops.crfrag` reserves `fold_reserve` registers (3 for an extremum reduction on
+#   `:sse2` with 4-byte elements or with 8-byte elements on AVX2 and below, 1 otherwise), so
+#   dynamic unrolling never takes the fold's scratch registers. A graph without them fails
+#   earlier, in body allocation (`60_lower_setup.crfrag`).
+# The fourth, "dot_widen horizontal scratch", is not covered either; whether a
+# graph can reach it has not been worked out.
 
 private module DiagnosticProbe
   REPO_ROOT  = File.expand_path("..", __DIR__)

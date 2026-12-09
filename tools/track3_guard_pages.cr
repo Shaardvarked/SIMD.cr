@@ -1,10 +1,10 @@
 # Protected-page checks of the CLMUL, UTF-8, Base64 and JSON kernels:
-#   - SIMD.prefix_xor (out-of-place & in-place), SIMD.crc32c,
-#     SIMD.gf2p8affine (out-of-place & in-place), SIMD.bit_reverse_bytes (out-of-place & in-place)
+#   - SIMD.prefix_xor (out of place and in place), SIMD.crc32c,
+#     SIMD.gf2p8affine (out of place and in place), SIMD.bit_reverse_bytes (out of place and in place)
 #   - SIMD::UTF8.valid? (ASCII, valid multibyte, invalid UTF-8)
 #   - SIMD::Base64.encode / encode_urlsafe / decode / decode_urlsafe
-#     (padded & unpadded, tight-fit src & dst + canary tail checks: nothing written past the output)
-#   - SIMD::JSON.index_structural (tight-fit src & dst + canary tail checks: nothing written past the output)
+#     (padded and unpadded; tight-fit src and dst, and canary tails: nothing written past the output)
+#   - SIMD::JSON.index_structural (tight-fit src and dst, and canary tails: nothing written past the output)
 #
 # All slices abut PROT_NONE on both :left and :right edges with 3 must-fault SIGSEGV controls.
 require "../src/simd"
@@ -205,7 +205,7 @@ require "../src/simd"
         end
         want_invalid = len == 0
 
-        # --- Base64 (std padded & unpadded, url padded & unpadded) ---
+        # --- Base64 (std padded and unpadded, url padded and unpadded) ---
         pad_enc_len = SIMD::Base64.encoded_size(len, padding: true)
         unpad_enc_len = SIMD::Base64.encoded_size(len, padding: false)
 
@@ -282,7 +282,7 @@ require "../src/simd"
             assertions += 1
           end
 
-          # 3. Base64 encode & decode (symmetric tight-fit + canary tail across all 4 APIs)
+          # 3. Base64 encode and decode (tight-fit and canary tail, the same for all 4 APIs)
           extra = 19
           g_b64_raw = a_src.slice(UInt8, len, edge)
           len.times { |i| g_b64_raw[i] = raw[i] }

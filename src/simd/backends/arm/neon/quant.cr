@@ -1,9 +1,9 @@
-# AArch64 NEON Quantization Kernels (`dot_u8_i8`, `dot_i8_i8`,
+# AArch64 NEON quantization kernels (`dot_u8_i8`, `dot_i8_i8`,
 # `quantize_sym_f32_to_i8`, `dequantize_sym_i8_to_f32`, `gemv_u8_i8_i32`).
 #
-# Strictly uses AAPCS64 caller-saved vector registers `v0..v7` and `v16..v31`
-# (ZERO `v8..v15` touches), earlyclobber `"=&r"` scratch/index registers,
-# and `"cc", "memory" : "volatile"`.
+# Uses AAPCS64 caller-saved vector registers `v0..v7` and `v16..v31`, never
+# `v8..v15`, earlyclobber `"=&r"` scratch/index registers, and
+# `"cc", "memory" : "volatile"`.
 #
 # The baseline 8-bit dot kernels widen with `uxtl`/`sxtl` + `smlal`, 32 bytes
 # per iteration from 64 bytes into eight accumulators so that no accumulator
@@ -12,7 +12,8 @@
 # `_dotprod` (FEAT_DotProd `sdot`) and `_i8mm` (FEAT_I8MM `usdot`) kernels
 # multiply four byte pairs and add them into one 32-bit lane. Each stops at
 # `len & ~15`; a `_tail_` kernel (end of file) finishes the last `len % 16`
-# bytes with one masked, overlapping block. `UInt8 x Int8` has both: `usdot` where the CPU has I8MM, else `sdot` on the `UInt8` lanes
+# bytes with one masked, overlapping block. `UInt8 x Int8` has both: `usdot`
+# where the CPU has I8MM, else `sdot` on the `UInt8` lanes
 # biased by `^ 0x80`, with `128 * sum` of the `Int8` operand added back. All
 # add modulo 2^32, so every tier returns the scalar oracle's wrapping `Int32`
 # sum bit for bit, whatever the accumulation order.
@@ -1000,9 +1001,9 @@ module SIMD::ARM::NEONQuant
   # it also drops out of `sum(b)`. The loads end at `len`, inside both
   # slices. One block replaces a scalar loop of up to 15 multiply-adds: on
   # CI's Neoverse N2 runners a 95- or 127-byte dot took 0.70-0.73 of its
-  # previous time (docs/BENCHMARKS.md). The callers leave a multiple of 16 on the
-  # path it took before, because even a tail check inside the main kernels
-  # cost up to 10% there.
+  # previous time (docs/BENCHMARKS.md). The callers, not the main kernels, handle
+  # the tail, so a multiple of 16 pays nothing for it: even a tail check inside
+  # the main kernels cost up to 10% there.
   @[TargetFeature("+i8mm")]
   def self.dot_u8_i8_tail_i8mm(a : Pointer(UInt8), b : Pointer(Int8), r : Int32) : Int32
     out_val = 0_i32

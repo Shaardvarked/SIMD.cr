@@ -15,7 +15,7 @@
         {% neon_dot_single = clean_insns.split("#DOT_ZERO#").join("").split("#DOT_FOLD#").join("").split("#DOT_ACC#").join("v#{neon_dot_scratch}") %}
         {% if neon_dot_spare.size >= 2 %}
           # Strip-mine DotProd/I8MM in 4096-block (65536-byte) chunks with 2-4x
-          # unrolled 32-bit accumulators. Safely below exact 32-bit overflow bounds:
+          # unrolled 32-bit accumulators, below the exact 32-bit overflow bounds:
           # udot 16512 blocks, sdot 32767 blocks, usdot 16448 blocks.
           {% neon_unroll = neon_dot_spare.size >= 4 ? 4 : 2 %}
           {% dot_accs = [] of Nil %}

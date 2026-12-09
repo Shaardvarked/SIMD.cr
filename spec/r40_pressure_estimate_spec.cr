@@ -7,8 +7,8 @@ require "../src/simd/compiler"
 # vectors and Int16 dot_widen with 12 moved to the vector side with this
 # estimate; since the pair-sum bias the 16-bit "edge" graphs take the vector
 # path too, and spec/r41_pair_bias_spec.cr holds the new 16-bit boundaries).
-# Expected values come
-# from an independent Int128 oracle over the per-element graph values.
+# Expected values come from an independent Int128 oracle over the
+# per-element graph values.
 module SIMD::X86::GeneratedFamily
   # {type, tag, K that fits the vector path, K of the fallback graph, whether
   # the fallback graph adds one more value (z = w_K + v1) before the sum}.

@@ -1,6 +1,6 @@
-# x86-64 SIMD Linear Algebra Kernels (`axpy_f32/f64`, `gemv_f32/f64`, `gemm_f32/f64`).
+# x86-64 SIMD linear algebra kernels (`axpy_f32/f64`, `gemv_f32/f64`, `gemm_f32/f64`).
 #
-# Provides AVX-512F+FMA, AVX2+FMA, AVX2, and SSE2 kernels for:
+# AVX-512F+FMA, AVX2+FMA, AVX2 and SSE2 kernels for:
 # - AXPY: `y[i] = alpha * x[i] + y[i]`
 # - GEMV: 4-row-at-a-time micro-kernels (reusing loaded `x` vectors across 4 rows of `A`)
 #         and 1-row dot micro-kernels for tail rows

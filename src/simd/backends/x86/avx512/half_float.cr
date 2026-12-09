@@ -440,9 +440,9 @@ module SIMD::HalfFloatDetail
     c = blocks
     # On Intel Sapphire/Emerald/Granite Rapids, 512-bit vdivph is throughput-limited
     # (~1.1 elem/cycle). For finite non-special lanes, F32 vrcp14ps (< 2^-14 error)
-    # + one FMA residual correction (q0 = a*r0; e = a - b*q0; q1 = q0 + e*r0, error < 2^-28)
-    # is 100% IEEE-754 bit-exact with binary16 division (verified across all 1.007B finite
-    # positive pairs) while running >2.4x faster. Blocks with -0.0/Inf/NaN in a (0x9D)
+    # plus one FMA residual correction (q0 = a*r0; e = a - b*q0; q1 = q0 + e*r0, error < 2^-28)
+    # is IEEE-754 bit-exact with binary16 division (verified across all 1.007B finite
+    # positive pairs) and runs >2.4x faster. Blocks with -0.0/Inf/NaN in a (0x9D)
     # or ±0.0/Inf/NaN in b (0x9F) fall back to hardware vdivph.
     asm("testq $3, $3
          jz 2f

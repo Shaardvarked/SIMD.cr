@@ -213,7 +213,7 @@ module Track4Bench
     c_probe_idx = n * 2 - 1
 
     benchmarks = [
-      # FP16 Arithmetic & Conversions
+      # FP16 arithmetic and conversions
       {"FP16.add", ->(b : SIMD::Backend) {
         SIMD::FP16.add(dst_fp16, a_fp16, b_fp16, backend: b)
         dst_fp16.to_unsafe[probe_idx].to_f64
@@ -258,7 +258,7 @@ module Track4Bench
         dst_fp16.to_unsafe[probe_idx].to_f64
       }},
 
-      # Vector Float Distances
+      # Float vector distances
       {"dot_f32", ->(b : SIMD::Backend) {
         SIMD.dot_f32(a_f32, b_f32, backend: b).to_f64
       }},

@@ -1,10 +1,11 @@
 # AArch64 NEON SIMD UTF-8 validation (Keiser-Lemire 3-table algorithm).
 #
-# Invariants:
-# - Uses `cmtst` (NOT invalid `cmhi #0`) for non-zero byte mask generation.
-# - Strictly uses caller-saved registers `v0`-`v7` and `v16`-`v23` (never touches callee-saved `v8`-`v15`).
-# - All LUTs are module-level compile-time `StaticArray` constants (zero runtime heap allocation).
-# - Zero over-read past `len`; `< 16` byte tail is copied into a zero-initialized 64-byte stack buffer.
+# - Nonzero bytes become a lane mask with `cmtst`; `cmhi #0` is not a valid instruction.
+# - Only caller-saved `v0`-`v7` and `v16`-`v23` are used, never `v8`-`v15`.
+# - The LUTs are module-level compile-time `StaticArray` constants, so nothing is
+#   allocated on the heap at run time.
+# - Nothing past `len` is read: a tail under 16 bytes is copied into a zeroed 64-byte
+#   stack buffer.
 module SIMD::ARM::NEONUTF8
   private LUT_NEON = StaticArray[
     # Offset 0: BYTE_1_HIGH

@@ -1,6 +1,6 @@
-# x86-64 IEEE 754 binary16 (FP16) & BFloat16 (BF16) SIMD kernels.
+# x86-64 IEEE 754 binary16 (FP16) and BFloat16 (BF16) SIMD kernels.
 #
-# Implements AVX-512F/BW/DQ/VL/BF16, AVX2+F16C+FMA, AVX2+FMA, AVX2, F16C-128, and SSE2.
+# AVX-512F/BW/DQ/VL/BF16, AVX2+F16C+FMA, AVX2+FMA, AVX2, F16C-128 and SSE2 versions.
 
 # :nodoc:
 module SIMD::HalfFloatDetail

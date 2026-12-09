@@ -1,8 +1,7 @@
-# AArch64 NEON Linear Algebra Kernels (`axpy_f32/f64`, `gemv_f32/f64`, `gemm_f32/f64`).
+# AArch64 NEON linear algebra kernels (`axpy_f32/f64`, `gemv_f32/f64`, `gemm_f32/f64`).
 #
-# Strictly uses AAPCS64 caller-saved vector registers `v0..v7` and `v16..v20`
-# (ZERO `v8..v15` touches), earlyclobber `"=&r"` scratch/index registers,
-# and `"cc", "memory" : "volatile"`.
+# Uses AAPCS64 caller-saved vector registers `v0..v7` and `v16..v31`, never `v8..v15`,
+# earlyclobber `"=&r"` scratch/index registers, and `"cc", "memory" : "volatile"`.
 
 # :nodoc:
 module SIMD::ARM::NEONLinAlg
@@ -202,7 +201,7 @@ module SIMD::ARM::NEONLinAlg
   end
 
   # =========================================================================
-  # GEMM: Register-tiled 4x4 and 1xW micro-kernels (ZERO v8..v15 touches)
+  # GEMM: register-tiled 4x4 and 1xW micro-kernels
   # =========================================================================
 
   def self.gemm_4x4_f32_neon(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil

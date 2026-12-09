@@ -1,10 +1,10 @@
-# AArch64 NEON Bit-Vector & Byte Hamming Distance Kernels.
+# AArch64 NEON Hamming distance kernels for bit vectors and bytes.
 #
-# Strictly uses AAPCS64 caller-saved v0-v7 registers (`cnt` + `uaddlp`/`uadalp` + `addp`).
+# Only AAPCS64 caller-saved v0-v7 are used, never v8-v15.
 
 module SIMD::ARM::NEONDistances
-  # Baseline AArch64 NEON: `cnt` + `uaddlp`/`uadalp` + `addp d, v.2d` + `fmov` (NEVER `addv .2d`).
-  # Strictly caller-saved v0-v7 (zero v8-v15 clobbers), no `"+r"` post-increment.
+  # Baseline AArch64 NEON: `cnt` + `uaddlp`/`uadalp` + `addp d, v.2d` + `fmov`, not `addv .2d`.
+  # No `"+r"` post-increment.
   def self.hamming_bits_neon(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64) : UInt64
     vec_limit = nbytes & ~15_u64
     total = 0_u64
@@ -109,9 +109,9 @@ module SIMD::ARM::NEONDistances
   end
 end
 
-# AArch64 NEON Float32 & Float64 Distance Kernels.
+# AArch64 NEON Float32 and Float64 distance kernels.
 #
-# Strictly uses AAPCS64 caller-saved v0-v7 and v16-v31 registers (ZERO v8-v15 touches).
+# Only AAPCS64 caller-saved v0-v7 and v16-v31 are used, never v8-v15.
 module SIMD::ARM::NEONDistances
   def self.dot_f32_neon(a : Pointer(Float32), b : Pointer(Float32), len : Int32) : Float32
     vec_limit = len & ~3

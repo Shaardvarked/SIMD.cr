@@ -105,9 +105,9 @@
     {% unless range_lowering == :saturating || range_lowering == :minmax %}
       {% range_lowering.raise "SIMD kernel: range_lowering must be :saturating or :minmax" %}
     {% end %}
-    # A single typed element shape governs this invocation's logical vector,
-    # canonical all-ones predicate lanes, physical vector and scalar tail.
-    # It is not inferred from expressions or the runtime type checker.
+    # One element type sets this kernel's logical vector, its canonical
+    # all-ones predicate lanes, the physical vector and the scalar tail.
+    # It is not inferred from expressions or by the runtime type checker.
     {% unless element_type_norm == "UInt8" || element_type_norm == "Int8" || element_type_norm == "UInt16" || element_type_norm == "Int16" || element_type_norm == "UInt32" || element_type_norm == "Int32" || element_type_norm == "UInt64" || element_type_norm == "Int64" %}
       {% element_type.raise "SIMD kernel: element_type must be UInt8, Int8, UInt16, Int16, UInt32, Int32, UInt64 or Int64\n  help: for floating-point graphs, pass element_type: Float32 or element_type: Float64" %}
     {% end %}

@@ -634,7 +634,7 @@ module SIMD::Math
 
   end
 
-  # ===================== SSE4.1 & SSE2 (4xF32) ===============================
+  # ==================== SSE4.1 and SSE2 (4xF32) ==============================
   define_sse_kernels sse41, true
   define_sse_kernels sse2, false
 

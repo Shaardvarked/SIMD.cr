@@ -1,12 +1,11 @@
 # AArch64 NEON Base64 encode and decode kernels.
 #
-# Enforces:
-# - Decode uses TWO 4-register `tbl` halves in caller-saved `v16..v23`
-#   (0x00..0x3F + `sub #0x40` for 0x40..0x7F + raw bit-7 OR), never a single
-#   4-register `tbl` over 0x20..0x7F.
-# - Post-increment `ld3`/`st4`/`ld4`/`st3` ALWAYS uses `"=r"(ptr)` paired
-#   with matching input `"0"(ptr)` (NEVER `"+r"` which segfaults crystal 1.22.3).
-#   Uses only caller-saved `v0..v7` and `v16..v28` (no callee-saved `v8..v15`).
+# - Decode looks bytes up in two 4-register `tbl` tables in `v16..v23`: 0x00..0x3F
+#   directly, 0x40..0x7F after `sub #0x40`, with an OR of the raw bytes checked at bit 7.
+#   It does not use one 4-register `tbl` over 0x20..0x7F.
+# - Post-increment `ld3`/`st4`/`ld4`/`st3` pass the pointer as `"=r"(ptr)` with a
+#   matching `"0"(ptr)` input; `"+r"` segfaulted under Crystal 1.22.3.
+# - Only caller-saved `v0..v7` and `v16..v28` are used, never `v8..v15`.
 module SIMD::ARM::NEONBase64
   private STD_ALPHABET = StaticArray[
     'A'.ord.to_u8, 'B'.ord.to_u8, 'C'.ord.to_u8, 'D'.ord.to_u8, 'E'.ord.to_u8, 'F'.ord.to_u8, 'G'.ord.to_u8, 'H'.ord.to_u8,
@@ -70,8 +69,9 @@ module SIMD::ARM::NEONBase64
   private DEC_LUT_URL_LO = build_dec_lut_lo(true)
   private DEC_LUT_URL_HI = build_dec_lut_hi(true)
 
-  # Encodes `blocks * 48` input bytes -> `blocks * 64` output bytes using
-  # exact-length `ld3` / 4-register `tbl` / `st4`. Zero over-read/over-write.
+  # Encodes `blocks * 48` input bytes into `blocks * 64` output bytes with
+  # exact-length `ld3`, a 4-register `tbl` and `st4`; it reads and writes
+  # nothing past those bytes.
   def self.encode(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, urlsafe : Bool) : Tuple(Int32, Int32)
     blocks = (src_len // 48).to_i64
     return {0, 0} if blocks == 0
@@ -105,9 +105,10 @@ module SIMD::ARM::NEONBase64
     {(blocks * 48).to_i32, (blocks * 64).to_i32}
   end
 
-  # Decodes `blocks * 64` full-body input bytes -> `blocks * 48` output bytes
-  # using `ld4` + dual 4-register `tbl` halves (`v16..v19` for 0x00..0x3F and
-  # `v20..v23` for 0x40..0x7F) + raw bit-7 OR check + `st3`. Zero over-write.
+  # Decodes `blocks * 64` full-body input bytes into `blocks * 48` output bytes
+  # with `ld4`, the two 4-register `tbl` halves (`v16..v19` for 0x00..0x3F,
+  # `v20..v23` for 0x40..0x7F), an OR of the raw bytes checked at bit 7, and `st3`.
+  # It writes nothing past those bytes.
   def self.decode(dst : Pointer(UInt8), src : Pointer(UInt8), full_body_len : Int32, urlsafe : Bool) : Tuple(Int32, Int32, Bool)
     blocks = (full_body_len // 64).to_i64
     return {0, 0, true} if blocks == 0

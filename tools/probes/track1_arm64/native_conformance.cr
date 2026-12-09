@@ -13,7 +13,7 @@ require "../../../src/simd/compiler"
 
 {% if flag?(:aarch64) %}
   module Track1Arm64Families
-    # 1. Float32 & Float64 arithmetic, rounding, sqrt/rsqrt, FMA, and fuse_fma
+    # 1. Float32 and Float64 arithmetic, rounding, sqrt/rsqrt, FMA, and fuse_fma
     SIMD::KernelCompiler.compile_family :f32_arith,
       params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), scale: Float32},
       element_type: Float32 do
@@ -326,7 +326,7 @@ require "../../../src/simd/compiler"
         b64 = Slice(Float64).new(n) { |i| ((i % 19) - 9).to_f64 * 0.5 - 0.25 }
         c64 = Slice(Float64).new(n) { |i| ((i % 13) - 6).to_f64 * 0.25 + 1.0 }
 
-        # Arithmetic & FMA
+        # Arithmetic and FMA
         want_a32 = Slice(Float32).new(n, 0.0_f32)
         Track1Arm64Families.f32_arith(want_a32, a32, b32, 1.5_f32, backend: SIMD::Backend::Scalar)
         want_a64 = Slice(Float64).new(n, 0.0)
@@ -486,7 +486,7 @@ require "../../../src/simd/compiler"
     end
 
     def self.run_public_neon : Nil
-      # 1. ordered_extrema: sNaN, qNaN, two-NaN ties (preserve left payload!), signed zeros
+      # 1. ordered_extrema: sNaN, qNaN, two-NaN ties (the left payload is kept), signed zeros
       snan32_a = 0x7F80_0011_u32.unsafe_as(Float32)
       snan32_b = 0x7F80_0022_u32.unsafe_as(Float32)
       qnan32_a = 0x7FC0_0033_u32.unsafe_as(Float32)
@@ -648,7 +648,8 @@ require "../../../src/simd/compiler"
         end
       end
 
-      # 3. Error contracts: validate_mask_lanes! tail invalid byte & clamp 8/16/32-bit invalid bounds
+      # 3. Error contracts: validate_mask_lanes! with an invalid tail byte, and clamp with invalid
+      #    8/16/32-bit bounds
       active_backends.each do |backend|
         # Invalid mask lane in the tail (index 33 of 35)
         bad_lanes = Bytes.new(35, 0_u8)

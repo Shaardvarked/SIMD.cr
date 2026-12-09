@@ -65,8 +65,8 @@
       {% end %}
     {% end %}
     # Pack live runtime scalar parameters and inline compile-time literals
-    # into one shared _simd_ppar StaticArray(UInt64, N) pointer (zero churn on
-    # existing between @bound_r@ registers).
+    # into one shared _simd_ppar StaticArray(UInt64, N) pointer (the existing
+    # between @bound_r@ registers stay as they are).
     {% u32_u64_biased_bound = (element_kind == :u32 || (element_kind == :u64 && isa == :avx2)) && range_lowering == :saturating && !avx512 && isa != :neon %}
     {% param_regs = {} of Nil => Nil %}
     {% lit_regs = {} of Nil => Nil %}
@@ -102,7 +102,7 @@
         {% end %}
       {% end %}
       {% if isa == :neon %}
-        # Invariant: _simd_params is StaticArray(UInt64, N) (8-byte aligned, 8-byte stride)
+        # _simd_params is StaticArray(UInt64, N) (8-byte aligned, 8-byte stride),
         # so ldr dR, [@ppar@, #off] is always aligned and legal on AArch64.
         {% prologue << "ldr d#{r}, [@ppar@, ##{off}]\ndup v#{r}.#{neon_lanes.id}, v#{r}.#{neon_scalar.id}[0]" %}
       {% elsif isa == :avx2 %}

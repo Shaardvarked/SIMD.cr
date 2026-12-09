@@ -6,7 +6,7 @@
 # oracle written here, for lengths 0-200 and larger sizes across vector
 # blocks, offsets 0-3 and five value patterns. A store must leave the
 # elements past the end of its destination untouched. On an x86 host this
-# file is only cross-compiled: it proves codegen, NOT native correctness.
+# file is only cross-compiled: it proves codegen, not native correctness.
 require "./graphs"
 
 {% if flag?(:aarch64) %}

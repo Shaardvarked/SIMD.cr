@@ -506,7 +506,7 @@ describe SIMD::LinAlg do
               SIMDTestSupport.with_guarded_start do |b_start|
                 SIMDTestSupport.with_guarded_end do |b_end|
                   linalg_active_backends.each do |backend|
-                    # AXPY f32 & f64 at start and end boundaries
+                    # AXPY f32 and f64 at start and end boundaries
                     [1, 3, 7, 15, 17, 33].each do |n|
                       # f32
                       y_s = Slice(Float32).new(y_start.as(Float32*), n)
@@ -535,7 +535,7 @@ describe SIMD::LinAlg do
                       yd_e[0].should eq(7.0_f64)
                     end
 
-                    # GEMV f32 & f64 at start and end boundaries; k = 3 is
+                    # GEMV f32 and f64 at start and end boundaries; k = 3 is
                     # below one Float32 vector, where explicit backends call
                     # their kernels with no full vector.
                     [{5, 3}, {5, 17}, {7, 33}].each do |m, k|
@@ -574,7 +574,7 @@ describe SIMD::LinAlg do
                       yd_e[0].should eq(k.to_f64)
                     end
 
-                    # GEMM f32 & f64 at start and end boundaries; n = 46
+                    # GEMM f32 and f64 at start and end boundaries; n = 46
                     # ends each row with a partial masked block on AVX-512.
                     [{5, 33, 7}, {7, 17, 9}, {6, 46, 9}].each do |m, n, k|
                       # f32

@@ -1,9 +1,9 @@
-# x86-64 SIMD Bit-Vector & Byte Hamming Distance Kernels.
+# x86-64 kernels for bit-vector and byte Hamming distance.
 #
-# Implements AVX-512VPOPCNTDQ/BITALG/BW, AVX2 Mula nibble-LUT, SSSE3, SSE2, and POPCNT.
+# AVX-512VPOPCNTDQ/BITALG/BW, AVX2 Mula nibble-LUT, SSSE3, SSE2 and POPCNT versions.
 
 module SIMD::X86::Distances
-  # Module-level zero-allocation StaticArray LUTs.
+  # Module-level StaticArray LUTs; nothing is allocated at run time.
   private LUT_POPCNT_4BIT_32 = StaticArray[
     0_u8, 1_u8, 1_u8, 2_u8, 1_u8, 2_u8, 2_u8, 3_u8,
     1_u8, 2_u8, 2_u8, 3_u8, 2_u8, 3_u8, 3_u8, 4_u8,
@@ -19,9 +19,9 @@ module SIMD::X86::Distances
   ]
 end
 
-# x86-64 Vectorized Float32 & Float64 Distance Kernels.
+# x86-64 vectorized Float32 and Float64 distance kernels.
 #
-# Implements AVX-512F+FMA (2x unrolled), AVX2+FMA (2x unrolled), AVX2 non-FMA,
-# and SSE2 for dot product, squared L2 distance, and fused 3-accumulator cosine parts.
+# AVX-512F+FMA (2x unrolled), AVX2+FMA (2x unrolled), AVX2 non-FMA and SSE2 versions
+# of dot product, squared L2 distance, and fused 3-accumulator cosine parts.
 module SIMD::X86::Distances
 end

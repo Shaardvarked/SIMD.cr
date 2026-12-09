@@ -110,7 +110,7 @@ module SIMD::Scalar
     crc ^ 0xFFFF_FFFF_u32
   end
 
-  # Exact Intel SDM Vol. 2A GF2P8AFFINEQB semantics:
+  # Intel SDM Vol. 2A GF2P8AFFINEQB semantics:
   #   FOR b := 0 TO 7: retbyte.bit[b] := parity(x & matrix.byte[7 - b]) ^ imm8.bit[b]
   def self.gf2p8affine_byte(x : UInt8, matrix : UInt64, imm : UInt8) : UInt8
     res = 0_u8
@@ -409,7 +409,7 @@ module SIMD
   end
 
   # Applies an 8x8 GF(2) affine bit-matrix transformation to each byte of `src`
-  # following exact Intel SDM `GF2P8AFFINEQB` bit-row indexing:
+  # following Intel SDM `GF2P8AFFINEQB` bit-row indexing:
   #   `retbyte.bit[b] = parity(x & matrix.byte[7 - b]) ^ imm.bit[b]` for `b in 0..7`.
   # Exact in-place (`dst.to_unsafe == src.to_unsafe`) is supported; partial overlap raises.
   def self.gf2p8affine(dst : Bytes, src : Bytes, matrix : UInt64, imm : UInt8 = 0_u8, *, backend : Backend = Backend::Auto) : Nil

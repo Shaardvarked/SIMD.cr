@@ -3,7 +3,7 @@
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Base64
   # =========================================================================
-  # AVX-512VBMI Encode (48B -> 64B, exact masked load, single vpermb lookup)
+  # AVX-512VBMI encode (48B -> 64B, exact masked load, single vpermb lookup)
   # =========================================================================
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
@@ -50,7 +50,7 @@ module SIMD::X86::Base64
   end
 
   # =========================================================================
-  # AVX-512VBMI Decode (64B -> 48B, vpermi2b + raw bit-7 OR + masked store)
+  # AVX-512VBMI decode (64B -> 48B, vpermi2b + raw bit-7 OR + masked store)
   # =========================================================================
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]

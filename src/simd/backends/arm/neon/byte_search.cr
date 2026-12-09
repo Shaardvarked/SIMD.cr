@@ -878,10 +878,11 @@ module SIMD::ARM::NEON
     return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < WIDTH
 
     # One 16-byte block per step (label 1) up to the block ending at the input's
-    # end, which is taken last (label 3), so no scalar tail runs. A candidate byte is checked against
-    # the bitmap and the scan resumes after its block when none passes; the
-    # last block may then be scanned again from a candidate block before it,
-    # and its candidates there already failed and fail again.
+    # end, which is taken last (label 3), so no scalar tail runs. A candidate
+    # byte is checked against the bitmap and the scan resumes after its block
+    # when none passes; the last block may then be scanned again from a
+    # candidate block before it, and its candidates there already failed and
+    # fail again.
     ptr = haystack.to_unsafe
     last = (haystack.size - WIDTH).to_i64
     start = 0_i64

@@ -1,4 +1,4 @@
-# High-leverage byte-set search and slice comparison. Read-only operations
+# Byte-set search and slice comparison. Read-only operations
 # never extend a load beyond the supplied slices; all indices are relative.
 module SIMD
   # `Auto`'s SVE2 windows (`sve2_over_neon?`, `sve2_over_scalar?`), where the SVE2 kernel measured
@@ -208,7 +208,7 @@ module SIMD
 
   # Counts bytes inside the inclusive unsigned byte range. The result is an
   # Int32, matching the shard's byte-count APIs and maximum supported slice
-  # size in this development lane.
+  # size.
   def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8, *, backend : Backend = Backend::Auto) : Int32
     CPU.validate!(backend)
     raise ArgumentError.new("invalid byte range") if low > high

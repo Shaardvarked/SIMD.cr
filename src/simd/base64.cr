@@ -1,8 +1,8 @@
-# Strict RFC 4648 SIMD Base64 encode & decode (`SIMD::Base64`).
+# Strict RFC 4648 Base64 encode and decode with SIMD kernels (`SIMD::Base64`).
 #
 # Supports Standard (`+`/`/`) and URL-safe (`-`/`_`) alphabets, padded and
 # unpadded forms, strict canonical trailing-bit validation, tight-fit output
-# buffers, and full multi-tier dispatch (AVX-512VBMI, AVX2, SSSE3, NEON, Scalar).
+# buffers, and dispatch across AVX-512VBMI, AVX2, SSSE3, NEON and Scalar.
 #
 # Encode and decode each select one kernel per call, by CPU alone: `Auto` the
 # best the CPU has, an explicit backend the best at or below its tier

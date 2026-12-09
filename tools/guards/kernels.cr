@@ -31,7 +31,7 @@ module R44R72GuardKernels
     dot_float(d, d)
   end
 
-  # Converting loads (Bytes/Int16/UInt16/Int32 -> Float32) & store_sat / store_round.
+  # Converting loads (Bytes/Int16/UInt16/Int32 -> Float32) and store_sat / store_round.
   SIMD::KernelCompiler.compile_family :r48_pixel_sat,
     params: {dst: Bytes, input: Bytes, gain: Float32, bias: Float32}, element_type: Float32 do
     x = load(:input)
@@ -48,7 +48,7 @@ module R44R72GuardKernels
     store_sat(:dst, s)
   end
 
-  # Direct AVX-512 masked_tail: 1 kernels (int & float).
+  # Direct AVX-512 masked_tail: 1 kernels (int and float).
   SIMD::KernelCompiler.compile :r51_i32_masked_avx512, :avx512, masked_tail: 1,
     params: {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32), lo: Int32, hi: Int32}, element_type: Int32 do
     x = load(:input)
@@ -107,7 +107,7 @@ module R44R72GuardKernels
     sum_float(r)
   end
 
-  # Int8 & u8 x i8 VNNI dot + Int8 saturating store.
+  # Int8 and u8 x i8 VNNI dot + Int8 saturating store.
   SIMD::KernelCompiler.compile_family :r58_i8_dot,
     params: {input: Slice(Int8), src_b: Slice(Int8)}, element_type: Int8 do
     x = load(:input)
@@ -131,7 +131,7 @@ module R44R72GuardKernels
     store(:dst, m)
   end
 
-  # Mixed-width narrow loads & store_sat / store_trunc.
+  # Mixed-width narrow loads and store_sat / store_trunc.
   SIMD::KernelCompiler.compile_family :r61_mix_sat,
     params: {dst: Bytes, input: Bytes, src_b: Slice(Int8)}, element_type: UInt16 do
     a = load(:input)
@@ -269,7 +269,7 @@ module R44R72GuardKernels
     sum_float(y)
   end
 
-  # Float64 store + Float64 narrowing store_round (Float32) & store_trunc (Int32).
+  # Float64 store + Float64 narrowing store_round (Float32) and store_trunc (Int32).
   SIMD::KernelCompiler.compile_family :r44_f64_store,
     params: {dst: Slice(Float64), input: Slice(Float64), src_b: Slice(Float64)}, element_type: Float64 do
     x = load(:input)
@@ -631,7 +631,7 @@ module R44R72GuardKernels
     store(:dst, r)
   end
 
-  # Float32 & Float64 cmp_ne_float + mask_not.
+  # Float32 and Float64 cmp_ne_float + mask_not.
   SIMD::KernelCompiler.compile_family :cov_f32_cmp_ne_not,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
@@ -648,7 +648,7 @@ module R44R72GuardKernels
     store(:dst, choose(m, x, y))
   end
 
-  # AVX-512 masked_tail: 2 (integer & float).
+  # AVX-512 masked_tail: 2 (integer and float).
   SIMD::KernelCompiler.compile :cov_i32_mt2_avx512, :avx512, masked_tail: 2,
     params: {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32), lo: Int32, hi: Int32}, element_type: Int32 do
     x = load(:input)

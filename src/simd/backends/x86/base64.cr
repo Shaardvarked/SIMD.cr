@@ -1,11 +1,11 @@
 # x86-64 SIMD Base64 encode and decode kernels
 # (AVX-512VBMI, AVX2, and SSSE3).
 #
-# - Tight-fit stores never write past exact output bounds.
-# - AVX2 encode uses dual 16-byte loads under `src_idx + 28 <= src_len`
-#   (zero under-read, zero over-read).
-# - Explicit Win64 xmm6..xmm15/ymm6..ymm15/zmm6..zmm15, k1/k2, cc, memory
-#   clobbers, UInt32 GPR operands for broadcasts, and vzeroupper on all AVX2/AVX-512 exits.
+# - Stores are sized to fit and never write past the end of the output.
+# - AVX2 encode uses two 16-byte loads under `src_idx + 28 <= src_len`, so it reads
+#   nothing before or past the input.
+# - Clobbers name the Win64 registers xmm6..xmm15/ymm6..ymm15/zmm6..zmm15 plus k1/k2, cc and
+#   memory; broadcasts take UInt32 GPR operands; every AVX2/AVX-512 exit runs vzeroupper.
 # - Verified bit-extraction constants (0x0FC0_FC00, 0x0400_0040, 0x003F_03F0,
 #   0x0100_0010) and AVX-512VBMI vpermi2b + raw bit-7 OR decode validation.
 module SIMD::X86::Base64
@@ -111,7 +111,7 @@ module SIMD::X86::Base64
     71_u8, 252_u8, 252_u8, 252_u8, 252_u8, 252_u8, 252_u8, 252_u8, 252_u8, 252_u8, 252_u8, 239_u8, 32_u8, 65_u8, 0_u8, 0_u8,
   ]
 
-  # Contiguous 8 x 32B = 256B block for encode_avx2 & encode_ssse3 (single base GPR):
+  # Contiguous 8 x 32B = 256B block for encode_avx2 and encode_ssse3 (single base GPR):
   #   0:   ENC_SHUF_32
   #   32:  MASK_02 = 0x0FC0_FC00
   #   64:  MUL_02  = 0x0400_0040

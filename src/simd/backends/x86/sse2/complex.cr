@@ -68,7 +68,7 @@ module SIMD::X86::Complex
     end
   end
 
-  # Baseline SSE2 (zero SSE3 instructions; used by explicit Backend::SSE2 and non-SSSE3 CPUs).
+  # Baseline SSE2 (no SSE3 instructions; used by explicit Backend::SSE2 and non-SSSE3 CPUs).
   def self.mul_f32_sse2(dst : Pointer(Float32), a : Pointer(Float32), b : Pointer(Float32), len : Int32) : Nil
     vec_limit = len & ~3
     if vec_limit > 0
@@ -200,7 +200,7 @@ module SIMD::X86::Complex
     end
   end
 
-  # Baseline SSE2 (zero SSE3 instructions).
+  # Baseline SSE2 (no SSE3 instructions).
   def self.mul_f64_sse2(dst : Pointer(Float64), a : Pointer(Float64), b : Pointer(Float64), len : Int32) : Nil
     if len > 0
       limit_i64 = len.to_i64

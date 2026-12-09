@@ -211,7 +211,7 @@ module SIMD::X86::Norm
   end
 
   # =========================================================================
-  # RMSNorm Scale Passes: Float32 (widened multiply in Float64)
+  # RMSNorm scale passes: Float32 (widened multiply in Float64)
   # =========================================================================
 
   @[TargetFeature("+avx512f")]
@@ -266,7 +266,7 @@ module SIMD::X86::Norm
   end
 
   # =========================================================================
-  # RMSNorm Scale Passes: Float64
+  # RMSNorm scale passes: Float64
   # =========================================================================
 
   @[TargetFeature("+avx512f")]
@@ -317,7 +317,7 @@ module SIMD::X86::Norm
   end
 
   # =========================================================================
-  # LayerNorm Affine Passes: Float32 (centered & scaled in Float64)
+  # LayerNorm affine passes: Float32 (centered and scaled in Float64)
   # =========================================================================
 
   @[TargetFeature("+avx512f")]
@@ -439,7 +439,7 @@ module SIMD::X86::Norm
   end
 
   # =========================================================================
-  # LayerNorm Affine Passes: Float64
+  # LayerNorm affine passes: Float64
   # =========================================================================
 
   @[TargetFeature("+avx512f")]

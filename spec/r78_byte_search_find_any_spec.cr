@@ -170,8 +170,9 @@ describe "SIMD.find_any_of" do
   end
 
   it "produces zero false positives on shared-nibble traps (0x12/0x34 vs 0x14/0x32) and x^0x80 collision traps" do
-    # Exact 5..8 nibble-LUT false-positive traps:
-    # Needles have nibbles (1,2), (3,4), (5,6), (7,8), (9,A) -> cross-combinations 0x14, 0x32, 0x58, 0x76, 0x92, 0x1A must NOT match!
+    # False-positive traps for the exact nibble-LUT path (5..8 needles):
+    # needles have nibbles (1,2), (3,4), (5,6), (7,8), (9,A), so the cross-combinations 0x14, 0x32,
+    # 0x58, 0x76, 0x92 and 0x1A must not match.
     exact_needles = Bytes[0x12_u8, 0x34_u8, 0x56_u8, 0x78_u8, 0x9a_u8]
     traps = Bytes[0x14_u8, 0x32_u8, 0x58_u8, 0x76_u8, 0x92_u8, 0x1a_u8, 0x36_u8, 0x54_u8]
 
@@ -181,7 +182,7 @@ describe "SIMD.find_any_of" do
         SIMD.find_any_of(hay, exact_needles, backend: backend).should be_nil
       end
 
-      # Now place a real needle at the very last byte after all trap blocks
+      # Then a real needle in the last byte, after all the trap blocks
       hay[len - 1] = 0x9a_u8
       backends.each do |backend|
         SIMD.find_any_of(hay, exact_needles, backend: backend).should eq(len - 1)
@@ -191,7 +192,7 @@ describe "SIMD.find_any_of" do
     # Verified 9..255 nibble-LUT x^0x80 collision traps:
     # Needles include 0x41 ('A') and 0xC2 (high nibble 0xC), plus 7 others ->
     # byte 0xC1 (0x41 ^ 0x80) triggers the nibble prefilter (lo_lut[1] has bucket 4, hi_lut[0xC] has bucket 4)
-    # and MUST be rejected by bitmap verification across multiple chunks!
+    # and must be rejected by bitmap verification across multiple chunks.
     verified_needles = Bytes[0x41_u8, 0xc2_u8, 0x12_u8, 0x34_u8, 0x56_u8, 0x78_u8, 0x23_u8, 0x45_u8, 0x67_u8]
     [16, 31, 32, 64, 96, 131].each do |len|
       hay = Bytes.new(len, 0xc1_u8) # Every single byte is a prefilter false positive!

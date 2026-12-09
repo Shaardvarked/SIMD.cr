@@ -51,8 +51,8 @@
     {% if isa != :neon && (terminal == "sum_widen" || (terminal == "dot_widen" && element_bytes == 1) || byte_mul) %}
       {% if (element_bytes == 1 && (terminal == "sum_widen" || byte_mul || byte_dot_zero)) || (element_kind == :u32 && isa == :sse2 && !widen_vec) %}
         {% if need_zero %}
-          # Reuse the already-hoisted zero invariant from between() rather
-          # than needlessly burning a second fixed register in fused graphs.
+          # Reuse the zero invariant already hoisted for between() rather
+          # than taking a second fixed register in fused graphs.
           {% widen_zero = zero %}
           {% if trace %}{% allocation << "reuse #{prefix.id}#{widen_zero} existing zero invariant" %}{% end %}
         {% else %}

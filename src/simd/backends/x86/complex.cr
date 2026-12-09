@@ -1,9 +1,9 @@
-# x86-64 SIMD Interleaved Complex Arithmetic Kernels.
+# x86-64 kernels for interleaved complex arithmetic.
 #
-# Implements AVX-512F, AVX2+FMA, AVX2, SSE3, and SSE2 for Float32 and Float64.
+# AVX-512F, AVX2+FMA, AVX2, SSE3 and SSE2 versions, for Float32 and Float64.
 
 module SIMD::X86::Complex
-  # Module-level zero-allocation StaticArray constants.
+  # Module-level StaticArray constants; nothing is allocated at run time.
   private SIGN_ODD_F32_16 = StaticArray[
     0x0000_0000_u32, 0x8000_0000_u32, 0x0000_0000_u32, 0x8000_0000_u32,
     0x0000_0000_u32, 0x8000_0000_u32, 0x0000_0000_u32, 0x8000_0000_u32,

@@ -86,8 +86,8 @@ module SIMD::X86::AVX2
   bitwise_family Int64, 2
   bitwise_family UInt64, 2
 
-  # Exact AVX2 YMM and VEX XMM memory forms selected from the supplied XML.
-  # Numeric kernel retains conservative scalar handling of partial vectors.
+  # AVX2 YMM and VEX XMM memory forms selected from the supplied XML.
+  # numeric_kernel handles partial vectors with scalar code.
   numeric_kernel min, UInt8, 16, movdqu, pminub, movdqu
   numeric_kernel max, UInt8, 16, movdqu, pmaxub, movdqu
   numeric_kernel min, Int16, 8, movdqu, pminsw, movdqu

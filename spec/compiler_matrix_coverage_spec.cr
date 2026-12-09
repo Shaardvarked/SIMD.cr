@@ -4,7 +4,7 @@ require "../src/simd/compiler"
 
 private module CompilerMatrixKernels
   # =========================================================================
-  # Section 1A: Integer Op x Type x ISA Zero-Coverage Cells
+  # Section 1A: integer op x type x ISA cells with no other coverage
   # =========================================================================
 
   # 1A.1: Int8 full coverage
@@ -95,7 +95,7 @@ private module CompilerMatrixKernels
     store_sat(:dst, x)
   end
 
-  # 1A.3: UInt16 saturating & rounding average
+  # 1A.3: UInt16 saturating and rounding average
   SIMD::KernelCompiler.compile_family :u16_sat_avg,
     params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16), src_c: Slice(UInt16)},
     element_type: UInt16 do
@@ -108,7 +108,7 @@ private module CompilerMatrixKernels
     store(:dst, c)
   end
 
-  # 1A.4: Int16 & Int32 byte_swap
+  # 1A.4: Int16 and Int32 byte_swap
   SIMD::KernelCompiler.compile_family :i16_bswap,
     params: {dst: Slice(Int16), input: Slice(Int16)},
     element_type: Int16 do
@@ -134,7 +134,7 @@ private module CompilerMatrixKernels
   end
 
   # =========================================================================
-  # Direct x86-64 Kernels (:sse2, :sse41, :avx2, :avx512)
+  # Direct x86-64 kernels (:sse2, :sse41, :avx2, :avx512)
   # =========================================================================
   {% if flag?(:x86_64) %}
     # 1A.1 direct Int8 kernels
@@ -266,7 +266,7 @@ private module CompilerMatrixKernels
       end
     {% end %}
 
-    # 1A.4 Int16 & Int32 byte_swap on :avx512
+    # 1A.4 Int16 and Int32 byte_swap on :avx512
     SIMD::KernelCompiler.compile :direct_i16_bswap_avx512, :avx512,
       params: {dst: Slice(Int16), input: Slice(Int16)},
       element_type: Int16, masked_tail: 1 do
@@ -281,7 +281,7 @@ private module CompilerMatrixKernels
       store(:dst, byte_swap(x))
     end
 
-    # 1A.5 Direct :sse41 runtime sweep (integer & float)
+    # 1A.5 Direct :sse41 runtime sweep (integer and float)
     {% for mode in [{true, "ref", :sse2}, {false, "sse41", :sse41}] %}
       SIMD::KernelCompiler.compile :sse41_i32_any_{{mode[1].id}}, {{mode[2]}},
         params: {input: Slice(Int32), src_b: Slice(Int32), lo: Int32, hi: Int32},
@@ -474,7 +474,7 @@ private module CompilerMatrixKernels
       {% end %}
     {% end %}
 
-    # 1C.1: masked_tail: 2 and masked_tail: 3 (int & float)
+    # 1C.1: masked_tail: 2 and masked_tail: 3 (int and float)
     SIMD::KernelCompiler.compile :mt2_i32_ref, :sse2,
       params: {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32)},
       element_type: Int32, scalar_only: true do
@@ -966,7 +966,7 @@ describe "Compiler matrix & lowering branch coverage" do
           end
         {% end %}
 
-        # bit & mask ops
+        # bit and mask ops
         ref_bm = Slice(Int8).new(n)
         CompilerMatrixKernels.i8_bit_mask_ops(ref_bm, a, b, backend: SIMD::Backend::Scalar)
         backends.each do |bk|
@@ -987,7 +987,7 @@ describe "Compiler matrix & lowering branch coverage" do
           end
         {% end %}
 
-        # any_match & all_match across all-false, single-hit (0, mid, n-1), and all-true patterns
+        # any_match and all_match across all-false, single-hit (0, mid, n-1), and all-true patterns
         patterns = [{a, b}]
         if n > 0
           all_hi = Slice(Int8).new(n, 100_i8)

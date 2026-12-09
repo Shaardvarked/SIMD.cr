@@ -88,7 +88,7 @@ module ARM64FloatNeonSpecKernels
       store(:dst, max_float(a, b))
     end
 
-    # 4. sqrt_float & rsqrt_float
+    # 4. sqrt_float and rsqrt_float
     SIMD::KernelCompiler.compile_float :sqrt_rsqrt_f32_{{suffix.id}}, isa: {{isa_mode}}, scalar_only: {{is_scalar}},
       params: {dst: Slice(Float32), input: Slice(Float32)},
       element_type: Float32 do
@@ -250,7 +250,7 @@ module ARM64FloatNeonSpecKernels
       store_sat(:dst, :scale)
     end
 
-    # 9. 128-byte deterministic sum_float & dot_float
+    # 9. 128-byte deterministic sum_float and dot_float
     SIMD::KernelCompiler.compile_float :sum_f32_{{suffix.id}}, isa: {{isa_mode}}, scalar_only: {{is_scalar}},
       params: {input: Slice(Float32)},
       element_type: Float32 do
@@ -297,7 +297,7 @@ module ARM64FloatNeonSpecKernels
       sum_float(add_float(v11, v12))
     end
 
-    # 10. Early-exit & count reductions (any_match, all_match, first_match, count_match)
+    # 10. Early-exit and count reductions (any_match, all_match, first_match, count_match)
     SIMD::KernelCompiler.compile_float :any_f32_{{suffix.id}}, isa: {{isa_mode}}, scalar_only: {{is_scalar}},
       params: {input: Slice(Float32), limit: Float32},
       element_type: Float32 do

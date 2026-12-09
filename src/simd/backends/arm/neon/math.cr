@@ -1,6 +1,6 @@
-# AArch64 NEON Vectorized Float32 Transcendental Kernels (`SIMD::Math`).
+# AArch64 NEON transcendental kernels for Float32 and Float64 (`SIMD::Math`).
 #
-# Strictly uses AAPCS64 caller-saved v0-v7 / v16-v31 registers.
+# Only AAPCS64 caller-saved v0-v7 / v16-v31 are used, never v8-v15.
 
 module SIMD::Math
   # :nodoc:
@@ -104,8 +104,7 @@ module SIMD::Math
   end
 
   {% begin %}
-  # ===================== AArch64 Baseline NEON (4xF32) =======================
-  # Strictly caller-saved v0-v7 / v16-v31 (zero v8-v15 clobbers, AAPCS64 safe).
+  # ===================== AArch64 baseline NEON (4xF32) =======================
 
   private def self.exp_f32_neon(dst : Pointer(Float32), src : Pointer(Float32), len : Int32) : Int32
     vec_limit = (len & ~3).to_i64 * 4_i64
@@ -439,8 +438,7 @@ module SIMD::Math
     (len & ~3)
   end
 
-  # ===================== AArch64 Baseline NEON (2xF64) =======================
-  # Strictly caller-saved v0-v7 / v16-v31 (zero v8-v15 clobbers, AAPCS64 safe).
+  # ===================== AArch64 baseline NEON (2xF64) =======================
 
   private def self.exp_f64_neon(dst : Pointer(Float64), src : Pointer(Float64), len : Int32) : Int32
     vec_limit = (len & ~1).to_i64 * 8_i64
@@ -892,8 +890,7 @@ module SIMD::Math
   define_trig_f64_neon sincos_f64_neon_chunk, 2
 
   # ===========================================================================
-  # AArch64 NEON ML Activations: GELU (f32/f64) & Softmax Pass Kernels
-  # Strictly caller-saved v0-v7 / v16-v31 (zero v8-v15 clobbers, AAPCS64 safe).
+  # AArch64 NEON ML activations: GELU (f32/f64) and softmax pass kernels
   # ===========================================================================
 
   {% begin %}
@@ -1083,7 +1080,7 @@ module SIMD::Math
 
   {% end %}
 
-  # ===================== Softmax Float32 NEON Kernels ========================
+  # ===================== Softmax Float32 NEON kernels ========================
 
   private def self.softmax_max_f32_neon(src : Pointer(Float32), len : Int32) : Float32
     vec_limit = (len & ~3).to_i64 * 4_i64
@@ -1180,7 +1177,7 @@ module SIMD::Math
     (len & ~3)
   end
 
-  # ===================== Softmax Float64 NEON Kernels ========================
+  # ===================== Softmax Float64 NEON kernels ========================
 
   private def self.softmax_max_f64_neon(src : Pointer(Float64), len : Int32) : Float64
     vec_limit = (len & ~1).to_i64 * 8_i64

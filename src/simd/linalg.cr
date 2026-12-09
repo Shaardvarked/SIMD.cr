@@ -1,9 +1,9 @@
-# Vectorized Linear Algebra (`SIMD::LinAlg`).
+# Vectorized linear algebra (`SIMD::LinAlg`).
 #
-# Provides hardware-accelerated BLAS-1/2/3 primitives:
+# SIMD BLAS-1/2/3 primitives:
 # - `axpy_f32` / `axpy_f64`: `y = alpha * x + y`
 # - `gemv_f32` / `gemv_f64`: `y = alpha * A * x + beta * y` (4-row micro-kernel)
-# - `gemm_f32` / `gemm_f64`: `C = alpha * A * B + beta * C` (cache-blocked + register-tiled FMA micro-kernels)
+# - `gemm_f32` / `gemm_f64`: `C = alpha * A * B + beta * C` (cache-blocked, register-tiled FMA micro-kernels)
 
 require "./core"
 

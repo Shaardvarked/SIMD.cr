@@ -2,7 +2,7 @@
 # backends/x86/clmul.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::CLMUL
-  # --- Batch prefix_xor (vpunpcklqdq / punpcklqdq lane merge; full clobbers + vzeroupper) ---
+  # --- Batch prefix_xor (vpunpcklqdq / punpcklqdq lane merge; full clobbers and vzeroupper) ---
 
   @[TargetFeature("+avx512f,+avx512dq,+avx512vl,+vpclmulqdq")]
   def self.prefix_xor_avx512(dst : Pointer(UInt64), src : Pointer(UInt64), len : Int32) : Nil
@@ -120,7 +120,7 @@ module SIMD::X86::CLMUL
     SIMD::Scalar.crc32c_raw(data + limit16.to_i32, rem, crc_out ^ 0xFFFF_FFFF_u32)
   end
 
-  # --- GFNI Byte-Wise Affine Transform (AVX-512 GFNI, AVX2 GFNI, Legacy SSE GFNI) ---
+  # --- GFNI byte-wise affine transform (AVX-512 GFNI, AVX2 GFNI, legacy SSE GFNI) ---
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+gfni")]
   def self.gf2p8affine_avx512(dst : Pointer(UInt8), src : Pointer(UInt8), len : Int32, matrix : UInt64, imm : UInt8) : Nil

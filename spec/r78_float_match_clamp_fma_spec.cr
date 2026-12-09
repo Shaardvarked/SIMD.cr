@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 
 module R78TrackAKernels
-  # --- Float32 early-exit match reductions (family + direct AVX-512 default & masked_tail: 1) ---
+  # --- Float32 early-exit match reductions (family + direct AVX-512 default and masked_tail: 1) ---
   SIMD::KernelCompiler.compile_family :f32_any_gt,
     params: {input: Slice(Float32), thresh: Float32} do
     x = load(:input)
@@ -614,7 +614,7 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
     it "preserves non-FMA rounding by default and fuses all 4 patterns with single-rounding Math.fma under fuse_fma: true" do
       # Exact 1-ULP separator: a = b = 1 + 2^-52, c = -(1 + 2^-51)
       # Unfused: (a * b) rounds to 1 + 2^-51, so (a * b) + c == 0.0
-      # Fused:   Math.fma(a, b, c) == 2^-104 (exact, non-zero!)
+      # Fused:   Math.fma(a, b, c) == 2^-104 (exact, non-zero)
       a_val = 1.0 + 2.0**-52
       b_val = 1.0 + 2.0**-52
       c_add = -(1.0 + 2.0**-51)

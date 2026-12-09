@@ -1,5 +1,5 @@
-# Manually audited SSE2/AVX2 operations. Each full block is an unaligned-safe
-# bounded load/store; 0..WIDTH-1 remaining elements use scalar reference code.
+# SSE2/AVX2 operations. Each full block is an unaligned-safe bounded
+# load/store; 0..WIDTH-1 remaining elements use scalar reference code.
 module SIMD::X86::SSE2
   {% for type in [UInt8, UInt16] %}
     {% for name in [:average_ceil, :average_floor, :abs_diff] %}

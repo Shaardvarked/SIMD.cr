@@ -79,7 +79,7 @@ SIMD.bit_reverse_bytes(br_auto, b64_src)
 SIMD.bit_reverse_bytes(br_scal, b64_src, backend: SIMD::Backend::Scalar)
 assert_eq("clmul.bit_reverse", br_auto, br_scal)
 
-# 5. Compress & Expand
+# 5. Compress and expand
 c_src = Slice(UInt32).new(73) { |i| (i * 11 + 3).to_u32 }
 c_mask = Bytes.new((73 + 7) // 8) { |i| (i.even? ? 0x55_u8 : 0xA3_u8) }
 c_mask[-1] &= 0x01_u8
@@ -103,7 +103,7 @@ assert_eq("dist.hamming_bytes", SIMD.hamming_bytes(da, db), SIMD.hamming_bytes(d
 assert_eq("dist.jaccard_bits", SIMD.jaccard_bits(da, db), SIMD.jaccard_bits(da, db, backend: SIMD::Backend::Scalar))
 assert_eq("dist.tanimoto", SIMD.tanimoto_distance_bits(da, db), SIMD.tanimoto_distance_bits(da, db, backend: SIMD::Backend::Scalar))
 
-# 7. FP16 & BF16
+# 7. FP16 and BF16
 f_in = Slice(Float32).new(67) { |i| ((i - 33).to_f32) * 0.375_f32 }
 h_auto = Slice(UInt16).new(67)
 h_scal = Slice(UInt16).new(67)

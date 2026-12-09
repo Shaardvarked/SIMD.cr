@@ -3,7 +3,7 @@
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Base64
   # =========================================================================
-  # SSSE3 Encode (12B -> 16B, guard src_idx + 16 <= src_len, zero over-read)
+  # SSSE3 encode (12B -> 16B, guard src_idx + 16 <= src_len, no over-read)
   # =========================================================================
 
   @[TargetFeature("+ssse3")]
@@ -56,7 +56,7 @@ module SIMD::X86::Base64
   end
 
   # =========================================================================
-  # SSSE3 Decode (16B -> 12B, exact 12B store: movq + psrldq + movd)
+  # SSSE3 decode (16B -> 12B, 12B stored with movq + psrldq + movd)
   # =========================================================================
 
   @[TargetFeature("+ssse3")]

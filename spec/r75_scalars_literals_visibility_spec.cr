@@ -69,7 +69,7 @@ module R75Kernels
     store(:dst, d)
   end
 
-  # UInt16 + Int16 scalars & literals + sum_widen / dot_widen
+  # UInt16 and Int16 scalars and literals + sum_widen / dot_widen
   SIMD::KernelCompiler.compile_family :u16_scalar_sum_widen,
     params: {input: Slice(UInt16), bias: UInt16},
     masked_tail: 1,
@@ -98,7 +98,7 @@ module R75Kernels
     dot_widen(:weight, x)
   end
 
-  # UInt32: literal 4294967295 (:i64 -> UInt32) + between(:k, :hi) & add_wrap(:k)
+  # UInt32: literal 4294967295 (:i64 -> UInt32) + between(:k, :hi) and add_wrap(:k)
   SIMD::KernelCompiler.compile_family :u32_lit_max_and_shared_bound,
     params: {dst: Slice(UInt32), input: Slice(UInt32), k: UInt32, hi: UInt32},
     masked_tail: 1,
@@ -122,7 +122,7 @@ module R75Kernels
     store(:dst, d)
   end
 
-  # UInt8 dot_widen with runtime scalar & AVX-512 masked_tail: 1
+  # UInt8 dot_widen with runtime scalar and AVX-512 masked_tail: 1
   SIMD::KernelCompiler.compile_family :u8_dot_scalar_tail,
     params: {input: Bytes, weight: UInt8},
     masked_tail: 1,
@@ -139,7 +139,7 @@ module R75Kernels
     dot_widen(x, 7)
   end
 
-  # Float32 & Float64 inline literals + runtime scalars
+  # Float32 and Float64 inline literals + runtime scalars
   SIMD::KernelCompiler.compile_family :f32_affine_lits,
     params: {dst: Slice(Float32), input: Slice(Float32), gain: Float32},
     masked_tail: 1 do
@@ -167,7 +167,7 @@ module R75Kernels
     store(:dst, y)
   end
 
-  # Visibility isolation (private_kernels: true & compile visibility: :private)
+  # Visibility isolation (private_kernels: true and compile visibility: :private)
   SIMD::KernelCompiler.compile_family :private_u8_add,
     params: {dst: Bytes, input: Bytes, bias: UInt8},
     private_kernels: true do
@@ -294,7 +294,7 @@ module R75Kernels
     dot_widen(:u8_c, y)
   end
 
-  # --- sum_widen with hoisted param/const_lit (+ shared store & !widen_vec fallback) ---
+  # --- sum_widen with hoisted param/const_lit (+ shared store and !widen_vec fallback) ---
   SIMD::KernelCompiler.compile_family :rt02_sum_u8_a,
     params: {input: Bytes, a: UInt8},
     masked_tail: 1 do
@@ -351,7 +351,7 @@ module R75Kernels
     sum_widen(:a)
   end
 
-  # High-pressure Int16 & Int32 sum_widen(:a) forcing !widen_vec fallback on 16-reg x86
+  # High-pressure Int16 and Int32 sum_widen(:a) forcing !widen_vec fallback on 16-reg x86
   SIMD::KernelCompiler.compile_family :rt02_sum_i16_high_pressure,
     params: {
       dst: Slice(Int16), input: Slice(Int16),

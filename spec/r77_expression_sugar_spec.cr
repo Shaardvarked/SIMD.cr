@@ -81,7 +81,7 @@ module R77Kernels
     store(:dst, abs_wrap(a &- b) &+ (&-b))
   end
 
-  # Int8: signed comparisons & wrapping arithmetic
+  # Int8: signed comparisons and wrapping arithmetic
   SIMD::KernelCompiler.compile_family :i8_signed_cmp_sugar,
     params: {dst: Slice(Int8), input: Slice(Int8)},
     masked_tail: 1 do

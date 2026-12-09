@@ -84,7 +84,7 @@
               {% instructions << "vpunpckhwd #{a.id}, #{a.id}, #{s2.id}\nvpunpckhwd #{z.id}, #{b.id}, #{s1.id}\n#{pand_op.id} #{m15.id}, #{s1.id}, #{s1.id}\nvpsrlvd #{s1.id}, #{s2.id}, #{s2.id}\nvpslld $$16, #{s2.id}, #{s2.id}\nvpsrad $$16, #{s2.id}, #{s2.id}\nvpackssdw #{s2.id}, #{d.id}, #{d.id}" %}
             {% end %}
           {% else %}
-            # AVX2 32/64-bit & AVX-512 16-bit (without VBMI2): s1 = b & (W-1), s2 = (-b) & (W-1).
+            # AVX2 32/64-bit and AVX-512 16-bit (without VBMI2): s1 = b & (W-1), s2 = (-b) & (W-1).
             {% s1 = "#{prefix.id}#{scratch}" %}{% s2 = "#{prefix.id}#{scratch2}" %}
             {% mask_key = element_bytes == 8 ? "63,0,0,0,0,0,0,0,63,0,0,0,0,0,0,0" : (element_bytes == 4 ? "31,0,0,0,31,0,0,0,31,0,0,0,31,0,0,0" : "15,0,15,0,15,0,15,0,15,0,15,0,15,0,15,0") %}
             {% m = "#{prefix.id}#{shuf_regs[mask_key]}" %}

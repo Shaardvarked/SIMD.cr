@@ -138,7 +138,7 @@ describe SIMD::Base64 do
           expected_padded = ::Base64.urlsafe_encode(raw, padding: true)
           expected_unpadded = ::Base64.urlsafe_encode(raw, padding: false)
 
-          # Padded URL-safe encode & decode
+          # Padded URL-safe encode and decode
           enc_len = SIMD::Base64.encoded_size(len, padding: true)
           enc_buf = Bytes.new(enc_len)
           written = SIMD::Base64.encode_urlsafe(enc_buf, raw, padding: true, backend: backend)
@@ -150,7 +150,7 @@ describe SIMD::Base64 do
           dec_written.should eq(len)
           dec_buf.should eq(raw)
 
-          # Unpadded URL-safe encode & decode
+          # Unpadded URL-safe encode and decode
           unpad_len = SIMD::Base64.encoded_size(len, padding: false)
           unpad_buf = Bytes.new(unpad_len)
           written_unpad = SIMD::Base64.encode_urlsafe(unpad_buf, raw, padding: false, backend: backend)

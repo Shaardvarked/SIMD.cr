@@ -1,20 +1,22 @@
-# Bit-Vector Distances (`SIMD.hamming_bits`, `SIMD.hamming_bytes`,
+# Bit-vector distances (`SIMD.hamming_bits`, `SIMD.hamming_bytes`,
 # `SIMD.jaccard_bits`, `SIMD.tanimoto_distance_bits`) over `Bytes` and `Slice(UInt64)`.
 #
-# Enforces:
-# - Zero `String` overloads (preserves `spec/p04b_byte_search_spec.cr` 16-String-overload invariant).
-# - Shared `{intersection, union}` helper so `tanimoto_distance_bits` computes
-#   `(union - intersection).to_f64 / union.to_f64` directly (no `1.0 - jaccard_bits` cancellation).
-# - `CPU.validate!(backend)` and `size < 0` checked before `a.size != b.size` and `empty?`.
-# - Uses `SIMD::Validation.bytesize_u64` for `Slice(UInt64)` byte counts; AVX-512 tail uses
-#   baseline `shlq %cl` (never `shlxq`) and `\x7b%k1}{z}` zero-masking (no read past the input's end).
-# - AVX-512BW `hamming_bytes` gated on `CPU.avx512? && CPU.popcnt?` (+ SWAR fallback when
-#   `!CPU.popcnt?`); explicit `+popcnt` on every `popcnt`-using helper.
-# - Mula `vpshufb`/`pshufb` nibble-LUT flushes every <= 16 vectors (<= 31 cap).
-# - AAPCS64: AArch64 NEON uses `cnt` + `uaddlp`/`uadalp` + `addp d, v.2d` + `fmov` (never
-#   `addv .2d`), caller-saved `v0`–`v7`/`v16`–`v31` only, no `"+r"` post-increment.
+# - No `String` overloads, which keeps the 16-String-overload invariant of
+#   `spec/p04b_byte_search_spec.cr`.
+# - `tanimoto_distance_bits` shares the `{intersection, union}` helper and computes
+#   `(union - intersection).to_f64 / union.to_f64` directly, avoiding the cancellation in
+#   `1.0 - jaccard_bits`.
+# - `CPU.validate!(backend)` and `size < 0` are checked before `a.size != b.size` and `empty?`.
+# - `Slice(UInt64)` byte counts come from `SIMD::Validation.bytesize_u64`. The AVX-512 tail uses
+#   baseline `shlq %cl` (not `shlxq`) and `\x7b%k1}{z}` zero-masking, so it reads nothing past
+#   the input's end.
+# - AVX-512BW `hamming_bytes` is gated on `CPU.avx512? && CPU.popcnt?`, with a SWAR fallback when
+#   `!CPU.popcnt?`; every helper that uses `popcnt` has an explicit `+popcnt`.
+# - The Mula `vpshufb`/`pshufb` nibble-LUT popcount flushes every <= 16 vectors (<= 31 cap).
+# - AArch64 NEON (AAPCS64) counts with `cnt` + `uaddlp`/`uadalp` + `addp d, v.2d` + `fmov`, not
+#   `addv .2d`, uses only caller-saved `v0`–`v7`/`v16`–`v31`, and has no `"+r"` post-increment.
 # - ABI: earlyclobber `"=&r"`, `vzeroupper` on every AVX2/AVX-512 exit path,
-#   Win64 `xmm6`–`xmm15` clobbers, zero-alloc `StaticArray` LUTs.
+#   Win64 `xmm6`–`xmm15` clobbers; the LUTs are `StaticArray`s and allocate nothing.
 #
 # Every operation here runs per-call tiers (docs/PLAN.md D4): `Auto` takes the
 # first kernel of its ladder whose CPU requirement holds, at every length, and
@@ -32,7 +34,7 @@ require "./core"
 {% end %}
 
 module SIMD::Scalar::Distances
-  # Pure 64-bit SWAR popcount (zero hardware `popcnt` instructions).
+  # 64-bit SWAR popcount; uses no hardware `popcnt` instruction.
   @[AlwaysInline]
   def self.swar_popcnt64(x : UInt64) : UInt64
     v = x &- ((x >> 1) & 0x5555_5555_5555_5555_u64)
@@ -334,7 +336,7 @@ module SIMD
   end
 end
 
-# Vectorized Float32 & Float64 Distances
+# Vectorized Float32 and Float64 distances
 # (`SIMD.dot_f32`, `SIMD.dot_f64`, `SIMD.l2_squared_f32`, `SIMD.l2_squared_f64`,
 # `SIMD.l2_f32`, `SIMD.l2_f64`, `SIMD.cosine_similarity_f32`, `SIMD.cosine_similarity_f64`,
 # `SIMD.cosine_distance_f32`, `SIMD.cosine_distance_f64`).

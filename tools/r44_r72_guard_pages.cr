@@ -2,7 +2,7 @@
 # conversions, AVX-512 masked tails, FMA, Int8/VNNI dot, mixed-width loads and
 # narrowing stores, popcount/lookup64/float rounding, multi-output stores,
 # load_lane, store_lanes, and rsqrt_float).
-# Production code is Crystal + inline ASM; this is a development-only runner.
+# Production code is Crystal and inline asm; this is a development-only runner.
 require "../src/simd"
 require "../src/simd/compiler"
 require "./guards/kernels"

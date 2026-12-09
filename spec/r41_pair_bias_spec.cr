@@ -6,8 +6,8 @@ require "../src/simd/compiler"
 # the separate pair-sum bias register is gone and the post-loop correction is
 # offset / 4 (UInt16) or offset / 4 + (offset << 14) (Int16). One fixed
 # register fewer moves each 16-bit vector-path boundary up by one graph.
-# Expected values come from an
-# independent Int128 oracle, never from a generated method.
+# Expected values come from an independent Int128 oracle, never from a
+# generated method.
 module SIMD::X86::GeneratedFamily
   {% for type in [Int16, UInt16] %}
     SIMD::KernelCompiler.compile_family :r41_sum_{{type.id.downcase}},

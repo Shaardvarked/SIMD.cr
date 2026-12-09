@@ -1,7 +1,7 @@
 # Native Linux AArch64 protected-memory contract test for generated NEON,
 # the manual NEON kernels, and the SIMD::Quant DotProd/I8MM and widening
 # NEON kernels. Standalone executable: --negative-read must crash on PROT_NONE.
-# This program is NOT an x86/Apple runtime correctness test.
+# It is not a runtime correctness test for x86 or Apple hosts.
 require "../src/simd"
 require "c/sys/mman"
 require "c/unistd"
@@ -262,7 +262,7 @@ require "./probes/r15_neon/graphs"
         end
       end
 
-      # Float32 FMA & zero-user-param Float64 -> Int32
+      # Float32 FMA, and Float64 -> Int32 with no user parameters
       if n <= SPACE // 8
         mapped(n * 4, edge) do |a_raw|
           mapped(n * 4, edge) do |b_raw|

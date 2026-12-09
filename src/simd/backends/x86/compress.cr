@@ -1,16 +1,16 @@
 # x86-64 branchless stream compaction (compress) and expansion (expand).
 #
-# Enforces:
-# - Zen 4 rule: NEVER emit memory-destination vpcompress{b,w,d,q} or vcompress{ps,pd}.
-#   Always reg-to-reg vpcompress* %zmm0, %zmm1{%k1}{z} + plain or masked vmovdqu*.
-# - safe_dst_limit is bounded by `selected` (NOT dst.size), keeping dst[selected...] untouched.
-# - BMI2+AVX2 8-bit compress uses exact AT&T pdepq/imulq/pextq operand order with zero LUT.
-# - Exact AVX-512 @[TargetFeature], safe k_out = n == 0 ? 0 : (~0_u64 >> (64 - n)),
-#   "k1"/"k2" clobbers, and vzeroupper at the end of every AVX2/AVX-512 asm block.
-# - All shuffle LUTs are module-level private StaticArray constants passed via .to_unsafe.
-# - Mask and tight-fit src loads never read past buffer bounds.
+# - Zen 4 rule: no memory-destination vpcompress{b,w,d,q} or vcompress{ps,pd}. Compaction is
+#   a reg-to-reg vpcompress* %zmm0, %zmm1{%k1}{z} followed by a plain or masked vmovdqu*.
+# - safe_dst_limit is bounded by `selected`, not dst.size, so dst[selected...] is left untouched.
+# - The BMI2+AVX2 8-bit compress uses no LUT; its pdepq/imulq/pextq operands are in AT&T order.
+# - AVX-512 kernels carry their @[TargetFeature], use the safe mask
+#   k_out = n == 0 ? 0 : (~0_u64 >> (64 - n)) and list "k1"/"k2" as clobbers.
+#   Every AVX2/AVX-512 asm block ends with vzeroupper.
+# - Shuffle LUTs are module-level private StaticArray constants passed via .to_unsafe.
+# - Mask loads and tight-fit src loads stay inside the buffers.
 module SIMD::X86::Compress
-  # --- Compile-time StaticArray LUT generators (zero runtime allocation) ---
+  # --- Compile-time StaticArray LUT generators (no runtime allocation) ---
 
   private macro build_lut_popcnt_8
     StaticArray[

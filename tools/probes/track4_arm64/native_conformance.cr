@@ -244,7 +244,7 @@ require "../../../src/simd"
           check_slice_f32(dst[0, n], want_cos, "cos_f32 n=#{n} #{bk}")
           extra.times { |j| check(dst[n + j], canary, "cos_f32 canary n=#{n} j=#{j} #{bk}") }
 
-          # sincos_f32 + canary + in-place sin==src & cos==src
+          # sincos_f32 + canary + in-place sin==src and cos==src
           s_dst = Slice(Float32).new(n + extra, canary)
           c_dst = Slice(Float32).new(n + extra, canary)
           SIMD::Math.sincos_f32(s_dst[0, n], c_dst[0, n], src_s, backend: bk)

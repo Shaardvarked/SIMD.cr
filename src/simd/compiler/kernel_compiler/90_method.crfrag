@@ -8,7 +8,7 @@
     # emits: (none)
 
     {% int_suffix = {"UInt8" => "u8", "Int8" => "i8", "UInt16" => "u16", "Int16" => "i16", "UInt32" => "u32", "Int32" => "i32", "UInt64" => "u64", "Int64" => "i64"} %}
-    # 6. Complete method emission. Scalar tails are a second projection of
+    # 6. Method emission. Scalar tails are a second projection of
     # the normalized IR. One optional store precedes the final reduction.
     # pshufb mask tables for interleaved loads and for the
     # three-plane interleaving store, one emitter over the layout table
@@ -93,7 +93,7 @@
         {{"_simd_bound_#{r}".id}} = {% if element_kind == :i64 %}{{bound.id}}.to_u64!{% elsif element_kind == :i32 %}{{bound.id}}.to_u32!.to_u64{% elsif element_kind == :i16 %}{{bound.id}}.to_u16!.to_u64{% elsif element_kind == :i8 %}{{bound.id}}.to_u8!.to_u64{% elsif element_kind == :u64 && isa == :avx2 && !avx512 && range_lowering == :saturating %}({{bound.id}} ^ 0x8000000000000000_u64){% elsif element_kind == :u32 && range_lowering == :saturating && !avx512 && isa != :neon %}({{bound.id}} ^ 0x80000000_u32).to_u64{% else %}{{bound.id}}.to_u64{% end %}{% if isa == :sse2 && element_bytes < 8 %} &* {{element_bytes == 4 ? 0x0000000100000001_u64 : (element_bytes == 2 ? 0x0001000100010001_u64 : 0x0101010101010101_u64)}}{% end %}
       {% end %}
       {% unless ppar_slots.empty? %}
-        # Invariant: MUST remain StaticArray(UInt64, N) (8-byte aligned, 8-byte stride)
+        # Must stay StaticArray(UInt64, N) (8-byte aligned, 8-byte stride)
         # for AArch64 NEON `ldr dR, [@ppar@, #off]` alignment and offset scaling.
         _simd_params = StaticArray(UInt64, {{ppar_slots.size}}).new(0_u64)
         {% for slot, slot_idx in ppar_slots %}

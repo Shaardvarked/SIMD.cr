@@ -1,5 +1,5 @@
-# Per-lane integer clamp with a pre-write validation of ALL low/high
-# bounds. The output may alias any input exactly (never partially).
+# Per-lane integer clamp that validates all low/high bounds before
+# writing. The output may alias any input exactly, not partially.
 # Int32/UInt32 saturating arithmetic uses a widened scalar intermediate;
 # these overloads are portable first, without an unproven x86 shortcut.
 module SIMD::Scalar

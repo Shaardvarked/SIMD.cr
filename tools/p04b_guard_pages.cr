@@ -526,9 +526,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       end
     end
 
-    # The generated select_byte_range and range_mask_packed graph kernels are checked at
-    # both protected-page edges,
-    # without passing through an existing manual dispatch/kernel.
+    # The generated select_byte_range and range_mask_packed graph kernels at both
+    # protected-page edges, called without going through a manual dispatch/kernel.
     def self.verify_r06(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255, 256, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
@@ -582,9 +581,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       end
     end
 
-    # Fused two-predicate graphs (classify_select, exclude_range): independent protected
-    # inputs/destination,
-    # both edges, both Boolean modes and each exact destination alias.
+    # Fused two-predicate graphs (classify_select, exclude_range): independently protected
+    # inputs and destination, both edges, both Boolean modes and each exact destination alias.
     def self.verify_r07(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 15, 16, 17, 31, 32, 33, 65, 257, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
@@ -668,8 +666,7 @@ require "../spec/support/compiler_fixtures/r09_graphs"
     end
 
     # UInt16 word graphs r09_word_union and r09_word_arithmetic: independent protected
-    # mappings for the input,
-    # selection arms and destination, including legal exact aliases.
+    # mappings for the input, selection arms and destination, including legal exact aliases.
     # Offsets are whole UInt16 elements; no half-word pointers are formed.
     def self.verify_r09(backends : Array(SIMD::Backend)) : Nil
       lengths = [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 257, 2048, 4094]
@@ -739,8 +736,7 @@ require "../spec/support/compiler_fixtures/r09_graphs"
     end
 
     # unpack_mask and select_mask_packed: guard the packed source, both selected inputs,
-    # and output in
-    # distinct mappings. One vector byte over either boundary must fault.
+    # and output in distinct mappings. One vector byte over either boundary must fault.
     def self.verify_r05b(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|

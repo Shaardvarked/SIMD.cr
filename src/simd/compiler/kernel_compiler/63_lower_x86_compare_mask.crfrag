@@ -110,8 +110,8 @@
             {% es = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
             {% instructions << "vpmov#{es.id}2m #{a.id}, %k1#{(nodes[args[0]][:last] == id ? " # dies" : "").id}\nvpblendm#{es.id} #{b.id}, #{c.id}, #{d.id}{%k1}" %}
           {% elsif isa == :avx2 %}
-            # Canonical predicates have every byte 0x00 or 0xff, precisely
-            # VPBLENDVB's sign-bit selection contract. Four-operand AVX2
+            # Canonical predicates have every byte 0x00 or 0xff, which is what
+            # VPBLENDVB selects on (the sign bit of each byte). Four-operand AVX2
             # leaves both vector inputs usable, and the destination may
             # alias either input at its final SSA use.
             {% instructions << "vpblendvb #{a.id}, #{b.id}, #{c.id}, #{d.id}" %}

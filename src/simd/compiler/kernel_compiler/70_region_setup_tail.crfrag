@@ -4,7 +4,7 @@
     # emits: clean_insns, increment, increment2, init, instructions, loop_guard, neon_increment,
     #   tail_body, tail_min, tail_mode, tail_needs_loop
 
-    # 5. Region control and one ordered LLVM operand authority. No backend
+    # 5. Region control and the one ordered list of LLVM operands. No backend
     # rule knows a numeric LLVM operand index. Packed output has no size input.
     {% init = isa == :neon ? "mov @offset@, xzr" : "xorq @offset@, @offset@" %}
     {% init += (isa == :neon ? "\nmov @first@, #-1" : "\nmovq $$-1, @first@") if terminal == "first_match" %}

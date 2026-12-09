@@ -77,7 +77,7 @@ module SIMD::X86::SSE2
   bitwise_family Int64, 2
   bitwise_family UInt64, 2
 
-  # Exact SSE2 register forms selected from the supplied x86 instruction XML.
+  # SSE2 register forms selected from the supplied x86 instruction XML.
   # MOVDQU loads are required before legacy packed arithmetic for unaligned slices.
   numeric_kernel min, UInt8, 16, movdqu, pminub, movdqu
   numeric_kernel max, UInt8, 16, movdqu, pmaxub, movdqu

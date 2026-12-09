@@ -582,7 +582,7 @@ describe SIMD::Math do
       expect_raises(ArgumentError) { SIMD::Math.tanh_f32(a, b) }
       expect_raises(ArgumentError) { SIMD::Math.sigmoid_f32(a, b) }
 
-      # sincos_f32: sin_dst and cos_dst must NEVER overlap (exact or partial)
+      # sincos_f32: sin_dst and cos_dst must not overlap (exactly or partially)
       expect_raises(ArgumentError) { SIMD::Math.sincos_f32(a, a, c) }
       expect_raises(ArgumentError) { SIMD::Math.sincos_f32(a, b, c) }
       # sincos_f32: partial overlap with src rejected

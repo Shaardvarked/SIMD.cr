@@ -196,9 +196,8 @@ module SIMD::X86::Quant
 
   # =========================================================================
   # quantize_sym_f32_to_i8 Pass 1: max_u32(abs_bits(src[i]))
-  # Using unsigned integer max on (bits & 0x7FFF_FFFF) preserves exact
-  # monotonic order of |f32| AND guarantees Inf (0x7F80_0000) / NaN (>0x7F80_0000)
-  # can never be swallowed by any finite lane.
+  # Unsigned integer max on (bits & 0x7FFF_FFFF) keeps the monotonic order of |f32|,
+  # and an Inf (0x7F80_0000) or NaN (>0x7F80_0000) lane always beats every finite lane.
   # =========================================================================
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl")]

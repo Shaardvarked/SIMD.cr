@@ -1,10 +1,10 @@
-# AArch64 NEON / ARMv8.6-BF16 FP16 & BF16 SIMD kernels.
+# AArch64 NEON / ARMv8.6-BF16 kernels for FP16 and BF16.
 #
-# Strictly uses AAPCS64 caller-saved v0-v7 / v16-v31 registers.
+# Only AAPCS64 caller-saved v0-v7 / v16-v31 are used, never v8-v15.
 
 # :nodoc:
 module SIMD::HalfFloatDetail
-  # Module-level constant table for AArch64 baseline NEON BF16 (zero heap allocation).
+  # Module-level constant table for AArch64 baseline NEON BF16 (no heap allocation).
   # Layout (5 x 16 bytes):
   #   offset 0:  0x7F80_0000_u32 (F32 exponent mask)
   #   offset 16: 0x8000_0000_u32 (F32 sign mask)
@@ -19,7 +19,7 @@ module SIMD::HalfFloatDetail
     0x0040_0000_u32, 0x0040_0000_u32, 0x0040_0000_u32, 0x0040_0000_u32,
   ]
 
-  # Module-level constant table for Boldo-Melquiond Round-to-Odd (F64 -> F32 -> FP16).
+  # Module-level constant table for Boldo-Melquiond round-to-odd (F64 -> F32 -> FP16).
   # Layout (2 x 16 bytes):
   #   offset 0:  0x0000_0000_1FFF_FFFF_u64 (low 29 dropped F64 mantissa bits)
   #   offset 16: 0x0000_0000_2000_0000_u64 (bit 29 = LSB of F32 significand)
@@ -29,7 +29,7 @@ module SIMD::HalfFloatDetail
   ]
 
   # -------------------------------------------------------------------------
-  # AArch64 NEON FP16 kernels (baseline NEON — no @[TargetFeature], v0-v7/v16-v31 only)
+  # AArch64 NEON FP16 kernels (baseline NEON, no @[TargetFeature])
   # -------------------------------------------------------------------------
 
   def self.fp16_to_f32_neon(dst : Pointer(Float32), src : Pointer(UInt16), n : Int32) : Nil
@@ -420,7 +420,6 @@ module SIMD::HalfFloatDetail
 
   # -------------------------------------------------------------------------
   # AArch64 baseline NEON FP16 arithmetic kernels
-  # Strictly uses AAPCS64 caller-saved v0-v7 / v16-v31 registers (zero v8-v15).
   # -------------------------------------------------------------------------
 
   def self.fp16_add_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
@@ -648,7 +647,6 @@ module SIMD::HalfFloatDetail
 
   # -------------------------------------------------------------------------
   # AArch64 baseline NEON BF16 arithmetic kernels
-  # Strictly uses AAPCS64 caller-saved v0-v7 / v16-v31 registers (zero v8-v15).
   # -------------------------------------------------------------------------
 
   def self.bf16_add_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
