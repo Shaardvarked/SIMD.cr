@@ -62,10 +62,12 @@ module ExplicitTier
   # requests (nil except D9's FP16 exception). An `auto_only` rung is an Auto
   # detour to a lower tier or to Scalar, which explicit requests skip. An
   # `explicit_only` rung is one Auto never takes, because it measured no
-  # faster than the rung below it (D12's SVE rungs).
+  # faster than the rung below it (D12's SVE rungs). `step_down` names the
+  # rung a `SelectThenGuard` row's Auto takes instead below `auto_min`, which
+  # then applies its own window (gemv's AVX-VNNI rung steps down to AVX2).
   record Rung, suffix : String, tier : Int32, predicate : Proc(Bool), w : Int32,
     auto_min : Int32? = nil, auto_max : Int32? = nil, explicit_min : Int32? = nil, auto_only : Bool = false,
-    explicit_only : Bool = false do
+    explicit_only : Bool = false, step_down : String? = nil do
     def auto_window?(n : Int32) : Bool
       return false if explicit_only
       if min = auto_min
@@ -125,7 +127,12 @@ module ExplicitTier
         candidates.find(&.auto_window?(n)).try(&.suffix) || "scalar"
       in .select_then_guard?
         if first = candidates.first?
-          first.auto_window?(n) ? first.suffix : row.short
+          rung = first
+          while !rung.auto_window?(n) && (floor = rung.auto_min) && n < floor &&
+                (down = rung.step_down) && (lower = candidates.find { |c| c.suffix == down })
+            rung = lower
+          end
+          rung.auto_window?(n) ? rung.suffix : row.short
         else
           "scalar"
         end
@@ -1061,7 +1068,8 @@ end
 # (select-then-guard). The 8-bit dot products and gemv run AVX512-VNNI from
 # 64 bytes (gemv: columns), AVX-VNNI from 32, AVX2 from 16 and SSE2 from 8,
 # except that AVX512-VNNI starts at 16 bytes (gemv: columns), as one masked
-# block below 64.
+# block below 64, and that gemv on a CPU with AVX-VNNI runs the AVX2 kernels
+# from 16 to 31 columns.
 # quantize_sym_f32_to_i8's max-abs pass and dequantize_sym_i8_to_f32 run
 # AVX-512F from 16 elements, AVX2 from 8 and SSE2 from 4; its quantize pass
 # runs every tier from 16. On AArch64 Auto chooses by length first: FEAT_I8MM
@@ -1075,11 +1083,12 @@ end
 # operation returns before dispatch on empty input (gemv: when `k` is 0). An
 # event's `n` is the length, or `k` for gemv. `quantize_sym_f32_to_i8` reports
 # each pass, `/max_abs` then `/quantize`.
-private def quant_dot_rungs(exts : Array({String, Proc(Bool)}), ext_w : Int32, ext_min : Int32, avx512_min : Int32 = 64) : Array(ExplicitTier::Rung)
+private def quant_dot_rungs(exts : Array({String, Proc(Bool)}), ext_w : Int32, ext_min : Int32, avx512_min : Int32 = 64, vnni_step_down : Bool = false) : Array(ExplicitTier::Rung)
   [
     ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? }, 64, auto_min: avx512_min),
     # AVX-VNNI: VEX-encoded vpdpbusd, a tier-3 feature (D4).
-    ExplicitTier::Rung.new("avx_vnni", 3, -> { SIMD::CPU.avx_vnni? }, 32, auto_min: 32),
+    # gemv: below one AVX-VNNI block, Auto steps down to the AVX2 kernels.
+    ExplicitTier::Rung.new("avx_vnni", 3, -> { SIMD::CPU.avx_vnni? }, 32, auto_min: 32, step_down: vnni_step_down ? "avx2" : nil),
     ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 16, auto_min: 16),
     ExplicitTier::Rung.new("sse2", 1, -> { SIMD::CPU.features.sse2? }, 8, auto_min: 8),
   ] + exts.map { |(ext, predicate)|
@@ -1139,7 +1148,7 @@ private def quant_rows : Array(ExplicitTier::OpRow)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
     # Five rows, so the 4-row kernel and the one-row kernel both run.
-    ExplicitTier::OpRow.new("Quant.gemv_u8_i8_i32", quant_dot_rungs(u8i8, 32, 24, 16), ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTier::OpRow.new("Quant.gemv_u8_i8_i32", quant_dot_rungs(u8i8, 32, 24, 16, vnni_step_down: true), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.gemv_u8_i8_i32(Slice(Int32).new(5, 0), quant_u8(5 * n), quant_i8(n), 5, n, backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),

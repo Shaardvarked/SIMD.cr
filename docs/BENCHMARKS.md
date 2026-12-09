@@ -189,7 +189,9 @@ What this table shows:
   slower.
 - **Short inputs still favour the loop for `Int8 x Int8`.** From 16 to 63
   bytes, `Auto` runs the widening kernel there and took about 1.15x
-  `Scalar`'s time at every mask (TRIAGE P2).
+  `Scalar`'s time at every mask. Running `Scalar` below 64 bytes instead was
+  measured and rejected (it lost at 48 bytes); the masked block of the next
+  section shortens the tail instead.
 
 ### The last `len % 16` bytes: one masked block
 
@@ -654,7 +656,51 @@ over 64 rows, after over before, one job per CPU:
   measured 0.97-1.02 in the same jobs, apart from one 1.28 outlier. With 5
   rows, multiples measured 1.00-1.11, and the untouched path 0.94-1.11.
 - **One column left runs the scalar loop as before** (0.97-1.06).
-- **Below 32 columns AVX-VNNI CPUs still run the scalar loop**, since the
+- **Below 32 columns AVX-VNNI CPUs still ran the scalar loop**, since the
   AVX-VNNI kernel starts at 32: 253.8 ns at 31 columns on the Xeon, where
-  the AVX2 path took 0.44-0.45 of its old time. `docs/TRIAGE.md` lists
-  this.
+  the AVX2 path took 0.44-0.45 of its old time. The next section covers
+  the fix.
+
+### AVX-VNNI CPUs: gemv from 16 to 31 columns runs the AVX2 kernels
+
+`gemv_u8_i8_i32` selects its kernel set by CPU, and on a CPU with AVX-VNNI
+but not AVX512-VNNI that set starts at 32 columns, so `Auto` ran the scalar
+loop from 16 to 31. Now `Auto` steps down to the AVX2 set there, which
+starts at one 16-column block and has the `_tail` form above. The check sits
+in the AVX-VNNI branch of the selection, so other CPUs run the same
+instructions as before. The dot products keep their floors: with AVX-VNNI
+their AVX2 kernels took 1.03-1.13 of the scalar loop's time from 16 to 31
+bytes on a Zen 5.
+
+Run 48191327283 (`scratch/x86-bench`, never lands) compared the code before
+and after on eight jobs: Zen 3, two Zen 4, two Zen 5, a Xeon 6973P-C
+(Granite Rapids), a Xeon 8573C and a Xeon 8370C. Each ran seven alternating
+rounds under no mask, `SIMD_DISABLE_FEATURES=avx512` and `avx512,avxvnni`.
+AVX-VNNI is selected under the `avx512` mask on the Granite Rapids and Zen 5
+jobs. `Auto`'s time after over before:
+
+| `k` | Xeon 6973P-C, 64 rows | Zen 5, 64 rows | Xeon 6973P-C, 5 rows | Zen 5, 5 rows |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.68 | 0.59-0.60 | 0.85 | 0.87-0.89 |
+| 20 | 0.66 | 0.58-0.59 | 0.82 | 0.88-0.89 |
+| 24 | 0.57 | 0.50-0.51 | 0.81 | 0.83-0.84 |
+| 31 | 0.45 | 0.40 | 0.70 | 0.73-0.74 |
+
+- **At 31 columns** the Xeon went from 295.8 ns to 133.1 over 64 rows, and
+  a Zen 5 from 205.3 to 83.1. At 32 columns, where AVX-VNNI runs, they took
+  108.5 and 69.8.
+- **Everything else measured 0.96-1.10 over 64 rows and 0.95-1.05 over 5**:
+  the other CPUs, the other masks and the other column counts, 204 cells
+  each. 195 of the 64-row cells were within 4%; the 1.10 was a Zen 4 cell
+  where one of seven samples took 204 ns against about 140.
+- **A first version measured 1.02-1.11 on 5-row calls at every column
+  count** (run 48189325999). It added a parameter with a default value to
+  the `@[NoInline]` traced selection, and gemv's untraced call left it out.
+  Crystal routes such a call through a generated wrapper, and in an x86-64
+  build LLVM inlined the wrapper, traced body included, into gemv, whose
+  stack frame grew from 72 to 88 bytes. The selection helpers now take every
+  argument explicitly.
+- **Raising the AVX2 dot products' `Auto` floor from 16 to 32 bytes was
+  measured and rejected.** Against each job's unchanged lengths it saved
+  3-7% from 16 to 31 bytes on Zen 3 and Zen 5, 0-2% on Zen 4 and the Xeons
+  6973P-C and 8573C, and cost about 5% on the Xeon 8370C (Ice Lake).
