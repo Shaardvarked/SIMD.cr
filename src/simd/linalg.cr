@@ -804,6 +804,11 @@ module SIMD::LinAlg
     end
   end
 
+  # gemm packs a panel's full B tiles when B's row stride is a multiple of
+  # 4 KiB, where a tile's rows fall in the same few L1 sets, and at least
+  # this many rows reuse the packed copy (docs/BENCHMARKS.md).
+  private GEMM_PACK_MIN_M = 64
+
   # ---------------------------------------------------------------------------
   # Public API: GEMM
   # ---------------------------------------------------------------------------
@@ -891,6 +896,12 @@ module SIMD::LinAlg
             end
 
     params = StaticArray(UInt64, 8).new(0_u64)
+    # The panel's full tiles, packed tile by tile (kc x nr each), when B's
+    # rows are a multiple of 4 KiB apart: a tile's 64 rows then fall in the
+    # same few L1 sets and evict each other.
+    packed_buf = uninitialized StaticArray(Float32, 8192)
+    packed = packed_buf.to_unsafe
+    pack_b = m >= GEMM_PACK_MIN_M && (n_i64 * 4) % 4096 == 0
     params[1] = (k_i64 * 4_i64).to_u64
     params[3] = (n_i64 * 4_i64).to_u64
     params[5] = (n_i64 * 4_i64).to_u64
@@ -914,6 +925,22 @@ module SIMD::LinAlg
         params[6] = kc_len.to_u64
         params[7] = load_c
         ab[1] = eff_beta
+        j_tiles = nr > 0 ? jc + (j_end - jc) // nr * nr : jc
+        pack = pack_b && j_tiles > jc
+        if pack
+          j = jc
+          while j < j_tiles
+            dst = packed + (j - jc).to_i64 * kc_len
+            src = b_ptr + pc.to_i64 * n_i64 + j.to_i64
+            p_idx = 0
+            while p_idx < kc_len
+              (dst + p_idx.to_i64 * nr).copy_from(src + p_idx.to_i64 * n_i64, nr)
+              p_idx += 1
+            end
+            j += nr
+          end
+        end
+        b_stride = pack ? (nr * 4).to_u64 : (n_i64 * 4_i64).to_u64
 
         ic = 0
         while ic < m
@@ -936,9 +963,10 @@ module SIMD::LinAlg
             i = ic
             while i + 4 <= i_end
               j = jc
+              params[3] = b_stride
               while j + nr <= j_end
                 params[0] = (a_ptr + i.to_i64 * k_i64 + pc.to_i64).address
-                params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+                params[2] = (pack ? packed + (j - jc).to_i64 * kc_len : b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
                 params[4] = (c_ptr + i.to_i64 * n_i64 + j.to_i64).address
                 {% if flag?(:x86_64) %}
                   case tier
@@ -952,6 +980,7 @@ module SIMD::LinAlg
                 {% end %}
                 j += nr
               end
+              params[3] = (n_i64 * 4_i64).to_u64
               {% if flag?(:aarch64) %}
                 # NEON's 4 x 16 tiles leave up to 15 columns: the 4 x 4
                 # kernel takes their multiples of 4 before the row tails.
@@ -1080,6 +1109,12 @@ module SIMD::LinAlg
             end
 
     params = StaticArray(UInt64, 8).new(0_u64)
+    # The panel's full tiles, packed tile by tile (kc x nr each), when B's
+    # rows are a multiple of 4 KiB apart: a tile's 64 rows then fall in the
+    # same few L1 sets and evict each other.
+    packed_buf = uninitialized StaticArray(Float64, 4096)
+    packed = packed_buf.to_unsafe
+    pack_b = m >= GEMM_PACK_MIN_M && (n_i64 * 8) % 4096 == 0
     params[1] = (k_i64 * 8_i64).to_u64
     params[3] = (n_i64 * 8_i64).to_u64
     params[5] = (n_i64 * 8_i64).to_u64
@@ -1103,6 +1138,22 @@ module SIMD::LinAlg
         params[6] = kc_len.to_u64
         params[7] = load_c
         ab[1] = eff_beta
+        j_tiles = nr > 0 ? jc + (j_end - jc) // nr * nr : jc
+        pack = pack_b && j_tiles > jc
+        if pack
+          j = jc
+          while j < j_tiles
+            dst = packed + (j - jc).to_i64 * kc_len
+            src = b_ptr + pc.to_i64 * n_i64 + j.to_i64
+            p_idx = 0
+            while p_idx < kc_len
+              (dst + p_idx.to_i64 * nr).copy_from(src + p_idx.to_i64 * n_i64, nr)
+              p_idx += 1
+            end
+            j += nr
+          end
+        end
+        b_stride = pack ? (nr * 8).to_u64 : (n_i64 * 8_i64).to_u64
 
         ic = 0
         while ic < m
@@ -1125,9 +1176,10 @@ module SIMD::LinAlg
             i = ic
             while i + 4 <= i_end
               j = jc
+              params[3] = b_stride
               while j + nr <= j_end
                 params[0] = (a_ptr + i.to_i64 * k_i64 + pc.to_i64).address
-                params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+                params[2] = (pack ? packed + (j - jc).to_i64 * kc_len : b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
                 params[4] = (c_ptr + i.to_i64 * n_i64 + j.to_i64).address
                 {% if flag?(:x86_64) %}
                   case tier
@@ -1141,6 +1193,7 @@ module SIMD::LinAlg
                 {% end %}
                 j += nr
               end
+              params[3] = (n_i64 * 8_i64).to_u64
               {% if flag?(:aarch64) %}
                 # NEON's 4 x 8 tiles leave up to 7 columns: the 4 x 4 kernel
                 # takes a multiple of 4 before the row tails.

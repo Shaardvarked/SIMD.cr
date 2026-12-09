@@ -347,6 +347,8 @@ describe SIMD::LinAlg do
         {33, 64, 17}, {64, 97, 65}, {70, 130, 68},
         # 4 to 15 columns past NEON's 4 x 16 tiles, for its 4 x 4 kernel.
         {8, 28, 13}, {9, 44, 23}, {6, 23, 70},
+        # B's rows 4 KiB apart and m >= 64: gemm packs B's tiles.
+        {66, 1024, 70},
       ]
       params = [
         {1.0_f32, 0.0_f32},
@@ -429,6 +431,8 @@ describe SIMD::LinAlg do
         {33, 64, 17}, {64, 97, 65},
         # 4 to 7 columns past NEON's 4 x 8 tiles, for its 4 x 4 kernel.
         {8, 28, 13}, {9, 44, 23}, {6, 23, 70},
+        # B's rows 4 KiB apart and m >= 64: gemm packs B's tiles.
+        {66, 512, 70},
       ]
       params = [
         {1.0_f64, 0.0_f64},

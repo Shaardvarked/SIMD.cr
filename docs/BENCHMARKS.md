@@ -553,6 +553,49 @@ before:
   took 0.21-0.38 of its previous time at m from 1 to 3 (20-78 GFLOP/s,
   from 5-21) and f64 0.21-0.65.
 
+## gemm: B tiles packed when B's rows are 4 KiB apart
+
+gemm's register tiles read B in place, `kc` = 64 rows of a tile at B's row
+stride. When that stride is a multiple of 4 KiB (n = 1,024 for f32, 512
+for f64), a tile's 64 rows map to the same few L1 sets and evict each
+other: Zen 5 ran f32 at 205-244 GFLOP/s up to 256 x 256 x 256 and at
+112-120 at 1,024. gemm now packs the panel's full tiles (`kc` x `nr` each)
+into a 32 KiB buffer on the stack, once per panel, and the tile kernels read
+the copy; the edge paths still read B in place. It packs only at those
+strides and when m >= 64 (`GEMM_PACK_MIN_M`), so that enough row groups
+reuse the copy. The results are bit for bit the same.
+
+Run 48212799094 (`scratch/gemm-pack`, never lands), 5 N2, 1 V3, 1 Zen 3,
+3 Zen 4 and 2 Zen 5 jobs, five alternating rounds each. `Auto`'s time after
+over before, at the shapes that pack:
+
+| Shape (m x n x k) | Zen 3 | Zen 4 | Zen 5 | N2 | V3 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| f32 1,024 x 1,024 x 1,024 | 0.60-0.61 | 0.72-0.79 | 0.53-0.56 | 0.91-0.96 | 1.00-1.01 |
+| f32 64 x 1,024 x 1,024 | 0.62-0.65 | 0.79-0.84 | 0.58-0.62 | 0.94-0.99 | 1.03 |
+| f64 512 x 512 x 512 | 0.61-0.63 | 0.77-0.82 | 0.45-0.56 | 0.92-0.95 | 1.00 |
+| f64 1,024 x 1,024 x 1,024 | 0.63-0.65 | 0.73-0.82 | 0.53-0.57 | 0.89-0.95 | 1.00 |
+| f64 64 x 1,024 x 1,024 | 0.65-0.66 | 0.74-0.88 | 0.58-0.65 | 0.94-1.02 | 1.03 |
+
+- **Zen 5 runs f32 at 1,024 at about 210-220 GFLOP/s**, near its rate at
+  256.
+- **On the Apple M5 Pro** (three local rounds at load average about 10) f32
+  at 1,024 took 0.92-0.98 and f64 0.86-0.92.
+- **Packing at other strides or smaller m was measured and rejected**:
+  - at a 1 KiB stride: Zen 4 took 1.02-1.10 of its previous time, and N2
+    and V3 1.00-1.02;
+  - at 2, 3 and 6 KiB: Zen 4 took 1.00-1.20, while Zen 3 and Zen 5 gained;
+  - at every stride from m = 64 (run 48212303617): 1.03-1.46 at 64 x 64 x
+    64 across the CPUs;
+  - from m = 16: a Xeon 6975P-C took medians of 1.14 and 1.27 at 16 and 32
+    rows;
+  - from m = 8, on the M5 Pro: 1.68-1.90 at 8 x 1,024 x 1,024.
+- **Two ways to keep B in cache without copying it were measured and
+  rejected** (run 48211268003): running a column of tiles at a time, so each
+  B tile stays in L1 across the row groups, took 1.05-1.20 of the previous
+  time at 512 and 1,024 on N2 and x86; halving the B panel (`nc` 64 for f32,
+  32 for f64) was neutral.
+
 ## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
 
 These numbers come from GitHub's `ubuntu-latest` runners, not the machine
