@@ -1933,6 +1933,53 @@ with SME over time without:
   against 112-126 ns for NEON. `smstart`, `smstop` and the transpose are
   why small shapes stay on NEON.
 
+## x86-64 `Auto` routing: byte dots and sparse-lane graphs (`tools/bench_auto_routing.cr`)
+
+Measured on GitHub's `ubuntu-latest` runners through `.github/workflows/bench.yml`
+(2026-12-09; the runner CPU varies by job). Every column of a table comes from one
+build on one machine; ns per call, median of five samples. Each kernel was checked
+against the scalar projection first.
+
+**UInt8 `dot_widen`, `vnni: true`.** `Auto` ran SSE2 below 32 elements; the
+AVX512-VNNI kernel (one masked block) is flat at about 4 ns. `Auto` now runs it from 21.
+
+| n | Xeon 6973P SSE2 | Xeon 6973P AVX512-VNNI | EPYC 9V74 SSE2 | EPYC 9V74 AVX512-VNNI |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 1.9 | 3.7 | 2.2 | 4.1 |
+| 20 | 4.2 | 4.5 | 3.8 | 4.0 |
+| 21 | 5.2 | 3.9 | 4.4 | 4.0 |
+| 24 | 6.2 | 4.0 | 6.6 | 4.0 |
+| 28 | 9.6 | 3.7 | 9.0 | 4.0 |
+| 31 | 9.9 | 3.7 | 9.8 | 4.0 |
+| 32 | 3.1 | 3.7 | 3.3 | 4.1 |
+
+Int8 (`rt_dot_i8`) measured the same way: AVX512-VNNI 4.2-4.3 ns (Xeon) and
+4.4-4.9 ns (EPYC) from 16 to 48 elements, SSE2 4.5-9.7 and 4.1-10.6 ns from 20 to 31.
+
+**Sparse-lane graphs** (one lane of each 2- or 4-lane interleaved source) ran the
+scalar projection under `Auto`, and on AVX-512 hosts a count or search took the
+AVX-512 kernel from 6 elements. EPYC 9V74 (AVX-512), 128 and 4,096 elements:
+
+| graph | 128: scalar | 128: AVX2 | 128: AVX-512 | 4,096: scalar | 4,096: AVX2 | 4,096: AVX-512 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| one byte of four, counted | 38.6 | 13.5 | 16.8 | 1130.2 | 309.0 | 287.1 |
+| one UInt16 of four, counted | 38.4 | 23.9 | 34.5 | 1143.7 | 620.9 | 599.9 |
+| one UInt32 of two, searched | 94.1 | 20.0 | 44.4 | 3354.8 | 573.7 | 649.6 |
+| one UInt64 of two, counted | 45.1 | 62.5 | 48.5 | 1354.9 | 1962.2 | 1253.7 |
+| one byte of four plus a plain source, stored | 48.3 | 14.6 | 18.7 | 1619.1 | 281.0 | 293.8 |
+| one UInt16 of two, stored | 13.6 | 12.3 | 18.9 | 390.3 | 258.9 | 283.5 |
+| a plain UInt16 plus one UInt16 of four, stored | 51.0 | 26.2 | 30.1 | 1668.2 | 567.7 | 611.3 |
+| one UInt32 of two, stored | 14.3 | 20.7 | 28.1 | 437.9 | 539.2 | 620.6 |
+| one UInt64 of two, stored | 21.8 | 36.7 | 41.7 | 849.9 | 1079.2 | 1142.3 |
+
+`Auto` now runs the AVX2 kernel from 32 elements for 8- and 16-bit graphs that
+store or count/search and for 32-bit graphs that count/search, on AVX2 and
+AVX-512 hosts alike; the other graphs keep their routing. The AVX2-only EPYC 7763
+agreed (one byte of four counted at 4,096: scalar 1,283 ns, AVX2 356 ns).
+Inlined into `Auto`, the projection of one UInt16 of two took 1,623 ns at 4,096
+elements on this CPU, 4x the same method called alone. After the change `Auto` took
+260 ns there.
+
 ## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
 
 These numbers come from GitHub's `ubuntu-latest` runners, not the machine
