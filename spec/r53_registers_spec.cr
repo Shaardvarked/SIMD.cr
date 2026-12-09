@@ -9,7 +9,7 @@ require "./support/register_poison"
 # max, dot (8- and 16-bit), count and store terminals over UInt8, UInt16,
 # Int16, UInt32 and Int32, lengths across the masked tail, offsets 0 and 1
 # into buffers whose elements past the end would change the result, each
-# kernel run after zmm0-zmm31 and k1-k3 are set to all-ones. A store must
+# kernel run after zmm0-zmm31 and k1-k7 are set to all-ones. A store must
 # leave the bytes past the end of its destination untouched.
 module R53Kernels
   macro g(name, type, terminal, tail = true)

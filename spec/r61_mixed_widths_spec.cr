@@ -2,19 +2,19 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "./support/register_poison"
 
-# Mixed-width integer graphs. A 16- or 32-bit graph reads narrower
-# slices (zero- or sign-extended on load by the slice's own signedness),
-# shifts 16-bit lanes, takes the high half of 16-bit products, and stores
-# into a narrower destination with store_trunc (wrapping) or store_sat
-# (clamping to the destination's range). Every kernel below is compiled for
-# :sse2 (unless it needs SSE4.1), :sse41, :avx2 and :avx512 (both the
-# default tail and a masked tail from one element), and must return or
-# store exactly what the scalar projection does over lengths 0-300 and
-# longer, at offsets into buffers whose elements past the end are extreme
-# values (a read past the end changes the result), with each type's MIN and
-# MAX in the data. zmm0-zmm31 and k1-k3 (xmm0-xmm15 without AVX-512) are
-# set to all-ones before each AVX2 or AVX-512 call, and a store must not
-# write past dst.
+# Mixed-width integer graphs. A 16- or 32-bit graph reads narrower slices
+# (zero- or sign-extended on load by the slice's own signedness), shifts
+# 16-bit lanes, takes the high half of 16-bit products, and stores into a
+# narrower destination with store_trunc (wrapping) or store_sat (clamping to
+# the destination's range). Every kernel below is compiled for :sse2 (unless
+# it needs SSE4.1), :sse41, :avx2 and :avx512 (both the default tail and a
+# masked tail from one element), and must return or store exactly what the
+# scalar projection does over lengths 0-300 and longer, at offsets into
+# buffers whose elements past the end are extreme values (a read past the end
+# changes the result), with each type's MIN and MAX in the data. zmm0-zmm31
+# and k1-k7 (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) are set to
+# all-ones before each AVX2 or AVX-512 call, and a store must not write past
+# dst.
 module R61Kernels
   macro g(name, params, element_type, sse2 = true, &block)
     {% for isa in (sse2 ? [:sse2, :sse41, :avx2, :avx512] : [:sse41, :avx2, :avx512]) %}

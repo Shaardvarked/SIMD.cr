@@ -618,8 +618,9 @@ require "../spec/support/compiler_fixtures/r09_graphs"
     end
 
     # The compiler_fixtures/r08_graphs.cr kernels (opt-in min/max range lowering, mask
-    # xor/and/or graphs) at PROT_NONE boundaries. Independent last-hit oracle (no hit
-    # only at n = 0) and exact aliases.
+    # xor/and/or graphs) at PROT_NONE boundaries. Independent oracle for three
+    # inputs (one hit at the last byte, every byte a hit, no hit) and exact
+    # aliases. 50 is a hit in every mode and 255 in none.
     def self.verify_r08(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 15, 16, 17, 31, 32, 33, 65, 257, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
@@ -630,30 +631,33 @@ require "../spec/support/compiler_fixtures/r09_graphs"
                   backends.each do |backend|
                     next unless backend.sse2? || backend.avx2?
                     [:or, :xor, :and, :exclude].each do |mode|
-                      4.times do |alias_kind|
-                        input.fill(255_u8)
-                        input[n - 1] = 50_u8 unless input.empty?
-                        yes.fill(19_u8)
-                        no.fill(193_u8)
-                        output = {dst, input, yes, no}[alias_kind]
-                        lb, hb = mode == :and ? {49_u8, 60_u8} : {65_u8, 90_u8}
-                        first = if backend.avx2?
-                                  case mode
-                                  when :or      then SIMD::X86::AVX2.r08_union_minmax(output, input, 48_u8, 57_u8, lb, hb, 0_u8, yes, no)
-                                  when :xor     then SIMD::X86::AVX2.r08_mask_xor(output, input, 48_u8, 57_u8, lb, hb, yes, no)
-                                  when :and     then SIMD::X86::AVX2.r08_mask_and(output, input, 48_u8, 57_u8, lb, hb, yes, no)
-                                  else               SIMD::X86::AVX2.r08_exclude_minmax(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                      {:last, :all, :none}.each do |hits|
+                        4.times do |alias_kind|
+                          input.fill(hits == :all ? 50_u8 : 255_u8)
+                          input[n - 1] = 50_u8 if hits == :last && !input.empty?
+                          yes.fill(19_u8)
+                          no.fill(193_u8)
+                          output = {dst, input, yes, no}[alias_kind]
+                          lb, hb = mode == :and ? {49_u8, 60_u8} : {65_u8, 90_u8}
+                          first = if backend.avx2?
+                                    case mode
+                                    when :or      then SIMD::X86::AVX2.r08_union_minmax(output, input, 48_u8, 57_u8, lb, hb, 0_u8, yes, no)
+                                    when :xor     then SIMD::X86::AVX2.r08_mask_xor(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    when :and     then SIMD::X86::AVX2.r08_mask_and(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    else               SIMD::X86::AVX2.r08_exclude_minmax(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    end
+                                  else
+                                    case mode
+                                    when :or      then SIMD::X86::SSE2.r08_union_minmax(output, input, 48_u8, 57_u8, lb, hb, 0_u8, yes, no)
+                                    when :xor     then SIMD::X86::SSE2.r08_mask_xor(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    when :and     then SIMD::X86::SSE2.r08_mask_and(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    else               SIMD::X86::SSE2.r08_exclude_minmax(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    end
                                   end
-                                else
-                                  case mode
-                                  when :or      then SIMD::X86::SSE2.r08_union_minmax(output, input, 48_u8, 57_u8, lb, hb, 0_u8, yes, no)
-                                  when :xor     then SIMD::X86::SSE2.r08_mask_xor(output, input, 48_u8, 57_u8, lb, hb, yes, no)
-                                  when :and     then SIMD::X86::SSE2.r08_mask_and(output, input, 48_u8, 57_u8, lb, hb, yes, no)
-                                  else               SIMD::X86::SSE2.r08_exclude_minmax(output, input, 48_u8, 57_u8, lb, hb, yes, no)
-                                  end
-                                end
-                        check(first == (n > 0 ? n - 1 : nil), "R08 first #{n}/#{edge}/#{backend}/#{mode}/#{alias_kind}")
-                        check(n.times.all? { |i| output[i] == (i == n - 1 ? 19_u8 : 193_u8) }, "R08 output #{n}/#{edge}/#{backend}/#{mode}/#{alias_kind}")
+                          want_first = n == 0 || hits == :none ? nil : (hits == :all ? 0 : n - 1)
+                          check(first == want_first, "R08 first #{n}/#{edge}/#{backend}/#{mode}/#{hits}/#{alias_kind}")
+                          check(n.times.all? { |i| output[i] == ((hits == :all || (hits == :last && i == n - 1)) ? 19_u8 : 193_u8) }, "R08 output #{n}/#{edge}/#{backend}/#{mode}/#{hits}/#{alias_kind}")
+                        end
                       end
                     end
                   end

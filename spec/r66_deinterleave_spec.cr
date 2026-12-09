@@ -4,14 +4,14 @@ require "./support/register_poison"
 require "./support/canary_buffers"
 require "./support/guard_page"
 
-# Interleaved sources read with load_lane(:source, lane, lanes), 2-4
-# lanes. Every kernel below is compiled for :sse41, :avx2 and :avx512 (both
-# the default tail and masked_tail: 1, which a deinterleaving kernel turns
-# off) and must match its scalar projection in every destination and
-# result, over plane lengths 0-300 and longer, at offsets into buffers whose
-# elements past the end are extreme values, and must not write past any
-# destination. zmm0-zmm31 and k1-k3 (xmm0-xmm15 without AVX-512) are set to
-# all-ones before each call.
+# Interleaved sources read with load_lane(:source, lane, lanes), 2-4 lanes.
+# Every kernel below is compiled for :sse41, :avx2 and :avx512 (both the
+# default tail and masked_tail: 1, which a deinterleaving kernel turns off)
+# and must match its scalar projection in every destination and result, over
+# plane lengths 0-300 and longer, at offsets into buffers whose elements past
+# the end are extreme values, and must not write past any destination.
+# zmm0-zmm31 and k1-k7 (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) are
+# set to all-ones before each call.
 module R66Kernels
   macro g(name, params, element_type, &block)
     {% for isa in [:sse41, :avx2, :avx512] %}

@@ -170,8 +170,9 @@ describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
       utf8_oracle(seq).should be_false
       assert_all_backends(seq, false, "standalone #{name}")
 
-      # Place at offsets around the 16-, 32- and 64-byte boundaries and at 127, then 64 ASCII bytes
-      [0, 1, 13, 14, 15, 16, 29, 30, 31, 32, 61, 62, 63, 64, 127].each do |offset|
+      # At every offset 0..129 (each position in a 16-, 32- and 64-byte block,
+      # in the first and second 64-byte block), then 64 ASCII bytes
+      (0..129).each do |offset|
         buf = Bytes.new(offset + seq.size + 64, 'a'.ord.to_u8)
         (buf.to_unsafe + offset).copy_from(seq.to_unsafe, seq.size)
         assert_all_backends(buf, false, "embedded #{name} at offset=#{offset}")

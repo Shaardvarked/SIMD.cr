@@ -2,9 +2,10 @@ require "../src/simd"
 
 # Compares the ready-made kernels against the equivalent plain Crystal loop
 # that LLVM is free to auto-vectorize. Each case reports the median of five
-# warm samples. Before timing, only the autovec count_byte is checked against
-# the scalar oracle and SIMD.add's byte sum against the autovec loop's;
-# SIMD.count_byte and both dot_f32 results are not checked.
+# warm samples. Before timing, both sides of every case are checked: the
+# counts against SIMD::Scalar.count_byte, SIMD.add's destination byte for byte
+# against the plain loop's, and both dot products against a Float64 sum of
+# the exact products. A mismatch raises instead of printing a number.
 #
 # This is a local microbenchmark, not a release gate: it measures one machine
 # and one compiler build. Record results with docs/BENCHMARKS.md's environment
@@ -82,6 +83,8 @@ puts "  ns per element, median of 5 samples, results verified first"
   expected_count = SIMD::Scalar.count_byte(hay, 0x41_u8)
   auto_count = autovec_count_byte(hay, 0x41_u8)
   raise "autovec count mismatch" unless auto_count == expected_count.to_i64
+  simd_count = SIMD.count_byte(hay, 0x41_u8)
+  raise "SIMD count_byte mismatch: #{simd_count} != #{expected_count}" unless simd_count == expected_count
   auto_ns = median_ns(iterations) { autovec_count_byte(hay, 0x41_u8) }
   simd_ns = median_ns(iterations) { SIMD.count_byte(hay, 0x41_u8).to_i64 }
   row("count_byte", size, auto_ns, simd_ns)
@@ -89,11 +92,12 @@ puts "  ns per element, median of 5 samples, results verified first"
   a = Bytes.new(size) { |i| (i & 0xFF).to_u8 }
   b = Bytes.new(size) { |i| ((i * 7) & 0xFF).to_u8 }
   dst = Bytes.new(size)
+  expected_dst = Bytes.new(size)
+  autovec_add_u8(expected_dst, a, b)
+  SIMD.add(dst, a, b)
+  raise "SIMD add mismatch" unless dst == expected_dst
   iterations = size >= 1_048_576 ? 40 : 4000
   auto_ns = median_ns(iterations) { autovec_add_u8(dst, a, b) }
-  expected_sum = dst.sum(0_i64)
-  SIMD.add(dst, a, b)
-  raise "SIMD add mismatch" unless dst.sum(0_i64) == expected_sum
   simd_ns = median_ns(iterations) do
     SIMD.add(dst, a, b)
     dst.unsafe_fetch(size // 2).to_i64
@@ -102,6 +106,20 @@ puts "  ns per element, median of 5 samples, results verified first"
 
   lhs = Slice(Float32).new(size) { |i| ((i % 97) - 48).to_f32 / 7.0_f32 }
   rhs = Slice(Float32).new(size) { |i| ((i % 89) - 44).to_f32 / 5.0_f32 }
+  # Each product is exact in Float64, so the oracle is off only by the
+  # Float64 rounding of the sum. The kernel sums Float32 lanes in a different
+  # order, so it gets a relative tolerance against the sum of |product|.
+  exact = 0.0_f64
+  magnitude = 0.0_f64
+  size.times do |i|
+    product = lhs[i].to_f64 * rhs[i].to_f64
+    exact += product
+    magnitude += product.abs
+  end
+  auto_dot = autovec_dot_f32(lhs, rhs)
+  simd_dot = SIMD.dot_f32(lhs, rhs).to_f64
+  raise "autovec dot_f32 mismatch: #{auto_dot} != #{exact}" unless (auto_dot - exact).abs <= 1e-12 * magnitude
+  raise "SIMD dot_f32 mismatch: #{simd_dot} != #{exact}" unless (simd_dot - exact).abs <= 1e-6 * magnitude
   iterations = size >= 1_048_576 ? 20 : 4000
   auto_ns = median_ns(iterations) { (autovec_dot_f32(lhs, rhs) * 1e6).to_i64 }
   simd_ns = median_ns(iterations) { (SIMD.dot_f32(lhs, rhs) * 1e6).to_i64 }

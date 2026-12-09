@@ -233,17 +233,23 @@ require "../../../src/simd"
           SIMD::Math.log_f32(ip, ip, backend: bk)
           check_slice_f32(ip, want_log, "log_f32 inplace n=#{n} #{bk}")
 
-          # sin_f32 + canary
+          # sin_f32 + canary + in-place
           dst = Slice(Float32).new(n + extra, canary)
           SIMD::Math.sin_f32(dst[0, n], src_s, backend: bk)
           check_slice_f32(dst[0, n], want_sin, "sin_f32 n=#{n} #{bk}")
           extra.times { |j| check(dst[n + j], canary, "sin_f32 canary n=#{n} j=#{j} #{bk}") }
+          ip = Slice(Float32).new(n) { |i| src_s[i] }
+          SIMD::Math.sin_f32(ip, ip, backend: bk)
+          check_slice_f32(ip, want_sin, "sin_f32 inplace n=#{n} #{bk}")
 
-          # cos_f32 + canary
+          # cos_f32 + canary + in-place
           dst = Slice(Float32).new(n + extra, canary)
           SIMD::Math.cos_f32(dst[0, n], src_s, backend: bk)
           check_slice_f32(dst[0, n], want_cos, "cos_f32 n=#{n} #{bk}")
           extra.times { |j| check(dst[n + j], canary, "cos_f32 canary n=#{n} j=#{j} #{bk}") }
+          ip = Slice(Float32).new(n) { |i| src_s[i] }
+          SIMD::Math.cos_f32(ip, ip, backend: bk)
+          check_slice_f32(ip, want_cos, "cos_f32 inplace n=#{n} #{bk}")
 
           # sincos_f32 + canary + in-place sin==src
           s_dst = Slice(Float32).new(n + extra, canary)

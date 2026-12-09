@@ -3,14 +3,14 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/canary_buffers"
 
-# Integer graphs that store to several destinations (:dst and
-# :dst_<name>, one store each), optionally followed by one reduction. Every
-# kernel below is compiled for :sse2 (unless it needs SSE4.1), :sse41, :avx2
-# and :avx512 (both the default tail and a masked tail from one element) and
-# must store exactly what the scalar projection does, in every destination,
-# over lengths 0-300 and longer, at offsets into buffers whose elements past
-# the end are extreme values, and must not write past any destination.
-# zmm0-zmm31 and k1-k3 (xmm0-xmm15 without AVX-512) are set to all-ones
+# Integer graphs that store to several destinations (:dst and :dst_<name>, one
+# store each), optionally followed by one reduction. Every kernel below is
+# compiled for :sse2 (unless it needs SSE4.1), :sse41, :avx2 and :avx512 (both
+# the default tail and a masked tail from one element) and must store exactly
+# what the scalar projection does, in every destination, over lengths 0-300
+# and longer, at offsets into buffers whose elements past the end are extreme
+# values, and must not write past any destination. zmm0-zmm31 and k1-k7
+# (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) are set to all-ones
 # before each AVX2 or AVX-512 call.
 module R65Kernels
   macro g(name, params, element_type, sse2 = true, &block)

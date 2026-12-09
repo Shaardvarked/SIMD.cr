@@ -4,15 +4,15 @@ require "./support/register_poison"
 require "./support/canary_buffers"
 require "./support/guard_page"
 
-# Interleaving stores, store_lanes(:dst, p0, p1[, p2[, p3]]), which
-# writes element i of plane l at dst[i * k + l]. Every kernel below is
-# compiled for each ISA that can run it (:sse2 for two and four planes,
-# :sse41, :avx2, :avx512 and :avx512 with masked_tail: 1, which an
-# interleaving kernel turns off) and must match its scalar projection in
-# every destination and result, over plane lengths 0-300 and longer, at
-# offsets into buffers whose elements past the end are extreme values, and
-# must not write past any destination. zmm0-zmm31 and k1-k3 (xmm0-xmm15
-# without AVX-512) are set to all-ones before each call.
+# Interleaving stores, store_lanes(:dst, p0, p1[, p2[, p3]]), which writes
+# element i of plane l at dst[i * k + l]. Every kernel below is compiled for
+# each ISA that can run it (:sse2 for two and four planes, :sse41, :avx2,
+# :avx512 and :avx512 with masked_tail: 1, which an interleaving kernel turns
+# off) and must match its scalar projection in every destination and result,
+# over plane lengths 0-300 and longer, at offsets into buffers whose elements
+# past the end are extreme values, and must not write past any destination.
+# zmm0-zmm31 and k1-k7 (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) are
+# set to all-ones before each call.
 module R68Kernels
   macro g(name, params, element_type, sse2 = true, &block)
     {% for isa in (sse2 ? [:sse2, :sse41, :avx2, :avx512] : [:sse41, :avx2, :avx512]) %}

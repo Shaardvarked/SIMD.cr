@@ -159,7 +159,7 @@ module R76Kernels
     store(:dst, s2)
   end
 
-  # --- abs_wrap (signed only; Int8, Int16 and Int32 here, Int64 not covered) ---
+  # --- abs_wrap (signed only: Int8, Int16, Int32 and Int64) ---
   SIMD::KernelCompiler.compile_family :i8_abs_wrap,
     params: {dst: Slice(Int8), input: Slice(Int8)},
     masked_tail: 1,
@@ -180,6 +180,15 @@ module R76Kernels
 
   SIMD::KernelCompiler.compile_family :i32_abs_wrap,
     params: {dst: Slice(Int32), input: Slice(Int32)},
+    masked_tail: 1,
+    private_kernels: false do
+    x = load(:input)
+    y = abs_wrap(x)
+    store(:dst, y)
+  end
+
+  SIMD::KernelCompiler.compile_family :i64_abs_wrap,
+    params: {dst: Slice(Int64), input: Slice(Int64)},
     masked_tail: 1,
     private_kernels: false do
     x = load(:input)
@@ -502,7 +511,7 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
     end
   end
 
-  describe "abs_wrap(a) (signed Int8, Int16, Int32)" do
+  describe "abs_wrap(a) (signed Int8, Int16, Int32, Int64)" do
     it "computes wrapping abs accurately including MIN->MIN across Scalar, SSE2, SSE4.1, AVX2, AVX-512" do
       R76_LENGTHS.each do |n|
         in_i8 = Slice(Int8).new(n) { |i| i == 0 ? Int8::MIN : (i == 1 ? Int8::MAX : (i == 2 ? 0_i8 : (i == 3 ? -1_i8 : (i == 4 ? 1_i8 : ((i * 37 - 128) & 0xFF).to_i8!)))) }
@@ -513,6 +522,11 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
 
         in_i32 = Slice(Int32).new(n) { |i| i == 0 ? Int32::MIN : (i == 1 ? Int32::MAX : (i == 2 ? 0_i32 : (i == 3 ? -1_i32 : (i == 4 ? 1_i32 : (i.to_u32 &* 0x9E3779B9_u32).to_i32!)))) }
         exp_i32 = Slice(Int32).new(n) { |i| v = in_i32[i]; v < 0 ? (0_i32 &- v) : v }
+
+        # MIN, MAX, 0, -1, 1, MIN + 1, then values whose upper 32 bits differ in
+        # sign from the lower 32 (a 32-bit sign test would get them wrong).
+        in_i64 = Slice(Int64).new(n) { |i| i == 0 ? Int64::MIN : (i == 1 ? Int64::MAX : (i == 2 ? 0_i64 : (i == 3 ? -1_i64 : (i == 4 ? 1_i64 : (i == 5 ? Int64::MIN + 1 : (i.to_u64 &* 0x9E3779B97F4A7C15_u64).to_i64!))))) }
+        exp_i64 = Slice(Int64).new(n) { |i| v = in_i64[i]; v < 0 ? (0_i64 &- v) : v }
 
         r76_backends.each do |backend|
           d_i8 = Slice(Int8).new(n)
@@ -529,6 +543,11 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
           R76Kernels.i32_abs_wrap(d_i32, in_i32, backend: backend)
           d_i32.should eq(exp_i32)
           d_i32[0].should eq(Int32::MIN) if n > 0
+
+          d_i64 = Slice(Int64).new(n)
+          R76Kernels.i64_abs_wrap(d_i64, in_i64, backend: backend)
+          d_i64.should eq(exp_i64)
+          d_i64[0].should eq(Int64::MIN) if n > 0
         end
 
         {% if flag?(:x86_64) %}
@@ -560,6 +579,10 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
             d_i32 = Slice(Int32).new(n)
             R76Kernels.i32_abs_wrap_avx512(d_i32, in_i32)
             d_i32.should eq(exp_i32)
+
+            d_i64 = Slice(Int64).new(n)
+            R76Kernels.i64_abs_wrap_avx512(d_i64, in_i64)
+            d_i64.should eq(exp_i64)
           end
         {% end %}
       end

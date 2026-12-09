@@ -3,16 +3,16 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/canary_buffers"
 
-# rsqrt_float(x) = 1.0 / sqrt_float(x) in Float32/Float64 graphs, the
-# square root and the divide each correctly rounded (never the rsqrtps or
-# vrsqrt14 estimate). Every kernel below is compiled for :sse2, :sse41,
-# :avx2 and :avx512 (masked tail from one element) and must return exactly
-# what the scalar projection returns over lengths 0-300 and longer inputs, at
-# offsets into buffers whose elements past the end are set, with zmm0-zmm31
-# and k1-k3 (xmm0-xmm15 without AVX-512) set to all-ones before each AVX
-# call. The scalar projection
-# itself must be `1 / Math.sqrt(x)` in the element type. Float results are
-# compared bit for bit (signed zeros, infinities), any NaN matching any NaN.
+# rsqrt_float(x) = 1.0 / sqrt_float(x) in Float32/Float64 graphs, the square
+# root and the divide each correctly rounded (never the rsqrtps or vrsqrt14
+# estimate). Every kernel below is compiled for :sse2, :sse41, :avx2 and
+# :avx512 (masked tail from one element) and must return exactly what the
+# scalar projection returns over lengths 0-300 and longer inputs, at offsets
+# into buffers whose elements past the end are set, with zmm0-zmm31 and k1-k7
+# (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) set to all-ones before
+# each AVX call. The scalar projection itself must be `1 / Math.sqrt(x)` in
+# the element type. Float results are compared bit for bit (signed zeros,
+# infinities), any NaN matching any NaN.
 module R72Kernels
   macro f(name, params, element_type, &block)
     {% for isa in [:sse2, :sse41, :avx2] %}

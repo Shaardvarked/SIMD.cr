@@ -2,16 +2,17 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "./support/register_poison"
 
-# Small operations: popcount (8-, 16- and 32-bit integer types), lookup64
+# Small operations: popcount (8- to 64-bit integer types), lookup64
 # (table[v & 63] over a literal 64-byte table, UInt8) and the float roundings
 # floor_float, ceil_float, round_float (to nearest even) and trunc_float.
 # Every kernel below is compiled for each ISA that lowers it (:sse2 only for
 # popcount; :sse41, :avx2, :avx512 with a masked tail from one element, and
 # the _ext kernels with vpermb and vpopcnt) and must return exactly what the
 # scalar projection returns over lengths 0-300 and longer inputs, at offsets
-# into buffers whose elements past the end are set, with zmm0-zmm31 and
-# k1-k3 (xmm0-xmm15 without AVX-512) set to all-ones before each AVX call. A
-# store must not write past dst. Float results are compared bit for bit (signed zeros, NaN).
+# into buffers whose elements past the end are set, with zmm0-zmm31 and k1-k7
+# (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) set to all-ones before
+# each AVX call. A store must not write past dst. Float results are compared
+# bit for bit (signed zeros, NaN).
 module R62Kernels
   T64A = [11, 48, 85, 122, 159, 196, 233, 14, 51, 88, 125, 162, 199, 236, 17, 54,
           91, 128, 165, 202, 239, 20, 57, 94, 131, 168, 205, 242, 23, 60, 97, 134,
@@ -43,7 +44,7 @@ module R62Kernels
   end
 
   {% if flag?(:x86_64) %}
-  {% for t in [UInt8, Int8, UInt16, Int16, UInt32, Int32] %}
+  {% for t in [UInt8, Int8, UInt16, Int16, UInt32, Int32, UInt64, Int64] %}
     {% st = t.stringify == "UInt8" ? "Bytes".id : "Slice(#{t})".id %}
     {% sfx = t.stringify.downcase.id %}
     # popcount in place (its input dies there).
@@ -278,17 +279,23 @@ module R62
   # kind 0 random, 1 all bits set, 2 alternating extremes, 3 small values,
   # 4 every byte value in turn.
   def self.ints(t : T.class, kind : Int32, n : Int32, off : Int32, rng : Random) : Slice(T) forall T
-    buf = Slice(T).new(off + n + PAD) { T.new!(rng.rand(UInt32::MAX)) }
+    buf = Slice(T).new(off + n + PAD) { random_int(T, rng) }
     n.times do |i|
       buf[off + i] = case kind
                      when 1 then T.new!(-1)
                      when 2 then i.even? ? T::MAX : T::MIN
                      when 3 then T.new!(rng.rand(0..3))
-                     when 4 then T.new!(i &* 0x01010101)
-                     else        T.new!(rng.rand(UInt32::MAX))
+                     when 4 then T.new!(i.to_u64 &* 0x0101010101010101_u64)
+                     else        random_int(T, rng)
                      end
     end
     buf[off, n]
+  end
+
+  # Every bit of a 64-bit element is random; narrower types keep the
+  # 32-bit draws (and the sequence) they always had.
+  def self.random_int(t : T.class, rng : Random) : T forall T
+    sizeof(T) == 8 ? T.new!(rng.rand(UInt64::MAX)) : T.new!(rng.rand(UInt32::MAX))
   end
 
   def self.floats(t : T.class, kind : Int32, n : Int32, off : Int32, rng : Random) : Slice(T) forall T
@@ -388,7 +395,7 @@ end
 
 {% if flag?(:x86_64) %}
 describe "popcount" do
-  {% for t in [UInt8, Int8, UInt16, Int16, UInt32, Int32] %}
+  {% for t in [UInt8, Int8, UInt16, Int16, UInt32, Int32, UInt64, Int64] %}
     int_store :pc_{{t.stringify.downcase.id}}, {{t}}, 1, ["sse2", "sse41", "avx2", "avx512", "vpopcnt"]
     int_store :pcmix_{{t.stringify.downcase.id}}, {{t}}, 2, ["sse2", "sse41", "avx2", "avx512", "vpopcnt"]
   {% end %}
@@ -403,6 +410,9 @@ describe "popcount" do
     w = Slice(Int32).new(1)
     R62Kernels.pc_int32_ref(w, Slice[-1])
     w[0].should eq(32)
+    q = Slice(Int64).new(3)
+    R62Kernels.pc_int64_ref(q, Slice[-1_i64, Int64::MIN, 0x5555555555555555_i64])
+    q.should eq(Slice[64_i64, 1_i64, 32_i64])
     R62Kernels.pcsum_ref(Bytes.new(1000, 255_u8)).should eq(8000_u64)
   end
 end
