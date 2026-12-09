@@ -472,6 +472,11 @@ and two V3, five alternating rounds each. `Auto`'s time after over before:
 - **Shapes with columns left to scalar code gain least** (f32 64 x 30 x 64:
   0.88-0.92). There the two scalar columns cost more than the 28 tiled
   ones; the next section's change runs them four rows at a time.
+- **`ld1r` broadcasts of A with vector `fmla`, instead of `fmla` by lane,
+  were measured and rejected** (run 48209928612). They took 1.15-1.49 of
+  the by-lane kernel's time on N2, 1.00-1.07 on V3 and 1.07-1.94 on the M5
+  Pro. V3 stops near 49 GFLOP/s either way, so `fmla` by lane is not what
+  limits it.
 
 ## gemm's columns left to scalar code: four rows at a time
 
@@ -506,6 +511,47 @@ time after over before:
   is two 8-wide tiles and one 4-wide pass on NEON and AVX2.
 - **Explicit `SSE2` and `SSE41`** measured 0.79-1.01 (job medians), with
   their own 64 x 64 x 64 controls at 0.97-1.07.
+
+## NEON gemm: one-row kernels for small m
+
+gemm runs the rows past its last group of four, and every row when m < 4,
+one row at a time. NEON's one-row kernels were 1 x 4 (f32) and 1 x 2
+(f64), with one accumulator, so every step of `k` waited on the last. At
+m = 1, which computes x B for a row vector x (a batch-1 layer whose weights
+are stored k x n, for example), the whole call ran that way. New 1 x 32 f32
+and 1 x 16 f64 kernels hold eight accumulators and read four (f32) or two
+(f64) `k` values per load of the A row. A 1 x 16 f32 kernel, with four,
+takes 16 to 31 columns left, and the old kernels what remains. The results
+are bit for bit the same (the hash above was unchanged).
+
+Run 48210544511 (`scratch/arm-gemm-rows`, never lands): eight Neoverse N2
+jobs and four V3, five alternating rounds each. `Auto`'s time after over
+before:
+
+| Shape (m x n x k) | f32, N2 | f32, V3 | f64, N2 | f64, V3 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 x 64 x 64 | 0.33-0.34 | 0.47-0.49 | 0.32-0.33 | 0.47-0.48 |
+| 1 x 1,024 x 1,024 | 0.50-0.61 | 0.26-0.29 | 0.46-0.57 | 0.27-0.29 |
+| 1 x 4,096 x 512 | 0.52-0.63 | 0.27-0.29 | 0.46-0.62 | 0.27-0.33 |
+| 2 x 512 x 512 | 0.31-0.40 | 0.33-0.34 | 0.38-0.45 | 0.22-0.25 |
+| 3 x 128 x 128 | 0.34-0.35 | 0.46-0.48 | 0.43-0.44 | 0.45 |
+| 1 x 17 x 9 | 0.62-0.71 | 0.51-0.67 | 0.66-0.69 | 0.59-0.75 |
+| 1 x 31 x 64 | 0.75-0.78 | 0.78-0.81 | 0.68-0.70 | 0.74-0.75 |
+| 5 x 64 x 64 | 0.68 | 0.78-0.79 | 0.68-0.69 | 0.77-0.78 |
+| 5 x 24 x 64 | 0.79-0.81 | 0.86-0.88 | 0.79-0.80 | 0.84-0.85 |
+| 65 x 64 x 64 | 0.95-0.97 | 0.97-0.98 | 0.96-0.97 | 0.97-0.98 |
+
+- **f32 at 1 x 1,024 x 1,024 runs at 23-25 GFLOP/s on V3**, from 6.5, and
+  at 9-11 on N2, from 5.5.
+- **Shapes without such rows are unchanged**: 64 x 64 x 64 measured
+  0.99-1.01, and 4 x 1,024 x 1,024, memory-bound, 0.83-1.19.
+- **The first version had no 1 x 16 f32 kernel**, so a row with 16 to 31
+  columns still ran the 1 x 4 kernel, after one more check: f32 1 x 17 x 9
+  took 0.94-1.09 of its previous time on N2 and 1.02-1.07 on V3 (run
+  48210233912). With it, 0.51-0.71.
+- **On the Apple M5 Pro**, in three local rounds at load average 13, f32
+  took 0.21-0.38 of its previous time at m from 1 to 3 (20-78 GFLOP/s,
+  from 5-21) and f64 0.21-0.65.
 
 ## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
 

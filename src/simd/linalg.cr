@@ -684,6 +684,22 @@ module SIMD::LinAlg
     j = j_start
 
     if w > 0
+      {% if flag?(:aarch64) %}
+        # NEON's one-row kernels are 32 and 16 wide; the 1 x 4 kernel takes
+        # what they leave.
+        while tier == TIER_NEON && j + 16 <= j_end
+          params[0] = a_row.address
+          params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+          params[4] = (c_row + j.to_i64).address
+          if j + 32 <= j_end
+            SIMD::ARM::NEONLinAlg.gemm_1x32_f32_neon(params, ab)
+            j += 32
+          else
+            SIMD::ARM::NEONLinAlg.gemm_1x16_f32_neon(params, ab)
+            j += 16
+          end
+        end
+      {% end %}
       while j + w <= j_end
         params[0] = a_row.address
         params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
@@ -743,6 +759,16 @@ module SIMD::LinAlg
     j = j_start
 
     if w > 0
+      {% if flag?(:aarch64) %}
+        # NEON's one-row kernel is 16 wide; the 1 x 2 kernel takes what it leaves.
+        while tier == TIER_NEON && j + 16 <= j_end
+          params[0] = a_row.address
+          params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+          params[4] = (c_row + j.to_i64).address
+          SIMD::ARM::NEONLinAlg.gemm_1x16_f64_neon(params, ab)
+          j += 16
+        end
+      {% end %}
       while j + w <= j_end
         params[0] = a_row.address
         params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address

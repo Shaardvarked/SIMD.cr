@@ -509,6 +509,231 @@ module SIMD::ARM::NEONLinAlg
             : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory" : "volatile")
   end
 
+  # One row by 32 columns: eight accumulators in v16-v23, and each `ldr q`
+  # of the A row brings four of its k values for `fmla` by lane, so per k it
+  # is eight B loads (one row of 32 floats) and eight `fmla`. It runs the
+  # rows past the last 4-row group, and every row when m < 4, where the 1 x 4
+  # kernel's one accumulator made each step wait on the last.
+  def self.gemm_1x32_f32_neon(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    groups = 0_u64
+    asm("ldr $0, [$5, #0]
+         ldr $1, [$5, #16]
+         ldr $2, [$5, #24]
+         ldr $3, [$5, #48]
+         movi v16.4s, #0
+         movi v17.4s, #0
+         movi v18.4s, #0
+         movi v19.4s, #0
+         movi v20.4s, #0
+         movi v21.4s, #0
+         movi v22.4s, #0
+         movi v23.4s, #0
+         lsr $4, $3, #2
+         cbz $4, 2f
+         1:
+         ldr q0, [$0], #16
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         ldp q1, q2, [$1, #64]
+         ldp q3, q24, [$1, #96]
+         add $1, $1, $2
+         fmla v16.4s, v4.4s, v0.s[0]
+         fmla v17.4s, v5.4s, v0.s[0]
+         fmla v18.4s, v6.4s, v0.s[0]
+         fmla v19.4s, v7.4s, v0.s[0]
+         fmla v20.4s, v1.4s, v0.s[0]
+         fmla v21.4s, v2.4s, v0.s[0]
+         fmla v22.4s, v3.4s, v0.s[0]
+         fmla v23.4s, v24.4s, v0.s[0]
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         ldp q1, q2, [$1, #64]
+         ldp q3, q24, [$1, #96]
+         add $1, $1, $2
+         fmla v16.4s, v4.4s, v0.s[1]
+         fmla v17.4s, v5.4s, v0.s[1]
+         fmla v18.4s, v6.4s, v0.s[1]
+         fmla v19.4s, v7.4s, v0.s[1]
+         fmla v20.4s, v1.4s, v0.s[1]
+         fmla v21.4s, v2.4s, v0.s[1]
+         fmla v22.4s, v3.4s, v0.s[1]
+         fmla v23.4s, v24.4s, v0.s[1]
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         ldp q1, q2, [$1, #64]
+         ldp q3, q24, [$1, #96]
+         add $1, $1, $2
+         fmla v16.4s, v4.4s, v0.s[2]
+         fmla v17.4s, v5.4s, v0.s[2]
+         fmla v18.4s, v6.4s, v0.s[2]
+         fmla v19.4s, v7.4s, v0.s[2]
+         fmla v20.4s, v1.4s, v0.s[2]
+         fmla v21.4s, v2.4s, v0.s[2]
+         fmla v22.4s, v3.4s, v0.s[2]
+         fmla v23.4s, v24.4s, v0.s[2]
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         ldp q1, q2, [$1, #64]
+         ldp q3, q24, [$1, #96]
+         add $1, $1, $2
+         fmla v16.4s, v4.4s, v0.s[3]
+         fmla v17.4s, v5.4s, v0.s[3]
+         fmla v18.4s, v6.4s, v0.s[3]
+         fmla v19.4s, v7.4s, v0.s[3]
+         fmla v20.4s, v1.4s, v0.s[3]
+         fmla v21.4s, v2.4s, v0.s[3]
+         fmla v22.4s, v3.4s, v0.s[3]
+         fmla v23.4s, v24.4s, v0.s[3]
+         subs $4, $4, #1
+         b.ne 1b
+         2:
+         ands $3, $3, #3
+         b.eq 4f
+         3:
+         ldr s0, [$0], #4
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         ldp q1, q2, [$1, #64]
+         ldp q3, q24, [$1, #96]
+         add $1, $1, $2
+         fmla v16.4s, v4.4s, v0.s[0]
+         fmla v17.4s, v5.4s, v0.s[0]
+         fmla v18.4s, v6.4s, v0.s[0]
+         fmla v19.4s, v7.4s, v0.s[0]
+         fmla v20.4s, v1.4s, v0.s[0]
+         fmla v21.4s, v2.4s, v0.s[0]
+         fmla v22.4s, v3.4s, v0.s[0]
+         fmla v23.4s, v24.4s, v0.s[0]
+         subs $3, $3, #1
+         b.ne 3b
+         4:
+         ldr s0, [$6, #0]
+         fmul v16.4s, v16.4s, v0.s[0]
+         fmul v17.4s, v17.4s, v0.s[0]
+         fmul v18.4s, v18.4s, v0.s[0]
+         fmul v19.4s, v19.4s, v0.s[0]
+         fmul v20.4s, v20.4s, v0.s[0]
+         fmul v21.4s, v21.4s, v0.s[0]
+         fmul v22.4s, v22.4s, v0.s[0]
+         fmul v23.4s, v23.4s, v0.s[0]
+         ldr $0, [$5, #32]
+         ldr $3, [$5, #56]
+         cbz $3, 5f
+         ldr s1, [$6, #4]
+         ldp q4, q5, [$0]
+         ldp q6, q7, [$0, #32]
+         ldp q2, q3, [$0, #64]
+         ldp q24, q25, [$0, #96]
+         fmla v16.4s, v4.4s, v1.s[0]
+         fmla v17.4s, v5.4s, v1.s[0]
+         fmla v18.4s, v6.4s, v1.s[0]
+         fmla v19.4s, v7.4s, v1.s[0]
+         fmla v20.4s, v2.4s, v1.s[0]
+         fmla v21.4s, v3.4s, v1.s[0]
+         fmla v22.4s, v24.4s, v1.s[0]
+         fmla v23.4s, v25.4s, v1.s[0]
+         5:
+         stp q16, q17, [$0]
+         stp q18, q19, [$0, #32]
+         stp q20, q21, [$0, #64]
+         stp q22, q23, [$0, #96]"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt), "=&r"(groups)
+            : "r"(params), "r"(ab_ptr)
+            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "cc", "memory" : "volatile")
+  end
+
+  # One row by 16 columns, for the 16 to 31 columns `gemm_1x32_f32_neon`
+  # leaves: four accumulators, four k values per `ldr q` of the A row.
+  def self.gemm_1x16_f32_neon(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    groups = 0_u64
+    asm("ldr $0, [$5, #0]
+         ldr $1, [$5, #16]
+         ldr $2, [$5, #24]
+         ldr $3, [$5, #48]
+         movi v16.4s, #0
+         movi v17.4s, #0
+         movi v18.4s, #0
+         movi v19.4s, #0
+         lsr $4, $3, #2
+         cbz $4, 2f
+         1:
+         ldr q0, [$0], #16
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         add $1, $1, $2
+         fmla v16.4s, v4.4s, v0.s[0]
+         fmla v17.4s, v5.4s, v0.s[0]
+         fmla v18.4s, v6.4s, v0.s[0]
+         fmla v19.4s, v7.4s, v0.s[0]
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         add $1, $1, $2
+         fmla v16.4s, v4.4s, v0.s[1]
+         fmla v17.4s, v5.4s, v0.s[1]
+         fmla v18.4s, v6.4s, v0.s[1]
+         fmla v19.4s, v7.4s, v0.s[1]
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         add $1, $1, $2
+         fmla v16.4s, v4.4s, v0.s[2]
+         fmla v17.4s, v5.4s, v0.s[2]
+         fmla v18.4s, v6.4s, v0.s[2]
+         fmla v19.4s, v7.4s, v0.s[2]
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         add $1, $1, $2
+         fmla v16.4s, v4.4s, v0.s[3]
+         fmla v17.4s, v5.4s, v0.s[3]
+         fmla v18.4s, v6.4s, v0.s[3]
+         fmla v19.4s, v7.4s, v0.s[3]
+         subs $4, $4, #1
+         b.ne 1b
+         2:
+         ands $3, $3, #3
+         b.eq 4f
+         3:
+         ldr s0, [$0], #4
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         add $1, $1, $2
+         fmla v16.4s, v4.4s, v0.s[0]
+         fmla v17.4s, v5.4s, v0.s[0]
+         fmla v18.4s, v6.4s, v0.s[0]
+         fmla v19.4s, v7.4s, v0.s[0]
+         subs $3, $3, #1
+         b.ne 3b
+         4:
+         ldr s0, [$6, #0]
+         fmul v16.4s, v16.4s, v0.s[0]
+         fmul v17.4s, v17.4s, v0.s[0]
+         fmul v18.4s, v18.4s, v0.s[0]
+         fmul v19.4s, v19.4s, v0.s[0]
+         ldr $0, [$5, #32]
+         ldr $3, [$5, #56]
+         cbz $3, 5f
+         ldr s1, [$6, #4]
+         ldp q4, q5, [$0]
+         ldp q6, q7, [$0, #32]
+         fmla v16.4s, v4.4s, v1.s[0]
+         fmla v17.4s, v5.4s, v1.s[0]
+         fmla v18.4s, v6.4s, v1.s[0]
+         fmla v19.4s, v7.4s, v1.s[0]
+         5:
+         stp q16, q17, [$0]
+         stp q18, q19, [$0, #32]"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt), "=&r"(groups)
+            : "r"(params), "r"(ab_ptr)
+            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "cc", "memory" : "volatile")
+  end
+
   def self.gemm_1x4_f32_neon(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -834,6 +1059,110 @@ module SIMD::ARM::NEONLinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ld), "=&r"(pcnt), "=&r"(groups)
             : "r"(params), "r"(ab_ptr)
             : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory" : "volatile")
+  end
+
+  # One row by 16 columns, the f64 form of `gemm_1x32_f32_neon`: eight
+  # accumulators, two k values per `ldr q` of the A row.
+  def self.gemm_1x16_f64_neon(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    groups = 0_u64
+    asm("ldr $0, [$5, #0]
+         ldr $1, [$5, #16]
+         ldr $2, [$5, #24]
+         ldr $3, [$5, #48]
+         movi v16.2d, #0
+         movi v17.2d, #0
+         movi v18.2d, #0
+         movi v19.2d, #0
+         movi v20.2d, #0
+         movi v21.2d, #0
+         movi v22.2d, #0
+         movi v23.2d, #0
+         lsr $4, $3, #1
+         cbz $4, 2f
+         1:
+         ldr q0, [$0], #16
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         ldp q1, q2, [$1, #64]
+         ldp q3, q24, [$1, #96]
+         add $1, $1, $2
+         fmla v16.2d, v4.2d, v0.d[0]
+         fmla v17.2d, v5.2d, v0.d[0]
+         fmla v18.2d, v6.2d, v0.d[0]
+         fmla v19.2d, v7.2d, v0.d[0]
+         fmla v20.2d, v1.2d, v0.d[0]
+         fmla v21.2d, v2.2d, v0.d[0]
+         fmla v22.2d, v3.2d, v0.d[0]
+         fmla v23.2d, v24.2d, v0.d[0]
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         ldp q1, q2, [$1, #64]
+         ldp q3, q24, [$1, #96]
+         add $1, $1, $2
+         fmla v16.2d, v4.2d, v0.d[1]
+         fmla v17.2d, v5.2d, v0.d[1]
+         fmla v18.2d, v6.2d, v0.d[1]
+         fmla v19.2d, v7.2d, v0.d[1]
+         fmla v20.2d, v1.2d, v0.d[1]
+         fmla v21.2d, v2.2d, v0.d[1]
+         fmla v22.2d, v3.2d, v0.d[1]
+         fmla v23.2d, v24.2d, v0.d[1]
+         subs $4, $4, #1
+         b.ne 1b
+         2:
+         tbz $3, #0, 4f
+         ldr d0, [$0], #8
+         ldp q4, q5, [$1]
+         ldp q6, q7, [$1, #32]
+         ldp q1, q2, [$1, #64]
+         ldp q3, q24, [$1, #96]
+         add $1, $1, $2
+         fmla v16.2d, v4.2d, v0.d[0]
+         fmla v17.2d, v5.2d, v0.d[0]
+         fmla v18.2d, v6.2d, v0.d[0]
+         fmla v19.2d, v7.2d, v0.d[0]
+         fmla v20.2d, v1.2d, v0.d[0]
+         fmla v21.2d, v2.2d, v0.d[0]
+         fmla v22.2d, v3.2d, v0.d[0]
+         fmla v23.2d, v24.2d, v0.d[0]
+         4:
+         ldr d0, [$6, #0]
+         fmul v16.2d, v16.2d, v0.d[0]
+         fmul v17.2d, v17.2d, v0.d[0]
+         fmul v18.2d, v18.2d, v0.d[0]
+         fmul v19.2d, v19.2d, v0.d[0]
+         fmul v20.2d, v20.2d, v0.d[0]
+         fmul v21.2d, v21.2d, v0.d[0]
+         fmul v22.2d, v22.2d, v0.d[0]
+         fmul v23.2d, v23.2d, v0.d[0]
+         ldr $0, [$5, #32]
+         ldr $3, [$5, #56]
+         cbz $3, 5f
+         ldr d1, [$6, #8]
+         ldp q4, q5, [$0]
+         ldp q6, q7, [$0, #32]
+         ldp q2, q3, [$0, #64]
+         ldp q24, q25, [$0, #96]
+         fmla v16.2d, v4.2d, v1.d[0]
+         fmla v17.2d, v5.2d, v1.d[0]
+         fmla v18.2d, v6.2d, v1.d[0]
+         fmla v19.2d, v7.2d, v1.d[0]
+         fmla v20.2d, v2.2d, v1.d[0]
+         fmla v21.2d, v3.2d, v1.d[0]
+         fmla v22.2d, v24.2d, v1.d[0]
+         fmla v23.2d, v25.2d, v1.d[0]
+         5:
+         stp q16, q17, [$0]
+         stp q18, q19, [$0, #32]
+         stp q20, q21, [$0, #64]
+         stp q22, q23, [$0, #96]"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt), "=&r"(groups)
+            : "r"(params), "r"(ab_ptr)
+            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "cc", "memory" : "volatile")
   end
 
   def self.gemm_1x2_f64_neon(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
