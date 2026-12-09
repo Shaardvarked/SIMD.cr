@@ -1082,7 +1082,7 @@ end
 # AVX-512F from 16 elements, AVX2 from 8 and SSE2 from 4; its quantize pass
 # runs every tier from 16. On AArch64 Auto chooses by length first: FEAT_I8MM
 # (`usdot`: dot_u8_i8, gemv), else FEAT_DotProd (`sdot`: dot_i8_i8, and
-# dot_u8_i8 and gemv with a bias) from 64 bytes (gemv: 24 columns), else the
+# dot_u8_i8 and gemv with a bias) from 32 bytes (gemv: 24 columns), else the
 # widening NEON kernel from 16 bytes (fall-through); the max-abs pass runs NEON from 4 elements, the quantize
 # pass and dequantize from 16. The quantize pass and dequantize report how
 # many elements they handled; the dot kernels and the max-abs pass return a
@@ -1147,11 +1147,11 @@ private def quant_rows : Array(ExplicitTier::OpRow)
   dotprod = -> { SIMD::CPU.dotprod? }
   u8i8 = [{"neon_i8mm", i8mm}, {"neon_dotprod", dotprod}]
   [
-    ExplicitTier::OpRow.new("Quant.dot_u8_i8", quant_dot_rungs(u8i8, 64, 64, 16), ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTier::OpRow.new("Quant.dot_u8_i8", quant_dot_rungs(u8i8, 64, 32, 16), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.dot_u8_i8(quant_u8(n), quant_i8(n), backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
-    ExplicitTier::OpRow.new("Quant.dot_i8_i8", quant_dot_rungs([{"neon_dotprod", dotprod}], 64, 64, 16), ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTier::OpRow.new("Quant.dot_i8_i8", quant_dot_rungs([{"neon_dotprod", dotprod}], 64, 32, 16), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.dot_i8_i8(quant_i8(n), quant_i8(n, 59), backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
