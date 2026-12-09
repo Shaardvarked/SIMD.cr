@@ -21,6 +21,7 @@ require "./simd/backends/scalar/byte_search"
   require "./simd/backends/arm/neon/byte_search"
   require "./simd/backends/arm/neon/numeric"
   require "./simd/backends/arm/neon/packed_masks"
+  require "./simd/backends/arm/sve/byte_search"
 {% end %}
 
 module SIMD
@@ -65,6 +66,51 @@ module SIMD
   @[AlwaysInline]
   private def self.sse41_rung?(selected : Backend, backend : Backend) : Bool
     selected.sse2? && CPU.tier(backend) >= 2 && CPU.sse41?
+  end
+
+  # :nodoc: Whether a call whose selection is the NEON family runs the
+  # operation's SVE2 kernel instead, on a CPU with SVE2 (docs/PLAN.md D12):
+  # explicit `SVE` at every length, `Auto` from `high`, where it measured
+  # faster than NEON. Tested inside the NEON branch, so `Auto` below `high`
+  # pays one compare.
+  @[AlwaysInline]
+  private def self.sve2_over_neon?(backend : Backend, n : Int32, high : Int32) : Bool
+    {% if flag?(:aarch64) %}
+      (backend.auto? ? n >= high : CPU.tier(backend) >= 2) && CPU.sve2?
+    {% else %}
+      false
+    {% end %}
+  end
+
+  # :nodoc: Whether `Auto`'s Scalar selection (below 16 bytes) runs the SVE2
+  # kernel instead, on a CPU with SVE2: from `low`, where it measured faster
+  # than the scalar code (the NEON kernels' own below 16 bytes).
+  @[AlwaysInline]
+  private def self.sve2_over_scalar?(backend : Backend, n : Int32, low : Int32) : Bool
+    {% if flag?(:aarch64) %}
+      backend.auto? && n >= low && CPU.sve2?
+    {% else %}
+      false
+    {% end %}
+  end
+
+  # :nodoc: Both tests, by the selection `CPU.resolve` returned.
+  @[AlwaysInline]
+  private def self.sve2_rung?(selected : Backend, backend : Backend, n : Int32, low : Int32, high : Int32) : Bool
+    selected.neon? ? sve2_over_neon?(backend, n, high) : sve2_over_scalar?(backend, n, low)
+  end
+
+  # :nodoc: `trace_resolve` for find_any2, find_any3 and find_any_of up to 16
+  # unique needles, which run their SVE2 kernel where `sve2_rung?` holds and
+  # their family's kernel otherwise.
+  @[NoInline]
+  private def self.trace_resolve_sve2(op : String, n : Int32, backend : Backend, minimum : Int32, low : Int32, high : Int32) : Nil
+    selected = CPU.resolve(backend, n, minimum)
+    if sve2_rung?(selected, backend, n, low, high)
+      CPU.trace_dispatch(op, n, backend, "sve2")
+    else
+      trace_resolved(op, n, backend, selected)
+    end
   end
 
   # :nodoc: `trace_resolve` for an operation whose SSE2 family runs its

@@ -1398,14 +1398,39 @@ hardware (Graviton3: 256-bit) is unmeasured until the owner provides one.
   one shape worth measuring (per-block cost at 64 to 4,096 bytes on N2 and
   V3). The fixed 64-byte block is not vector-length agnostic. Explicit `SVE`
   runs the NEON classifier.
-- **B15 (Track 1): no SVE rung, not measured.** The element-wise arithmetic
-  is the shape S1 dropped. Two candidates are worth measuring on N2 and V3:
-  the packed masks, since an SVE byte predicate stored to memory is the
-  library's LSB-first one-bit-per-byte format (`pack_mask`,
-  `range_mask_packed`, `unpack_mask` and `select_mask_packed` with `ldr`/`str`
-  of a predicate and `sel`, at 16 to 4,096 bytes), and `find_any_of` and
-  `find_any2` to `find_any4`, which SVE2's `MATCH` tests against up to 16
-  needles per segment. Explicit `SVE` runs the NEON kernels.
+- **B15 (Track 1): an SVE2 rung for the byte-set searches (built
+  2026-12-09); the rest not measured.** `find_any2`, `find_any3` and
+  `find_any_of` up to 16 unique needles run one SVE2 `MATCH` kernel
+  (`backends/arm/sve/byte_search.cr`): explicit `SVE` at every length,
+  `Auto` inside measured windows. Alone, the kernel beat NEON's at every
+  length and needle count on N2 and V3 (spike run 48229027330,
+  `tools/probes/sve/byte_search_spike.cr`), but through the public API three
+  costs showed, each found by an A/B against `main`: a needle table built in
+  memory per call (the first version took up to 3.5 times `main`'s time at
+  1 byte, and passing the needles in two general registers instead brought
+  that to 1.7, most likely a store-to-load forwarding stall gone); the
+  kernel's setup before its first compare, so it now tests the first vector
+  before anything else; and the SVE2 test itself, which, placed before the
+  family `case`, added about ten instructions to every NEON call (1.1 to
+  1.2 times `main`'s time outside the windows on N2), so it now sits inside the
+  NEON branch (`n >= high`) and the Scalar branch (`n >= low`). An
+  out-of-line SVE2 call still loses to NEON's inlined loop over one to four
+  16-byte vectors, and to the scalar loop below 6 bytes, so with two to four
+  needles `Auto` takes it from 6 to 15 bytes and from 96 (two), 80 (three)
+  or 56 (four) bytes; with five to 16 from 4 bytes. Inside the windows it
+  took 0.40-0.88 of `main`'s time from 6 to 15 bytes and 0.29-0.44 from
+  4 KiB; outside them, where `Auto` runs `main`'s kernels, N2 read 0.96-1.08
+  and V3 up to 1.26, partly code placement and partly `find_any2` and
+  `find_any3` no longer being inlined into their callers
+  (`docs/BENCHMARKS.md`). With more than 16 needles NEON's verified nibble
+  kernel runs. The packed masks remain a candidate: an SVE byte predicate
+  stored to memory is the library's LSB-first one-bit-per-byte format
+  (`pack_mask`, `range_mask_packed`, `unpack_mask` and `select_mask_packed`
+  with `ldr`/`str` of a predicate and `sel`, at 16 to 4,096 bytes). The
+  single-byte scans (`find_byte`, `count_byte`, `first_non_ascii`,
+  `first_mismatch`) are another: the spike's gain from 64 bytes came mostly
+  from four vectors per iteration and the predicated tail, not from `MATCH`.
+  Explicit `SVE` runs the NEON kernels for the rest of Track 1.
 - **B16 (compile_family): no SVE rung.** `compile_family` emits no SVE
   kernels, and adding them means a new lowering backend. The one shape worth
   measuring is `count_match`/`any_match`, with a compare into a predicate,

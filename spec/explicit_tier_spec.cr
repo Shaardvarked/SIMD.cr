@@ -1351,8 +1351,10 @@ end
 # CPU has the feature, and find_any_of's nibble paths have only an SSSE3
 # kernel there; SSSE3 and SSE4.1 belong to SSE41's tier (D4). count_byte_class
 # runs an AVX2+POPCNT kernel from 4,096 bytes for every class but ASCII
-# digits. Track 1 has no AVX-512 or SVE kernel, so AVX512 runs AVX2's and SVE
-# NEON's. Every kernel finishes its own tail and none returns a processed
+# digits. find_any2, find_any3 and find_any_of up to 16 unique needles run an
+# SVE2 kernel (`sve2`, SVE's tier) where the CPU has SVE2: explicit SVE at
+# every length, Auto inside the windows `track1_rungs` takes. Track 1 has no AVX-512 kernel and no other SVE one, so AVX512
+# runs AVX2's and SVE NEON's. Every kernel finishes its own tail and none returns a processed
 # count, so no event carries `done`; `w` is the kernel's vector in elements.
 # A call that delegates to another public operation reports as that one
 # (equal_bytes? as first_mismatch, less_mask as greater_mask,
@@ -1362,10 +1364,23 @@ end
 # their own kernels under the same ceiling.
 private TRACK1_BYTES = Bytes.new(8192) { |i| (i &* 37 &+ 11).to_u8! }
 
-private def track1_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = true, tier2 : {String, Proc(Bool)}? = nil, auto_floor : Int32 = 0) : Array(ExplicitTier::Rung)
+# `sve2` is Auto's SVE2 window pair `{low, high}`: from `low` to `min - 1`
+# and from `high` (one window from `low` where they are equal); explicit SVE
+# takes the kernel at every length either way.
+private def track1_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = true, tier2 : {String, Proc(Bool)}? = nil, auto_floor : Int32 = 0, sve2 : {Int32, Int32}? = nil) : Array(ExplicitTier::Rung)
   sse_min = Math.max(min, auto_floor)
   sse_max = SIMD::CPU.features.avx2? ? 2 * min - 1 : nil
-  rungs = [ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 2 * min, auto_min: Math.max(2 * min, auto_floor))]
+  rungs = [] of ExplicitTier::Rung
+  if windows = sve2
+    low, high = windows
+    if low == high
+      rungs << ExplicitTier::Rung.new("sve2", 2, -> { SIMD::CPU.sve2? }, min, auto_min: low)
+    else
+      rungs << ExplicitTier::Rung.new("sve2", 2, -> { SIMD::CPU.sve2? }, min, auto_min: low, auto_max: min - 1)
+      rungs << ExplicitTier::Rung.new("sve2", 2, -> { SIMD::CPU.sve2? }, min, auto_min: high)
+    end
+  end
+  rungs << ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 2 * min, auto_min: Math.max(2 * min, auto_floor))
   if tier2
     rungs << ExplicitTier::Rung.new(tier2[0], 2, tier2[1], min, auto_min: sse_min, auto_max: sse_max)
   end
@@ -1387,12 +1402,18 @@ private def track1_byte_rows : Array(ExplicitTier::OpRow)
   bytes = track1_rungs(16)
   ssse3 = {"ssse3", -> { SIMD::CPU.ssse3? }}
   nibble = track1_rungs(16, sse2: false, tier2: ssse3)
+  # Auto's SVE2 windows (docs/API.md section 3): two to four needles from 6
+  # to 15 bytes and from 96 (two), 80 (three) or 56 (four); five to 16 from 4.
+  any2 = track1_rungs(16, sve2: {6, 96})
+  any3 = track1_rungs(16, sve2: {6, 80})
+  any4 = track1_rungs(16, sve2: {6, 56})
+  match_nibble = track1_rungs(16, sse2: false, tier2: ssse3, sve2: {4, 4})
   rows = [
     track1_row("SIMD.find_byte", bytes) { |n, backend| SIMD.find_byte(TRACK1_BYTES[0, n], 0x00_u8, backend: backend); nil },
     track1_row("SIMD.count_byte", bytes) { |n, backend| SIMD.count_byte(TRACK1_BYTES[0, n], 0x30_u8, backend: backend); nil },
     track1_row("SIMD.first_non_ascii", bytes) { |n, backend| SIMD.first_non_ascii(Bytes.new(n, 0x41_u8), backend: backend); nil },
-    track1_row("SIMD.find_any2", bytes) { |n, backend| SIMD.find_any2(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, backend: backend); nil },
-    track1_row("SIMD.find_any3", bytes) { |n, backend| SIMD.find_any3(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, 0x02_u8, backend: backend); nil },
+    track1_row("SIMD.find_any2", any2) { |n, backend| SIMD.find_any2(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, backend: backend); nil },
+    track1_row("SIMD.find_any3", any3) { |n, backend| SIMD.find_any3(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, 0x02_u8, backend: backend); nil },
     track1_row("SIMD.first_mismatch", bytes) { |n, backend| SIMD.first_mismatch(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
     track1_row("SIMD.first_mismatch", bytes) { |n, backend| SIMD.equal_bytes?(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
     # find_byte_range returns nil before selecting on empty input.
@@ -1401,10 +1422,13 @@ private def track1_byte_rows : Array(ExplicitTier::OpRow)
     track1_row("SIMD.xor!", bytes) { |n, backend| SIMD.xor!(Bytes.new(n), 0x5A_u8, backend: backend); nil },
     # find_any_of returns nil before selecting on an empty haystack. Four
     # unique needles run the four-needle kernels; five to eight the exact
-    # nibble kernels, nine or more the verified ones.
-    track1_row("SIMD.find_any_of", bytes, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes[1, 2, 3, 4], backend: backend); nil },
-    track1_row("SIMD.find_any_of", nibble, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes[1, 2, 3, 4, 5, 6], backend: backend); nil },
-    track1_row("SIMD.find_any_of", nibble, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes.new(12) { |i| (i &* 7 &+ 1).to_u8 }, backend: backend); nil },
+    # nibble kernels, nine or more the verified ones. SVE2's MATCH kernel
+    # takes up to 16; with 20, explicit SVE runs NEON's verified kernel.
+    track1_row("SIMD.find_any_of", any4, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes[1, 2, 3, 4], backend: backend); nil },
+    track1_row("SIMD.find_any_of", match_nibble, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes[1, 2, 3, 4, 5, 6], backend: backend); nil },
+    track1_row("SIMD.find_any_of", match_nibble, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes.new(12) { |i| (i &* 7 &+ 1).to_u8 }, backend: backend); nil },
+    track1_row("SIMD.find_any_of", match_nibble, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes.new(16) { |i| (i &* 7 &+ 1).to_u8 }, backend: backend); nil },
+    track1_row("SIMD.find_any_of", nibble, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes.new(20) { |i| (i &* 7 &+ 1).to_u8 }, backend: backend); nil },
   ]
   SIMD::ByteClass.each do |byte_class|
     rows << track1_row("SIMD.find_byte_class", bytes) { |n, backend| SIMD.find_byte_class(TRACK1_BYTES[0, n], byte_class, backend: backend); nil }

@@ -412,6 +412,85 @@ elements, slowed by up to 1.9 times (21.1 to 40.0 ns at 3 elements on a V3),
 hence the 16-element threshold. S1 also measured SVE kernels for softmax's
 other four passes; none beat NEON, and PLAN.md D12 records the numbers.
 
+## SVE2 `MATCH` byte-set search on CI's Neoverse runners (B15)
+
+GitHub's `ubuntu-24.04-arm` runners again (Neoverse N2 or V3, 128-bit SVE2),
+Crystal latest, `--release`. *Before* is `main` at `4d0ada8`; *after* runs
+the SVE2 `MATCH` kernel (`src/simd/backends/arm/sve/byte_search.cr`) inside
+`Auto`'s windows: two to four needles from 6 to 15 bytes and from 96 (two),
+80 (three) or 56 (four) bytes, five to 16 needles from 4 bytes
+([PLAN.md](PLAN.md) D12). Each call goes through the public API with
+`Auto`, on lowercase text with spaces that holds no needle, so it scans the
+whole input: `find_any2` with `"` and `\`, `find_any3` adding `\n`, and
+`find_any_of` with 4 (adding `\r`), 8 (`{}[]:,"\`) or 16 (adding
+`\n\t\r/<>=;`) needles. In each of ten jobs (run 48232131729: eight N2, two
+V3) the two builds ran alternately, five times each, and every run printed
+the median of nine timed loops; a cell is the median of those, pooled across
+the jobs of one CPU, in ns per call, *before → after (ratio)*. The program
+and workflow are on the `scratch/sve-byte-search` branch (commit `80bb4bf`),
+which never lands.
+
+Neoverse N2:
+
+| Bytes | `find_any2` | `find_any3` | `find_any_of`, 4 | `find_any_of`, 8 | `find_any_of`, 16 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 3.6 → 3.8 (1.07) | 5.3 → 5.3 (1.00) | 5.7 → 5.8 (1.02) | 19.6 → 19.7 (1.01) | 41.3 → 41.1 (0.99) |
+| 6 | 5.2 → 4.4 (0.85) | 7.6 → 5.6 (0.74) | 7.8 → 6.2 (0.79) | 20.8 → 18.1 (0.87) | 42.8 → 27.8 (0.65) |
+| 8 | 6.1 → 4.4 (0.72) | 8.9 → 5.6 (0.63) | 9.4 → 6.2 (0.66) | 21.8 → 18.1 (0.83) | 43.7 → 27.8 (0.64) |
+| 15 | 9.8 → 4.4 (0.45) | 13.2 → 5.6 (0.42) | 14.4 → 6.2 (0.43) | 25.1 → 18.1 (0.72) | 47.2 → 27.7 (0.59) |
+| 16 | 3.8 → 3.8 (1.00) | 5.3 → 5.1 (0.96) | 5.9 → 6.3 (1.07) | 23.9 → 18.4 (0.77) | 44.2 → 28.3 (0.64) |
+| 64 | 6.0 → 6.0 (1.00) | 7.8 → 7.9 (1.01) | 9.1 → 8.3 (0.90) | 26.6 → 20.5 (0.77) | 46.7 → 29.9 (0.64) |
+| 128 | 9.2 → 8.4 (0.91) | 11.5 → 9.4 (0.82) | 13.5 → 10.0 (0.74) | 30.9 → 22.3 (0.72) | 50.5 → 31.9 (0.63) |
+| 256 | 16.6 → 12.4 (0.75) | 20.3 → 13.4 (0.66) | 24.3 → 13.5 (0.56) | 40.4 → 26.3 (0.65) | 60.6 → 35.5 (0.59) |
+| 1,024 | 65.6 → 31.6 (0.48) | 72.3 → 32.7 (0.45) | 87.8 → 32.9 (0.37) | 96.9 → 45.3 (0.47) | 116.2 → 54.8 (0.47) |
+| 4,096 | 262.4 → 110.5 (0.42) | 280.8 → 111.4 (0.40) | 342.7 → 112.1 (0.33) | 323.6 → 124.2 (0.38) | 339.7 → 133.8 (0.39) |
+| 65,536 | 4203.9 → 1738.9 (0.41) | 4457.2 → 1770.2 (0.40) | 5458.8 → 1778.0 (0.33) | 4860.8 → 1776.4 (0.37) | 4850.7 → 1802.4 (0.37) |
+
+Neoverse V3:
+
+| Bytes | `find_any2` | `find_any3` | `find_any_of`, 4 | `find_any_of`, 8 | `find_any_of`, 16 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 2.8 → 2.8 (1.00) | 3.4 → 3.8 (1.12) | 4.0 → 4.7 (1.19) | 18.2 → 17.7 (0.97) | 36.1 → 36.4 (1.01) |
+| 6 | 4.1 → 3.1 (0.77) | 4.6 → 4.1 (0.88) | 5.3 → 4.1 (0.77) | 18.8 → 11.5 (0.61) | 37.2 → 20.0 (0.54) |
+| 8 | 4.7 → 3.1 (0.67) | 5.5 → 4.1 (0.74) | 6.3 → 4.1 (0.64) | 19.5 → 11.5 (0.59) | 37.9 → 20.1 (0.53) |
+| 15 | 6.9 → 3.1 (0.45) | 8.5 → 4.1 (0.48) | 10.3 → 4.1 (0.40) | 21.6 → 11.5 (0.53) | 40.5 → 20.0 (0.50) |
+| 16 | 3.1 → 3.5 (1.10) | 3.5 → 4.1 (1.18) | 4.2 → 4.1 (0.97) | 24.8 → 11.9 (0.48) | 37.2 → 20.2 (0.54) |
+| 64 | 4.4 → 4.7 (1.07) | 5.3 → 5.3 (1.00) | 6.3 → 5.3 (0.84) | 26.6 → 12.9 (0.48) | 38.2 → 21.5 (0.56) |
+| 128 | 6.7 → 5.7 (0.86) | 9.4 → 6.4 (0.68) | 12.0 → 6.6 (0.55) | 29.7 → 14.5 (0.49) | 40.5 → 23.0 (0.57) |
+| 256 | 12.9 → 9.8 (0.76) | 18.1 → 10.1 (0.56) | 23.4 → 10.4 (0.44) | 38.5 → 17.9 (0.46) | 55.4 → 25.7 (0.46) |
+| 1,024 | 57.5 → 30.0 (0.52) | 70.8 → 30.7 (0.43) | 91.0 → 30.8 (0.34) | 91.1 → 39.2 (0.43) | 108.5 → 48.5 (0.45) |
+| 4,096 | 246.4 → 108.4 (0.44) | 281.4 → 109.3 (0.39) | 361.8 → 109.2 (0.30) | 301.9 → 117.8 (0.39) | 319.0 → 127.1 (0.40) |
+| 65,536 | 4033.3 → 1682.6 (0.42) | 4492.3 → 1681.1 (0.37) | 5774.0 → 1682.7 (0.29) | 4513.5 → 1693.6 (0.38) | 4532.6 → 1705.8 (0.38) |
+
+Inside the windows the SVE2 kernel took 0.40-0.88 of *before*'s time from 6
+to 15 bytes with two to four needles, where *before* ran scalar code, and
+0.29-0.44 from 4 KiB. With five to 16 needles it took 0.37-0.95 from 5 bytes
+on N2 and 0.37-0.68 on V3, against NEON's nibble kernels and, below 16
+bytes, the scalar bitmap.
+
+Outside the windows *after* runs *before*'s kernels (the run also measured
+1 and 5 bytes). On N2 those cells read 0.96-1.08; on V3, 0.97-1.26 from 1 to
+5 bytes and 0.94-1.18 from 16 bytes to each upper bound. Part of that is code
+placement: `find_byte`, which this change leaves alone, measured 0.94-1.22
+on N2 and 1.00-1.56 on V3 in the same builds. Part is structural: with the
+SVE2 call sites added, LLVM no longer inlines `find_any2` and `find_any3`
+into their callers, as it did on `main`, so each of their calls pays a
+function call. Neither explains `find_any_of` with four needles on V3 at 1
+to 5 bytes (1.10-1.26, up to 1.2 ns), whose dispatcher was out of line on
+`main` too and gains one compare there. `find_any_of` with 20 needles, which
+still runs NEON's verified kernel, read 0.98-1.01.
+
+The windows come from a run at finer lengths (run 48230811917). From 16 bytes
+to the upper bound, NEON's inlined loop, one to a few 16-byte vectors per
+call, beat the out-of-line SVE2 call; below 6 bytes the scalar loop did.
+Earlier versions of the change, each measured against `main` the same way,
+are in PLAN.md D12: a needle table built in memory per call, and the SVE2
+test placed ahead of the family switch, each cost more than the kernel
+gained at short lengths. Alone, timed with the needle table built once
+(`tools/probes/sve/byte_search_spike.cr`, run 48229027330), the kernels beat
+the NEON kernels at every length from 1 byte to 64 KiB and every needle
+count from 2 to 16 on both CPUs.
+
 ## SME `fmopa` gemm spike on the M5 Pro (TRIAGE P2-B2)
 
 `tools/probes/sme/gemm_f32_spike.cr` is a standalone program, not part of

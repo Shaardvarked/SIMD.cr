@@ -1,9 +1,21 @@
 # High-leverage byte-set search and slice comparison. Read-only operations
 # never extend a load beyond the supplied slices; all indices are relative.
 module SIMD
+  # `Auto`'s SVE2 windows (`sve2_over_neon?`, `sve2_over_scalar?`), where the SVE2 kernel measured
+  # faster than what `Auto` ran before on Neoverse N2 and V3 (docs/PLAN.md
+  # D12). Two to four needles: from `SVE2_FEW_LOW` to 15 bytes, where NEON
+  # runs scalar code, and from the operation's `HIGH`; between them NEON's
+  # inlined loop over one to a few 16-byte vectors beat the out-of-line SVE2
+  # call. Five to 16 needles: from `SVE2_MANY_LOW`.
+  private SVE2_FEW_LOW   =  6
+  private SVE2_ANY2_HIGH = 96
+  private SVE2_ANY3_HIGH = 80
+  private SVE2_ANY4_HIGH = 56
+  private SVE2_MANY_LOW  =  4
+
   # Finds the earliest byte equal to either needle, including duplicate needles.
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8, *, backend : Backend = Backend::Auto) : Int32?
-    trace_resolve("SIMD.find_any2", input.size, backend, 16) if CPU.trace?
+    trace_resolve_sve2("SIMD.find_any2", input.size, backend, 16, SVE2_FEW_LOW, SVE2_ANY2_HIGH) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .sse2?
@@ -20,11 +32,21 @@ module SIMD
       {% end %}
     when .neon?
       {% if flag?(:aarch64) %}
+        if sve2_over_neon?(backend, input.size, SVE2_ANY2_HIGH)
+          word = first.to_u64 | second.to_u64 &* 0x0101_0101_0101_0100_u64
+          return ARM::SVE.find_any_match(input, word, word)
+        end
         ARM::NEON.find_any2(input, first, second)
       {% else %}
         Scalar.find_any2(input, first, second)
       {% end %}
     else
+      {% if flag?(:aarch64) %}
+        if sve2_over_scalar?(backend, input.size, SVE2_FEW_LOW)
+          word = first.to_u64 | second.to_u64 &* 0x0101_0101_0101_0100_u64
+          return ARM::SVE.find_any_match(input, word, word)
+        end
+      {% end %}
       Scalar.find_any2(input, first, second)
     end
   end
@@ -38,7 +60,7 @@ module SIMD
 
   # Finds the earliest byte equal to any of three needles.
   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8, *, backend : Backend = Backend::Auto) : Int32?
-    trace_resolve("SIMD.find_any3", input.size, backend, 16) if CPU.trace?
+    trace_resolve_sve2("SIMD.find_any3", input.size, backend, 16, SVE2_FEW_LOW, SVE2_ANY3_HIGH) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .sse2?
@@ -55,11 +77,21 @@ module SIMD
       {% end %}
     when .neon?
       {% if flag?(:aarch64) %}
+        if sve2_over_neon?(backend, input.size, SVE2_ANY3_HIGH)
+          word = first.to_u64 | second.to_u64 << 8 | third.to_u64 &* 0x0101_0101_0101_0000_u64
+          return ARM::SVE.find_any_match(input, word, word)
+        end
         ARM::NEON.find_any3(input, first, second, third)
       {% else %}
         Scalar.find_any3(input, first, second, third)
       {% end %}
     else
+      {% if flag?(:aarch64) %}
+        if sve2_over_scalar?(backend, input.size, SVE2_FEW_LOW)
+          word = first.to_u64 | second.to_u64 << 8 | third.to_u64 &* 0x0101_0101_0101_0000_u64
+          return ARM::SVE.find_any_match(input, word, word)
+        end
+      {% end %}
       Scalar.find_any3(input, first, second, third)
     end
   end
@@ -315,7 +347,7 @@ module SIMD
 
   # :nodoc:
   private def self.find_any4_dispatch(haystack : Bytes, n0 : UInt8, n1 : UInt8, n2 : UInt8, n3 : UInt8, backend : Backend) : Int32?
-    trace_resolve("SIMD.find_any_of", haystack.size, backend, 16) if CPU.trace?
+    trace_resolve_sve2("SIMD.find_any_of", haystack.size, backend, 16, SVE2_FEW_LOW, SVE2_ANY4_HIGH) if CPU.trace?
     selected = CPU.resolve(backend, haystack.size, 16)
     case selected
     when .sse2?
@@ -332,11 +364,21 @@ module SIMD
       {% end %}
     when .neon?
       {% if flag?(:aarch64) %}
+        if sve2_over_neon?(backend, haystack.size, SVE2_ANY4_HIGH)
+          word = n0.to_u64 | n1.to_u64 << 8 | n2.to_u64 << 16 | n3.to_u64 &* 0x0101_0101_0100_0000_u64
+          return ARM::SVE.find_any_match(haystack, word, word)
+        end
         ARM::NEON.find_any4(haystack, n0, n1, n2, n3)
       {% else %}
         Scalar.find_any4(haystack, n0, n1, n2, n3)
       {% end %}
     else
+      {% if flag?(:aarch64) %}
+        if sve2_over_scalar?(backend, haystack.size, SVE2_FEW_LOW)
+          word = n0.to_u64 | n1.to_u64 << 8 | n2.to_u64 << 16 | n3.to_u64 &* 0x0101_0101_0100_0000_u64
+          return ARM::SVE.find_any_match(haystack, word, word)
+        end
+      {% end %}
       Scalar.find_any4(haystack, n0, n1, n2, n3)
     end
   end
@@ -356,14 +398,14 @@ module SIMD
     end
 
     bitmap = StaticArray(UInt64, 4).new(0_u64)
-    uniq = StaticArray(UInt8, 8).new(0_u8)
+    uniq = StaticArray(UInt8, 16).new(0_u8)
     uniq_count = 0
     needles.each do |b|
       word_idx = (b >> 6).to_i32
       bit = 1_u64 << (b & 63)
       if (bitmap.unsafe_fetch(word_idx) & bit) == 0_u64
         bitmap[word_idx] |= bit
-        uniq[uniq_count] = b if uniq_count < 8
+        uniq[uniq_count] = b if uniq_count < 16
         uniq_count += 1
       end
     end
@@ -375,6 +417,16 @@ module SIMD
       return find_any4_dispatch(haystack, uniq[0], uniq[1], uniq[2], uniq[3], backend)
     end
     return 0 if uniq_count == 256
+
+    {% if flag?(:aarch64) %}
+      # SVE2's MATCH table holds up to 16 needles; more run NEON's verified
+      # nibble kernel.
+      if uniq_count <= 16 && sve2_rung?(CPU.resolve(backend, haystack.size, 16), backend, haystack.size, SVE2_MANY_LOW, SVE2_MANY_LOW)
+        trace_resolve_sve2("SIMD.find_any_of", haystack.size, backend, 16, SVE2_MANY_LOW, SVE2_MANY_LOW) if CPU.trace?
+        lo, hi = ARM::SVE.needle_words(uniq.to_unsafe, uniq_count)
+        return ARM::SVE.find_any_match(haystack, lo, hi)
+      end
+    {% end %}
 
     trace_resolve_ssse3("SIMD.find_any_of", haystack.size, backend, 16, "scalar") if CPU.trace?
     selected = CPU.resolve(backend, haystack.size, 16)
