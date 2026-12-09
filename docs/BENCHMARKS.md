@@ -1285,6 +1285,44 @@ to 3.1 ns on 24 bytes. Building them in registers instead of in
 stack arrays was measured and dropped: on the M5 Pro the bitmap took 7.5 ns
 instead of 3.8 and the tables 5.0 instead of 3.2.
 
+## NEON verified nibble kernel: no scalar tail
+
+`find_any_of` with more than eight distinct needles runs a verified nibble
+kernel: the tables flag candidate bytes and each candidate is checked against
+the bitmap. NEON's ran 16-byte blocks and then the last 1 to 15 bytes in a
+scalar loop. It now runs its loop over the blocks before the one ending at
+the input's end and takes that block last (label 3), rescanning bytes already
+checked; candidates there that already failed the bitmap fail again. A first
+version clamped the offset inside the loop (`cmp`, `csel`), as the exact
+kernel's short-input path does, and took 1.42-1.76 of its time from 1 KiB:
+the clamp lengthened the loop's dependency chain on the offset.
+
+M5 Pro, `Auto`, on the 20-letter input of the sections above with 9 needles
+(whitespace and `{}[]:`) and 12 (those, `,`, `"` and `\`). *Before* is
+`3a3263b` (the change above) and *after* this change, built locally with
+Crystal 1.22.2 and run alternately five times each, each run the median of
+nine timed loops; *before* in ns per call in parentheses:
+
+| Bytes | 9 needles | 12 needles |
+| ---: | ---: | ---: |
+| 16 | 1.01 (12.6) | 1.00 (17.7) |
+| 17 | 0.95 (13.6) | 0.96 (18.3) |
+| 24 | 0.92 (14.2) | 0.86 (19.2) |
+| 31 | 0.74 (17.4) | 0.76 (22.1) |
+| 32 | 0.93 (14.3) | 0.96 (18.2) |
+| 40 | 0.85 (15.7) | 0.83 (19.4) |
+| 48 | 0.94 (14.3) | 0.89 (18.7) |
+| 63 | 0.80 (17.4) | 0.77 (22.3) |
+| 64 | 1.03 (13.7) | 0.90 (19.3) |
+| 100 | 0.98 (15.2) | 0.90 (19.8) |
+| 127 | 0.77 (19.1) | 0.80 (22.9) |
+| 256 | 1.00 (17.3) | 0.91 (21.7) |
+| 1,024 | 0.99 (31.4) | 0.98 (36.2) |
+| 4,096 | 1.01 (114.2) | 0.97 (121.8) |
+
+Where the scalar loop ran, at 17 to 127 bytes off a multiple of 16, the
+kernel took 0.74-0.98 of its time; at multiples of 16 0.89-1.03.
+
 ## SME `fmopa` gemm spike on the M5 Pro (TRIAGE P2-B2)
 
 `tools/probes/sme/gemm_f32_spike.cr` is a standalone program, not part of
