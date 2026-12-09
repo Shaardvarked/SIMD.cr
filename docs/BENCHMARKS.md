@@ -1323,6 +1323,92 @@ nine timed loops; *before* in ns per call in parentheses:
 Where the scalar loop ran, at 17 to 127 bytes off a multiple of 16, the
 kernel took 0.74-0.98 of its time; at multiples of 16 0.89-1.03.
 
+## `SIMD::ByteSet`: `find_any_of`'s tables built once
+
+Two sections up, building its tables took most of a short `find_any_of`
+call: the deduplicated needles, a 256-bit bitmap and, with five or more
+distinct needles, two 16-byte nibble tables, on every call. A
+`SIMD::ByteSet` builds them once, and `find_any_of(haystack, set)` runs the
+same kernel from them.
+
+`Auto` on the 20-letter input of the previous sections (no byte matches, so
+every byte is searched), with 5 needles (`{}[]:`), 6 (`{}[]:,`), 9
+(space, tab, newline, carriage return and `{}[]:`) and 12 (those nine, `,`,
+`"` and `\`); the first two run the exact nibble kernel and the others the
+verified one. Each cell is the set's time over the needles' time, both in one
+build, the needles' ns per call in parentheses. M5 Pro: built locally with
+Crystal 1.22.2, five runs, each the median of nine timed loops. x86-64: CI
+run 48257700514, four runs on each of four Xeon 6975P-C, six Zen 4 and two
+Core i7-8700B jobs (no Zen 3 runner was assigned), the median of the jobs'
+medians.
+
+5 needles:
+
+| Bytes | M5 Pro | Xeon 6975P-C | Zen 4 | Core i7-8700B |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.44 (7.7) | 0.35 (14.2) | 0.34 (16.0) | 0.28 (31.8) |
+| 24 | 0.46 (7.8) | 0.33 (15.1) | 0.34 (16.4) | 0.33 (30.8) |
+| 32 | 0.53 (7.6) | 0.35 (14.5) | 0.32 (16.2) | 0.40 (26.0) |
+| 64 | 0.45 (7.8) | 0.31 (15.6) | 0.30 (16.9) | 0.35 (33.4) |
+| 100 | 0.51 (8.7) | 0.34 (16.9) | 0.33 (17.9) | 0.39 (32.0) |
+| 256 | 0.58 (10.6) | 0.37 (18.7) | 0.39 (19.3) | 0.45 (34.2) |
+| 1,024 | 0.99 (23.6) | 0.63 (33.3) | 0.58 (37.8) | 0.57 (47.9) |
+| 4,096 | 1.00 (93.6) | 0.87 (97.6) | 0.83 (92.5) | 0.84 (114.0) |
+
+6 needles:
+
+| Bytes | M5 Pro | Xeon 6975P-C | Zen 4 | Core i7-8700B |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.41 (8.0) | 0.32 (15.4) | 0.31 (17.6) | 0.29 (31.4) |
+| 24 | 0.39 (8.4) | 0.31 (16.2) | 0.32 (17.5) | 0.25 (39.4) |
+| 32 | 0.42 (8.4) | 0.33 (15.9) | 0.30 (17.2) | 0.34 (34.2) |
+| 64 | 0.40 (8.7) | 0.29 (16.8) | 0.29 (17.7) | 0.36 (33.1) |
+| 100 | 0.47 (9.6) | 0.31 (18.2) | 0.31 (18.6) | 0.35 (38.3) |
+| 256 | 0.56 (11.3) | 0.35 (20.5) | 0.37 (20.3) | 0.38 (43.2) |
+| 1,024 | 0.99 (23.8) | 0.60 (34.5) | 0.56 (39.2) | 0.54 (60.9) |
+| 4,096 | 1.00 (94.3) | 0.85 (99.9) | 0.81 (94.7) | 0.74 (145.9) |
+
+9 needles:
+
+| Bytes | M5 Pro | Xeon 6975P-C | Zen 4 | Core i7-8700B |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.31 (11.4) | 0.25 (20.5) | 0.25 (22.9) | 0.25 (45.4) |
+| 24 | 0.28 (11.6) | 0.28 (21.4) | 0.28 (23.6) | 0.25 (46.0) |
+| 32 | 0.29 (11.9) | 0.25 (20.6) | 0.25 (23.0) | 0.19 (45.8) |
+| 64 | 0.35 (12.5) | 0.29 (21.3) | 0.26 (23.7) | 0.23 (47.1) |
+| 100 | 0.36 (12.9) | 0.33 (22.8) | 0.31 (25.0) | 0.33 (53.7) |
+| 256 | 0.46 (15.2) | 0.35 (26.6) | 0.35 (27.0) | 0.33 (65.8) |
+| 1,024 | 0.89 (29.7) | 0.68 (50.5) | 0.51 (47.0) | 0.70 (105.6) |
+| 4,096 | 0.93 (113.5) | 0.86 (118.8) | 0.78 (108.2) | 0.73 (312.9) |
+
+12 needles:
+
+| Bytes | M5 Pro | Xeon 6975P-C | Zen 4 | Core i7-8700B |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.20 (15.4) | 0.20 (25.5) | 0.21 (27.9) | 0.20 (68.0) |
+| 24 | 0.22 (15.2) | 0.22 (26.8) | 0.23 (28.7) | 0.20 (70.2) |
+| 32 | 0.23 (15.3) | 0.21 (25.7) | 0.20 (28.5) | 0.17 (63.2) |
+| 64 | 0.25 (16.2) | 0.23 (26.5) | 0.22 (29.0) | 0.20 (61.3) |
+| 100 | 0.27 (17.8) | 0.26 (28.0) | 0.25 (30.1) | 0.24 (62.4) |
+| 256 | 0.38 (19.4) | 0.29 (31.6) | 0.29 (32.3) | 0.32 (69.5) |
+| 1,024 | 0.79 (33.3) | 0.64 (54.0) | 0.46 (52.5) | 0.59 (124.2) |
+| 4,096 | 0.91 (116.2) | 0.83 (123.4) | 0.74 (114.4) | 0.78 (365.3) |
+
+The set saves 4 ns a call (5 needles) to 12 ns (12) on the M5 Pro at 16
+bytes, 9 to 20 ns on the Xeon, 11 to 22 ns on Zen 4 and 23 to 54 ns on the
+Core i7. At 4 KiB it saves 13 to 21 ns on the Xeon, 16 to 30 ns on Zen 4 and
+18 to 85 ns on the Core i7, mostly more than at 16 bytes, which building the
+tables does not explain: both paths run the same kernel with the same
+tables. On the M5 Pro the saving is gone from 1 KiB with five or six needles.
+
+The per-call path now builds its tables with the set's code and runs the
+set's selection. Against the previous section's tip (`7c5cafc`), in the same
+runs, it took 0.80-1.00 of its time on the M5 Pro from 16 bytes to 1 KiB,
+0.92-1.01 on the Xeon and 0.95-1.01 on Zen 4. The Core i7's medians, 0.81 to
+1.23, do not separate the builds: single runs of one cell varied nearly twice
+over in both (12 needles at 1,024 bytes: 90 to 133 ns before, 94 to 169
+after).
+
 ## SME `fmopa` gemm spike on the M5 Pro (TRIAGE P2-B2)
 
 `tools/probes/sme/gemm_f32_spike.cr` is a standalone program, not part of
