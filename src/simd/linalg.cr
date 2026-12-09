@@ -716,6 +716,18 @@ module SIMD::LinAlg
         {% end %}
         j += w
       end
+      {% if flag?(:x86_64) %}
+        # AVX-512 takes a last block of two or more columns under a mask; a
+        # single column is cheaper as the scalar code below.
+        if tier == TIER_AVX512_FMA && j + 2 <= j_end
+          params[0] = a_row.address
+          params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+          params[4] = (c_row + j.to_i64).address
+          params[8] = (1_u64 << (j_end - j)) &- 1
+          SIMD::X86::LinAlg.gemm_1x16_f32_avx512_fma_mask(params, ab)
+          j = j_end
+        end
+      {% end %}
     end
 
     while j < j_end
@@ -785,6 +797,18 @@ module SIMD::LinAlg
         {% end %}
         j += w
       end
+      {% if flag?(:x86_64) %}
+        # AVX-512 takes a last block of two or more columns under a mask; a
+        # single column is cheaper as the scalar code below.
+        if tier == TIER_AVX512_FMA && j + 2 <= j_end
+          params[0] = a_row.address
+          params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+          params[4] = (c_row + j.to_i64).address
+          params[8] = (1_u64 << (j_end - j)) &- 1
+          SIMD::X86::LinAlg.gemm_1x8_f64_avx512_fma_mask(params, ab)
+          j = j_end
+        end
+      {% end %}
     end
 
     while j < j_end
@@ -895,7 +919,7 @@ module SIMD::LinAlg
             else                      {0, 0}
             end
 
-    params = StaticArray(UInt64, 8).new(0_u64)
+    params = StaticArray(UInt64, 9).new(0_u64)
     # The panel's full tiles, packed tile by tile (kc x nr each), when B's
     # rows are a multiple of 4 KiB apart: a tile's 64 rows then fall in the
     # same few L1 sets and evict each other.
@@ -981,6 +1005,21 @@ module SIMD::LinAlg
                 j += nr
               end
               params[3] = (n_i64 * 4_i64).to_u64
+              {% if flag?(:x86_64) %}
+                # AVX-512 takes the columns its tiles leave 16 at a time, the
+                # last block under a mask. A last single column stays with the
+                # scalar code below, which waits on an add per k where the
+                # masked kernel waits on a longer FMA.
+                while tier == TIER_AVX512_FMA && j + 2 <= j_end
+                  cols = j_end - j < 16 ? j_end - j : 16
+                  params[0] = (a_ptr + i.to_i64 * k_i64 + pc.to_i64).address
+                  params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+                  params[4] = (c_ptr + i.to_i64 * n_i64 + j.to_i64).address
+                  params[8] = (1_u64 << cols) &- 1
+                  SIMD::X86::LinAlg.gemm_4x16_f32_avx512_fma_mask(params.to_unsafe, ab.to_unsafe)
+                  j += cols
+                end
+              {% end %}
               {% if flag?(:aarch64) %}
                 # NEON's 4 x 16 tiles leave up to 15 columns: the 4 x 4
                 # kernel takes their multiples of 4 before the row tails.
@@ -1108,7 +1147,7 @@ module SIMD::LinAlg
             else                      {0, 0}
             end
 
-    params = StaticArray(UInt64, 8).new(0_u64)
+    params = StaticArray(UInt64, 9).new(0_u64)
     # The panel's full tiles, packed tile by tile (kc x nr each), when B's
     # rows are a multiple of 4 KiB apart: a tile's 64 rows then fall in the
     # same few L1 sets and evict each other.
@@ -1194,6 +1233,21 @@ module SIMD::LinAlg
                 j += nr
               end
               params[3] = (n_i64 * 8_i64).to_u64
+              {% if flag?(:x86_64) %}
+                # AVX-512 takes the columns its tiles leave 8 at a time, the
+                # last block under a mask. A last single column stays with the
+                # scalar code below, which waits on an add per k where the
+                # masked kernel waits on a longer FMA.
+                while tier == TIER_AVX512_FMA && j + 2 <= j_end
+                  cols = j_end - j < 8 ? j_end - j : 8
+                  params[0] = (a_ptr + i.to_i64 * k_i64 + pc.to_i64).address
+                  params[2] = (b_ptr + pc.to_i64 * n_i64 + j.to_i64).address
+                  params[4] = (c_ptr + i.to_i64 * n_i64 + j.to_i64).address
+                  params[8] = (1_u64 << cols) &- 1
+                  SIMD::X86::LinAlg.gemm_4x8_f64_avx512_fma_mask(params.to_unsafe, ab.to_unsafe)
+                  j += cols
+                end
+              {% end %}
               {% if flag?(:aarch64) %}
                 # NEON's 4 x 8 tiles leave up to 7 columns: the 4 x 4 kernel
                 # takes a multiple of 4 before the row tails.

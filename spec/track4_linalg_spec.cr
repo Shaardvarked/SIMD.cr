@@ -570,8 +570,9 @@ describe SIMD::LinAlg do
                       yd_e[0].should eq(k.to_f64)
                     end
 
-                    # GEMM f32 & f64 at start and end boundaries
-                    [{5, 33, 7}, {7, 17, 9}].each do |m, n, k|
+                    # GEMM f32 & f64 at start and end boundaries; n = 46
+                    # ends each row with a partial masked block on AVX-512.
+                    [{5, 33, 7}, {7, 17, 9}, {6, 46, 9}].each do |m, n, k|
                       # f32
                       c_s = Slice(Float32).new(y_start.as(Float32*), m * n)
                       a_s = Slice(Float32).new(a_start.as(Float32*), m * k)

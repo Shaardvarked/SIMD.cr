@@ -596,6 +596,49 @@ over before, at the shapes that pack:
   time at 512 and 1,024 on N2 and x86; halving the B panel (`nc` 64 for f32,
   32 for f64) was neutral.
 
+## AVX-512 gemm: the columns left run as masked blocks
+
+The AVX-512 tiles are 4 x 32 (f32) and 4 x 16 (f64). The columns they leave
+ran as each row's 1 x 16 or 1 x 8 kernel and then scalar code, up to 15
+columns (f32) or 7 (f64) per row: at 128 x 127 x 128 Zen 5 ran f32 at 64-67
+GFLOP/s, against 236-239 at 128 x 128 x 128. New `_mask` kernels (4 x 16 and
+1 x 16 f32, 4 x 8 and 1 x 8 f64) take a column mask (`params[8]`, loaded by
+`kmovw`) and load and store only the block's own columns: AVX-512 suppresses
+faults on masked-off lanes, so they read nothing past the matrix. A row
+group's columns left now run 16 (or 8) at a time, the last block masked, and
+a row's last partial block too. One column stays with the scalar code: its
+sum waits on an add per step of `k`, the masked kernel's on a longer FMA,
+and f32 33 x 33 x 33 took 1.03-1.17 of its previous time on Zen 4 and Zen 5
+when the masked kernel took it. Full one-row blocks keep the unmasked
+kernels, since masked loads in every block cost Zen 5 1.10-1.19 at 1 x 1,000
+x 256 (f64). The edge columns now use FMA, as the tiles do, so their last
+bits can differ from before.
+
+Runs 48213878524 and 48214649670 (`scratch/gemm-avx512-edges`, never
+lands), five alternating rounds each; the Zen 5 column is from the first
+run, at shapes whose code is the same in both. `Auto`'s time after over
+before:
+
+| Shape (m x n x k) | Zen 4 | Zen 5 | Xeon 6975P-C | Xeon 8573C |
+| --- | ---: | ---: | ---: | ---: |
+| f32 128 x 127 x 128 | 0.43-0.45 | 0.32-0.34 | 0.24-0.37 | 0.32-0.33 |
+| f32 256 x 255 x 256 | 0.45-0.69 | 0.51-0.53 | 0.39-0.57 | 0.49-0.56 |
+| f32 200 x 300 x 400 | 0.71-0.74 | 0.62-0.63 | 0.63-0.65 | 0.59-1.04 |
+| f32 64 x 30 x 64 | 0.21-0.23 | 0.15-0.16 | 0.16-0.17 | 0.15-0.23 |
+| f32 3 x 47 x 64 | 0.29-0.34 | - | 0.29-0.30 | 0.32-0.34 |
+| f64 128 x 127 x 128 | 0.76-0.77 | 0.64-0.66 | 0.68-0.72 | 0.69-0.71 |
+| f64 64 x 30 x 64 | 0.52-0.54 | 0.34-0.37 | 0.39-0.43 | 0.39-0.41 |
+
+- **Zen 5 runs f32 128 x 127 x 128 at 195-202 GFLOP/s**, from 64-67.
+- **Shapes without such columns are unchanged**: 128 x 128 x 128 measured
+  0.92-1.13, 33 x 33 x 33 0.96-1.17, and Zen 3, which has no AVX-512,
+  0.88-1.03 at each job's median.
+- **The linalg spec passed natively in debug and release**: on Zen 4, a
+  Xeon 6975P-C and a Xeon 8573C with this code, and on Zen 5 and a Xeon
+  6973P-C with the first version, which used the same `_mask` kernels.
+  Its guard-page cases include a 6 x 46 x 9 gemm, whose rows end in a
+  masked block, against a protected page.
+
 ## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
 
 These numbers come from GitHub's `ubuntu-latest` runners, not the machine

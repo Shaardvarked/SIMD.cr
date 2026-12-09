@@ -258,6 +258,7 @@ module SIMD::X86::LinAlg
   #   [5] = ldc_bytes
   #   [6] = kc_len (> 0)
   #   [7] = load_c (0 => overwrite C without reading; 1 => accumulate beta * C)
+  #   [8] = column mask, for the `_mask` kernels (bit j set: column j is used)
   # `ab_ptr` points to 2 scalars: [alpha, eff_beta].
   # =========================================================================
 
@@ -406,6 +407,129 @@ module SIMD::X86::LinAlg
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
   end
 
+  # One row by up to 16 columns, under the column mask in params[8].
+  @[TargetFeature("+avx512f,+fma")]
+  def self.gemm_1x16_f32_avx512_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($4), $0
+         movq 16($4), $1
+         movq 24($4), $2
+         movq 48($4), $3
+         kmovw 64($4), %k1
+         vxorps %zmm0, %zmm0, %zmm0
+         1:
+         vmovups 0($1), %zmm1{%k1}{z}
+         vbroadcastss ($0), %zmm2
+         vfmadd231ps %zmm1, %zmm2, %zmm0
+         addq $$4, $0
+         addq $2, $1
+         decq $3
+         jnz 1b
+         vbroadcastss 0($5), %zmm2
+         vmulps %zmm2, %zmm0, %zmm0
+         movq 32($4), $0
+         movq 56($4), $3
+         testq $3, $3
+         jz 2f
+         vbroadcastss 4($5), %zmm2
+         vmovups 0($0), %zmm1{%k1}{z}
+         vfmadd231ps %zmm2, %zmm1, %zmm0
+         2:
+         vmovups %zmm0, 0($0){%k1}
+         vzeroupper"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+  end
+
+  # Four rows by up to 16 columns, under the column mask in params[8]: the
+  # columns the 4 x 32 tiles leave, 16 at a time and the last block
+  # masked. Masked-off lanes are neither loaded nor stored, so it reads and
+  # writes only the block's own columns.
+  @[TargetFeature("+avx512f,+fma")]
+  def self.gemm_4x16_f32_avx512_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
+    a0 = 0_u64
+    a1 = 0_u64
+    a2 = 0_u64
+    a3 = 0_u64
+    bptr = 0_u64
+    ld = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($7), $0
+         movq 8($7), $5
+         leaq ($0, $5, 1), $1
+         leaq ($1, $5, 1), $2
+         leaq ($2, $5, 1), $3
+         movq 16($7), $4
+         movq 24($7), $5
+         movq 48($7), $6
+         kmovw 64($7), %k1
+         vxorps %zmm0, %zmm0, %zmm0
+         vxorps %zmm1, %zmm1, %zmm1
+         vxorps %zmm2, %zmm2, %zmm2
+         vxorps %zmm3, %zmm3, %zmm3
+         1:
+         vmovups 0($4), %zmm8{%k1}{z}
+         vbroadcastss ($0), %zmm10
+         vfmadd231ps %zmm8, %zmm10, %zmm0
+         vbroadcastss ($1), %zmm11
+         vfmadd231ps %zmm8, %zmm11, %zmm1
+         vbroadcastss ($2), %zmm12
+         vfmadd231ps %zmm8, %zmm12, %zmm2
+         vbroadcastss ($3), %zmm13
+         vfmadd231ps %zmm8, %zmm13, %zmm3
+         addq $$4, $0
+         addq $$4, $1
+         addq $$4, $2
+         addq $$4, $3
+         addq $5, $4
+         decq $6
+         jnz 1b
+         vbroadcastss 0($8), %zmm10
+         vmulps %zmm10, %zmm0, %zmm0
+         vmulps %zmm10, %zmm1, %zmm1
+         vmulps %zmm10, %zmm2, %zmm2
+         vmulps %zmm10, %zmm3, %zmm3
+         movq 32($7), $0
+         movq 40($7), $5
+         movq 56($7), $6
+         testq $6, $6
+         jz 2f
+         vbroadcastss 4($8), %zmm11
+         vmovups 0($0), %zmm8{%k1}{z}
+         vfmadd231ps %zmm11, %zmm8, %zmm0
+         vmovups %zmm0, 0($0){%k1}
+         addq $5, $0
+         vmovups 0($0), %zmm8{%k1}{z}
+         vfmadd231ps %zmm11, %zmm8, %zmm1
+         vmovups %zmm1, 0($0){%k1}
+         addq $5, $0
+         vmovups 0($0), %zmm8{%k1}{z}
+         vfmadd231ps %zmm11, %zmm8, %zmm2
+         vmovups %zmm2, 0($0){%k1}
+         addq $5, $0
+         vmovups 0($0), %zmm8{%k1}{z}
+         vfmadd231ps %zmm11, %zmm8, %zmm3
+         vmovups %zmm3, 0($0){%k1}
+         jmp 3f
+         2:
+         vmovups %zmm0, 0($0){%k1}
+         addq $5, $0
+         vmovups %zmm1, 0($0){%k1}
+         addq $5, $0
+         vmovups %zmm2, 0($0){%k1}
+         addq $5, $0
+         vmovups %zmm3, 0($0){%k1}
+         3:
+         vzeroupper"
+            : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ld), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+  end
+
   @[TargetFeature("+avx512f,+fma")]
   def self.gemm_4x16_f64_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
     a0 = 0_u64
@@ -549,5 +673,128 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+  end
+
+  # One row by up to 8 columns, under the column mask in params[8].
+  @[TargetFeature("+avx512f,+fma")]
+  def self.gemm_1x8_f64_avx512_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
+    a0 = 0_u64
+    bptr = 0_u64
+    ldb = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($4), $0
+         movq 16($4), $1
+         movq 24($4), $2
+         movq 48($4), $3
+         kmovw 64($4), %k1
+         vxorpd %zmm0, %zmm0, %zmm0
+         1:
+         vmovupd 0($1), %zmm1{%k1}{z}
+         vbroadcastsd ($0), %zmm2
+         vfmadd231pd %zmm1, %zmm2, %zmm0
+         addq $$8, $0
+         addq $2, $1
+         decq $3
+         jnz 1b
+         vbroadcastsd 0($5), %zmm2
+         vmulpd %zmm2, %zmm0, %zmm0
+         movq 32($4), $0
+         movq 56($4), $3
+         testq $3, $3
+         jz 2f
+         vbroadcastsd 8($5), %zmm2
+         vmovupd 0($0), %zmm1{%k1}{z}
+         vfmadd231pd %zmm2, %zmm1, %zmm0
+         2:
+         vmovupd %zmm0, 0($0){%k1}
+         vzeroupper"
+            : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+  end
+
+  # Four rows by up to 8 columns, under the column mask in params[8]: the
+  # columns the 4 x 16 tiles leave, 8 at a time and the last block
+  # masked. Masked-off lanes are neither loaded nor stored, so it reads and
+  # writes only the block's own columns.
+  @[TargetFeature("+avx512f,+fma")]
+  def self.gemm_4x8_f64_avx512_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
+    a0 = 0_u64
+    a1 = 0_u64
+    a2 = 0_u64
+    a3 = 0_u64
+    bptr = 0_u64
+    ld = 0_u64
+    pcnt = 0_u64
+    asm("movq 0($7), $0
+         movq 8($7), $5
+         leaq ($0, $5, 1), $1
+         leaq ($1, $5, 1), $2
+         leaq ($2, $5, 1), $3
+         movq 16($7), $4
+         movq 24($7), $5
+         movq 48($7), $6
+         kmovw 64($7), %k1
+         vxorpd %zmm0, %zmm0, %zmm0
+         vxorpd %zmm1, %zmm1, %zmm1
+         vxorpd %zmm2, %zmm2, %zmm2
+         vxorpd %zmm3, %zmm3, %zmm3
+         1:
+         vmovupd 0($4), %zmm8{%k1}{z}
+         vbroadcastsd ($0), %zmm10
+         vfmadd231pd %zmm8, %zmm10, %zmm0
+         vbroadcastsd ($1), %zmm11
+         vfmadd231pd %zmm8, %zmm11, %zmm1
+         vbroadcastsd ($2), %zmm12
+         vfmadd231pd %zmm8, %zmm12, %zmm2
+         vbroadcastsd ($3), %zmm13
+         vfmadd231pd %zmm8, %zmm13, %zmm3
+         addq $$8, $0
+         addq $$8, $1
+         addq $$8, $2
+         addq $$8, $3
+         addq $5, $4
+         decq $6
+         jnz 1b
+         vbroadcastsd 0($8), %zmm10
+         vmulpd %zmm10, %zmm0, %zmm0
+         vmulpd %zmm10, %zmm1, %zmm1
+         vmulpd %zmm10, %zmm2, %zmm2
+         vmulpd %zmm10, %zmm3, %zmm3
+         movq 32($7), $0
+         movq 40($7), $5
+         movq 56($7), $6
+         testq $6, $6
+         jz 2f
+         vbroadcastsd 8($8), %zmm11
+         vmovupd 0($0), %zmm8{%k1}{z}
+         vfmadd231pd %zmm11, %zmm8, %zmm0
+         vmovupd %zmm0, 0($0){%k1}
+         addq $5, $0
+         vmovupd 0($0), %zmm8{%k1}{z}
+         vfmadd231pd %zmm11, %zmm8, %zmm1
+         vmovupd %zmm1, 0($0){%k1}
+         addq $5, $0
+         vmovupd 0($0), %zmm8{%k1}{z}
+         vfmadd231pd %zmm11, %zmm8, %zmm2
+         vmovupd %zmm2, 0($0){%k1}
+         addq $5, $0
+         vmovupd 0($0), %zmm8{%k1}{z}
+         vfmadd231pd %zmm11, %zmm8, %zmm3
+         vmovupd %zmm3, 0($0){%k1}
+         jmp 3f
+         2:
+         vmovupd %zmm0, 0($0){%k1}
+         addq $5, $0
+         vmovupd %zmm1, 0($0){%k1}
+         addq $5, $0
+         vmovupd %zmm2, 0($0){%k1}
+         addq $5, $0
+         vmovupd %zmm3, 0($0){%k1}
+         3:
+         vzeroupper"
+            : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ld), "=&r"(pcnt)
+            : "r"(params), "r"(ab_ptr)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
   end
 end
