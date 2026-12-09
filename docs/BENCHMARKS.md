@@ -10,6 +10,7 @@ Reproduce with:
 ```sh
 crystal run --release examples/benchmark.cr      # per-size, per-backend kernels (byte search, SIMD::Quant)
 crystal run --release tools/bench_vs_autovec.cr  # kernels vs a plain auto-vectorizable loop
+crystal run --release tools/bench_auto_routing.cr # x86-64: Auto vs every compile_family kernel where Auto's routing is in question
 ```
 
 ## Environment Recorded Here

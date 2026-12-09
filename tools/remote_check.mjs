@@ -20,6 +20,9 @@
 //   checkpoint          tools/verify_checkpoint.mjs, every gate (x86-64 only)
 //   checkpoint:NAMES    only those gates, in its --only syntax, e.g.
 //                       checkpoint:guards:*,release (see its --list)
+//   bench:FILE          crystal run --release FILE, a benchmark such as
+//                       tools/bench_auto_routing.cr; the report includes its
+//                       output
 //
 // avx512, spec: and suite build in debug, or in release with --release.
 // --env applies to every check, e.g. --env SIMD_DISABLE_FEATURES=avx512.
@@ -42,7 +45,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const usage =
   'Usage: node tools/remote_check.mjs [--out DIR] [--timeout-min N] [--release] [--env KEY=VALUE]... CHECK...\n' +
   '       node tools/remote_check.mjs --list\n' +
-  'Checks: avx512 | spec:FILE[,FILE] | suite | checkpoint | checkpoint:NAMES';
+  'Checks: avx512 | spec:FILE[,FILE] | suite | checkpoint | checkpoint:NAMES | bench:FILE';
 
 // ---- arguments -------------------------------------------------------------
 const args = process.argv.slice(2);
@@ -62,7 +65,7 @@ for (let i = 0; i < args.length; i++) {
   } else if (a === '--list') {
     console.log(usage + '\n\navx512 runs these specs:\n' + avx512Specs().map(f => '  ' + f).join('\n'));
     process.exit(0);
-  } else if (/^(avx512|suite|checkpoint(:.+)?|spec:.+)$/.test(a)) checks.push(a);
+  } else if (/^(avx512|suite|checkpoint(:.+)?|spec:.+|bench:.+)$/.test(a)) checks.push(a);
   else {
     console.error(`Unknown argument: ${a}\n${usage}`);
     process.exit(2);
@@ -149,6 +152,7 @@ const specOk = r => r.code === 0 && / 0 failures, 0 errors/.test(specSummary(r.t
 const report = [];
 const results = [];
 const notes = [];
+const benchOutputs = [];
 const source = sourceCommit(root);
 const crystalVersion = sh('crystal', ['--version']);
 let cpuModel = os.cpus()[0]?.model?.trim() || '?';
@@ -205,6 +209,24 @@ async function specCheck(name, files, env = {}) {
   });
 }
 
+// A benchmark's output is the result, so the report carries it whole.
+async function benchCheck(name, file) {
+  const log = path.join(out, 'logs', name.replace(/[^\w.-]+/g, '_') + '.log');
+  fs.writeFileSync(log, '');
+  const started = Date.now();
+  const r = await run('crystal', ['run', '--release', '--warnings', 'all', '--error-on-warnings', file], extraEnv, log);
+  const ok = r.code === 0;
+  results.push({
+    name,
+    status: ok ? 'PASS' : 'FAIL',
+    seconds: (Date.now() - started) / 1000,
+    detail: r.timedOut ? `timed out after ${timeoutMin} min` : `exit ${r.code}`,
+    excerpt: ok ? null : excerpt(r.text),
+    log: path.relative(out, log),
+  });
+  if (ok) benchOutputs.push({name, text: r.text.trimEnd()});
+}
+
 async function checkpointCheck(name, only) {
   const log = path.join(out, 'logs', name.replace(/[^\w.-]+/g, '_') + '.log');
   fs.writeFileSync(log, '');
@@ -249,6 +271,10 @@ if (!crystalVersion) {
       const missing = files.filter(f => !fs.existsSync(path.resolve(root, f)));
       if (missing.length) results.push({name: c, status: 'FAIL', seconds: 0, detail: `no such file: ${missing.join(', ')}`});
       else await specCheck(c, files);
+    } else if (c.startsWith('bench:')) {
+      const file = c.slice(6);
+      if (!fs.existsSync(path.resolve(root, file))) results.push({name: c, status: 'FAIL', seconds: 0, detail: `no such file: ${file}`});
+      else await benchCheck(c, file);
     } else if (c.startsWith('checkpoint')) {
       if (os.arch() !== 'x64') results.push({name: c, status: 'SKIP', seconds: 0, detail: 'verify_checkpoint.mjs runs only on x86-64'});
       else await checkpointCheck(c, c.includes(':') ? c.slice(c.indexOf(':') + 1) : null);
@@ -270,6 +296,7 @@ report.push('| check | result | time | detail |', '| --- | --- | ---: | --- |');
 for (const r of results) report.push(`| ${r.name} | ${r.status} | ${r.seconds.toFixed(0)} s | ${r.detail} |`);
 report.push('');
 for (const n of notes) report.push(n, '');
+for (const b of benchOutputs) report.push(`## ${b.name}`, '', b.text, '');
 for (const r of failed.filter(r => r.excerpt)) report.push(`## ${r.name} (${r.log})`, '', '```', r.excerpt, '```', '');
 const verdict = !crystalVersion || !passed.length && !failed.length
   ? 'BLOCKED'

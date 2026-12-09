@@ -186,6 +186,13 @@ jobs:
             crystal build --no-codegen --warnings all --error-on-warnings "$f"
           done
           echo "Compile-check examples PASS (${#examples[@]} files)"
+      - name: Compile-check benchmark tools
+        run: |
+          set -euo pipefail
+          for f in tools/bench_vs_autovec.cr tools/bench_auto_routing.cr; do
+            crystal build --no-codegen --warnings all --error-on-warnings "$f"
+          done
+          echo "Compile-check benchmark tools PASS"
       - name: Run README & COOKBOOK Crystal examples
         if: runner.os == 'Linux' && matrix.crystal == 'latest'
         run: |

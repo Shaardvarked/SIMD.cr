@@ -1,0 +1,189 @@
+require "../src/simd/compiler"
+
+# Times every kernel of a few compile_family graphs, and Auto, at the lengths
+# where Auto's x86-64 routing is in question, so the routing can be checked
+# against measurements on an AVX-512 host. Each kernel's result is checked
+# against the scalar projection before it is timed.
+#
+#   crystal run --release tools/bench_auto_routing.cr
+#   node tools/remote_check.mjs bench:tools/bench_auto_routing.cr
+#
+# The questions:
+#
+# 1. A UInt8 or Int8 dot (dot_widen, one element type) gets an AVX512-VNNI
+#    kernel that Auto may call from 28 elements (vnni_zmm_min in
+#    kernel_family/20_tier_detect.crfrag), but Auto reaches that branch only
+#    where CPU.resolve returns AVX2, from 32. At 28-31 it runs SSE2 or SSE4.1.
+#    The dot tables answer whether AVX512-VNNI is faster there.
+# 2. A count or search graph that reads one lane of a 2- or 4-lane source
+#    runs its scalar projection under Auto, which measured as fast as the
+#    vector kernels or faster, except on an AVX-512 host, where the early
+#    route for match terminals runs the AVX-512 kernel from 6 elements. The
+#    lane tables answer whether that route should skip these graphs.
+#
+# Numbers are ns per call, median of 5 samples. Compare columns within one
+# run: they share a build, so code placement is the same for all of them.
+
+module RoutingBench
+  SIMD::KernelCompiler.compile_family :rt_dot_u8,
+    params: {input: Bytes, src_b: Bytes},
+    element_type: UInt8,
+    private_kernels: false do
+    dot_widen(load(:input), load(:src_b))
+  end
+
+  SIMD::KernelCompiler.compile_family :rt_dot_i8,
+    params: {input: Slice(Int8), src_b: Slice(Int8)},
+    element_type: Int8,
+    private_kernels: false do
+    dot_widen(load(:input), load(:src_b))
+  end
+
+  # One byte of four.
+  SIMD::KernelCompiler.compile_family :rt_lane4_count,
+    params: {input: Bytes, k: UInt8},
+    element_type: UInt8,
+    masked_tail: true,
+    private_kernels: false do
+    count_match(cmp_eq(load_lane(:input, 0, 4), :k))
+  end
+
+  # One UInt32 of two.
+  SIMD::KernelCompiler.compile_family :rt_lane2_u32_find,
+    params: {input: Slice(UInt32), k: UInt32},
+    element_type: UInt32,
+    masked_tail: true,
+    private_kernels: false do
+    first_match(cmp_eq(load_lane(:input, 1, 2), :k))
+  end
+
+  # One byte of four added to a plain source.
+  SIMD::KernelCompiler.compile_family :rt_lane4_plus_count,
+    params: {input: Bytes, src_b: Bytes, k: UInt8},
+    element_type: UInt8,
+    masked_tail: true,
+    private_kernels: false do
+    count_match(cmp_eq(add_wrap(load_lane(:input, 2, 4), load(:src_b)), :k))
+  end
+end
+
+module RoutingBenchRun
+  SAMPLES = 5
+
+  # Runs the block enough times to fill about a millisecond, five times, and
+  # returns the median ns per call. The results are summed so no call is dead.
+  def self.median_ns(&block : -> Int64) : Float64
+    sink = 0_i64
+    iterations = 1
+    loop do
+      start = Time.instant
+      iterations.times { sink &+= block.call }
+      break if (Time.instant - start).total_milliseconds >= 1.0 || iterations >= 1 << 24
+      iterations *= 2
+    end
+    observations = Array(Float64).new(SAMPLES) do
+      start = Time.instant
+      iterations.times { sink &+= block.call }
+      (Time.instant - start).total_nanoseconds / iterations
+    end
+    puts "sink=#{sink}" if ENV["SIMD_BENCH_SINK"]? == "1"
+    observations.sort![SAMPLES // 2]
+  end
+
+  def self.row(n : Int32, cells : Array(Float64?)) : Nil
+    puts "| #{n} | " + cells.map { |c| c ? "%.1f" % c : "-" }.join(" | ") + " |"
+  end
+
+  # Builds one table: a column for Auto, the scalar projection and each
+  # kernel the family has (`names` lists the suffixes).
+  macro table(family, names, lengths, &block)
+    {% suffixes = names.select { |s| s == "scalar" || RoutingBench.class.has_method?("#{family.id}_#{s.id}") } %}
+    puts ""
+    puts "### {{family.id}}"
+    puts ""
+    puts "| n | Auto | {{suffixes.map(&.id).join(" | ").id}} |"
+    puts "| ---: | ---: | {{suffixes.map { "---:" }.join(" | ").id}} |"
+    {{lengths}}.each do |bench_n|
+      {{block.args[0]}} = bench_n
+      args = begin
+        {{block.body}}
+      end
+      want = RoutingBench.{{family.id}}_scalar(*args)
+      auto = RoutingBench.{{family.id}}(*args)
+      raise "{{family.id}} Auto n=#{bench_n}: #{auto} != #{want}" unless auto == want
+      cells = [median_ns { RoutingBenchRun.sink(RoutingBench.{{family.id}}(*args)) }] of Float64?
+      {% for s in suffixes %}
+        if RoutingBenchRun.runs?({{s}})
+          got = RoutingBench.{{family.id}}_{{s.id}}(*args)
+          raise "{{family.id}}_{{s.id}} n=#{bench_n}: #{got} != #{want}" unless got == want
+          cells << median_ns { RoutingBenchRun.sink(RoutingBench.{{family.id}}_{{s.id}}(*args)) }
+        else
+          cells << nil
+        end
+      {% end %}
+      row(bench_n, cells)
+    end
+  end
+
+  # A search returns an index or nil.
+  def self.sink(value : Int) : Int64
+    value.to_i64!
+  end
+
+  def self.sink(value : Nil) : Int64
+    -1_i64
+  end
+
+  def self.runs?(suffix : String) : Bool
+    case suffix
+    when "sse41"       then SIMD::CPU.sse41?
+    when "avx2"        then SIMD::CPU.features.avx2?
+    when "avx2_vnni"   then SIMD::CPU.avx_vnni?
+    when "avx512"      then SIMD::CPU.avx512?
+    when "avx512_vnni" then SIMD::CPU.avx512_vnni? && SIMD::CPU.bmi2?
+    when "avx512_ext"  then SIMD::CPU.avx512_popcnt? && SIMD::CPU.avx512_vbmi?
+    else                    true
+    end
+  end
+
+  def self.bytes(n : Int32, seed : Int32) : Bytes
+    Bytes.new(n) { |i| ((i &* 37 &+ seed &* 11) & 0xFF).to_u8 }
+  end
+
+  def self.run : Nil
+    {% if flag?(:x86_64) %}
+      measure
+    {% else %}
+      puts "bench_auto_routing: x86-64 only (this is not)"
+    {% end %}
+  end
+
+  def self.measure : Nil
+    puts "CPU: #{SIMD::CPU.features}"
+    puts "ns per call, median of #{SAMPLES} samples; - means the CPU cannot run that kernel"
+
+    dot_lengths = (16..40).to_a + [48, 56, 63, 64, 96, 128, 256]
+    table(:rt_dot_u8, ["scalar", "sse2", "sse41", "avx2", "avx2_vnni", "avx512", "avx512_ext", "avx512_vnni"], dot_lengths) do |n|
+      {bytes(n, 1), bytes(n, 2)}
+    end
+    table(:rt_dot_i8, ["scalar", "sse2", "sse41", "avx2", "avx2_vnni", "avx512", "avx512_ext", "avx512_vnni"], dot_lengths) do |n|
+      {Slice(Int8).new(n) { |i| (i &* 37 &+ 5).to_i8! }, Slice(Int8).new(n) { |i| (i &* 91 &+ 3).to_i8! }}
+    end
+
+    lane_lengths = [4, 5, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 256, 1024, 4096]
+    table(:rt_lane4_count, ["scalar", "sse2", "sse41", "avx2", "avx512", "avx512_ext"], lane_lengths) do |n|
+      {bytes(4 * n, 3), 0x2A_u8}
+    end
+    table(:rt_lane2_u32_find, ["scalar", "sse2", "sse41", "avx2", "avx512", "avx512_ext"], lane_lengths) do |n|
+      # The match is the last element, so every kernel scans the whole input.
+      input = Slice(UInt32).new(2 * n) { |i| (i.to_u32 &* 2654435761_u32) | 1_u32 }
+      input[2 * n - 1] = 0_u32 if n > 0
+      {input, 0_u32}
+    end
+    table(:rt_lane4_plus_count, ["scalar", "sse2", "sse41", "avx2", "avx512", "avx512_ext"], lane_lengths) do |n|
+      {bytes(4 * n, 4), bytes(n, 5), 0x2A_u8}
+    end
+  end
+end
+
+RoutingBenchRun.run
