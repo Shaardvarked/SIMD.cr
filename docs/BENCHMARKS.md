@@ -471,7 +471,41 @@ and two V3, five alternating rounds each. `Auto`'s time after over before:
   over five; N2 and V3 took 0.54-0.76 at both.
 - **Shapes with columns left to scalar code gain least** (f32 64 x 30 x 64:
   0.88-0.92). There the two scalar columns cost more than the 28 tiled
-  ones.
+  ones; the next section's change runs them four rows at a time.
+
+## gemm's columns left to scalar code: four rows at a time
+
+After its register tiles and one-row kernels, gemm leaves the last columns
+of each 4-row group to scalar code: up to 3 on NEON and up to `w - 1` on
+x86, where `w` is the one-row kernel's width (15 columns with AVX-512 f32).
+That code ran one row at a time, one element's sum of `k` products, each
+add waiting on the one before. It now runs the group's four rows together,
+four sums in flight per column, and explicit `Scalar` runs its four-row
+groups the same way. Each sum still adds its products in `k` order, so the
+results are bit for bit the same (the hash of the previous section was
+unchanged).
+
+Run 48203510171 (`scratch/gemm-tail-ab`, never lands): six ARM jobs (four
+Neoverse N2, two V3) and six x86 (two Zen 3, three Zen 4, one Zen 5), five
+alternating rounds each. The shapes leave columns to scalar code (64 x 17,
+64 x 20 and 64 x 30 with k = 64, 33 x 33 x 33, 128 x 127 x 128 and 256 x
+255 x 256), except the 64 x 64 x 64 control. Medians of each job's rounds,
+time after over before:
+
+| CPU (`Auto`'s set) | `Auto` f32 | `Auto` f64 | `Scalar` | `Auto` at 64 x 64 x 64 |
+| --- | ---: | ---: | ---: | ---: |
+| N2 (NEON) | 0.79-1.00 | 0.86-1.01 | 0.61-0.66 | 0.99-1.00 |
+| V3 (NEON) | 0.84-1.00 | 0.89-1.00 | 0.68-0.77 | 1.00 |
+| Zen 3 (AVX2) | 0.47-0.77 | 0.69-1.02 | 0.32-0.38 | 0.99-1.02 |
+| Zen 4 (AVX-512) | 0.47-0.79 | 0.52-0.90 | 0.33-0.39 | 0.99-1.00 |
+| Zen 5 (AVX-512) | 0.49-0.77 | 0.54-0.86 | 0.45-0.55 | 0.99 |
+
+- **x86 gains most** because its one-row kernels are wider and leave more
+  columns to scalar code.
+- **The cells at 1.00 leave no scalar columns for that type**: f64 64 x 20
+  is two 8-wide tiles and one 4-wide pass on NEON and AVX2.
+- **Explicit `SSE2` and `SSE41`** measured 0.79-1.01 (job medians), with
+  their own 64 x 64 x 64 controls at 0.97-1.07.
 
 ## x86-64 on CI runners (`examples/benchmark.cr`, `tools/bench_vs_autovec.cr`)
 

@@ -601,6 +601,65 @@ module SIMD::LinAlg
   # Private GEMM row-tail helpers
   # ---------------------------------------------------------------------------
 
+  # The columns a 4-row group leaves to scalar code, for all four rows at
+  # once: per column four sums are in flight instead of one row's at a time.
+  # Each sum still adds its products in k order, as `gemm_row_tail_f32` and
+  # `gemm_row_tail_f64` do, so the results are the same.
+  private def self.gemm_cols_tail4(
+    a_ptr : Pointer(T),
+    b_ptr : Pointer(T),
+    c_ptr : Pointer(T),
+    row : Int32,
+    j_start : Int32,
+    j_end : Int32,
+    pc : Int32,
+    kc_len : Int32,
+    k_i64 : Int64,
+    n_i64 : Int64,
+    alpha : T,
+    eff_beta : T,
+    load_c : UInt64,
+  ) : Nil forall T
+    a0 = a_ptr + row.to_i64 * k_i64 + pc.to_i64
+    a1 = a0 + k_i64
+    a2 = a1 + k_i64
+    a3 = a2 + k_i64
+    c0 = c_ptr + row.to_i64 * n_i64 + j_start.to_i64
+    j = j_start
+    while j < j_end
+      s0 = T.zero
+      s1 = T.zero
+      s2 = T.zero
+      s3 = T.zero
+      b_col = b_ptr + pc.to_i64 * n_i64 + j.to_i64
+      p_idx = 0
+      while p_idx < kc_len
+        bv = b_col[p_idx.to_i64 * n_i64]
+        s0 += a0[p_idx] * bv
+        s1 += a1[p_idx] * bv
+        s2 += a2[p_idx] * bv
+        s3 += a3[p_idx] * bv
+        p_idx += 1
+      end
+      c1 = c0 + n_i64
+      c2 = c1 + n_i64
+      c3 = c2 + n_i64
+      if load_c == 0_u64
+        c0.value = alpha * s0
+        c1.value = alpha * s1
+        c2.value = alpha * s2
+        c3.value = alpha * s3
+      else
+        c0.value = alpha * s0 + eff_beta * c0.value
+        c1.value = alpha * s1 + eff_beta * c1.value
+        c2.value = alpha * s2 + eff_beta * c2.value
+        c3.value = alpha * s3 + eff_beta * c3.value
+      end
+      c0 += 1
+      j += 1
+    end
+  end
+
   private def self.gemm_row_tail_f32(
     a_ptr : Pointer(Float32),
     b_ptr : Pointer(Float32),
@@ -835,6 +894,10 @@ module SIMD::LinAlg
           i_end = ic + mc < m ? ic + mc : m
           if tier == TIER_SCALAR
             i = ic
+            while i + 4 <= i_end
+              gemm_cols_tail4(a_ptr, b_ptr, c_ptr, i, jc, j_end, pc, kc_len, k_i64, n_i64, alpha, eff_beta, load_c)
+              i += 4
+            end
             while i < i_end
               gemm_row_tail_f32(
                 a_ptr, b_ptr, c_ptr, i, jc, j_end, pc, kc_len,
@@ -875,15 +938,19 @@ module SIMD::LinAlg
                 end
               {% end %}
               if j < j_end
+                # Each row's 1 x w kernel up to `jw`, then the columns left
+                # for the four rows together.
+                jw = j + (j_end - j) // w * w
                 r = 0
-                while r < 4
+                while jw > j && r < 4
                   gemm_row_tail_f32(
-                    a_ptr, b_ptr, c_ptr, i + r, j, j_end, pc, kc_len,
+                    a_ptr, b_ptr, c_ptr, i + r, j, jw, pc, kc_len,
                     k_i64, n_i64, alpha, eff_beta, load_c, tier, w,
                     params.to_unsafe, ab.to_unsafe
                   )
                   r += 1
                 end
+                gemm_cols_tail4(a_ptr, b_ptr, c_ptr, i, jw, j_end, pc, kc_len, k_i64, n_i64, alpha, eff_beta, load_c)
               end
               i += 4
             end
@@ -1016,6 +1083,10 @@ module SIMD::LinAlg
           i_end = ic + mc < m ? ic + mc : m
           if tier == TIER_SCALAR
             i = ic
+            while i + 4 <= i_end
+              gemm_cols_tail4(a_ptr, b_ptr, c_ptr, i, jc, j_end, pc, kc_len, k_i64, n_i64, alpha, eff_beta, load_c)
+              i += 4
+            end
             while i < i_end
               gemm_row_tail_f64(
                 a_ptr, b_ptr, c_ptr, i, jc, j_end, pc, kc_len,
@@ -1056,15 +1127,19 @@ module SIMD::LinAlg
                 end
               {% end %}
               if j < j_end
+                # Each row's 1 x w kernel up to `jw`, then the columns left
+                # for the four rows together.
+                jw = j + (j_end - j) // w * w
                 r = 0
-                while r < 4
+                while jw > j && r < 4
                   gemm_row_tail_f64(
-                    a_ptr, b_ptr, c_ptr, i + r, j, j_end, pc, kc_len,
+                    a_ptr, b_ptr, c_ptr, i + r, j, jw, pc, kc_len,
                     k_i64, n_i64, alpha, eff_beta, load_c, tier, w,
                     params.to_unsafe, ab.to_unsafe
                   )
                   r += 1
                 end
+                gemm_cols_tail4(a_ptr, b_ptr, c_ptr, i, jw, j_end, pc, kc_len, k_i64, n_i64, alpha, eff_beta, load_c)
               end
               i += 4
             end
