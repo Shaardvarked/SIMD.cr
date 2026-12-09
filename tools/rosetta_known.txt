@@ -13,4 +13,4 @@
 # each 64-bit count, so a count of 0x1_0000_0000 leaves the lane unshifted
 # where x86 shifts every bit out. Reproducer:
 #   tools/rosetta_x86.sh crystal run tools/probes/rosetta/variable_shift.cr
-spec/track2_bitops_shifts_spec.cr:508  N4  variable 64-bit shifts with counts of 2**32 and above
+spec/bitops_shifts_spec.cr:508  N4  variable 64-bit shifts with counts of 2**32 and above

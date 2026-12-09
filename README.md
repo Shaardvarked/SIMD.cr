@@ -287,13 +287,13 @@ crystal run --release examples/benchmark_x86.cr                  # Scalar/SSE2/A
 # x86-64 hosts only (CI runs these on ubuntu-latest):
 node tools/verify_checkpoint.mjs --out /tmp/simd-gate            # full multi-mask checkpoint gate
 node tools/verify_checkpoint.mjs --only 'guards:*'               # a subset of its gates; --list names them
-node tools/run_p04b_guards.mjs --release                         # PROT_NONE byte-search guard pages
-node tools/run_r44_r72_guards.mjs --release                      # PROT_NONE compiler & find_any_of guard pages
+node tools/run_byte_scan_guards.mjs --release                         # PROT_NONE byte-search guard pages
+node tools/run_compiler_guards.mjs --release                      # PROT_NONE compiler & find_any_of guard pages
 crystal run --release tools/fuzz_macro_graphs.cr -- --seed 42    # 80-graph macro differential fuzzer
 
 # AArch64 Linux only (CI runs them on ubuntu-24.04-arm, and under QEMU at SVE vector lengths up to 2048 bits):
-node tools/run_r15_native_guards.mjs                             # PROT_NONE native NEON guard pages
-node tools/run_track4_guards.mjs --release                       # PROT_NONE Track 4 guard pages (also on x86-64)
+node tools/run_neon_guards.mjs                             # PROT_NONE native NEON guard pages
+node tools/run_numeric_guards.mjs --release                       # PROT_NONE Track 4 guard pages (also on x86-64)
 
 # Any host with Docker: specs as AArch64 Linux with SVE/SVE2 under QEMU (CI's sve job runs the suite this way):
 SIMD_SVE_VL="256 2048" tools/sve_spec.sh spec/explicit_tier_spec.cr  # vector lengths in bits, run at once; default 128 256 512 2048

@@ -16,20 +16,20 @@ numeric-f64 spec/numeric_float64_spec.cr
 unaligned-p02 spec/unaligned_spec.cr
 byte-hot-x86 spec/x86_byte_hot_spec.cr
 numeric-predicates-p03 spec/numeric_predicates_spec.cr
-numeric-predicates-p03a2 spec/numeric_predicates_p03a2_spec.cr
+numeric-predicates-p03a2 spec/numeric_ordering_spec.cr
 byte-range-p03b spec/byte_range_spec.cr
 
 byte-class-p03b2 spec/byte_class_spec.cr
-shift-reduce-p03c spec/shift_reduce_p03c_spec.cr
+shift-reduce-p03c spec/unsigned_shift_reduce_spec.cr
 
 popcnt-count-p04 spec/popcnt_count_spec.cr
-short-p04b spec/p04b_short_spec.cr
+short-p04b spec/short_byte_scans_spec.cr
 
-short-mismatch-p04c spec/p04c_short_mismatch_spec.cr
+short-mismatch-p04c spec/short_mismatch_spec.cr
 
-shift-reduce-p03c2 spec/shift_reduce_p03c2_spec.cr
+shift-reduce-p03c2 spec/signed_shift_reduce_spec.cr
 
-p04d-integer-extensions spec/p04d_extended_integer_spec.cr
+p04d-integer-extensions spec/ssse3_sse41_integer_spec.cr
 
 version spec/version_spec.cr
 lookup-p04e spec/lookup_spec.cr
@@ -54,97 +54,97 @@ range-clamp16-p08 spec/range_clamp16_spec.cr
 range-clamp32-p08 spec/range_clamp32_spec.cr
 saturating32-p08 spec/saturating32_spec.cr
 
-r04-composition spec/r04_composition_spec.cr
-r05-packed-masks spec/r05_packed_masks_spec.cr
+r04-composition spec/composition_spec.cr
+r05-packed-masks spec/packed_masks_spec.cr
 
-r06-kernel-compiler spec/r06_kernel_compiler_spec.cr
+r06-kernel-compiler spec/compiler_graphs_spec.cr
 
 # Composable predicates and allocator
-r07-kernel-compiler spec/r07_kernel_compiler_spec.cr
+r07-kernel-compiler spec/compiler_register_ownership_spec.cr
 
 # Compiler foundations and semantic extensions
-r08-kernel-compiler spec/r08_kernel_compiler_spec.cr
+r08-kernel-compiler spec/compiler_lowering_spec.cr
 
 # Branch integration: native packed selection coexists with generated graphs.
-r05b-r08-integration spec/r05b_r08_integration_spec.cr
+r05b-r08-integration spec/packed_masks_with_compiler_spec.cr
 
 # Typed UInt16 and UInt8 arithmetic compiler, shared source regression.
-r09-kernel-compiler spec/r09_kernel_compiler_spec.cr
+r09-kernel-compiler spec/compiler_uint16_spec.cr
 
 # Opt-in compiler, mask codec and signed vector contracts.
-r10-kernel-family spec/r10_kernel_family_spec.cr
-r11-kernel-compiler spec/r11_kernel_compiler_spec.cr
-r12-packed-codec spec/r12_packed_codec_spec.cr
-r13-kernel-compiler spec/r13_kernel_compiler_spec.cr
+r10-kernel-family spec/compiler_family_spec.cr
+r11-kernel-compiler spec/compiler_unsigned_ops_spec.cr
+r12-packed-codec spec/packed_codec_spec.cr
+r13-kernel-compiler spec/compiler_int16_spec.cr
 
 # Packed UInt16 output, pure SSA optimizer and UInt32 compiler.
-r18-packed-generated spec/r18_packed_generated_spec.cr
-r19-kernel-optimizer spec/r19_kernel_optimizer_spec.cr
-r20-u32-compiler spec/r20_u32_kernel_compiler_spec.cr
+r18-packed-generated spec/compiler_packed_output_spec.cr
+r19-kernel-optimizer spec/compiler_optimizer_spec.cr
+r20-u32-compiler spec/compiler_uint32_spec.cr
 
 # Opt-in x86 graph extension: signed dword, compile-time shifts,
 # and canonical value numbering for reversed pure expressions.
-r21-i32-compiler spec/r21_i32_kernel_compiler_spec.cr
-r22-const-shifts spec/r22_const_shift_graph_spec.cr
-r23-commutative-cse spec/r23_commutative_cse_spec.cr
+r21-i32-compiler spec/compiler_int32_spec.cr
+r22-const-shifts spec/compiler_const_shift_spec.cr
+r23-commutative-cse spec/compiler_commutative_cse_spec.cr
 
 # x86 graph reduction terminals and optional stores.
-r24-mask-reduction spec/r24_mask_reduction_spec.cr
-r25-wrapping-sum spec/r25_sum_reduction_spec.cr
-r26-flexible-output spec/r26_output_contract_spec.cr
+r24-mask-reduction spec/compiler_mask_reduction_spec.cr
+r25-wrapping-sum spec/compiler_sum_reduction_spec.cr
+r26-flexible-output spec/compiler_output_contract_spec.cr
 
 # x86-only macro graph extensions, each kept as its own release compile.
-r27-unary-comparison spec/r27_unary_and_comparison_spec.cr
-r28-vector-extrema spec/r28_vector_extrema_spec.cr
-r29-relational-predicates spec/r29_relational_predicates_spec.cr
-r30-vector-clamp spec/r30_vector_clamp_spec.cr
+r27-unary-comparison spec/compiler_unary_comparison_spec.cr
+r28-vector-extrema spec/compiler_vector_extrema_spec.cr
+r29-relational-predicates spec/compiler_relational_predicates_spec.cr
+r30-vector-clamp spec/compiler_vector_clamp_spec.cr
 
 # Generated integer multiplication, full-width sum, and AVX2 lowering.
-r31-mul-widen-u8 spec/r31_mul_widen_u8_spec.cr
-r31-mul-widen-u16 spec/r31_mul_widen_u16_spec.cr
-r31-mul-widen-i16 spec/r31_mul_widen_i16_spec.cr
-r31-mul-widen-u32 spec/r31_mul_widen_u32_spec.cr
-r31-mul-widen-i32 spec/r31_mul_widen_i32_spec.cr
-r32-widen-only spec/r32_widen_only_spec.cr
-r33-avx2-blend spec/r33_avx2_blend_spec.cr
-r33-allocator-reuse spec/r33_allocator_reuse_spec.cr
-r34-extremum-reduction spec/r34_extremum_reduction_spec.cr
-r36-dot-widen spec/r36_dot_widen_spec.cr
-r37-sum-unroll spec/r37_sum_unroll_spec.cr
-r39-dot-bias spec/r39_dot_bias_spec.cr
-r40-pressure-estimate spec/r40_pressure_estimate_spec.cr
-r41-pair-bias spec/r41_pair_bias_spec.cr
-r42-linear-fold spec/r42_linear_fold_spec.cr
-r43-sse41 spec/r43_sse41_spec.cr
-r44-float spec/r44_float_spec.cr
-r45-saturating spec/r45_saturating_spec.cr
-r46-shuffle spec/r46_shuffle_spec.cr
-r47-float-ops spec/r47_float_ops_spec.cr
-r48-conversions spec/r48_conversions_spec.cr
-r49-avx512 spec/r49_avx512_spec.cr
-r50-avx512-integer spec/r50_avx512_integer_spec.cr
-r51-masked-tail spec/r51_masked_tail_spec.cr
-r52-vnni spec/r52_vnni_spec.cr
-r53-registers spec/r53_registers_spec.cr
-r56-float-tail spec/r56_float_tail_spec.cr
-r57-fma spec/r57_fma_spec.cr
-r58-int8 spec/r58_int8_spec.cr
-r59-auto spec/r59_auto_spec.cr
-r61-mixed-widths spec/r61_mixed_widths_spec.cr
-r62-small-ops spec/r62_small_ops_spec.cr
-r65-multi-output spec/r65_multi_output_spec.cr
-r66-deinterleave spec/r66_deinterleave_spec.cr
-r67-split-projection spec/r67_split_projection_spec.cr
-r68-store-lanes spec/r68_store_lanes_spec.cr
-r69-smell-fixes spec/r69_smell_fixes_spec.cr
-r72-rsqrt spec/r72_rsqrt_spec.cr
-p04b-byte-search-string spec/p04b_byte_search_spec.cr
-r74-ergonomics spec/r74_ergonomics_spec.cr
-r75-scalars-literals-visibility spec/r75_scalars_literals_visibility_spec.cr
-r76-core-ops spec/r76_core_ops_spec.cr
-r77-expression-sugar spec/r77_expression_sugar_spec.cr
-r78-float-match-clamp-fma spec/r78_float_match_clamp_fma_spec.cr
-r78-byte-search-find-any spec/r78_byte_search_find_any_spec.cr
+r31-mul-widen-u8 spec/compiler_mul_widen_u8_spec.cr
+r31-mul-widen-u16 spec/compiler_mul_widen_u16_spec.cr
+r31-mul-widen-i16 spec/compiler_mul_widen_i16_spec.cr
+r31-mul-widen-u32 spec/compiler_mul_widen_u32_spec.cr
+r31-mul-widen-i32 spec/compiler_mul_widen_i32_spec.cr
+r32-widen-only spec/compiler_widen_only_spec.cr
+r33-avx2-blend spec/compiler_avx2_blend_spec.cr
+r33-allocator-reuse spec/compiler_allocator_reuse_spec.cr
+r34-extremum-reduction spec/compiler_extremum_reduction_spec.cr
+r36-dot-widen spec/compiler_dot_widen_spec.cr
+r37-sum-unroll spec/compiler_sum_unroll_spec.cr
+r39-dot-bias spec/compiler_dot_bias_spec.cr
+r40-pressure-estimate spec/compiler_pressure_estimate_spec.cr
+r41-pair-bias spec/compiler_pair_bias_spec.cr
+r42-linear-fold spec/compiler_linear_fold_spec.cr
+r43-sse41 spec/compiler_sse41_spec.cr
+r44-float spec/compiler_float_spec.cr
+r45-saturating spec/compiler_saturating_spec.cr
+r46-shuffle spec/compiler_shuffle_spec.cr
+r47-float-ops spec/compiler_float_ops_spec.cr
+r48-conversions spec/compiler_conversions_spec.cr
+r49-avx512 spec/compiler_avx512_spec.cr
+r50-avx512-integer spec/compiler_avx512_integer_spec.cr
+r51-masked-tail spec/compiler_masked_tail_spec.cr
+r52-vnni spec/compiler_vnni_spec.cr
+r53-registers spec/compiler_registers_spec.cr
+r56-float-tail spec/compiler_float_tail_spec.cr
+r57-fma spec/compiler_fma_spec.cr
+r58-int8 spec/compiler_int8_spec.cr
+r59-auto spec/compiler_auto_routing_spec.cr
+r61-mixed-widths spec/compiler_mixed_widths_spec.cr
+r62-small-ops spec/compiler_small_ops_spec.cr
+r65-multi-output spec/compiler_multi_output_spec.cr
+r66-deinterleave spec/compiler_deinterleave_spec.cr
+r67-split-projection spec/compiler_split_projection_spec.cr
+r68-store-lanes spec/compiler_store_lanes_spec.cr
+r69-smell-fixes spec/compiler_regressions_spec.cr
+r72-rsqrt spec/compiler_rsqrt_spec.cr
+p04b-byte-search-string spec/string_byte_search_spec.cr
+r74-ergonomics spec/compiler_ergonomics_spec.cr
+r75-scalars-literals-visibility spec/compiler_scalars_literals_spec.cr
+r76-core-ops spec/compiler_core_ops_spec.cr
+r77-expression-sugar spec/compiler_expression_sugar_spec.cr
+r78-float-match-clamp-fma spec/compiler_float_match_clamp_fma_spec.cr
+r78-byte-search-find-any spec/find_any_of_spec.cr
 compiler-parity spec/compiler_parity_spec.cr
 compiler-matrix-coverage spec/compiler_matrix_coverage_spec.cr
 compiler-diagnostics-coverage spec/compiler_diagnostics_coverage_spec.cr
@@ -153,31 +153,31 @@ arm64-cpu-features spec/arm64_cpu_features_spec.cr
 arm64-float-neon spec/arm64_float_neon_spec.cr
 arm64-neon-public spec/arm64_neon_public_spec.cr
 arm64-integer-compiler spec/arm64_integer_compiler_spec.cr
-track2-cpu-features spec/track2_cpu_features_spec.cr
-track2-int64-compiler spec/track2_int64_compiler_spec.cr
-track2-bitops-shifts spec/track2_bitops_shifts_spec.cr
-track2-compress-expand spec/track2_compress_expand_spec.cr
-track3-cpu-features spec/track3_cpu_features_spec.cr
-track3-clmul-gfni spec/track3_clmul_gfni_spec.cr
-track3-utf8 spec/track3_utf8_spec.cr
-track3-base64 spec/track3_base64_spec.cr
-track3-json spec/track3_json_spec.cr
-track4-cpu-features spec/track4_cpu_features_spec.cr
-track4-half-float spec/track4_half_float_spec.cr
-track4-math spec/track4_math_spec.cr
-track4-distances spec/track4_distances_spec.cr
-track4-complex spec/track4_complex_spec.cr
-track4-float-distances spec/track4_float_distances_spec.cr
-track4-fp16-arith spec/track4_fp16_arith_spec.cr
-track4-math-f64 spec/track4_math_f64_spec.cr
-track4-bf16-arith spec/track4_bf16_arith_spec.cr
-track4-ml-activations spec/track4_ml_activations_spec.cr
-track4-norm spec/track4_norm_spec.cr
-track4-linalg spec/track4_linalg_spec.cr
-track4-quant spec/track4_quant_spec.cr
-phase4_guard_pages spec/phase4_guard_pages_spec.cr
-phase4_fallback_dispatch spec/phase4_fallback_dispatch_spec.cr
-phase4_compiler_diagnostics spec/phase4_compiler_diagnostics_spec.cr
+track2-cpu-features spec/cpu_features_bit_ops_spec.cr
+track2-int64-compiler spec/compiler_int64_spec.cr
+track2-bitops-shifts spec/bitops_shifts_spec.cr
+track2-compress-expand spec/compress_expand_spec.cr
+track3-cpu-features spec/cpu_features_encoding_spec.cr
+track3-clmul-gfni spec/clmul_gfni_spec.cr
+track3-utf8 spec/utf8_spec.cr
+track3-base64 spec/base64_spec.cr
+track3-json spec/json_spec.cr
+track4-cpu-features spec/cpu_features_numeric_spec.cr
+track4-half-float spec/half_float_spec.cr
+track4-math spec/math_spec.cr
+track4-distances spec/distances_spec.cr
+track4-complex spec/complex_spec.cr
+track4-float-distances spec/float_distances_spec.cr
+track4-fp16-arith spec/fp16_arith_spec.cr
+track4-math-f64 spec/math_f64_spec.cr
+track4-bf16-arith spec/bf16_arith_spec.cr
+track4-ml-activations spec/ml_activations_spec.cr
+track4-norm spec/norm_spec.cr
+track4-linalg spec/linalg_spec.cr
+track4-quant spec/quant_spec.cr
+phase4_guard_pages spec/guard_pages_spec.cr
+phase4_fallback_dispatch spec/fallback_dispatch_spec.cr
+phase4_compiler_diagnostics spec/compiler_diagnostics_spec.cr
 tier-selection spec/tier_selection_spec.cr
 explicit-tier spec/explicit_tier_spec.cr
 validation-precedence spec/validation_precedence_spec.cr

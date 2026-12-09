@@ -6,7 +6,7 @@
 //
 // --only runs a subset and --except leaves one out. NAMES is a comma-separated
 // list; each entry matches a step by its full name, by a group prefix (`release`
-// matches every `release:` step), or by a prefix ending in * (`guards:track*`).
+// matches every `release:` step), or by a prefix ending in * (`guards:*-release`).
 // --only also runs whatever the chosen steps depend on (a release mask needs
 // release:build). CI shards the gates across jobs this way. --release-shard K/N
 // keeps the K-th of N interleaved slices of the release masks (every N-th mask
@@ -22,8 +22,9 @@
 //                       fragments, debug + release specs, smoke, consumer)
 //   debug:high-registers crystal spec with SIMD_TEST_HIGH_REGISTERS=1 (zmm16-zmm31)
 //   debug:mask-*        debug specs under SIMD_DISABLE_FEATURES masks (the full
-//                       suite with AVX2 off, and the spec/track{2,3,4}_* files
-//                       under the masks their kernels branch on)
+//                       suite with AVX2 off, and the bit-ops, encoding and
+//                       numeric spec groups under the masks their kernels
+//                       branch on)
 //   release:build       all specs in one `--release --mcpu x86-64` build
 //   release:<mask>      that binary under one of 20 SIMD_DISABLE_FEATURES masks
 //                       (`+` joins features); they run in parallel once the build
@@ -32,11 +33,11 @@
 //                       build nor a mask changes them, and the debug suite
 //                       (the verify step; in CI, the verify jobs) runs them
 //   standalone:*        each spec partition type-checked independently (--no-codegen)
-//   guards:p04b-*       tools/run_p04b_guards.mjs (debug + release PROT_NONE guards)
-//   guards:r44-r72-*    tools/run_r44_r72_guards.mjs (debug + release PROT_NONE guards)
-//   guards:track2-release tools/run_track2_guards.mjs --release
-//   guards:track3-release tools/run_track3_guards.mjs --release
-//   guards:track4-release tools/run_track4_guards.mjs --release
+//   guards:byte-scan-*  tools/run_byte_scan_guards.mjs (debug + release PROT_NONE guards)
+//   guards:compiler-*   tools/run_compiler_guards.mjs (debug + release PROT_NONE guards)
+//   guards:bit-ops-release  tools/run_bit_ops_guards.mjs --release
+//   guards:encoding-release tools/run_encoding_guards.mjs --release
+//   guards:numeric-release  tools/run_numeric_guards.mjs --release
 //   fuzz:macro-graphs   tools/fuzz_macro_graphs.cr (--release --seed 42)
 //   fuzz:random-dags*   tools/fuzz_random_dags.mjs (release + high-registers)
 //   isolated-matrix     (--isolated) per-partition release matrix via tools/run_release_matrix.mjs
@@ -174,12 +175,21 @@ const cmd = (bin, argv, env = {}, expect = null) => ({bin, argv, env, expect});
 const tool = (name, weight, script, argv, env) => step(name, weight, [cmd('node', [script, ...argv], env)]);
 // Step names joined by commas would split --only's list, so masks use `+`.
 const maskLabel = mask => mask.replace(/,/g, '+');
-const specGlob = prefix =>
-  fs
-    .readdirSync(path.join(root, 'spec'))
-    .filter(f => f.startsWith(prefix) && f.endsWith('.cr'))
-    .sort()
-    .map(f => 'spec/' + f);
+// The spec files whose kernels branch on the masks the debug runs below set.
+const specGroups = {
+  'bit-ops': ['bitops_shifts', 'compress_expand', 'cpu_features_bit_ops', 'compiler_int64'],
+  encoding: ['base64', 'clmul_gfni', 'cpu_features_encoding', 'json', 'utf8'],
+  numeric: [
+    'bf16_arith', 'complex', 'cpu_features_numeric', 'distances', 'float_distances', 'fp16_arith',
+    'half_float', 'linalg', 'math_f64', 'math', 'ml_activations', 'norm', 'quant',
+  ],
+};
+const specGroup = group =>
+  specGroups[group].map(name => {
+    const file = `spec/${name}_spec.cr`;
+    if (!fs.existsSync(path.join(root, file))) throw Error(`spec group ${group}: ${file} does not exist`);
+    return file;
+  });
 
 step('format', 1, [cmd('shards', ['check']), cmd('crystal', ['tool', 'format', '--check'])]);
 tool('fragments', 1, 'tools/kernel_compiler_fragments.mjs', ['--check'], {});
@@ -196,20 +206,20 @@ step('debug:high-registers', 15, [
 // masks optimised; these keep the -O0 build of each fallback path covered.
 const debugMasks = [
   ['', 'avx2', 10],
-  ['track2_', 'bmi2,avx512cd,avx512vbmi2', 2],
-  ['track2_', 'avx2,ssse3', 2],
-  ['track3_', 'vpclmulqdq,gfni,avx512vbmi', 2],
-  ['track3_', 'pclmulqdq,gfni,avx2,ssse3', 2],
-  ['track4_', 'avx512bf16,avx512fp16,avx512vpopcntdq', 3],
-  ['track4_', 'popcnt', 3],
-  ['track4_', 'f16c,fma,avx2,ssse3,popcnt', 3],
+  ['bit-ops', 'bmi2,avx512cd,avx512vbmi2', 2],
+  ['bit-ops', 'avx2,ssse3', 2],
+  ['encoding', 'vpclmulqdq,gfni,avx512vbmi', 2],
+  ['encoding', 'pclmulqdq,gfni,avx2,ssse3', 2],
+  ['numeric', 'avx512bf16,avx512fp16,avx512vpopcntdq', 3],
+  ['numeric', 'popcnt', 3],
+  ['numeric', 'f16c,fma,avx2,ssse3,popcnt', 3],
 ];
-for (const [prefix, mask, weight] of debugMasks) {
-  const name = `debug:mask-${prefix ? prefix.replace(/_$/, '') + '-' : ''}${maskLabel(mask)}`;
+for (const [group, mask, weight] of debugMasks) {
+  const name = `debug:mask-${group ? group + '-' : ''}${maskLabel(mask)}`;
   step(name, weight, [
     cmd(
       'crystal',
-      ['spec', '--warnings', 'all', '--error-on-warnings', ...(prefix ? specGlob(prefix) : [])],
+      ['spec', '--warnings', 'all', '--error-on-warnings', ...(group ? specGroup(group) : [])],
       {CRYSTAL_CACHE_DIR: dir(name.replace(/[^\w.-]+/g, '_') + '-cache'), SIMD_DISABLE_FEATURES: mask, SIMD_SKIP_COMPILE_PROBES: '1'},
       / 0 failures, 0 errors/
     ),
@@ -250,13 +260,13 @@ for (const [name, file] of rows) {
   ]);
 }
 
-tool('guards:p04b-debug', 6, 'tools/run_p04b_guards.mjs', ['--debug'], {SIMD_P04B_BUILD: dir('p04b-guards-debug'), CRYSTAL_CACHE_DIR: dir('p04b-guards-debug-cache')});
-tool('guards:p04b-release', 8, 'tools/run_p04b_guards.mjs', ['--release'], {SIMD_P04B_BUILD: dir('p04b-guards-release'), CRYSTAL_CACHE_DIR: dir('p04b-guards-release-cache')});
-tool('guards:r44-r72-debug', 10, 'tools/run_r44_r72_guards.mjs', [], {R44_R72_GUARDS_OUT: dir('r44-r72-guards-debug'), CRYSTAL_CACHE_DIR: dir('r44-r72-guards-debug-cache')});
-tool('guards:r44-r72-release', 12, 'tools/run_r44_r72_guards.mjs', ['--release'], {R44_R72_GUARDS_OUT: dir('r44-r72-guards-release'), CRYSTAL_CACHE_DIR: dir('r44-r72-guards-release-cache')});
-tool('guards:track2-release', 12, 'tools/run_track2_guards.mjs', ['--release'], {TRACK2_GUARDS_OUT: dir('track2-guards-release'), CRYSTAL_CACHE_DIR: dir('track2-guards-release-cache')});
-tool('guards:track3-release', 12, 'tools/run_track3_guards.mjs', ['--release'], {TRACK3_GUARDS_OUT: dir('track3-guards-release'), CRYSTAL_CACHE_DIR: dir('track3-guards-release-cache')});
-tool('guards:track4-release', 12, 'tools/run_track4_guards.mjs', ['--release'], {TRACK4_GUARDS_OUT: dir('track4-guards-release'), CRYSTAL_CACHE_DIR: dir('track4-guards-release-cache')});
+tool('guards:byte-scan-debug', 6, 'tools/run_byte_scan_guards.mjs', ['--debug'], {SIMD_BYTE_SCAN_GUARDS_BUILD: dir('byte-scan-guards-debug'), CRYSTAL_CACHE_DIR: dir('byte-scan-guards-debug-cache')});
+tool('guards:byte-scan-release', 8, 'tools/run_byte_scan_guards.mjs', ['--release'], {SIMD_BYTE_SCAN_GUARDS_BUILD: dir('byte-scan-guards-release'), CRYSTAL_CACHE_DIR: dir('byte-scan-guards-release-cache')});
+tool('guards:compiler-debug', 10, 'tools/run_compiler_guards.mjs', [], {COMPILER_GUARDS_OUT: dir('compiler-guards-debug'), CRYSTAL_CACHE_DIR: dir('compiler-guards-debug-cache')});
+tool('guards:compiler-release', 12, 'tools/run_compiler_guards.mjs', ['--release'], {COMPILER_GUARDS_OUT: dir('compiler-guards-release'), CRYSTAL_CACHE_DIR: dir('compiler-guards-release-cache')});
+tool('guards:bit-ops-release', 12, 'tools/run_bit_ops_guards.mjs', ['--release'], {BIT_OPS_GUARDS_OUT: dir('bit-ops-guards-release'), CRYSTAL_CACHE_DIR: dir('bit-ops-guards-release-cache')});
+tool('guards:encoding-release', 12, 'tools/run_encoding_guards.mjs', ['--release'], {ENCODING_GUARDS_OUT: dir('encoding-guards-release'), CRYSTAL_CACHE_DIR: dir('encoding-guards-release-cache')});
+tool('guards:numeric-release', 12, 'tools/run_numeric_guards.mjs', ['--release'], {NUMERIC_GUARDS_OUT: dir('numeric-guards-release'), CRYSTAL_CACHE_DIR: dir('numeric-guards-release-cache')});
 
 step('fuzz:macro-graphs', 20, [
   cmd(

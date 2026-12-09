@@ -2,7 +2,7 @@
 # `SIMD.jaccard_bits`, `SIMD.tanimoto_distance_bits`) over `Bytes` and `Slice(UInt64)`.
 #
 # - No `String` overloads, which keeps the count of 17 that
-#   `spec/p04b_byte_search_spec.cr` asserts for `SIMD`'s String overloads.
+#   `spec/string_byte_search_spec.cr` asserts for `SIMD`'s String overloads.
 # - `tanimoto_distance_bits` shares the `{intersection, union}` helper and computes
 #   `(union - intersection).to_f64 / union.to_f64` directly, avoiding the cancellation in
 #   `1.0 - jaccard_bits`.

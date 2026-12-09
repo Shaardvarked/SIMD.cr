@@ -8,7 +8,7 @@
 #
 #   tools/sve_spec.sh
 #   SIMD_SVE_VL="256 2048" tools/sve_spec.sh spec/explicit_tier_spec.cr -e "Math"
-#   SIMD_DISABLE_FEATURES=sve2 tools/sve_spec.sh spec/track3_utf8_spec.cr
+#   SIMD_DISABLE_FEATURES=sve2 tools/sve_spec.sh spec/utf8_spec.cr
 #
 # Environment:
 #   SIMD_SVE_VL            vector lengths in bits, multiples of 128 up to 2048

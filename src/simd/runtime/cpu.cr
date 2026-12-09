@@ -543,13 +543,13 @@ module SIMD::CPU
   end
 
   # x86-64 AVX512-FP16. The FP16 conversion and dot kernels do not dispatch on it;
-  # track4_cpu_features_spec.cr checks the detection.
+  # cpu_features_numeric_spec.cr checks the detection.
   def self.avx512_fp16? : Bool
     FEATURES.avx512_fp16? && avx512?
   end
 
   # AArch64 FEAT_FP16 (LLVM +fullfp16). The FP16 conversion and dot kernels do not
-  # dispatch on it; track4_cpu_features_spec.cr checks the detection.
+  # dispatch on it; cpu_features_numeric_spec.cr checks the detection.
   def self.arm_fp16? : Bool
     FEATURES.fp16? && FEATURES.neon?
   end

@@ -1,6 +1,6 @@
 require "./spec_helper"
 require "../src/simd/compiler"
-require "./support/compiler_fixtures/r10_graphs"
+require "./support/compiler_fixtures/family_graphs"
 
 # Pins the precedence half of the shared error contract (docs/API.md section 2):
 # an unsupported explicit backend raises before any argument is checked, while

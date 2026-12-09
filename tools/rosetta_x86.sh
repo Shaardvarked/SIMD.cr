@@ -4,7 +4,7 @@
 # builds and runs on the host. Scripts that call `crystal`, such as
 # tools/verify_consumer.sh or the guard runners, work unchanged:
 #
-#   tools/rosetta_x86.sh crystal spec spec/track3_utf8_spec.cr
+#   tools/rosetta_x86.sh crystal spec spec/utf8_spec.cr
 #   tools/rosetta_x86.sh bash tools/verify_consumer.sh
 #
 # Rosetta is development evidence, not the authority: it has no AVX-512, GFNI,

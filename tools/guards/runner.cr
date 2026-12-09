@@ -845,7 +845,7 @@
         arenas.each(&.release)
       end
       exercise_split_projection(backends)
-      puts "R44-R72 GUARD PASS: #{@@checks} protected-memory assertions"
+      puts "COMPILER GUARD PASS: #{@@checks} protected-memory assertions"
     end
   end
 {% end %}

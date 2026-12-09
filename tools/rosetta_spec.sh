@@ -5,7 +5,7 @@
 # SIMD_DISABLE_FEATURES and the other SIMD_* variables pass through.
 #
 #   tools/rosetta_spec.sh
-#   SIMD_DISABLE_FEATURES=avx2 tools/rosetta_spec.sh spec/track3_utf8_spec.cr
+#   SIMD_DISABLE_FEATURES=avx2 tools/rosetta_spec.sh spec/utf8_spec.cr
 #   SIMD_ROSETTA_MASKS="none avx2 ssse3 all" tools/rosetta_spec.sh
 #
 # SIMD_ROSETTA_MASKS builds the specs once and runs the binary under each

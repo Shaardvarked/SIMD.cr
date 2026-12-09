@@ -238,46 +238,46 @@ end
 # AVX512-VNNI and AVX-VNNI kernels, and a byte count, whose AVX-512 kernel
 # uses popcntq.
 module ExplicitTierFamilies
-  # As in r52_vnni_spec.cr
+  # As in compiler_vnni_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_dot_u8, params: {input: Bytes, src_b: Bytes} do
     x = load(:input)
     y = load(:src_b)
     dot_widen(x, y)
   end
 
-  # As in r24_mask_reduction_spec.cr
+  # As in compiler_mask_reduction_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_count_between, params: {input: Bytes, low: UInt8, high: UInt8} do
     values = load(:input)
     count_match(between(values, :low, :high))
   end
 
-  # A u8 x i8 dot (r58_int8_spec.cr; `dot_mixed` in r59_auto_spec.cr)
+  # A u8 x i8 dot (compiler_int8_spec.cr; `dot_mixed` in compiler_auto_routing_spec.cr)
   SIMD::KernelCompiler.compile_family :oracle_dot_u8_i8, params: {input: Bytes, src_w: Slice(Int8)} do
     x = load(:input)
     w = load(:src_w)
     dot_widen(x, w)
   end
 
-  # `fam_sum32` in r56_float_tail_spec.cr
+  # `fam_sum32` in compiler_float_tail_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_sum_f32, params: {input: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     sum_float(x)
   end
 
-  # A plain integer store (r49_avx512_spec.cr, r50_avx512_integer_spec.cr)
+  # A plain integer store (compiler_avx512_spec.cr, compiler_avx512_integer_spec.cr)
   SIMD::KernelCompiler.compile_family :oracle_add_u8, params: {dst: Bytes, input: Bytes, src_b: Bytes} do
     x = load(:input)
     y = load(:src_b)
     store(:dst, add_wrap(x, y))
   end
 
-  # `sum_u8` in r59_auto_spec.cr
+  # `sum_u8` in compiler_auto_routing_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_sum_u8, params: {input: Bytes} do
     x = load(:input)
     sum_widen(x)
   end
 
-  # `r68_rgba` in r68_store_lanes_spec.cr
+  # `r68_rgba` in compiler_store_lanes_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_rgba, params: {dst: Bytes, input: Bytes, src_g: Bytes, src_b: Bytes, src_a: Bytes}, element_type: UInt8 do
     r = load(:input)
     g = load(:src_g)
@@ -286,21 +286,21 @@ module ExplicitTierFamilies
     store_lanes(:dst, r, g, b, a)
   end
 
-  # `r66_mix` in r66_deinterleave_spec.cr
+  # `r66_mix` in compiler_deinterleave_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_lane_mix, params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16 do
     a = load(:input)
     b = load_lane(:src_b, 3, 4)
     store(:dst, add_wrap(a, b))
   end
 
-  # `fam_axpy32` in r57_fma_spec.cr
+  # `fam_axpy32` in compiler_fma_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_axpy_f32, params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), a: Float32}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
     store(:dst, mul_add_float(:a, x, y))
   end
 
-  # `r62_pcsum` in r62_small_ops_spec.cr
+  # `r62_pcsum` in compiler_small_ops_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_popcount_sum, params: {input: Bytes} do
     x = load(:input)
     sum_widen(popcount(x))

@@ -50,7 +50,7 @@ findings, each re-checked:
 | F6 | `lookup16_zero` and Int32/UInt32 `mul` are missing from Phase B; numeric's count was wrong; `compile_family` and Quant's NEON contract follow a different rule (Major) | Confirmed; also, explicit `NEON` already takes BF16 (keeping Auto's length floor) and PMULL | D4 applies to Track 1 (four files), `compile_family` and NEON; every behaviour change is listed |
 | F7 | `count_mask_bits` runs the POPCNT kernel whatever backend was requested (Major) | Confirmed | D4: the ceiling covers helper kernels; Phase B inventories every CPU predicate a domain reaches |
 | F8 | The vzeroupper/clobber checker scans only top-level `*.cr`, so moved kernels would silently leave it (Major) | Confirmed: `p.glob("*.cr")` | A0 makes it recursive and print counts; each move records equal counts |
-| F9 | Remote checks run debug only and select specs by text; the guard runners cover a subset; guarded specs keep their own backend lists; `track4_ml_activations_spec.cr` was missed (Major) | Confirmed | D7 and D9 rewritten: release remote checks over named files, SKIP is not PASS, guarded specs switch per domain, the planned `track5` runner is dropped |
+| F9 | Remote checks run debug only and select specs by text; the guard runners cover a subset; guarded specs keep their own backend lists; `ml_activations_spec.cr` was missed (Major) | Confirmed | D7 and D9 rewritten: release remote checks over named files, SKIP is not PASS, guarded specs switch per domain, the planned `track5` runner is dropped |
 | F10 | AVX512-FP16 has no deterministic verification route (Major) | Confirmed | D9: Intel SDE if the owner accepts its licence (Q12), otherwise a recorded exception that keeps Auto's length floor on FP16 rungs |
 | F11 | The phases are not source-disjoint (Phase A edits the `require` lines of the files Phase B edits); stack-tip CI is not per-PR verification (Major) | Confirmed | D10: Phase A completes before the Phase B domain PRs; D11 states which evidence covers which commit |
 | F12 | The harness's CI cost was unbounded, and `track5` would duplicate guarded specs (Major) | Confirmed | D5 runs in-process, with no child processes or compiles; D7 sets a measured budget |
@@ -64,12 +64,12 @@ Found while re-checking:
 | N1 | **Bug:** `compile_family`'s explicit `AVX512` branch calls `_avx512_vnni` with no `SIMD::CPU.avx512_vnni?` check. On an AVX-512 CPU without AVX512-VNNI (Skylake-SP/X) that is SIGILL; under `SIMD_DISABLE_FEATURES=avx512vnni` it runs a masked-off feature | `src/simd/compiler/kernel_family/30_emit_dispatch.crfrag`, `when .avx512?` → `{% if use_vnni %} {{avx512_vnni_call}}(...)`; `validate!(AVX512)` checks only `avx512?` | B2 fixes it, with a regression spec |
 | N2 | Rosetta runs x86-64 Crystal binaries with AVX2 on the author's host (audit Q5 left this open) | See [Hardware available](#hardware-available) | R0 adds a runner; Phase A executes the moved SSE2–AVX2 kernels; Phase B is developed against v1–v3 locally |
 | N3 | A comment in `src/simd/runtime/cpu.cr` cites `verify_r62_small_ops_trace.mjs`, which does not exist | `grep -rn verify_r62 tools src` | B1 removes the reference |
-| N4 | Rosetta mistranslates AVX2 `vpsrlvq`/`vpsllvq`: it reads only the low 32 bits of each 64-bit count, so a count of `0x1_0000_0000` leaves the lane unshifted where x86 zeroes it. `track2_bitops_shifts_spec.cr:508` (`i64_sar_var_reuse`) and `track4_norm_spec.cr:714` (whose child re-runs it) fail under Rosetta only; native x86 CI passes both | A six-line inline-asm program, run under Rosetta: count `0x100000000` → `srl=0xf0f0f0f0f0f0f0f0` (x86: 0); counts `0x40` and `0x100` → 0, correct | R0's runner keeps a known-differences list with this reproducer; native x86 stays the authority |
+| N4 | Rosetta mistranslates AVX2 `vpsrlvq`/`vpsllvq`: it reads only the low 32 bits of each 64-bit count, so a count of `0x1_0000_0000` leaves the lane unshifted where x86 zeroes it. `bitops_shifts_spec.cr:508` (`i64_sar_var_reuse`) and `norm_spec.cr:714` (whose child re-runs it) fail under Rosetta only; native x86 CI passes both | A six-line inline-asm program, run under Rosetta: count `0x100000000` → `srl=0xf0f0f0f0f0f0f0f0` (x86: 0); counts `0x40` and `0x100` → 0, correct | R0's runner keeps a known-differences list with this reproducer; native x86 stays the authority |
 
 The audit's fact check also corrected six counts and lists; they are fixed in
 place below (predicate and annotation *occurrences*, not gates and methods;
 numeric's promotions are Auto-only; Complex's guarded lengths; the
-`r15_native_guard_pages.cr` match; the ML-activations spec; 18 other x86 files,
+`neon_guard_pages.cr` match; the ML-activations spec; 18 other x86 files,
 not 17).
 
 **Recheck of `6aee83a`.** Verdict: substantially improved, not ready to execute
@@ -326,47 +326,47 @@ helper takes the call's tier and reports its own event.
 ### Guard-page coverage
 
 Two mechanisms run kernels against `PROT_NONE` pages: standalone tools
-(`tools/track{2,3,4}_guard_pages.cr`, backend list `[Auto] +
+(`tools/{bit_ops,encoding,numeric}_guard_pages.cr`, backend list `[Auto] +
 SIMD.supported_backends`) and guarded specs, each with its own hand-written
-backend list (e.g. `spec/track4_math_f64_spec.cr`: Auto, Scalar, AVX2, SSE2,
+backend list (e.g. `spec/math_f64_spec.cr`: Auto, Scalar, AVX2, SSE2,
 NEON). Neither passes `SSE41` or `AVX512`, so AVX-512 kernels are reached only
 through Auto on AVX-512 hardware, above Auto's minimum length.
 
 | Domain | Standalone tool | Guarded specs |
 | --- | --- | --- |
-| math | track4: `exp/log/sin/cos/sincos/tanh/sigmoid_f32` | `track4_math_f64_spec.cr`, `track4_ml_activations_spec.cr` |
-| half_float | track4: FP16/BF16 `to_f32`, `from_f32`, `dot_f32`, `l2_squared_f32` | `track4_fp16_arith_spec.cr`, `track4_bf16_arith_spec.cr` |
-| distances | track4: Hamming/Jaccard/Tanimoto bits, `hamming_bytes` | `track4_float_distances_spec.cr` |
+| math | track4: `exp/log/sin/cos/sincos/tanh/sigmoid_f32` | `math_f64_spec.cr`, `ml_activations_spec.cr` |
+| half_float | track4: FP16/BF16 `to_f32`, `from_f32`, `dot_f32`, `l2_squared_f32` | `fp16_arith_spec.cr`, `bf16_arith_spec.cr` |
+| distances | track4: Hamming/Jaccard/Tanimoto bits, `hamming_bytes` | `float_distances_spec.cr` |
 | complex | track4: even lengths `0..68` plus 128, 130, 256 | — |
 | compress | track2 | — |
 | clmul, base64, json, utf8 | track3 | — |
-| norm | — | `track4_norm_spec.cr` |
-| linalg | — | `track4_linalg_spec.cr` |
-| quant | — (`r15_native_guard_pages.cr` runs only on Linux AArch64) | — |
+| norm | — | `norm_spec.cr` |
+| linalg | — | `linalg_spec.cr` |
+| quant | — (`neon_guard_pages.cr` runs only on Linux AArch64) | — |
 
 Quant has no guard-page coverage on x86 at all.
 
 ```sh
 grep -lE 'GuardArena|PROT_NONE|mprotect|guard_page|GuardPage' spec/*.cr
-sed -n 1,12p tools/track4_guard_pages.cr tools/track3_guard_pages.cr
-grep -n 'Backend::' spec/track4_math_f64_spec.cr | head -6
-grep -n 'flag?' tools/r15_native_guard_pages.cr | head -2
+sed -n 1,12p tools/numeric_guard_pages.cr tools/encoding_guard_pages.cr
+grep -n 'Backend::' spec/math_f64_spec.cr | head -6
+grep -n 'flag?' tools/neon_guard_pages.cr | head -2
 ```
 
 ### Specs per domain
 
 | Domain | Spec files |
 | --- | --- |
-| math | `track4_math_spec.cr`, `track4_math_f64_spec.cr`, `track4_ml_activations_spec.cr` |
-| norm | `track4_norm_spec.cr` |
-| half_float | `track4_half_float_spec.cr`, `track4_fp16_arith_spec.cr`, `track4_bf16_arith_spec.cr` |
-| distances | `track4_distances_spec.cr`, `track4_float_distances_spec.cr` |
-| linalg | `track4_linalg_spec.cr` |
-| compress | `track2_compress_expand_spec.cr` |
-| complex | `track4_complex_spec.cr` |
-| quant | `track4_quant_spec.cr` |
-| clmul | `track3_clmul_gfni_spec.cr` |
-| base64 / json / utf8 | `track3_base64_spec.cr` / `track3_json_spec.cr` / `track3_utf8_spec.cr` |
+| math | `math_spec.cr`, `math_f64_spec.cr`, `ml_activations_spec.cr` |
+| norm | `norm_spec.cr` |
+| half_float | `half_float_spec.cr`, `fp16_arith_spec.cr`, `bf16_arith_spec.cr` |
+| distances | `distances_spec.cr`, `float_distances_spec.cr` |
+| linalg | `linalg_spec.cr` |
+| compress | `compress_expand_spec.cr` |
+| complex | `complex_spec.cr` |
+| quant | `quant_spec.cr` |
+| clmul | `clmul_gfni_spec.cr` |
+| base64 / json / utf8 | `base64_spec.cr` / `json_spec.cr` / `utf8_spec.cr` |
 
 `node tools/remote_check.mjs avx512` runs every spec whose *text* mentions
 AVX-512, as a **debug** build; `spec:FILE` and `suite` are debug too. A
@@ -486,7 +486,7 @@ build (installed by mise) is universal, and its embedded `libgc.a` and
 
 The whole debug suite (`SIMD_SKIP_COMPILE_PROBES=1`) under Rosetta: 1,219
 examples, 2 failures, spec run time 1:57 (warm cache). Both failures are N4:
-`track2_bitops_shifts_spec.cr:508`, and `track4_norm_spec.cr:714`, whose child
+`bitops_shifts_spec.cr:508`, and `norm_spec.cr:714`, whose child
 process re-ran that spec under masks (its `-e matches` selected every spec
 file's "matches" examples; it now reruns only its own file's). Without `CC`, five more examples (the
 ones that spawn `crystal build`) failed to link. Rosetta gives no AVX-512, GFNI, VPCLMULQDQ or AVX-VNNI,
@@ -882,16 +882,16 @@ Spec runs alone (would miss a moved kernel no spec reaches).
   (harmless, and the cost is measured, below).
 - **Guarded specs switch per domain.** Each domain PR changes its guarded
   specs' hand-written backend lists to `[Auto] + explicit_backends`
-  (`track4_math_f64_spec.cr`, `track4_ml_activations_spec.cr`,
-  `track4_fp16_arith_spec.cr`, `track4_bf16_arith_spec.cr`,
-  `track4_float_distances_spec.cr`, `track4_norm_spec.cr`,
-  `track4_linalg_spec.cr`). These already run on CI's x86 jobs, under the
+  (`math_f64_spec.cr`, `ml_activations_spec.cr`,
+  `fp16_arith_spec.cr`, `bf16_arith_spec.cr`,
+  `float_distances_spec.cr`, `norm_spec.cr`,
+  `linalg_spec.cr`). These already run on CI's x86 jobs, under the
   release mask matrix and remotely, so the planned standalone `track5` runner
   is dropped (F9, F12).
 - **Every converted operation has guard coverage at every explicit tier.**
   Each domain PR lists its public operations against the tool or spec that
   guards them and adds guarded-spec cases where one is missing. Quant has none
-  on x86 today, so B0 adds guarded cases to `track4_quant_spec.cr` for
+  on x86 today, so B0 adds guarded cases to `quant_spec.cr` for
   `dot_u8_i8`, `dot_i8_i8`, `gemv_u8_i8_i32`, `quantize_sym_f32_to_i8` and
   `dequantize_sym_i8_to_f32`, at lengths `0..68` plus 127, 128, 129, 257.
 - **Masks.** The Quant PR adds `avx512vnni` to the release matrix (`vnni`
@@ -1221,7 +1221,7 @@ chance. Two routes, chosen before the half_float PR:
   runner's three must-fault controls fault (Crystal's handler, exit 11), then
   its 31,240 guarded assertions pass. Every spec that names AVX-512 passes
   (481 examples): 23 minutes in a debug build, 7 in release (plus 2 to
-  build). Of the 23, 9.4 were `track4_norm_spec`'s fallback-tier child
+  build). Of the 23, 9.4 were `norm_spec`'s fallback-tier child
   rerunning every spec file's "matches" examples, a leak now fixed; alone
   that file takes 10 seconds. So **FP16 rungs follow D4 fully**, and CI
   gains the `avx512` job: on every push it runs those specs in release with
@@ -1259,13 +1259,13 @@ general Crystal SIMD shard has SVE/SVE2 backends and this one has none:
    a gain.
 3. **Test hosts.** CI's `ubuntu-24.04-arm` runners report SVE and SVE2 with
    128-bit vectors (a job gets a Neoverse N2 or a Neoverse V3), so
-   `r15-native-arm64` runs every spec at explicit `SVE` natively. The `sve` job runs other lengths under
+   `native-arm64` runs every spec at explicit `SVE` natively. The `sve` job runs other lengths under
    `qemu-aarch64 -cpu max`, as the `avx512` job uses Intel SDE:
    - the whole release suite at 256, 512 and 2048 bits, and natively at 128;
    - the whole debug suite at 2048 bits;
    - the explicit-tier oracle under the `sve2` and `sve` masks;
-   - the AArch64 guard runners (`tools/run_r15_native_guards.mjs` and
-     `tools/run_track4_guards.mjs`, through `SIMD_GUARD_EXEC`) at each length.
+   - the AArch64 guard runners (`tools/run_neon_guards.mjs` and
+     `tools/run_numeric_guards.mjs`, through `SIMD_GUARD_EXEC`) at each length.
 
    It runs the whole suite, not a list of files like
    `tools/avx512_specs.mjs`'s, because a domain spec reaches explicit `SVE`
@@ -1486,8 +1486,8 @@ compatible with this method: the pushed head is the tip CI ran on.
 | B4–B14 | `feat/explicit-tiers-<domain>`, D10 order | B3 | all, + remote per stack (D9) |
 | B15 | `feat/explicit-tiers-track1`: `ops/numeric.cr`, `ops/byte_search.cr`, `ops/lookup.cr`, `ops/packed_integer.cr`, and any other `ops/` site the inventory finds | B3 | host + Rosetta + CI |
 | B16 | `feat/explicit-tiers-compile-family`: explicit `AVX2` takes AVX-VNNI, explicit `NEON` takes DotProd/I8MM; `docs/OPS.md` rule rewritten | B2 | host + Rosetta + CI + remote |
-| S0 | `feat/sve-backend` (D12): `Backend::SVE` (tier 2, family `NEON`, `supported?` is `sve?`, `Auto`'s top tier on AArch64 becomes 2); `compile_family` and Track 1 route `SVE` as `NEON`; `explicit_backends` and the guard tools gain it; the oracle's `explicit_only` rungs and `sve`/`sve2` suffixes; `tools/sve_spec.sh` (Docker + QEMU at chosen lengths); `run_r15_native_guards.mjs` honours `SIMD_GUARD_EXEC` and masks `sve2` and `sve`; a CI `sve` job (the whole suite natively and under QEMU at 256, 512 and 2048 bits, the oracle under the SVE masks, the AArch64 guard runner at each length); docs | B4 | host + Rosetta + local QEMU + CI |
-| S1 | `feat/sve-pilot` (D12): an SVE kernel for `Math.exp_f32` (go: `Auto` from 16 elements) and, measured and dropped, SVE kernels for softmax's four `f32` passes; `tools/track4_guard_pages.cr` and its runner on Linux AArch64, run natively by `r15-native-arm64` and under QEMU by the `sve` job at each length; the Track 4 ARM64 probe runs `SVE` and softmax; the disassembly gate decodes SVE and counts z8-z15 as callee-saved; benchmarks on CI's N2 and V3 runners and the go/no-go recorded in D12 | S0 | host + Rosetta + local QEMU + CI (native + QEMU) |
+| S0 | `feat/sve-backend` (D12): `Backend::SVE` (tier 2, family `NEON`, `supported?` is `sve?`, `Auto`'s top tier on AArch64 becomes 2); `compile_family` and Track 1 route `SVE` as `NEON`; `explicit_backends` and the guard tools gain it; the oracle's `explicit_only` rungs and `sve`/`sve2` suffixes; `tools/sve_spec.sh` (Docker + QEMU at chosen lengths); `run_neon_guards.mjs` honours `SIMD_GUARD_EXEC` and masks `sve2` and `sve`; a CI `sve` job (the whole suite natively and under QEMU at 256, 512 and 2048 bits, the oracle under the SVE masks, the AArch64 guard runner at each length); docs | B4 | host + Rosetta + local QEMU + CI |
+| S1 | `feat/sve-pilot` (D12): an SVE kernel for `Math.exp_f32` (go: `Auto` from 16 elements) and, measured and dropped, SVE kernels for softmax's four `f32` passes; `tools/numeric_guard_pages.cr` and its runner on Linux AArch64, run natively by `native-arm64` and under QEMU by the `sve` job at each length; the Track 4 ARM64 probe runs `SVE` and softmax; the disassembly gate decodes SVE and counts z8-z15 as callee-saved; benchmarks on CI's N2 and V3 runners and the go/no-go recorded in D12 | S0 | host + Rosetta + local QEMU + CI (native + QEMU) |
 | B17 | `refactor/explicit-backends-final` (F13): `supported_backends` lists every supported explicit backend (its doc comment and `tier_selection_spec.cr` rewritten); `CPU.resolve`'s `exact:` and `Backend#family` removed if nothing uses them; API.md states D4's rule and tier table; TRIAGE P1-1/P1-2 deleted; TECH_DEBT item 3 retired | B3–B16 | host + Rosetta + CI |
 
 ## Phase A — per-domain procedure
