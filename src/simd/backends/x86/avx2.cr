@@ -10,40 +10,141 @@ module SIMD::X86::AVX2
   @[TargetFeature("+avx2")]
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
     return Scalar.find_byte(input, needle) if input.size < WIDTH
-    return SSE2.find_byte(input, needle) if input.size < 64
 
+    # 128 bytes per step (label 1): four compares or-ed into one mask to
+    # test, a match then located in the step (label 7). The 1 to 127 bytes
+    # left, or a whole input below 128, run with no loop (label 2): one block
+    # up to 32 bytes, two up to 64, three up to 96, else four, the last always
+    # ending at the input's end and overlapping bytes already searched, so no
+    # scalar tail runs. Their compares are or-ed and tested once; a match is
+    # located block by block, in order. The other AVX2 find kernels here and
+    # in avx2/byte_search.cr share this layout. `bits` is 0 when nothing
+    # matched.
     base = input.to_unsafe
-    limit = (input.size & ~31).to_u64
+    n = input.size.to_u64
     offset = 0_u64
-    bits = 0_u32
-    # The broadcast stays live inside this one asm block. LLVM cannot safely
-    # carry an unnamed YMM value across separate inline-assembly statements.
-    asm("vmovq $4, %xmm1
+    bits = 0_u64
+    tmp = 0_u64
+    asm("vmovq $5, %xmm1
          vpbroadcastb %xmm1, %ymm1
          xorq $0, $0
+         cmpq $$128, $4
+         jb 2f
+         leaq -128($4), $2
        1:
-         vmovdqu ($2,$0), %ymm0
-         vpcmpeqb %ymm1, %ymm0, %ymm0
-         vpmovmskb %ymm0, $1
-         testl $1, $1
-         jnz 2f
-         addq $$32, $0
-         cmpq $3, $0
-         jb 1b
-       2:"
-            : "=&r"(offset), "=&r"(bits)
-            : "r"(base), "r"(limit), "r"(needle.to_u64)
-            : "ymm0", "ymm1", "cc", "memory"
+         vmovdqu ($3,$0), %ymm8
+         vmovdqu 32($3,$0), %ymm9
+         vmovdqu 64($3,$0), %ymm10
+         vmovdqu 96($3,$0), %ymm11
+         vpcmpeqb %ymm1, %ymm8, %ymm8
+         vpcmpeqb %ymm1, %ymm9, %ymm9
+         vpcmpeqb %ymm1, %ymm10, %ymm10
+         vpcmpeqb %ymm1, %ymm11, %ymm11
+         vpor %ymm9, %ymm8, %ymm12
+         vpor %ymm11, %ymm10, %ymm13
+         vpor %ymm13, %ymm12, %ymm12
+         vpmovmskb %ymm12, ${1:k}
+         testl ${1:k}, ${1:k}
+         jnz 7f
+         addq $$128, $0
+         cmpq $2, $0
+         jbe 1b
+         cmpq $4, $0
+         jb 2f
+         jmp 8f
+       7:
+         vpmovmskb %ymm8, ${1:k}
+         vpmovmskb %ymm9, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         jnz 9f
+         vpmovmskb %ymm10, ${1:k}
+         vpmovmskb %ymm11, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         addq $$64, $0
+         jmp 9f
+       4:
+         cmpq $$96, $2
+         jbe 3f
+         vmovdqu ($3,$0), %ymm8
+         vmovdqu 32($3,$0), %ymm9
+         vmovdqu 64($3,$0), %ymm10
+         vmovdqu -32($3,$4), %ymm11
+         vpcmpeqb %ymm1, %ymm8, %ymm8
+         vpcmpeqb %ymm1, %ymm9, %ymm9
+         vpcmpeqb %ymm1, %ymm10, %ymm10
+         vpcmpeqb %ymm1, %ymm11, %ymm11
+         vpor %ymm9, %ymm8, %ymm12
+         vpor %ymm11, %ymm10, %ymm13
+         vpor %ymm13, %ymm12, %ymm12
+         vpmovmskb %ymm12, ${1:k}
+         testl ${1:k}, ${1:k}
+         jz 8f
+         vpmovmskb %ymm8, ${1:k}
+         vpmovmskb %ymm9, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         jnz 9f
+         vpmovmskb %ymm10, ${1:k}
+         testl ${1:k}, ${1:k}
+         jz 69f
+         addq $$64, $0
+         jmp 9f
+       3:
+         vmovdqu ($3,$0), %ymm8
+         vmovdqu 32($3,$0), %ymm9
+         vmovdqu -32($3,$4), %ymm11
+         vpcmpeqb %ymm1, %ymm8, %ymm8
+         vpcmpeqb %ymm1, %ymm9, %ymm9
+         vpcmpeqb %ymm1, %ymm11, %ymm11
+         vpor %ymm9, %ymm8, %ymm12
+         vpor %ymm11, %ymm12, %ymm12
+         vpmovmskb %ymm12, ${1:k}
+         testl ${1:k}, ${1:k}
+         jz 8f
+         vpmovmskb %ymm8, ${1:k}
+         vpmovmskb %ymm9, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         jnz 9f
+         jmp 69f
+       62:
+         vpmovmskb %ymm8, ${1:k}
+         testl ${1:k}, ${1:k}
+         jnz 9f
+         jmp 69f
+       31:
+         vmovdqu -32($3,$4), %ymm11
+         vpcmpeqb %ymm1, %ymm11, %ymm11
+       69:
+         vpmovmskb %ymm11, ${1:k}
+         leaq -32($4), $0
+         jmp 9f
+       2:
+         movq $4, $2
+         subq $0, $2
+         cmpq $$64, $2
+         ja 4b
+         cmpq $$32, $2
+         jbe 31b
+         vmovdqu ($3,$0), %ymm8
+         vmovdqu -32($3,$4), %ymm11
+         vpcmpeqb %ymm1, %ymm8, %ymm8
+         vpcmpeqb %ymm1, %ymm11, %ymm11
+         vpor %ymm11, %ymm8, %ymm12
+         vpmovmskb %ymm12, ${1:k}
+         testl ${1:k}, ${1:k}
+         jnz 62b
+       8:
+         xorl ${1:k}, ${1:k}
+       9:
+         vzeroupper"
+            : "=&r"(offset), "=&r"(bits), "=&r"(tmp)
+            : "r"(base), "r"(n), "r"(needle.to_u64)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
-    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-    return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
-
-    i = limit.to_i
-    while i < input.size
-      return i if input[i] == needle
-      i += 1
-    end
-    nil
+    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
   @[TargetFeature("+avx2")]
@@ -99,32 +200,117 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2")]
   def self.first_non_ascii(input : Bytes) : Int32?
+    return Scalar.first_non_ascii(input) if input.size < WIDTH
+
     base = input.to_unsafe
-    i = 0
-    if input.size >= WIDTH
-      loop do
-        bits = 0_u32
-        asm("vmovdqu ($1), %ymm0
-           vpmovmskb %ymm0, $0"
-                : "=r"(bits)
-                : "r"(base + i)
-                : "ymm0", "memory"
-                : "volatile")
-        if bits != 0_u32
-          asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-          return i + bits.trailing_zeros_count
-        end
-        break if i >= input.size - WIDTH
-        i = input.size - i <= WIDTH * 2 ? input.size - WIDTH : i + WIDTH
-      end
-      asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      return nil
-    end
-    while i < input.size
-      return i if input[i] >= 128_u8
-      i += 1
-    end
-    nil
+    n = input.size.to_u64
+    offset = 0_u64
+    bits = 0_u64
+    tmp = 0_u64
+    asm("xorq $0, $0
+         cmpq $$128, $4
+         jb 2f
+         leaq -128($4), $2
+       1:
+         vmovdqu ($3,$0), %ymm8
+         vmovdqu 32($3,$0), %ymm9
+         vmovdqu 64($3,$0), %ymm10
+         vmovdqu 96($3,$0), %ymm11
+         vpor %ymm9, %ymm8, %ymm12
+         vpor %ymm11, %ymm10, %ymm13
+         vpor %ymm13, %ymm12, %ymm12
+         vpmovmskb %ymm12, ${1:k}
+         testl ${1:k}, ${1:k}
+         jnz 7f
+         addq $$128, $0
+         cmpq $2, $0
+         jbe 1b
+         cmpq $4, $0
+         jb 2f
+         jmp 8f
+       7:
+         vpmovmskb %ymm8, ${1:k}
+         vpmovmskb %ymm9, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         jnz 9f
+         vpmovmskb %ymm10, ${1:k}
+         vpmovmskb %ymm11, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         addq $$64, $0
+         jmp 9f
+       4:
+         cmpq $$96, $2
+         jbe 3f
+         vmovdqu ($3,$0), %ymm8
+         vmovdqu 32($3,$0), %ymm9
+         vmovdqu 64($3,$0), %ymm10
+         vmovdqu -32($3,$4), %ymm11
+         vpor %ymm9, %ymm8, %ymm12
+         vpor %ymm11, %ymm10, %ymm13
+         vpor %ymm13, %ymm12, %ymm12
+         vpmovmskb %ymm12, ${1:k}
+         testl ${1:k}, ${1:k}
+         jz 8f
+         vpmovmskb %ymm8, ${1:k}
+         vpmovmskb %ymm9, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         jnz 9f
+         vpmovmskb %ymm10, ${1:k}
+         testl ${1:k}, ${1:k}
+         jz 69f
+         addq $$64, $0
+         jmp 9f
+       3:
+         vmovdqu ($3,$0), %ymm8
+         vmovdqu 32($3,$0), %ymm9
+         vmovdqu -32($3,$4), %ymm11
+         vpor %ymm9, %ymm8, %ymm12
+         vpor %ymm11, %ymm12, %ymm12
+         vpmovmskb %ymm12, ${1:k}
+         testl ${1:k}, ${1:k}
+         jz 8f
+         vpmovmskb %ymm8, ${1:k}
+         vpmovmskb %ymm9, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         jnz 9f
+         jmp 69f
+       62:
+         vpmovmskb %ymm8, ${1:k}
+         testl ${1:k}, ${1:k}
+         jnz 9f
+         jmp 69f
+       31:
+         vmovdqu -32($3,$4), %ymm11
+       69:
+         vpmovmskb %ymm11, ${1:k}
+         leaq -32($4), $0
+         jmp 9f
+       2:
+         movq $4, $2
+         subq $0, $2
+         cmpq $$64, $2
+         ja 4b
+         cmpq $$32, $2
+         jbe 31b
+         vmovdqu ($3,$0), %ymm8
+         vmovdqu -32($3,$4), %ymm11
+         vpor %ymm11, %ymm8, %ymm12
+         vpmovmskb %ymm12, ${1:k}
+         testl ${1:k}, ${1:k}
+         jnz 62b
+       8:
+         xorl ${1:k}, ${1:k}
+       9:
+         vzeroupper"
+            : "=&r"(offset), "=&r"(bits), "=&r"(tmp)
+            : "r"(base), "r"(n)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+            : "volatile")
+    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
   @[TargetFeature("+avx2")]
