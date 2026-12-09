@@ -18,31 +18,92 @@ module SIMD::ARM::NEON
       bits = 0_u64
       # Compress 16 byte-comparison masks into 4-bit nibbles via shrn, then
       # extract the earliest matching lane directly with rbit + clz + lsr #2.
-      asm("dup v1.16b, ${4:w}
+      # From 64 bytes the 64-byte step (label 8) runs: four vectors, their
+      # compares or-ed and folded by `umaxp` into one word to test, a match
+      # then located vector by vector. It returns to the 16-byte loop for the
+      # last 16 to 63 bytes, overlapping bytes already searched, or to the
+      # not-found exit when it consumed the whole input. It sits after that
+      # exit. The first vector is tested before anything else, so a 16-byte
+      # input runs no more instructions than before; from 64 bytes the step
+      # starts at 0 and tests those 16 bytes again. The other NEON find
+      # kernels (here and in neon/byte_search.cr) share the layout; those
+      # with longer per-vector work test `last >= 48` before the first
+      # vector instead, which measured as fast.
+      tmp = 0_i64
+      asm("dup v1.16b, ${5:w}
            mov $0, #0
-           1:
-           ldr q0, [$2, $0]
+           ldr q0, [$3]
            cmeq v0.16b, v0.16b, v1.16b
            shrn v0.8b, v0.8h, #4
            fmov $1, d0
            cbnz $1, 2f
-           cmp $0, $3
+           cbz $4, 3f
+           cmp $4, #48
+           b.ge 8f
+           mov $0, #16
+           cmp $0, $4
+           csel $0, $4, $0, hi
+           1:
+           ldr q0, [$3, $0]
+           cmeq v0.16b, v0.16b, v1.16b
+           shrn v0.8b, v0.8h, #4
+           fmov $1, d0
+           cbnz $1, 2f
+           cmp $0, $4
            b.hs 3f
            add $0, $0, #16
-           cmp $0, $3
-           csel $0, $3, $0, hi
+           cmp $0, $4
+           csel $0, $4, $0, hi
            b 1b
            3:
            mov $0, #-1
            b 4f
+           8:
+           add $2, $3, $0
+           ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$2]
+           cmeq v16.16b, v16.16b, v1.16b
+           cmeq v17.16b, v17.16b, v1.16b
+           cmeq v18.16b, v18.16b, v1.16b
+           cmeq v19.16b, v19.16b, v1.16b
+           orr v20.16b, v16.16b, v17.16b
+           orr v21.16b, v18.16b, v19.16b
+           orr v20.16b, v20.16b, v21.16b
+           umaxp v20.16b, v20.16b, v20.16b
+           fmov $1, d20
+           cbnz $1, 9f
+           add $0, $0, #64
+           add $2, $0, #48
+           cmp $2, $4
+           b.le 8b
+           add $2, $4, #16
+           cmp $0, $2
+           b.hs 3b
+           cmp $0, $4
+           csel $0, $4, $0, hi
+           b 1b
+           9:
+           shrn v16.8b, v16.8h, #4
+           fmov $1, d16
+           cbnz $1, 2f
+           add $0, $0, #16
+           shrn v17.8b, v17.8h, #4
+           fmov $1, d17
+           cbnz $1, 2f
+           add $0, $0, #16
+           shrn v18.8b, v18.8h, #4
+           fmov $1, d18
+           cbnz $1, 2f
+           add $0, $0, #16
+           shrn v19.8b, v19.8h, #4
+           fmov $1, d19
            2:
            rbit $1, $1
            clz $1, $1
            add $0, $0, $1, lsr #2
            4:"
-              : "=&r"(match_offset), "=&r"(bits)
+              : "=&r"(match_offset), "=&r"(bits), "=&r"(tmp)
               : "r"(ptr), "r"(last), "r"(value)
-              : "v0", "v1", "cc", "memory"
+              : "v0", "v1", "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
               : "volatile")
       return match_offset >= 0 ? match_offset.to_i32 : nil
     end
@@ -146,30 +207,80 @@ module SIMD::ARM::NEON
       last = (input.size - WIDTH).to_i64
       match_offset = -1_i64
       bits = 0_u64
+      tmp = 0_i64
       asm("mov $0, #0
-           1:
-           ldr q0, [$2, $0]
+           ldr q0, [$3]
            cmlt v0.16b, v0.16b, #0
            shrn v0.8b, v0.8h, #4
            fmov $1, d0
            cbnz $1, 2f
-           cmp $0, $3
+           cbz $4, 3f
+           cmp $4, #48
+           b.ge 8f
+           mov $0, #16
+           cmp $0, $4
+           csel $0, $4, $0, hi
+           1:
+           ldr q0, [$3, $0]
+           cmlt v0.16b, v0.16b, #0
+           shrn v0.8b, v0.8h, #4
+           fmov $1, d0
+           cbnz $1, 2f
+           cmp $0, $4
            b.hs 3f
            add $0, $0, #16
-           cmp $0, $3
-           csel $0, $3, $0, hi
+           cmp $0, $4
+           csel $0, $4, $0, hi
            b 1b
            3:
            mov $0, #-1
            b 4f
+           8:
+           add $2, $3, $0
+           ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$2]
+           cmlt v16.16b, v16.16b, #0
+           cmlt v17.16b, v17.16b, #0
+           cmlt v18.16b, v18.16b, #0
+           cmlt v19.16b, v19.16b, #0
+           orr v20.16b, v16.16b, v17.16b
+           orr v21.16b, v18.16b, v19.16b
+           orr v20.16b, v20.16b, v21.16b
+           umaxp v20.16b, v20.16b, v20.16b
+           fmov $1, d20
+           cbnz $1, 9f
+           add $0, $0, #64
+           add $2, $0, #48
+           cmp $2, $4
+           b.le 8b
+           add $2, $4, #16
+           cmp $0, $2
+           b.hs 3b
+           cmp $0, $4
+           csel $0, $4, $0, hi
+           b 1b
+           9:
+           shrn v16.8b, v16.8h, #4
+           fmov $1, d16
+           cbnz $1, 2f
+           add $0, $0, #16
+           shrn v17.8b, v17.8h, #4
+           fmov $1, d17
+           cbnz $1, 2f
+           add $0, $0, #16
+           shrn v18.8b, v18.8h, #4
+           fmov $1, d18
+           cbnz $1, 2f
+           add $0, $0, #16
+           shrn v19.8b, v19.8h, #4
+           fmov $1, d19
            2:
            rbit $1, $1
            clz $1, $1
            add $0, $0, $1, lsr #2
            4:"
-              : "=&r"(match_offset), "=&r"(bits)
+              : "=&r"(match_offset), "=&r"(bits), "=&r"(tmp)
               : "r"(ptr), "r"(last)
-              : "v0", "cc", "memory"
+              : "v0", "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
               : "volatile")
       return match_offset >= 0 ? match_offset.to_i32 : nil
     end

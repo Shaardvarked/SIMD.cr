@@ -569,6 +569,131 @@ steps with one byte-wide `addv`, and skipping the 64-byte reduction when no
 64-byte step ran, removed most of that. The *Byte search and counting* table
 at the top predates this change.
 
+## NEON byte scans: 64 bytes per step
+
+The NEON find kernels (`find_byte`, `first_non_ascii`, `find_any2`,
+`find_any3`, `find_any_of`, `find_byte_range`, `find_byte_class` and
+`first_mismatch`) tested one 16-byte vector per iteration: classify it,
+narrow the mask with `shrn`, move it to a general register and branch, so
+every block waited on that chain before the next. From 64 bytes they now take
+64 bytes per step: four loads, four classifications, the results or-ed and
+folded by `umaxp` into one word to test; a match is then located vector by
+vector with the old 16-byte test. The step returns to the 16-byte loop for
+the last 16 to 63 bytes, overlapping bytes already searched, or to the
+not-found exit when it consumed the whole input, and it sits after that exit.
+`find_byte`, `first_non_ascii` and `find_byte_range` test the first vector
+before anything else, so a match in the first 16 bytes runs no more
+instructions than before; the others test whether 64 bytes remain first,
+which measured as fast for them.
+
+*Before* is the NEON byte-count change (`e309e91`, which does not touch these
+kernels); *after* is this change. Public API, `Auto`, on haystacks of `g` to
+`z` only, so every search reads the whole input: `find_byte` looks for `"`,
+`first_non_ascii` for a byte above 127, `find_any2` for `"` and `\`,
+`find_any3` for those and a newline, `find_any_of` for those, a newline and a
+carriage return (4) or for `{}[]:,` (6), `find_byte_range` for `0` to `9`,
+`find_byte_class` for `AsciiWhitespace`, and `first_mismatch` compares two
+equal copies. In each job (run 48236449377: six N2, four V3 and two
+`macos-15` M1 jobs) the two builds ran alternately, four times each, each run
+printing the median of nine timed loops. The Linux jobs then ran both builds
+four more times with `SIMD_DISABLE_FEATURES=sve2`, so that `Auto` runs the
+NEON kernel where it would otherwise run SVE2 `MATCH` (`find_any2` from 96
+bytes, `find_any3` from 80, `find_any_of` from 56 or, with more than four
+needles, from 4); the N2 and V3 tables are from those runs. A cell is the
+median per CPU of *after / before*, with *before* in ns per call in
+parentheses. The program and workflow are on the `scratch/neon-byte-scans`
+branch (commit `9a6a5ee`), which never lands. The M1 jobs run in virtual
+machines whose samples varied by up to 2.5 times between runs, so read their
+short lengths loosely.
+
+Neoverse N2, SVE2 disabled:
+
+| Bytes | `find_byte` | `first_non_ascii` | `find_any2` | `find_any3` | `find_any_of`, 4 | `find_any_of`, 6 | `find_byte_range` | `find_byte_class` | `first_mismatch` |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1.16 (1.8) | 1.17 (1.8) | 0.88 (2.7) | 1.00 (2.6) | 1.00 (5.0) | 0.99 (13.1) | 0.94 (2.2) | 1.00 (2.7) | 0.93 (2.1) |
+| 32 | 1.00 (2.4) | 1.04 (2.3) | 0.88 (3.7) | 1.00 (3.5) | 1.04 (5.7) | 0.99 (13.5) | 1.00 (2.9) | 0.98 (3.5) | 1.06 (2.5) |
+| 48 | 1.01 (3.0) | 1.03 (2.9) | 0.84 (4.5) | 1.00 (4.4) | 1.00 (7.1) | 1.01 (13.8) | 1.00 (3.5) | 0.98 (4.4) | 1.02 (3.3) |
+| 63 | 1.00 (3.7) | 1.00 (3.6) | 0.84 (5.3) | 1.00 (5.3) | 0.99 (8.3) | 0.99 (15.5) | 0.99 (4.3) | 0.99 (5.3) | 1.06 (4.0) |
+| 64 | 0.88 (3.7) | 0.82 (3.6) | 0.69 (5.2) | 0.84 (5.3) | 0.90 (8.3) | 0.98 (15.5) | 0.94 (4.3) | 0.85 (5.3) | 0.74 (4.0) |
+| 65 | 0.83 (4.5) | 0.81 (4.4) | 0.70 (6.1) | 0.86 (6.2) | 0.91 (9.3) | 1.01 (15.7) | 0.93 (5.1) | 0.90 (6.2) | 0.75 (4.7) |
+| 96 | 0.81 (5.3) | 0.81 (5.1) | 0.73 (7.1) | 0.90 (7.5) | 0.92 (10.5) | 0.96 (17.0) | 0.94 (5.9) | 0.92 (7.1) | 0.78 (5.5) |
+| 128 | 0.64 (6.6) | 0.63 (6.5) | 0.64 (9.0) | 0.85 (9.5) | 0.91 (13.1) | 0.94 (19.5) | 0.83 (7.6) | 0.85 (9.4) | 0.64 (6.9) |
+| 256 | 0.49 (13.6) | 0.49 (13.2) | 0.65 (16.1) | 0.84 (18.2) | 0.89 (24.0) | 0.91 (28.0) | 0.73 (15.2) | 0.81 (18.9) | 0.55 (13.8) |
+| 1,024 | 0.36 (63.4) | 0.37 (62.2) | 0.62 (64.7) | 0.84 (70.8) | 0.91 (87.8) | 0.83 (84.7) | 0.64 (64.1) | 0.79 (75.5) | 0.43 (63.3) |
+| 4,096 | 0.33 (267.5) | 0.34 (263.9) | 0.61 (261.4) | 0.85 (278.9) | 0.91 (343.9) | 0.79 (311.3) | 0.62 (260.9) | 0.78 (302.0) | 0.40 (264.6) |
+| 65,536 | 0.33 (4,340.9) | 0.32 (4,415.4) | 0.61 (4,202.0) | 0.85 (4,448.4) | 0.91 (5,465.6) | 0.78 (4,845.6) | 0.61 (4,203.1) | 0.78 (4,838.1) | 0.45 (4,257.1) |
+
+Neoverse V3, SVE2 disabled:
+
+| Bytes | `find_byte` | `first_non_ascii` | `find_any2` | `find_any3` | `find_any_of`, 4 | `find_any_of`, 6 | `find_byte_range` | `find_byte_class` | `first_mismatch` |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1.16 (1.9) | 1.16 (1.9) | 0.87 (2.5) | 1.00 (2.2) | 0.86 (3.5) | 0.99 (14.8) | 0.86 (2.2) | 1.00 (1.9) | 1.00 (1.9) |
+| 32 | 1.00 (2.5) | 1.14 (2.2) | 0.89 (2.8) | 1.00 (2.6) | 0.93 (4.1) | 1.00 (15.3) | 0.88 (2.5) | 1.00 (2.7) | 1.00 (2.2) |
+| 48 | 1.00 (2.8) | 1.12 (2.5) | 0.82 (3.4) | 1.00 (3.9) | 1.00 (4.8) | 0.99 (16.0) | 0.94 (2.8) | 1.00 (3.8) | 1.12 (2.5) |
+| 63 | 0.91 (3.4) | 1.00 (3.1) | 0.79 (4.4) | 1.00 (5.0) | 1.01 (6.2) | 1.00 (16.5) | 1.06 (3.4) | 1.00 (4.8) | 1.20 (3.1) |
+| 64 | 0.82 (3.4) | 0.90 (3.1) | 0.67 (4.4) | 0.90 (5.0) | 0.92 (6.2) | 1.01 (16.5) | 1.17 (3.4) | 0.90 (4.8) | 0.70 (3.1) |
+| 65 | 0.83 (3.8) | 0.91 (3.4) | 0.72 (5.6) | 0.92 (6.1) | 0.94 (7.7) | 1.00 (17.3) | 1.05 (4.4) | 0.92 (6.0) | 0.79 (3.4) |
+| 96 | 0.85 (4.1) | 0.92 (3.8) | 0.76 (6.2) | 0.94 (7.2) | 0.94 (9.2) | 0.97 (18.4) | 1.08 (5.2) | 0.93 (7.0) | 0.88 (3.8) |
+| 128 | 0.80 (4.7) | 0.85 (4.4) | 0.78 (7.5) | 0.90 (9.4) | 0.93 (11.9) | 0.98 (20.2) | 0.99 (6.7) | 0.90 (9.2) | 0.69 (5.0) |
+| 256 | 0.63 (10.1) | 0.60 (10.1) | 0.86 (13.0) | 0.90 (18.1) | 0.92 (23.2) | 0.95 (28.8) | 0.92 (12.9) | 0.89 (18.0) | 0.63 (10.6) |
+| 1,024 | 0.41 (56.7) | 0.41 (56.5) | 0.76 (56.7) | 0.89 (70.8) | 0.92 (90.9) | 0.91 (81.4) | 0.78 (56.3) | 0.89 (70.7) | 0.48 (55.9) |
+| 4,096 | 0.37 (246.9) | 0.37 (246.8) | 0.70 (245.4) | 0.89 (281.5) | 0.92 (361.7) | 0.90 (292.1) | 0.70 (245.2) | 0.89 (281.3) | 0.44 (244.2) |
+| 65,536 | 0.36 (4,058.3) | 0.35 (4,059.5) | 0.68 (4,033.0) | 0.89 (4,491.8) | 0.92 (5,772.2) | 0.89 (4,501.1) | 0.68 (4,032.0) | 0.89 (4,491.5) | 0.43 (4,002.3) |
+
+Apple M1 (`macos-15` runners):
+
+| Bytes | `find_byte` | `first_non_ascii` | `find_any2` | `find_any3` | `find_any_of`, 4 | `find_any_of`, 6 | `find_byte_range` | `find_byte_class` | `first_mismatch` |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.96 (2.5) | 1.00 (2.4) | 1.40 (2.5) | 1.08 (2.8) | 1.03 (6.2) | 0.85 (35.7) | 0.98 (2.5) | 1.12 (2.5) | 0.84 (2.5) |
+| 32 | 1.01 (2.8) | 0.99 (2.8) | 0.97 (3.2) | 1.01 (3.1) | 0.97 (7.3) | 1.09 (30.7) | 0.88 (2.8) | 1.01 (2.8) | 0.97 (2.9) |
+| 48 | 1.01 (3.8) | 0.83 (3.8) | 0.79 (5.3) | 1.02 (4.1) | 0.71 (10.9) | 1.04 (28.9) | 0.81 (3.8) | 0.99 (3.8) | 1.04 (3.9) |
+| 63 | 1.05 (4.3) | 0.93 (4.4) | 0.94 (4.9) | 1.04 (4.5) | 0.99 (9.5) | 1.05 (29.9) | 0.97 (4.3) | 1.00 (4.2) | 0.98 (4.2) |
+| 64 | 0.76 (4.2) | 0.76 (4.2) | 0.69 (4.6) | 0.92 (4.5) | 0.97 (9.3) | 0.98 (30.3) | 0.85 (4.2) | 1.00 (4.2) | 0.66 (4.7) |
+| 65 | 0.71 (4.9) | 0.76 (4.5) | 0.71 (4.8) | 0.93 (4.9) | 0.96 (10.1) | 1.12 (31.4) | 0.84 (4.6) | 0.87 (4.8) | 0.74 (4.7) |
+| 96 | 0.93 (4.8) | 0.94 (4.8) | 0.91 (4.9) | 1.02 (5.6) | 0.94 (10.8) | 0.87 (34.8) | 0.93 (4.8) | 0.90 (5.4) | 0.96 (4.8) |
+| 128 | 0.79 (5.6) | 0.76 (5.5) | 0.82 (6.3) | 1.00 (6.9) | 1.03 (12.2) | 0.92 (35.0) | 0.85 (6.1) | 0.96 (6.5) | 0.79 (5.7) |
+| 256 | 0.54 (11.5) | 0.51 (11.4) | 0.69 (12.1) | 0.89 (12.5) | 0.98 (18.2) | 0.99 (37.2) | 0.69 (11.9) | 0.74 (14.5) | 0.59 (11.6) |
+| 1,024 | 0.24 (75.9) | 0.28 (63.5) | 0.41 (65.4) | 0.48 (79.2) | 0.76 (70.2) | 0.69 (94.2) | 0.42 (65.3) | 0.56 (66.5) | 0.36 (64.5) |
+| 4,096 | 0.23 (293.0) | 0.23 (291.5) | 0.35 (290.6) | 0.48 (302.5) | 0.66 (305.1) | 0.50 (341.5) | 0.28 (375.3) | 0.52 (300.7) | 0.30 (299.9) |
+| 65,536 | 0.20 (5,370.5) | 0.23 (4,547.7) | 0.32 (5,008.5) | 0.48 (4,833.0) | 0.69 (4,701.2) | 0.52 (4,712.1) | 0.45 (4,706.2) | 0.42 (5,542.0) | 0.31 (4,766.5) |
+
+From 4 KiB, N2 and V3 took 0.32-0.37 of the old time for `find_byte` and
+`first_non_ascii`, 0.40-0.45 for `first_mismatch`, 0.61-0.70 for `find_any2`
+and `find_byte_range`, and 0.78-0.92 for `find_byte_class`, `find_any3` and
+`find_any_of`, whose longer classification per vector left less to gain; M1
+took 0.20-0.69. Where the CPU has SVE2, `Auto` runs `MATCH` at those lengths
+for `find_any2`, `find_any3` and `find_any_of` instead, so for those three the
+gain reaches CPUs without it, such as Apple's.
+
+Below 64 bytes the kernels run as before, plus the first-vector test or the
+64-byte test. N2 read 0.84-1.06 there, except `find_byte` and
+`first_non_ascii` at 16 bytes: 1.16-1.17, 1.8 to 2.1 ns. V3 read the same
+1.16 for those two at 16 bytes, 1.12-1.14 for `first_non_ascii` at 32 and 48,
+and 1.12-1.20 for `first_mismatch` at 48 and 63 (1.13-1.26 from 32 to 63 in
+the runs with SVE2 enabled, which run the same kernel); its
+`find_byte_range` read 1.05-1.17 from 63 to 96 bytes, where the old 16-byte
+loop ran four to six times in 3.4 to 5.2 ns. Two other layouts, the 64-byte
+test first in every kernel and the step placed between the 16-byte loop and
+its exits, measured no better at 16 bytes. On M1, `find_any2` read 1.40 at 16
+bytes and `find_byte_class` 1.12; on the M5 Pro locally (five alternate runs
+of each build) every operation read 0.90-1.05 at 16 bytes, `find_any2` 1.04.
+
+`Auto` keeps the SVE2 windows that B15 set (the section above). Against the
+new NEON kernels, through explicit backends interleaved at 17 lengths from 32
+to 4,096 bytes (run 48236965779 on the same branch, commit `fbc48a0`: seven
+N2 jobs and one V3), SVE2 `find_any2` took 0.95-1.07 of NEON's time on N2
+from 96 to 256 bytes (1.04-1.07 at multiples of 64, 0.95-1.03 between them)
+and 0.69-0.95 from 320; on V3 it took 0.87-0.96 from 96 to 256 and 0.65-0.84
+from 320. `find_any3` from 80 bytes took 0.47-0.97 on N2 and 0.43-0.95 on
+V3, and `find_any_of` with four needles from 64 took 0.35-0.98 and
+0.33-0.74. Each call there includes the explicit backend's dispatch, which
+adds about the same to both, so these ratios are closer to 1 than the
+kernels alone. In the `Auto` runs above, which compare the two within one
+build, N2's SVE2 `find_any2` took 1.10 and 1.23 of the new NEON kernel's
+time at 96 and 128 bytes and 1.00 at 256, and V3's 0.79-0.86. Raising the
+`find_any2` window to 320 would cost V3 more than it saves N2. The *Byte
+search and counting* table at the top predates this change.
+
 ## SME `fmopa` gemm spike on the M5 Pro (TRIAGE P2-B2)
 
 `tools/probes/sme/gemm_f32_spike.cr` is a standalone program, not part of
