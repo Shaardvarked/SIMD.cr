@@ -238,7 +238,7 @@
     # At most six of these 16-byte constants: the lookup tables, the nibble
     # mask they share and the byte_swap mask (so five tables without byte_swap).
     {% max_tables16 = 5 %}
-    {% if legacy_consts > max_tables16 + 1 %}{% raise "SIMD kernel: unsupported register pressure: at most five distinct lookup tables" %}{% end %}
+    {% if legacy_consts > max_tables16 + 1 %}{% raise "SIMD kernel: unsupported register pressure: at most five distinct lookup tables (four with byte_swap)" %}{% end %}
     # Each lookup64 table without vbmi holds four registers, so cap
     # the tables before allocation fails with a less specific message.
     {% unless avx512 && vbmi %}

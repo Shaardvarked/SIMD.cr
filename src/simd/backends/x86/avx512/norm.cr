@@ -6,7 +6,7 @@ module SIMD::X86::Norm
   # Reductions: sum_f32 (widened to Float64)
   # =========================================================================
 
-  @[TargetFeature("+avx512f")]
+  @[TargetFeature("+avx512f,+avx512dq")]
   def self.sum_f32_avx512(src : Pointer(Float32), len : Int32) : Float64
     vec_limit = (len & ~7).to_i64
     return 0.0_f64 if vec_limit == 0
@@ -40,7 +40,7 @@ module SIMD::X86::Norm
   # Reductions: sum_f64
   # =========================================================================
 
-  @[TargetFeature("+avx512f")]
+  @[TargetFeature("+avx512f,+avx512dq")]
   def self.sum_f64_avx512(src : Pointer(Float64), len : Int32) : Float64
     vec_limit = (len & ~7).to_i64
     return 0.0_f64 if vec_limit == 0
@@ -72,7 +72,7 @@ module SIMD::X86::Norm
   # Reductions: sum_sq_f32 (widened to Float64)
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.sum_sq_f32_avx512_fma(src : Pointer(Float32), len : Int32) : Float64
     vec_limit = (len & ~7).to_i64
     return 0.0_f64 if vec_limit == 0
@@ -106,7 +106,7 @@ module SIMD::X86::Norm
   # Reductions: sum_sq_f64
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.sum_sq_f64_avx512_fma(src : Pointer(Float64), len : Int32) : Float64
     vec_limit = (len & ~7).to_i64
     return 0.0_f64 if vec_limit == 0
@@ -139,7 +139,7 @@ module SIMD::X86::Norm
   # Reductions: sum_centered_sq_f32 (widened to Float64)
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.sum_centered_sq_f32_avx512_fma(src : Pointer(Float32), len : Int32, mean : Float64) : Float64
     vec_limit = (len & ~7).to_i64
     return 0.0_f64 if vec_limit == 0
@@ -177,7 +177,7 @@ module SIMD::X86::Norm
   # Reductions: sum_centered_sq_f64
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.sum_centered_sq_f64_avx512_fma(src : Pointer(Float64), len : Int32, mean : Float64) : Float64
     vec_limit = (len & ~7).to_i64
     return 0.0_f64 if vec_limit == 0

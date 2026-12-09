@@ -56,7 +56,7 @@ module SIMD::X86::LinAlg
   # GEMV: 4-row-at-a-time micro-kernels (reuses loaded x across 4 rows of A)
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemv4_f32_avx512_fma(
     a0 : Pointer(Float32),
     a1 : Pointer(Float32),
@@ -124,7 +124,7 @@ module SIMD::X86::LinAlg
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
   end
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemv4_f64_avx512_fma(
     a0 : Pointer(Float64),
     a1 : Pointer(Float64),
@@ -188,7 +188,7 @@ module SIMD::X86::LinAlg
   # GEMV: 1-row dot micro-kernels (for m % 4 tail rows)
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.dot_f32_avx512_fma(a : Pointer(Float32), x : Pointer(Float32), vec_limit : Int64) : Float32
     return 0.0_f32 if vec_limit == 0
     out_val = 0.0_f32
@@ -218,7 +218,7 @@ module SIMD::X86::LinAlg
     out_val
   end
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.dot_f64_avx512_fma(a : Pointer(Float64), x : Pointer(Float64), vec_limit : Int64) : Float64
     return 0.0_f64 if vec_limit == 0
     out_val = 0.0_f64
@@ -262,7 +262,7 @@ module SIMD::X86::LinAlg
   # `ab_ptr` points to 2 scalars: [alpha, eff_beta].
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_4x32_f32_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
     a0 = 0_u64
     a1 = 0_u64
@@ -371,7 +371,7 @@ module SIMD::X86::LinAlg
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
   end
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_1x16_f32_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -409,7 +409,7 @@ module SIMD::X86::LinAlg
 
   # One row by 128 columns in 8 accumulators, so 8 FMA chains run at
   # once; each column still adds its products in k order.
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_1x128_f32_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -480,7 +480,7 @@ module SIMD::X86::LinAlg
 
   # One row by 64 columns in 4 accumulators, so 4 FMA chains run at
   # once; each column still adds its products in k order.
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_1x64_f32_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -531,7 +531,7 @@ module SIMD::X86::LinAlg
 
   # One row by 32 columns in 2 accumulators, so 2 FMA chains run at
   # once; each column still adds its products in k order.
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_1x32_f32_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -571,7 +571,7 @@ module SIMD::X86::LinAlg
   end
 
   # One row by up to 16 columns, under the column mask in params[8].
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_1x16_f32_avx512_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -612,7 +612,7 @@ module SIMD::X86::LinAlg
   # columns the 4 x 32 tiles leave, 16 at a time and the last block
   # masked. Masked-off lanes are neither loaded nor stored, so it reads and
   # writes only the block's own columns.
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_4x16_f32_avx512_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float32)) : Nil
     a0 = 0_u64
     a1 = 0_u64
@@ -693,7 +693,7 @@ module SIMD::X86::LinAlg
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
   end
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_4x16_f64_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
     a0 = 0_u64
     a1 = 0_u64
@@ -802,7 +802,7 @@ module SIMD::X86::LinAlg
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
   end
 
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_1x8_f64_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -840,7 +840,7 @@ module SIMD::X86::LinAlg
 
   # One row by 64 columns in 8 accumulators, so 8 FMA chains run at
   # once; each column still adds its products in k order.
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_1x64_f64_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -911,7 +911,7 @@ module SIMD::X86::LinAlg
 
   # One row by 32 columns in 4 accumulators, so 4 FMA chains run at
   # once; each column still adds its products in k order.
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_1x32_f64_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -962,7 +962,7 @@ module SIMD::X86::LinAlg
 
   # One row by 16 columns in 2 accumulators, so 2 FMA chains run at
   # once; each column still adds its products in k order.
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_1x16_f64_avx512_fma(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -1002,7 +1002,7 @@ module SIMD::X86::LinAlg
   end
 
   # One row by up to 8 columns, under the column mask in params[8].
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_1x8_f64_avx512_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
     a0 = 0_u64
     bptr = 0_u64
@@ -1043,7 +1043,7 @@ module SIMD::X86::LinAlg
   # columns the 4 x 16 tiles leave, 8 at a time and the last block
   # masked. Masked-off lanes are neither loaded nor stored, so it reads and
   # writes only the block's own columns.
-  @[TargetFeature("+avx512f,+fma")]
+  @[TargetFeature("+avx512f,+avx512dq,+fma")]
   def self.gemm_4x8_f64_avx512_fma_mask(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
     a0 = 0_u64
     a1 = 0_u64

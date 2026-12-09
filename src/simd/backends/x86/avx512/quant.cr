@@ -6,7 +6,7 @@ module SIMD::X86::Quant
   # dot_u8_i8: wrapping Int32 dot product of UInt8 and Int8
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vnni")]
+  @[TargetFeature("+avx512f,+avx512dq,+avx512bw,+avx512vl,+avx512vnni")]
   def self.dot_u8_i8_avx512_vnni(a : Pointer(UInt8), b : Pointer(Int8), len : Int32) : Tuple(Int32, Int32)
     vec_limit64 = (len & ~63).to_i64
     return {0_i32, 0} if vec_limit64 == 0
@@ -54,7 +54,7 @@ module SIMD::X86::Quant
   # dot_i8_i8: wrapping Int32 dot product of Int8 and Int8
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vnni")]
+  @[TargetFeature("+avx512f,+avx512dq,+avx512bw,+avx512vl,+avx512vnni")]
   def self.dot_i8_i8_avx512_vnni(a : Pointer(Int8), b : Pointer(Int8), len : Int32) : Tuple(Int32, Int32)
     vec_limit64 = (len & ~63).to_i64
     return {0_i32, 0} if vec_limit64 == 0
@@ -129,7 +129,7 @@ module SIMD::X86::Quant
   # block may reach past the slice into an unmapped page. One block replaces
   # a scalar loop of up to 63 multiply-adds.
 
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vnni,+bmi2")]
+  @[TargetFeature("+avx512f,+avx512dq,+avx512bw,+avx512vl,+avx512vnni,+bmi2")]
   def self.dot_u8_i8_tail_avx512_vnni(a : Pointer(UInt8), b : Pointer(Int8), r : Int32) : Int32
     count = r.to_i64
     out_val = 0_i32
@@ -158,7 +158,7 @@ module SIMD::X86::Quant
     out_val
   end
 
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vnni,+bmi2")]
+  @[TargetFeature("+avx512f,+avx512dq,+avx512bw,+avx512vl,+avx512vnni,+bmi2")]
   def self.dot_i8_i8_tail_avx512_vnni(a : Pointer(Int8), b : Pointer(Int8), r : Int32) : Int32
     count = r.to_i64
     bias = 0x8080_8080_u32
@@ -200,7 +200,7 @@ module SIMD::X86::Quant
   # and an Inf (0x7F80_0000) or NaN (>0x7F80_0000) lane always beats every finite lane.
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl")]
+  @[TargetFeature("+avx512f,+avx512dq,+avx512bw,+avx512vl")]
   def self.max_abs_bits_f32_avx512(src : Pointer(Float32), len : Int32) : Tuple(UInt32, Int32)
     vec_limit = (len & ~15).to_i64
     return {0_u32, 0} if vec_limit == 0
@@ -304,7 +304,7 @@ module SIMD::X86::Quant
   # gemv_u8_i8_i32: 4-row-at-a-time micro-kernels reusing loaded x vectors
   # =========================================================================
 
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vnni")]
+  @[TargetFeature("+avx512f,+avx512dq,+avx512bw,+avx512vl,+avx512vnni")]
   def self.gemv4_u8_i8_avx512_vnni(
     a0 : Pointer(UInt8),
     a1 : Pointer(UInt8),
@@ -383,7 +383,7 @@ module SIMD::X86::Quant
   # dot products' tail kernels do. `SIMD::Quant.gemv_u8_i8_i32` picks this
   # form once per call (`GEMV_MASKED_MIN`), so the plain kernel above keeps
   # its instructions for every other `k`.
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vnni,+bmi2")]
+  @[TargetFeature("+avx512f,+avx512dq,+avx512bw,+avx512vl,+avx512vnni,+bmi2")]
   def self.gemv4_u8_i8_tail_avx512_vnni(
     a0 : Pointer(UInt8),
     a1 : Pointer(UInt8),
