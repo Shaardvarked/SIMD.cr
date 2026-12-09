@@ -1,5 +1,6 @@
 byte-core spec/byte_spec.cr
 byte-multi spec/byte_multi_spec.cr
+byte-scan-positions spec/byte_scan_positions_spec.cr
 dispatch spec/dispatch_spec.cr
 float-p01 spec/float_spec.cr
 numeric-int8 spec/numeric_int8_spec.cr
