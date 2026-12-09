@@ -1,6 +1,6 @@
 require "./spec_helper"
 
-# Private helper module for Wave 3 / Lane 3 hand-written API edge cases,
+# Private helper module for the hand-written API edge cases,
 # sub-tier x86 differential checks, CPU.validate! unit specs, and missing
 # read-only / overlap / unaligned / Auto threshold tests.
 private module ApiEdgeCases
@@ -65,7 +65,7 @@ private module ApiEdgeCases
   end
 end
 
-describe "Wave 3: Consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
+describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
   it "rejects negative and Int32::MIN lengths across core and extended byte search families" do
     backends = ApiEdgeCases.test_backends
     valid_u8 = Bytes.new(16, 0x41_u8)
@@ -406,7 +406,7 @@ describe "Wave 3: Consolidated negative-slice-length matrix (-1 and Int32::MIN)"
 end
 
 {% if flag?(:x86_64) %}
-  describe "Wave 3: Direct x86 sub-tier differential tests (SSSE3 & SSE4.1)" do
+  describe "direct x86 sub-tier differential tests (SSSE3 & SSE4.1)" do
     it "matches SIMD::Scalar for SIMD::X86::SSSE3.abs_wrapping across lengths 0..131" do
       next unless SIMD::CPU.ssse3?
 
@@ -502,7 +502,7 @@ end
   end
 {% end %}
 
-describe "Wave 3: SIMD::CPU.validate! direct unit specs" do
+describe "SIMD::CPU.validate! direct unit specs" do
   it "accepts supported backends and rejects unsupported backends across every SIMD::Backend enum value" do
     SIMD::CPU.supported?(SIMD::Backend::Auto).should be_true
     SIMD::CPU.supported?(SIMD::Backend::Scalar).should be_true
@@ -519,7 +519,7 @@ describe "Wave 3: SIMD::CPU.validate! direct unit specs" do
   end
 end
 
-describe "Wave 3: Read-only destination rejection (including empty read-only slices)" do
+describe "read-only destination rejection (including empty read-only slices)" do
   it "rejects both non-empty and empty read-only destinations across all supported backends" do
     n = 35
     pbytes = ApiEdgeCases.packed_bytes(n)
@@ -641,7 +641,7 @@ describe "Wave 3: Read-only destination rejection (including empty read-only sli
   end
 end
 
-describe "Wave 3: Partial-overlap rejection and exact in-place alias behavior" do
+describe "partial-overlap rejection and exact in-place alias behavior" do
   it "rejects partial overlaps and enforces in-place alias contracts across all supported backends" do
     n = 33
     pbytes = ApiEdgeCases.packed_bytes(n)
@@ -786,7 +786,7 @@ describe "Wave 3: Partial-overlap rejection and exact in-place alias behavior" d
   end
 end
 
-describe "Wave 3: Unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto threshold sweep (0..131)" do
+describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto threshold sweep (0..131)" do
   it "matches Scalar for Int16/UInt16 mul, Int32/UInt32 saturating add/sub, and UInt16 mul_high/mul_widened/narrow_saturating" do
     backends = ApiEdgeCases.test_backends
     byte_offsets = [1, 3, 7]

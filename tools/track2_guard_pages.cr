@@ -1,8 +1,9 @@
-# Protected-page checks of Track 2 features:
+# Protected-page checks of compress/expand and the generated bit-op kernels:
 #   - SIMD.compress & SIMD.expand across all 10 element types (UInt8..Float64),
 #     tight-fit dst/src/mask abutting PROT_NONE on both :left and :right edges,
-#     plus over-sized dst canary checks (R8, R15).
-#   - 64-bit integer (Int64/UInt64) & Wave 3 (lzcnt, tzcnt, shl_var, rotl_var)
+#     plus over-sized dst canary checks (no read past the input's end, no write
+#     past the selected elements).
+#   - 64-bit integer (Int64/UInt64), lzcnt, tzcnt, shl_var and rotl_var
 #     generated kernel families abutting PROT_NONE on :left and :right edges.
 # Production code is Crystal + inline ASM; this is a development-only runner.
 require "c/sys/mman"
@@ -267,7 +268,8 @@ require "../src/simd/compiler"
                 raise "compress data mismatch {{elem_type}} n=#{len} #{edge} #{backend}" unless g_dst == ref_comp
                 assertions += 1
 
-                # 2. Over-sized dst with canary tail (R8) abutting PROT_NONE
+                # 2. Over-sized dst abutting PROT_NONE; the canary tail past the selected
+                # elements must stay untouched
                 extra = 19
                 wide_dst = a_dst.slice({{elem_type}}, selected + extra, edge)
                 (selected + extra).times { |i| wide_dst[i] = cval }
@@ -309,7 +311,7 @@ require "../src/simd/compiler"
         end
       {% end %}
 
-      # 4. 64-bit integer + Wave 3 compiler kernel guard-page checks
+      # 4. 64-bit integer + lzcnt/tzcnt/variable-shift/rotate compiler kernel guard-page checks
       lengths.each do |len|
         i64_a = Slice(Int64).new(len) { |i| make_val(Int64, i) }
         i64_b = Slice(Int64).new(len) { |i| make_val(Int64, i + 7) }

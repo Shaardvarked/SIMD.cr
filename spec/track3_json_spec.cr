@@ -3,7 +3,7 @@ require "./spec_helper"
 require "./support/guard_page"
 
 private module Track3JSONOracle
-  # Exact sequential bit-by-bit reference for backslash escaping (R10).
+  # Exact sequential bit-by-bit reference for backslash escaping.
   def self.find_escaped_ref(bs_bits : UInt64, prev_escaped : UInt64) : {UInt64, UInt64}
     escaped = 0_u64
     cur = prev_escaped & 1_u64
@@ -82,7 +82,7 @@ private def assert_json_parity(src : Bytes, *, validate_utf8 : Bool = true, labe
     written.should eq(expected.size), "count mismatch (#{label}, backend=#{backend})"
     tight.to_a.should eq(expected), "offsets mismatch (#{label}, backend=#{backend})"
 
-    # Over-sized dst with canary tail (R8)
+    # Over-sized dst with canary tail
     extra = 17
     wide = Slice(UInt32).new(expected.size + extra, canary)
     written2 = SIMD::JSON.index_structural(wide, src, validate_utf8: validate_utf8, backend: backend)
@@ -99,7 +99,7 @@ private def assert_json_parity(src : Bytes, *, validate_utf8 : Bool = true, labe
 end
 
 describe "SIMD::JSON Stage-1 structural indexer" do
-  describe "R10 backslash escape carry formula (find_escaped)" do
+  describe "backslash escape carry formula (find_escaped)" do
     it "matches sequential reference across all 16-bit patterns placed at low and high block edges" do
       {0_u64, 1_u64}.each do |prev|
         65536.times do |pat|
@@ -146,7 +146,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
     end
   end
 
-  describe "core JSON constructs and ::JSON stdlib interoperability (A4)" do
+  describe "core JSON constructs and ::JSON stdlib interoperability" do
     it "indexes empty, whitespace-only, primitives, strings, and nested objects/arrays" do
       samples = [
         "",
@@ -166,7 +166,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
 
       samples.each_with_index do |s, idx|
         unless s.strip.empty?
-          # Verify valid JSON via stdlib ::JSON (A4)
+          # Verify valid JSON via stdlib ::JSON
           ::JSON.parse(s).should_not be_nil
         end
         assert_json_parity(s.to_slice, label: "sample_#{idx}")
@@ -239,7 +239,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
     end
   end
 
-  describe "non-ASCII UTF-8 bytes inside strings (R15)" do
+  describe "non-ASCII UTF-8 bytes inside strings" do
     it "never misclassifies 0x80..0xFF UTF-8 sequences as structural or control characters" do
       # Includes 2-byte (é, ñ, Ω), 3-byte (日本語, €, —), and 4-byte (🚀, 𝄞) UTF-8 chars
       # covering high bytes across 0x80..0xF4, including low nibbles matching 0x09,0x0A,0x0C,0x0D,0x0B.
@@ -252,7 +252,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
     end
   end
 
-  describe "error handling, tail padding (R12), and atomicity (R16)" do
+  describe "error handling, tail padding, and atomicity" do
     it "rejects unclosed strings at EOF across full-block and < 64-byte tail lengths" do
       unclosed_cases = [
         "\"",
@@ -305,7 +305,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
       assert_json_parity(ws_json.to_slice, label: "ws_outside_strings")
     end
 
-    it "enforces upfront UTF-8 atomicity: leaves dst completely untouched on invalid UTF-8 (R16)" do
+    it "enforces upfront UTF-8 atomicity: leaves dst completely untouched on invalid UTF-8" do
       # Valid 64-byte JSON prefix followed by invalid UTF-8 byte (0xFF) in block 2
       prefix = "{\"alpha\":1,\"beta\":2,\"gamma\":3,\"delta\":4,\"epsilon\":5,\"zeta\":\"ok\"}"
       invalid = Bytes.new(prefix.bytesize + 10)
@@ -331,7 +331,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
       end
     end
 
-    it "rejects undersized dst, read-only dst and overlapping dst/src (R11, R16)" do
+    it "rejects undersized dst, read-only dst and overlapping dst/src" do
       src = "{\"a\":1,\"b\":[2,3,4]}".to_slice
       expected_count = Track3JSONOracle.index_structural_ref(src).size
 
@@ -342,7 +342,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
           SIMD::JSON.index_structural(small_dst, src, backend: backend)
         end
 
-        # Read-only dst (even with empty src, R16)
+        # Read-only dst (even with empty src: checked before the empty early return)
         ro_dst = Slice(UInt32).new(Pointer(UInt32).new(0x1000_u64), 4, read_only: true)
         expect_raises(ArgumentError, /read-only/) do
           SIMD::JSON.index_structural(ro_dst, Bytes.empty, backend: backend)

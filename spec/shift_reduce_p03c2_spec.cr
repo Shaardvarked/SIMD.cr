@@ -1,6 +1,6 @@
 require "./spec_helper"
 
-describe "P03-C2 signed right shifts and right rotations" do
+describe "signed right shifts and right rotations" do
   it "matches scalar across vector boundaries, offsets, sign extremes and all count classes" do
     values = [Int32::MIN, Int32::MAX, -1_i32, 0_i32, 1_i32, -123456789_i32, 123456789_i32]
     counts = [0_u32, 1_u32, 7_u32, 15_u32, 16_u32, 30_u32, 31_u32, 32_u32, 33_u32, 63_u32, UInt32::MAX]
@@ -67,7 +67,7 @@ describe "P03-C2 signed right shifts and right rotations" do
   end
 end
 
-describe "P03-C2 signed Int16 widened sum" do
+describe "signed Int16 widened sum" do
   it "matches independent Int64 arithmetic at tails, offsets and large extremes" do
     lengths = [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257, 4097, 131_073]
     lengths.each do |length|
@@ -94,7 +94,7 @@ describe "P03-C2 signed Int16 widened sum" do
 end
 
 {% if flag?(:x86_64) %}
-  describe "P03-C2 direct AVX2 tails" do
+  describe "direct AVX2 tails" do
     it "matches the scalar oracle for every 4..135 element length, unaligned slice and shift class" do
       if SIMD::CPU.supported?(SIMD::Backend::AVX2)
         counts = [0_u32, 1_u32, 13_u32, 31_u32, 32_u32, 33_u32, UInt32::MAX]

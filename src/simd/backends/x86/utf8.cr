@@ -1,17 +1,17 @@
-# Track 3 Wave 3: x86-64 SIMD UTF-8 validation (Keiser-Lemire 3-table algorithm).
+# x86-64 SIMD UTF-8 validation (Keiser-Lemire 3-table algorithm).
 #
 # Implements:
 # - AVX-512BW (64B/iter): valignd $12 + vpalignr + vpshufb + vpcmpgtb/vmovdqu8{%k1}{z}
 # - AVX2 (32B/iter): vperm2i128 $0x21 + vpalignr + vpshufb + vpcmpgtb
 # - SSSE3 (16B/iter): palignr + pshufb + pcmpgtb
 #
-# Enforces Track 3 v2 redlines:
-# - R1: AVX2 cross-lane shift uses exact AT&T order `vperm2i128 $$0x21, %ymm_curr, %ymm_prev, %ymm_tmp`.
-# - R3: AVX-512BW computes `must23` via `vpcmpgtb %zmm_zero, %zmm_is34, %k1` + `vmovdqu8 %zmm_0x80, %zmm_must23{%k1}{z}`.
-# - R4: Always masks with `0x0F` (`pand`/`vpand`/`vpandq`) after every `psrlw $$4`/`vpsrlw $$4`.
-# - R6: Declares all touched xmm/ymm/zmm/k1 clobbers (Win64-safe) and executes `vzeroupper` on BOTH normal and early-exit paths.
-# - R14: All LUTs are module-level compile-time `StaticArray` constants (zero runtime heap allocation).
-# - R15: Zero over-read past `len`; `< VEC_BYTES` tail is copied into a zero-initialized 64-byte stack buffer.
+# Invariants:
+# - AVX2 cross-lane shift uses exact AT&T order `vperm2i128 $$0x21, %ymm_curr, %ymm_prev, %ymm_tmp`.
+# - AVX-512BW computes `must23` via `vpcmpgtb %zmm_zero, %zmm_is34, %k1` + `vmovdqu8 %zmm_0x80, %zmm_must23{%k1}{z}`.
+# - Always masks with `0x0F` (`pand`/`vpand`/`vpandq`) after every `psrlw $$4`/`vpsrlw $$4`.
+# - Declares all touched xmm/ymm/zmm/k1 clobbers (Win64-safe) and executes `vzeroupper` on BOTH normal and early-exit paths.
+# - All LUTs are module-level compile-time `StaticArray` constants (zero runtime heap allocation).
+# - Zero over-read past `len`; `< VEC_BYTES` tail is copied into a zero-initialized 64-byte stack buffer.
 module SIMD::X86::UTF8
   private BYTE_1_HIGH = StaticArray[
     0x02_u8, 0x02_u8, 0x02_u8, 0x02_u8, 0x02_u8, 0x02_u8, 0x02_u8, 0x02_u8,

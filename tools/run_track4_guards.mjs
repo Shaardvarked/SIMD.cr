@@ -1,4 +1,5 @@
-// Protected-page guard runner for Track 4 (FP16/BF16, SIMD::Math, Bit/Byte Distances, SIMD::Complex, SIMD::Quant dot products and gemv),
+// Protected-page guard runner for FP16/BF16, SIMD::Math, bit/byte distances, SIMD::Complex,
+// and SIMD::Quant dot products and gemv,
 // with must-fault negative controls and a SIMD_DISABLE_FEATURES tier matrix: 13 masks on
 // x86-64, 6 on AArch64 (none, sve2, sve, arm_fp16, arm_bf16, neon). Linux only. SIMD_GUARD_EXEC
 // (tools/guard_exec.mjs) runs the guard binary under a command such as Intel SDE or QEMU.

@@ -1,4 +1,4 @@
-# R04 option C fused pipeline: range predicate remains in packed registers
+# Fused pipeline: the range predicate remains in packed registers
 # until selection and first-set-bit extraction. No public SIMD value ABI.
 module SIMD::X86::SSE2
   def self.select_byte_range(dst : Bytes, input : Bytes, low : UInt8, high : UInt8, yes : Bytes, no : Bytes) : Int32?

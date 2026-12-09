@@ -10,9 +10,9 @@
     {% int_suffix = {"UInt8" => "u8", "Int8" => "i8", "UInt16" => "u16", "Int16" => "i16", "UInt32" => "u32", "Int32" => "i32", "UInt64" => "u64", "Int64" => "i64"} %}
     # 6. Complete method emission. Scalar tails are a second projection of
     # the normalized IR. One optional store precedes the final reduction.
-    # R66 and R68: pshufb mask tables for interleaved loads and for the
+    # pshufb mask tables for interleaved loads and for the
     # three-plane interleaving store, one emitter over the layout table
-    # (40_liveness, R70). Load mask (lane l, chunk j) gathers the bytes of
+    # (40_liveness). Load mask (lane l, chunk j) gathers the bytes of
     # plane l held in chunk j of a block. Store mask (plane p, chunk j)
     # places plane p's bytes in output chunk j; the store ORs the planes'
     # shuffles. Each 16-byte mask is repeated across the vector. A UInt128
@@ -73,7 +73,7 @@
       {% for table, k in lut64_tables %}
         {{"_simd_lut64_#{k}".id}} = StaticArray[{{table.split(",").map { |e| "#{e.id}_u8" }.join(", ").id}}]
       {% end %}
-      # R66: an interleaved :input holds lanes * n elements.
+      # An interleaved :input holds lanes * n elements.
       _simd_n = {% if lane_roles["input"] %}input.size // {{lane_roles["input"]}}{% else %}input.size{% end %}
       _simd_offset = 0_u64
       {% if terminal == "first_match" %}_simd_first = UInt64::MAX{% end %}
@@ -108,7 +108,7 @@
         _simd_tail_bytes = _simd_n.to_u64! &* {{element_bytes}} &- _simd_limit
         _simd_tail = _simd_tail_bytes < {{tail_min * element_bytes}}{% if tail_needs_loop %} || _simd_limit == 0{% end %} ? 0_u64 : 1_u64.unsafe_shl(_simd_tail_bytes) &- 1
         {% unless noff_shifts.empty? %}
-          # R61: one bit per element for the narrow loads and stores (k3).
+          # One bit per element for the narrow loads and stores (k3).
           _simd_tail_e = _simd_tail == 0 ? 0_u64 : 1_u64.unsafe_shl(_simd_tail_bytes // {{element_bytes}}) &- 1
         {% end %}
       {% end %}
@@ -150,14 +150,14 @@
       {% elsif terminal == "sum_widen" || terminal == "dot_widen" %}
         _simd_sum_wide = _simd_widen_sum
       {% end %}
-      # R67: a scalar projection that stores two or more planes, reads only
+      # A scalar projection that stores two or more planes, reads only
       # interleaved sources, and whose stores (and final reduction) each read
       # their own lanes runs one loop per destination and one for the
       # reduction, each over the nodes that sink needs, block by block so
       # the interleaved block stays in cache. LLVM vectorizes a loop with one
       # store and one strided read, but not the fused loop with every store
       # in play: RGBA bytes ran 0.19-0.25x four one-plane calls on SSE2.
-      # Measured per element type (docs/R67-SSE2-PLANES.md), splitting wins
+      # Measured per element type, splitting wins
       # for byte tuples of 2-4 and 32-bit tuples of 3-4; 16-bit tuples, 32-bit
       # pairs and passes that would read a lane twice (a plane computed from
       # two lanes) lose, so those keep one loop. Destinations never overlap
@@ -169,7 +169,7 @@
       {% proj_reduce_ops = ["first_match", "count_match", "any_match", "all_match", "sum_wrap", "min_reduce", "max_reduce", "dot_widen", "sum_widen"] %}
       {% proj_sinks = nodes.select { |n| n[:live] && proj_store_ops.includes?(n[:op]) } %}
       {% proj_split = scalar_only && !packed && proj_sinks.size >= 2 && nodes.all? { |n| !n[:live] || n[:op] != "load" } %}
-      # R68: an interleaving store keeps one loop (it is no pass's sink).
+      # An interleaving store keeps one loop (it is no pass's sink).
       {% proj_split = false unless store_lane_roles.empty? %}
       {% proj_split = proj_split && (element_bytes == 1 || (element_bytes == 4 && lane_roles.values.all? { |k| k >= 3 })) %}
       {% proj_passes = [] of Nil %}

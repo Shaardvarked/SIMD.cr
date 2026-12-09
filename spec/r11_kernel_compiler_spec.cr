@@ -23,7 +23,7 @@ private def r11_call(target : T.class, dst : Slice(UInt16), a : Slice(UInt16), b
   target.r11_word_mixed(dst, a, b, yes, no)
 end
 
-describe "R11 generated unsigned graph operations" do
+describe "generated unsigned graph operations" do
   {% if flag?(:x86_64) %}
   it "matches independent scalar UInt8 and UInt16 arithmetic/bitwise/comparison composition" do
     [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1025, 4097].each do |n|

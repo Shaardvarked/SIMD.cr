@@ -256,7 +256,7 @@ describe SIMD::Math do
       2048.times do |i|
         vals << (-100.0_f32 + (200.0_f32 * i.to_f32) / 2047.0_f32)
       end
-      # Exact and perturbed multiples of pi/2 up to 16384.0 (tests 4-part Cody-Waite, R7)
+      # Exact and perturbed multiples of pi/2 up to 16384.0 (tests the 4-part Cody-Waite reduction)
       pio2 = ::Math::PI / 2.0_f64
       [1, 2, 3, 4, 10, 50, 100, 500, 1000, 4000, 10000, 10430].each do |k|
         base = (k * pio2).to_f32
@@ -295,7 +295,7 @@ describe SIMD::Math do
       end
     end
 
-    it "preserves sin(-0.0) == -0.0 (R10) and handles |x| > 16384.0, +/-Inf, NaN via ::Math fallback" do
+    it "preserves sin(-0.0) == -0.0 and handles |x| > 16384.0, +/-Inf, NaN via ::Math fallback" do
       inputs = [
         0.0_f32,
         -0.0_f32,
@@ -327,7 +327,7 @@ describe SIMD::Math do
         SIMD::Math.cos_f32(cos_out, src, backend: backend)
         SIMD::Math.sincos_f32(sc_sin, sc_cos, src, backend: backend)
 
-        # R10: exact signed-zero preservation
+        # Exact signed-zero preservation
         sin_out[0].unsafe_as(UInt32).should eq(0x0000_0000_u32)
         sin_out[1].unsafe_as(UInt32).should eq(0x8000_0000_u32)
         sc_sin[1].unsafe_as(UInt32).should eq(0x8000_0000_u32)
@@ -355,7 +355,7 @@ describe SIMD::Math do
   end
 
   describe "tanh_f32" do
-    it "meets ULP bounds across all 3 regions and preserves tanh(-0.0) == -0.0 (R10)" do
+    it "meets ULP bounds across all 3 regions and preserves tanh(-0.0) == -0.0" do
       n = 4096
       src = Slice(Float32).new(n) do |i|
         -12.0_f32 + (24.0_f32 * i.to_f32) / (n - 1).to_f32
@@ -540,7 +540,7 @@ describe SIMD::Math do
     end
   end
 
-  describe "R16 validation and overlap enforcement" do
+  describe "validation and overlap checks before any write" do
     it "rejects negative lengths, length mismatches, read-only dst, and partial overlaps" do
       buf = Slice(Float32).new(16, 1.0_f32)
       ro = Slice(Float32).new(buf.to_unsafe, 16, read_only: true)

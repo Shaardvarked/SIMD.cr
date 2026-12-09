@@ -1,13 +1,12 @@
-# Track 3 Wave 4: x86-64 SIMD Base64 encode and decode kernels
+# x86-64 SIMD Base64 encode and decode kernels
 # (AVX-512VBMI, AVX2, and SSSE3).
 #
-# Enforces:
-# - R8: Tight-fit stores never write past exact output bounds.
-# - R9: AVX2 encode uses dual 16-byte loads under `src_idx + 28 <= src_len`
+# - Tight-fit stores never write past exact output bounds.
+# - AVX2 encode uses dual 16-byte loads under `src_idx + 28 <= src_len`
 #   (zero under-read, zero over-read).
-# - R14: Explicit Win64 xmm6..xmm15/ymm6..ymm15/zmm6..zmm15, k1/k2, cc, memory
+# - Explicit Win64 xmm6..xmm15/ymm6..ymm15/zmm6..zmm15, k1/k2, cc, memory
 #   clobbers, UInt32 GPR operands for broadcasts, and vzeroupper on all AVX2/AVX-512 exits.
-# - R15: Verified bit-extraction constants (0x0FC0_FC00, 0x0400_0040, 0x003F_03F0,
+# - Verified bit-extraction constants (0x0FC0_FC00, 0x0400_0040, 0x003F_03F0,
 #   0x0100_0010) and AVX-512VBMI vpermi2b + raw bit-7 OR decode validation.
 module SIMD::X86::Base64
   # --- Static 64-byte alphabets (AVX-512VBMI vpermb) ---
@@ -114,10 +113,10 @@ module SIMD::X86::Base64
 
   # Contiguous 8 x 32B = 256B block for encode_avx2 & encode_ssse3 (single base GPR):
   #   0:   ENC_SHUF_32
-  #   32:  MASK_02 = 0x0FC0_FC00 (R15)
-  #   64:  MUL_02  = 0x0400_0040 (R15)
-  #   96:  MASK_13 = 0x003F_03F0 (R15)
-  #   128: MUL_13  = 0x0100_0010 (R15)
+  #   32:  MASK_02 = 0x0FC0_FC00
+  #   64:  MUL_02  = 0x0400_0040
+  #   96:  MASK_13 = 0x003F_03F0
+  #   128: MUL_13  = 0x0100_0010
   #   160: 51 repeated x32
   #   192: 26 repeated x32
   #   224: 13 repeated x32

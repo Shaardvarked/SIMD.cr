@@ -28,7 +28,7 @@ require "../src/simd/compiler"
 {% end %}
 {% end %}
 
-describe "R23 commutative graph value numbering" do
+describe "commutative graph value numbering" do
   {% if flag?(:x86_64) %}
     it "coalesces reversed add, compare and mask expression inputs without changing semantics" do
       n = 4099

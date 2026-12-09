@@ -36,7 +36,7 @@ private def distance_guard_slice(ptr : UInt8*, n : Int32, at_end : Bool, _type :
   Slice(T).new(base.as(Pointer(T)), n)
 end
 
-describe "Track 4 Wave 4: Bit-Vector Distances" do
+describe "bit-vector distances" do
   describe "empty and all-zero semantics" do
     it "returns 0 for hamming_bits/hamming_bytes, 1.0 for jaccard_bits, 0.0 for tanimoto_distance_bits on empty inputs" do
       empty_b = Bytes.empty
@@ -94,7 +94,7 @@ describe "Track 4 Wave 4: Bit-Vector Distances" do
     end
   end
 
-  describe "near-1.0 Jaccard / near-0.0 Tanimoto cancellation accuracy (A4)" do
+  describe "near-1.0 Jaccard / near-0.0 Tanimoto cancellation accuracy" do
     it "avoids 1.0 - jaccard_bits cancellation when 1 bit differs out of 65,536 set bits" do
       n = 8192 # 65,536 bits
       a = Bytes.new(n, 0xFF_u8)
@@ -245,7 +245,7 @@ describe "Track 4 Wave 4: Bit-Vector Distances" do
     end
   end
 
-  describe "R16 pre-write / entry validation" do
+  describe "validation on entry and before any write" do
     it "checks negative length before length mismatch and empty?" do
       neg_b = Slice(UInt8).new(Pointer(UInt8).null, -1)
       pos_b = Bytes.new(4, 0_u8)

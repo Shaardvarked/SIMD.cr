@@ -2,7 +2,7 @@
 # backends/x86/distances.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Distances
-  # --- AVX2 Mula vpshufb nibble-LUT (flushing every 16 vectors <= 31 cap, A6) ---
+  # --- AVX2 Mula vpshufb nibble-LUT (flushing every 16 vectors <= 31 cap) ---
 
   @[TargetFeature("+avx2")]
   def self.hamming_bits_avx2(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64) : UInt64

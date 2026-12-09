@@ -1,4 +1,5 @@
-# Track 3 ARM64 Native Conformance Harness.
+# ARM64 native conformance harness for CLMUL/CRC-32C and GF(2^8), UTF-8 validation, Base64 and
+# JSON structural indexing.
 # Run on real AArch64 hardware (Linux or macOS):
 #   crystal run --release tools/probes/track3_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=pmull crystal run --release tools/probes/track3_arm64/native_conformance.cr
@@ -521,5 +522,5 @@ require "../../../src/simd"
   Track3Arm64Check.run_wave5_json
   puts "TRACK3 ARM64 NATIVE CONFORMANCE PASS: #{Track3Arm64Check.checks} checks; neon=#{SIMD::CPU.features.neon?} pmull=#{SIMD::CPU.pmull?}"
 {% else %}
-  abort "Track 3 ARM64 native conformance requires aarch64"
+  abort "This ARM64 native conformance probe requires aarch64"
 {% end %}

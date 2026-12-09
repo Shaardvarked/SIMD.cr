@@ -4,7 +4,7 @@
     #   uses_k1, v, vector_bytes, vex, win_hregs
     # emits: body, clobbers, operands
 
-    # 5. One asm block: whole 128-byte blocks, then (R56) the masked tail.
+    # 5. One asm block: whole 128-byte blocks, then the AVX-512 masked tail.
     {% operands = [] of Nil %}
     {% clobbers = [] of Nil %}
     {% body = "" %}
@@ -88,13 +88,13 @@
         {% body += (avx512 ? "\nvpxord #{r.id}, #{r.id}, #{r.id}" : (vex ? "\nvpxor #{r.id}, #{r.id}, #{r.id}" : "\npxor #{r.id}, #{r.id}")) %}
       {% else %}
         {% body += (avx512 ? "\nvpternlogd $$0xFF, #{r.id}, #{r.id}, #{r.id}" : (vex ? "\nvpcmpeqd #{r.id}, #{r.id}, #{r.id}" : "\npcmpeqd #{r.id}, #{r.id}")) %}
-        # R48: 255, 32767 and -32768 as Float32 from shifted all-ones.
+        # 255, 32767 and -32768 as Float32 from shifted all-ones.
         {% shift = {"u8_max" => "psrld $$24", "i16_max" => "psrld $$17", "i16_min" => "pslld $$15"}[h] %}
         {% if shift %}
           {% body += (vex ? "\nv#{shift.id}, #{r.id}, #{r.id}\nvcvtdq2ps #{r.id}, #{r.id}" : "\n#{shift.id}, #{r.id}\ncvtdq2ps #{r.id}, #{r.id}") %}
         {% end %}
         {% if h == "one" %}
-          # R72: 1.0 from all-ones: keep the exponent's low bits, then shift
+          # 1.0 from all-ones: keep the exponent's low bits, then shift
           # the top two zeros in (0x3F800000, or 0x3FF0000000000000).
           {% up = element_bytes == 8 ? 54 : 25 %}
           {% body += (vex ? "\nvpsll#{lane_suffix.id} $$#{up}, #{r.id}, #{r.id}\nvpsrl#{lane_suffix.id} $$2, #{r.id}, #{r.id}" : "\npsll#{lane_suffix.id} $$#{up}, #{r.id}\npsrl#{lane_suffix.id} $$2, #{r.id}") %}
@@ -120,7 +120,7 @@
     {% end %}
     {% body += "\naddq $$#{block_lanes}, @offset@\ncmpq @limit@, @offset@\njb 1b" %}
     {% if tail_mode %}
-      # R56: the tail block. @tail@ holds one bit per remaining element (fewer
+      # The tail block. @tail@ holds one bit per remaining element (fewer
       # than a block); chunk k runs under k2 (k = 0) or k3 (k = 1, the bits
       # shifted down by one chunk's lanes). Loads zero the lanes past the end
       # and never fault there, stores and converting stores write only the

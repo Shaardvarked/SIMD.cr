@@ -3,7 +3,7 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/canary_buffers"
 
-# R65: integer graphs that store to several destinations (:dst and
+# Integer graphs that store to several destinations (:dst and
 # :dst_<name>, one store each), optionally followed by one reduction. Every
 # kernel below is compiled for :sse2 (unless it needs SSE4.1), :sse41, :avx2
 # and :avx512 (both the default tail and a masked tail from one element) and
@@ -194,7 +194,7 @@ private macro multi(name, dests, sources, sse2 = true)
 end
 
 {% if flag?(:x86_64) %}
-  describe "R65 multiple-output kernels" do
+  describe "multiple-output kernels" do
     multi :two, [UInt16, UInt16], [UInt16, UInt16]
     multi :three, [UInt16, UInt8, UInt8], [UInt8, UInt8]
     multi :nsum, [Int16, Int8], [Int32]
@@ -215,7 +215,7 @@ end
   end
 {% end %}
 
-describe "R65 multiple-output families" do
+describe "multiple-output families" do
   it "Auto and each x86 backend match the Scalar backend" do
     rng = Random.new(650)
     backends = [SIMD::Backend::Auto]

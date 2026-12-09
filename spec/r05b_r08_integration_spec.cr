@@ -4,7 +4,7 @@ require "./support/compiler_fixtures/r08_graphs"
 
 # Regression for the formerly divergent branches: normal packed-mask SIMD
 # dispatch and opt-in generated graph methods must coexist in one consumer.
-describe "R05-B native masks with R08 compiled graphs" do
+describe "native packed masks alongside opt-in compiled graphs" do
   it "agrees with an independent byte oracle across tail lengths, alignments and CPU backends" do
     [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 257, 4097].each do |n|
       [0, 1, 7].each do |offset|

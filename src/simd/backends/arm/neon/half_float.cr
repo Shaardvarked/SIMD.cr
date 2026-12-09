@@ -1,10 +1,10 @@
-# Track 4 Wave 2: AArch64 NEON / ARMv8.6-BF16 FP16 & BF16 SIMD kernels.
+# AArch64 NEON / ARMv8.6-BF16 FP16 & BF16 SIMD kernels.
 #
 # Strictly uses AAPCS64 caller-saved v0-v7 / v16-v31 registers.
 
 # :nodoc:
 module SIMD::HalfFloatDetail
-  # Module-level constant table for AArch64 baseline NEON BF16 (R14: zero heap allocation).
+  # Module-level constant table for AArch64 baseline NEON BF16 (zero heap allocation).
   # Layout (5 x 16 bytes):
   #   offset 0:  0x7F80_0000_u32 (F32 exponent mask)
   #   offset 16: 0x8000_0000_u32 (F32 sign mask)
@@ -195,7 +195,7 @@ module SIMD::HalfFloatDetail
     end
   end
 
-  # R5: `bfcvtn` flushes subnormal inputs only when FPCR.FZ is set, and the
+  # `bfcvtn` flushes subnormal inputs only when FPCR.FZ is set, and the
   # default is FZ = 0. Each lane with |x| < FLT_MIN (zero or subnormal) is
   # flushed to its signed zero before conversion, so the result matches the
   # scalar oracle and `vcvtneps2bf16` whatever FPCR.FZ holds. FPCR is never
@@ -419,7 +419,7 @@ module SIMD::HalfFloatDetail
   end
 
   # -------------------------------------------------------------------------
-  # AArch64 baseline NEON FP16 arithmetic kernels (Track 4 Expansion · Lane 2)
+  # AArch64 baseline NEON FP16 arithmetic kernels
   # Strictly uses AAPCS64 caller-saved v0-v7 / v16-v31 registers (zero v8-v15).
   # -------------------------------------------------------------------------
 
@@ -647,7 +647,7 @@ module SIMD::HalfFloatDetail
   end
 
   # -------------------------------------------------------------------------
-  # AArch64 baseline NEON BF16 arithmetic kernels (Track 4 Expansion · Lane 3)
+  # AArch64 baseline NEON BF16 arithmetic kernels
   # Strictly uses AAPCS64 caller-saved v0-v7 / v16-v31 registers (zero v8-v15).
   # -------------------------------------------------------------------------
 

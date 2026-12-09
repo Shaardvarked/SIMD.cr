@@ -1,13 +1,13 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R40 exact register-pressure estimate. For each 16/32-bit sum_widen and for
+# Exact register-pressure estimate. For each 16/32-bit sum_widen and for
 # Int16 dot_widen, the largest probe graph that takes the vector lowering and
 # the smallest that still needs the fallback (UInt32 sum_widen with 14 live
-# vectors and Int16 dot_widen with 12 moved to the vector side in R40; since
-# R41 the 16-bit "edge" graphs take the vector path too, and R41's spec holds
-# the new 16-bit boundaries). Lowerings
-# are recorded in docs/evidence/r40/allocator-trace.log. Expected values come
+# vectors and Int16 dot_widen with 12 moved to the vector side with this
+# estimate; since the pair-sum bias the 16-bit "edge" graphs take the vector
+# path too, and spec/r41_pair_bias_spec.cr holds the new 16-bit boundaries).
+# Expected values come
 # from an independent Int128 oracle over the per-element graph values.
 module SIMD::X86::GeneratedFamily
   # {type, tag, K that fits the vector path, K of the fallback graph, whether
@@ -102,7 +102,7 @@ end
 
 {% for cfg in [{UInt32, "u32", 14, 14, true}, {Int32, "i32", 12, 13, false}, {Int16, "i16", 11, 12, false}, {UInt16, "u16", 10, 11, false}] %}
   {% type = cfg[0] %}{% tag = cfg[1] %}
-  describe "R40 #{{{type.stringify}}} sum_widen on both sides of the vector-path boundary" do
+  describe "#{{{type.stringify}}} sum_widen on both sides of the vector-path boundary" do
     it "matches the oracle for the last graph that fits and the first that falls back" do
       R40_LENGTHS.each do |n|
         r40_inputs({{type}}, n).each do |x, y|
@@ -118,7 +118,7 @@ end
   end
 {% end %}
 
-describe "R40 Int16 dot_widen on both sides of the bias-path boundary" do
+describe "Int16 dot_widen on both sides of the bias-path boundary" do
   it "matches the oracle with 12 (bias lowering) and 13 (sign-fix fallback) live vectors" do
     R40_LENGTHS.each do |n|
       r40_inputs(Int16, n).each do |x, y|

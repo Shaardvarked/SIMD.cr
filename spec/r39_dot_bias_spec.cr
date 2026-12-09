@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R39 Int16 dot_widen: each pmaddwd pair sum is biased by 0x7FFF0000 to an
+# Int16 dot_widen: each pmaddwd pair sum is biased by 0x7FFF0000 to an
 # unsigned dword, summed as whole qwords plus a high-dword accumulator, and
 # the bias is removed once after the loop. Expected values come from an
 # independent Int128 oracle, never from a generated method.
@@ -19,9 +19,9 @@ module SIMD::X86::GeneratedFamily
     dot_widen(x, x)
   end
 
-  # K live derived vectors: the bias lowering at K = 10, the R36 sign-fix
-  # fallback at K = 12 and 14 (docs/evidence/r39/allocator-trace.log). Since
-  # R40's exact estimate K = 12 takes the bias lowering too.
+  # K live derived vectors: the bias lowering at K = 10, the dot_widen sign-fix
+  # fallback at K = 12 and 14. Since
+  # the exact register-pressure estimate, K = 12 takes the bias lowering too.
   {% for k in [10, 12, 14] %}
     SIMD::KernelCompiler.compile_family :r39_p{{k}}_dot_i16,
       params: {input: Slice(Int16), src_other: Slice(Int16)}, element_type: Int16, fold_linear: false do
@@ -77,7 +77,7 @@ private def r39_pressure_pair(a : Int16, b : Int16, k : Int32) : {Int16, Int16}
   {w, v[0]}
 end
 
-describe "R39 Int16 dot_widen with biased pair sums" do
+describe "Int16 dot_widen with biased pair sums" do
   it "returns Int64 zero for empty input on every backend" do
     empty = Slice(Int16).new(0)
     r39_backends.each do |backend|

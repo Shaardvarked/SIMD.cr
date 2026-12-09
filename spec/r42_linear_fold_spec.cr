@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R42 linear folding: chains of add_wrap/sub_wrap are rebuilt from their
+# Linear folding: chains of add_wrap/sub_wrap are rebuilt from their
 # coefficients modulo 2^bits when that leaves fewer operations and no more
 # live values. Every expected value comes from evaluating the authored graph
 # element by element in wrapping arithmetic of the element type (sums through
@@ -16,7 +16,7 @@ module SIMD::X86::GeneratedFamily
     {% for fold in [true, false] %}
       {% suffix = fold ? "" : "_plain" %}
 
-      # The R35-R41 pressure chain: 12 live derived vectors, stored.
+      # The extremum and widening-sum specs' pressure chain: 12 live derived vectors, stored.
       SIMD::KernelCompiler.compile_family :r42_chain_store_{{tag.id}}{{suffix.id}},
         params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
@@ -293,7 +293,7 @@ end
 {% for spec in [{UInt8, "u8"}, {UInt16, "u16"}, {Int16, "i16"}, {UInt32, "u32"}, {Int32, "i32"}] %}
   {% type = spec[0] %}
   {% tag = spec[1] %}
-  describe "R42 linear fold, #{{{type.stringify}}}" do
+  describe "linear fold, #{{{type.stringify}}}" do
     it "stores the 12-vector chain exactly" do
       r42_store_case(r42_chain_store_{{tag.id}}, {{type}}) { r42_chain(a, b, 12)[0] }
     end
@@ -372,7 +372,7 @@ end
   end
 {% end %}
 
-describe "R42 linear fold, Int16 dot_widen with 13 live vectors" do
+describe "linear fold, Int16 dot_widen with 13 live vectors" do
   it "matches the oracle folded and unfolded" do
     R42_LENGTHS.each do |n|
       r42_inputs(Int16, n).each do |x, y|

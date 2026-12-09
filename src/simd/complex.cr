@@ -1,20 +1,21 @@
-# Track 4 Wave 4: Interleaved Complex Arithmetic (`SIMD::Complex`).
+# Interleaved Complex Arithmetic (`SIMD::Complex`).
 # Buffers are interleaved `Slice(Float32)` or `Slice(Float64)` of even length `2 * n`:
 # `[re0, im0, re1, im1, ...]`.
 #
 # Enforces:
-# - R16: `CPU.validate!(backend)`, negative-length checks, `odd?` checks BEFORE `dst.size`
-#   mismatch checks, `SIMD::Validation.validate_writable!(dst)`, and aliasing validation.
+# - Before any write: `CPU.validate!(backend)`, negative-length checks, `odd?` checks BEFORE
+#   `dst.size` mismatch checks, `SIMD::Validation.validate_writable!(dst)`, and aliasing validation.
 # - D4 (docs/PLAN.md): every backend runs the best kernel at or below its tier, at every
 #   length; there is no length policy, so an explicit backend differs from `Auto` only by its
 #   tier. Explicit `AVX512` runs the AVX-512 kernels and `SVE` runs NEON's.
-#   `SIMD_TRACE_DISPATCH=1` reports each call's kernel as `Complex.<op>` (D8).
-# - R13: Explicit `Backend::SSE2` runs baseline SSE2 (zero SSE3 instructions). The
+#   `SIMD_TRACE_DISPATCH=1` reports each call's kernel as `Complex.<op>` (docs/PLAN.md D8).
+# - Explicit `Backend::SSE2` runs baseline SSE2 (zero SSE3 instructions). The
 #   `@[TargetFeature("+sse3")]` kernels (`addsubps`/`addsubpd`, gated on `CPU.ssse3?`) are tier
 #   2, so `Auto` and explicit `SSE41` run them.
-# - A10: AVX2 `magnitude_sq_f32`/`f64` applies a single `vpermq $$0xD8` after `vaddps`/`vaddpd`.
-# - R14/ABI: Module-level `StaticArray` sign/index masks, earlyclobber `"=&r"`, `vzeroupper`
-#   on every AVX2/AVX-512 exit path, Win64 `xmm6`–`xmm15` clobbers, AAPCS64 caller-saved `v0`–`v7`.
+# - AVX2 `magnitude_sq_f32`/`f64` applies a single `vpermq $$0xD8` after `vaddps`/`vaddpd`.
+# - Module-level `StaticArray` sign/index masks (no heap allocation), earlyclobber `"=&r"`,
+#   `vzeroupper` on every AVX2/AVX-512 exit path, Win64 `xmm6`–`xmm15` clobbers, AAPCS64
+#   caller-saved `v0`–`v7`.
 
 require "./core"
 
@@ -108,7 +109,7 @@ end
 # `1e160_f64`) may return `±Inf` instead of `NaN` and exact subnormal
 # cancellation in `mul_conj` may return `-0.0` instead of `+0.0`.
 module SIMD::Complex
-  # R16 validation order for binary complex ops (`mul`, `mul_conj`):
+  # Validation order for binary complex ops (`mul`, `mul_conj`), all before any write:
   # 1. `CPU.validate!(backend)`
   # 2. `validate_writable!(dst)` & negative-length checks
   # 3. `odd?` checks on all complex slices
@@ -131,7 +132,7 @@ module SIMD::Complex
     end
   end
 
-  # R16 validation order for `magnitude_sq`:
+  # Validation order for `magnitude_sq`, all before any write:
   # 1. `CPU.validate!(backend)`
   # 2. `validate_writable!(dst)` & negative-length checks
   # 3. `a.size.odd?` BEFORE `dst.size != a.size // 2`

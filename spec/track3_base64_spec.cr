@@ -56,7 +56,7 @@ describe SIMD::Base64 do
     end
   end
 
-  describe "size helpers (R13)" do
+  describe "size helpers" do
     it "computes exact encoded_size for padded and unpadded outputs" do
       SIMD::Base64.encoded_size(0, padding: true).should eq(0)
       SIMD::Base64.encoded_size(0, padding: false).should eq(0)
@@ -384,7 +384,7 @@ describe SIMD::Base64 do
       {% end %}
     end
 
-    it "rejects forged negative-length slices with ArgumentError (RT11-01)" do
+    it "rejects forged negative-length slices with ArgumentError" do
       dst = Bytes.new(16)
       [-4, -1].each do |neg_len|
         neg_slice = Bytes.new(Pointer(UInt8).null, neg_len)

@@ -96,7 +96,7 @@ module SIMD::X86::AVX2
   numeric_kernel equal_mask, Int16, 8, movdqu, pcmpeqw, movdqu
   numeric_kernel greater_mask, Int16, 8, movdqu, pcmpgtw, movdqu
 
-  # P03-A2 AVX2 direct min/max forms; SSE2 fallback synthesizes the
+  # AVX2 direct min/max forms; SSE2 fallback synthesizes the
   # SSE4.1-only 128-bit operations rather than issuing unsupported opcodes.
   numeric_kernel min, Int8, 16, movdqu, pminsb, movdqu
   numeric_kernel max, Int8, 16, movdqu, pmaxsb, movdqu

@@ -54,7 +54,7 @@
           {% tmp = "#{prefix.id}#{scratch}" %}
           {% opcode = element_bytes == 8 ? "pcmpgtq" : (element_bytes == 4 ? "pcmpgtd" : (element_bytes == 2 ? "pcmpgtw" : "pcmpgtb")) %}
           {% if avx512 %}
-            # R50: native unsigned compare (1 = LT, 6 = NLE) into k1.
+            # Native unsigned compare (1 = LT, 6 = NLE) into k1.
             {% ws = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
             {% instructions << "vpcmpu#{ws.id} $$#{op == "cmp_lt_unsigned" ? 1 : 6}, #{b.id}, #{a.id}, %k1\nvpmovm2#{ws.id} %k1, #{d.id}" %}
           {% elsif element_bytes == 8 && isa == :sse2 %}
@@ -105,7 +105,7 @@
           {% if args[1] == args[2] %}
             {% instructions << "#{mov_a.id} #{b.id}, #{d.id}" unless d == b %}
           {% elsif avx512 %}
-            # R50: the same selection through k1, one bit per element, so a
+            # The same selection through k1, one bit per element, so a
             # mask straight from a comparison needs no expansion at all.
             {% es = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
             {% instructions << "vpmov#{es.id}2m #{a.id}, %k1#{(nodes[args[0]][:last] == id ? " # dies" : "").id}\nvpblendm#{es.id} #{b.id}, #{c.id}, #{d.id}{%k1}" %}

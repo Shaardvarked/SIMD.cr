@@ -23,7 +23,7 @@ module SIMD
     # SSE2 family, `AVX512` in the AVX2 family and `SVE` in the NEON family.
     # Identity for `Auto`, `Scalar` and the family values. `CPU.resolve`
     # returns it for an explicit backend, and the dispatchers that call
-    # `resolve` (Track 1's operations and `compile_family`'s) branch on it.
+    # `resolve` (the byte and numeric operations, and `compile_family`'s) branch on it.
     # The family only picks the branch: inside it, as in every other
     # operation, the kernels are capped at `CPU.tier` of the backend
     # requested, so `SSE41` runs SSSE3 and SSE4.1 kernels that `SSE2` does not.

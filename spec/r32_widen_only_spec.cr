@@ -15,7 +15,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R32 reduction-only 64-bit accumulation" do
+describe "reduction-only 64-bit accumulation" do
   it "widens a large unsigned word sum beyond UInt32 without carry loss" do
     data = Slice(UInt16).new(131_073, UInt16::MAX)
     expected = data.size.to_u64 * UInt16::MAX.to_u64

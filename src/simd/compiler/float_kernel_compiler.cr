@@ -1,20 +1,20 @@
-# R44/R47: Float32/Float64 graphs for the opt-in generated compiler.
+# Float32/Float64 graphs for the opt-in generated compiler.
 #
 # A float graph loads Float32 or Float64 slices, combines them with
 # element-wise operations, and ends in exactly one output: a store, a
-# sum_float(v), a dot_float(a, b) or (R47) a count_match(mask). `compile`
+# sum_float(v), a dot_float(a, b) or a count_match(mask). `compile`
 # and `compile_family` route Float32/Float64 element types here; the integer
 # pipeline is untouched.
 #
-# R47 adds div_float, min_float, max_float, sqrt_float, abs_float,
+# Graphs may also use div_float, min_float, max_float, sqrt_float, abs_float,
 # neg_float, the six comparisons cmp_{lt,le,gt,ge,eq,ne}_float producing
 # masks, mask_and, mask_or, mask_not, choose(mask, yes, no), count_match and
 # scalar parameters (any other declared name of the element type, read as a
 # symbol and broadcast once before the loop). Every operation is exact in
 # IEEE arithmetic (no approximate reciprocal, and no fused multiply-add
-# except R57's explicit mul_add_float, which the scalar projection fuses
+# except the explicit mul_add_float, which the scalar projection fuses
 # too), so every backend returns the same bits, NaN payloads aside.
-# R72 adds rsqrt_float(x), 1.0 / sqrt_float(x): the square root and the
+# rsqrt_float(x) is 1.0 / sqrt_float(x): the square root and the
 # divide each rounded, never the rsqrtps or vrsqrt14 estimate.
 # min_float(a, b) is `a < b ? a : b` and max_float(a, b) is `a > b ? a : b`
 # (minps/maxps semantics: the second operand when either is NaN or both are
@@ -51,7 +51,7 @@ module SIMD::KernelCompiler
      ).map { |part| part == "15_desugar" ? read_file("#{__DIR__}/kernel_compiler/15_desugar.crfrag") : read_file("#{__DIR__}/float_kernel_compiler/#{part.id}.crfrag") }.join("").id }}
 end
 
-# R62: round_float's scalar projection (and the scalar tail of every float
+# round_float's scalar projection (and the scalar tail of every float
 # kernel that rounds) rounds to nearest, ties to even, whatever the caller's
 # rounding mode. Float#round_even calls rint, which follows the current mode
 # (fesetround, MXCSR), and llvm.roundeven becomes a roundevenf call that

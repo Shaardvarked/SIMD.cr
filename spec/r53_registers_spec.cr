@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "./support/register_poison"
 
-# R53: AVX-512 integer kernels allocate zmm0-zmm31. Each graph here keeps
+# AVX-512 integer kernels allocate zmm0-zmm31. Each graph here keeps
 # about twenty vectors live (18 chained add/sub values, then 18 more adds),
 # more than the 16 registers of SSE2 and AVX2, so it compiles only for
 # :avx512 and must use zmm16 and up. Every terminal kind and integer
@@ -104,7 +104,7 @@ end
              {UInt32, "u32", UInt64, [:widen, :wrap, :max, :count, :store]},
              {Int32, "i32", Int64, [:widen, :wrap, :min, :count, :store]}] %}
   {% type = t[0] %}{% tag = t[1] %}{% wide = t[2] %}
-  describe "R53 #{{{type.stringify}}} kernels beyond 16 registers" do
+  describe "#{{{type.stringify}}} kernels beyond 16 registers" do
     it "matches the per-element oracle for every terminal, length and offset" do
       next unless SIMD::CPU.avx512?
       rng = Random.new(53)

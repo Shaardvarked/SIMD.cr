@@ -1,9 +1,9 @@
 require "./spec_helper"
 require "./support/guard_page"
 
-# P1-12: Guard-page boundary verification (guarded_start + guarded_end) across
-# lengths 0..130 for Track 1-4 public APIs to guarantee zero under-read,
-# under-write, over-read, or over-write past logical slice bounds.
+# Guard-page boundary verification (guarded_start + guarded_end) across
+# lengths 0..130 for the public APIs each example names, to guarantee zero
+# under-read, under-write, over-read, or over-write past logical slice bounds.
 private module Phase4GuardHelper
   def self.slice_at(ptr : UInt8*, n : Int32, at_end : Bool, _type : T.class) : Slice(T) forall T
     bytes = n * sizeof(T)
@@ -29,8 +29,8 @@ private module Phase4GuardHelper
   end
 end
 
-describe "P1-12: Guard-page boundary safety across lengths 0..130" do
-  it "never over-reads or over-writes on Track 1 core byte search, packed masks, and numeric ops" do
+describe "guard-page boundary safety across lengths 0..130" do
+  it "never over-reads or over-writes on core byte search, packed masks, and numeric ops" do
     Phase4GuardHelper.with_both_guards do |p1, p2, p3, at_end|
       (0..130).each do |n|
         # Byte search
@@ -73,7 +73,7 @@ describe "P1-12: Guard-page boundary safety across lengths 0..130" do
   # SSE41's SSSE3 and SSE4.1 kernels, find_any_of's nibble kernels, the SVE2
   # MATCH kernel of find_any2, find_any3 and find_any_of, and
   # count_byte_class's AVX2+POPCNT kernel, at every backend.
-  it "never over-reads or over-writes on Track 1's SSE41-tier, nibble, MATCH and POPCNT kernels at every backend" do
+  it "never over-reads or over-writes on the SSE41-tier, nibble, MATCH and POPCNT byte kernels at every backend" do
     backends = [SIMD::Backend::Auto] + explicit_backends
     exact = Bytes[0x09, 0x30, 0x41, 0x5F, 0x7A, 0xFE]
     verified = Bytes.new(12) { |i| i == 11 ? 0xFE_u8 : (i &* 9 &+ 0x21).to_u8 }
@@ -130,7 +130,7 @@ describe "P1-12: Guard-page boundary safety across lengths 0..130" do
     end
   end
 
-  it "never over-reads or over-writes on Track 2 UTF8, Base64, JSON, CLMUL, and compress/expand" do
+  it "never over-reads or over-writes on UTF8, Base64, JSON, CLMUL, and compress/expand" do
     Phase4GuardHelper.with_both_guards do |p1, p2, p3, at_end|
       (0..130).each do |n|
         # UTF8
@@ -183,7 +183,7 @@ describe "P1-12: Guard-page boundary safety across lengths 0..130" do
     end
   end
 
-  it "never over-reads or over-writes on Track 3 Distances and Track 4 FP16/BF16, Math, and Complex" do
+  it "never over-reads or over-writes on distances, FP16/BF16, Math, and Complex" do
     Phase4GuardHelper.with_both_guards do |p1, p2, p3, at_end|
       (0..130).each do |n|
         # Distances (Bytes)

@@ -87,7 +87,7 @@ module SIMD::X86::SSE2
   numeric_kernel equal_mask, Int16, 8, movdqu, pcmpeqw, movdqu
   numeric_kernel greater_mask, Int16, 8, movdqu, pcmpgtw, movdqu
 
-  # P03-A2: signed-byte min/max and unsigned-word min/max cannot use
+  # Signed-byte min/max and unsigned-word min/max cannot use
   # PMINSB/PMAXSB/PMINUW/PMAXUW at the SSE2 baseline (SSE4.1 only).
   # Signed byte: compare + XOR-mask-select. Unsigned word: saturating
   # subtraction yields the positive difference without wrapping.

@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R37 unrolled wrapping sums and vector-accumulated widening sums. Every
+# Unrolled wrapping sums and vector-accumulated widening sums. Every
 # expected value comes from an independent Int128 oracle over the scalar
 # element values (wrapped to the element type for sum_wrap, to the 64-bit
 # widened type for sum_widen), never from a generated method.
@@ -30,11 +30,11 @@ module SIMD::X86::GeneratedFamily
 
       # K live derived vectors force fewer unrolled accumulators (sum_wrap:
       # 4/2/1 at K = 10/12/14), and for 16/32-bit sum_widen the per-block
-      # fallback (16-bit at K = 12 and 14, 32-bit at K = 14). The choices are
-      # recorded in docs/evidence/r37/allocator-trace.log. Since R40's exact
-      # estimate UInt32 at K = 14 takes the vector path; R40's spec keeps a
-      # UInt32 fallback graph. Since R41 16-bit K = 12 takes the vector path
-      # too; R41's spec keeps 16-bit fallback graphs.
+      # fallback (16-bit at K = 12 and 14, 32-bit at K = 14). Since the exact
+      # register-pressure estimate UInt32 at K = 14 takes the vector path;
+      # r40_pressure_estimate_spec.cr keeps a UInt32 fallback graph. Since the
+      # pair-sum bias 16-bit K = 12 takes the vector path too;
+      # r41_pair_bias_spec.cr keeps 16-bit fallback graphs.
       {% for k in [10, 12, 14] %}
         SIMD::KernelCompiler.compile_family :r37_p{{k}}_{{term.id}}_{{tag.id}},
           params: {input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: false do
@@ -119,7 +119,7 @@ end
   {% type = spec[0] %}
   {% tag = spec[1] %}
   {% wide = (type == Int16 || type == Int32) ? Int64 : UInt64 %}
-  describe "R37 #{{{type.stringify}}} unrolled sum_wrap and vector sum_widen" do
+  describe "#{{{type.stringify}}} unrolled sum_wrap and vector sum_widen" do
     it "returns zero of the result type for empty input on every backend" do
       empty = Slice({{type}}).new(0)
       r37_backends.each do |backend|

@@ -27,7 +27,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R33 AVX2 blend instruction selection and register reuse" do
+describe "AVX2 blend instruction selection and register reuse" do
   it "selects the correct word lanes across both last-use directions" do
     [0, 1, 3, 4, 7, 8, 15, 16, 17, 31, 32, 65, 513].each do |n|
       a = Slice(UInt32).new(n) { |i| i.to_u32! &* 0x9e3779b9_u32 }

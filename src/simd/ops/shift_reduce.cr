@@ -1,4 +1,4 @@
-# P03-C: explicit vector-wide shift counts, rotations and widened sums.
+# Explicit vector-wide shift counts, rotations and widened sums.
 # Count >= 32 yields zero on logical shifts, while rotations mask modulo 32.
 module SIMD::Scalar
   def self.shift_left(dst : Slice(UInt32), input : Slice(UInt32), count : UInt32) : Nil

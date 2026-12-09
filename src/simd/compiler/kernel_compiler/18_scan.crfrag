@@ -7,9 +7,9 @@
     # when the source is UInt16. Distinguish effect destination from readers.
     {% packed_dest = false %}
     {% has_store = false %}
-    # R61: store_trunc/store_sat write a narrower destination slice.
+    # store_trunc/store_sat write a narrower destination slice.
     {% narrow_store = false %}
-    # R65: a graph may store to several destinations, :dst and :dst_<name>,
+    # A graph may store to several destinations, :dst and :dst_<name>,
     # each once. narrow_roles are the ones written by store_trunc/store_sat.
     {% narrow_roles = [] of Nil %}
     {% terminal = "" %}
@@ -30,7 +30,7 @@
     {% end %}
     {% unless has_store || terminal != "" %}{% block.body.raise "SIMD kernel: graph has no observable output" %}{% end %}
     {% if narrow_store && (element_bytes == 1 || element_bytes == 8) %}{% name.raise "SIMD kernel: store_trunc/store_sat need a 16- or 32-bit element_type" %}{% end %}
-    # R52: `vnni: true` lowers a UInt8 dot_widen with vpdpbusd (AVX512-VNNI on
+    # `vnni: true` lowers a UInt8 dot_widen with vpdpbusd (AVX512-VNNI on
     # :avx512, the VEX-encoded AVX-VNNI on :avx2). The caller must check the
     # CPU feature (SIMD::CPU.avx512_vnni? / SIMD::CPU.avx_vnni?).
     {% if vnni && !scalar_only %}
@@ -49,7 +49,7 @@
         {% i8mm.raise "SIMD kernel: i8mm: true needs :neon and a mixed UInt8 x Int8 dot_widen graph" %}
       {% end %}
     {% end %}
-    # R62: `vbmi: true` lowers lookup64 with one vpermb (AVX512-VBMI);
+    # `vbmi: true` lowers lookup64 with one vpermb (AVX512-VBMI);
     # `vpopcnt: true` lowers popcount with vpopcntb/w (AVX512-BITALG) and
     # vpopcntd (AVX512-VPOPCNTDQ). The caller checks the CPU features
     # (SIMD::CPU.avx512_vbmi? / SIMD::CPU.avx512_popcnt?).
@@ -74,7 +74,7 @@
         {% vbmi2.raise "SIMD kernel: vbmi2: true needs :avx512 and a 16-bit rotate graph" %}
       {% end %}
     {% end %}
-    # R34 min/max terminals keep one running vector extremum in the operation's
+    # Min/max terminals keep one running vector extremum in the operation's
     # own value domain. SSE2 lacks unsigned word/dword min/max and compare,
     # so those two shapes run in sign-flipped (biased) signed order.
     {% reduce_minmax = terminal == "min_reduce" || terminal == "max_reduce" %}
@@ -84,7 +84,7 @@
     # (vpminsq/vpminuq/vpmaxsq/vpmaxuq). Elsewhere min_value, max_value
     # and clamp_value are lowered to compare/choose primitives.
     {% native_minmax = element_bytes == 8 ? avx512 : (isa == :neon || isa == :avx2 || (isa == :sse2 && (sse41 || element_kind == :u8 || element_kind == :i16))) %}
-    # R58: pminsb/pmaxsb are SSE4.1, so plain SSE2 Int8 min/max use compare/choose.
+    # pminsb/pmaxsb are SSE4.1, so plain SSE2 Int8 min/max use compare/choose.
     {% if !has_store && params.is_a?(NilLiteral) %}{% name.raise "SIMD kernel: reduction-only graph requires explicit params:" %}{% end %}
     {% dest_type = packed_dest ? "Bytes" : source_type %}
     {% scalar_type = element_kind == :i64 ? "Int64" : (element_kind == :u64 ? "UInt64" : (element_kind == :i32 ? "Int32" : (element_kind == :u32 ? "UInt32" : (element_kind == :u16 ? "UInt16" : (element_kind == :i16 ? "Int16" : (element_kind == :i8 ? "Int8" : "UInt8")))))) %}
@@ -107,7 +107,7 @@
     # Declaration order is the *only* source of positional order when present.
     {% declared = [] of Nil %}
     {% signed_byte_roles = [] of Nil %}
-    # R61: a 16- or 32-bit graph may read narrower integer slices (extended
+    # A 16- or 32-bit graph may read narrower integer slices (extended
     # by the slice's own signedness on load) and, through store_trunc or
     # store_sat, write a narrower one. role_storage maps such a role to its
     # storage {bytes, signed, type}; full-width roles have no entry.
@@ -133,7 +133,7 @@
         {% is_dest = pname == "dst" || (pname =~ /^dst_[a-z][a-z0-9_]*$/ && is_buffer_type) %}
         {% if ["input", "yes", "no"].includes?(pname) || is_dest || pname =~ /^src_[a-z][a-z0-9_]*$/ %}
           {% expected_type = is_dest ? dest_type : source_type %}
-          # R58: a UInt8 graph may read one dot_widen operand as signed
+          # A UInt8 graph may read one dot_widen operand as signed
           # bytes (vpdpbusd's own u8 x i8 form); checked at its uses below.
           {% signed_bytes = element_kind == :u8 && !is_dest && pname != "input" && ptype_str == "Slice(Int8)" %}
           {% signed_byte_roles << pname if signed_bytes %}
@@ -168,5 +168,5 @@
     {% stride = shape[:vector_bytes] %}
     {% prefix = isa == :neon ? "v" : (avx512 ? "%zmm" : (isa == :avx2 ? "%ymm" : "%xmm")) %}
     {% neon_lanes = element_bytes == 8 ? "2d" : (element_bytes == 4 ? "4s" : (element_bytes == 2 ? "8h" : "16b")) %}
-    # R54: the NEON lane suffix of a scalar result (addv, uminv, umov).
+    # The NEON lane suffix of a scalar result (addv, uminv, umov).
     {% neon_scalar = element_bytes == 8 ? "d" : (element_bytes == 4 ? "s" : (element_bytes == 2 ? "h" : "b")) %}

@@ -115,7 +115,7 @@
           {% unless arg == :dst && declared.includes?("dst") %}
             {% call.raise "SIMD float kernel: #{op.id} needs :dst, declared as dst: #{op == "store" ? slice_type.id : "a slice".id}" %}
           {% end %}
-          # R48: the destination's storage type picks the store.
+          # The destination's storage type picks the store.
           {% dt = stype["dst"] %}
           {% if op == "store" && dt != type_name %}
             {% call.raise "SIMD float kernel: store writes #{type_name.id}; dst is a Slice(#{dt.id}), so use store_trunc or store_round (Int32), store_round (Float32 from Float64) or store_sat (UInt8, Int16)" %}
@@ -201,7 +201,7 @@
           {% inputs = [inputs[1], inputs[0]] %}
         {% end %}
         {% sig_inputs = commutative.includes?(arith) && inputs[0] > inputs[1] ? [inputs[1], inputs[0]] : inputs %}
-        # R57: a * b + c with one rounding; the factors commute.
+        # A * b + c with one rounding; the factors commute.
         {% sig_inputs = [inputs[1], inputs[0], inputs[2]] if ["mul_add_float", "mul_sub_float", "neg_mul_add_float"].includes?(arith) && inputs[0] > inputs[1] %}
         # Identities that hold bit for bit, NaN payloads included.
         {% alias_of = nil %}
@@ -243,14 +243,14 @@
     {% end %}
     {% summing = output_kind == "sum" || output_kind == "count" %}
     {% early_match = output_kind == "any" || output_kind == "first" || output_kind == "all" %}
-    # R57/R78: mul_add_float, mul_sub_float and neg_mul_add_float are fused
+    # mul_add_float, mul_sub_float and neg_mul_add_float are fused
     # multiply-adds (one rounding); SSE2 has no such instruction.
     {% fma_node = nodes.find { |n| ["mul_add_float", "mul_sub_float", "neg_mul_add_float"].includes?(n[:op]) } %}
     {% uses_fma = fma_node != nil %}
     {% if uses_fma && !vex && !neon && !scalar_only %}
       {% isa.raise "SIMD float kernel: #{fma_node[:op].id} needs FMA, so it compiles for :avx2 or :avx512 (or scalar_only: true), not :sse2 (:neon is also supported on AArch64)" %}
     {% end %}
-    # R62: floor, ceil, round (to nearest even) and trunc are one roundps
+    # floor, ceil, round (to nearest even) and trunc are one roundps
     # (SSE4.1), vroundps (AVX) or vrndscaleps (AVX-512) each. SSE2 has no
     # rounding instruction, and an exact emulation would cost more than the
     # scalar projection, so a plain :sse2 kernel rejects them.

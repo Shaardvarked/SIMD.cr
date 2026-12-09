@@ -2,21 +2,21 @@
     #   need_zero, nodes, nregs, signed_kind, sse41, sum_acc, terminal
     # emits: dot_bias_vec, widen_vec
 
-    # R37: UInt8 and 32-bit sum_widen add whole 64-bit lanes into a vector
+    # UInt8 and 32-bit sum_widen add whole 64-bit lanes into a vector
     # accumulator and fold it once after the loop (like dot_widen) instead of
     # reducing every block to a GPR. 16-bit keeps the per-block GPR fold.
     # It needs more fixed registers than the per-block fold (the lane
     # accumulator, H, and the Int32 bias), so 32-bit graphs whose worst-case
-    # live vector count leaves no room keep the R31 per-block lowering: no
-    # graph that allocated before R37 can fail to allocate now.
+    # live vector count leaves no room keep the per-block GPR fold: no graph
+    # that allocated before the vector accumulator existed can fail to allocate now.
     {% widen_vec = terminal == "sum_widen" && isa != :neon %}
-    # RT2-03: account for late-reserved invariants (conv_zero, sat_const) that
-    # are allocated after widen_vec/dot_bias_vec selection (lines 404-450).
+    # Account for late-reserved invariants (conv_zero, sat_const) that are
+    # allocated after widen_vec/dot_bias_vec selection (in 54_alloc_fixed).
     {% est_conv_zero = (isa == :sse2 && !sse41 && !need_zero && nodes.any? { |n| n[:live] && n[:op] == "load" && n[:storage] && !n[:storage][:signed] }) ? 1 : 0 %}
     {% est_sat_const = (!scalar_only && !signed_kind && nodes.any? { |n| n[:live] && n[:op] == "store_sat" } && (avx512 ? narrow_dst[:signed] : true)) ? 1 : 0 %}
     {% late_fixed = est_conv_zero + est_sat_const %}
     {% if widen_vec && element_bytes >= 2 %}
-      # R40: the count mirrors the allocator exactly: values defined earlier
+      # The count mirrors the allocator exactly: values defined earlier
       # and still read here, the scratch registers (including load_lane and
       # store_lanes self-allocated scratch/group regs), and a result register
       # unless the operation may write over an input that dies here.
@@ -57,7 +57,7 @@
         {% end %}
       {% end %}
       # Lane accumulator and H, plus the Int32 dword bias, the 16-bit pmaddwd
-      # ones (R41: also the pair-sum bias) and the UInt16 word bias.
+      # ones (which also serve as the pair-sum bias) and the UInt16 word bias.
       {% vec_fixed = sum_acc + 2 + (element_kind == :i32 ? 1 : 0) + (element_bytes == 2 ? 1 : 0) + (element_kind == :u16 ? 1 : 0) + late_fixed %}
       {% if vec_fixed + peak > nregs %}
         {% widen_vec = false %}
@@ -65,19 +65,19 @@
       {% end %}
     {% end %}
     {% if isa == :neon %}
-      # R54: NEON widens with pairwise long adds (uaddlp/uadalp), one
+      # NEON widens with pairwise long adds (uaddlp/uadalp), one
       # scratch for 8- and 16-bit lanes and none for 32-bit.
       {% forms["sum_widen"] = {scratch: element_bytes < 4 ? 1 : 0, reuse: [] of Nil} %}
     {% elsif !widen_vec %}
       {% forms["sum_widen"] = {scratch: element_kind == :i32 && isa == :sse2 ? 2 : 1, reuse: [] of Nil} %}
     {% end %}
-    # R39: Int16 dot_widen adds the bias 0x7FFF0000 to each pmaddwd pair sum,
+    # Int16 dot_widen adds the bias 0x7FFF0000 to each pmaddwd pair sum,
     # which maps the whole range [-2^31 + 2^16, 2^31] (2^31 is the
     # (-32768)^2 + (-32768)^2 pair that wraps to INT32_MIN) onto unsigned
     # dwords below 2^32. Those are summed as whole qwords plus the high-dword
     # accumulator H, and offset / 4 biases are removed once after the loop.
     # It needs H and the bias register but one scratch fewer than the sign
-    # fix, so graphs whose worst-case live count leaves no room keep the R36
+    # fix, so graphs whose worst-case live count leaves no room keep the sign-fix
     # lowering.
     {% dot_bias_vec = terminal == "dot_widen" && element_kind == :i16 && isa != :neon %}
     {% if dot_bias_vec %}

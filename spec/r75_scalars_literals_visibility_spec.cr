@@ -3,11 +3,11 @@ require "../src/simd/compiler"
 require "file_utils"
 require "json"
 
-# R75: DSL Ergonomics Wave 2 — Pillar 1 (Unified Runtime Scalar Parameters &
-# Inline Compile-Time Literals for integer and float graphs, with R2 Redlines
-# #2 Option A, #4, #5, #6, #7) and Pillar 3 (Safe Namespace & Visibility
-# Isolation: visibility: :private on compile/compile_float, private_kernels: true
-# on compile_family, and private R66/R68 layout constants).
+# DSL runtime scalar parameters and inline compile-time literals for integer
+# and float graphs, and namespace and visibility isolation: visibility:
+# :private on compile/compile_float, private_kernels: true on compile_family,
+# and private layout constants for the load_lane (deinterleave) and
+# store_lanes (interleaving store) graphs.
 module R75Kernels
   # Integer runtime scalars + inline literals (UInt8, including ASCII CharLiteral)
   SIMD::KernelCompiler.compile_family :ascii_to_digit,
@@ -69,7 +69,7 @@ module R75Kernels
     store(:dst, d)
   end
 
-  # UInt16 + Int16 scalars & literals + sum_widen / dot_widen (Redline #4)
+  # UInt16 + Int16 scalars & literals + sum_widen / dot_widen
   SIMD::KernelCompiler.compile_family :u16_scalar_sum_widen,
     params: {input: Slice(UInt16), bias: UInt16},
     masked_tail: 1,
@@ -98,7 +98,7 @@ module R75Kernels
     dot_widen(:weight, x)
   end
 
-  # UInt32: Redline #6.2 (4294967295 :i64 -> UInt32) + between(:k, :hi) & add_wrap(:k)
+  # UInt32: literal 4294967295 (:i64 -> UInt32) + between(:k, :hi) & add_wrap(:k)
   SIMD::KernelCompiler.compile_family :u32_lit_max_and_shared_bound,
     params: {dst: Slice(UInt32), input: Slice(UInt32), k: UInt32, hi: UInt32},
     masked_tail: 1,
@@ -111,7 +111,7 @@ module R75Kernels
     store(:dst, res)
   end
 
-  # Int32: -2147483648 and 2147483647 literals + linear fold with scalar (Redline #7)
+  # Int32: -2147483648 and 2147483647 literals + linear fold with scalar
   SIMD::KernelCompiler.compile_family :i32_linear_fold_scalar,
     params: {dst: Slice(Int32), input: Slice(Int32), step: Int32} do
     x = load(:input)
@@ -122,7 +122,7 @@ module R75Kernels
     store(:dst, d)
   end
 
-  # UInt8 dot_widen with runtime scalar & AVX-512 masked_tail: 1 (Redline #5)
+  # UInt8 dot_widen with runtime scalar & AVX-512 masked_tail: 1
   SIMD::KernelCompiler.compile_family :u8_dot_scalar_tail,
     params: {input: Bytes, weight: UInt8},
     masked_tail: 1,
@@ -139,7 +139,7 @@ module R75Kernels
     dot_widen(x, 7)
   end
 
-  # Float32 & Float64 inline literals + runtime scalars (Redline #6.4)
+  # Float32 & Float64 inline literals + runtime scalars
   SIMD::KernelCompiler.compile_family :f32_affine_lits,
     params: {dst: Slice(Float32), input: Slice(Float32), gain: Float32},
     masked_tail: 1 do
@@ -167,7 +167,7 @@ module R75Kernels
     store(:dst, y)
   end
 
-  # Pillar 3: Visibility isolation (private_kernels: true & compile visibility: :private)
+  # Visibility isolation (private_kernels: true & compile visibility: :private)
   SIMD::KernelCompiler.compile_family :private_u8_add,
     params: {dst: Bytes, input: Bytes, bias: UInt8},
     private_kernels: true do
@@ -212,7 +212,7 @@ module R75Kernels
     end
   {% end %}
 
-  # --- DSL-RT-01: dot_widen with hoisted param/const_lit in args[0] ---
+  # --- dot_widen with hoisted param/const_lit in args[0] ---
   SIMD::KernelCompiler.compile_family :rt01_dot_u8_ab,
     params: {input: Bytes, a: UInt8, b: UInt8},
     masked_tail: 1,
@@ -294,7 +294,7 @@ module R75Kernels
     dot_widen(:u8_c, y)
   end
 
-  # --- DSL-RT-02: sum_widen with hoisted param/const_lit (+ shared store & !widen_vec fallback) ---
+  # --- sum_widen with hoisted param/const_lit (+ shared store & !widen_vec fallback) ---
   SIMD::KernelCompiler.compile_family :rt02_sum_u8_a,
     params: {input: Bytes, a: UInt8},
     masked_tail: 1 do
@@ -394,7 +394,7 @@ module R75Kernels
     sum_widen(:a)
   end
 
-  # --- DSL-RT-03: plain SSE2 min_reduce/max_reduce on hoisted param/const_lit ---
+  # --- Plain SSE2 min_reduce/max_reduce on hoisted param/const_lit ---
   SIMD::KernelCompiler.compile_family :rt03_min_u8_a,
     params: {input: Bytes, a: UInt8} do
     min_reduce(:a)
@@ -492,8 +492,8 @@ end
 
 private R75_LENGTHS = [0, 1, 3, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255]
 
-describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
-  describe "Pillar 1: Integer runtime scalars & inline literals" do
+describe "DSL runtime scalars, inline literals and visibility isolation" do
+  describe "integer runtime scalars & inline literals" do
     it "handles UInt8 ASCII CharLiteral & numeric literals across all backends" do
       R75_LENGTHS.each do |n|
         input = Bytes.new(n) { |i| ((i * 7 + 40) & 0x7F).to_u8 }
@@ -582,7 +582,7 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
       end
     end
 
-    it "handles UInt16 sum_widen and Int16 dot_widen with scalars/literals (Redline #4)" do
+    it "handles UInt16 sum_widen and Int16 dot_widen with scalars/literals" do
       R75_LENGTHS.each do |n|
         u16_in = Slice(UInt16).new(n) { |i| ((i * 751) & 0xFFFF).to_u16 }
         exp_sum = R75Kernels.u16_scalar_sum_widen(u16_in, 1000_u16, backend: SIMD::Backend::Scalar)
@@ -611,7 +611,7 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
       end
     end
 
-    it "handles UInt32 4294967295 literal (Redline #6.2) and shared bound/scalar :k on SSE2/AVX2/AVX-512" do
+    it "handles UInt32 4294967295 literal and shared bound/scalar :k on SSE2/AVX2/AVX-512" do
       R75_LENGTHS.each do |n|
         input = Slice(UInt32).new(n) { |i| (i.to_u32 &* 0x10203041_u32) }
         lo = 0x20000000_u32
@@ -633,7 +633,7 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
       end
     end
 
-    it "handles Int32 min/max literals and linear folding with runtime scalar (Redline #7)" do
+    it "handles Int32 min/max literals and linear folding with runtime scalar" do
       R75_LENGTHS.each do |n|
         input = Slice(Int32).new(n) { |i| (i * 1234567 - 50000000).to_i32 }
         expected = Slice(Int32).new(n)
@@ -646,7 +646,7 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
       end
     end
 
-    it "handles UInt8 dot_widen with runtime scalar and literal under AVX-512 masked_tail: 1 (Redline #5)" do
+    it "handles UInt8 dot_widen with runtime scalar and literal under AVX-512 masked_tail: 1" do
       R75_LENGTHS.each do |n|
         input = Bytes.new(n) { |i| ((i * 37 + 11) & 0xFF).to_u8 }
         exp_s = R75Kernels.u8_dot_scalar_tail(input, 9_u8, backend: SIMD::Backend::Scalar)
@@ -665,7 +665,7 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
     end
   end
 
-  describe "Pillar 1: Float32 & Float64 inline literals (Redline #6.4)" do
+  describe "Float32 & Float64 inline literals" do
     it "matches scalar reference across backends for Float32 and Float64 inline literals" do
       R75_LENGTHS.each do |n|
         f32_in = Slice(Float32).new(n) { |i| (i - 50).to_f32 * 0.25_f32 }
@@ -693,9 +693,9 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
     end
   end
 
-  describe "Pillar 1: Compile-time rejection contracts" do
+  describe "compile-time rejection contracts" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-      it "rejects float literals in integer graphs (Redline #6.1)" do
+      it "rejects float literals in integer graphs" do
         code, err = R75Probe.compile_fail("float_in_int", <<-CR)
         module BadFloatLit
           SIMD::KernelCompiler.compile :k, :sse2, params: {dst: Bytes, input: Bytes} do
@@ -709,7 +709,7 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
         err.should contain("float literal 1.5 is not allowed in an integer UInt8 graph")
       end
 
-      it "rejects non-ASCII CharLiteral 'é' (Redline #6.3)" do
+      it "rejects non-ASCII CharLiteral 'é'" do
         code, err = R75Probe.compile_fail("non_ascii_char", <<-CR)
         module BadCharLit
           SIMD::KernelCompiler.compile :k, :sse2, params: {dst: Bytes, input: Bytes} do
@@ -751,7 +751,7 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
         err.should contain("requires an explicit params: declaration")
       end
 
-      it "keeps between(x, :lo, :hi) strictly for runtime bound symbols (Redline #2 Option A)" do
+      it "keeps between(x, :lo, :hi) strictly for runtime bound symbols" do
         code, err = R75Probe.compile_fail("between_char_lit", <<-CR)
         module BadBetweenLit
           SIMD::KernelCompiler.compile :k, :sse2, params: {dst: Bytes, input: Bytes} do
@@ -767,7 +767,7 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
     end
   end
 
-  describe "Pillar 3: Namespace & Visibility Isolation" do
+  describe "namespace & visibility isolation" do
     it "runs public dispatchers of private_kernels: true families and internal private direct kernels" do
       input = Bytes.new(65) { |i| i.to_u8 }
       expected = Bytes.new(65) { |i| (i &+ 11).to_u8 }
@@ -895,10 +895,10 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
     end
   end
 
-  describe "DSL-RT-01 / DSL-RT-02 / DSL-RT-03: Hoisted Invariant Protection on x86 Terminals" do
+  describe "hoisted invariant protection on x86 terminals" do
     rt_lengths = [1, 15, 16, 31, 32, 63, 64, 129, 257]
 
-    it "DSL-RT-01: preserves hoisted param/literal operands in dot_widen across all types and mixed_dot" do
+    it "preserves hoisted param/literal operands in dot_widen across all types and mixed_dot" do
       rt_lengths.each do |n|
         u8_in = Bytes.new(n, 0_u8)
         i8_in = Slice(Int8).new(n) { |i| ((i * 13 - 60) % 127).to_i8 }
@@ -942,7 +942,7 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
       end
     end
 
-    it "DSL-RT-02: preserves hoisted param/literal operands in sum_widen (standalone, shared store, and !widen_vec)" do
+    it "preserves hoisted param/literal operands in sum_widen (standalone, shared store, and !widen_vec)" do
       rt_lengths.each do |n|
         u8_in = Bytes.new(n, 0_u8)
         i8_in = Slice(Int8).new(n, 0_i8)
@@ -1000,7 +1000,7 @@ describe "R75 DSL Ergonomics Wave 2 (Pillar 1 + Pillar 3)" do
       end
     end
 
-    it "DSL-RT-03: preserves hoisted param/literal operands in plain SSE2 min_reduce and max_reduce across all types" do
+    it "preserves hoisted param/literal operands in plain SSE2 min_reduce and max_reduce across all types" do
       rt_lengths.each do |n|
         u8_in = Bytes.new(n, 0_u8)
         i8_in = Slice(Int8).new(n, 0_i8)

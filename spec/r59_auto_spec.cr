@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R59: Auto routes short integer inputs differently on AVX-512 hosts (match
+# Auto routes short integer inputs differently on AVX-512 hosts (match
 # terminals to the masked AVX-512 kernel from 6 elements, byte reductions to
 # SSE2 below 128, byte dots below 64, wider reductions to AVX2 from one
 # 512-bit block to 128 elements, u8 x i8 dots to AVX512-VNNI from 16). Each
@@ -115,7 +115,7 @@ private macro r59_check(call, *args)
   ({{call}}({{args.splat}})).should eq({{call}}({{args.splat}}, backend: SIMD::Backend::Scalar))
 end
 
-describe "R59 Auto routing" do
+describe "Auto routing" do
   it "matches the Scalar backend for searches at every length" do
     R59_LENGTHS.each do |n|
       4.times do |off|

@@ -1,4 +1,4 @@
-# P08: IEEE-defined number-preferential floating extrema.
+# IEEE-defined number-preferential floating extrema.
 # One NaN returns the numeric operand. Two NaNs return the LEFT operand's
 # exact bits (including its payload); quiet/signaling state is not normalized.
 # Equal numeric values retain left bits, except signed-zero ties: minimum

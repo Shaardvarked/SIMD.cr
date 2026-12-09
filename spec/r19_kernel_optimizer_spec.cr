@@ -50,7 +50,7 @@ require "../src/simd/compiler"
 {% end %}
 {% end %}
 
-describe "R19 typed SSA graph value numbering" do
+describe "typed SSA graph value numbering" do
   {% if flag?(:x86_64) %}
     it "coalesces repeated pure expressions without changing native results or a distinct bound predicate" do
       [0, 1, 7, 8, 9, 16, 17, 32, 33, 257, 4097].each do |n|

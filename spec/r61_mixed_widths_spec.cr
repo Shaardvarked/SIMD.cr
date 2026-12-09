@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "./support/register_poison"
 
-# R61: mixed-width integer graphs. A 16- or 32-bit graph reads narrower
+# Mixed-width integer graphs. A 16- or 32-bit graph reads narrower
 # slices (zero- or sign-extended on load by the slice's own signedness),
 # shifts 16-bit lanes, takes the high half of 16-bit products, and stores
 # into a narrower destination with store_trunc (wrapping) or store_sat
@@ -284,7 +284,7 @@ private macro reduction(name, types)
 end
 
 {% if flag?(:x86_64) %}
-describe "R61 mixed-width kernels" do
+describe "mixed-width kernels" do
   storing :w16, [UInt16, UInt8, Int8]
   storing :w32, [Int32, Int16, UInt8, Int8, UInt16]
   storing :u32b, [UInt32, UInt8, UInt32]
@@ -331,7 +331,7 @@ describe "R61 mixed-width kernels" do
 end
 {% end %}
 
-describe "R61 mixed-width families" do
+describe "mixed-width families" do
   it "Auto and each x86 backend match the Scalar backend" do
     rng = Random.new(610)
     backends = [SIMD::Backend::Auto]

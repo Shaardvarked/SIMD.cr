@@ -68,7 +68,7 @@ module SIMD
     define_numeric_operation bit_xor, {{type}}, {{lanes}}
   {% end %}
 
-  # P03: min/max and full-lane masks. UInt8/Int16 use direct SSE2 min/max;
+  # Min/max and full-lane masks. UInt8/Int16 use direct SSE2 min/max;
   # Int8/UInt16 synthesize them at SSE2 and use direct AVX2 operations.
   # A true predicate lane is all bits one, not the numeric value 1.
   {% for type, lanes in {Int8 => 16, UInt8 => 16, Int16 => 8, UInt16 => 8} %}
@@ -80,7 +80,7 @@ module SIMD
   define_numeric_operation greater_mask, Int16, 8
   define_numeric_operation greater_mask, UInt16, 8
 
-  # P04-D: SSSE3/SSE4.1 are optional 128-bit x86 features, independent of
+  # SSSE3/SSE4.1 are optional 128-bit x86 features, independent of
   # AVX2 eligibility. They belong to SSE41's tier (docs/PLAN.md D4), so in the
   # SSE2 family Auto and explicit SSE41 run them where the CPU has them, and
   # explicit SSE2 runs the SSE2-only reference path.

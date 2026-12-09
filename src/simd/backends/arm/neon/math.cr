@@ -1,4 +1,4 @@
-# Track 4 Wave 3: AArch64 NEON Vectorized Float32 Transcendental Kernels (`SIMD::Math`).
+# AArch64 NEON Vectorized Float32 Transcendental Kernels (`SIMD::Math`).
 #
 # Strictly uses AAPCS64 caller-saved v0-v7 / v16-v31 registers.
 
@@ -892,7 +892,7 @@ module SIMD::Math
   define_trig_f64_neon sincos_f64_neon_chunk, 2
 
   # ===========================================================================
-  # Track 4 ML Activations: AArch64 NEON GELU (f32/f64) & Softmax Pass Kernels
+  # AArch64 NEON ML Activations: GELU (f32/f64) & Softmax Pass Kernels
   # Strictly caller-saved v0-v7 / v16-v31 (zero v8-v15 clobbers, AAPCS64 safe).
   # ===========================================================================
 

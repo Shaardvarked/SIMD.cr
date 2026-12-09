@@ -38,7 +38,7 @@ private def f64_ulp_diff(a : Float64, b : Float64) : UInt64
   (ia - ib).abs.to_u64
 end
 
-describe "Track 4 Wave 4: SIMD::Complex" do
+describe "SIMD::Complex" do
   describe "exact dyadic & general accuracy across all active backends" do
     it "matches exact dyadic arithmetic bit-for-bit across all backends for F32 and F64" do
       # Float counts: every even length through two AVX-512 magnitude_sq
@@ -199,7 +199,7 @@ describe "Track 4 Wave 4: SIMD::Complex" do
     end
   end
 
-  describe "explicit Backend::SSE2 and SSE41 isolation (R13)" do
+  describe "explicit Backend::SSE2 and SSE41 run no kernel above their tier" do
     # SSE2 runs baseline SSE2 and SSE41 the SSE3 (addsubps/addsubpd)
     # kernels: neither fuses a multiply-add, so both compute Scalar's bits.
     it "executes non-FMA kernels and matches scalar bit-for-bit" do
@@ -305,7 +305,7 @@ describe "Track 4 Wave 4: SIMD::Complex" do
     end
   end
 
-  describe "R16 validation order" do
+  describe "validation order, before any write" do
     it "checks size < 0 before odd? and length mismatch" do
       neg = Slice(Float32).new(Pointer(Float32).null, -1)
       odd = Slice(Float32).new(3, 1.0_f32)

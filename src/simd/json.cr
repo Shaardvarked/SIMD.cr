@@ -1,13 +1,13 @@
-# Track 3 Wave 5: SIMD JSON Stage-1 Structural Indexer (`SIMD::JSON`).
+# SIMD JSON Stage-1 Structural Indexer (`SIMD::JSON`).
 #
 # Implements the simdjson branchless 64-byte Stage-1 algorithm with:
 # - Multi-tier 64-byte block classification: AVX-512BW, AVX2, SSSE3, NEON, Scalar
-# - Exact exhaustively verified 8-line backslash-escape carry propagation (R10)
+# - Exact exhaustively verified 8-line backslash-escape carry propagation
 # - `SIMD.prefix_xor` carry-less quote-parity computation (PCLMULQDQ/PMULL, selected once per call)
-# - Atomic upfront UTF-8 validation via `SIMD::UTF8.valid?` before mutating `dst` (R16)
-# - `0x20_u8`-padded `< 64`-byte tail stack buffer with structural-only tail masking (R12)
-# - Overflow-safe capacity checks (`structurals.popcount.to_i32 <= dst.size - written`, R16)
-# - Pre-write `SIMD::Validation.validate_writable!(dst)` and overlap rejection (R11)
+# - Atomic upfront UTF-8 validation via `SIMD::UTF8.valid?` before mutating `dst`
+# - `0x20_u8`-padded `< 64`-byte tail stack buffer with structural-only tail masking
+# - Overflow-safe capacity checks (`structurals.popcount.to_i32 <= dst.size - written`)
+# - Pre-write `SIMD::Validation.validate_writable!(dst)` and overlap rejection
 require "./core"
 require "./utf8"
 require "./clmul"
@@ -26,7 +26,7 @@ module SIMD::JSON
 
   private EVEN_BITS = 0x5555_5555_5555_5555_u64
 
-  # Machine-verified JSON nibble-hash LUTs (R15: high_nibble_lut[8..15] == 0_u8).
+  # Machine-verified JSON nibble-hash LUTs (high_nibble_lut[8..15] == 0_u8).
   private JSON_LO_NIBBLE_LUT = StaticArray[
     0x01_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8,
     0x00_u8, 0x02_u8, 0x0a_u8, 0x10_u8, 0x04_u8, 0x12_u8, 0x00_u8, 0x00_u8,
@@ -58,7 +58,7 @@ module SIMD::JSON
   end
 
   # :nodoc:
-  # Exhaustively verified 8-line backslash-escape carry formula (R10).
+  # Exhaustively verified 8-line backslash-escape carry formula.
   # Returns `{escaped_mask, next_prev_escaped}` where `prev_escaped` is `0_u64` or `1_u64`.
   def self.find_escaped(bs_bits : UInt64, prev_escaped : UInt64) : {UInt64, UInt64}
     potential_escape = bs_bits & ~prev_escaped
@@ -167,7 +167,7 @@ module SIMD::JSON
 
     rem = len - offset
     if rem > 0
-      # R12: Initialize < 64-byte tail buffer exclusively to 0x20_u8 (never 0x00).
+      # Initialize < 64-byte tail buffer exclusively to 0x20_u8 (never 0x00).
       tail = StaticArray(UInt8, 64).new(0x20_u8)
       tail.to_unsafe.copy_from(ptr + offset, rem)
 
@@ -192,7 +192,7 @@ module SIMD::JSON
       scalar_mask = ~(op_bits | ws_bits | quote_bits) & ~in_string
       pseudo_structurals = scalar_mask & ~((scalar_mask << 1) | prev_scalar)
 
-      # R12: Do NOT mask ws_bits, ctrl_bits, or in_string; mask ONLY structurals.
+      # Do NOT mask ws_bits, ctrl_bits, or in_string; mask ONLY structurals.
       structurals = (real_structurals | (unescaped_quotes & in_string) | pseudo_structurals) & ((1_u64 << rem) &- 1_u64)
 
       count = structurals.popcount.to_i32

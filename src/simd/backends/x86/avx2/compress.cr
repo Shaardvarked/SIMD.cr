@@ -3,7 +3,7 @@
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Compress
   # =========================================================================
-  # AVX2 Kernels (R8, R9, R13 vzeroupper, R14 StaticArray LUTs)
+  # AVX2 Kernels (stores bounded by `selected`, vzeroupper, StaticArray LUTs)
   # =========================================================================
 
   @[TargetFeature("+avx2")]
@@ -286,7 +286,7 @@ module SIMD::X86::Compress
     s
   end
 
-  # R9: Zero-LUT BMI2+AVX2 8-bit compress with exact AT&T pdepq/imulq/pextq operand order.
+  # Zero-LUT BMI2+AVX2 8-bit compress with exact AT&T pdepq/imulq/pextq operand order.
   @[TargetFeature("+avx2,+bmi2")]
   def self.compress_8_avx2_bmi2(dst : Pointer(UInt8), src : Pointer(UInt8), mask : Pointer(UInt8), src_len : Int32, selected : Int32) : Int32
     vec_limit = (src_len & ~7).to_i64

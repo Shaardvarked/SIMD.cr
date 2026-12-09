@@ -38,7 +38,7 @@ module R18Scalar
 end
 {% end %}
 
-describe "R18 generated typed packed UInt16 output" do
+describe "generated typed packed UInt16 output" do
   {% if flag?(:x86_64) %}
     it "matches an independent scalar bitset and first-match oracle across block boundaries and tails" do
       [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257, 4097, 65537].each do |length|

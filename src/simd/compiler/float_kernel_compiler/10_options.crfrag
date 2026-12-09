@@ -52,7 +52,7 @@
     {% block_stmts = block.body.is_a?(Expressions) ? block.body.expressions : [block.body] %}
     {% isa_label = isa %}
     {% isa = :sse2 if isa == :sse41 %}
-    # R49: :avx512 is the AVX2 kernel widened to 64-byte zmm registers with
+    # :avx512 is the AVX2 kernel widened to 64-byte zmm registers with
     # EVEX encodings and 32 vector registers; comparisons go through the k1
     # opmask (vcmp + vpmovm2d), choose is one vpternlogd, and narrowing stores
     # use vpmovusdb/vpmovsdw. `vex` covers the three-operand forms both share.
@@ -82,7 +82,7 @@
     {% uses_k1 = false %}
 
     # 1. Parameters: dst, input and src_* slices of the element type, and
-    # (R47) scalar parameters of the element type under any other name.
+    # scalar parameters of the element type under any other name.
     {% unless params.is_a?(NamedTupleLiteral) %}
       {% if params.is_a?(NilLiteral) %}
         {% name.raise "SIMD float kernel: an explicit params: named-tuple literal is required" %}
@@ -90,7 +90,7 @@
         {% params.raise "SIMD float kernel: an explicit params: named-tuple literal is required" %}
       {% end %}
     {% end %}
-    # R48: a slice may hold another storage type; a load converts it to the
+    # A slice may hold another storage type; a load converts it to the
     # element type and a converting store (store_trunc, store_round,
     # store_sat) writes it. Lanes stay those of the element type.
     {% storable = f64 ? {"Slice(Float64)" => "Float64", "Slice(Float32)" => "Float32", "Slice(Int32)" => "Int32"} : {"Slice(Float32)" => "Float32", "Slice(Int32)" => "Int32", "Slice(Int16)" => "Int16", "Slice(UInt16)" => "UInt16", "Slice(UInt8)" => "UInt8", "Bytes" => "UInt8"} %}

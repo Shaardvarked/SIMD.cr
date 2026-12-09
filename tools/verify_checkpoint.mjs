@@ -21,8 +21,8 @@
 //                       fragments, debug + release specs, smoke, consumer)
 //   debug:high-registers crystal spec with SIMD_TEST_HIGH_REGISTERS=1 (zmm16-zmm31)
 //   debug:mask-*        debug specs under SIMD_DISABLE_FEATURES masks (the full
-//                       suite with AVX2 off, and the Track 2-4 specs under the
-//                       masks their kernels branch on)
+//                       suite with AVX2 off, and the spec/track{2,3,4}_* files
+//                       under the masks their kernels branch on)
 //   release:build       all specs in one `--release --mcpu x86-64` build
 //   release:<mask>      that binary under one of 20 SIMD_DISABLE_FEATURES masks
 //                       (`+` joins features); they run in parallel once the build

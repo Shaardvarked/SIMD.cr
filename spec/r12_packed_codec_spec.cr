@@ -9,7 +9,7 @@ private def r12_expected_bits(lanes : Slice(T)) : Bytes forall T
   result
 end
 
-describe "R12 compact mask codecs" do
+describe "compact mask codecs" do
   it "packs canonical UInt8 masks on every supported backend with arbitrary offsets" do
     sizes = (0..40).to_a + [63, 64, 65, 127, 128, 129, 255, 256, 257, 4097, 65537]
     sizes.each do |n|

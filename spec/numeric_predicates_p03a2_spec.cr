@@ -3,7 +3,7 @@ require "./spec_helper"
 # The SSE2 implementation is deliberately synthesized from SSE2 instructions.
 # Exercise sign boundaries, all-one mask encoding and exact alias semantics.
 macro p03a2_suite(type)
-  describe "P03-A2 {{type}} ordering and equality" do
+  describe "{{type}} ordering and equality" do
     it "matches scalar across vector and tail boundaries" do
       values = [{{type}}::MIN, {{type}}::MIN &+ 1, {{type}}::MIN &+ 127,
                 {{type}}::MAX &- 127, {{type}}::MAX &- 1, {{type}}::MAX]

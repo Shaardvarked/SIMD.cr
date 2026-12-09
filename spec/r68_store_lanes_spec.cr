@@ -4,7 +4,7 @@ require "./support/register_poison"
 require "./support/canary_buffers"
 require "./support/guard_page"
 
-# R68: interleaving stores, store_lanes(:dst, p0, p1[, p2[, p3]]), which
+# Interleaving stores, store_lanes(:dst, p0, p1[, p2[, p3]]), which
 # writes element i of plane l at dst[i * k + l]. Every kernel below is
 # compiled for each ISA that can run it (:sse2 for two and four planes,
 # :sse41, :avx2, :avx512 and :avx512 with masked_tail: 1, which an
@@ -231,7 +231,7 @@ private macro interleave(name, dest, sources, sse2 = true)
 end
 
 {% if flag?(:x86_64) %}
-  describe "R68 interleaving store kernels" do
+  describe "interleaving store kernels" do
     interleave :p2, {UInt8, 2}, [{UInt8, 1}, {UInt8, 1}]
     interleave :p3, {UInt8, 3}, [{UInt8, 1}, {UInt8, 1}, {UInt8, 1}], false
     interleave :p4, {UInt8, 4}, [{UInt8, 1}, {UInt8, 1}, {UInt8, 1}, {UInt8, 1}]
@@ -329,7 +329,7 @@ end
   end
 {% end %}
 
-describe "R68 interleaving store families" do
+describe "interleaving store families" do
   it "Auto and each x86 backend match the Scalar backend" do
     rng = Random.new(680)
     backends = [SIMD::Backend::Auto]

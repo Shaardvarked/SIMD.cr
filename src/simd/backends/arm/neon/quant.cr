@@ -1,4 +1,4 @@
-# Track 4: AArch64 NEON Quantization Kernels (`dot_u8_i8`, `dot_i8_i8`,
+# AArch64 NEON Quantization Kernels (`dot_u8_i8`, `dot_i8_i8`,
 # `quantize_sym_f32_to_i8`, `dequantize_sym_i8_to_f32`, `gemv_u8_i8_i32`).
 #
 # Strictly uses AAPCS64 caller-saved vector registers `v0..v7` and `v16..v31`

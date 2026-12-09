@@ -1,6 +1,8 @@
-# R54 NEON graphs: every integer element type, the R54 element-wise ops and
-# every reduction terminal, as families. On AArch64 each family has a
-# `_neon` kernel and the plain-Crystal `_scalar` projection; Auto runs NEON.
+# Generated NEON graphs: every integer element type, the element-wise ops
+# (wrapping and saturating arithmetic, min/max/clamp, avg_round, comparisons,
+# choose, bit ops, byte_swap) and every reduction terminal, as families. On
+# AArch64 each family has a `_neon` kernel and the plain-Crystal `_scalar`
+# projection; Auto runs NEON.
 # On an x86 host this file is only cross-compiled (codegen proof).
 require "../../../src/simd/compiler"
 

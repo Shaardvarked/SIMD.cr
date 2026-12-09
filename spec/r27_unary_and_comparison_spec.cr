@@ -17,7 +17,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R27 unary complement and inequality" do
+describe "unary complement and inequality" do
   it "matches independent byte XOR and inequality for scalar/SSE2/AVX2/auto" do
     [0, 1, 7, 15, 16, 17, 31, 32, 33, 64, 257].each do |n|
       a = Bytes.new(n) { |i| ((i * 19 + 201) & 255).to_u8 }

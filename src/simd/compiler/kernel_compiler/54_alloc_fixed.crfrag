@@ -5,7 +5,7 @@
     # emits: conv_zero, dot_bias, dot_corr, noff_shifts, sat_const, sum_acc, vnni_bias, vnni_q,
     #   vnni_s, widen_bias, widen_hi, widen_ones, widen_zero
 
-    # R54: NEON keeps every reduction in a vector accumulator, mask
+    # NEON keeps every reduction in a vector accumulator, mask
     # terminals and sum_widen included (x86 folds those through GPRs).
     {% neon_acc = isa == :neon && ["count_match", "any_match", "all_match", "sum_widen"].includes?(terminal) %}
     {% if isa == :neon && (neon_acc || terminal == "sum_wrap" || terminal == "dot_widen" || reduce_minmax) %}
@@ -43,7 +43,7 @@
     # instruction forms that need them.
     {% widen_next = sum_acc + (terminal == "sum_wrap" || terminal == "dot_widen" || widen_vec || reduce_minmax || neon_acc ? 1 : 0) %}
     {% widen_zero = -1 %}{% widen_ones = -1 %}{% widen_bias = -1 %}
-    # R58: Int8 sums (psadbw), byte products and zero-extended UInt8 dot
+    # Int8 sums (psadbw), byte products and zero-extended UInt8 dot
     # operands read the zero register; Int8 x Int8 products sign-extend
     # without it, and vpdpbusd takes a u8 x i8 pair as it is.
     {% byte_mul = element_bytes == 1 && nodes.any? { |n| n[:live] && n[:op] == "mul_wrap" } %}
@@ -64,7 +64,7 @@
         {% end %}
       {% end %}
       {% if terminal == "sum_widen" && element_kind == :i8 %}
-        # R58: x ^ 0x80 = x + 128 makes Int8 lanes unsigned for psadbw;
+        # x ^ 0x80 = x + 128 makes Int8 lanes unsigned for psadbw;
         # the 128 per lane is subtracted once after the loop.
         {% widen_bias = widen_next %}{% widen_next += 1 %}
         {% if widen_bias >= nregs %}{% raise "SIMD kernel: unsupported register pressure: signed-byte bias invariant" %}{% end %}
@@ -87,7 +87,7 @@
         {% end %}
       {% end %}
     {% end %}
-    # R37 16/32-bit sum_widen: each block of dwords (the elements, or the
+    # 16/32-bit sum_widen: each block of dwords (the elements, or the
     # 16-bit pmaddwd pair sums) is added as whole qwords (lo + 2^32 hi) to the
     # lane accumulator and its high dwords to a second accumulator H; after
     # the loop the excess is removed once as acc - (H << 32) + H. Signed
@@ -100,7 +100,7 @@
       {% owners[widen_hi] = -2 %}{% used << widen_hi %}
       {% prologue << (isa == :avx2 ? "vpxor #{prefix.id}#{widen_hi}, #{prefix.id}#{widen_hi}, #{prefix.id}#{widen_hi}" : "pxor %xmm#{widen_hi}, %xmm#{widen_hi}") %}
       {% if trace %}{% allocation << "reserve #{prefix.id}#{widen_hi} sum_widen high-dword accumulator" %}{% end %}
-      # R41: a 16-bit pair sum lies in [-2^16, 2^16 - 2]; adding the ones
+      # A 16-bit pair sum lies in [-2^16, 2^16 - 2]; adding the ones
       # register read as dwords (0x00010001 = 2^16 + 1) makes it a positive
       # dword, so no separate pair-sum bias register is needed.
       {% if element_kind == :i32 %}
@@ -133,7 +133,7 @@
       {% prologue << (isa == :avx2 ? "vpcmpeqd #{bb.id}, #{bb.id}, #{bb.id}\nvpsrld $$17, #{bb.id}, #{bb.id}\nvpslld $$16, #{bb.id}, #{bb.id}" : "pcmpeqd #{bb.id}, #{bb.id}\npsrld $$17, #{bb.id}\npslld $$16, #{bb.id}") %}
       {% if trace %}{% allocation << "reserve #{prefix.id}#{dot_bias} dot_widen pair-sum bias 0x7fff0000" %}{% end %}
     {% end %}
-    # R52: vpdpbusd multiplies unsigned bytes of one input by signed bytes of
+    # vpdpbusd multiplies unsigned bytes of one input by signed bytes of
     # the other and adds four products to each dword of the (unrolled)
     # accumulator. The second input is read as b ^ 0x80 = b - 128, so the
     # loop sums a * (b - 128) in dwords and 128 * sum(a) (vpsadbw) in the
@@ -142,7 +142,7 @@
     # 128 per block and dword).
     {% vnni_q = -1 %}{% vnni_s = -1 %}{% vnni_bias = -1 %}
     {% if vnni && mixed_dot %}
-      # R58: a u8 x i8 dot needs no bias and no byte-sum correction.
+      # A u8 x i8 dot needs no bias and no byte-sum correction.
       {% vnni_q = widen_next %}{% widen_next += 1 %}
       {% if vnni_q >= nregs %}{% raise "SIMD kernel: unsupported register pressure: vnni accumulators" %}{% end %}
       {% owners[vnni_q] = -2 %}{% used << vnni_q %}
@@ -158,7 +158,7 @@
       {% if trace %}{% allocation << "reserve #{prefix.id}#{vnni_s} vnni byte-sum accumulator" %}{% end %}
       {% if trace %}{% allocation << "reserve #{prefix.id}#{vnni_bias} vnni byte bias 0x80" %}{% end %}
     {% end %}
-    # R61: narrow sources and destinations. @noff1@ / @noff2@ are offset/2
+    # Narrow sources and destinations. @noff1@ / @noff2@ are offset/2
     # and offset/4 (a slice of half or a quarter of the lane width).
     {% noff_shifts = [] of Nil %}
     {% for node in nodes %}
@@ -167,7 +167,7 @@
         {% noff_shifts << k unless noff_shifts.includes?(k) %}
       {% end %}
     {% end %}
-    # R65: every narrow destination needs its offset register.
+    # Every narrow destination needs its offset register.
     {% for role in stored_roles %}
       {% nd = role_storage[role] %}
       {% if nd %}

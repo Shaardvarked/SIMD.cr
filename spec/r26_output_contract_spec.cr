@@ -23,7 +23,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R26 optional scalar and vector graph outputs" do
+describe "optional scalar and vector graph outputs" do
   it "supports an ordered optional store followed by a scalar reduction" do
     [0, 1, 15, 16, 17, 31, 32, 33, 72].each do |n|
       bytes = Bytes.new(n) { |i| (i * 71).to_u8! }

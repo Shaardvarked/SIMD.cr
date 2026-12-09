@@ -28,7 +28,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R28 vector min/max graph normalization" do
+describe "vector min/max graph normalization" do
   it "selects correct unsigned extrema across sign boundary and vector tails" do
     [0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 257].each do |n|
       a = Slice(UInt32).new(n) { |i| ((i.to_u64 * 7134493_u64) ^ (i.odd? ? 0x80000000_u64 : 0_u64)).to_u32! }

@@ -1,5 +1,5 @@
-# R09 graphs exercise the same SSA, register allocation and operand emission
-# as R06-R08. Bounds in params: order, not graph order, define the call ABI.
+# These UInt16 graphs exercise the same SSA, register allocation and operand emission
+# as the byte graphs. Bounds in params: order, not graph order, define the call ABI.
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
     SIMD::KernelCompiler.compile :r09_word_union, {{isa}},

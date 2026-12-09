@@ -1,4 +1,4 @@
-# R04 option C: one-pass range classification, first-match search, and
+# One-pass range classification, first-match search, and
 # byte-wise selection, with caller-owned output and no materialized masks.
 module SIMD::Scalar
   def self.select_byte_range(dst : Bytes, input : Bytes, low : UInt8, high : UInt8, yes : Bytes, no : Bytes) : Int32?

@@ -1,4 +1,4 @@
-# R05 direct packed mask producer: one PMOVMSKB result for every 16/32
+# Direct packed mask producer: one PMOVMSKB result for every 16/32
 # input bytes, written in canonical little-endian bit order.
 module SIMD::X86::SSE2
   def self.range_mask_packed(dst : Bytes, input : Bytes, low : UInt8, high : UInt8) : Int32?

@@ -1,6 +1,7 @@
-# R54 ARM conformance. Run on a real AArch64 machine (Linux or macOS):
+# ARM conformance of the generated NEON integer ops and reductions in
+# graphs.cr. Run on a real AArch64 machine (Linux or macOS):
 #   crystal run --release tools/probes/r54_neon/native_conformance.cr
-# Every R54 family's NEON kernel and Auto must equal its plain-Crystal
+# Every family's NEON kernel and Auto must equal its plain-Crystal
 # Scalar projection, and every reduction must also equal an independent
 # oracle written here, for lengths 0-200 and larger sizes across vector
 # blocks, offsets 0-3 and five value patterns. A store must leave the

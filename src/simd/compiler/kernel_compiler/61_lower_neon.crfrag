@@ -8,7 +8,7 @@
         # and whole graph shapes. Only validated IR reaches this stage.
         {% if isa == :neon %}
           {% if op == "load" && node[:storage] %}
-            # R61: a narrower slice, widened with ushll/sshll #0.
+            # A narrower slice, widened with ushll/sshll #0.
             {% st = node[:storage] %}
             {% ext = st[:signed] ? "s" : "u" %}
             {% if element_bytes == 4 && st[:bytes] == 1 %}
@@ -21,7 +21,7 @@
           {% elsif op == "load" %}
             {% instructions << "ldr q#{result}, [@#{node[:params][0].id}@, @offset@]" %}
           {% elsif op == "load_lane" %}
-            # R66: one ld2/ld3/ld4 into the group's consecutive registers,
+            # One ld2/ld3/ld4 into the group's consecutive registers,
             # through the source's own pointer (post-incremented).
             {% if lane_leader == id %}
               {% r66_count = node[:params][2] %}
@@ -53,7 +53,7 @@
             {% instructions << "mov #{d.id}.16b, #{a.id}.16b" unless d == a %}
             {% instructions << "bsl #{d.id}.16b, #{b.id}.16b, #{c.id}.16b" %}
           {% elsif op == "add_sat" || op == "sub_sat" %}
-            # R54: saturating add/sub in the element's own signedness.
+            # Saturating add/sub in the element's own signedness.
             {% opcode = (signed_kind ? "sq" : "uq") + (op == "add_sat" ? "add" : "sub") %}
             {% instructions << "#{opcode.id} #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, #{b.id}.#{neon_lanes.id}" %}
           {% elsif op == "avg_round" %}
@@ -88,13 +88,13 @@
             {% end %}
             {% instructions << "tbl #{d.id}.16b, {#{t.id}.16b}, v#{scratch}.16b" %}
           {% elsif op == "lookup64" %}
-            # R62: one tbl over the table's four quarters in four consecutive
+            # One tbl over the table's four quarters in four consecutive
             # registers; tbl yields 0 past index 63, so the index is v & 63.
             {% m = "v#{shuf_regs["63,63,63,63,63,63,63,63,63,63,63,63,63,63,63,63"]}" %}
             {% q0 = shuf_regs["n64:0:#{node[:params][0].id}"] %}
             {% instructions << "and #{d.id}.16b, #{a.id}.16b, #{m.id}.16b\ntbl #{d.id}.16b, {v#{q0}.16b, v#{q0 + 1}.16b, v#{q0 + 2}.16b, v#{q0 + 3}.16b}, #{d.id}.16b" %}
           {% elsif op == "popcount" %}
-            # R62: cnt counts bits per byte; uaddlp adds adjacent pairs.
+            # cnt counts bits per byte; uaddlp adds adjacent pairs.
             {% instructions << "cnt #{d.id}.16b, #{a.id}.16b" %}
             {% instructions << "uaddlp #{d.id}.8h, #{d.id}.16b" if element_bytes > 1 %}
             {% instructions << "uaddlp #{d.id}.4s, #{d.id}.8h" if element_bytes >= 4 %}
@@ -112,7 +112,7 @@
               {% instructions << "#{opcode.id} #{d.id}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}, ##{shift_count}" %}
             {% end %}
           {% elsif op == "shl_var" || op == "shr_var" || op == "sar_var" %}
-            # Track 2 Wave 3 (R4, R10): clamp count to W / W-1 before NEON ushl/sshl.
+            # Variable shifts: clamp count to W / W-1 before NEON ushl/sshl.
             {% if op == "sar_var" %}
               {% vclamp_key = element_bytes == 8 ? "63,0,0,0,0,0,0,0,63,0,0,0,0,0,0,0" : (element_bytes == 4 ? "31,0,0,0,31,0,0,0,31,0,0,0,31,0,0,0" : "15,0,15,0,15,0,15,0,15,0,15,0,15,0,15,0") %}
             {% else %}
@@ -169,11 +169,11 @@
               {% instructions << "rev64 #{d.id}.16b, #{d.id}.16b\nclz #{s1.id}.4s, #{d.id}.4s\nuzp1 #{s2.id}.4s, #{s1.id}.4s, #{s1.id}.4s\nuzp2 #{s1.id}.4s, #{s1.id}.4s, #{s1.id}.4s\nushll #{s2.id}.2d, #{s2.id}.2s, #0\nushr #{d.id}.2d, #{d.id}.2d, #32\ncmeq #{d.id}.2d, #{d.id}.2d, #0\nand #{s2.id}.16b, #{s2.id}.16b, #{d.id}.16b\nushll #{d.id}.2d, #{s1.id}.2s, #0\nadd #{d.id}.2d, #{d.id}.2d, #{s2.id}.2d" %}
             {% end %}
           {% elsif op == "mul_high" %}
-            # R61: widening products of each half, then their high halves.
+            # Widening products of each half, then their high halves.
             {% wsign = signed_kind ? "s" : "u" %}
             {% instructions << "#{wsign.id}mull v#{scratch}.4s, #{a.id}.4h, #{b.id}.4h\n#{wsign.id}mull2 v#{scratch2}.4s, #{a.id}.8h, #{b.id}.8h\nuzp2 #{d.id}.8h, v#{scratch}.8h, v#{scratch2}.8h" %}
           {% elsif op == "count_match" %}
-            # R54: each mask lane becomes 0 or 1 and is pairwise-added into
+            # Each mask lane becomes 0 or 1 and is pairwise-added into
             # 32-bit lanes (at most 2^31 elements, so no lane can overflow);
             # 32-bit masks subtract themselves (-1 per match) directly.
             {% acc = "v#{sum_acc}" %}
@@ -198,7 +198,7 @@
               {% instructions << "#{opcode.id} v#{sum_acc}.#{neon_lanes.id}, v#{sum_acc}.#{neon_lanes.id}, #{a.id}.#{neon_lanes.id}" %}
             {% end %}
           {% elsif op == "sum_widen" %}
-            # R54: widen pairwise into 64-bit lanes (uaddlp/saddlp, then
+            # Widen pairwise into 64-bit lanes (uaddlp/saddlp, then
             # uadalp/sadalp), so the accumulator cannot overflow.
             {% wsign = signed_kind ? "s" : "u" %}
             {% acc = "v#{sum_acc}" %}
@@ -210,7 +210,7 @@
               {% instructions << "#{wsign.id}addlp v#{scratch}.8h, #{a.id}.16b\n#{wsign.id}addlp v#{scratch}.4s, v#{scratch}.8h\n#{wsign.id}adalp #{acc.id}.2d, v#{scratch}.4s" %}
             {% end %}
           {% elsif op == "dot_widen" %}
-            # R54: widening multiplies of both halves; the products are
+            # Widening multiplies of both halves; the products are
             # pairwise-added into 64-bit lanes. UInt8 pair sums of two
             # halves (at most 4 x 255^2) fit an unsigned 32-bit lane first.
             {% acc = "v#{sum_acc}" %}
@@ -224,7 +224,7 @@
               {% neon_dot_scratch = scratch %}
               {% instructions << "#DOT_ZERO#movi #{t1.id}.16b, #0\nusdot #DOT_ACC#.4s, #{a.id}.16b, #{b.id}.16b\n#DOT_FOLD#sadalp #{acc.id}.2d, #{t1.id}.4s" %}
             {% elsif mixed_dot %}
-              # R58: u8 x i8 products fit a signed halfword (|p| <= 32640),
+              # u8 x i8 products fit a signed halfword (|p| <= 32640),
               # so both halves widen to 16 bits and multiply there.
               {% instructions << "ushll #{t1.id}.8h, #{a.id}.8b, #0\nsshll #{t2.id}.8h, #{b.id}.8b, #0\nmul #{t1.id}.8h, #{t1.id}.8h, #{t2.id}.8h\nsaddlp #{t1.id}.4s, #{t1.id}.8h\nsadalp #{acc.id}.2d, #{t1.id}.4s" %}
               {% instructions << "ushll2 #{t1.id}.8h, #{a.id}.16b, #0\nsshll2 #{t2.id}.8h, #{b.id}.16b, #0\nmul #{t1.id}.8h, #{t1.id}.8h, #{t2.id}.8h\nsaddlp #{t1.id}.4s, #{t1.id}.8h\nsadalp #{acc.id}.2d, #{t1.id}.4s" %}
@@ -250,7 +250,7 @@
               {% instructions << "and v#{scratch}.16b, #{a.id}.16b, #{pw.id}.16b\naddv h#{scratch}, v#{scratch}.8h\nstr b#{scratch}, [@#{node[:params][0].id}@, @packed_offset@]" %}
             {% end %}
           {% elsif op == "store_lanes" %}
-            # R68: the planes moved into k consecutive registers, then one
+            # The planes moved into k consecutive registers, then one
             # st2/st3/st4 through the destination's post-incremented pointer.
             {% r68_k = node[:params][1] %}
             {% for r68_x, r68_i in args %}
@@ -258,7 +258,7 @@
             {% end %}
             {% instructions << "st#{r68_k} {#{(0...r68_k).map { |r68_i| "v#{store_base + r68_i}.#{neon_lanes.id}" }.join(", ").id}}, [@lp_#{node[:params][0].id}@], ##{r68_k * 16}" %}
           {% elsif op == "store_trunc" || op == "store_sat" %}
-            # R61: narrow (xtn) or saturate (sq/uq xtn, sqxtun) each step;
+            # Narrow (xtn) or saturate (sq/uq xtn, sqxtun) each step;
             # an unsigned-to-signed saturation first takes umin with the
             # destination's maximum.
             {% nd = role_storage[node[:params][0]] %}

@@ -10,7 +10,7 @@ private def r04_reference(dst : Bytes, input : Bytes, low : UInt8, high : UInt8,
   first
 end
 
-describe "R04 one-pass buffer composition" do
+describe "one-pass buffer composition" do
   it "matches the independent scalar oracle over page-sized, short, misaligned and unaligned buffers" do
     [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255, 256, 4096, 4097].each do |len|
       3.times do |offset|

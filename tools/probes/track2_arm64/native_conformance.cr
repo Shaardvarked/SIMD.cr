@@ -1,4 +1,5 @@
-# Track 2 ARM64 Native Conformance Harness.
+# ARM64 native conformance harness for the 64-bit integer kernels, bit counts, variable shifts
+# and rotates, compress/expand and float bit preservation.
 # Run on real AArch64 hardware (Linux or macOS):
 #   crystal run --release tools/probes/track2_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=neon crystal run --release tools/probes/track2_arm64/native_conformance.cr
@@ -58,7 +59,7 @@ require "../../../src/simd/compiler"
       count_match(cmp_gt_signed(load(:input), load(:src_b)))
     end
 
-    # 2. Wave 3 bitops, variable shifts, and rotates across 8/16/32/64-bit types
+    # 2. lzcnt/tzcnt, variable shifts, and rotates across 8/16/32/64-bit types
     SIMD::KernelCompiler.compile_family :u8_lz_tz,
       params: {dst: Bytes, input: Bytes},
       element_type: UInt8 do
@@ -462,5 +463,5 @@ require "../../../src/simd/compiler"
   Track2Check.run_float_bit_preservation
   puts "TRACK2 ARM64 NATIVE CONFORMANCE PASS: #{Track2Check.checks} checks; neon=#{SIMD::CPU.features.neon?}"
 {% else %}
-  abort "Track 2 ARM64 native conformance requires aarch64"
+  abort "This ARM64 native conformance probe requires aarch64"
 {% end %}

@@ -1,14 +1,14 @@
-# Track 3 Wave 2: AArch64 NEON + FEAT_PMULL Carry-Less Multiply,
+# AArch64 NEON + FEAT_PMULL Carry-Less Multiply,
 # Castagnoli CRC-32C, split-nibble GF(2)^8 affine transform, and native `rbit` bit_reverse_bytes.
 #
 # Enforces:
 # - LLVM 22 AArch64 Rule: All pmull/pmull2 methods use @[TargetFeature("+aes")] (NOT "+pmull").
-# - R6: Keeps all NEON registers strictly in AAPCS64 caller-saved v0-v7 / v16-v31
+# - Keeps all NEON registers strictly in AAPCS64 caller-saved v0-v7 / v16-v31
 #   (never touches callee-saved v8-v15) and lists all clobbers explicitly.
-# - R14: Zero heap allocation for LUTs (module-level private StaticArray constants).
-# - R15: Zero out-of-bounds over-reads or over-writes past exact logical bounds.
+# - Zero heap allocation for LUTs (module-level private StaticArray constants).
+# - Zero out-of-bounds over-reads or over-writes past exact logical bounds.
 module SIMD::ARM::NEONCLMUL
-  # Reflected Castagnoli CRC-32C folding & Barrett reduction constants (R14).
+  # Reflected Castagnoli CRC-32C folding & Barrett reduction constants.
   private CRC_K512 = StaticArray[
     0x0000_0000_740e_ef02_u64, # rev_33(x^544 mod P)
     0x0000_0000_9e4a_ddf8_u64, # rev_33(x^480 mod P)

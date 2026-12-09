@@ -1,6 +1,6 @@
 require "./spec_helper"
 
-describe "P04-D gated SSSE3 and SSE4.1 integer operations" do
+describe "gated SSSE3 and SSE4.1 integer operations" do
   it "detects independent optional ISA bits without conflating them with AVX2" do
     {% if flag?(:x86_64) %}
       (SIMD::CPU.hardware_features & SIMD::CPU.features).should eq(SIMD::CPU.features)

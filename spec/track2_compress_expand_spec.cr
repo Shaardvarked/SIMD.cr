@@ -152,7 +152,7 @@ private def canary_value(t : Float64.class) : Float64
   -987654321.125_f64
 end
 
-describe "Track 2 Wave 4: SIMD.compress and SIMD.expand" do
+describe "SIMD.compress and SIMD.expand" do
   {% for elem_type in [UInt8, Int8, UInt16, Int16, UInt32, Int32, UInt64, Int64, Float32, Float64] %}
     describe "{{elem_type}}" do
       it "matches scalar reference across lengths 0..131 + 257 and all mask patterns" do
@@ -187,7 +187,7 @@ describe "Track 2 Wave 4: SIMD.compress and SIMD.expand" do
               written.should eq(selected)
               tight_dst.to_a.should eq(expected_comp)
 
-              # Over-sized dst with canary sentinel in dst[selected...] (R8)
+              # Over-sized dst with canary sentinel in dst[selected...]
               extra = 37
               wide_dst = Slice({{elem_type}}).new(selected + extra, canary)
               written2 = SIMD.compress(wide_dst, src, mask, backend: backend)
@@ -197,17 +197,17 @@ describe "Track 2 Wave 4: SIMD.compress and SIMD.expand" do
                 wide_dst[selected + j].should eq(canary)
               end
 
-              # In-place compress (R16: dst.to_unsafe == src.to_unsafe)
+              # In-place compress (an exact alias is allowed: dst.to_unsafe == src.to_unsafe)
               inplace = Slice({{elem_type}}).new(len) { |i| src[i] }
               written3 = SIMD.compress(inplace, inplace, mask, backend: backend)
               written3.should eq(selected)
               inplace[0, selected].to_a.should eq(expected_comp)
-              # Elements beyond selected must remain untouched in-place too (R8)
+              # Elements beyond selected must remain untouched in-place too
               (selected...len).each do |j|
                 inplace[j].should eq(src[j])
               end
 
-              # Tight-fit src for expand (R15) with non-zero initial dst canary
+              # Tight-fit src for expand (no read past its end) with non-zero initial dst canary
               exp_dst = Slice({{elem_type}}).new(len, canary)
               consumed = SIMD.expand(exp_dst, comp_src, mask, backend: backend)
               consumed.should eq(selected)
@@ -388,7 +388,7 @@ describe "Track 2 Wave 4: SIMD.compress and SIMD.expand" do
     end
   end
 
-  describe "R16 atomic pre-write validation and aliasing guards" do
+  describe "validation and aliasing checks before any write" do
     it "rejects read-only non-empty destination" do
       src = Slice(UInt32).new(8) { |i| i.to_u32 }
       mask = mask_from_pattern(8, 0x00_u8)

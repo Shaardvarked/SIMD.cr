@@ -13,7 +13,7 @@
   # `true` at `x == hi` if `lo > hi`; use `compile_family` for checked range
   # validation).
   # A named-tuple params: declaration pins the generated positional ABI.
-  # Legacy calls retain first-live-use bound ordering for R06/R07 compatibility.
+  # Calls without one keep the first-live-use bound ordering of the first generated kernels.
   # trace: true prints the actual IR/allocation/operand trace at compile time.
   # `_family_inline:` is internal to `compile_family`; leave it unset. It marks
   # a family's private tier kernels that carry no @[TargetFeature] (the
@@ -21,7 +21,7 @@
   # family's dispatcher and its traced copy (docs/PLAN.md D8) both call them.
   macro compile(name, isa, trace = false, params = nil, range_lowering = :saturating, element_type = UInt8, scalar_only = false, fold_linear = true, masked_tail = true, vnni = false, vbmi = false, vpopcnt = false, cd = false, vbmi2 = false, dotprod = false, i8mm = false, visibility = :public, fuse_fma = false, _family_inline = false, &block)
     {% element_type_norm = element_type.stringify.gsub(/^::/, "") %}
-    # R44: Float32/Float64 graphs have their own pipeline (float_kernel_compiler.cr).
+    # Float32/Float64 graphs have their own pipeline (float_kernel_compiler.cr).
     {% if element_type_norm == "Float32" || element_type_norm == "Float64" %}
       {% unless fold_linear.is_a?(BoolLiteral) %}{% fold_linear.raise "SIMD kernel: fold_linear must be a Boolean literal" %}{% end %}
       {% unless range_lowering == :saturating || range_lowering == :minmax %}{% range_lowering.raise "SIMD kernel: range_lowering must be :saturating or :minmax" %}{% end %}
@@ -56,7 +56,7 @@
     {% unless isa == :sse2 || isa == :sse41 || isa == :avx2 || isa == :avx512 || isa == :neon %}
       {% isa.raise "SIMD kernel: expected symbol name and isa :sse2, :sse41, :avx2, :avx512 or :neon" %}
     {% end %}
-    # R43: :sse41 is the SSE2 kernel (16-byte xmm registers, same allocator,
+    # :sse41 is the SSE2 kernel (16-byte xmm registers, same allocator,
     # loop and tail) with the SSE4.1 instructions pmulld, pmuldq and
     # pmin/pmax{uw,sd,ud} where an operation has them. Every other decision
     # below sees isa == :sse2; `sse41` selects the few lowerings that differ.
@@ -64,7 +64,7 @@
     {% isa_label = isa %}
     {% sse41 = isa == :sse41 %}
     {% isa = :sse2 if sse41 %}
-    # R50: :avx512 is the AVX2 kernel on 64-byte zmm registers. Every
+    # :avx512 is the AVX2 kernel on 64-byte zmm registers. Every
     # decision below sees isa == :avx2; `avx512` selects the lowerings that
     # differ (opmask terminals, packed stores, the 512-bit horizontal fold),
     # and a final pass rewrites VEX-only forms into their EVEX equivalents.
@@ -113,7 +113,7 @@
     {% end %}
     {% element_kind = element_type_norm == "Int64" ? :i64 : (element_type_norm == "UInt64" ? :u64 : (element_type_norm == "Int32" ? :i32 : (element_type_norm == "UInt32" ? :u32 : (element_type_norm == "UInt16" ? :u16 : (element_type_norm == "Int16" ? :i16 : (element_type_norm == "Int8" ? :i8 : :u8)))))) %}
     {% element_bytes = (element_kind == :u64 || element_kind == :i64) ? 8 : (element_kind == :u8 || element_kind == :i8 ? 1 : (element_kind == :u32 || element_kind == :i32 ? 4 : 2)) %}
-    # R58/Track 2: Int8 and Int64 join Int16/Int32 as signed element types.
+    # Int8 and Int64 join Int16/Int32 as signed element types.
     {% signed_kind = element_kind == :i8 || element_kind == :i16 || element_kind == :i32 || element_kind == :i64 %}
     {% vector_bytes = avx512 ? 64 : (isa == :avx2 ? 32 : 16) %}
     {% if isa == :neon && !scalar_only && !flag?(:aarch64) %}{% isa.raise "SIMD kernel: NEON generated kernels require AArch64" %}{% end %}

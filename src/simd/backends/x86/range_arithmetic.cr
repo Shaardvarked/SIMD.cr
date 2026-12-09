@@ -1,4 +1,4 @@
-# P09: process complete clamp buffers inside one ASM loop. This eliminates
+# Process complete clamp buffers inside one ASM loop. This eliminates
 # per-register Crystal loop and ASM constraints overhead while preserving
 # full-vector unaligned accesses, exact input aliasing, and scalar tails.
 module SIMD::X86::SSE2
@@ -63,7 +63,7 @@ module SIMD::X86::AVX2
   {% end %}
 end
 
-# P09: bounds validity must be established for the entire input before any
+# Bounds validity must be established for the entire input before any
 # destination writes. Compare low/high in AVX2 registers and return the first
 # invalid element index. A failing vector is scanned scalarly to preserve the
 # precise existing ArgumentError index; valid vectors never enter that path.
@@ -118,7 +118,7 @@ module SIMD::X86::AVX2
   {% end %}
 end
 
-# P09 AVX2 saturating 32-bit arithmetic. Signed overflow is detected via
+# AVX2 saturating 32-bit arithmetic. Signed overflow is detected via
 # sign changes in (a ^ result) & (+/-)(a ^ b); unsigned carry/borrow uses
 # sign-biased comparisons. No widened temporary buffers or runtime C.
 module SIMD::X86::AVX2

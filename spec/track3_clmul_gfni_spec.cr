@@ -100,7 +100,7 @@ private module Track3CLMULOracle
   end
 end
 
-describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
+describe "CLMUL, prefix XOR, CRC-32C and GFNI" do
   describe "SIMD.clmul64" do
     it "matches GF(2)[x] reference on edge cases and algebraic laws across all backends" do
       pairs = [
@@ -137,7 +137,7 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
       end
     end
 
-    it "validates explicit backend unconditionally (R7)" do
+    it "validates explicit backend unconditionally" do
       Track3CLMULOracle.unsupported_backends.each do |bad|
         expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.clmul64(1_u64, 2_u64, backend: bad) }
       end
@@ -168,7 +168,7 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
       end
     end
 
-    it "validates explicit backend unconditionally (R7)" do
+    it "validates explicit backend unconditionally" do
       Track3CLMULOracle.unsupported_backends.each do |bad|
         expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.prefix_xor(0_u64, backend: bad) }
       end
@@ -176,7 +176,7 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
   end
 
   describe "SIMD.prefix_xor (batch Slice(UInt64))" do
-    it "matches scalar reference for lengths 0..67 across all backends (verifies R2 vpunpcklqdq lane merge)" do
+    it "matches scalar reference for lengths 0..67 across all backends (verifies the vpunpcklqdq lane merge)" do
       [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 65, 67].each do |len|
         src = Slice(UInt64).new(len) do |i|
           ((i.to_u64 &+ 1_u64) &* 0x9E37_79B9_7F4A_7C15_u64) ^ (i.to_u64 << 32)
@@ -184,7 +184,7 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
         expected = Slice(UInt64).new(len) { |i| Track3CLMULOracle.prefix_xor(src[i]) }
 
         Track3CLMULOracle.test_backends.each do |backend|
-          # Out-of-place with sentinel past end (R8)
+          # Out-of-place with sentinel past end
           buf = Slice(UInt64).new(len + 2, 0xCAFE_BABE_DEAD_BEEF_u64)
           dst = buf[0, len]
           SIMD.prefix_xor(dst, src, backend: backend)
@@ -266,7 +266,7 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
       end
     end
 
-    it "validates explicit backend unconditionally even on empty input (R7/R16)" do
+    it "validates explicit backend unconditionally even on empty input" do
       Track3CLMULOracle.unsupported_backends.each do |bad|
         expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.crc32c(Bytes.empty, backend: bad) }
         expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.crc32c("", backend: bad) }
@@ -275,7 +275,7 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
       end
     end
 
-    it "rejects forged negative-length slices with ArgumentError (RT11-02)" do
+    it "rejects forged negative-length slices with ArgumentError" do
       neg_slice = Bytes.new(Pointer(UInt8).null, -1)
       Track3CLMULOracle.test_backends.each do |backend|
         expect_raises(ArgumentError, "slice length must be non-negative") do
@@ -314,7 +314,7 @@ describe "Track 3 Wave 2: CLMUL, Prefix XOR, CRC-32C & GFNI" do
             src = all_bytes[0, len]
             expected = expected_all[0, len]
 
-            # Out-of-place with trailing sentinel bytes (R8)
+            # Out-of-place with trailing sentinel bytes
             buf = Bytes.new(len + 4, 0xA5_u8)
             dst = buf[0, len]
             SIMD.gf2p8affine(dst, src, matrix, imm, backend: backend)

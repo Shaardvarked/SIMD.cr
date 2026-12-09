@@ -387,7 +387,7 @@ private module CompilerMatrixKernels
       end
     {% end %}
 
-    # 1B.1: Float FMA matrix (R5)
+    # 1B.1: Float FMA matrix
     SIMD::KernelCompiler.compile_float :direct_f64_neg_mul_add_ref, :sse2,
       params: {dst: Slice(Float64), input: Slice(Float64), src_b: Slice(Float64), src_c: Slice(Float64)},
       element_type: Float64, scalar_only: true do
@@ -451,7 +451,7 @@ private module CompilerMatrixKernels
       store(:dst, mul_sub_float(x, y, z))
     end
 
-    # 1B.2: Float direct_k1 == false on :avx512 (R1)
+    # 1B.2: Float direct_k1 == false on :avx512
     {% for ft in [{Float32, "f32"}, {Float64, "f64"}] %}
       {% for term in ["any_match", "all_match", "first_match"] %}
         SIMD::KernelCompiler.compile_float :dk1_false_{{ft[1].id}}_{{term.id}}_ref, :sse2,
@@ -535,7 +535,7 @@ private module CompilerMatrixKernels
       sum_float(x)
     end
 
-    # 1C.2: dot_bias_vec = false (R4: 10 hoisted Int16 scalar params + 4 live sources)
+    # 1C.2: dot_bias_vec = false (10 hoisted Int16 scalar params + 4 live sources)
     {% for mode in [{true, "ref", :sse2}, {false, "avx2", :avx2}] %}
       SIMD::KernelCompiler.compile :dot_bias_false_{{mode[1].id}}, {{mode[2]}},
         params: {
@@ -1189,7 +1189,7 @@ describe "Compiler matrix & lowering branch coverage" do
   end
 
   describe "Section 1B: Float FMA & AVX-512 opmask reload (direct_k1 == false)" do
-    it "covers Float64 neg_mul_add_float, Float32 neg_mul_add_float, and Float64 mul_sub_float with R5 FMA gates" do
+    it "covers Float64 neg_mul_add_float, Float32 neg_mul_add_float, and Float64 mul_sub_float with FMA gates" do
       backends = MatrixHelpers.supported_family_backends
 
       MatrixHelpers::SWEEP_LENGTHS.each do |n|
@@ -1298,7 +1298,7 @@ describe "Compiler matrix & lowering branch coverage" do
       end
 
       if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-        it "emits vpmovd2m and vpmovq2m for Float32/Float64 direct_k1 == false via --emit asm (R1)" do
+        it "emits vpmovd2m and vpmovq2m for Float32/Float64 direct_k1 == false via --emit asm" do
           code, asm_text, _, stderr = MatrixTraceProbe.run_emit_asm("direct_k1_false", <<-CR)
             module DirectK1Probe
               SIMD::KernelCompiler.compile_float :probe_f32, :avx512,
@@ -1367,7 +1367,7 @@ describe "Compiler matrix & lowering branch coverage" do
         end
       end
 
-      it "verifies dot_bias_vec = false runtime parity on AVX2 (R4)" do
+      it "verifies dot_bias_vec = false runtime parity on AVX2" do
         next unless SIMD::CPU.supported?(SIMD::Backend::AVX2)
 
         (0..65).each do |n|
@@ -1381,7 +1381,7 @@ describe "Compiler matrix & lowering branch coverage" do
         end
       end
 
-      it "verifies dynamic unroll = 2 and unroll = 1 runtime parity (sum_wrap and R5-gated VNNI)" do
+      it "verifies dynamic unroll = 2 and unroll = 1 runtime parity (sum_wrap and VNNI)" do
         if SIMD::CPU.supported?(SIMD::Backend::AVX2)
           (0..131).each do |n|
             a = MatrixHelpers.gen_u32(n, 0)
@@ -1415,7 +1415,7 @@ describe "Compiler matrix & lowering branch coverage" do
       end
 
       if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-        it "verifies dot_bias_vec = false, dynamic unroll 2/1, and baseline 32-reg AVX-512 traces in one batched probe (R4, R6)" do
+        it "verifies dot_bias_vec = false, dynamic unroll 2/1, and baseline 32-reg AVX-512 traces in one batched probe" do
           code, stdout, stderr = MatrixTraceProbe.run_trace("batched_positive_traces", <<-CR)
             module BatchedTraceKernels
               SIMD::KernelCompiler.compile :tr_dot_bias_false, :avx2, trace: true,
@@ -1576,7 +1576,7 @@ describe "Compiler matrix & lowering branch coverage" do
           combined.should match(/(%?)zmm(1[6-9]|2\d|3[01])\b/)
         end
 
-        it "enforces SIMD_TEST_AVX512_REGISTERS=16 register cap on integer :avx512 kernels (A2)" do
+        it "enforces SIMD_TEST_AVX512_REGISTERS=16 register cap on integer :avx512 kernels" do
           # Exact 16-register boundary kernel: 14 hoisted scalar params + 2 live vector inputs = 16 vector regs (%zmm0..%zmm15)
           med_src = <<-CR
             module Avx512Reg16Med

@@ -1,16 +1,16 @@
-# Track 2 Wave 4: x86-64 branchless stream compaction (compress) and expansion (expand).
+# x86-64 branchless stream compaction (compress) and expansion (expand).
 #
 # Enforces:
 # - Zen 4 rule: NEVER emit memory-destination vpcompress{b,w,d,q} or vcompress{ps,pd}.
 #   Always reg-to-reg vpcompress* %zmm0, %zmm1{%k1}{z} + plain or masked vmovdqu*.
-# - R8: safe_dst_limit is bounded by `selected` (NOT dst.size), keeping dst[selected...] untouched.
-# - R9: BMI2+AVX2 8-bit compress uses exact AT&T pdepq/imulq/pextq operand order with zero LUT.
-# - R13: Exact AVX-512 @[TargetFeature], safe k_out = n == 0 ? 0 : (~0_u64 >> (64 - n)),
+# - safe_dst_limit is bounded by `selected` (NOT dst.size), keeping dst[selected...] untouched.
+# - BMI2+AVX2 8-bit compress uses exact AT&T pdepq/imulq/pextq operand order with zero LUT.
+# - Exact AVX-512 @[TargetFeature], safe k_out = n == 0 ? 0 : (~0_u64 >> (64 - n)),
 #   "k1"/"k2" clobbers, and vzeroupper at the end of every AVX2/AVX-512 asm block.
-# - R14: All shuffle LUTs are module-level private StaticArray constants passed via .to_unsafe.
-# - R15: Mask and tight-fit src loads never read past buffer bounds.
+# - All shuffle LUTs are module-level private StaticArray constants passed via .to_unsafe.
+# - Mask and tight-fit src loads never read past buffer bounds.
 module SIMD::X86::Compress
-  # --- Compile-time StaticArray LUT generators (R14: zero runtime allocation) ---
+  # --- Compile-time StaticArray LUT generators (zero runtime allocation) ---
 
   private macro build_lut_popcnt_8
     StaticArray[

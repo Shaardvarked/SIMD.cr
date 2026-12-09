@@ -1,4 +1,4 @@
-# Track 4 Wave 3: `SIMD::Math` Vectorized Float32 Transcendentals.
+# `SIMD::Math` Vectorized Float32 Transcendentals.
 #
 # Public API:
 # - `SIMD::Math.exp_f32`     (<= 1 ULP on FMA/NEON, <= 3 ULP on non-FMA)
@@ -9,14 +9,14 @@
 # - `SIMD::Math.tanh_f32`    (<= 2 ULP, uniform copysign preserving -0.0)
 # - `SIMD::Math.sigmoid_f32` (<= 2 ULP, overflow-safe across [-110, +110], +/-Inf, NaN)
 #
-# Enforces Track 4 v2 redlines:
-# - R2/R6: All stdlib math calls qualified as `::Math.*` (never `LibM.*f` or unqualified `Math.*`).
-# - R7/R10: 4-part Cody-Waite pi/2 reduction on |x|, XOR x_sign into sin, uniform copysign on tanh.
-# - R8/R15: Zero over-read/over-write past logical slice length.
-# - R13: Exact @[TargetFeature] tiers, full Win64 xmm6-xmm15/ymm6-ymm15/zmm6-zmm15 clobbers,
-#        vzeroupper on every exit path, AAPCS64 v0-v7/v16-v31 only, earlyclobber "=&r".
-# - R14: Zero runtime heap allocation for constants (`private LUT_* = StaticArray[...]`).
-# - R16: Atomic pre-write validation before any `empty?` early return.
+# Invariants:
+# - All stdlib math calls qualified as `::Math.*` (never `LibM.*f` or unqualified `Math.*`).
+# - 4-part Cody-Waite pi/2 reduction on |x|, XOR x_sign into sin, uniform copysign on tanh.
+# - No read or write past the logical slice length.
+# - Exact @[TargetFeature] tiers, full Win64 xmm6-xmm15/ymm6-ymm15/zmm6-zmm15 clobbers,
+#   vzeroupper on every exit path, AAPCS64 v0-v7/v16-v31 only, earlyclobber "=&r".
+# - Zero runtime heap allocation for constants (`private LUT_* = StaticArray[...]`).
+# - All validation runs before any write and before any `empty?` early return.
 
 require "./core"
 require "./norm"
@@ -34,7 +34,7 @@ require "./norm"
 # :nodoc:
 module SIMD::MathDetail
   # ---------------------------------------------------------------------------
-  # Zero-allocation constant tables (R14)
+  # Zero-allocation constant tables
   # ---------------------------------------------------------------------------
 
   # Shared constants for exp_f32, sigmoid_f32, and tanh_f32 (byte offset = index * 4).
@@ -101,7 +101,7 @@ module SIMD::MathDetail
     0x00000000_u32, # [21] off 84: ZERO        = +0.0_f32
   ]
 
-  # Constants for sin_f32, cos_f32, sincos_f32 (4-part Cody-Waite, R7).
+  # Constants for sin_f32, cos_f32, sincos_f32 (4-part Cody-Waite).
   # :nodoc:
   LUT_TRIG = StaticArray[
     0x7fffffff_u32, # [0]  off 0:  ABS_MASK
@@ -235,7 +235,7 @@ end
 
 module SIMD::Math
   # ---------------------------------------------------------------------------
-  # R16 Atomic Pre-Write Validation Helpers
+  # Validation helpers: every check runs before any write
   # ---------------------------------------------------------------------------
 
   private def self.validate_unary!(dst : Slice(Float32), src : Slice(Float32), backend : SIMD::Backend) : Nil
@@ -266,7 +266,7 @@ module SIMD::Math
   end
 
   # ---------------------------------------------------------------------------
-  # Scalar Oracles (R2/R6: always ::Math.*)
+  # Scalar Oracles (always ::Math.*)
   # ---------------------------------------------------------------------------
 
   private def self.exp_f32_scalar(dst : Pointer(Float32), src : Pointer(Float32), len : Int32) : Nil
@@ -637,7 +637,7 @@ module SIMD::Math
   end
 
   # ---------------------------------------------------------------------------
-  # Float64 Transcendentals (Track 4 Expansion)
+  # Float64 Transcendentals
   # ---------------------------------------------------------------------------
 
   private def self.validate_unary_f64!(dst : Slice(Float64), src : Slice(Float64), backend : SIMD::Backend) : Nil

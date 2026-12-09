@@ -1,12 +1,13 @@
-# Track 1 ARM64 Native Conformance Harness.
+# ARM64 native conformance harness for the core float and byte operations: float arithmetic,
+# FMA, min/max, conversions and narrowing stores, sums and dots, byte search, store_packed and
+# dot_widen.
 # Run on real AArch64 hardware (Linux or macOS):
 #   crystal run --release tools/probes/track1_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=dotprod crystal run --release tools/probes/track1_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=i8mm crystal run --release tools/probes/track1_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=neon crystal run --release tools/probes/track1_arm64/native_conformance.cr
 #
-# Also cross-compiled in Tier 1 local verification for:
-#   aarch64-unknown-linux-gnu, aarch64-apple-darwin, aarch64-pc-windows-msvc
+# CI's `r15-native-arm64` job runs all four on its native AArch64 runners.
 require "../../../src/simd"
 require "../../../src/simd/compiler"
 

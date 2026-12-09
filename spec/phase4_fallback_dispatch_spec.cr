@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "file_utils"
 
-# P1-13: Subprocess fallback dispatch parity smoke tests under
+# Subprocess fallback dispatch parity smoke tests under
 # SIMD_DISABLE_FEATURES masks. Compiles a single small runner binary once in
 # TMPDIR and executes it across all 5 feature-disable masks.
 private RUNNER_SRC = <<-CRYSTAL
@@ -165,8 +165,8 @@ assert_close_f32("complex.mag_sq_f32", mg_auto, mg_scal)
 puts "OK"
 CRYSTAL
 
-describe "P1-13: Subprocess fallback dispatch parity under SIMD_DISABLE_FEATURES" do
-  it "maintains Track 2-4 kernel parity across all feature-disable masks" do
+describe "subprocess fallback dispatch parity under SIMD_DISABLE_FEATURES" do
+  it "maintains compress, UTF-8, Base64, JSON, CLMUL, distance, FP16, BF16, Complex and Math parity across all feature-disable masks" do
     tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
     Dir.mkdir_p(tmp_dir)
     stamp = "#{Process.pid}_#{Time.utc.to_unix_ns}"

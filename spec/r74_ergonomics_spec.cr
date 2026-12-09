@@ -2,12 +2,12 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "file_utils"
 
-# R74: DSL Ergonomics Wave 1 — Pillar 2 (Slice(UInt8)/Bytes interchangeability,
-# 1-statement blocks, compile_family element_type inference, trace: :family/true)
-# and Pillar 4 (Elm/rustc-grade AST-pinned diagnostics with Redline #8 and
-# SUGGEST_ALIAS / cross-domain op hints).
+# DSL ergonomics: Slice(UInt8)/Bytes interchangeability, 1-statement blocks,
+# compile_family element_type inference and trace: :family/true, and
+# AST-pinned diagnostics (defaulted-parameter errors included) with
+# SUGGEST_ALIAS / cross-domain op hints.
 module R74Kernels
-  # Pillar 2.1: Slice(UInt8) accepted interchangeably with Bytes everywhere.
+  # Slice(UInt8) accepted interchangeably with Bytes everywhere.
   SIMD::KernelCompiler.compile_family :xor_slice_u8,
     params: {dst: Slice(UInt8), input: Slice(UInt8), src_mask: Slice(UInt8)} do
     x = load(:input)
@@ -35,7 +35,7 @@ module R74Kernels
     end
   {% end %}
 
-  # Pillar 2.2: 1-statement blocks across compile_family, compile, and compile_float.
+  # 1-statement blocks across compile_family, compile, and compile_float.
   SIMD::KernelCompiler.compile_family :one_stmt_sum_f32,
     params: {input: Slice(Float32)} do
     sum_float(:input)
@@ -63,7 +63,7 @@ module R74Kernels
     end
   {% end %}
 
-  # Pillar 2.3: Inferred element_type on compile_family for all 8 homogeneous types.
+  # Inferred element_type on compile_family for all 8 homogeneous types.
   SIMD::KernelCompiler.compile_family :infer_u8,
     params: {dst: Bytes, input: Bytes, src_b: Bytes} do
     x = load(:input)
@@ -126,7 +126,7 @@ module R74Kernels
     store(:dst, y)
   end
 
-  # Pillar 2.3: store_packed ignores Bytes/Slice(UInt8) dst when inferring UInt16.
+  # store_packed ignores Bytes/Slice(UInt8) dst when inferring UInt16.
   {% if flag?(:x86_64) %}
     SIMD::KernelCompiler.compile_family :infer_packed_u16,
       params: {dst: Slice(UInt8), input: Slice(UInt16), lo: UInt16, hi: UInt16} do
@@ -136,7 +136,7 @@ module R74Kernels
     end
   {% end %}
 
-  # Pillar 2.3: R58/R59 mixed u8 x i8 dot_widen preserved with omitted element_type.
+  # Mixed u8 x i8 dot_widen preserved with omitted element_type.
   SIMD::KernelCompiler.compile_family :infer_dot_u8_i8_bytes,
     params: {input: Bytes, src_w: Slice(Int8)} do
     x = load(:input)
@@ -151,7 +151,7 @@ module R74Kernels
     dot_widen(x, w)
   end
 
-  # DSL-RT-07 (+ Redline R2): signed-zero and Float64 f32-vs-f64 literal distinctness.
+  # Signed-zero and Float64 f32-vs-f64 literal distinctness.
   SIMD::KernelCompiler.compile_family :rt07_signed_zero_f32,
     params: {dst: Slice(Float32), input: Slice(Float32)} do
     x = load(:input)
@@ -170,7 +170,7 @@ module R74Kernels
     store(:dst, choose(x > 0.0, 0.1_f32, 0.1))
   end
 
-  # DSL-RT-09c (float): user variable named __simd_t_0 must not collide with synthetic temps.
+  # Float graph: user variable named __simd_t_0 must not collide with synthetic temps.
   SIMD::KernelCompiler.compile_family :rt09c_float_user_temp,
     params: {dst: Slice(Float32), input: Slice(Float32)} do
     __simd_t_0 = load(:input)
@@ -201,8 +201,8 @@ private module R74Probe
   end
 end
 
-describe "R74 DSL Ergonomics Wave 1" do
-  describe "Pillar 2: Slice(UInt8) and Bytes interchangeability" do
+describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics" do
+  describe "Slice(UInt8) and Bytes interchangeability" do
     it "compiles and executes Slice(UInt8) compile_family, store_packed, and direct compile" do
       n = 73
       input = Slice(UInt8).new(n) { |i| (i * 13 + 7).to_u8! }
@@ -230,7 +230,7 @@ describe "R74 DSL Ergonomics Wave 1" do
     end
   end
 
-  describe "Pillar 2: 1-statement blocks" do
+  describe "1-statement blocks" do
     it "compiles and runs 1-statement float blocks across compile_family, compile, and compile_float" do
       a = Slice(Float32).new(37) { |i| (i + 1).to_f32 }
       b = Slice(Float64).new(29) { |i| (i + 1).to_f64 }
@@ -270,8 +270,8 @@ describe "R74 DSL Ergonomics Wave 1" do
     end
   end
 
-  describe "Pillar 2: compile_family element_type inference" do
-    it "infers element_type across all 8 homogeneous types, store_packed, and R58/R59 u8 x i8" do
+  describe "compile_family element_type inference" do
+    it "infers element_type across all 8 homogeneous types, store_packed, and mixed u8 x i8" do
       n = 35
       u8a = Bytes.new(n) { |i| i.to_u8 }
       u8b = Bytes.new(n) { |i| (i * 3).to_u8 }
@@ -355,7 +355,7 @@ describe "R74 DSL Ergonomics Wave 1" do
     end
   end
 
-  describe "Pillar 2: compile_family trace: :family and trace: true" do
+  describe "compile_family trace: :family and trace: true" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
       it "prints a 1-line tier summary for trace: :family without per-tier dumps" do
         code = <<-CR
@@ -409,9 +409,9 @@ describe "R74 DSL Ergonomics Wave 1" do
     end
   end
 
-  describe "Pillar 4: AST-pinned diagnostics, Redline #8, and SUGGEST_ALIAS hints" do
+  describe "AST-pinned diagnostics, defaulted-parameter errors, and SUGGEST_ALIAS hints" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-      it "pins Redline #8 defaulted-parameter errors to the caller line, never kernel_compiler.cr:1" do
+      it "pins defaulted-parameter errors to the caller line, never kernel_compiler.cr:1" do
         # Omitted params: on UInt16
         code1 = <<-CR
       require "simd/compiler"
@@ -577,9 +577,9 @@ describe "R74 DSL Ergonomics Wave 1" do
     end
   end
 
-  describe "DSL Red-Team Lane 2 regressions (DSL-RT-04, 06, 07, 08, 09b/c)" do
+  describe "DSL red-team regressions" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-      it "DSL-RT-04: rejects non-slice input params cleanly instead of Division by 0" do
+      it "rejects non-slice input params cleanly instead of Division by 0" do
         code_f32_inferred = <<-CR
       require "simd/compiler"
       module P
@@ -633,7 +633,7 @@ describe "R74 DSL Ergonomics Wave 1" do
         err4.should_not contain("Division by 0")
       end
 
-      it "DSL-RT-08 (+ Redline R3): fixes element_type inference for Slice(Int64), store_sat/store_round, and non-dot_widen u8/i8" do
+      it "fixes element_type inference for Slice(Int64), store_sat/store_round, and non-dot_widen u8/i8" do
         code_sat = <<-CR
       require "simd/compiler"
       module P
@@ -692,7 +692,7 @@ describe "R74 DSL Ergonomics Wave 1" do
       end
     end
 
-    it "DSL-RT-07 (+ Redline R2): deduplicates zero float literals while preserving -0.0 and Float64 f32-vs-f64 precision" do
+    it "deduplicates zero float literals while preserving -0.0 and Float64 f32-vs-f64 precision" do
       if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
         code_dedup = <<-CR
       require "simd/compiler"
@@ -772,7 +772,7 @@ describe "R74 DSL Ergonomics Wave 1" do
       end
     end
 
-    it "DSL-RT-06 (+ Redline R1) & DSL-RT-09b/c: float post-store sugar, load() arity, and __simd_t_0 isolation" do
+    it "checks float post-store sugar, load() arity, and __simd_t_0 isolation" do
       # Runtime check for user variable __simd_t_0 in float kernel
       n = 35
       f32_in = Slice(Float32).new(n) { |i| i.to_f32 }
@@ -781,7 +781,7 @@ describe "R74 DSL Ergonomics Wave 1" do
       n.times { |i| f32_dst[i].should eq(f32_in[i] + 1.0_f32) }
 
       if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-        # DSL-RT-09b: float load() + 1.0 reports arity error, not undefined virtual value
+        # Float load() + 1.0 reports arity error, not undefined virtual value
         code_arity = <<-CR
       require "simd/compiler"
       module P
@@ -797,7 +797,7 @@ describe "R74 DSL Ergonomics Wave 1" do
         err1.should contain("load expects 1 arguments")
         err1.should_not contain("undefined virtual value load()")
 
-        # DSL-RT-06 + Redline R1: illegal post-store assignment followed by sugared reduction must not hoist over y
+        # Illegal post-store assignment followed by sugared reduction must not hoist over y
         code_r1 = <<-CR
       require "simd/compiler"
       module P
@@ -835,9 +835,9 @@ describe "R74 DSL Ergonomics Wave 1" do
     end
   end
 
-  describe "RT4 compiler frontend and family validation regressions" do
+  describe "frontend validation of between bounds, options, lanes and keyword parameter names" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-      it "RT4-06: rejects non-symbol, literal, and undeclared/keyword bounds in compile_family between" do
+      it "rejects non-symbol, literal, and undeclared/keyword bounds in compile_family between" do
         probes = [
           {"nested_expr", <<-CR},
           require "simd/compiler"
@@ -878,7 +878,7 @@ describe "R74 DSL Ergonomics Wave 1" do
         end
       end
 
-      it "RT4-07: validates range_lowering and fold_linear upfront in compile_family for int and float" do
+      it "validates range_lowering and fold_linear upfront in compile_family for int and float" do
         probes = [
           {"u8_range", "SIMD family: range_lowering must be :saturating or :minmax", <<-CR},
           require "simd/compiler"
@@ -924,7 +924,7 @@ describe "R74 DSL Ergonomics Wave 1" do
         end
       end
 
-      it "RT4-09: rejects out-of-range lane counts and lane indices in compile_family load_lane" do
+      it "rejects out-of-range lane counts and lane indices in compile_family load_lane" do
         probes = [
           {"zero_lanes", <<-CR},
           require "simd/compiler"
@@ -952,7 +952,7 @@ describe "R74 DSL Ergonomics Wave 1" do
         end
       end
 
-      it "RT4-15: reports Float32/Float64 diagnostic for store_round in integer compile_family and compile" do
+      it "reports Float32/Float64 diagnostic for store_round in integer compile_family and compile" do
         probes = [
           {"family_int", <<-CR},
           require "simd/compiler"
@@ -980,7 +980,7 @@ describe "R74 DSL Ergonomics Wave 1" do
         end
       end
 
-      it "RT4-16: rejects Crystal reserved keywords as parameter names across compile_family, compile, and compile_float" do
+      it "rejects Crystal reserved keywords as parameter names across compile_family, compile, and compile_float" do
         probes = [
           {"family_out", <<-CR},
           require "simd/compiler"
@@ -1021,9 +1021,9 @@ describe "R74 DSL Ergonomics Wave 1" do
     end
   end
 
-  describe "RT5 compiler frontend and family validation regressions" do
+  describe "frontend validation of alignof/offsetof parameter names, load_lane literals and slice bounds" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-      it "RT5-06: rejects alignof, instance_alignof, and offsetof as parameter names across compile_family, compile, and compile_float" do
+      it "rejects alignof, instance_alignof, and offsetof as parameter names across compile_family, compile, and compile_float" do
         %w(alignof instance_alignof offsetof).each do |kw|
           probes = [
             {"family_#{kw}", <<-CR},
@@ -1065,7 +1065,7 @@ describe "R74 DSL Ergonomics Wave 1" do
         end
       end
 
-      it "RT5-07: rejects float and suffixed-integer literals in compile_family load_lane without macro to_i tracebacks" do
+      it "rejects float and suffixed-integer literals in compile_family load_lane without macro to_i tracebacks" do
         probes = [
           {"lanes_float", <<-CR},
           require "simd/compiler"
@@ -1112,7 +1112,7 @@ describe "R74 DSL Ergonomics Wave 1" do
         end
       end
 
-      it "RT5-08: rejects declared slice parameters as between bounds in compile_family and compile" do
+      it "rejects declared slice parameters as between bounds in compile_family and compile" do
         family_probes = [
           {"family_src_a", <<-CR},
           require "simd/compiler"

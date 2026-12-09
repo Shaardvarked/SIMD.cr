@@ -1,4 +1,4 @@
-# Track 4: AArch64 NEON Linear Algebra Kernels (`axpy_f32/f64`, `gemv_f32/f64`, `gemm_f32/f64`).
+# AArch64 NEON Linear Algebra Kernels (`axpy_f32/f64`, `gemv_f32/f64`, `gemm_f32/f64`).
 #
 # Strictly uses AAPCS64 caller-saved vector registers `v0..v7` and `v16..v20`
 # (ZERO `v8..v15` touches), earlyclobber `"=&r"` scratch/index registers,

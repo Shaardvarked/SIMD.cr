@@ -1,4 +1,7 @@
-// Background-friendly guarded runner for R44-R72 kernels, with a must-fault negative control.
+// Background-friendly guarded runner for the compiler's generated kernels (float ops,
+// conversions, AVX-512 masked tails, FMA, VNNI dot, mixed-width loads, multi-output stores,
+// load_lane/store_lanes, rsqrt_float; see tools/r44_r72_guard_pages.cr), with a must-fault
+// negative control.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -9,7 +9,7 @@
     {% loads = {} of Nil => Nil %}
     {% scalar_params = {} of Nil => Nil %}
     {% const_lits = {} of Nil => Nil %}
-    # R66: interleaved sources, role => {first: node id of lane 0, count:
+    # Interleaved sources, role => {first: node id of lane 0, count:
     # lanes}. Each one's lanes are consecutive load_lane nodes.
     {% lane_groups = {} of Nil => Nil %}
     # Pure graph-value numbering runs after DSL type/operand validation and
@@ -19,12 +19,12 @@
     {% optimized = [] of Nil %}
     {% mixed_dot = false %}
     {% stored = false %}
-    # R65: destinations written so far, in graph order (each at most once).
+    # Destinations written so far, in graph order (each at most once).
     {% stored_roles = [] of Nil %}
     {% terminal_seen = false %}
     {% packed = false %}
     {% max_graph_ops = 128 %}
-    # R46: pshufb (SSSE3) exists in :sse41, :avx2 and :avx512 kernels only.
+    # pshufb (SSSE3) exists in :sse41, :avx2 and :avx512 kernels only.
     # A plain :sse2 kernel may contain a lookup, an interleaved load or a
     # three-plane store only as a scalar_only projection (compile_family's
     # _sse2 entry for such graphs). Each check below names its op.
@@ -36,7 +36,7 @@
       {% ir_args = ir[:args] %}
       {% error = assigned ? "unsupported assignment or operand shape" : "unsupported statement or operand shape" %}
       {% op = ir[:op] %}
-      # R77 (Pillar 5): resolve polymorphic bitwise/mask sugar ops once operand kinds are known.
+      # Resolve polymorphic bitwise/mask sugar ops once operand kinds are known.
       {% if op == "_sugar_not" %}
         {% _sa0 = ir_args[0] %}
         {% _sv0 = (_sa0.is_a?(StringLiteral) && _sa0.starts_with?(".simd_t_")) ? _sa0 : (_sa0.is_a?(Var) ? _sa0.stringify : nil) %}
@@ -90,14 +90,14 @@
       {% elsif (op == "lookup16" || op == "lookup16_high") && no_pshufb %}
         {% call.raise "SIMD kernel: #{op.id}#{pshufb_needed.id}" %}
       {% end %}
-      # R62: lookup64 is table[v & 63] over a literal 64-byte table: vpermb
+      # lookup64 is table[v & 63] over a literal 64-byte table: vpermb
       # (vbmi: true), four pshufb steps, or one NEON four-register tbl.
       {% if op == "lookup64" && element_kind != :u8 %}
         {% call.raise "SIMD kernel: lookup64 requires UInt8 element_type" %}
       {% elsif op == "lookup64" && no_pshufb %}
         {% call.raise "SIMD kernel: lookup64#{pshufb_needed.id}" %}
       {% end %}
-      # R61/Track 2: shifts work on 16-, 32- and 64-bit lanes; shr is logical (unsigned
+      # Shifts work on 16-, 32- and 64-bit lanes; shr is logical (unsigned
       # graphs), sar arithmetic (signed graphs), shl either.
       {% if op == "shl_const" && element_bytes == 1 %}
         {% call.raise "SIMD kernel: shl_const requires a 16-, 32- or 64-bit element_type" %}
@@ -124,7 +124,7 @@
       {% if op == "store" && role_storage[dest_role] %}
         {% call.raise "SIMD kernel: store to a narrower destination: use store_trunc or store_sat" %}
       {% end %}
-      # R68: store_lanes writes 2, 3 or 4 planes interleaved into a
+      # store_lanes writes 2, 3 or 4 planes interleaved into a
       # destination of the graph's element type, k * n elements long. Three
       # planes interleave with pshufb (SSSE3); two and four with unpacks.
       {% if op == "store_lanes" %}
@@ -185,7 +185,7 @@
       {% end %}
       {% is_store = ::SIMD::KernelCompiler::STORE_OPS.includes?(op) %}
       {% is_terminal = ::SIMD::KernelCompiler::TERMINAL_OPS.includes?(op) %}
-      # R65: a graph may end with several stores (to distinct destinations)
+      # A graph may end with several stores (to distinct destinations)
       # and then one optional reduction: after the first store come only
       # stores and the reduction, so every load precedes every store. A
       # packed store is the graph's only store.

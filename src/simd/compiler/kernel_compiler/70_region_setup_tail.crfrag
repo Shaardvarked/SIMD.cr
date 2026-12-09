@@ -25,7 +25,7 @@
         {% increment = "addq $$#{shape[:lanes] // 8}, @packed_offset@\n" %}
       {% end %}
     {% end %}
-    # R61: the narrow offsets advance with @offset@.
+    # The narrow offsets advance with @offset@.
     {% increment2 = "" %}
     {% for k in noff_shifts %}
       {% init += (isa == :neon ? "\nmov @noff#{k}@, xzr" : "\nxorq @noff#{k}@, @noff#{k}@") %}
@@ -33,10 +33,10 @@
       {% increment2 += "addq $$#{2 * stride // (k == 1 ? 2 : 4)}, @noff#{k}@\n" %}
       {% neon_increment += "\nadd @noff#{k}@, @noff#{k}@, ##{stride // (k == 1 ? 2 : 4)}" %}
     {% end %}
-    # R66: x86 cannot scale an index by 3, so three-lane sources are
+    # x86 cannot scale an index by 3, so three-lane sources are
     # addressed by @ioff3@ (3 * @offset@); NEON reads each interleaved
     # source through its own post-incremented pointer @lp_<role>@.
-    # R68: interleaving stores (store_lanes) use the same index and pointers.
+    # Interleaving stores (store_lanes) use the same index and pointers.
     {% if isa == :neon %}
       {% for role, count in ilv_roles %}{% init += "\nmov @lp_#{role.id}@, @#{role.id}@" %}{% end %}
     {% elsif ilv_roles.values.includes?(3) %}
@@ -44,24 +44,24 @@
       {% increment += "addq $$#{3 * stride}, @ioff3@\n" %}
       {% increment2 += "addq $$#{6 * stride}, @ioff3@\n" %}
     {% end %}
-    # R51: an AVX-512 integer kernel finishes the last partial vector in
+    # An AVX-512 integer kernel finishes the last partial vector in
     # the same asm region with byte-masked loads and stores (k2, from the
     # @tail@ byte mask; masked-off lanes never fault), terminal bits ANDed
     # with k2 (all_match ORs in its complement) and reduction inputs zeroed
     # past the end. Packed stores and min/max keep the scalar tail.
     #
     # The masked block costs about as much as a full one, so it runs only
-    # when the tail holds enough elements to beat the scalar loop (measured,
-    # docs/R51-MASKED-TAILS.md): 6 for a mask terminal, 8 for a reduction
+    # when the tail holds enough elements to beat the scalar loop (measured):
+    # 6 for a mask terminal, 8 for a reduction
     # whose main loop ran (20 for a byte dot) and 8 per source stream for a
     # store. A store whose minimum reaches a full vector never gets a tail.
     # `masked_tail: N` forces a minimum of N elements; `false` turns it off.
-    # R52: a vnni dot product runs its tail at any length, also without a
+    # A vnni dot product runs its tail at any length, also without a
     # main loop: a lone masked block beats the scalar loop from about 28
     # bytes, and a minimum check costs about 0.5 ns on every call, so the
-    # family's Auto sends shorter inputs to the R51 kernel instead
-    # (docs/R52-VNNI.md).
-    # R66, R68: an interleaved load or store cannot be byte-masked per
+    # family's Auto sends shorter inputs to the AVX-512 kernel without VNNI
+    # instead.
+    # An interleaved load or store cannot be byte-masked per
     # output element, so deinterleaving and interleaving kernels keep the
     # scalar tail.
     {% tail_mode = avx512 && masked_tail && !packed && !reduce_minmax && lane_roles.empty? && store_lane_roles.empty? %}
@@ -103,7 +103,7 @@
           {% tail_lines << "vmovdqu8 #{line[10..-1].id}{%k2}{z}" %}
           {% tail_zeroed << line.split(", ").last %}
         {% elsif line =~ /^vmovdqu(?:8|16) \(@\w+@,@noff[12]@\), %[xy]mm\d+$/ %}
-          # R61: a narrow load masks by element (k3, from @tail_e@).
+          # A narrow load masks by element (k3, from @tail_e@).
           {% tail_lines << line + "{%k3}{z}" %}
           {% tail_zeroed << line.split(", ").last %}
         {% elsif line =~ /^vmovdqu(?:8|16) %[xy]mm\d+, \(@dst(?:_[a-z0-9_]+)?@,@noff[12]@\)$/ %}

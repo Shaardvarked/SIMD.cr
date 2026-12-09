@@ -27,7 +27,7 @@ private def r13_signed_data(n : Int32, offset : Int32, seed : Int32) : Slice(Int
   end[offset, n]
 end
 
-describe "R13 signed Int16 kernel compilation" do
+describe "signed Int16 kernel compilation" do
   it "matches independent signed oracle on zero/short/vector/tail and boundary values" do
     lengths = [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 65, 257, 4097]
     ranges = [{Int16::MIN, Int16::MAX}, {-100_i16, 100_i16}, {-32_768_i16, -32_768_i16}, {32_767_i16, 32_767_i16}, {-500_i16, -1_i16}, {0_i16, 1000_i16}]

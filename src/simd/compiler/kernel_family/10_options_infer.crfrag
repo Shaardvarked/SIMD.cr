@@ -74,7 +74,7 @@
     {% unless fuse_fma.is_a?(BoolLiteral) %}
       {% fuse_fma.raise "SIMD family: fuse_fma must be a Boolean literal" %}
     {% end %}
-    # R74: infer element_type when omitted and params are homogeneous (or R58/R59 u8 x i8 mixed dot).
+    # Infer element_type when omitted and params are homogeneous (or a u8 x i8 mixed dot).
     {% if element_type.is_a?(NilLiteral) %}
       {% has_packed_infer = false %}
       {% has_narrow_store_infer = false %}
@@ -135,22 +135,22 @@
         {% element_type.raise "SIMD family: unsupported element_type #{element_type}; supported element types are #{::SIMD::KernelCompiler::SUPPORTED_ELEMENT_TYPES[0...-1].join(", ").id}, and #{::SIMD::KernelCompiler::SUPPORTED_ELEMENT_TYPES[-1].id}" %}
       {% end %}
     {% end %}
-    # R44: Float32/Float64 graphs compile through compile_float on both x86-64
+    # Float32/Float64 graphs compile through compile_float on both x86-64
     # and AArch64 (NEON).
     {% float_element = element_type_norm == "Float32" || element_type_norm == "Float64" %}
     {% float_family = float_element %}
     {% if fuse_fma && !float_family %}
       {% fuse_fma.raise "SIMD family: fuse_fma is only supported for Float32 and Float64 families" %}
     {% end %}
-    # R43: a separate SSE4.1 kernel only where an operation lowers
+    # A separate SSE4.1 kernel only where an operation lowers
     # differently with SSE4.1 (pmulld, pmuldq, pmin/pmax{uw,sd,ud}); Auto
     # selects it on SSE2 hardware that has SSE4.1. Explicit SSE2 stays SSE2.
     {% wide_element = ["UInt16", "UInt32", "Int32"].includes?(element_type_norm) %}
-    # R58: Int8 min/max use pminsb/pmaxsb (SSE4.1); plain SSE2 compares.
+    # Int8 min/max use pminsb/pmaxsb (SSE4.1); plain SSE2 compares.
     {% minmax_sse41 = wide_element || element_type_norm == "Int8" %}
-    # R48: a float graph may read and write slices of other storage types.
+    # A float graph may read and write slices of other storage types.
     {% mixed = float_family && params.keys.any? { |key| (param_types_norm[key.stringify].starts_with?("Slice(") || param_types_norm[key.stringify] == "Bytes") && param_types_norm[key.stringify] != "Slice(#{element_type_norm.id})" } %}
-    # R58: a UInt8 dot product may take one Slice(Int8) operand (u8 x i8,
+    # A UInt8 dot product may take one Slice(Int8) operand (u8 x i8,
     # the vpdpbusd shape); it returns Int64 and checks lengths only.
     # Only set byte_mixed when a dot_widen statement actually consumes a Slice(Int8) role
     # so an unused Slice(Int8) param does not trigger i8mm on a homogeneous UInt8 dot_widen.
@@ -184,7 +184,7 @@
       {% end %}
     {% end %}
     {% mixed = true if _has_i8_param %}
-    # R61: a 16- or 32-bit integer graph may read narrower slices (extended
+    # A 16- or 32-bit integer graph may read narrower slices (extended
     # on load) and store_trunc/store_sat into a narrower destination. Lengths
     # are checked as for float mixed graphs. Its SSE4.1 kernel extends with
     # pmovzx/pmovsx (SSE2 interleaves); a saturating store from UInt32, or
@@ -196,15 +196,15 @@
     {% terminal = "" %}
     {% terminals = 0 %}
     {% ranges = [] of Nil %}
-    # R66: interleaved sources (read with load_lane) and their lane counts.
+    # Interleaved sources (read with load_lane) and their lane counts.
     {% lane_counts = {} of Nil => Nil %}
     {% lane_picks = {} of Nil => Nil %}
-    # R68: destinations written interleaved (store_lanes) and their planes.
+    # Destinations written interleaved (store_lanes) and their planes.
     {% store_lane_counts = {} of Nil => Nil %}
-    # Facts for the SSE tiers, which are decided in one place below (R70).
+    # Facts for the SSE tiers, which are decided in one place below.
     # sse41_op: an op lowers differently (or only) with SSE4.1 or SSSE3.
     # sse2_missing_op: an op has no SSE2 lowering at all.
-    # R46: byte_swap uses pshufb in the SSE4.1 kernel; a lookup has no SSE2
+    # byte_swap uses pshufb in the SSE4.1 kernel; a lookup has no SSE2
     # lowering at all.
     {% sse41_op = false %}
     {% sse2_missing_op = false %}
@@ -212,11 +212,11 @@
     {% uses_popcount = false %}
     {% uses_fma = false %}
     {% sat_sse41 = false %}
-    # R63: a mixed graph whose output is a plain store (no store_sat or
+    # A mixed graph whose output is a plain store (no store_sat or
     # store_trunc, no reduction) runs its scalar projection on the SSE2 tier:
     # the SSE2 kernel uses the same interleaves as LLVM's loop for the
     # projection, which has one index register to the kernel's two, and
-    # measured 2-9% slower (docs/R63-SSE-WIDENING.md). A graph that only
+    # measured 2-9% slower. A graph that only
     # loads and stores (a widening copy such as Bytes into Slice(UInt16))
     # gets no _sse41 kernel either: SSE4.1 gives it nothing to compute and
     # measured 8-14% slower than the projection at 256 and 4,096 elements.
@@ -227,7 +227,7 @@
     {% float_no_avx512 = false %}
     {% float_store_sat = false %}
     {% float_store_int = false %}
-    # R77 (Pillar 5 + Redline #1): desugar block_stmts into ir_stmts so
+    # Desugar block_stmts into ir_stmts so
     # compile_family tier-feature detection sees every nested and sugar op.
     {% desugar_mode = float_element ? :float : :int %}
     {% signed_kind = ["Int8", "Int16", "Int32", "Int64"].includes?(element_type_norm) %}

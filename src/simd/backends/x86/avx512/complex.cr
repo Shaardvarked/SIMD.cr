@@ -173,7 +173,7 @@ module SIMD::X86::Complex
     end
   end
 
-  # --- magnitude_sq_f32 / magnitude_sq_f64 (A10) ---
+  # --- magnitude_sq_f32 / magnitude_sq_f64 ---
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl")]
   def self.magnitude_sq_f32_avx512(dst : Pointer(Float32), a : Pointer(Float32), pairs : Int32) : Nil

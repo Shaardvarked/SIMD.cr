@@ -22,7 +22,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R25 wrapping vector-to-scalar sum" do
+describe "wrapping vector-to-scalar sum" do
   it "folds wrapping sums for all element widths without widening or losing signedness" do
     {% for suffix, type in {:u8 => UInt8, :u16 => UInt16, :i16 => Int16, :u32 => UInt32, :i32 => Int32} %}
       {% opname = "r24_sum_#{suffix.id}".id %}

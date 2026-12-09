@@ -71,7 +71,7 @@
       k = R44R72GuardKernels
       sc = SIMD::Backend::Scalar
 
-      # 1. R44/R47 float ops + sum + dot
+      # 1. Float ops + sum + dot
       begin
         a = arenas[0].slice(Float32, n, edge)
         b = arenas[1].slice(Float32, n, edge)
@@ -111,7 +111,7 @@
         end
       end
 
-      # 2. R48 converting loads & store_sat
+      # 2. Converting loads & store_sat
       begin
         inp = arenas[0].slice(UInt8, n, edge)
         dst = arenas[1].slice(UInt8, n, edge)
@@ -138,7 +138,7 @@
         end
       end
 
-      # 3. R49/R50/R51 AVX-512 masked tail (Int32)
+      # 3. AVX-512 masked tail (Int32)
       if SIMD::CPU.avx512?
         a = arenas[0].slice(Int32, n, edge)
         b = arenas[1].slice(Int32, n, edge)
@@ -151,7 +151,7 @@
         check(got_cnt == ref_cnt && dst == ref, "r51_i32_masked_avx512 n=#{n} edge=#{edge}")
       end
 
-      # 4. R57 FMA Float32 + R72 rsqrt Float32 + R62 float rounding
+      # 4. FMA Float32 + rsqrt Float32 + float rounding
       begin
         a = arenas[0].slice(Float32, n, edge)
         b = arenas[1].slice(Float32, n, edge)
@@ -177,7 +177,7 @@
         end
       end
 
-      # 5. R58 Int8 & u8 x i8 VNNI dot + Int8 sat
+      # 5. Int8 & u8 x i8 VNNI dot + Int8 sat
       begin
         a = arenas[0].slice(Int8, n, edge)
         b = arenas[1].slice(Int8, n, edge)
@@ -198,7 +198,7 @@
         end
       end
 
-      # 6. R61 mixed-width narrow loads & store_sat / store_trunc
+      # 6. Mixed-width narrow loads & store_sat / store_trunc
       begin
         a = arenas[0].slice(UInt8, n, edge)
         b = arenas[1].slice(Int8, n, edge)
@@ -229,7 +229,7 @@
         end
       end
 
-      # 7. R62 popcount & lookup64
+      # 7. popcount & lookup64
       begin
         a = arenas[0].slice(UInt16, n, edge)
         dst = arenas[1].slice(UInt16, n, edge)
@@ -254,7 +254,7 @@
         end
       end
 
-      # 8. R65 multi-output stores
+      # 8. Multi-output stores
       begin
         a = arenas[0].slice(UInt8, n, edge)
         b = arenas[1].slice(UInt8, n, edge)
@@ -273,7 +273,7 @@
         end
       end
 
-      # 9. R66 load_lane (2, 3, 4 planes)
+      # 9. load_lane (2, 3, 4 planes)
       begin
         inp = arenas[0].slice(Int16, n * 2, edge)
         d0 = arenas[1].slice(Int16, n, edge)
@@ -322,7 +322,7 @@
         end
       end
 
-      # 10. R68 store_lanes (2, 3, 4 planes)
+      # 10. store_lanes (2, 3, 4 planes)
       begin
         a = arenas[0].slice(Int16, n, edge)
         b = arenas[1].slice(Int16, n, edge)
@@ -371,7 +371,7 @@
         end
       end
 
-      # 11. RT2-16: Float64 store + Float64 store_round (Float32) & store_trunc (Int32)
+      # 11. Float64 store + Float64 store_round (Float32) & store_trunc (Int32)
       begin
         a = arenas[0].slice(Float64, n, edge)
         b = arenas[1].slice(Float64, n, edge)
@@ -396,7 +396,7 @@
         end
       end
 
-      # 12. RT2-16: Multi-output with AVX-512 masked_tail: 1
+      # 12. Multi-output with AVX-512 masked_tail: 1
       if SIMD::CPU.avx512?
         a = arenas[0].slice(UInt16, n, edge)
         b = arenas[1].slice(UInt16, n, edge)
@@ -411,7 +411,7 @@
         check(d0 == r0 && d1 == r1, "r65_multi_masked_avx512 n=#{n} edge=#{edge}")
       end
 
-      # 13. RT2-16: avg_round + store_packed (packed byte count = (n + 7) // 8)
+      # 13. avg_round + store_packed (packed byte count = (n + 7) // 8)
       begin
         a = arenas[0].slice(UInt8, n, edge)
         b = arenas[1].slice(UInt8, n, edge)
@@ -427,7 +427,7 @@
         end
       end
 
-      # 14. RT2-16: byte_swap (UInt16) + lookup16 (UInt8) + u8 x u8 VNNI dot
+      # 14. byte_swap (UInt16) + lookup16 (UInt8) + u8 x u8 VNNI dot
       begin
         a16 = arenas[0].slice(UInt16, n, edge)
         d16 = arenas[1].slice(UInt16, n, edge)
@@ -454,7 +454,7 @@
         end
       end
 
-      # 15. RT2-16: R53 high-register (>16 live vectors) AVX-512 UInt8 graph
+      # 15. High-register (>16 live vectors) AVX-512 UInt8 graph
       if SIMD::CPU.avx512?
         a = arenas[0].slice(UInt8, n, edge)
         b = arenas[1].slice(UInt8, n, edge)
@@ -469,7 +469,7 @@
         check(dst == ref, "r53_high_reg_avx512 n=#{n} edge=#{edge}")
       end
 
-      # 16. R75-R76: Int32 runtime scalars + inline literals + bit_and_not + neg_wrap + abs_wrap + clamp
+      # 16. Int32 runtime scalars + inline literals + bit_and_not + neg_wrap + abs_wrap + clamp
       begin
         a = arenas[0].slice(Int32, n, edge)
         b = arenas[1].slice(Int32, n, edge)
@@ -484,7 +484,7 @@
         end
       end
 
-      # 17. R77: UInt8 expression sugar + a & ~b + multi-output + count_match
+      # 17. UInt8 expression sugar + a & ~b + multi-output + count_match
       begin
         a = arenas[0].slice(UInt8, n, edge)
         b = arenas[1].slice(UInt8, n, edge)
@@ -501,7 +501,7 @@
         end
       end
 
-      # 18. R78: Float early-exit reductions (any_match, first_match, all_match) + mask_xor + clamp + fuse_fma: true
+      # 18. Float early-exit reductions (any_match, first_match, all_match) + mask_xor + clamp + fuse_fma: true
       begin
         a32 = arenas[0].slice(Float32, n, edge)
         b32 = arenas[1].slice(Float32, n, edge)
@@ -605,7 +605,7 @@
         end
       end
 
-      # 19. R78: SIMD.find_any_of with both haystack and needles against PROT_NONE guard pages
+      # 19. SIMD.find_any_of with both haystack and needles against PROT_NONE guard pages
       begin
         haystack = arenas[0].slice(UInt8, n, edge)
         fill_u8(haystack, 68)
@@ -637,7 +637,7 @@
         end
       end
 
-      # 20. Wave 2: previously unguarded integer/float DSL ops, range_lowering: :minmax, masked_tail: 2
+      # 20. Integer/float DSL ops that no other check covers, range_lowering: :minmax, masked_tail: 2
       begin
         a16 = arenas[0].slice(UInt16, n, edge)
         b16 = arenas[1].slice(UInt16, n, edge)
@@ -729,7 +729,7 @@
       end
     end
 
-    # RT2-16: R67 split-projection guard pass at large lengths (1025, 4097) on 10-page GuardArenas.
+    # Split-projection guard pass at large lengths (1025, 4097) on 10-page GuardArenas.
     def self.exercise_split_projection(backends : Array(SIMD::Backend)) : Nil
       k = R44R72GuardKernels
       sc = SIMD::Backend::Scalar

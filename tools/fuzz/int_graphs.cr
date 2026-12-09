@@ -99,7 +99,7 @@ module FuzzMacroGraphs
       dot_widen(a, b)
     end
 
-    # 8. UInt8 R42 linear-fold add/sub chain (fold_linear: true)
+    # 8. UInt8 linear-fold add/sub chain (fold_linear: true)
     fuzz_graph :g08_u8_linear_fold, {input: Bytes, src_b: Bytes, src_c: Bytes}, UInt8, fold_linear: true do
       x = load(:input)
       y = load(:src_b)
@@ -213,7 +213,7 @@ module FuzzMacroGraphs
       count_match(m)
     end
 
-    # 18. Int16 R42 linear-fold chain + sum_widen
+    # 18. Int16 linear-fold chain + sum_widen
     fuzz_graph :g18_i16_linear_fold, {input: Slice(Int16), src_b: Slice(Int16)}, Int16, fold_linear: true do
       x = load(:input)
       y = load(:src_b)
@@ -346,7 +346,7 @@ module FuzzMacroGraphs
       sum_widen(w9)
     end
 
-    # 26. R61 mixed-width UInt16 narrow loads -> store_sat Bytes
+    # 26. Mixed-width UInt16 narrow loads -> store_sat Bytes
     fuzz_graph :g26_mix_u16_sat, {dst: Bytes, input: Bytes, src_b: Slice(Int8)}, UInt16 do
       a = load(:input)
       b = load(:src_b)
@@ -355,7 +355,7 @@ module FuzzMacroGraphs
       store_sat(:dst, d)
     end
 
-    # 27. R61 mixed-width Int32 narrow loads -> store_trunc Int16
+    # 27. Mixed-width Int32 narrow loads -> store_trunc Int16
     fuzz_graph :g27_mix_i32_trunc, {dst: Slice(Int16), input: Slice(Int16), src_b: Bytes, src_c: Slice(Int8), src_d: Slice(UInt16)}, Int32 do
       a = load(:input)
       b = load(:src_b)
@@ -367,7 +367,7 @@ module FuzzMacroGraphs
       store_trunc(:dst, h)
     end
 
-    # 28. R61 mixed-width Int32 -> sar_const -> store_sat Int8
+    # 28. Mixed-width Int32 -> sar_const -> store_sat Int8
     fuzz_graph :g28_mix_i32_sat_i8, {dst: Slice(Int8), input: Slice(Int16), src_b: Slice(Int8)}, Int32 do
       a = load(:input)
       b = load(:src_b)
@@ -376,7 +376,7 @@ module FuzzMacroGraphs
       store_sat(:dst, t)
     end
 
-    # 29. R65 multi-output (2 outputs UInt16)
+    # 29. Multi-output (2 outputs UInt16)
     fuzz_graph :g29_multi_out_2, {dst: Slice(UInt16), dst_diff: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, UInt16 do
       a = load(:input)
       b = load(:src_b)
@@ -386,7 +386,7 @@ module FuzzMacroGraphs
       store(:dst_diff, d)
     end
 
-    # 30. R65 multi-output (3 mixed narrow outputs)
+    # 30. Multi-output (3 mixed narrow outputs)
     fuzz_graph :g30_multi_out_3_mix, {dst: Slice(UInt16), dst_lo: Bytes, dst_sat: Bytes, input: Bytes, src_b: Bytes}, UInt16 do
       a = load(:input)
       b = load(:src_b)
@@ -397,7 +397,7 @@ module FuzzMacroGraphs
       store_sat(:dst_sat, d)
     end
 
-    # 31. R65 multi-output (4 outputs + sum_wrap)
+    # 31. Multi-output (4 outputs + sum_wrap)
     fuzz_graph :g31_multi_out_4_sum, {dst: Slice(Int32), dst_d: Slice(Int32), dst_m: Slice(Int32), dst_s: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32)}, Int32 do
       a = load(:input)
       b = load(:src_b)
@@ -411,7 +411,7 @@ module FuzzMacroGraphs
       sum_wrap(m)
     end
 
-    # 32. R66 load_lane 2 planes Int16
+    # 32. load_lane 2 planes Int16
     fuzz_graph :g32_load_lane_2_i16, {dst: Slice(Int16), dst_q: Slice(Int16), dst_d: Slice(Int16), input: Slice(Int16)}, Int16 do
       i = load_lane(:input, 0, 2)
       q = load_lane(:input, 1, 2)
@@ -421,7 +421,7 @@ module FuzzMacroGraphs
       store(:dst_d, d)
     end
 
-    # 33. R66 load_lane 3 planes UInt8
+    # 33. load_lane 3 planes UInt8
     fuzz_graph :g33_load_lane_3_u8, {dst: Bytes, dst_g: Bytes, dst_b: Bytes, input: Bytes}, UInt8 do
       r = load_lane(:input, 0, 3)
       g = load_lane(:input, 1, 3)
@@ -432,7 +432,7 @@ module FuzzMacroGraphs
       store(:dst_b, b)
     end
 
-    # 34. R66+R68 load_lane + store_lanes 4 planes RGBA->BGRA
+    # 34. load_lane + store_lanes 4 planes RGBA->BGRA
     fuzz_graph :g34_store_lanes_swap, {dst: Bytes, input: Bytes}, UInt8 do
       r = load_lane(:input, 0, 4)
       g = load_lane(:input, 1, 4)
@@ -441,7 +441,7 @@ module FuzzMacroGraphs
       store_lanes(:dst, b, g, r, a)
     end
 
-    # 35. R68 store_lanes 3 planes UInt8 with computed lanes
+    # 35. store_lanes 3 planes UInt8 with computed lanes
     fuzz_graph :g35_store_lanes_3_u8, {dst: Bytes, input: Bytes, src_g: Bytes, src_b: Bytes, src_a: Bytes}, UInt8 do
       r = load(:input)
       g = load(:src_g)
@@ -453,7 +453,7 @@ module FuzzMacroGraphs
       store_lanes(:dst, pr, pg, pb)
     end
 
-    # 36. R68 store_lanes 2 planes Int16
+    # 36. store_lanes 2 planes Int16
     fuzz_graph :g36_store_lanes_2_i16, {dst: Slice(Int16), input: Slice(Int16), src_b: Slice(Int16)}, Int16 do
       i = load(:input)
       q = load(:src_b)
@@ -461,7 +461,7 @@ module FuzzMacroGraphs
       store_lanes(:dst, i, d)
     end
 
-    # --- RT2-17: integer graphs (g51..g55) ---
+    # --- Unsigned/signed comparison, mask and lookup16_high integer graphs (g51..g55) ---
 
     # 51. UInt8 all_match + mask_xor + mask_and_not + bit_not + cmp_ne
     fuzz_graph :g51_u8_all_match_masks, {input: Bytes, src_b: Bytes}, UInt8 do
@@ -523,9 +523,9 @@ module FuzzMacroGraphs
       all_match(m)
     end
 
-    # --- R75-R77: integer graphs (g62, g63, g65, g66, g68) ---
+    # --- Runtime scalars, literals, wrapping ops, expression sugar (g62, g63, g65, g66, g68) ---
 
-    # 62. UInt8 R75 runtime scalars + inline integer/char literals + choose + store
+    # 62. UInt8 runtime scalars + inline integer/char literals + choose + store
     fuzz_graph :g62_u8_r75_scalars_lits, {dst: Bytes, input: Bytes, bias: UInt8, mask: UInt8}, UInt8 do
       x = load(:input)
       lo = cmp_ge_unsigned(x, 'a')
@@ -538,7 +538,7 @@ module FuzzMacroGraphs
       store(:dst, r)
     end
 
-    # 63. Int16 R75 signed runtime scalars + negative inline literals + min/max + sum_widen
+    # 63. Int16 signed runtime scalars + negative inline literals + min/max + sum_widen
     fuzz_graph :g63_i16_r75_signed_lits, {input: Slice(Int16), lo: Int16, hi: Int16}, Int16 do
       x = load(:input)
       a = add_sat(x, -100)
@@ -548,7 +548,7 @@ module FuzzMacroGraphs
       sum_widen(d)
     end
 
-    # 65. UInt32 R76 bit_and_not + neg_wrap + clamp + store
+    # 65. UInt32 bit_and_not + neg_wrap + clamp + store
     fuzz_graph :g65_u32_r76_andnot_neg, {dst: Slice(UInt32), input: Slice(UInt32), src_b: Slice(UInt32), lo: UInt32, hi: UInt32}, UInt32 do
       x = load(:input)
       y = load(:src_b)
@@ -558,7 +558,7 @@ module FuzzMacroGraphs
       store(:dst, c)
     end
 
-    # 66. Int32 R76 abs_wrap (including Int32::MIN) + neg_wrap + bit_and_not + store
+    # 66. Int32 abs_wrap (including Int32::MIN) + neg_wrap + bit_and_not + store
     fuzz_graph :g66_i32_r76_abs_neg_andnot, {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32)}, Int32 do
       x = load(:input)
       y = load(:src_b)
@@ -568,7 +568,7 @@ module FuzzMacroGraphs
       store(:dst, c)
     end
 
-    # 68. UInt16 R77 expression sugar + a & ~b auto-fusion + multi-output post-store sugar + count_match
+    # 68. UInt16 expression sugar + a & ~b auto-fusion + multi-output post-store sugar + count_match
     fuzz_graph :g68_u16_r77_sugar_multi_out, {dst: Slice(UInt16), dst_hi: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, UInt16 do
       a = load(:input)
       b = load(:src_b)
@@ -579,7 +579,7 @@ module FuzzMacroGraphs
       count_match((r1 >= 500) & (r2 < 40000))
     end
 
-    # --- Wave 4: integer graphs (g73..g76) ---
+    # --- Int8 comparisons and :minmax range lowering (g73..g76) ---
 
     # 73. Int8 cmp_ne + mask_xor + store_packed
     fuzz_graph :g73_i8_store_packed_matches, {dst: Bytes, input: Slice(Int8), src_b: Slice(Int8)}, Int8 do

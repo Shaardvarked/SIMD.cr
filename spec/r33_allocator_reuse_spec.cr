@@ -15,7 +15,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R33 invariant reuse and multiply value numbering" do
+describe "invariant reuse and multiply value numbering" do
   it "deduplicates commutative products and reuses the range zero vector" do
     [0, 1, 15, 16, 17, 31, 32, 33, 255, 512].each do |n|
       x = Bytes.new(n) { |i| (i * 131 + 17).to_u8! }

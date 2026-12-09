@@ -3,13 +3,14 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/canary_buffers"
 
-# R49: AVX-512 float kernels. `compile_float(..., :avx512)` widens the AVX2
+# AVX-512 float kernels. `compile_float(..., :avx512)` widens the AVX2
 # kernel to zmm registers (EVEX, 32 registers, k1 for comparisons). Every
 # graph below is compiled as a family and, explicitly, as an :avx512 kernel
 # (`_x512`); the AVX-512 kernel is called directly with poisoned zmm0-31 and
 # k1 and must match the Scalar projection bit for bit (NaN payloads aside),
-# which the R44, R47 and R48 specs check against independent oracles. Auto
-# runs the family's own AVX-512 kernel for store graphs on AVX-512 hosts.
+# which the float graph, float op and conversion specs check against
+# independent oracles. Auto runs the family's own AVX-512 kernel for store
+# graphs on AVX-512 hosts.
 module SIMD::X86::GeneratedFamily
   macro r49_graph(name, params, element_type, &block)
     SIMD::KernelCompiler.compile_family {{name}}, params: {{params}}, element_type: {{element_type}} do
@@ -112,7 +113,7 @@ module SIMD::X86::GeneratedFamily
     end
   {% end %}
 
-  # R48 conversions.
+  # Conversions.
   r49_graph :r49_pixel, {dst: Bytes, input: Bytes, gain: Float32, bias: Float32}, Float32 do
     x = load(:input)
     y = mul_float(x, :gain)
@@ -341,7 +342,7 @@ module R49
   end
 end
 
-describe "R49 AVX-512 float kernels" do
+describe "AVX-512 float kernels" do
   it "detects AVX-512 only together with AVX2" do
     (SIMD::CPU.avx512? ? SIMD::CPU.supported?(SIMD::Backend::AVX2) : true).should be_true
     SIMD::CPU.hardware_features.avx512?.should eq(SIMD::CPU.hardware_features.avx2? && SIMD::CPU.hardware_features.avx512?)

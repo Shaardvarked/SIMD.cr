@@ -1,9 +1,9 @@
-# Track 2 Wave 4: AArch64 NEON branchless stream compaction (compress) and expansion (expand).
+# AArch64 NEON branchless stream compaction (compress) and expansion (expand).
 #
 # Enforces:
-# - R8: safe_dst_limit is bounded by `selected` (NOT dst.size), keeping dst[selected...] untouched.
-# - R14: All shuffle LUTs are module-level private StaticArray constants passed via .to_unsafe.
-# - R15: Mask and tight-fit src loads never read past buffer bounds.
+# - safe_dst_limit is bounded by `selected` (NOT dst.size), keeping dst[selected...] untouched.
+# - All shuffle LUTs are module-level private StaticArray constants passed via .to_unsafe.
+# - Mask and tight-fit src loads never read past buffer bounds.
 module SIMD::ARM::NEONCompress
   private macro build_lut_popcnt_8
     StaticArray[

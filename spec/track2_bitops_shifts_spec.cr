@@ -101,7 +101,7 @@ module Track2Wave3Kernels
     store(:dst, sar_var(load(:input), load(:src_b)))
   end
 
-  # R7 reuse stress: keep a live past sar_var so b dies first, plus a == b
+  # Register reuse stress: keep a live past sar_var so b dies first, plus a == b
   SIMD::KernelCompiler.compile_family :i64_sar_var_reuse,
     params: {dst: Slice(Int64), input: Slice(Int64), src_b: Slice(Int64)},
     element_type: Int64 do
@@ -176,7 +176,7 @@ module Track2Wave3Kernels
     store(:dst, bit_xor(rotl_const(a, 11), rotr_const(a, 37)))
   end
 
-  # ---- Variable rotates (16/32/64-bit, including R6 2-scratch AVX2 16-bit & R7 VBMI2 reuse) ----
+  # ---- Variable rotates (16/32/64-bit, including the 2-scratch AVX2 16-bit form & VBMI2 register reuse) ----
   SIMD::KernelCompiler.compile_family :u16_rotl_var,
     params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)},
     element_type: UInt16 do
@@ -189,7 +189,7 @@ module Track2Wave3Kernels
     store(:dst, rotr_var(load(:input), load(:src_b)))
   end
 
-  # R7: keep a live past rotl_var/rotr_var so b dies first (tests VBMI2 reuse: [0])
+  # Keep a live past rotl_var/rotr_var so b dies first (tests VBMI2 reuse: [0])
   SIMD::KernelCompiler.compile_family :i16_rot_var_reuse,
     params: {dst: Slice(Int16), input: Slice(Int16), src_b: Slice(Int16)},
     element_type: Int16 do
@@ -321,7 +321,7 @@ module Track2Wave3Kernels
     store(:dst, tzcnt(load(:input)))
   end
 
-  # R3 combined graph: lzcnt + tzcnt + shl_var (tests use_sse41 suppression + cd + vpopcnt together)
+  # Combined graph: lzcnt + tzcnt + shl_var (tests use_sse41 suppression + cd + vpopcnt together)
   SIMD::KernelCompiler.compile_family :u32_combo_r3,
     params: {dst: Slice(UInt32), input: Slice(UInt32), src_b: Slice(UInt32)},
     element_type: UInt32 do
@@ -504,7 +504,7 @@ private def fill_i64_counts(n : Int32) : Slice(Int64)
   Slice(Int64).new(n) { |i| cnts[i % cnts.size] }
 end
 
-describe "Track 2 Wave 3: variable shifts, rotates, lzcnt, tzcnt" do
+describe "variable shifts, rotates, lzcnt, tzcnt" do
   it "matches Scalar across lengths 0..131 for variable shifts (16/32/64-bit)" do
     (0..131).each do |n|
       a16 = fill_u16(n)
@@ -986,7 +986,7 @@ describe "Track 2 Wave 3: variable shifts, rotates, lzcnt, tzcnt" do
     end
   {% end %}
 
-  it "rejects invalid Wave 3 op/type/ISA/option combinations at compile time" do
+  it "rejects invalid variable shift, rotate, lzcnt and tzcnt op/type/ISA/option combinations at compile time" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
       isa_sym = {% if flag?(:aarch64) %} ":neon" {% else %} ":avx2" {% end %}
 

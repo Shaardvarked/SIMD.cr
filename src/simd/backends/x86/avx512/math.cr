@@ -401,7 +401,7 @@ module SIMD::Math
   end
 
   # ===========================================================================
-  # Track 4 Expansion: x86-64 Vectorized Float64 Transcendental Kernels
+  # x86-64 Vectorized Float64 Transcendental Kernels
   # ===========================================================================
 
   # ============================ AVX-512F (8xF64) =============================
@@ -778,7 +778,7 @@ module SIMD::Math
   define_trig_f64_avx512 sincos_f64_avx512_chunk, 2
 
   # ===========================================================================
-  # Track 4 ML Activations: x86-64 GELU (f32/f64) & Softmax Pass Kernels
+  # x86-64 ML Activations: GELU (f32/f64) & Softmax Pass Kernels
   # ===========================================================================
 
   # ========================== GELU Float32 ===================================

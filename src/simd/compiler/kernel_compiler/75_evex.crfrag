@@ -1,7 +1,7 @@
     # reads: avx512, body, used
     # emits: body, used
 
-    # R50: EVEX pass. VEX-only forms become their AVX-512 equivalents:
+    # EVEX pass. VEX-only forms become their AVX-512 equivalents:
     # compares write k1 and are expanded back to canonical lane masks
     # (an all-ones idiom becomes vpternlogd), vpblendvb selects through
     # k1, bitwise ops and moves take an element-size suffix. A form with no
@@ -49,7 +49,7 @@
       {% if body =~ /\b(?:vpmovmskb|vpblendd|vpblendvb|vpacksswb|vperm2i128|vinserti128|vptest|vpsign[bwd]|vpxor|vpand|vpandn|vpor|vmovdq[au]|vbroadcasti128)\b|\bvextracti128 \$\$1, %zmm/ %}
         {% raise "SIMD kernel: #{name.id} :avx512 integer lowering not implemented for this graph (needs an EVEX form of a VEX-only AVX2 instruction)" %}
       {% end %}
-      # R53 verification hook: with SIMD_TEST_HIGH_REGISTERS=1 at compile
+      # Verification hook: with SIMD_TEST_HIGH_REGISTERS=1 at compile
       # time every register number r becomes (r + 16) mod 32, so each
       # instruction the kernel uses is assembled with zmm16-zmm31 as well
       # (LLVM rejects a VEX-only form there) and the specs run that way.
@@ -63,7 +63,7 @@
         {% body = body.split("mmR").join("mm") %}
         {% used = used.map { |r| (r + 16) % 32 } %}
       {% end %}
-      # R53: registers 16-31 have only EVEX encodings. A 128-bit extract
+      # Registers 16-31 have only EVEX encodings. A 128-bit extract
       # or a movd/movq (written in the legacy SSE form) that touches one
       # takes the EVEX form; with zmm0-zmm15 the code stays as before.
       {% body = body.gsub(/\bvextracti128 (?=[^\n]*%[xyz]mm(?:1[6-9]|2[0-9]|3[01])\b)/, "vextracti32x4 ") %}

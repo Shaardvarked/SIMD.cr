@@ -148,7 +148,7 @@ module SIMD::X86::Distances
     total
   end
 
-  # R9: AVX-512BW SWAR fallback when `!CPU.popcnt?` (zero `popcntq` emitted).
+  # AVX-512BW SWAR fallback when `!CPU.popcnt?` (zero `popcntq` emitted).
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl")]
   def self.hamming_bytes_avx512_swar(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64) : UInt64
     vec_limit = nbytes & ~63_u64

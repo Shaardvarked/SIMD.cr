@@ -1,4 +1,4 @@
-# Track 4: AArch64 NEON Normalization Kernels (`rmsnorm_f32/f64`, `layernorm_f32/f64`).
+# AArch64 NEON Normalization Kernels (`rmsnorm_f32/f64`, `layernorm_f32/f64`).
 #
 # Strictly uses AAPCS64 caller-saved registers `v0..v7` (ZERO `v8..v15` touches),
 # earlyclobber `"=&r"` loop indices, and `"cc", "memory" : "volatile"`.

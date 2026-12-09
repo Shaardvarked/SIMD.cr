@@ -1,4 +1,4 @@
-// Protected-page guard runner for Track 3 (CLMUL/GFNI, UTF-8, Base64, JSON Stage-1),
+// Protected-page guard runner for CLMUL/GFNI, UTF-8, Base64 and JSON Stage-1,
 // with must-fault negative controls and full 10-mask SIMD_DISABLE_FEATURES tier matrix.
 import fs from 'node:fs';
 import os from 'node:os';

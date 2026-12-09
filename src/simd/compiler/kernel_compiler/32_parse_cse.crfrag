@@ -3,12 +3,12 @@
       #   optimized, pure_values, signed_kind, stored_roles
       # emits: packed, stored
 
-      # R27-R29: high-level pure operations are lowered into existing
+      # High-level pure operations are lowered into existing
       # canonical primitive SSA before liveness and physical allocation.
       # Each synthesized node uses an ordinary backend lowering; native
       # register ownership and scalar tails stay under one IR authority.
       {% if op == "clamp_value" && native_minmax %}
-        # R43: min(max(value, lower), upper) with the native instructions.
+        # min(max(value, lower), upper) with the native instructions.
         {% if inputs[0] == inputs[1] %}
           {% raised_id = inputs[0] %}
         {% else %}

@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "./support/register_poison"
 
-# R62: small operations. popcount (every integer element type), lookup64
+# Small operations: popcount (every integer element type), lookup64
 # (table[v & 63] over a literal 64-byte table, UInt8) and the float roundings
 # floor_float, ceil_float, round_float (to nearest even) and trunc_float.
 # Every kernel below is compiled for each ISA that lowers it (:sse2 only for
@@ -386,7 +386,7 @@ private macro float_store(name, t, sources)
 end
 
 {% if flag?(:x86_64) %}
-describe "R62 popcount" do
+describe "popcount" do
   {% for t in [UInt8, Int8, UInt16, Int16, UInt32, Int32] %}
     int_store :pc_{{t.stringify.downcase.id}}, {{t}}, 1, ["sse2", "sse41", "avx2", "avx512", "vpopcnt"]
     int_store :pcmix_{{t.stringify.downcase.id}}, {{t}}, 2, ["sse2", "sse41", "avx2", "avx512", "vpopcnt"]
@@ -406,7 +406,7 @@ describe "R62 popcount" do
   end
 end
 
-describe "R62 lookup64" do
+describe "lookup64" do
   int_store :lu, UInt8, 1, ["sse41", "avx2", "avx512", "vbmi"]
   int_store :lumix, UInt8, 1, ["sse41", "avx2", "avx512", "vbmi"]
   int_store :lub, UInt8, 1, ["sse41", "avx2", "avx512", "vbmi"]
@@ -423,7 +423,7 @@ describe "R62 lookup64" do
   end
 end
 
-describe "R62 float rounding" do
+describe "float rounding" do
   {% for t in [Float32, Float64] %}
     {% for op in %w(floor_float ceil_float round_float trunc_float) %}
       float_store :{{op.id}}_{{t.stringify.downcase.id}}, {{t}}, 1
@@ -465,7 +465,7 @@ lib LibR62Fenv
   fun fegetround : Int32
 end
 
-describe "R62 float rounding under another MXCSR rounding mode" do
+describe "float rounding under another MXCSR rounding mode" do
   # Each rounding encodes its mode in the instruction (immediate 8-11, which
   # also suppresses the inexact exception), so a caller's fesetround, which
   # glibc applies to MXCSR, must not change any result. Modes: downward,
@@ -503,7 +503,7 @@ describe "R62 float rounding under another MXCSR rounding mode" do
 end
 {% end %}
 
-describe "R62 families" do
+describe "popcount, lookup64 and float rounding families" do
   it "Auto, SSE2 and AVX2 match the Scalar backend" do
     rng = Random.new(6262)
     backends = [SIMD::Backend::Auto]

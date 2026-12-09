@@ -311,7 +311,7 @@ module SIMD::HalfFloatDetail
   end
 
   # -------------------------------------------------------------------------
-  # x86-64 FP16 arithmetic kernels (Track 4 Expansion · Lane 2)
+  # x86-64 FP16 arithmetic kernels
   # -------------------------------------------------------------------------
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512fp16")]
@@ -533,7 +533,7 @@ module SIMD::HalfFloatDetail
   end
 
   # -------------------------------------------------------------------------
-  # x86-64 BF16 arithmetic kernels (Track 4 Expansion · Lane 3)
+  # x86-64 BF16 arithmetic kernels
   # -------------------------------------------------------------------------
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512bf16")]

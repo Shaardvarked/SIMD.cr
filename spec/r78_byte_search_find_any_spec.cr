@@ -8,7 +8,7 @@ private def reference_find_any_of(haystack : Bytes, needles : Bytes) : Int32?
   nil
 end
 
-describe "R78 String overloads for first_mismatch and equal_bytes?" do
+describe "String overloads for first_mismatch and equal_bytes?" do
   backends = [SIMD::Backend::Auto] + explicit_backends
 
   it "matches Bytes results across empty, UTF-8, and embedded-NUL strings" do
@@ -85,7 +85,7 @@ describe "R78 String overloads for first_mismatch and equal_bytes?" do
   end
 end
 
-describe "R78 SIMD.find_any_of" do
+describe "SIMD.find_any_of" do
   backends = [SIMD::Backend::Auto] + explicit_backends
 
   it "handles all 4 Bytes/String overload combinations across all backends" do
@@ -237,13 +237,13 @@ describe "R78 SIMD.find_any_of" do
   end
 end
 
-describe "RT5 negative-length slice guards in byte_search" do
+describe "negative-length slice guards in byte_search" do
   backends = [SIMD::Backend::Auto] + explicit_backends
   neg1 = Bytes.new(Pointer(UInt8).null, -1)
   neg_min = Bytes.new(Pointer(UInt8).null, Int32::MIN)
   neg_slices = [neg1, neg_min]
 
-  it "rejects negative-length slices in SIMD.find_byte_range before early returns (RT5-02)" do
+  it "rejects negative-length slices in SIMD.find_byte_range before early returns" do
     backends.each do |backend|
       neg_slices.each do |neg|
         expect_raises(ArgumentError, /SIMD length must be non-negative/) do
@@ -259,7 +259,7 @@ describe "RT5 negative-length slice guards in byte_search" do
     end
   end
 
-  it "rejects negative-length slices in SIMD.count_byte_range before early returns (RT5-03)" do
+  it "rejects negative-length slices in SIMD.count_byte_range before early returns" do
     backends.each do |backend|
       neg_slices.each do |neg|
         expect_raises(ArgumentError, /SIMD length must be non-negative/) do
@@ -275,7 +275,7 @@ describe "RT5 negative-length slice guards in byte_search" do
     end
   end
 
-  it "rejects negative-length haystack and needles in SIMD.find_any_of across all bypass paths (RT5-04)" do
+  it "rejects negative-length haystack and needles in SIMD.find_any_of across all bypass paths" do
     all_256 = Bytes.new(256) { |i| i.to_u8 }
     non_empty = "hello world 1234567890".to_slice
 
@@ -297,7 +297,7 @@ describe "RT5 negative-length slice guards in byte_search" do
     end
   end
 
-  it "rejects negative-length slices in SIMD.equal_bytes? before length equality check (RT5-05)" do
+  it "rejects negative-length slices in SIMD.equal_bytes? before length equality check" do
     one_byte = Bytes[1_u8]
 
     backends.each do |backend|

@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R45: saturating add/sub (UInt8, UInt16, Int16) and the rounding average
+# Saturating add/sub (UInt8, UInt16, Int16) and the rounding average
 # (UInt8, UInt16) as graph operations. Every family runs on Scalar, SSE2,
 # AVX2 and Auto against an oracle computed here in a wider type.
 macro r45_sat_families(t, st, suffix)
@@ -101,7 +101,7 @@ def r45_avg(a : T, b : T) : T forall T
 end
 
 macro r45_checks(t, suffix, avg)
-  describe "R45 saturating and average operations on {{t}}" do
+  describe "saturating and average operations on {{t}}" do
     it "matches the oracle on every backend" do
       R45_LENGTHS.each do |n|
         xs = r45_patterns({{t}}, n, 1)

@@ -53,7 +53,7 @@ module SIMD::X86::Distances
     {inter, uni}
   end
 
-  # --- SSSE3 Mula pshufb nibble-LUT (flushing every 16 vectors <= 31 cap, A6) ---
+  # --- SSSE3 Mula pshufb nibble-LUT (flushing every 16 vectors <= 31 cap) ---
 
   @[TargetFeature("+ssse3")]
   def self.hamming_bits_ssse3(a : Pointer(UInt8), b : Pointer(UInt8), nbytes : UInt64) : UInt64

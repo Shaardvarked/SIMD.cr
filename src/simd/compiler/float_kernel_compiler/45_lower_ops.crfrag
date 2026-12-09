@@ -199,7 +199,7 @@
                   {% ok = false %}
                 {% else %}
                   {% d = free[0] %}{% free = free[1..-1] %}
-                  # R48: the offset counts elements; each slice is scaled by
+                  # The offset counts elements; each slice is scaled by
                   # its own storage size, and a load converts to the element
                   # type (exactly, except Int32 to Float32, which rounds to
                   # nearest even like Int32#to_f32).
@@ -283,7 +283,7 @@
                   {% end %}
                 {% end %}
               {% elsif iop == "mul_add_float" || iop == "mul_sub_float" || iop == "neg_mul_add_float" %}
-                # R57/R78: FMA3 overwrites one operand. vf*231 writes c
+                # FMA3 overwrites one operand. vf*231 writes c
                 # (c = ±a*b ± c), vf*213 writes its middle operand
                 # (x = ±y*x ± c); take whichever input dies, else a copy of a.
                 {% fma_op = iop == "mul_add_float" ? "vfmadd" : (iop == "mul_sub_float" ? "vfmsub" : "vfnmadd") %}
@@ -310,7 +310,7 @@
                   {% insns << "vmovaps #{prefix.id}#{a}, #{prefix.id}#{d}\n#{fma_op.id}213#{ps.id} #{prefix.id}#{c}, #{prefix.id}#{b}, #{prefix.id}#{d}" %}
                 {% end %}
               {% elsif inputs.size == 1 %}
-                # Unary: sqrt, rsqrt (R72) and the R62 roundings read their source directly; abs, neg and mask_not
+                # Unary: sqrt, rsqrt and the floor/ceil/round/trunc roundings read their source directly; abs, neg and mask_not
                 # combine it with a hoisted bit mask.
                 {% a = regs[inputs[0]] %}
                 {% a_dies = nodes[inputs[0]][:last] == id && nodes[inputs[0]][:op] != "param" %}
@@ -328,11 +328,11 @@
                   {% else %}
                     {% d = free[0] %}{% free = free[1..-1] %}
                     {% if round_mode != nil %}
-                      # R62: imm 8 | mode (0 nearest even, 1 down, 2 up, 3
+                      # imm 8 | mode (0 nearest even, 1 down, 2 up, 3
                       # toward zero); bit 3 suppresses the inexact exception.
                       {% insns << "#{(avx512 ? "vrndscale" : "#{v.id}round").id}#{ps.id} $$#{round_mode}, #{prefix.id}#{a}, #{prefix.id}#{d}" %}
                     {% elsif iop == "rsqrt_float" && vex %}
-                      # R72: exact 1.0 / sqrt(x), two correctly rounded steps
+                      # Exact 1.0 / sqrt(x), two correctly rounded steps
                       # (no rsqrtps or vrsqrt14 estimate).
                       {% insns << "vsqrt#{ps.id} #{prefix.id}#{a}, #{prefix.id}#{d}\nvdiv#{ps.id} #{prefix.id}#{d}, #{prefix.id}#{hregs["one"]}, #{prefix.id}#{d}" %}
                     {% elsif iop == "rsqrt_float" %}

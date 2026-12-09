@@ -3,7 +3,7 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/canary_buffers"
 
-# R57: mul_add_float(a, b, c) is a*b + c with one rounding (FMA3). Every
+# mul_add_float(a, b, c) is a*b + c with one rounding (FMA3). Every
 # operand case of the lowering (the addend dies and is overwritten, the first
 # or second factor dies, nothing dies and a is copied, a parameter in each
 # position, the same value as both factors, chains, a sum terminal, a dot
@@ -272,7 +272,7 @@ private macro storing(name, dst_type, args, slices)
 end
 
 {% if flag?(:x86_64) %}
-  describe "R57 fused multiply-add kernels" do
+  describe "fused multiply-add kernels" do
     storing :axpy32, Float32, [s0, s1, 1.5_f32], [Float32, Float32]
     storing :axpy64, Float64, [s0, s1, -0.75], [Float64, Float64]
     storing :a_dies, Float32, [s0, s1], [Float32, Float32]
@@ -308,7 +308,7 @@ end
   end
 {% end %}
 
-describe "R57 FMA families" do
+describe "FMA families" do
   it "Auto matches the Scalar backend bit for bit" do
     rng = Random.new(5757)
     R57::LENGTHS.each do |n|

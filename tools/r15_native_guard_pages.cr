@@ -205,7 +205,7 @@ require "./probes/r15_neon/graphs"
     end
 
     def self.test_track1_guards(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
-      # Track 1: shrn movemask searches, find_any_nibble_verified, clamp, packed_masks, store_packed, dot_widen
+      # Byte search and numeric ops: shrn movemask searches, find_any_nibble_verified, clamp, packed_masks, store_packed, dot_widen
       mapped(n, edge) do |buf|
         mapped(n, edge) do |other|
           mapped(n, edge) do |dst|

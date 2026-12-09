@@ -1,7 +1,7 @@
     # reads: block_stmts, desugar_mode, signed_kind
     # emits: ir_stmts
 
-    # R77/R78: Single-source Expression Sugar & Hash-IR Front-End shared by
+    # The single-source expression-sugar and hash-IR front end, shared by
     # compile (:int), compile_float (:float), and compile_family (:int/:float).
     # Flat SSA statements take a zero-worklist fast path; nested expressions and
     # whitelisted operators flatten iteratively (max depth 8) with original

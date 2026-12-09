@@ -1,10 +1,10 @@
-# Track 4 Wave 2: x86-64 IEEE 754 binary16 (FP16) & BFloat16 (BF16) SIMD kernels.
+# x86-64 IEEE 754 binary16 (FP16) & BFloat16 (BF16) SIMD kernels.
 #
 # Implements AVX-512F/BW/DQ/VL/BF16, AVX2+F16C+FMA, AVX2+FMA, AVX2, F16C-128, and SSE2.
 
 # :nodoc:
 module SIMD::HalfFloatDetail
-  # Module-level constant tables (R14: zero runtime heap allocation).
+  # Module-level constant tables (no runtime heap allocation).
   # Layout for 8xUInt32 (32-byte AVX2) / 4xUInt32 (16-byte SSE2) blocks:
   #   offset 0:   0x7F80_0000_u32 (F32 exponent mask)
   #   offset 32:  0x8000_0000_u32 (F32 sign mask)

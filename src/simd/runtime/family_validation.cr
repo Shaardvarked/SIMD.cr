@@ -30,7 +30,8 @@ module SIMD::KernelCompiler
     a.to_unsafe.address == b.to_unsafe.address && SIMD::Validation.bytesize_u64(a) == SIMD::Validation.bytesize_u64(b)
   end
 
-  # R65, R66: no two destinations of one graph may share a byte.
+  # Graphs with several destinations or interleaved sources: no two
+  # destinations of one graph may share a byte.
   private def self.check_destinations_disjoint!(dests : Tuple) : Nil
     dests.each_with_index do |a, i|
       dests.each_with_index do |b, j|
@@ -80,7 +81,7 @@ module SIMD::KernelCompiler
     check_source_lengths!(readers, check_non_negative!(input))
   end
 
-  # R48: float graphs whose slices hold different storage types. Lengths
+  # Float graphs whose slices hold different storage types. Lengths
   # must match; a destination may alias a source exactly only when both have
   # the same element size, and may not overlap one of another size at all.
 
@@ -102,7 +103,7 @@ module SIMD::KernelCompiler
     end
   end
 
-  # R65: a graph with several destinations. Each is checked against the
+  # A graph with several destinations. Each is checked against the
   # sources as a mixed-width destination (exact alias only at the same
   # element size), and no two destinations may overlap at all.
 
@@ -114,7 +115,7 @@ module SIMD::KernelCompiler
     check_destinations_disjoint!(dests)
   end
 
-  # R66: a graph with interleaved sources (read with load_lane). `lanes`
+  # A graph with interleaved sources (read with load_lane). `lanes`
   # gives each source's lane count, 1 for a plain source; the input's lane
   # count sets n = input.size // lanes. Every source holds lanes * n
   # elements and every destination n. A destination may alias a plain
@@ -126,7 +127,7 @@ module SIMD::KernelCompiler
     validate_lanes_family_buffers!(dests, sources, lanes, dests.map { 1 })
   end
 
-  # R68: `dest_lanes` gives each destination's lane count, 1 for a plain
+  # `dest_lanes` gives each destination's lane count, 1 for a plain
   # destination; an interleaved one (written with store_lanes) holds
   # lanes * n elements. It may be the same buffer as an interleaved source
   # of the same lane count (a pixel transform in place: each block is read

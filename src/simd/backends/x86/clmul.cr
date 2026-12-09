@@ -1,15 +1,15 @@
-# Track 3 Wave 2: x86-64 Carry-Less Multiply (PCLMULQDQ / VPCLMULQDQ),
-# Castagnoli CRC-32C, GFNI (gf2p8affineqb / vgf2p8affineqb), and bit_reverse_bytes.
+# x86-64 carry-less multiply (PCLMULQDQ / VPCLMULQDQ), Castagnoli CRC-32C,
+# GFNI (gf2p8affineqb / vgf2p8affineqb), and bit_reverse_bytes.
 #
-# Enforces:
-# - R2: Uses vpunpcklqdq / punpcklqdq (NEVER vpblendmq) for batch prefix_xor lane merge.
-# - R5: Uses pure SSE2 psrldq $8 + movq (NO SSE4.1 pextrq) under @[TargetFeature("+pclmul")].
-# - R6: Declares all touched xmm/ymm/zmm/k clobbers (Win64-safe) and emits vzeroupper
-#   at the end of every AVX2/AVX-512 asm block.
-# - R14: Zero heap allocation for LUTs (module-level private StaticArray constants).
-# - R15: Zero out-of-bounds over-reads or over-writes past exact logical bounds.
+# - Batch prefix_xor merges lanes with vpunpcklqdq / punpcklqdq, never vpblendmq.
+# - Under @[TargetFeature("+pclmul")] the high qword is read with SSE2 psrldq $8 + movq,
+#   not SSE4.1 pextrq.
+# - Every asm block declares all the xmm/ymm/zmm/k registers it touches as clobbers
+#   (Win64-safe), and every AVX2/AVX-512 asm block ends with vzeroupper.
+# - Lookup tables are module-level private StaticArray constants; nothing is heap-allocated.
+# - No read or write goes past the exact logical bounds of the input or output.
 module SIMD::X86::CLMUL
-  # Reflected Castagnoli CRC-32C folding & Barrett reduction constants (R14).
+  # Reflected Castagnoli CRC-32C folding & Barrett reduction constants.
   private CRC_K512 = StaticArray[
     0x0000_0000_740e_ef02_u64, # rev_33(x^544 mod P)
     0x0000_0000_9e4a_ddf8_u64, # rev_33(x^480 mod P)
@@ -30,7 +30,7 @@ module SIMD::X86::CLMUL
     0x0000_0000_ffff_ffff_u64, # low-32-bit mask
   ]
 
-  # Split-nibble bit-reverse LUTs for non-GFNI AVX2/SSSE3 fallback (R14).
+  # Split-nibble bit-reverse LUTs for non-GFNI AVX2/SSSE3 fallback.
   private LUT_BITREV_LO = StaticArray[
     0x00_u8, 0x80_u8, 0x40_u8, 0xc0_u8, 0x20_u8, 0xa0_u8, 0x60_u8, 0xe0_u8,
     0x10_u8, 0x90_u8, 0x50_u8, 0xd0_u8, 0x30_u8, 0xb0_u8, 0x70_u8, 0xf0_u8,

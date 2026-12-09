@@ -1,4 +1,4 @@
-# Track 3 Wave 3: SIMD UTF-8 validation (`SIMD::UTF8.valid?` / `SIMD.valid_utf8?`).
+# SIMD UTF-8 validation (`SIMD::UTF8.valid?` / `SIMD.valid_utf8?`).
 #
 # Dispatches across:
 # - x86-64: AVX-512BW (64B/iter) -> AVX2 (32B/iter) -> SSSE3 (16B/iter) -> Scalar RFC 3629
@@ -6,7 +6,7 @@
 #
 # Auto takes a kernel from one block of input; an explicit backend caps the
 # call at its tier (SSSE3 is tier SSE41) and runs that kernel at every length.
-# Enforces R16: `CPU.validate!(backend)` runs unconditionally, empty input included.
+# `CPU.validate!(backend)` runs unconditionally, empty input included.
 require "./core"
 
 {% if flag?(:x86_64) %}

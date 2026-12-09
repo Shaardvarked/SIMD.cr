@@ -1,5 +1,6 @@
-# Manually audited P04-D instruction paths. 128-bit optional ISAs are
-# independently CPUID-gated at their callers; explicit SSE2 uses SSE2 only.
+# Manually audited `abs_wrapping` and integer min/max instruction paths. 128-bit
+# optional ISAs are independently CPUID-gated at their callers; explicit SSE2
+# uses SSE2 only.
 module SIMD::X86::SSE2
   # SSE2 wrapping abs: (x XOR (x < 0 ? -1 : 0)) - sign_mask.
   # INT16_MIN intentionally remains INT16_MIN, matching PABSW semantics.
@@ -89,7 +90,7 @@ end
 
 # The SSE4.1 min/max instruction has a register-register form. Load both
 # inputs before combining: the earlier mixed register/memory inline-asm form
-# was not safe under optimized nested callers in Crystal 1.21 (P04-D repro).
+# was reproduced as unsafe under optimized nested callers in Crystal 1.21.
 
 # :nodoc:
 module SIMD::X86::SSE41

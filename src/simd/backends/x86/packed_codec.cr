@@ -1,4 +1,4 @@
-# R12: native production of compact one-bit-per-element masks. Inputs have
+# Native production of compact one-bit-per-element masks. Inputs have
 # been checked for canonical lanes by the public SIMD entrypoint. No BMI2,
 # POPCNT, SSSE3 or SSE4.1 dependency; a word's two movemask bits are folded
 # into one logical bit before writing the packed buffer.
@@ -125,7 +125,7 @@ module SIMD::X86::AVX2
   end
 end
 
-# R17: validate the complete canonical lane mask *before* packing begins.
+# Validate the complete canonical lane mask *before* packing begins.
 # Each vector lane must be zero or all ones. Compare both values at the lane
 # width (byte/word), OR their equality masks, and require every bit set.
 # The trailing elements remain scalar; no load crosses the caller's slice.

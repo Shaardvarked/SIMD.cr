@@ -17,7 +17,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R29 richer signed comparisons" do
+describe "richer signed comparisons" do
   it "agrees with independent signed reference including extremes" do
     [0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 129].each do |n|
       a = Slice(Int32).new(n) { |i| [Int32::MIN, Int32::MAX, -1, 0, 1, 47, -100][i % 7] }

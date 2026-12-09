@@ -41,7 +41,7 @@ module R78TrackAKernels
   end
 
   {% if flag?(:x86_64) %}
-    # Direct AVX-512 kernels with masked_tail: 1 to stress Redline R1 (17..31 for F32, 9..15 for F64)
+    # Direct AVX-512 kernels with masked_tail: 1 to stress one full vector plus a masked tail (17..31 for F32, 9..15 for F64)
     SIMD::KernelCompiler.compile :f32_any_gt_avx512_mt1, :avx512,
       params: {input: Slice(Float32), thresh: Float32},
       element_type: Float32,
@@ -298,7 +298,7 @@ end
 private R78_MATCH_LENGTHS = [0, 1, 2, 3, 4, 7, 8, 9, 10, 15, 16, 17, 18, 20, 24, 31, 32, 33, 47, 48, 63, 64, 65, 95, 96, 127, 128, 129, 130, 131]
 private R78_CLAMP_LENGTHS = [0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 131]
 
-describe "R78 Track A: Float Early-Exit Match, clamp Sugar, and Opt-In fuse_fma" do
+describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
   describe "Float32 any_match / first_match / all_match" do
     it "returns exact empty-slice semantics (n == 0)" do
       empty = Slice(Float32).empty
@@ -316,7 +316,7 @@ describe "R78 Track A: Float Early-Exit Match, clamp Sugar, and Opt-In fuse_fma"
       {% end %}
     end
 
-    it "maintains exact all_match parity across every length 0..131 (including R1 17..31)" do
+    it "maintains exact all_match parity across every length 0..131 (including the masked tails at 17..31)" do
       (0..131).each do |n|
         all_ok = Slice(Float32).new(n) { |i| i.to_f32 }
         r78_active_backends.each do |backend|
@@ -431,7 +431,7 @@ describe "R78 Track A: Float Early-Exit Match, clamp Sugar, and Opt-In fuse_fma"
       {% end %}
     end
 
-    it "maintains exact all_match parity across every length 0..131 (including R1 9..15)" do
+    it "maintains exact all_match parity across every length 0..131 (including the masked tails at 9..15)" do
       (0..131).each do |n|
         all_ok = Slice(Float64).new(n) { |i| i.to_f64 }
         r78_active_backends.each do |backend|

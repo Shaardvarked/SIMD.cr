@@ -1,4 +1,4 @@
-# Protected-page checks of R44-R72 generated kernels (float ops/reductions,
+# Protected-page checks of the compiler's generated kernels (float ops/reductions,
 # conversions, AVX-512 masked tails, FMA, Int8/VNNI dot, mixed-width loads and
 # narrowing stores, popcount/lookup64/float rounding, multi-output stores,
 # load_lane, store_lanes, and rsqrt_float).

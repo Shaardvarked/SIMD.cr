@@ -1,4 +1,4 @@
-# R05-B: expand packed Boolean bits into whole-byte lane masks, either to
+# Expand packed Boolean bits into whole-byte lane masks, either to
 # caller-owned output or directly into a whole-byte selection. Every vector
 # load/store is a complete 16/32-byte block; scalar tails never read padding.
 # The low-order packed bit selects the low-order byte in each 8-lane group.

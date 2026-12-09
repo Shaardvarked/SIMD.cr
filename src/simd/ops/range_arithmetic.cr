@@ -1,4 +1,4 @@
-# P08 per-lane integer clamp with a pre-write validation of ALL low/high
+# Per-lane integer clamp with a pre-write validation of ALL low/high
 # bounds. The output may alias any input exactly (never partially).
 # Int32/UInt32 saturating arithmetic uses a widened scalar intermediate;
 # these overloads are portable first, without an unproven x86 shortcut.

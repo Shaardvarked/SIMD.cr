@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R46: byte_swap (UInt16, Int16, UInt32, Int32) and 16-entry byte table
+# byte_swap (UInt16, Int16, UInt32, Int32) and 16-entry byte table
 # lookups (lookup16: table[v & 15], lookup16_high: table[v >> 4]) as graph
 # operations. Every family runs on Scalar, SSE2, AVX2 and Auto against an
 # oracle computed here; the _sse2, _sse41 and _avx2 kernels are also called
@@ -145,7 +145,7 @@ def r46_patterns(type : T.class, n : Int32, seed : Int32) forall T
 end
 
 macro r46_swap_checks(t, suffix)
-  describe "R46 byte_swap on {{t}}" do
+  describe "byte_swap on {{t}}" do
     it "matches the oracle on every backend and kernel" do
       R46_LENGTHS.each do |n|
         xs = r46_patterns({{t}}, n, 1)
@@ -196,7 +196,7 @@ r46_swap_checks(Int16, i16)
 r46_swap_checks(UInt32, u32)
 r46_swap_checks(Int32, i32)
 
-describe "R46 byte table lookups" do
+describe "byte table lookups" do
   it "matches the oracle on every backend and kernel" do
     R46_LENGTHS.each do |n|
       xs = r46_patterns(UInt8, n, 1) + [Bytes.new(n) { |i| i.to_u8! }]

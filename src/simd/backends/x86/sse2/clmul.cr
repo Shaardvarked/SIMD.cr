@@ -2,7 +2,7 @@
 # backends/x86/clmul.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::CLMUL
-  # --- Scalar 64x64->128 Carry-Less Multiply (R5: pure SSE2 + PCLMULQDQ) ---
+  # --- Scalar 64x64->128 Carry-Less Multiply (SSE2 + PCLMULQDQ only, no SSE4.1) ---
 
   @[TargetFeature("+pclmul")]
   def self.clmul64_pclmul(a : UInt64, b : UInt64) : {UInt64, UInt64}

@@ -34,7 +34,7 @@ module SIMD::X86::AVX2
   end
 end
 
-# R07: independent range predicates composed through the same IR/allocator.
+# Independent range predicates composed through the same IR/allocator.
 module SIMD::X86::SSE2
   SIMD::KernelCompiler.compile :classify_select_generated, :sse2 do
     values = load(:input)

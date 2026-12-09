@@ -42,7 +42,7 @@
       {% else %}
         {% body = prologue.join("\n") + "\n" + init + "\n1:\n" + clean_insns + "\nadd @offset@, @offset@, ##{stride}" + neon_increment + "\ncmp @offset@, @limit@\nb.lo 1b" %}
       {% end %}
-      # R54: one horizontal fold of the vector accumulator after the loop.
+      # One horizontal fold of the vector accumulator after the loop.
       {% acc = "v#{sum_acc}" %}
       {% if terminal == "count_match" %}
         {% if element_bytes == 8 %}
@@ -68,9 +68,9 @@
         {% body += "\naddp d#{sum_acc}, #{acc.id}.2d\nfmov @widen_sum@, d#{sum_acc}" %}
       {% end %}
     {% elsif vnni %}
-      # R52: vpdpbusd is a loop-carried dependency with a few cycles of
+      # vpdpbusd is a loop-carried dependency with a few cycles of
       # latency, so up to four dword accumulators take successive blocks
-      # (as R35 does for extrema). An outer loop bounds each run of the
+      # (as the extremum loop below does). An outer loop bounds each run of the
       # unrolled loop to 8192 blocks; after each run the accumulators are
       # added as dwords, sign-extended into Q and cleared.
       {% spare = [] of Nil %}
@@ -114,12 +114,12 @@
         {% body += "\nmovq @offset@, @widen_chunk@\nshlq $$14, @widen_chunk@\naddq @widen_chunk@, @widen_sum@" %}
       {% end %}
     {% elsif reduce_minmax || terminal == "sum_wrap" || widen_vec %}
-      # R35: the extremum is a loop-carried dependency (one compare/blend
+      # The extremum is a loop-carried dependency (one compare/blend
       # chain per block). Independent accumulators for successive blocks let
       # the chains overlap. Extra accumulators only take registers that the
       # graph body never touches, so no previously valid graph loses
       # registers; at least the horizontal-fold scratch stays free.
-      # R37: the wrapping and vector-widened sums use the same unrolled loop;
+      # The wrapping and vector-widened sums use the same unrolled loop;
       # for them it mainly amortizes the loop control over several blocks.
       {% spare = [] of Nil %}
       {% for owner, r in owners %}{% if owner == -1 && !used.includes?(r) && (r < spare_limit) %}{% spare << r %}{% end %}{% end %}
@@ -152,11 +152,11 @@
       {% body += "\n4:" if unroll > 1 %}
       {% body += tail_body %}
     {% else %}
-      # R63: an SSE2/SSE4.1 store loop with narrow slices (R61) runs two
+      # An SSE2/SSE4.1 store loop with narrow slices runs two
       # blocks per iteration, the second through displacements, with one
       # set of offset increments, as LLVM's own loop for the scalar
       # projection does. One block per iteration measured 1.2-1.5x slower
-      # than that loop (docs/R63-SSE-WIDENING.md). An odd number of blocks
+      # than that loop. An odd number of blocks
       # runs one block first; limit is a multiple of stride, so its stride
       # bit is the parity. No extra register is needed.
       {% pair = false %}
@@ -173,13 +173,13 @@
           {% end %}
         {% end %}
       {% end %}
-      # R65: an AVX2 loop that stores to two or more destinations also runs
+      # An AVX2 loop that stores to two or more destinations also runs
       # two blocks per iteration, with every store held to the end and then
       # issued per destination, so each 64-byte line of a destination is
       # written by two adjacent 32-byte stores. One block per iteration
       # alternates destinations every 32 bytes and measured 0.9x two
       # separate single-store calls from 8K elements up; grouped stores
-      # measured 1.1-1.2x faster than them (docs/R65-MULTI-OUTPUT.md). The
+      # measured 1.1-1.2x faster than them. The
       # second block's stored registers are renamed to registers the block
       # never names, so the first block's values survive until its stores.
       {% grouped = false %}

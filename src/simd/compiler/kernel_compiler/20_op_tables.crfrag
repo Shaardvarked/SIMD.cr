@@ -7,7 +7,7 @@
          "load"            => {args: [:source], kind: :vector, effect: false},
          "param"           => {args: [] of Nil, kind: :vector, effect: false},
          "const_lit"       => {args: [] of Nil, kind: :vector, effect: false},
-         # R66: lane `lane` of an interleaved source of `lanes`-element
+         # lane `lane` of an interleaved source of `lanes`-element
          # tuples (RGB, I/Q): load_lane(:input, 1, 3) is the second plane.
          "load_lane"       => {args: [:lane_source, :immediate, :immediate], kind: :vector, effect: false},
          "between"         => {args: [:vector, :bound, :bound], kind: :mask, effect: false},
@@ -20,7 +20,7 @@
          "store_packed"    => {args: [:destination, :mask], kind: :effect, effect: true},
          "store_trunc"     => {args: [:destination, :vector], kind: :effect, effect: true},
          "store_sat"       => {args: [:destination, :vector], kind: :effect, effect: true},
-         # R68: store_lanes(:dst, p0, p1[, p2[, p3]]) writes 2, 3 or 4 planes
+         # store_lanes(:dst, p0, p1[, p2[, p3]]) writes 2, 3 or 4 planes
          # interleaved, k * n elements (RGB, RGBA, I/Q tuples). The parser
          # takes 2-4 vectors after the destination; args lists the first two.
          "store_lanes"     => {args: [:destination, :vector, :vector], kind: :effect, effect: true},
@@ -86,7 +86,7 @@
          "load"            => {scratch: 0, reuse: [] of Nil},
          "param"           => {scratch: 0, reuse: [] of Nil},
          "const_lit"       => {scratch: 0, reuse: [] of Nil},
-         # R66: a lane group allocates its lanes and scratch itself (60);
+         # A lane group allocates its lanes and scratch itself (60);
          # 50_registers.crfrag mirrors that count in its peak estimators.
          "load_lane"       => {scratch: 0, reuse: [] of Nil},
          "between"         => {scratch: (isa == :sse2 && element_bytes == 8) ? 2 : (isa == :neon || range_lowering == :saturating ? 1 : 0), reuse: [] of Nil},
@@ -138,7 +138,7 @@
          "store_packed"    => {scratch: element_bytes == 2 ? 1 : 0, reuse: [] of Nil},
          "store_trunc"     => {scratch: 1, reuse: [] of Nil},
          "store_sat"       => {scratch: 1, reuse: [] of Nil},
-         # R68: store_lanes allocates its scratch itself (60);
+         # store_lanes allocates its scratch itself (60);
          # 50_registers.crfrag mirrors that count in its peak estimators.
          "store_lanes"     => {scratch: 0, reuse: [] of Nil},
          "first_match"     => {scratch: 0, reuse: [] of Nil},

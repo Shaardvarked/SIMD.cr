@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R67: a scalar projection that stores two or more planes, reads only
+# A scalar projection that stores two or more planes, reads only
 # interleaved sources, and whose stores (and final reduction) read lanes no
 # other pass reads, runs one pass per destination (and one for the
 # reduction) over blocks of 4096 / element_bytes elements, for byte tuples
@@ -150,7 +150,7 @@ module R67
 end
 
 {% if flag?(:x86_64) %}
-  describe "R67 per-destination scalar projection" do
+  describe "per-destination scalar projection" do
     it "splits RGBA bytes into four planes across block edges" do
       rng = Random.new(67)
       R67::SIZES.each do |n|
@@ -230,7 +230,7 @@ end
     end
   end
 
-  describe "R67 projections that keep one loop" do
+  describe "projections that keep one loop" do
     it "computes planes from shared lanes (Int16 and bytes)" do
       rng = Random.new(673)
       R67::SIZES.each do |n|
@@ -274,7 +274,7 @@ end
   end
 {% end %}
 
-describe "R67 families" do
+describe "split scalar projection families" do
   it "Scalar, SSE2 and Auto split RGBA bytes and Int32 quads exactly" do
     gen = SIMD::X86::GeneratedFamily
     rng = Random.new(675)

@@ -273,8 +273,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
                     SIMD.bit_andnot(dst, a, b, backend: backend)
                     check(dst == difference, "andnot #{n} #{edge} #{backend} {{type}}")
                   end
-                  # P06: exercise every new native family with both input and
-                  # output ending directly at a PROT_NONE page.
+                  # select_bits, abs_diff, average_floor/ceil and negate_wrapping
+                  # with both input and output ending directly at a PROT_NONE page.
                   expected_select = Slice({{type}}).new(n) { |i| (a[i] & a[i]) | (~a[i] & b[i]) }
                   backends.each do |backend|
                     SIMD.select_bits(dst, a, a, b, backend: backend)
@@ -343,7 +343,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       end
     end
 
-    # P07: independently guarded IEEE float lanes at both page edges.
+    # abs_bits, negate_bits, copy_sign_bits and sqrt: independently guarded IEEE float
+    # lanes at both page edges.
     def self.verify_p07(backends : Array(SIMD::Backend)) : Nil
       {% for type in [Float32, Float64] %}
         [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1024].each do |n|
@@ -375,7 +376,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       {% end %}
     end
 
-    # P08 guarded whole-vector/tail loads, bounds buffers and destination stores.
+    # min_num, max_num, clamp and add/sub_saturating: guarded whole-vector/tail loads,
+    # bounds buffers and destination stores.
     def self.verify_p08(backends : Array(SIMD::Backend)) : Nil
       {% for type in [Float32, Float64] %}
         [0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129].each do |n|
@@ -454,7 +456,7 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       {% end %}
     end
 
-    # R04: independently protected input, truth/falsity buffers and output.
+    # select_byte_range: independently protected input, truth/falsity buffers and output.
     # Both edges catch full-block loads/stores beyond the published slice.
     def self.verify_r04(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255, 256, 4095, 4096, 4097].each do |n|
@@ -471,14 +473,14 @@ require "../spec/support/compiler_fixtures/r09_graphs"
                     expected = Bytes.new(n, 0xc1_u8)
                     expected[n - 1] = 0x13_u8 unless expected.empty?
                     found = SIMD.select_byte_range(dst, input, 0x30_u8, 0x39_u8, yes, no, backend: backend)
-                    check(found == (n > 0 ? n - 1 : nil), "R04 first #{n}/#{edge}/#{backend}")
-                    check(dst == expected, "R04 stored #{n}/#{edge}/#{backend}")
+                    check(found == (n > 0 ? n - 1 : nil), "select_byte_range first #{n}/#{edge}/#{backend}")
+                    check(dst == expected, "select_byte_range stored #{n}/#{edge}/#{backend}")
                     # Exact in-place source/destination alias is permitted.
                     input.fill(0xff_u8)
                     input[n - 1] = 0x39_u8 unless input.empty?
                     found = SIMD.select_byte_range(input, input, 0x30_u8, 0x39_u8, yes, no, backend: backend)
-                    check(found == (n > 0 ? n - 1 : nil), "R04 alias first #{n}/#{edge}/#{backend}")
-                    check(input == expected, "R04 alias stored #{n}/#{edge}/#{backend}")
+                    check(found == (n > 0 ? n - 1 : nil), "select_byte_range alias first #{n}/#{edge}/#{backend}")
+                    check(input == expected, "select_byte_range alias stored #{n}/#{edge}/#{backend}")
                   end
                 end
               end
@@ -489,7 +491,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
     end
 
 
-    # R05: input and packed output independently abut protected pages.
+    # range_mask_packed, pack_mask/unpack_mask, select_mask_packed and mask_not_packed:
+    # input and packed output independently abut protected pages.
     def self.verify_r05(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
@@ -523,7 +526,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       end
     end
 
-    # R06: compiled graph kernels are checked at both protected-page edges,
+    # The generated select_byte_range and range_mask_packed graph kernels are checked at
+    # both protected-page edges,
     # without passing through an existing manual dispatch/kernel.
     def self.verify_r06(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255, 256, 4095, 4096, 4097].each do |n|
@@ -578,7 +582,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       end
     end
 
-    # R07 fused two-predicate graphs: independent protected inputs/destination,
+    # Fused two-predicate graphs (classify_select, exclude_range): independent protected
+    # inputs/destination,
     # both edges, both Boolean modes and each exact destination alias.
     def self.verify_r07(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 15, 16, 17, 31, 32, 33, 65, 257, 4095, 4096, 4097].each do |n|
@@ -614,8 +619,9 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       end
     end
 
-    # R08 opt-in generated min/max and new Boolean graph paths at PROT_NONE
-    # boundaries. Independent no/all/last-hit oracle and exact aliases.
+    # The compiler_fixtures/r08_graphs.cr kernels (opt-in min/max range lowering, mask
+    # xor/and/or graphs) at PROT_NONE boundaries. Independent no/all/last-hit oracle
+    # and exact aliases.
     def self.verify_r08(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 15, 16, 17, 31, 32, 33, 65, 257, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
@@ -661,7 +667,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       end
     end
 
-    # R09 word graph G1/G2: independent protected mappings for the input,
+    # UInt16 word graphs r09_word_union and r09_word_arithmetic: independent protected
+    # mappings for the input,
     # selection arms and destination, including legal exact aliases.
     # Offsets are whole UInt16 elements; no half-word pointers are formed.
     def self.verify_r09(backends : Array(SIMD::Backend)) : Nil
@@ -731,7 +738,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       end
     end
 
-    # R05-B: guard the packed source, both selected inputs, and output in
+    # unpack_mask and select_mask_packed: guard the packed source, both selected inputs,
+    # and output in
     # distinct mappings. One vector byte over either boundary must fault.
     def self.verify_r05b(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 4095, 4096, 4097].each do |n|
@@ -761,8 +769,8 @@ require "../spec/support/compiler_fixtures/r09_graphs"
     end
 
 
-    # Wave 2: complete PROT_NONE guard-page coverage for all previously unguarded
-    # public numeric compute methods and missing element-type overloads.
+    # PROT_NONE guard-page coverage for the public numeric compute methods and the
+    # element-type overloads that the checks above do not reach.
     def self.verify_numeric_complete(backends : Array(SIMD::Backend)) : Nil
       sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 257]
       sizes.each do |n|
@@ -850,7 +858,7 @@ require "../spec/support/compiler_fixtures/r09_graphs"
       end
     end
 
-    # Wave 2: complete PROT_NONE guard-page coverage for packed mask algebra
+    # PROT_NONE guard-page coverage for packed mask algebra
     # and UInt16 packed mask pack/unpack/select operations.
     def self.verify_packed_masks_complete(backends : Array(SIMD::Backend)) : Nil
       sizes = [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129, 257]

@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R34 generated min/max scalar terminals. Every expected value comes from an
+# Generated min/max scalar terminals. Every expected value comes from an
 # independent Array#min/#max (or explicit literal) oracle, never from a
 # generated method.
 module SIMD::X86::GeneratedFamily
@@ -39,7 +39,7 @@ module SIMD::X86::GeneratedFamily
       min_reduce(difference)
     end
 
-    # R35: the extremum loop keeps up to four independent accumulators in
+    # The extremum loop keeps up to four independent accumulators in
     # registers the graph body leaves free. These graphs hold 8, 10 and 12
     # derived vectors live, which on SSE2/AVX2 leaves room for 4, 2 and 1
     # accumulators respectively, so all three loop shapes are exercised.
@@ -81,7 +81,7 @@ end
 {% for spec in [{UInt8, "u8"}, {UInt16, "u16"}, {Int16, "i16"}, {UInt32, "u32"}, {Int32, "i32"}] %}
   {% type = spec[0] %}
   {% tag = spec[1] %}
-  describe "R34 #{{{type.stringify}}} generated min/max reduction" do
+  describe "#{{{type.stringify}}} generated min/max reduction" do
     it "returns nil for empty input on every backend" do
       empty = Slice({{type}}).new(0)
       r34_backends.each do |backend|

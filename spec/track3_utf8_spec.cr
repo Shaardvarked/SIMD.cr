@@ -23,7 +23,7 @@ private def assert_all_backends(bytes : Bytes, expected : Bool, label : String =
 end
 
 describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
-  it "validates the backend first, empty input included (R16)" do
+  it "validates the backend first, empty input included" do
     empty = Bytes.empty
     utf8_available_backends.each do |backend|
       SIMD::UTF8.valid?(empty, backend: backend).should be_true
@@ -40,7 +40,7 @@ describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
     end
   end
 
-  it "rejects forged negative-length slices with ArgumentError (RT11-03)" do
+  it "rejects forged negative-length slices with ArgumentError" do
     neg_slice = Bytes.new(Pointer(UInt8).null, -1)
     utf8_available_backends.each do |backend|
       expect_raises(ArgumentError, "slice length must be non-negative") do

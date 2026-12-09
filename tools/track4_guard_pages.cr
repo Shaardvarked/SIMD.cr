@@ -1,13 +1,13 @@
-# Protected-page checks of Track 4 features:
-#   - Wave 2: SIMD::FP16 (to_f32, from_f32, dot_f32, l2_squared_f32)
-#             SIMD::BF16 (to_f32, from_f32, dot_f32, l2_squared_f32)
-#   - Wave 3: SIMD::Math (exp_f32, log_f32, sin_f32, cos_f32, sincos_f32, tanh_f32, sigmoid_f32)
-#             including out-of-place, in-place (dst == src, sin_dst == src, cos_dst == src), and 3-arena sincos
-#   - Wave 4: SIMD.hamming_bits (Bytes & Slice(UInt64)), SIMD.hamming_bytes,
-#             SIMD.jaccard_bits (Bytes & Slice(UInt64)), SIMD.tanimoto_distance_bits (Bytes & Slice(UInt64))
-#             SIMD::Complex (mul_f32, mul_conj_f32, magnitude_sq_f32, mul_f64, mul_conj_f64, magnitude_sq_f64)
-#             including 3-arena out-of-place and in-place (dst == a, dst == b, dst == a == b)
-#   - Wave 5: SIMD::Quant (dot_u8_i8, dot_i8_i8, gemv_u8_i8_i32) at every partial 64-byte block
+# Protected-page checks of the half-float, math, distance, complex and quantized kernels:
+#   - SIMD::FP16 (to_f32, from_f32, dot_f32, l2_squared_f32)
+#     SIMD::BF16 (to_f32, from_f32, dot_f32, l2_squared_f32)
+#   - SIMD::Math (exp_f32, log_f32, sin_f32, cos_f32, sincos_f32, tanh_f32, sigmoid_f32)
+#     including out-of-place, in-place (dst == src, sin_dst == src, cos_dst == src), and 3-arena sincos
+#   - SIMD.hamming_bits (Bytes & Slice(UInt64)), SIMD.hamming_bytes,
+#     SIMD.jaccard_bits (Bytes & Slice(UInt64)), SIMD.tanimoto_distance_bits (Bytes & Slice(UInt64))
+#   - SIMD::Complex (mul_f32, mul_conj_f32, magnitude_sq_f32, mul_f64, mul_conj_f64, magnitude_sq_f64)
+#     including 3-arena out-of-place and in-place (dst == a, dst == b, dst == a == b)
+#   - SIMD::Quant (dot_u8_i8, dot_i8_i8, gemv_u8_i8_i32) at every partial 64-byte block
 #
 # All slices abut PROT_NONE on both :left and :right edges using 3 independent GuardArenas,
 # with canary-tail checks on every write buffer and 3 must-fault SIGSEGV controls.
@@ -148,7 +148,7 @@ require "../src/simd"
       f64_canary = -9876.5_f64
       u16_canary = 0xa55a_u16
 
-      # --- Wave 2: FP16 & BF16 ---
+      # --- FP16 & BF16 ---
       lengths.each do |len|
         ref_f32_a = make_f32(len, 1)
         ref_f32_b = make_f32(len, 2)
@@ -259,7 +259,7 @@ require "../src/simd"
         end
       end
 
-      # --- Wave 3: SIMD::Math (out-of-place, in-place, 3-arena sincos, canary tails) ---
+      # --- SIMD::Math (out-of-place, in-place, 3-arena sincos, canary tails) ---
       lengths.each do |len|
         src_signed = make_f32(len, 3)
         src_pos = make_pos_f32(len)
@@ -412,7 +412,7 @@ require "../src/simd"
         end
       end
 
-      # --- Wave 4a: Bit/Byte Distances ---
+      # --- Bit/Byte Distances ---
       lengths.each do |len|
         bytes_a = make_bytes(len, 11_u32)
         bytes_b = make_bytes(len, 47_u32)
@@ -453,7 +453,7 @@ require "../src/simd"
         end
       end
 
-      # --- Wave 4b: SIMD::Complex (3-arena out-of-place, in-place dst==a / dst==b / dst==a==b, canary tails) ---
+      # --- SIMD::Complex (3-arena out-of-place, in-place dst==a / dst==b / dst==a==b, canary tails) ---
       complex_lengths.each do |len|
         pairs = len // 2
         a32 = make_f32(len, 5)
@@ -633,7 +633,7 @@ require "../src/simd"
         end
       end
 
-      # --- Wave 5: SIMD::Quant dot products ---
+      # --- SIMD::Quant dot products ---
       # Every length to 136 puts each partial 64-byte block alone and after
       # one full block. The AVX512-VNNI dot products load a whole 64-byte
       # block under a byte mask there, so at the :right edge the bytes masked

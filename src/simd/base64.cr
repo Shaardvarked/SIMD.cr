@@ -1,4 +1,4 @@
-# Track 3 Wave 4: Strict RFC 4648 SIMD Base64 encode & decode (`SIMD::Base64`).
+# Strict RFC 4648 SIMD Base64 encode & decode (`SIMD::Base64`).
 #
 # Supports Standard (`+`/`/`) and URL-safe (`-`/`_`) alphabets, padded and
 # unpadded forms, strict canonical trailing-bit validation, tight-fit output
@@ -75,8 +75,8 @@ module SIMD::Base64
   private URL_DECODE_TABLE = build_scalar_dec_table(true)
 
   # Exact encoded byte length:
-  # - Rejects src_len < 0 with ArgumentError (R13).
-  # - Computes in Int64 and raises OverflowError if result > Int32::MAX (R13).
+  # - Rejects src_len < 0 with ArgumentError.
+  # - Computes in Int64 and raises OverflowError if result > Int32::MAX.
   def self.encoded_size(src_len : Int32, *, padding : Bool = true) : Int32
     raise ArgumentError.new("source length must be non-negative (got #{src_len})") if src_len < 0
     len64 = src_len.to_i64
@@ -92,8 +92,8 @@ module SIMD::Base64
   end
 
   # Maximum decoded byte length:
-  # - Rejects src_len < 0 with ArgumentError (R13).
-  # - Computes in Int64 and raises OverflowError if result > Int32::MAX (R13).
+  # - Rejects src_len < 0 with ArgumentError.
+  # - Computes in Int64 and raises OverflowError if result > Int32::MAX.
   def self.max_decoded_size(src_len : Int32) : Int32
     raise ArgumentError.new("source length must be non-negative (got #{src_len})") if src_len < 0
     res = ((src_len.to_i64 + 3_i64) // 4_i64) * 3_i64

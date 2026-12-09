@@ -3,7 +3,7 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/canary_buffers"
 
-# R72: rsqrt_float(x) = 1.0 / sqrt_float(x) in Float32/Float64 graphs, the
+# rsqrt_float(x) = 1.0 / sqrt_float(x) in Float32/Float64 graphs, the
 # square root and the divide each correctly rounded (never the rsqrtps or
 # vrsqrt14 estimate). Every kernel below is compiled for :sse2, :sse41,
 # :avx2 and :avx512 (masked tail from one element) and must return exactly
@@ -229,7 +229,7 @@ private macro float_store(name, t, sources, isas = %w(sse2 sse41 avx2 avx512))
 end
 
 {% if flag?(:x86_64) %}
-describe "R72 rsqrt_float" do
+describe "rsqrt_float" do
   {% for t in [Float32, Float64] %}
     {% sfx = t.stringify.downcase.id %}
     float_store :rs_{{sfx}}, {{t}}, 1
@@ -267,7 +267,7 @@ describe "R72 rsqrt_float" do
             if R72.run?({{isa}})
               SIMDTestSupport.poison_for_cpu
               got = R72Kernels.rssum_{{sfx}}_{{isa.id}}(s)
-              # Same summation order on every backend (the R44 contract).
+              # Same summation order on every backend, as in every float graph.
               SIMDTestSupport.same_bits?(Slice[got], Slice[want]).should be_true, "rssum {{isa.id}} n=#{n} kind=#{kind}"
             end
           {% end %}
@@ -339,7 +339,7 @@ lib LibR72Fenv
 end
 {% end %}
 
-describe "R72 families" do
+describe "rsqrt_float families" do
   it "Auto, SSE2 and AVX2 match the Scalar backend" do
     rng = Random.new(7272)
     backends = [SIMD::Backend::Auto]
@@ -368,7 +368,7 @@ describe "R72 families" do
     end
   end
 
-  it "RT4-08: respects float_no_avx512 for rsqrt_float/div_float/sqrt_float with sum_float and dot_float" do
+  it "respects float_no_avx512 for rsqrt_float/div_float/sqrt_float with sum_float and dot_float" do
     gen = SIMD::X86::GeneratedFamily
     gen.responds_to?(:r72_rsqrt_sum_avx512).should be_false
     gen.responds_to?(:r72_div_dot_avx512).should be_false

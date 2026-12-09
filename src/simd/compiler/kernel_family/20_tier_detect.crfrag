@@ -59,7 +59,7 @@
       {% if op_name == "lookup16" || op_name == "lookup16_high" || op_name == "lookup64" %}
         {% sse41_op = true %}{% sse2_missing_op = true %}
       {% end %}
-      # R62: popcount's SSE2 kernel counts bits with shifts and masks; the
+      # popcount's SSE2 kernel counts bits with shifts and masks; the
       # SSE4.1 kernel uses the pshufb nibble table. Float roundings exist
       # from SSE4.1 (roundps).
       {% sse41_op = true if op_name == "popcount" %}
@@ -99,7 +99,7 @@
         {% float_store_int = true if ["store_sat", "store_round", "store_trunc"].includes?(op_name) %}
       {% end %}
     {% end %}
-    # R65: an integer graph may store to several destinations (:dst and
+    # An integer graph may store to several destinations (:dst and
     # :dst_<name>, one store each); float graphs keep one store.
     {% extra_dests = params.keys.select { |key| key.stringify =~ /^dst_[a-z][a-z0-9_]*$/ && (param_types_norm[key.stringify] == "Bytes" || param_types_norm[key.stringify].starts_with?("Slice(")) } %}
     {% multi_dest = !extra_dests.empty? %}
@@ -149,59 +149,59 @@
     {% avx2_vnni_call = (name.id.stringify + "_avx2_vnni").id %}
     {% avx512_ext_name = (":" + name.id.stringify + "_avx512_ext").id %}
     {% avx512_ext_call = (name.id.stringify + "_avx512_ext").id %}
-    # R65: a graph that stores to two or more destinations runs its scalar
+    # A graph that stores to two or more destinations runs its scalar
     # projection on the SSE2 and SSE4.1 tiers. Its 16-byte kernel alternates
     # destinations every 16 bytes and measured 0.62-0.87x the projection
     # (sums and differences, min and max planes, a saturating and a
     # truncating plane with a sum) from 4,096 elements, and ties it beyond L1
-    # at best (docs/R65-MULTI-OUTPUT.md). AVX2 and AVX-512 keep their kernels.
-    # R66: deinterleaving uses pshufb, and so does R68's three-plane
+    # at best. AVX2 and AVX-512 keep their kernels.
+    # Deinterleaving uses pshufb, and so does the three-plane
     # interleaving store (two and four planes interleave with SSE2 unpacks).
     # An interleaved destination holds lanes * n elements (checked with the
     # interleaved sources).
     {% pshufb_lanes = !lane_counts.empty? || store_lane_counts.values.includes?(3) %}
     {% lanes_used = !lane_counts.empty? || !store_lane_counts.empty? %}
-    # R66: a graph that reads one lane of each interleaved source, every
+    # A graph that reads one lane of each interleaved source, every
     # source having 2 or 4 lanes, runs its scalar projection under Auto on
     # x86-64. LLVM vectorises a power-of-two stride with shifts and packs,
     # and one plane of 2 or 4 (a byte of four, a UInt32 of two, a byte of
     # four added to a plain source) measured 0.52-1.1x the projection on
     # SSE4.1, AVX2 and AVX-512; one plane of three stays 2-6x faster.
     {% sparse_lanes = !lane_counts.empty? && lane_counts.keys.all? { |k| (lane_counts[k] == 2 || lane_counts[k] == 4) && lane_picks[k].size == 1 } %}
-    # R66: an interleaved :input holds lanes * n elements; routing sizes are n.
+    # An interleaved :input holds lanes * n elements; routing sizes are n.
     {% n_expr = lane_counts["input"] ? "(input.size // #{lane_counts["input"]})" : "input.size" %}
-    # R64: a popcount graph that stores runs its scalar projection on the
+    # A popcount graph that stores runs its scalar projection on the
     # SSE2 tier. The SSE2 kernel is the shift-and-mask bit trick, which is
     # what LLVM vectorises the projection's popcount into, and it measured
-    # 1-16% slower at every width, with one or two blocks per loop pass
-    # (docs/R64-SSE2-POPCOUNT.md). A popcount reduction (sum, count, max)
+    # 1-16% slower at every width, with one or two blocks per loop pass.
+    # A popcount reduction (sum, count, max)
     # keeps its SSE2 kernel, which is about 10x the projection.
     {% elem_is_32_64 = ["UInt32", "Int32", "UInt64", "Int64"].includes?(element_type_norm) %}
     {% uses_cd = uses_lzcnt && elem_is_32_64 %}
     {% uses_vbmi2 = uses_rot16 %}
     {% uses_popcount = true if uses_tzcnt || (uses_lzcnt && !elem_is_32_64) %}
     {% popcount_store = uses_popcount && has_any_store %}
-    # R70: the SSE tiers, decided here from the facts above and nowhere else.
+    # The SSE tiers, decided here from the facts above and nowhere else.
     # The _sse2 entry is the scalar projection when an op has no SSE2
     # lowering (lookups, float rounding), the graph deinterleaves or stores
     # three planes (pshufb), uses FMA, saturates from 32 bits into a
-    # destination that needs SSE4.1 (R61), is a mixed graph with a plain
-    # store (R63), stores popcounts (R64) or stores to several destinations
-    # (R65).
+    # destination that needs SSE4.1, is a mixed graph with a plain store,
+    # stores popcounts or stores to several destinations (each described
+    # above).
     {% sse2_scalar = sse2_missing_op || pshufb_lanes || uses_fma || sat_sse41 || plain_store || popcount_store || multi_dest %}
     # A separate _sse41 kernel, which Auto calls on SSE4.1 hardware, exists
     # when the graph needs pshufb for its lanes (it is then the SSE tier's
     # only kernel), or has an op that lowers differently with SSE4.1 or is a
-    # mixed-width graph (R43, R46, R58, R61, R62), unless it only widens a
-    # copy (R63), stores to several destinations (R65) or uses FMA (R57).
+    # mixed-width graph, unless it only widens a copy, stores to several
+    # destinations or uses FMA.
     {% use_sse41 = !uses_var_shift_rot && (pshufb_lanes || ((sse41_op || int_mixed) && !widen_copy && !multi_dest && !uses_fma)) %}
-    # R49: the AVX-512 kernel wins only for float graphs that store (sums and
+    # The AVX-512 kernel wins only for float graphs that store (sums and
     # counts keep the fixed 32-partial order and gain nothing, and division
     # and square root are slower at 512 bits). A saturating store gains at
     # every size; other stores only while the call's data fits in L1
     # (SIMD::CPU.l1d_bytes, from CPUID), since 512-bit streaming from L2 or
-    # memory is slower (docs/R49-AVX512.md).
-    # R56: with masked tails (float_kernel_compiler.cr) a float sum or dot
+    # memory is slower.
+    # With masked tails (float_kernel_compiler.cr) a float sum or dot
     # also gains: a dot at every size (1.1-1.3x over AVX2 in and beyond
     # cache, 1.6-2x below one block) and a sum while the input is at most
     # 8 KiB (1.2-2x; beyond, AVX2's two loads per cycle win). For these and
@@ -227,35 +227,35 @@
       {% avx512_always = true if float_store_sat %}
       {% float_early = 4 if float_store_int && !param_types_norm["dst"].includes?("Float") %}
     {% end %}
-    # R50: every integer graph gets an AVX-512 kernel too (the AVX2 lowering
+    # Every integer graph gets an AVX-512 kernel too (the AVX2 lowering
     # on zmm registers, with native opmask compares and terminals). Auto uses
     # it at every size for a reduction or a packed store (1.1-5x faster in
-    # cache and never slower beyond it, docs/R50-AVX512-INTEGER.md) and, as
+    # cache and never slower beyond it) and, as
     # for floats, for a plain store only while the call's data fits in L1
     # (1.2-1.7x there, 0.9-1.15x beyond). A counting graph also needs POPCNT.
     {% int_avx512 = !float_family %}
     {% avx512_popcnt = terminal == "count_match" %}
     {% if int_avx512 %}{% use_avx512 = true %}{% avx512_always = stores == 0 || packed_store %}{% end %}
-    # R68: interleaving stores of two or four planes run AVX2 under Auto,
+    # Interleaving stores of two or four planes run AVX2 under Auto,
     # not AVX-512: in L1 the ymm kernel measured 1.1-1.3x the zmm one (bytes,
     # 16-bit and 32-bit pairs and quads, an RGBA swap) and beyond L1 they
     # tie. Three planes keep AVX-512 within L1 (0.9-1.2x AVX2 there).
     # Four planes from plain sources (no interleaved source) run the 16-byte
     # unpack kernel once the call's data no longer fits in L1: the ymm and zmm
     # kernels measured 0.82-1.27x the scalar loop there and the 16-byte
-    # kernel 1.0-1.56x (docs/R68-INTERLEAVE-STORES.md). A swap, which reads
+    # kernel 1.0-1.56x. A swap, which reads
     # four lanes with pshufb, keeps AVX2 (2.7x the loop at 64K pixels).
     {% use_avx512 = false if !store_lane_counts.empty? && !store_lane_counts.values.includes?(3) %}
     {% store4_narrow = store_lane_counts.values.includes?(4) && lane_counts.empty? %}
-    # R58: Int8 and u8 x i8 dot products get them too, with the same
+    # Int8 and u8 x i8 dot products get them too, with the same
     # thresholds (measured: VNNI ties plain AVX2 at 64-112 elements and wins
-    # from 128, 1.5-3.5x from 256; docs/R58-INT8.md).
-    # R52: a UInt8 dot product also gets vpdpbusd kernels (AVX512-VNNI on
+    # from 128, 1.5-3.5x from 256).
+    # A UInt8 dot product also gets vpdpbusd kernels (AVX512-VNNI on
     # zmm, AVX-VNNI on ymm). Auto prefers the AVX-512 one from 28 elements
-    # (below that one masked block is slower than R51's scalar loop) and the
-    # AVX2 one from 128 elements, where it stops losing to plain AVX2 on
-    # short inputs (docs/R52-VNNI.md). `vnni: false` keeps
-    # R51's kernels only. An explicit backend runs them at every length
+    # (below that one masked block is slower than the plain AVX-512 kernel's
+    # scalar loop) and the AVX2 one from 128 elements, where it stops losing
+    # to plain AVX2 on short inputs. `vnni: false` keeps
+    # only the kernels without VNNI. An explicit backend runs them at every length
     # where the CPU has the feature (docs/PLAN.md D4): AVX512 the AVX512-VNNI
     # one, AVX2 the AVX-VNNI one, and NEON and SVE the DotProd and I8MM ones.
     {% use_vnni = vnni && int_avx512 && terminal == "dot_widen" && (element_type_norm == "UInt8" || element_type_norm == "Int8") %}
@@ -268,8 +268,8 @@
       {% params.raise "SIMD family: at least one supported Slice or Bytes parameter is required (input was #{params[:input].id})" %}
     {% end %}
     {% lane_count = element_type_norm == "UInt8" || element_type_norm == "Int8" ? 16 : ((element_type_norm == "UInt32" || element_type_norm == "Int32" || element_type_norm == "Float32") ? 4 : ((element_type_norm == "Float64" || element_type_norm == "UInt64" || element_type_norm == "Int64") ? 2 : 8)) %}
-    # R59: Auto routing for short integer inputs on AVX-512 hosts, kept only
-    # where an A/B against checkpoint 62 won (docs/R59-AUTO.md).
+    # Auto routing for short integer inputs on AVX-512 hosts, kept only
+    # where an A/B against the earlier routing won.
     # - A count, search, any or all graph (no store) runs the AVX-512 kernel
     #   from its masked-tail minimum (6 elements) instead of the scalar loop
     #   or SSE2 (1.5-2.3x for bytes from 6 to 31 elements).
@@ -290,20 +290,20 @@
       {% byte_sum_cut = 128 %}
       {% byte_cut = terminal == "dot_widen" ? byte_dot_cut : byte_sum_cut %}
     {% end %}
-    # Element counts where Auto starts the VNNI kernels (R52, R58 above).
+    # Element counts where Auto starts the VNNI kernels (see the VNNI and Int8 notes above).
     {% vnni_zmm_min = 28 %}
     {% vnni_ymm_min = 128 %}
     {% vnni_min = byte_mixed ? 16 : vnni_zmm_min %}
-    # R62: a lookup64 or popcount graph also gets an _avx512_ext kernel with
+    # A lookup64 or popcount graph also gets an _avx512_ext kernel with
     # vpermb (AVX512-VBMI) and vpopcntb/w/d (AVX512-BITALG, -VPOPCNTDQ).
     # Auto calls it wherever it would call the _avx512 kernel and the CPU
-    # has the features (docs/R62-SMALL-OPS.md), and so does explicit AVX512.
+    # has the features, and so does explicit AVX512.
     {% use_ext = int_avx512 && (uses_lookup64 || uses_popcount || uses_cd || uses_vbmi2) %}
     # A lookup64 store is shuffle-bound (four pshufb per vector, or one
     # vpermb), so its AVX-512 kernels win beyond L1 too: 1.25x (plain) and
     # 1.4x (VBMI) over AVX2 at 64K-256K elements and 1.15x at 1M. Auto calls
     # them at every size. A popcount store ties AVX2 beyond L1 and keeps
-    # R50's bound (docs/evidence/r62/benchmark/family-full.csv).
+    # the integer L1 bound for plain stores.
     {% avx512_always = true if use_ext && uses_lookup64 %}
     {% call_args = params.keys.map { |key| key.id.stringify }.join(", ") %}
     {% ext_check = [uses_lookup64 ? "SIMD::CPU.avx512_vbmi?" : nil, uses_popcount ? "SIMD::CPU.avx512_popcnt?" : nil, uses_cd ? "SIMD::CPU.avx512_cd?" : nil, uses_vbmi2 ? "SIMD::CPU.avx512_vbmi2?" : nil].reject { |c| c == nil }.join(" && ") %}

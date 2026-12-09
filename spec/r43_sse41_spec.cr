@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R43: SSE4.1 kernels (pmulld, pmuldq, pmin/pmax{uw,sd,ud}) and native
+# SSE4.1 kernels (pmulld, pmuldq, pmin/pmax{uw,sd,ud}) and native
 # vector min/max. Every family is checked on Scalar, SSE2, AVX2 and Auto,
 # and, where it has one, its SSE4.1 kernel is called directly, against an
 # oracle written here element by element.
@@ -149,7 +149,7 @@ def r43_max(a : T, b : T) : T forall T
 end
 
 macro r43_value_checks(t, suffix)
-  describe "R43 native min/max on {{t}}" do
+  describe "native min/max on {{t}}" do
     it "matches the oracle for min, max, clamp and shared min/max" do
       R43_LENGTHS.each do |n|
         xs = r43_patterns({{t}}, n, 1)
@@ -210,7 +210,7 @@ r43_value_checks(UInt32, u32)
 r43_value_checks(Int32, i32)
 
 macro r43_mul_checks(t, suffix, wide)
-  describe "R43 SSE4.1 multiply and dot product on {{t}}" do
+  describe "SSE4.1 multiply and dot product on {{t}}" do
     it "matches the oracle for mul_wrap and dot_widen" do
       (R43_LENGTHS + [65537]).each do |n|
         xs = r43_patterns({{t}}, n, 5)
@@ -264,7 +264,7 @@ r43_mul_checks(UInt32, u32, u64)
 r43_mul_checks(Int32, i32, i64)
 
 {% if flag?(:x86_64) %}
-  describe "R43 dispatch" do
+  describe "SSE4.1 kernel dispatch" do
     it "uses the SSE4.1 kernel only for Auto, and only where it differs" do
       SIMD::X86::GeneratedFamily.responds_to?(:r43_min_u8_sse41).should be_false
       SIMD::X86::GeneratedFamily.responds_to?(:r43_min_i16_sse41).should be_false

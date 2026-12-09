@@ -69,7 +69,7 @@ module Track2Int64Kernels
     element_type: Int64 do
     a = load(:input)
     b = load(:src_b)
-    # Keep a live past mul_wrap so b dies first (tests R7 SSE2 reuse: [0])
+    # Keep a live past mul_wrap so b dies first (tests SSE2 register reuse: [0])
     p = mul_wrap(a, b)
     store(:dst, add_wrap(p, a))
   end
@@ -139,7 +139,7 @@ module Track2Int64Kernels
     store(:dst, r2)
   end
 
-  # Unsigned comparisons + choose (including dead-a case for R7 cmp_lt_unsigned)
+  # Unsigned comparisons + choose (including the case where a dies at cmp_lt_unsigned)
   SIMD::KernelCompiler.compile_family :u64_cmp_choose,
     params: {dst: Slice(UInt64), input: Slice(UInt64), src_b: Slice(UInt64), yes: Slice(UInt64), no: Slice(UInt64)},
     element_type: UInt64 do
@@ -153,7 +153,7 @@ module Track2Int64Kernels
     store(:dst, r2)
   end
 
-  # Specific R7 test: cmp_lt_unsigned where a dies at cmp_lt_unsigned and b stays live
+  # cmp_lt_unsigned where a dies at cmp_lt_unsigned and b stays live
   SIMD::KernelCompiler.compile_family :u64_cmp_lt_reuse_a,
     params: {dst: Slice(UInt64), input: Slice(UInt64), src_b: Slice(UInt64)},
     element_type: UInt64 do
@@ -163,7 +163,7 @@ module Track2Int64Kernels
     store(:dst, choose(m, b, 0_u64))
   end
 
-  # RT9-01: self-aliased UInt64 unsigned comparisons where x dies at the compare (d == x == y)
+  # Self-aliased UInt64 unsigned comparisons where x dies at the compare (d == x == y)
   SIMD::KernelCompiler.compile_family :u64_self_cmp_lt,
     params: {dst: Slice(UInt64), input: Slice(UInt64)},
     element_type: UInt64 do
@@ -294,7 +294,7 @@ module Track2Int64Kernels
     max_reduce(load(:input))
   end
 
-  # A3: min_reduce on a runtime scalar param (invariant register must not be mutated)
+  # min_reduce on a runtime scalar param (invariant register must not be mutated)
   SIMD::KernelCompiler.compile_family :u64_min_reduce_param,
     params: {input: Slice(UInt64), k: UInt64},
     element_type: UInt64 do
@@ -446,7 +446,7 @@ private def available_backends : Array(SIMD::Backend)
   list
 end
 
-describe "Track 2 Wave 2: Int64 / UInt64 Kernel Compiler & Family Lanes" do
+describe "Int64 / UInt64 kernel compiler and family lanes" do
   it "matches Scalar across lengths 0..131 for Int64/UInt64 arithmetic, bitwise, mul_wrap, shifts, byte_swap, and popcount" do
     backends = available_backends
     (0..131).each do |n|
@@ -706,7 +706,7 @@ describe "Track 2 Wave 2: Int64 / UInt64 Kernel Compiler & Family Lanes" do
     end
   {% end %}
 
-  it "handles self-aliased UInt64 unsigned comparisons across compile_family and direct ISAs (RT9-01)" do
+  it "handles self-aliased UInt64 unsigned comparisons across compile_family and direct ISAs" do
     edges = [0_u64, 0x7FFF_FFFF_FFFF_FFFF_u64, 0x8000_0000_0000_0000_u64, UInt64::MAX]
     backends = available_backends
 

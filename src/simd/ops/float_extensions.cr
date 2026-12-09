@@ -1,4 +1,4 @@
-# P07: bit-exact floating sign operations and IEEE square root.
+# Bit-exact floating sign operations and IEEE square root.
 # Sign operations do not perform floating arithmetic; NaN payload bits and
 # signed zero remain intact. SQRT preserves -0, with NaN payload unspecified.
 module SIMD::Scalar

@@ -1,4 +1,4 @@
-// R60: the generated-graph compilers are split by phase into fragment files.
+// The generated-graph compilers are split by phase into fragment files.
 //
 //   node tools/kernel_compiler_fragments.mjs --check
 //   node tools/kernel_compiler_fragments.mjs --interfaces [integer|float|family]
@@ -30,7 +30,7 @@
 //            comment and paste expression replaced by the fragments) for
 //            reading, grepping or diffing; nothing in src/ is changed.
 // --compare  checks the joined files against the single-file sources of a Git
-//            revision before R60 (dda5800 is checkpoint 63) character for
+//            revision from before that split (dda5800 is one) character for
 //            character.
 // --locate   turns the line number of a compile error inside a compiler macro
 //            (Crystal numbers the pasted text from the first fragment's first

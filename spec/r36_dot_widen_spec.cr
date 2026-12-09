@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R36 generated widening dot product. Every expected value comes from an
+# Generated widening dot product. Every expected value comes from an
 # independent Int128 oracle (exact per-element products, wrapped to 64 bits
 # once at the end), never from a generated method.
 module SIMD::X86::GeneratedFamily
@@ -86,7 +86,7 @@ end
   {% type = spec[0] %}
   {% tag = spec[1] %}
   {% result = (type == Int16 || type == Int32) ? Int64 : UInt64 %}
-  describe "R36 #{{{type.stringify}}} generated dot_widen" do
+  describe "#{{{type.stringify}}} generated dot_widen" do
     it "returns a zero of the widened type for empty input on every backend" do
       empty = Slice({{type}}).new(0)
       r36_backends.each do |backend|

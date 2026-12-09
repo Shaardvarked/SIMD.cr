@@ -47,7 +47,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R20 32-bit typed graph compiler" do
+describe "32-bit typed graph compiler" do
   it "matches independent wrapping, unsigned-comparison, selection and first-match oracles" do
     [0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 32, 33, 255, 256, 257, 4097, 65537].each do |n|
       [0, 1, 2].each do |offset|
@@ -127,7 +127,7 @@ end
 {% end %}
 {% end %}
 
-describe "R20 additional UInt32 comparison and minmax code paths" do
+describe "additional UInt32 comparison and minmax code paths" do
   {% if flag?(:x86_64) %}
     it "supports unsigned minmax and sign-bit ordering at UInt32 extremes" do
       entries = [0_u32, 1_u32, 0x7ffffffe_u32, 0x7fffffff_u32, 0x80000000_u32, 0x80000001_u32, 0xfffffffe_u32, 0xffffffff_u32]

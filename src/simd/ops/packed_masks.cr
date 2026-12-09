@@ -1,4 +1,4 @@
-# R05 packed Boolean masks. The storage is caller-owned Bytes, not an
+# Packed Boolean masks. The storage is caller-owned Bytes, not an
 # architecture-specific SIMD vector value or an opaque register ABI.
 module SIMD::Scalar
   def self.range_mask_packed(dst : Bytes, input : Bytes, low : UInt8, high : UInt8) : Int32?
@@ -168,7 +168,7 @@ module SIMD
   # Select whole bytes using a *packed* Boolean mask, not arbitrary per-bit
   # select_bits semantics. Inputs may exactly alias dst; packed bits may not.
   # Native packed-to-lane selection operates on whole 16/32-byte vectors.
-  # The R04 fused producer remains useful when the packed mask need not persist.
+  # The fused `select_byte_range` producer remains useful when the packed mask need not persist.
   def self.select_mask_packed(dst : Bytes, packed : Bytes, yes : Bytes, no : Bytes, *, backend : Backend = Backend::Auto) : Nil
     CPU.validate!(backend)
     raise ArgumentError.new("length mismatch") unless dst.size == yes.size && dst.size == no.size

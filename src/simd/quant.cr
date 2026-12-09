@@ -1,4 +1,4 @@
-# Track 4: Vectorized Quantization (`SIMD::Quant`).
+# Vectorized Quantization (`SIMD::Quant`).
 #
 # Provides hardware-accelerated quantized INT8/U8xI8 primitives:
 # - `dot_u8_i8`: wrapping `Int32` dot product of `UInt8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON I8MM / NEON DotProd / NEON)
@@ -870,8 +870,8 @@ module SIMD::Quant
         ar = a_ptr + r.to_i64 * k64
         # The dot kernels' `Auto` floor (`NEON_DOT_EXT_MIN`); shorter rows keep
         # the widening kernel. Both are NEON's tier, so this speed choice inside
-        # the I8MM path stays for explicit backends too (docs/PLAN.md, Phase
-        # B form 13).
+        # the I8MM path stays for explicit backends too (docs/PLAN.md, form 13:
+        # a selection inside a kernel that reaches no tier above its own).
         acc, done = if k >= NEON_DOT_EXT_MIN
                       SIMD::ARM::NEONQuant.dot_u8_i8_neon_i8mm(ar, x_ptr, k)
                     else
@@ -944,7 +944,7 @@ module SIMD::Quant
       while r < m
         ar = a_ptr + r.to_i64 * k64
         # As in the I8MM path: rows shorter than `NEON_DOT_EXT_MIN` keep the
-        # widening kernel (Phase B form 13).
+        # widening kernel, for explicit backends too (docs/PLAN.md form 13).
         acc, done = if k >= NEON_DOT_EXT_MIN
                       SIMD::ARM::NEONQuant.dot_u8_i8_neon_dotprod(ar, x_ptr, k)
                     else

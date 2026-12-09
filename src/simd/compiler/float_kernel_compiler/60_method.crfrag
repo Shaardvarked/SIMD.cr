@@ -37,7 +37,7 @@
           _simd_limit = (_simd_n.to_u64 // {{block_lanes}}) &* {{block_lanes}}
         {% end %}
         {% if tail_mode %}
-          # R56: one bit per element after the last block (fewer than 64).
+          # One bit per element after the last block (fewer than 64).
           _simd_rest = _simd_n.to_u64 &- _simd_limit
           _simd_tail = _simd_rest < {{tail_min}} ? 0_u64 : 1_u64.unsafe_shl(_simd_rest) &- 1
         {% end %}

@@ -175,9 +175,9 @@ module FuzzMacroGraphs
       sum_float(y)
     end
 
-    # --- RT2-17: float graphs (g56..g61) ---
+    # --- Float comparison, conversion, store_trunc/store_round and sqrt/rsqrt graphs (g56..g61) ---
 
-    # 56. Float32 cmp_le_float + cmp_ne_float + mask_or + mask_not + choose + store (Part B Redline #4)
+    # 56. Float32 cmp_le_float + cmp_ne_float + mask_or + mask_not + choose + store
     fuzz_graph :g56_f32_cmp_le_ne, {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)}, Float32 do
       x = load(:input)
       y = load(:src_b)
@@ -198,7 +198,7 @@ module FuzzMacroGraphs
       store_trunc(:dst, s)
     end
 
-    # 58. Float64 converting loads (Float32 + Int32) + store_round into Slice(Float32) (Part B Redline #5)
+    # 58. Float64 converting loads (Float32 + Int32) + store_round into Slice(Float32)
     fuzz_graph :g58_f64_conv_loads_store_f32, {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Int32)}, Float64 do
       x = load(:input)
       y = load(:src_b)
@@ -234,9 +234,9 @@ module FuzzMacroGraphs
       store(:dst, r)
     end
 
-    # --- R75-R78: float graphs (g64, g67, g69..g72) ---
+    # --- Float literals, mask_xor, early-exit reductions and opt-in FMA (g64, g67, g69..g72) ---
 
-    # 64. Float32 R75 inline float literals (including -0.0_f32) + runtime scalar + store
+    # 64. Float32 inline float literals (including -0.0_f32) + runtime scalar + store
     fuzz_graph :g64_f32_r75_lits_neg_zero, {dst: Slice(Float32), input: Slice(Float32), scale: Float32}, Float32 do
       x = load(:input)
       a = mul_float(x, :scale)
@@ -246,7 +246,7 @@ module FuzzMacroGraphs
       store(:dst, d)
     end
 
-    # 67. Float64 R76 float mask_xor + choose + store
+    # 67. Float64 float mask_xor + choose + store
     fuzz_graph :g67_f64_r76_mask_xor, {dst: Slice(Float64), input: Slice(Float64), src_b: Slice(Float64)}, Float64 do
       x = load(:input)
       y = load(:src_b)
@@ -257,28 +257,28 @@ module FuzzMacroGraphs
       store(:dst, r)
     end
 
-    # 69. Float32 R78 float first_match early-exit reduction
+    # 69. Float32 float first_match early-exit reduction
     fuzz_graph :g69_f32_r78_first_match, {input: Slice(Float32), src_b: Slice(Float32), thresh: Float32}, Float32 do
       x = load(:input)
       y = load(:src_b)
       first_match((x > :thresh) & (y <= 10.0_f32))
     end
 
-    # 70. Float64 R78 float all_match early-exit reduction (covers n == 0 -> true and NaN)
+    # 70. Float64 float all_match early-exit reduction (covers n == 0 -> true and NaN)
     fuzz_graph :g70_f64_r78_all_match, {input: Slice(Float64), src_b: Slice(Float64)}, Float64 do
       x = load(:input)
       y = load(:src_b)
       all_match((x == x) | (y >= -1000.0))
     end
 
-    # 71. Float32 R78 clamp sugar + any_match early-exit reduction
+    # 71. Float32 clamp sugar + any_match early-exit reduction
     fuzz_graph :g71_f32_r78_clamp_any, {input: Slice(Float32), gain: Float32, bias: Float32}, Float32 do
       x = load(:input)
       c = clamp(x * :gain + :bias, -10.0_f32, 10.0_f32)
       any_match(c >= 9.5_f32)
     end
 
-    # 72. Float32 R78 opt-in fuse_fma: true across all 4 FMA patterns + clamp + store
+    # 72. Float32 opt-in fuse_fma: true across all 4 FMA patterns + clamp + store
     fuzz_graph :g72_f32_r78_fuse_fma, {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32)}, Float32, direct_sse41: false, fuse_fma: true do
       a = load(:input)
       b = load(:src_b)
@@ -292,7 +292,7 @@ module FuzzMacroGraphs
       store(:dst, r)
     end
 
-    # --- Wave 4: float graphs (g77..g80) ---
+    # --- Negated FMA, min/max, mask_and and unmasked-tail float graphs (g77..g80) ---
 
     # 77. Float64 neg_mul_add_float + mul_sub_float
     fuzz_graph :g77_f64_neg_mul_add_mul_sub, {dst: Slice(Float64), input: Slice(Float64), src_b: Slice(Float64), src_c: Slice(Float64)}, Float64, direct_sse41: false do

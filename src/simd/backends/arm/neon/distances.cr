@@ -1,4 +1,4 @@
-# Track 4 Wave 4: AArch64 NEON Bit-Vector & Byte Hamming Distance Kernels.
+# AArch64 NEON Bit-Vector & Byte Hamming Distance Kernels.
 #
 # Strictly uses AAPCS64 caller-saved v0-v7 registers (`cnt` + `uaddlp`/`uadalp` + `addp`).
 
@@ -109,7 +109,7 @@ module SIMD::ARM::NEONDistances
   end
 end
 
-# Track 4 Expansion · Lane 1: AArch64 NEON Float32 & Float64 Distance Kernels.
+# AArch64 NEON Float32 & Float64 Distance Kernels.
 #
 # Strictly uses AAPCS64 caller-saved v0-v7 and v16-v31 registers (ZERO v8-v15 touches).
 module SIMD::ARM::NEONDistances

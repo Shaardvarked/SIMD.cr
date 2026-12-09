@@ -153,7 +153,7 @@ unless tgot == texp && tref == texp
 end
 CRYSTAL
 
-describe "Track 4 Expansion · Lane 2: SIMD::FP16 arithmetic" do
+describe "SIMD::FP16 arithmetic" do
   it "matches scalar oracle bit-for-bit across lengths 0..135 and 257 for add, sub, mul, div, and fma" do
     lengths = (0..135).to_a + [257]
     max_n = 257

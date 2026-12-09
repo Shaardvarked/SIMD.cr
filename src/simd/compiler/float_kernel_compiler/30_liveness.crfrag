@@ -47,9 +47,9 @@
     {% hoisted << "all_ones" if !neon && order.any? { |id| nodes[id][:op] == "mask_not" } %}
     {% hoisted << "abs_mask" if !neon && order.any? { |id| nodes[id][:op] == "abs_float" } %}
     {% hoisted << "sign_mask" if !neon && order.any? { |id| nodes[id][:op] == "neg_float" } %}
-    # R72: rsqrt_float divides 1.0 by the square root.
+    # rsqrt_float divides 1.0 by the square root.
     {% hoisted << "one" if order.any? { |id| nodes[id][:op] == "rsqrt_float" } %}
-    # R48: SSE2 zero-extends UInt8/UInt16 loads by interleaving with zero;
+    # SSE2 zero-extends UInt8/UInt16 loads by interleaving with zero;
     # store_sat clamps to the destination range before converting.
     {% narrow_loads = order.select { |id| nodes[id][:op] == "load" && (stype[nodes[id][:role]] == "UInt8" || stype[nodes[id][:role]] == "UInt16") } %}
     {% hoisted << "zero" if (!vex && !neon && !narrow_loads.empty?) || (store_op == "store_sat" && stype["dst"] == "UInt8") %}

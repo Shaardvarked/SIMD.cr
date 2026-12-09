@@ -90,7 +90,7 @@
                   {% end %}
                 {% end %}
               {% else %}
-                # R48: converting stores work on the stored value in place (it
+                # Converting stores work on the stored value in place (it
                 # is dead afterwards) or on a copy of a scalar parameter.
                 {% dt = stype["dst"] %}{% db = storage_bytes[dt] %}
                 {% mem = "@OFF#{db}@(@dst@,@offset@,#{db})" %}
@@ -252,11 +252,11 @@
     {% allocation << "peak live values #{peak}" if !scalar_only %}
     {% end %}
 
-    # R56: AVX-512 kernels finish the elements after the last whole block in
+    # AVX-512 kernels finish the elements after the last whole block in
     # one masked block (see the tail below) when at least tail_min of them
     # remain; `masked_tail: false` keeps the scalar loop and an integer forces
-    # that minimum. Default minimums, measured on Granite Rapids
-    # (docs/R56-FLOAT-TAILS.md): one element for sums and dots (1.6-2.3x over
+    # that minimum. Default minimums, measured on Granite Rapids:
+    # one element for sums and dots (1.6-2.3x over
     # the scalar remainder); four for a store that converts to integers or
     # loads integers (1.1-1.5x); none for counts and for other stores, where
     # LLVM's vectorized remainder loop is as fast and the tail's checks cost

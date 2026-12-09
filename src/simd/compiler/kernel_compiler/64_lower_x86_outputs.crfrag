@@ -7,10 +7,10 @@
         {% elsif op == "store" %}
           {% instructions << "#{mov_u.id} #{a.id}, @DISP@(@#{node[:params][0].id}@,@offset@)" %}
         {% elsif op == "store_lanes" %}
-          # R68: k planes written interleaved. One block of planes fills k
+          # k planes written interleaved. One block of planes fills k
           # 16-byte chunks per 128-bit segment. The in-lane shuffles leave
           # register c_j holding chunk j of every segment (segment s of c_j
-          # is output chunk s * k + j, the layout of R66's load_lane in
+          # is output chunk s * k + j, the deinterleaving load_lane layout in
           # reverse). Two planes: c0, c1 = unpacklo/hi(p0, p1). Four: two
           # levels of unpacks (element, then double element). Three: each
           # chunk is the OR of the planes shuffled by mask (p, j) of @stab3@.
@@ -104,7 +104,7 @@
             {% end %}
           {% end %}
         {% elsif op == "store_trunc" || op == "store_sat" %}
-          # R61: narrowing stores to a Bytes/Int8 (from 16- or 32-bit lanes)
+          # Narrowing stores to a Bytes/Int8 (from 16- or 32-bit lanes)
           # or UInt16/Int16 (from 32-bit lanes) destination, addressed by
           # @noff1@ or @noff2@. store_trunc keeps the low bits; store_sat
           # clamps to the destination's range, reading the lanes in the
@@ -198,7 +198,7 @@
             # low eight logical bits from positions 0..7 and 16..23.
             {% s = "#{prefix.id}#{scratch}" %}
             {% if avx512 %}
-              # R50: one opmask bit per word lane, already in element order.
+              # One opmask bit per word lane, already in element order.
               {% instructions << "vpmovw2m #{a.id}, %k1#{(nodes[args[0]][:last] == id ? " # dies" : "").id}\nkmovd %k1, @bits:k@\nmovl @bits:k@, (@dst@,@packed_offset@)" %}
             {% elsif isa == :avx2 %}
               {% instructions << "vpacksswb #{a.id}, #{a.id}, #{s.id}\nvpmovmskb #{s.id}, @bits:k@" %}
@@ -219,7 +219,7 @@
           {% instructions << "testq @bits@, @bits@\njz 2f\ncmpq $$-1, @first@\njne 2f\nbsfq @bits@, @bits@#{first_offset.id}\nmovq @bits@, @first@\n2:" %}
         {% elsif op == "count_match" || op == "any_match" || op == "all_match" %}
           {% if avx512 %}
-            # R50: 64 byte-lane bits through k1. The caller checks POPCNT
+            # 64 byte-lane bits through k1. The caller checks POPCNT
             # (SIMD::CPU.popcnt?) before calling a counting AVX-512 kernel.
             {% instructions << "vpmovb2m #{a.id}, %k1#{(nodes[args[0]][:last] == id ? " # dies" : "").id}\nkmovq %k1, @bits@" %}
             {% instructions << (op == "any_match" ? "orq @bits@, @aggregate@" : (op == "all_match" ? "andq @bits@, @aggregate@" : "popcntq @bits@, @bits@\naddq @bits@, @count@")) %}
@@ -268,7 +268,7 @@
           {% elsif sse41 %}
             {% instructions << "p#{word.id}#{(signed_kind ? "s" : "u").id}#{(element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")).id} #{a.id}, #{acc.id}" %}
           {% elsif element_bytes == 1 %}
-            # R58: plain SSE2 has no pminsb, so Int8 runs in the biased
+            # Plain SSE2 has no pminsb, so Int8 runs in the biased
             # (x ^ 0x80) unsigned order.
             {% instructions << "pxor #{prefix.id}#{unsigned_sign}, #{a.id}" if reduce_biased %}
             {% instructions << "p#{word.id}ub #{a.id}, #{acc.id}" %}

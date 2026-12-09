@@ -1,6 +1,7 @@
-# Spike (docs/PLAN.md D12, B15's candidate): SVE2 `MATCH` for the byte-set
-# searches `find_any2`/`find_any3`/`find_any4` and `find_any_of` with up to
-# 16 needles, measured against the library's NEON kernels.
+# Spike (docs/PLAN.md D12): the candidate SVE2 kernel for the byte-set
+# searches. SVE2 `MATCH` for `find_any2`/`find_any3`/`find_any4` and
+# `find_any_of` with up to 16 needles, measured against the library's NEON
+# kernels.
 #
 # Not part of the library. It needs Linux on a CPU with SVE2 (CI's
 # `ubuntu-24.04-arm`: Neoverse N2 or V3, 128-bit vectors), or QEMU's

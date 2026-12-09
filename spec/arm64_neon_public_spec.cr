@@ -50,7 +50,7 @@ private module Arm64PublicSpecHelper
   end
 end
 
-describe "Wave 3a direct public SIMD.* NEON parity" do
+describe "direct public SIMD.* NEON parity" do
   describe "core + byte_search across sizes 0..257" do
     it "matches Scalar for find_byte, count_byte, first_non_ascii, xor!, and multi-needle searches" do
       Arm64PublicSpecHelper.backends.each do |backend|

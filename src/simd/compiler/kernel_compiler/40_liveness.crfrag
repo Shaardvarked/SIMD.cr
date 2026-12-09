@@ -15,10 +15,10 @@
     {% live_scalars = [] of Nil %}
     {% live_lits = [] of Nil %}
     {% sources = [] of Nil %}
-    # R66: interleaved sources with a live lane, role => lanes.
+    # Interleaved sources with a live lane, role => lanes.
     {% lane_roles = {} of Nil => Nil %}
     {% lane_table_prefix = "R66_LANES_#{name.id.stringify.upcase.id}_" %}
-    # R68: destinations written interleaved (store_lanes), role => planes,
+    # Destinations written interleaved (store_lanes), role => planes,
     # and every interleaved role read or written (the 3-lane index and the
     # NEON post-incremented pointers cover both).
     {% store_lane_roles = {} of Nil => Nil %}
@@ -38,7 +38,7 @@
         {% elsif node[:op] == "load" %}
           {% sources << node[:params][0] %}
         {% elsif node[:op] == "load_lane" %}
-          # R66: an interleaved source is one pointer operand for its lanes.
+          # An interleaved source is one pointer operand for its lanes.
           {% sources << node[:params][0] unless sources.includes?(node[:params][0]) %}
           {% lane_roles[node[:params][0]] = node[:params][2] %}
         {% elsif node[:op] == "store_lanes" %}
@@ -49,7 +49,7 @@
     {% ilv_roles = {} of Nil => Nil %}
     {% for role, count in lane_roles %}{% ilv_roles[role] = count %}{% end %}
     {% for role, count in store_lane_roles %}{% ilv_roles[role] = count %}{% end %}
-    # R70: the interleave layout, in one table. A block of an interleaved
+    # The interleave layout, in one table. A block of an interleaved
     # buffer with k lanes holds one 16-byte segment of each of its k planes,
     # in k chunks of 16 bytes: byte b of plane l's segment is byte
     # lane_bytes[k][l][b] of the block (element b // element_bytes of the
@@ -115,7 +115,7 @@
         {% end %}
       {% end %}
     {% end %}
-    # R65: saturating stores share one limit constant, so they must all write
+    # Saturating stores share one limit constant, so they must all write
     # one type; checked before register allocation so scalar_only enforces it.
     {% narrow_dst = nil %}
     {% for node in nodes %}

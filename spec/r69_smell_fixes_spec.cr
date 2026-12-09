@@ -1,15 +1,15 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R69: fixes found by the checkpoint 73 code smell pass.
-#  - The R42 linear fold rebuilt every surviving node from a fixed key list
-#    that predates R61, so a folded graph lost each narrow load's :storage
-#    and read the narrow source at full width (wrong results on every tier,
-#    and a read past the end of the source). Each graph below folds
-#    (add_wrap then sub_wrap of the same value) over narrow sources; every
-#    kernel, the scalar projection included, is checked against a plain
-#    Crystal loop, with high padding past each source so a read past the end
-#    shows up as a wrong value.
+# Fixes found by a code smell pass.
+#  - The linear fold (fold_linear) rebuilt every surviving node from a fixed
+#    key list that predates mixed-width graphs, so a folded graph lost each
+#    narrow load's :storage and read the narrow source at full width (wrong
+#    results on every tier, and a read past the end of the source). Each
+#    graph below folds (add_wrap then sub_wrap of the same value) over narrow
+#    sources; every kernel, the scalar projection included, is checked
+#    against a plain Crystal loop, with high padding past each source so a
+#    read past the end shows up as a wrong value.
 #  - Packed-store, plain-store and reduction families listed the slice types
 #    they length-check by name and left out Slice(UInt8), which a 16- or
 #    32-bit graph accepts as a narrow source; the packed overlap check also
@@ -158,7 +158,7 @@ module R69
 end
 
 {% if flag?(:x86_64) %}
-  describe "R69 linear fold keeps narrow loads narrow" do
+  describe "linear fold keeps narrow loads narrow" do
     it "f16: (x + y - y) * y over a Bytes source matches a plain loop on every kernel" do
       rng = Random.new(69)
       R69::LENGTHS.each do |n|
@@ -230,7 +230,7 @@ end
   end
 {% end %}
 
-describe "R69 families length-check Slice(UInt8) sources" do
+describe "families length-check Slice(UInt8) sources" do
   it "rejects a short Slice(UInt8) source in packed, store and reduction families" do
     n = 64
     a = Slice(UInt16).new(n) { |i| i.to_u16 }

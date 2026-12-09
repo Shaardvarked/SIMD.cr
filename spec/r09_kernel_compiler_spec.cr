@@ -94,7 +94,7 @@ private def r09_fixture_word(n : Int32, offset : Int32, seed = 20261012_u32) : S
   backing[offset, n]
 end
 
-describe "R09 unified UInt16 kernel compiler" do
+describe "unified UInt16 kernel compiler" do
   {% if flag?(:x86_64) %}
     it "matches an independent oracle for G1/G2/AND/XOR, offsets, word vector boundaries and tails" do
       modes = [:union, :reordered, :arithmetic, :and, :xor]
@@ -208,7 +208,7 @@ describe "R09 unified UInt16 kernel compiler" do
       end
     end
 
-    it "retains R05-B native packed selection alongside old byte and new word kernels" do
+    it "retains native packed-mask selection alongside old byte and new word kernels" do
       input = Bytes.new(65) { |i| ((i * 37 + 17) & 255).to_u8 }
       yes = Bytes.new(input.size, 7_u8)
       no = Bytes.new(input.size, 237_u8)

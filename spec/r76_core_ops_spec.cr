@@ -2,8 +2,8 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "file_utils"
 
-# R76: DSL Ergonomics Wave 3 — Pillar 6 (bit_and_not, neg_wrap, abs_wrap)
-# and Redline #3 (mask_xor in float_kernel_compiler).
+# The DSL ops bit_and_not, neg_wrap and abs_wrap, and mask_xor in float
+# graphs (float_kernel_compiler).
 module R76Kernels
   # --- bit_and_not (a & ~b, non-commutative) across all 6 integer types ---
   SIMD::KernelCompiler.compile_family :u8_bit_and_not,
@@ -200,7 +200,7 @@ module R76Kernels
     store(:dst, s2)
   end
 
-  # --- Redline #3: mask_xor in float_kernel_compiler (Float32 & Float64) ---
+  # --- mask_xor in float_kernel_compiler (Float32 & Float64) ---
   SIMD::KernelCompiler.compile_family :f32_mask_xor_choose,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)},
     masked_tail: 1,
@@ -289,7 +289,7 @@ end
 
 private R76_LENGTHS = [0, 1, 3, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129]
 
-describe "R76 DSL Ergonomics Wave 3 (Pillar 6 Core Ops + Redline #3 Float mask_xor)" do
+describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
   describe "bit_and_not(a, b) = a & ~b" do
     it "computes non-commutative a & ~b accurately for UInt8 across all tiers" do
       R76_LENGTHS.each do |n|
@@ -605,7 +605,7 @@ describe "R76 DSL Ergonomics Wave 3 (Pillar 6 Core Ops + Redline #3 Float mask_x
     end
   end
 
-  describe "Redline #3: mask_xor in float_kernel_compiler" do
+  describe "mask_xor in float_kernel_compiler" do
     it "computes Float32 mask_xor in choose and count_match across all tiers including NaN" do
       R76_LENGTHS.each do |n|
         a = Slice(Float32).new(n) do |i|

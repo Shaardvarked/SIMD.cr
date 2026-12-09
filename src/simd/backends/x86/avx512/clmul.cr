@@ -2,7 +2,7 @@
 # backends/x86/clmul.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::CLMUL
-  # --- Batch prefix_xor (R2: vpunpcklqdq / punpcklqdq, R6: clobbers + vzeroupper) ---
+  # --- Batch prefix_xor (vpunpcklqdq / punpcklqdq lane merge; full clobbers + vzeroupper) ---
 
   @[TargetFeature("+avx512f,+avx512dq,+avx512vl,+vpclmulqdq")]
   def self.prefix_xor_avx512(dst : Pointer(UInt64), src : Pointer(UInt64), len : Int32) : Nil

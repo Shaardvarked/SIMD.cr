@@ -3,7 +3,7 @@
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Base64
   # =========================================================================
-  # AVX2 Encode (24B -> 32B, R9 dual 16B load under src_idx + 28 <= src_len)
+  # AVX2 Encode (24B -> 32B, dual 16B load under src_idx + 28 <= src_len)
   # =========================================================================
 
   @[TargetFeature("+avx2")]

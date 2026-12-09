@@ -53,7 +53,7 @@ end
   end
 {% end %}
 
-describe "R08 explicit ABI, lowering alternatives and mask operations" do
+describe "explicit ABI, lowering alternatives and mask operations" do
   {% if flag?(:x86_64) %}
     it "compares against an enumerated oracle for both ISAs over tails, alignments and range shapes" do
       modes = [:or, :reordered, :saturating, :exclude, :xor, :and, :same_xor, :dead]
@@ -87,7 +87,7 @@ describe "R08 explicit ABI, lowering alternatives and mask operations" do
       end
     end
 
-    it "reproduces the R06 single-range and packed outputs in both native lowerings" do
+    it "reproduces the single-range select and packed outputs in both native lowerings" do
       [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 257, 4096].each do |n|
         [{0_u8, 0_u8}, {0_u8, 255_u8}, {17_u8, 190_u8}, {200_u8, 200_u8}].each do |(low, high)|
           input = Bytes.new(n) { |i| ((i * 67 + 13) & 255).to_u8 }

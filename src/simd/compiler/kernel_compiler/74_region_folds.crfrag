@@ -62,7 +62,7 @@
         # offset / 4 and offset << 14.
         {% body += "\nmovq @offset@, @widen_chunk@\nshrq $$2, @widen_chunk@\nsubq @widen_chunk@, @widen_sum@\nshlq $$16, @widen_chunk@\nsubq @widen_chunk@, @widen_sum@" %}
       {% elsif element_kind == :i8 %}
-        # R58: each of the offset bytes was biased by +128: subtract offset << 7.
+        # Each of the offset bytes was biased by +128: subtract offset << 7.
         {% body += "\nmovq @offset@, @widen_chunk@\nshlq $$7, @widen_chunk@\nsubq @widen_chunk@, @widen_sum@" %}
       {% elsif element_kind == :i32 %}
         # Each of the offset / 4 dwords was biased by +2^31: subtract offset << 29.

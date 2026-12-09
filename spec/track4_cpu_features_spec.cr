@@ -10,7 +10,7 @@ module SIMD::CPU
   end
 end
 
-describe "SIMD::CPU Track 4 features" do
+describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
   all_x86 = SIMD::CPU::Feature::SSE2 |
             SIMD::CPU::Feature::SSSE3 |
             SIMD::CPU::Feature::SSE41 |
@@ -88,7 +88,7 @@ describe "SIMD::CPU Track 4 features" do
     SIMD::CPU::Feature::FP16.value.should eq(SIMD::CPU::Feature::AVX512FP16.value << 1)
     SIMD::CPU::Feature::BF16.value.should eq(SIMD::CPU::Feature::FP16.value << 1)
 
-    # Verify both Crystal's underscored `f16_c?` and the explicit `f16c?` alias (R1).
+    # Verify both Crystal's underscored `f16_c?` and the explicit `f16c?` alias.
     SIMD::CPU::Feature::F16C.f16_c?.should be_true
     SIMD::CPU::Feature::F16C.f16c?.should be_true
     SIMD::CPU::Feature::None.f16_c?.should be_false
@@ -119,7 +119,7 @@ describe "SIMD::CPU Track 4 features" do
     SIMD::CPU.f16c_avx2?.should eq(feats.f16c? && feats.avx2?)
     SIMD::CPU.f16c_fma?.should eq(feats.f16c? && SIMD::CPU.fma?)
     SIMD::CPU.avx512_bf16?.should eq(feats.avx512_bf16? && SIMD::CPU.avx512?)
-    # Forward-looking Wave 1 detection (A1): explicitly exercise avx512_fp16? and arm_fp16?.
+    # Detection for the FP16 arithmetic kernels: explicitly exercise avx512_fp16? and arm_fp16?.
     SIMD::CPU.avx512_fp16?.should eq(feats.avx512_fp16? && SIMD::CPU.avx512?)
     SIMD::CPU.arm_fp16?.should eq(feats.fp16? && feats.neon?)
     SIMD::CPU.arm_bf16?.should eq(feats.bf16? && feats.neon?)
@@ -198,7 +198,7 @@ describe "SIMD::CPU Track 4 features" do
     {% end %}
   end
 
-  it "handles Track 4 tokens and cascading rules in apply_disabled" do
+  it "handles F16C, FP16 and BF16 tokens and cascading rules in apply_disabled" do
     # Empty or nil setting leaves features unchanged.
     SIMD::CPU._track4_spec_apply_disabled(all_x86, nil).should eq(all_x86)
     SIMD::CPU._track4_spec_apply_disabled(all_x86, "").should eq(all_x86)
@@ -284,7 +284,7 @@ describe "SIMD::CPU Track 4 features" do
       arm_res.neon?.should be_true
     end
 
-    # Extended AVX512POPCNT aliases clear AVX512POPCNT without clearing AVX512 or Track 4 flags.
+    # Extended AVX512POPCNT aliases clear AVX512POPCNT without clearing AVX512 or the F16C, FP16 and BF16 flags.
     {"avx512vpopcntdq", "avx512_vpopcntdq", "avx512bitalg", "avx512_bitalg", " AVX512VPOPCNTDQ "}.each do |token|
       res = SIMD::CPU._track4_spec_apply_disabled(all_x86, token)
       res.avx512_popcnt?.should be_false
@@ -357,7 +357,7 @@ describe "SIMD::CPU Track 4 features" do
   end
 
   if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-    it "honors Track 4 SIMD_DISABLE_FEATURES tokens in subprocesses" do
+    it "honors F16C, FP16 and BF16 SIMD_DISABLE_FEATURES tokens in subprocesses" do
       repo_root = File.expand_path("..", __DIR__)
       src_path = File.join(repo_root, "src")
       tmp_dir = ENV["TMPDIR"]? || Dir.tempdir

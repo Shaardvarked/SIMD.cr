@@ -40,7 +40,7 @@
         {{block.body}}
       end
       {% if use_avx512 %}
-        # R49: Auto runs the AVX-512 kernel where AVX2 would run, the CPU has
+        # Auto runs the AVX-512 kernel where AVX2 would run, the CPU has
         # AVX-512 F/BW/DQ/VL and the rule above holds; explicit AVX2 stays AVX2.
         SIMD::KernelCompiler.compile {{avx512_name}}, :avx512, trace: {{tier_trace}}, params: {{params}}, element_type: {{element_type}}{% if int_avx512 %},
           range_lowering: {{range_lowering}}, fold_linear: {{fold_linear}}{% end %}, masked_tail: {{masked_tail}}, visibility: {{tier_vis}}, fuse_fma: {{fuse_fma}} do
@@ -137,7 +137,7 @@
       # kernel call. The checks above stay here, outside both copies: a
       # validator called from two places is no longer inlined. Both calls
       # pass every argument positionally: Crystal inlines a @[NoInline]
-      # method at a call with named or defaulted arguments (D8).
+      # method at a call with named or defaulted arguments.
       return _simd_{{name.id}}_traced({{call_args.id}}, backend) if SIMD::CPU.trace?
       _simd_{{name.id}}_by_tier({{call_args.id}}, backend) { }
     end
@@ -165,7 +165,7 @@
     # only. A yielding method is always inlined.
     private def self._simd_{{name.id}}_by_tier({% for param, type in params %}{{param.id}} : {{type}}, {% end %}backend : SIMD::Backend, &) : {{ret_type.id}}
       {% if flag?(:x86_64) && (match_early > 0 || (byte_mixed && use_vnni)) %}
-        # R59: routes below two vector widths, where the general selection
+        # Routes below two vector widths, where the general selection
         # below would run the scalar projection or SSE2. Auto only: explicit
         # AVX512 runs these kernels at every length below, and no other
         # explicit request reaches their tier.
@@ -183,19 +183,19 @@
           {% end %}
         end
       {% end %}
-      # R49, R56: Auto's AVX-512 upper bound, a speed policy that explicit
+      # Auto's AVX-512 upper bound, a speed policy that explicit
       # requests skip (docs/PLAN.md D4).
       {% avx512_bound = avx512_always ? "" : " && (!backend.auto? || #{n_expr.id} <= " + (avx512_bytes > 0 ? "#{avx512_bytes // bytes_per_element}" : "SIMD::CPU.l1d_bytes // #{bytes_per_element}") + ")" %}
       {% if flag?(:x86_64) && float_family && uses_fma %}
-        # R57: the scalar projection of mul_add_float calls libm's fma when
+        # The scalar projection of mul_add_float calls libm's fma when
         # it is built without FMA (about 2 ns an element), so Auto sends
         # reductions from one element and stores from three to the FMA
         # kernels (1.5-4x there); a one- or two-element store is faster in
-        # the scalar projection (docs/R57-FMA.md).
+        # the scalar projection.
         {% fma_min = stores == 0 ? 1 : 3 %}
         _simd_selected = backend.auto? && SIMD::CPU.fma? && {{n_expr.id}} >= {{fma_min}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% elsif flag?(:x86_64) && float_family && use_avx512 && float_early > 0 %}
-        # R56: short inputs go to the AVX-512 kernel through the AVX2 branch.
+        # Short inputs go to the AVX-512 kernel through the AVX2 branch.
         _simd_selected = backend.auto? && SIMD::CPU.avx512? && {{n_expr.id}} >= {{float_early}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% elsif flag?(:x86_64) && sparse_lanes %}
         _simd_selected = backend.auto? ? SIMD::Backend::Scalar : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
@@ -231,8 +231,8 @@
         # Auto (tier 4), AVX2 (tier 3) and AVX512 (tier 4). Validation checked
         # only what the tier requires (AVX512: AVX-512 F/BW/DQ/VL), so each
         # kernel's own requirement is checked here: the AVX-512 VNNI kernel
-        # needs AVX512-VNNI (N1), a counting AVX-512 kernel's popcntq needs
-        # POPCNT (R4), and the AVX-VNNI kernel AVX-VNNI, a tier-3 feature.
+        # needs AVX512-VNNI, a counting AVX-512 kernel's popcntq needs
+        # POPCNT, and the AVX-VNNI kernel AVX-VNNI, a tier-3 feature.
         {% if use_vnni %}
           when .avx2?
             if SIMD::CPU.tier(backend) >= 4 && SIMD::CPU.avx512_vnni? && (!backend.auto? || {{n_expr.id}} >= {{vnni_zmm_min}})
@@ -240,7 +240,7 @@
               {{avx512_vnni_call}}({{call_args.id}})
             {% if byte_cut > 0 %}
             elsif backend.auto? && {{n_expr.id}} < {{byte_cut}}
-              # R59: a byte dot below 64 elements without AVX512-VNNI runs SSE2.
+              # A byte dot below 64 elements without AVX512-VNNI runs SSE2.
               {{sse_invoke.id}}
             {% end %}
             elsif SIMD::CPU.tier(backend) >= 4 && SIMD::CPU.avx512?
@@ -254,14 +254,14 @@
             end
         {% elsif use_avx512 %}
           when .avx2?
-            # R57: a graph with mul_add_float runs its FMA kernels only where
+            # A graph with mul_add_float runs its FMA kernels only where
             # SIMD::CPU.fma? holds (SIMD_DISABLE_FEATURES=fma removes both);
             # otherwise the scalar projection, which fuses the same way.
             {% if uses_fma %}
             if !SIMD::CPU.fma?
               {{scalar_call}}({{call_args.id}})
             els{% end %}{% if byte_cut > 0 %}if backend.auto? && {{n_expr.id}} < {{byte_cut}}
-              # R59: a byte reduction below 128 elements (a dot below 64) runs
+              # A byte reduction below 128 elements (a dot below 64) runs
               # SSE2, where the wider kernels leave long remainders.
               {{sse_invoke.id}}
             elsif SIMD::CPU.tier(backend) >= 4 && SIMD::CPU.avx512?{% else %}if SIMD::CPU.tier(backend) >= 4 && SIMD::CPU.avx512?{% end %}{% if avx512_popcnt %} && SIMD::CPU.popcnt?{% end %}{{avx512_bound.id}}
@@ -293,7 +293,7 @@
         {% end %}
       {% elsif flag?(:aarch64) %}
         # Auto (tier 2), NEON (tier 1) and SVE (tier 2). DotProd and I8MM are
-        # NEON's tier (D4), so every request here takes them where the CPU
+        # NEON's tier, so every request here takes them where the CPU
         # has them.
         {% if use_neon_dotprod %}
           when .neon?

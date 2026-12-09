@@ -1,10 +1,10 @@
-# Protected-page checks of Track 3 features:
-#   - Wave 2: SIMD.prefix_xor (out-of-place & in-place), SIMD.crc32c,
+# Protected-page checks of the CLMUL, UTF-8, Base64 and JSON kernels:
+#   - SIMD.prefix_xor (out-of-place & in-place), SIMD.crc32c,
 #     SIMD.gf2p8affine (out-of-place & in-place), SIMD.bit_reverse_bytes (out-of-place & in-place)
-#   - Wave 3: SIMD::UTF8.valid? (ASCII, valid multibyte, invalid UTF-8)
-#   - Wave 4: SIMD::Base64.encode / encode_urlsafe / decode / decode_urlsafe
-#     (padded & unpadded, tight-fit src & dst + canary tail checks per R8)
-#   - Wave 5: SIMD::JSON.index_structural (tight-fit src & dst + canary tail checks per R8)
+#   - SIMD::UTF8.valid? (ASCII, valid multibyte, invalid UTF-8)
+#   - SIMD::Base64.encode / encode_urlsafe / decode / decode_urlsafe
+#     (padded & unpadded, tight-fit src & dst + canary tail checks: nothing written past the output)
+#   - SIMD::JSON.index_structural (tight-fit src & dst + canary tail checks: nothing written past the output)
 #
 # All slices abut PROT_NONE on both :left and :right edges with 3 must-fault SIGSEGV controls.
 require "../src/simd"
@@ -159,7 +159,7 @@ require "../src/simd"
       u64_canary = 0xdead_beef_cafe_babe_u64
 
       lengths.each do |len|
-        # --- Wave 2: prefix_xor (UInt64 slices, count capped at 64 so 512 bytes fits easily) ---
+        # --- prefix_xor (UInt64 slices, count capped at 64 so 512 bytes fits easily) ---
         if len <= 68 || len >= 255
           u64_len = len <= 68 ? len : (len - 255 + 69)
           ref_u64 = make_u64s(u64_len)
@@ -188,7 +188,7 @@ require "../src/simd"
           end
         end
 
-        # --- Wave 2: crc32c, gf2p8affine, bit_reverse_bytes ---
+        # --- crc32c, gf2p8affine, bit_reverse_bytes ---
         raw = make_bytes(len, 17_u32)
         want_crc = SIMD.crc32c(raw, 0x1234_5678_u32, backend: SIMD::Backend::Scalar)
         want_aff = Bytes.new(len, 0_u8)
@@ -196,7 +196,7 @@ require "../src/simd"
         want_rev = Bytes.new(len, 0_u8)
         SIMD.bit_reverse_bytes(want_rev, raw, backend: SIMD::Backend::Scalar)
 
-        # --- Wave 3: UTF-8 (ASCII, valid multibyte, invalid) ---
+        # --- UTF-8 (ASCII, valid multibyte, invalid) ---
         ascii_bytes = Bytes.new(len) { |i| (0x20_u8 + (i % 95).to_u8) }
         utf8_valid = make_valid_utf8(len)
         utf8_invalid = make_valid_utf8(len)
@@ -205,7 +205,7 @@ require "../src/simd"
         end
         want_invalid = len == 0
 
-        # --- Wave 4: Base64 (std padded & unpadded, url padded & unpadded) ---
+        # --- Base64 (std padded & unpadded, url padded & unpadded) ---
         pad_enc_len = SIMD::Base64.encoded_size(len, padding: true)
         unpad_enc_len = SIMD::Base64.encoded_size(len, padding: false)
 
@@ -221,12 +221,12 @@ require "../src/simd"
         want_url_unpad = Bytes.new(unpad_enc_len, 0_u8)
         SIMD::Base64.encode_urlsafe(want_url_unpad, raw, padding: false, backend: SIMD::Backend::Scalar)
 
-        # --- Wave 5: JSON Stage-1 ---
+        # --- JSON Stage-1 ---
         json_src = make_json_bytes(len)
         want_json = SIMD::JSON.index_structural_copy(json_src, backend: SIMD::Backend::Scalar)
 
         {:left, :right}.each do |edge|
-          # 1. Wave 2 byte kernels
+          # 1. crc32c, gf2p8affine and bit_reverse_bytes byte kernels
           g_raw = a_src.slice(UInt8, len, edge)
           len.times { |i| g_raw[i] = raw[i] }
 
@@ -260,7 +260,7 @@ require "../src/simd"
             assertions += 1
           end
 
-          # 2. Wave 3 UTF-8
+          # 2. UTF-8
           g_ascii = a_src.slice(UInt8, len, edge)
           len.times { |i| g_ascii[i] = ascii_bytes[i] }
           backends.each do |backend|
@@ -282,7 +282,7 @@ require "../src/simd"
             assertions += 1
           end
 
-          # 3. Wave 4 Base64 encode & decode (symmetric tight-fit + canary tail across all 4 APIs)
+          # 3. Base64 encode & decode (symmetric tight-fit + canary tail across all 4 APIs)
           extra = 19
           g_b64_raw = a_src.slice(UInt8, len, edge)
           len.times { |i| g_b64_raw[i] = raw[i] }
@@ -413,7 +413,7 @@ require "../src/simd"
             assertions += 1
           end
 
-          # 4. Wave 5 JSON Stage-1 tight-fit + canary tail
+          # 4. JSON Stage-1 tight-fit + canary tail
           g_jsrc = a_src.slice(UInt8, len, edge)
           len.times { |i| g_jsrc[i] = json_src[i] }
           backends.each do |backend|

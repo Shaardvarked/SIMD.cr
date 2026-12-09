@@ -349,7 +349,7 @@ function generateIntGraph(idx, opts = {}) {
   // Ensure mask exists for mask-reduction terminals
   const needsMask = terminal === 'count_match' || terminal === 'any_match' || terminal === 'all_match' || terminal === 'first_match';
 
-  // RT7-03: Emit forced lookup64 / between at the end of the op loop so they feed the terminal directly (no DCE)
+  // Emit forced lookup64 / between at the end of the op loop so they feed the terminal directly (no DCE)
   if (opts.forceLookup64Vbmi) {
     usesLookup64 = true;
     const a = vecPool[vecPool.length - 1];
@@ -375,7 +375,8 @@ function generateIntGraph(idx, opts = {}) {
       pushVec(r);
     }
   }
-  // RT9-06: Emit forced Wave 3 ops after the numOps loop so every forced op feeds the terminal directly (0% DCE).
+  // Emit the forced shift, rotate, lzcnt and tzcnt ops (WAVE3_OPS) after the numOps loop so
+  // every forced op feeds the terminal directly (0% DCE).
   if (wave3Spec) {
     const a = vecPool[vecPool.length - 1];
     const b = vecPool.length >= 2 ? vecPool[vecPool.length - 2] : a;
@@ -684,7 +685,8 @@ function generateFloatGraph(idx, opts = {}) {
 
   hasMulFeedAddSub = hasLiveOp(lines, (_line, rhs) => NESTED_FMA_RE.test(rhs));
 
-  // Redline R7: skip direct :sse41 whenever fuse_fma: true or explicit FMA ops are present.
+  // An explicit backend is a ceiling and SSE4.1 has no FMA: skip direct :sse41 whenever
+  // fuse_fma: true or explicit FMA ops are present.
   const directSse41 = !(fuseFma || hasFma);
 
   return {
@@ -720,7 +722,7 @@ for (let i = 0; i < count; i++) {
   }
 }
 
-// RT6-05 / RT7-03: Deterministic live coverage quota when count >= 16
+// Deterministic live coverage quota when count >= 16
 if (count >= 16) {
   const isLookup64Vbmi = (g) =>
     g.family === 'int' && g.usesLookup64 && g.avx512Vbmi &&
@@ -757,7 +759,8 @@ if (count >= 16) {
   let hasWave3 = findProtected(isWave3Graph);
   let hasAvx512Cd = findProtected(isAvx512CdGraph);
   let hasAvx512Vbmi2 = findProtected(isAvx512Vbmi2Graph);
-  // RT10-L1: Pin one witness per individual Wave 3 op so allocSlot() never evicts a sole witness.
+  // Pin one witness per shift/rotate/lzcnt/tzcnt op (WAVE3_OPS) so allocSlot() never evicts a
+  // sole witness.
   WAVE3_OPS.forEach((op) => findProtected((g) => hasLiveNamedOp(g, op)));
 
   const allocSlot = () => {
@@ -791,7 +794,7 @@ if (count >= 16) {
     graphs[slot] = generateIntGraph(slot, {forceWave3: true});
   }
 
-  // RT9-06: Ensure all 9 Wave 3 ops + cd: true + vbmi2: true are live across the graph set.
+  // Ensure all 9 WAVE3_OPS + cd: true + vbmi2: true are live across the graph set.
   const missingWave3Ops = () => WAVE3_OPS.filter((op) => !graphs.some((g) => hasLiveNamedOp(g, op)));
   const needUnsignedOrVbmi2 = !graphs.some(isAvx512Vbmi2Graph) ||
     missingWave3Ops().some((op) => op !== 'sar_var');
@@ -893,7 +896,8 @@ function emitGraphCheck(g) {
     return res.join(', ');
   };
 
-  // Exact AVX-512 sub-feature runtime gate (Redline R7)
+  // Runtime gate on exactly the AVX-512 sub-features the graph uses, so direct :avx512
+  // never runs an instruction the CPU lacks
   const avx512Conds = ['@has_avx512'];
   if (g.avx512Vnni) avx512Conds.push('@has_avx512_vnni');
   if (g.avx512Vbmi) avx512Conds.push('@has_avx512_vbmi');

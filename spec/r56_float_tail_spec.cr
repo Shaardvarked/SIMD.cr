@@ -4,7 +4,7 @@ require "./support/register_poison"
 require "./support/canary_buffers"
 require "./support/guard_page"
 
-# R56: AVX-512 float kernels finish the elements after the last 128-byte
+# AVX-512 float kernels finish the elements after the last 128-byte
 # block in one masked block. Every float output kind (store, each converting
 # store, sum, dot, count), Float32 and Float64, converting loads, register and
 # memory accumulators: each kernel with masked_tail: 1 (tail at every length)
@@ -312,7 +312,7 @@ private macro storing(name, dst_type, args, slices)
 end
 
 {% if flag?(:x86_64) %}
-  describe "R56 AVX-512 float masked tails" do
+  describe "AVX-512 float masked tails" do
     reduction :count32, [s0, 25.0_f32, 200.0_f32], [Float32]
     reduction :count64, [s0, s1], [Float64, Float64]
     reduction :sum32, [s0], [Float32]
@@ -332,7 +332,7 @@ end
   end
 {% end %}
 
-describe "R56 float families" do
+describe "float families with AVX-512 masked tails" do
   it "Auto matches the Scalar backend bit for bit at every short length" do
     rng = Random.new(5656)
     R56::LENGTHS.each do |n|

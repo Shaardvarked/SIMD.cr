@@ -1,4 +1,5 @@
-// Protected-page guard runner for Track 2 (compress/expand + 64-bit/Wave 3 kernels),
+// Protected-page guard runner for compress/expand and the generated 64-bit integer, lzcnt,
+// tzcnt, variable-shift and rotate kernels,
 // with must-fault negative controls and full SIMD_DISABLE_FEATURES tier matrix.
 import fs from 'node:fs';
 import os from 'node:os';

@@ -26,7 +26,7 @@ require "./simd/backends/scalar/byte_search"
 {% end %}
 
 module SIMD
-  # :nodoc: Reports one Track 1 selection while a dispatch sink is installed
+  # :nodoc: Reports one `CPU.resolve` selection while a dispatch sink is installed
   # (docs/PLAN.md D8). An operation calls it as
   # `trace_resolve(op, n, backend, minimum) if CPU.trace?` after its argument
   # checks and early delegations, just before its own
@@ -151,7 +151,7 @@ module SIMD
 
   # :nodoc: Reports a selection for the tracers above: `"sse2"`, `"avx2"` or
   # `"neon"` by `selected`, the family `CPU.resolve` returned for the call,
-  # else `"scalar"`. No Track 1 kernel returns a processed count, so the
+  # else `"scalar"`. None of these kernels returns a processed count, so the
   # event has no `done`.
   @[NoInline]
   private def self.trace_resolved(op : String, n : Int32, backend : Backend, selected : Backend) : Nil
@@ -418,37 +418,37 @@ require "./simd/ops/variable_shift"
   require "./simd/backends/x86/variable_shift"
 {% end %}
 
-# R02/R03 portable integer building blocks (scalar/SSE2/AVX2).
+# Portable integer building blocks (scalar/SSE2/AVX2).
 require "./simd/ops/integer_helpers"
 {% if flag?(:x86_64) %}
   require "./simd/backends/x86/integer_helpers"
 {% end %}
 
-# P07 floating sign-bit operations and square root.
+# Floating sign-bit operations and square root.
 require "./simd/ops/float_extensions"
 {% if flag?(:x86_64) %}
   require "./simd/backends/x86/float_extensions"
 {% end %}
 
-# P08 deterministic IEEE floating extrema with signed-zero/NaN contracts.
+# Deterministic IEEE floating extrema with signed-zero/NaN contracts.
 require "./simd/ops/ordered_extrema"
 {% if flag?(:x86_64) %}
   require "./simd/backends/x86/ordered_extrema"
 {% end %}
 
-# P08 integer range clamp plus scalar-oracle widened 32-bit saturation.
+# Integer range clamp plus scalar-oracle widened 32-bit saturation.
 require "./simd/ops/range_arithmetic"
 {% if flag?(:x86_64) %}
   require "./simd/backends/x86/range_arithmetic"
 {% end %}
 
-# R04 buffer-composable fused search/classification/select primitive.
+# Buffer-composable fused search/classification/select primitive (`SIMD.select_byte_range`).
 {% if flag?(:x86_64) %}
   require "./simd/backends/x86/composition"
 {% end %}
 require "./simd/ops/composition"
 
-# Packed Boolean mask ABI and operations (R05).
+# Packed Boolean mask ABI and operations.
 require "./simd/ops/packed_masks"
 {% if flag?(:x86_64) %}
   require "./simd/backends/x86/packed_masks"
@@ -456,16 +456,17 @@ require "./simd/ops/packed_masks"
   require "./simd/backends/x86/packed_codec"
 {% end %}
 
-# Track 2 Wave 4: Branchless stream compaction & expansion (SIMD.compress / SIMD.expand).
+# Branchless stream compaction and expansion (SIMD.compress / SIMD.expand).
 require "./simd/compress"
 
-# Track 3: CLMUL/GFNI, UTF-8 validation, Base64 codec, and JSON Stage-1 structural indexer.
+# CLMUL/GFNI, UTF-8 validation, Base64 codec, and JSON Stage-1 structural indexer.
 require "./simd/clmul"
 require "./simd/utf8"
 require "./simd/base64"
 require "./simd/json"
 
-# Track 4: FP16/BF16 half-precision, SIMD::Math transcendentals, bit/byte distances, and SIMD::Complex.
+# FP16/BF16 half-precision, SIMD::Math transcendentals, bit/byte distances, SIMD::Complex,
+# norms, linear algebra and quantization.
 require "./simd/half_float"
 require "./simd/math"
 require "./simd/distances"

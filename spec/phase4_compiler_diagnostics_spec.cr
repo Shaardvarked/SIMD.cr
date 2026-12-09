@@ -68,12 +68,12 @@ private module Phase4DiagnosticProbe
   end
 end
 
-describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
-  it "emits structured compile-time diagnostics for P2-12, P2-13, and P2-14" do
+describe "compile-time diagnostics for malformed kernel definitions" do
+  it "emits a structured diagnostic for each malformed compile, compile_float and compile_family call" do
     isa = Phase4DiagnosticProbe::TARGET_ISA
 
     cases = [
-      # P2-12: compile(..., element_type: Float32) omitting a block
+      # compile(..., element_type: Float32) omitting a block
       {
         tag: "p2_12_float32_missing_block",
         src: <<-CR,
@@ -86,7 +86,7 @@ describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
         expected:  "SIMD kernel: expected a sequence of operations without block arguments",
         forbidden: "undefined macro method",
       },
-      # P2-12: compile(..., element_type: Float64) omitting a block
+      # compile(..., element_type: Float64) omitting a block
       {
         tag: "p2_12_float64_missing_block",
         src: <<-CR,
@@ -99,7 +99,7 @@ describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
         expected:  "SIMD kernel: expected a sequence of operations without block arguments",
         forbidden: "undefined macro method",
       },
-      # P2-12: compile(..., element_type: Float32) with block arguments
+      # compile(..., element_type: Float32) with block arguments
       {
         tag: "p2_12_float32_block_args",
         src: <<-CR,
@@ -115,7 +115,7 @@ describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
         expected:  "SIMD kernel: expected a sequence of operations without block arguments",
         forbidden: nil,
       },
-      # P2-12: compile(..., element_type: Float64) with block arguments
+      # compile(..., element_type: Float64) with block arguments
       {
         tag: "p2_12_float64_block_args",
         src: <<-CR,
@@ -131,7 +131,7 @@ describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
         expected:  "SIMD kernel: expected a sequence of operations without block arguments",
         forbidden: nil,
       },
-      # P2-13: compile_family int_mixed store_sat with non-symbol destination
+      # compile_family int_mixed store_sat with non-symbol destination
       {
         tag: "p2_13_store_sat_non_symbol_dest",
         src: <<-CR,
@@ -147,7 +147,7 @@ describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
         expected:  "SIMD family:",
         forbidden: "argument to []",
       },
-      # P2-14 (integer): negated unsigned literal 1_u8.-
+      # Integer graph: negated unsigned literal 1_u8.-
       {
         tag: "p2_14_int_negated_unsigned_literal",
         src: <<-CR,
@@ -164,7 +164,7 @@ describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
         expected:  "SIMD kernel:",
         forbidden: "undefined macro method",
       },
-      # P2-14 (float): negated unsigned literal 1_u8.-
+      # Float graph: negated unsigned literal 1_u8.-
       {
         tag: "p2_14_float_negated_unsigned_literal",
         src: <<-CR,
@@ -181,7 +181,7 @@ describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
         expected:  "SIMD float kernel:",
         forbidden: "undefined macro method",
       },
-      # P2-15: compile_family invalid parameter names (uppercase, numeric, hyphenated)
+      # compile_family invalid parameter names (uppercase, numeric, hyphenated)
       {
         tag: "p2_15_family_param_name_uppercase",
         src: <<-CR,
@@ -227,7 +227,7 @@ describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
         expected:  "SIMD family: invalid parameter name 'a-b'",
         forbidden: "undefined macro method",
       },
-      # P2-16: compile_family non-type AST nodes in params.values (even with explicit element_type)
+      # compile_family non-type AST nodes in params.values (even with explicit element_type)
       {
         tag: "p2_16_family_param_type_number",
         src: <<-CR,
@@ -288,7 +288,7 @@ describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
         expected:  "SIMD family: parameter 'input' must have a valid type",
         forbidden: "undefined macro method",
       },
-      # P2-17: compile_family unsupported explicit element_type
+      # compile_family unsupported explicit element_type
       {
         tag: "p2_17_family_element_type_unsupported_path",
         src: <<-CR,
@@ -334,7 +334,7 @@ describe "Phase 4 compiler diagnostics (P2-12, P2-13, P2-14)" do
         expected:  "SIMD family: unsupported element_type",
         forbidden: "undefined macro method",
       },
-      # P2-18: load(...) requires a SymbolLiteral source role
+      # load(...) requires a SymbolLiteral source role
       {
         tag: "p2_18_load_string_source",
         src: <<-CR,
@@ -444,7 +444,7 @@ private module Wave6QualifiedTypeKernels
   {% end %}
 end
 
-describe "Wave 6 P2 top-level ::-qualified type paths" do
+describe "top-level ::-qualified type paths" do
   it "accepts ::UInt8, ::Bytes, ::Slice(::Float32), ::Int32, ::Float64 in compile_family, compile, and compile_float" do
     in_u8 = Bytes[1, 2, 3, 255]
     dst_u8 = Bytes.new(4, 0_u8)

@@ -4,7 +4,7 @@ require "../src/simd/compiler"
 
 # Compile-time negative diagnostic coverage for `compile`, `compile_float`, and `compile_family`.
 #
-# Documented Exclusion (R3):
+# Documented exclusion:
 # The three horizontal-fold scratch checks at `src/simd/kernel_compiler/74_region_folds.crfrag:6`
 # ("sum horizontal scratch"), `:30` ("sum_widen horizontal scratch"), and `:103`
 # ("extremum horizontal scratch") are defensive unreachable invariants and are intentionally
@@ -402,7 +402,7 @@ describe "Compiler compile-time diagnostics coverage" do
       }
 
       {% if flag?(:x86_64) %}
-        # Row 10: Pressure exhaustion - 50_hoist_invariants.crfrag:69, 195, 206 (R2, A2)
+        # Row 10: Pressure exhaustion - 50_hoist_invariants.crfrag:69, 195, 206
         cases << {
           tag: "pressure_hoisted_11",
           src: <<-CR,
@@ -478,7 +478,7 @@ describe "Compiler compile-time diagnostics coverage" do
           expected: "distinct lookup64 tables",
         }
 
-        # Row 11: Pressure exhaustion - 54_alloc_fixed.crfrag:10, 18, 49 (R2)
+        # Row 11: Pressure exhaustion - 54_alloc_fixed.crfrag:10, 18, 49
         # 6 hoisted params (<= 10) + 2 distinct lookup64 tables (2 shared + 8 quarter regs = 10 shuf_consts)
         # => shuf_base = 6, shuf_consts occupies 6..15, so sum_acc = 16 >= 16.
         cases << {

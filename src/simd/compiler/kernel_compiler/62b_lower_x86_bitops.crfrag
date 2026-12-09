@@ -4,7 +4,7 @@
         # emits: (none)
 
         {% elsif op == "shl_var" || op == "shr_var" || op == "sar_var" %}
-          # Track 2 Wave 3: per-lane variable shifts (16/32/64-bit).
+          # Per-lane variable shifts (16/32/64-bit).
           {% if avx512 %}
             {% suffix = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : "w") %}
             {% base = op == "shl_var" ? "vpsllv" : (op == "shr_var" ? "vpsrlv" : "vpsrav") %}
@@ -35,7 +35,7 @@
             {% end %}
           {% end %}
         {% elsif op == "rotl_const" || op == "rotr_const" %}
-          # Track 2 Wave 3: constant-count bit rotates (16/32/64-bit).
+          # Constant-count bit rotates (16/32/64-bit).
           {% rot_w = element_bytes * 8 %}
           {% rot_amt = node[:params][0].to_i & (rot_w - 1) %}
           {% rot_inv = rot_w - rot_amt %}
@@ -62,18 +62,18 @@
             {% instructions << "#{sh2.id} $$#{rot_inv}, #{d.id}\npor #{s.id}, #{d.id}" %}
           {% end %}
         {% elsif op == "rotl_var" || op == "rotr_var" %}
-          # Track 2 Wave 3: per-lane variable rotates (16/32/64-bit).
+          # Per-lane variable rotates (16/32/64-bit).
           {% suffix = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : "w") %}
           {% if avx512 && element_bytes >= 4 %}
             {% opcode = (op == "rotl_var" ? "vprolv" : "vprorv") + suffix %}
             {% instructions << "#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
           {% elsif avx512 && vbmi2 && element_bytes == 2 %}
-            # R7: reuse: [0] ensures d != b, so copying a -> d never clobbers b.
+            # reuse: [0] ensures d != b, so copying a -> d never clobbers b.
             {% opcode = op == "rotl_var" ? "vpshldvw" : "vpshrdvw" %}
             {% instructions << "#{mov_a.id} #{a.id}, #{d.id}" unless d == a %}
             {% instructions << "#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
           {% elsif !avx512 && element_bytes == 2 %}
-            # R6: AVX2 16-bit 2-scratch doubled-word identity (scratch <= 2).
+            # AVX2 16-bit 2-scratch doubled-word identity (scratch <= 2).
             {% s1 = "#{prefix.id}#{scratch}" %}{% s2 = "#{prefix.id}#{scratch2}" %}{% z = "#{prefix.id}#{zero}" %}
             {% m15 = "#{prefix.id}#{shuf_regs["15,0,0,0,15,0,0,0,15,0,0,0,15,0,0,0"]}" %}
             {% if op == "rotl_var" %}
@@ -93,7 +93,7 @@
             {% instructions << "#{pand_op.id} #{m.id}, #{b.id}, #{s1.id}\n#{pxor_op.id} #{s2.id}, #{s2.id}, #{s2.id}\nvpsub#{suffix.id} #{b.id}, #{s2.id}, #{s2.id}\n#{pand_op.id} #{m.id}, #{s2.id}, #{s2.id}\n#{sh1.id} #{s1.id}, #{a.id}, #{s1.id}\n#{sh2.id} #{s2.id}, #{a.id}, #{d.id}\n#{por_op.id} #{s1.id}, #{d.id}, #{d.id}" %}
           {% end %}
         {% elsif op == "lzcnt" || op == "tzcnt" %}
-          # Track 2 Wave 3: lzcnt (vplzcntd/q on AVX-512CD, else exact bit-smear + popcount(~smeared))
+          # lzcnt (vplzcntd/q on AVX-512CD, else exact bit-smear + popcount(~smeared))
           # and tzcnt (popcount((~a) & (a - 1))).
           {% w = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
           {% if op == "lzcnt" && avx512 && cd && element_bytes >= 4 %}

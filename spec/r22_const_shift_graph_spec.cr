@@ -49,7 +49,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R22 constant-count shift graph compiler" do
+describe "constant-count shift graph compiler" do
   it "matches independent UInt32 logical-shift oracles for every x86 immediate boundary" do
     edges = [0_u32, 1_u32, 0x7fffffff_u32, 0x80000000_u32, UInt32::MAX, 0xdeadbeef_u32, 0x01020304_u32]
     [0, 1, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 257].each do |n|

@@ -2,8 +2,8 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "file_utils"
 
-# R77: DSL Ergonomics Wave 4 — Pillar 5 (Expression Sugar & Hash-IR Front-End)
-# with Redline #1 (15_desugar.crfrag + 18_scan.crfrag) and Redline #3 (float ^ -> mask_xor).
+# DSL expression sugar and the Hash-IR front end, with post-store ordering checks
+# (15_desugar.crfrag + 18_scan.crfrag) and float ^ lowered to mask_xor.
 module R77Kernels
   # --- Integer expression sugar: ASCII digit filter + auto-fused bit_and_not + nested choose ---
   SIMD::KernelCompiler.compile_family :u8_ascii_clean,
@@ -99,7 +99,7 @@ module R77Kernels
     sum_widen((a &+ b) & ~1)
   end
 
-  # --- Float32 expression sugar: +, -, *, /, unary -, comparisons, &, |, ^ (Redline #3 mask_xor), !m, ~m ---
+  # --- Float32 expression sugar: +, -, *, /, unary -, comparisons, &, |, ^ (lowered to mask_xor), !m, ~m ---
   SIMD::KernelCompiler.compile_family :f32_full_sugar,
     params: {dst: Slice(Float32), input: Slice(Float32), src_y: Slice(Float32), lo: Float32, hi: Float32},
     masked_tail: 1 do
@@ -144,7 +144,7 @@ module R77Kernels
     store(:dst, choose(!m, x * :gain + y, -x - y * 0.25))
   end
 
-  # --- DSL-RT-06: Multi-output stores and store + reduction with inline expressions ---
+  # --- Multi-output stores and store + reduction with inline expressions ---
   SIMD::KernelCompiler.compile_family :rt06_multi_store_sugar,
     params: {dst: Bytes, dst_b: Bytes, input: Bytes},
     masked_tail: 1,
@@ -163,7 +163,7 @@ module R77Kernels
     sum_widen(x &+ 2)
   end
 
-  # --- DSL-RT-09c: User variable named __simd_t_0 does not collide with internal desugar temps ---
+  # --- User variable named __simd_t_0 does not collide with internal desugar temps ---
   SIMD::KernelCompiler.compile_family :rt09c_user_temp_name,
     params: {dst: Bytes, input: Bytes},
     masked_tail: 1 do
@@ -209,7 +209,7 @@ end
 
 private R77_LENGTHS = [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 257]
 
-describe "R77 Pillar 5: Expression Sugar & Hash-IR Front-End" do
+describe "expression sugar and the Hash-IR front end" do
   describe "integer expression sugar & cross-backend parity" do
     it "evaluates u8_ascii_clean with (x >= '0') & (x <= '9'), x &- 48, and auto-fused x & ~:mask" do
       R77_LENGTHS.each do |n|
@@ -361,7 +361,7 @@ describe "R77 Pillar 5: Expression Sugar & Hash-IR Front-End" do
     end
   end
 
-  describe "float expression sugar & Redline #3 (mask_xor)" do
+  describe "float expression sugar & ^ as mask_xor" do
     it "evaluates f32_full_sugar (+, -, *, /, unary -, cmp, &, |, ^ -> mask_xor, !m, ~m)" do
       R77_LENGTHS.each do |n|
         x = Slice(Float32).new(n) { |i| ((i % 23) - 11).to_f32 * 0.5_f32 }
@@ -554,9 +554,9 @@ describe "R77 Pillar 5: Expression Sugar & Hash-IR Front-End" do
     end
   end
 
-  describe "DSL-RT-05 / DSL-RT-06 (+ Redline R1) / DSL-RT-09a/b/c regressions" do
+  describe "DSL red-team regressions" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-      it "DSL-RT-05: rejects vector operands in ! fusion (x & !y, !y & x, x & !0x0F)" do
+      it "rejects vector operands in ! fusion (x & !y, !y & x, x & !0x0F)" do
         ["x & !y", "!y & x", "x & !0x0F"].each do |expr|
           code = <<-CR
           require "simd/compiler"
@@ -575,7 +575,7 @@ describe "R77 Pillar 5: Expression Sugar & Hash-IR Front-End" do
       end
     end
 
-    it "DSL-RT-06: supports multi-output stores and store + reduction with inline expressions" do
+    it "supports multi-output stores and store + reduction with inline expressions" do
       R77_LENGTHS.each do |n|
         input = Bytes.new(n) { |i| ((i * 23 + 7) & 0xFF).to_u8 }
         exp_a = Bytes.new(n) { |i| input[i] &+ 1_u8 }
@@ -613,7 +613,7 @@ describe "R77 Pillar 5: Expression Sugar & Hash-IR Front-End" do
     end
 
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-      it "DSL-RT-06 + Redline R1: rejects post-store loads, user assignments, and choose implicit loads with ordering errors" do
+      it "rejects post-store loads, user assignments, and choose implicit loads with ordering errors" do
         probes = [
           {
             "post_store_load",
@@ -679,7 +679,7 @@ describe "R77 Pillar 5: Expression Sugar & Hash-IR Front-End" do
         end
       end
 
-      it "DSL-RT-09a: reports undefined virtual value before bitwise/mask resolution" do
+      it "reports undefined virtual value before bitwise/mask resolution" do
         ["(x == 0) & bogus", "bogus | (x == 0)"].each do |expr|
           code = <<-CR
           require "simd/compiler"
@@ -697,7 +697,7 @@ describe "R77 Pillar 5: Expression Sugar & Hash-IR Front-End" do
         end
       end
 
-      it "DSL-RT-09b: reports arity error for zero-arg known ops like load() &+ 1" do
+      it "reports arity error for zero-arg known ops like load() &+ 1" do
         code = <<-CR
         require "simd/compiler"
         module BadZeroArgLoad
@@ -712,7 +712,7 @@ describe "R77 Pillar 5: Expression Sugar & Hash-IR Front-End" do
       end
     end
 
-    it "DSL-RT-09c: allows user variable named __simd_t_0 without temp collision" do
+    it "allows user variable named __simd_t_0 without temp collision" do
       R77_LENGTHS.each do |n|
         input = Bytes.new(n) { |i| (i & 0xFF).to_u8 }
         expected = Bytes.new(n) { |i| input[i] &+ 1_u8 }
@@ -725,7 +725,7 @@ describe "R77 Pillar 5: Expression Sugar & Hash-IR Front-End" do
     end
 
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-      it "RT4-05: rejects user-written .simd_t_* string literals in compile, compile_float, and compile_family" do
+      it "rejects user-written .simd_t_* string literals in compile, compile_float, and compile_family" do
         probes = [
           {"compile_int_fast", <<-CR},
           require "simd/compiler"

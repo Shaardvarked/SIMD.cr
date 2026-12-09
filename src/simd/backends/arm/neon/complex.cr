@@ -1,4 +1,4 @@
-# Track 4 Wave 4: AArch64 NEON Interleaved Complex Arithmetic Kernels.
+# AArch64 NEON Interleaved Complex Arithmetic Kernels.
 #
 # Strictly uses AAPCS64 caller-saved v0-v7 registers.
 

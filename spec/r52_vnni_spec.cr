@@ -3,7 +3,7 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/guard_page"
 
-# R52: UInt8 dot products on vpdpbusd (AVX512-VNNI on zmm, AVX-VNNI on
+# UInt8 dot products on vpdpbusd (AVX512-VNNI on zmm, AVX-VNNI on
 # ymm). vpdpbusd multiplies unsigned bytes by signed bytes, so the kernels
 # feed it b - 128 and add 128 * sum(a) back; the dword accumulators are
 # folded into a qword sum every 8192 blocks. Inputs here cover the extremes
@@ -98,7 +98,7 @@ module R52
   end
 end
 
-describe "R52 VNNI byte dot products" do
+describe "VNNI byte dot products" do
   it "matches Scalar for every length, distribution and offset" do
     rng = Random.new(52)
     R52::LENGTHS.each do |n|

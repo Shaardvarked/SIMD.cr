@@ -1,4 +1,4 @@
-# R55 probe: prints what SIMD::CPU detected. Run natively in CI on Windows
+# CPU detection probe: prints what SIMD::CPU detected. Run natively in CI on Windows
 # (r15-native-win64) and Intel macOS (r55-native-macos-x64).
 require "../../../src/simd/core"
 

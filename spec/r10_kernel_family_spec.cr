@@ -10,7 +10,7 @@ module R10NegativeLengthProbe
   end
 end
 
-describe "R10 checked generated SIMD families" do
+describe "checked generated SIMD families" do
   it "runs UInt8 and UInt16 graphs through checked scalar, native and automatic paths" do
     [0, 1, 15, 16, 17, 31, 32, 33, 1025].each do |n|
       input = Bytes.new(n) { |i| ((i * 107) & 255).to_u8 }

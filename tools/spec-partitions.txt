@@ -59,47 +59,47 @@ r05-packed-masks spec/r05_packed_masks_spec.cr
 
 r06-kernel-compiler spec/r06_kernel_compiler_spec.cr
 
-# R07 composable predicates and allocator
+# Composable predicates and allocator
 r07-kernel-compiler spec/r07_kernel_compiler_spec.cr
 
-# R08 compiler foundations and semantic extensions
+# Compiler foundations and semantic extensions
 r08-kernel-compiler spec/r08_kernel_compiler_spec.cr
 
 # Branch integration: native packed selection coexists with generated graphs.
 r05b-r08-integration spec/r05b_r08_integration_spec.cr
 
-# R09 typed UInt16 and UInt8 arithmetic compiler, shared source regression.
+# Typed UInt16 and UInt8 arithmetic compiler, shared source regression.
 r09-kernel-compiler spec/r09_kernel_compiler_spec.cr
 
-# Post-R09 continued opt-in compiler, mask codec and signed vector contracts.
+# Opt-in compiler, mask codec and signed vector contracts.
 r10-kernel-family spec/r10_kernel_family_spec.cr
 r11-kernel-compiler spec/r11_kernel_compiler_spec.cr
 r12-packed-codec spec/r12_packed_codec_spec.cr
 r13-kernel-compiler spec/r13_kernel_compiler_spec.cr
 
-# R18-R20 packed UInt16 output, pure SSA optimizer and UInt32 compiler.
+# Packed UInt16 output, pure SSA optimizer and UInt32 compiler.
 r18-packed-generated spec/r18_packed_generated_spec.cr
 r19-kernel-optimizer spec/r19_kernel_optimizer_spec.cr
 r20-u32-compiler spec/r20_u32_kernel_compiler_spec.cr
 
-# R21-R23 opt-in x86 graph extension: signed dword, compile-time shifts,
+# Opt-in x86 graph extension: signed dword, compile-time shifts,
 # and canonical value numbering for reversed pure expressions.
 r21-i32-compiler spec/r21_i32_kernel_compiler_spec.cr
 r22-const-shifts spec/r22_const_shift_graph_spec.cr
 r23-commutative-cse spec/r23_commutative_cse_spec.cr
 
-# R24-R26 x86 graph reduction terminals and optional stores.
+# x86 graph reduction terminals and optional stores.
 r24-mask-reduction spec/r24_mask_reduction_spec.cr
 r25-wrapping-sum spec/r25_sum_reduction_spec.cr
 r26-flexible-output spec/r26_output_contract_spec.cr
 
-# R27-R30 x86-only macro graph extensions, each kept as its own release compile.
+# x86-only macro graph extensions, each kept as its own release compile.
 r27-unary-comparison spec/r27_unary_and_comparison_spec.cr
 r28-vector-extrema spec/r28_vector_extrema_spec.cr
 r29-relational-predicates spec/r29_relational_predicates_spec.cr
 r30-vector-clamp spec/r30_vector_clamp_spec.cr
 
-# R31-R33 generated integer multiplication, full-width sum, and AVX2 lowering.
+# Generated integer multiplication, full-width sum, and AVX2 lowering.
 r31-mul-widen-u8 spec/r31_mul_widen_u8_spec.cr
 r31-mul-widen-u16 spec/r31_mul_widen_u16_spec.cr
 r31-mul-widen-i16 spec/r31_mul_widen_i16_spec.cr

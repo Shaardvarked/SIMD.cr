@@ -1,4 +1,4 @@
-# x86-64 Track 1 byte-scan kernels for the AVX-512 tier: AVX-512 F, BW, DQ
+# x86-64 byte-scan kernels for the AVX-512 tier: AVX-512 F, BW, DQ
 # and VL, which `SIMD::CPU.avx512?` requires. Explicit `AVX512` runs them at
 # every length and `Auto` from `SIMD::AVX512_SCAN_MIN` bytes; below that, and
 # on a CPU without AVX-512, the AVX2 kernels run (src/simd.cr).

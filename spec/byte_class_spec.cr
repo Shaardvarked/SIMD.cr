@@ -39,7 +39,7 @@ private def deterministic_class_bytes(length : Int32, seed : Int32) : Bytes
   Bytes.new(length) { |i| ((i * 73 + seed * 29 + (i >> 2) * 11) & 255).to_u8 }
 end
 
-describe "P03-B2 scanner byte classes" do
+describe "scanner byte classes" do
   it "defines exact ASCII membership for every byte value" do
     CLASSES_P03B2.each do |byte_class|
       256.times do |value|

@@ -1,12 +1,12 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-# R41 16-bit sum_widen: each pmaddwd pair sum (in [-2^16, 2^16 - 2]) is made
+# 16-bit sum_widen: each pmaddwd pair sum (in [-2^16, 2^16 - 2]) is made
 # a positive dword by adding the ones register read as dwords (2^16 + 1), so
 # the separate pair-sum bias register is gone and the post-loop correction is
 # offset / 4 (UInt16) or offset / 4 + (offset << 14) (Int16). One fixed
-# register fewer moves each 16-bit vector-path boundary up by one graph
-# (docs/evidence/r41/allocator-trace.log). Expected values come from an
+# register fewer moves each 16-bit vector-path boundary up by one graph.
+# Expected values come from an
 # independent Int128 oracle, never from a generated method.
 module SIMD::X86::GeneratedFamily
   {% for type in [Int16, UInt16] %}
@@ -17,8 +17,8 @@ module SIMD::X86::GeneratedFamily
     end
   {% end %}
 
-  # {type, tag, K: the last graph that takes the vector path since R41, then
-  # the first that keeps the per-block fold}.
+  # {type, tag, K: the last graph that takes the vector path with the pair-sum bias,
+  # then the first that keeps the per-block fold}.
   {% for cfg in [{Int16, "i16", 12, 13}, {UInt16, "u16", 11, 12}] %}
     {% for side in [{"fit", cfg[2]}, {"edge", cfg[3]}] %}
       {% k = side[1] %}
@@ -82,7 +82,7 @@ private def r41_graph(a : T, b : T, k : Int32) : T forall T
 end
 
 {% for type in [Int16, UInt16] %}
-  describe "R41 {{type}} sum_widen with the ones register as pair-sum bias" do
+  describe "{{type}} sum_widen with the ones register as pair-sum bias" do
     it "matches the oracle at every length to 300, larger boundaries and three offsets" do
       R41_LENGTHS.each do |n|
         xs = Slice({{type}}).new(n + 3) { |i| r41_value({{type}}, i, 0x4141_i64) }
@@ -106,7 +106,7 @@ end
 {% end %}
 
 {% for cfg in [{Int16, "i16", 12, 13}, {UInt16, "u16", 11, 12}] %}
-  describe "R41 {{cfg[0]}} sum_widen on both sides of the moved vector-path boundary" do
+  describe "{{cfg[0]}} sum_widen on both sides of the moved vector-path boundary" do
     it "matches the oracle for the last graph that fits and the first that falls back" do
       [0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 129, 255, 257, 1025, 4097, 65_537].each do |n|
         {

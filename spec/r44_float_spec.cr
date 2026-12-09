@@ -3,7 +3,7 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/canary_buffers"
 
-# R44: Float32/Float64 graphs. Every family is checked on Scalar, SSE2,
+# Float32/Float64 graphs. Every family is checked on Scalar, SSE2,
 # AVX2 and Auto against an oracle written here element by element in the
 # documented order: element i is added to partial sum p[i % B] (B = 128
 # bytes of elements), then p[j] += p[j + h] for h = B/2 .. 1. Results must
@@ -134,7 +134,7 @@ module R44
 end
 
 macro r44_checks(t, suffix)
-  describe "R44 {{t}} generated float graphs" do
+  describe "{{t}} generated float graphs" do
     g = SIMD::X86::GeneratedFamily
     rng = Random.new(4400 + {{t == Float32 ? 32 : 64}})
 
@@ -246,7 +246,7 @@ end
 r44_checks Float32, f32
 r44_checks Float64, f64
 
-describe "R44 float family dispatch" do
+describe "float family dispatch" do
   it "compiles only scalar, SSE2 and AVX2 kernels" do
     g = SIMD::X86::GeneratedFamily
     g.responds_to?(:r44_sum_f32_scalar).should be_true

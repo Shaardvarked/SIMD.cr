@@ -1,4 +1,4 @@
-# Track 2 Wave 4: Branchless stream compaction (`SIMD.compress`, `SIMD.compress_copy`)
+# Branchless stream compaction (`SIMD.compress`, `SIMD.compress_copy`)
 # and expansion (`SIMD.expand`, `SIMD.expand_copy`) over all 10 primitive element types.
 #
 # Uses packed LSB-first Boolean masks (`mask : Bytes`, `ceil(n / 8)` bytes, canonical
@@ -55,9 +55,9 @@ module SIMD
   # is tier `AVX512`. Each ladder yields the suffix of the kernel it is about
   # to call; the plain-Crystal paths yield nothing. The kernels return the
   # selected or consumed count, not how many elements they handled, so no
-  # event carries `done` (D8). No kernel selects another inside it.
+  # event carries `done` (docs/PLAN.md D8). No kernel selects another inside it.
 
-  # R15: Safe popcount of packed mask bytes — never reads past `mask.size`.
+  # Popcount of packed mask bytes that never reads past `mask.size`.
   # `popcntq` where the CPU has POPCNT and `t` allows it; otherwise plain
   # Crystal, which `Scalar` and `SSE2` always run.
   private def self.count_mask_bits(mask : Bytes, t : Int32, &) : Int32
@@ -251,11 +251,11 @@ module SIMD
     {% raw_type = spec[1] %}
 
     # Compacts elements of `src` where the corresponding packed bit in `mask` is 1
-    # into `dst[0...selected]`. Leaves `dst[selected...]` strictly untouched (R8).
+    # into `dst[0...selected]`. Leaves `dst[selected...]` strictly untouched.
     # Exact in-place `dst.to_unsafe == src.to_unsafe` is supported; partial overlap raises.
     def self.compress(dst : Slice({{elem_type}}), src : Slice({{elem_type}}), mask : Bytes, *, backend : Backend = Backend::Auto) : Int32
       CPU.validate!(backend)
-      # R16: Atomic pre-write validation unconditionally before any empty? early return.
+      # All validation runs before anything is written and before the empty early return.
       validate_writable!(dst)
       validate_packed_mask!(mask, src.size)
       raise ArgumentError.new("destination must not overlap mask") if regions_overlap?(dst, mask)
@@ -284,10 +284,10 @@ module SIMD
 
     # Expands contiguous elements from `src` into `dst` positions where the corresponding
     # packed bit in `mask` is 1, deterministically writing `0` (`0.0`) to masked-off lanes.
-    # Rejects any overlap between `dst` and `src` or `mask` (R16).
+    # Rejects any overlap between `dst` and `src` or `mask`, before writing anything.
     def self.expand(dst : Slice({{elem_type}}), src : Slice({{elem_type}}), mask : Bytes, *, backend : Backend = Backend::Auto) : Int32
       CPU.validate!(backend)
-      # R16: Atomic pre-write validation unconditionally before any empty? early return.
+      # All validation runs before anything is written and before the empty early return.
       validate_writable!(dst)
       validate_packed_mask!(mask, dst.size)
       raise ArgumentError.new("destination must not overlap mask") if regions_overlap?(dst, mask)

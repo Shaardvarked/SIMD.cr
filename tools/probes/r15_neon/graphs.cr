@@ -1,4 +1,4 @@
-# R15 generated-NEON public-shape probe. Same typed graph language as x86;
+# Generated-NEON public-shape probe. Same typed graph language as x86;
 # a native ARM consumer instantiates these methods through opt-in compiler.
 require "../../../src/simd/compiler"
 

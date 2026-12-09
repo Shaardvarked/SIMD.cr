@@ -3,14 +3,14 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/canary_buffers"
 
-# R50: AVX-512 kernels for integer graphs. Every family below also gets an
+# AVX-512 kernels for integer graphs. Every family below also gets an
 # `_avx512` kernel (the AVX2 lowering on zmm registers, with native opmask
 # comparisons, `between`, counts, any/all/first and packed stores). The
 # spec calls that kernel directly, after zmm0-31 and k1 are filled with
 # all-ones, and requires the result and the destination to match the
 # family's Scalar projection exactly, as must the family on SSE2, AVX2 and
 # Auto. The Scalar projections are checked against independent oracles by
-# the R06-R46 specs.
+# the earlier integer graph specs.
 module SIMD::X86::GeneratedFamily
   macro r50_int(t, st, s, lt, gt, le, ge)
     # Arithmetic, bit logic, min/max/clamp, a store and a count.
@@ -219,7 +219,7 @@ module SIMD::X86::GeneratedFamily
     {% end %}
   {% end %}
 
-  # Register pressure: R40's largest graphs that keep the vector sum and
+  # Register pressure: the pressure-estimate spec's largest graphs that keep the vector sum and
   # the smallest that fall back to the per-block widening loop.
   {% for cfg in [{UInt32, "u32", 14, 14, true}, {Int32, "i32", 12, 13, false}, {Int16, "i16", 11, 12, false}, {UInt16, "u16", 10, 11, false}] %}
     {% type = cfg[0] %}{% tag = cfg[1] %}
@@ -319,7 +319,7 @@ module R50
   end
 end
 
-describe "R50 AVX-512 integer kernels" do
+describe "AVX-512 integer kernels" do
   {% for cfg in [{UInt8, "u8"}, {UInt16, "u16"}, {Int16, "i16"}, {UInt32, "u32"}, {Int32, "i32"}] %}
     {% t = cfg[0] %}{% s = cfg[1] %}
     it "matches Scalar for arithmetic, logic, min/max and clamp ({{t.id}})" do
@@ -490,7 +490,7 @@ describe "R50 AVX-512 integer kernels" do
     end
   end
 
-  it "RT4-17: rejects inverted bounds (lo > hi) in compile_family range_lowering: :minmax" do
+  it "rejects inverted bounds (lo > hi) in compile_family range_lowering: :minmax" do
     x = Bytes.new(32) { |i| (i * 8).to_u8! }
     y = Bytes.new(32, 1_u8)
     z = Bytes.new(32, 2_u8)

@@ -1,10 +1,10 @@
-# R08 opt-in test kernels. The two range lowerings have identical semantics.
+# Opt-in test kernels. The two range lowerings have identical semantics.
 # Explicit parameter declarations, including unused bound parameters, pin ABI.
 {% if flag?(:x86_64) %}
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
 
-    # R06-equivalent outputs, used for direct same-semantics lowering A/B.
+    # The single-range select and packed outputs again, to compare the two lowerings.
     SIMD::KernelCompiler.compile :r08_single_minmax, {{isa}},
       params: {dst: Bytes, input: Bytes, low: UInt8, high: UInt8, yes: Bytes, no: Bytes},
       range_lowering: :minmax do

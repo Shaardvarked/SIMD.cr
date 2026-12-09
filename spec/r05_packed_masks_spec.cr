@@ -12,7 +12,7 @@ private def r05_truth(input : Bytes, lo : UInt8, hi : UInt8) : {Bytes, Int32?}
   {output, first}
 end
 
-describe "R05 caller-owned packed Boolean masks" do
+describe "caller-owned packed Boolean masks" do
   it "packs byte-range predicates with LSB lane order and canonical zero padding" do
     [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 4096, 4099].each do |n|
       3.times do |offset|
@@ -147,7 +147,7 @@ describe "R05 caller-owned packed Boolean masks" do
     end
   end
 
-  it "rejects bad R05-B masks before writes on vector-sized buffers" do
+  it "rejects bad packed masks before writes on vector-sized buffers" do
     [16, 32, 33, 4097].each do |n|
       packed = Bytes.new((n + 7) // 8, 0_u8)
       yes = Bytes.new(n, 0x37_u8)

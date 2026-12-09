@@ -1,4 +1,4 @@
-# Track 4: x86-64 SIMD Linear Algebra Kernels (`axpy_f32/f64`, `gemv_f32/f64`, `gemm_f32/f64`).
+# x86-64 SIMD Linear Algebra Kernels (`axpy_f32/f64`, `gemv_f32/f64`, `gemm_f32/f64`).
 #
 # Provides AVX-512F+FMA, AVX2+FMA, AVX2, and SSE2 kernels for:
 # - AXPY: `y[i] = alpha * x[i] + y[i]`

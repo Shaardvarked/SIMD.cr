@@ -1,7 +1,7 @@
     # reads: element_bytes, element_kind, nodes, optimized
     # emits: nodes
 
-    # R42 linear folding. Wrapping add/sub is arithmetic modulo 2^bits, so
+    # Linear folding. Wrapping add/sub is arithmetic modulo 2^bits, so
     # every add_wrap/sub_wrap value is a linear combination of the non-add/sub
     # values ("leaves") it reads, with coefficients modulo 2^bits. Each value
     # that leaves an add/sub chain (read by any other operation, store or
@@ -104,7 +104,7 @@
               {% end %}
             {% end %}
             {% nid = new_nodes.size %}
-            # Copy every key (a narrow load's :storage, R61, among them) and
+            # Copy every key (a narrow load's :storage among them) and
             # replace only what the rewrite changes.
             {% rebuilt = {} of Nil => Nil %}
             {% for key, value in node %}{% rebuilt[key] = value %}{% end %}

@@ -4,7 +4,7 @@ require "./support/register_poison"
 require "./support/canary_buffers"
 require "./support/guard_page"
 
-# R66: interleaved sources read with load_lane(:source, lane, lanes), 2-4
+# Interleaved sources read with load_lane(:source, lane, lanes), 2-4
 # lanes. Every kernel below is compiled for :sse41, :avx2 and :avx512 (both
 # the default tail and masked_tail: 1, which a deinterleaving kernel turns
 # off) and must match its scalar projection in every destination and
@@ -64,7 +64,7 @@ module R66Kernels
       store(:dst, s)
     end
     # Three UInt16 lanes with a plain byte source and a truncated byte plane
-    # (SSE runs R63's two-block loop through the three-lane index).
+    # (SSE runs the two-blocks-per-iteration store loop through the three-lane index).
     g :mix3, {dst: Slice(UInt16), dst_lo: Bytes, input: Slice(UInt16), src_b: Bytes}, UInt16 do
       r = load_lane(:input, 0, 3)
       g = load_lane(:input, 1, 3)
@@ -207,7 +207,7 @@ private macro lanes(name, dests, sources)
 end
 
 {% if flag?(:x86_64) %}
-  describe "R66 deinterleaving kernels" do
+  describe "deinterleaving kernels" do
     lanes :rgb, [UInt8, UInt8, UInt8], [{UInt8, 3}]
     lanes :rgba, [UInt8, UInt8, UInt8, UInt8], [{UInt8, 4}]
     lanes :iq, [Int16, Int16, Int16], [{Int16, 2}]
@@ -260,7 +260,7 @@ end
   end
 {% end %}
 
-describe "R66 deinterleaving families" do
+describe "deinterleaving families" do
   it "Auto and each x86 backend match the Scalar backend" do
     rng = Random.new(660)
     backends = [SIMD::Backend::Auto]

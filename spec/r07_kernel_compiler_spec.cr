@@ -25,7 +25,7 @@ require "./support/compiler_fixtures/r07_lifetime_graphs"
   end
 {% end %}
 
-describe "R07 composed predicates and register ownership" do
+describe "composed predicates and register ownership" do
   {% if flag?(:x86_64) %}
     it "matches independently enumerated sets over boundaries, alignments and range shapes" do
       ranges = [

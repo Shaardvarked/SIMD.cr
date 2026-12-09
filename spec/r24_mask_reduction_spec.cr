@@ -38,7 +38,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R24 mask scalar reductions" do
+describe "mask scalar reductions" do
   it "matches independent count, any, all and first oracles" do
     [0, 1, 7, 15, 16, 17, 31, 32, 33, 127].each do |n|
       src = Bytes.new(n) { |i| (i &* 37 % 256).to_u8 }

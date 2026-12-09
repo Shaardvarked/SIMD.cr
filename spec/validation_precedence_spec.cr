@@ -8,9 +8,9 @@ require "./support/compiler_fixtures/r10_graphs"
 # argument error. One pair of examples per dispatch style, so a regression in
 # any single style is attributable:
 #
-#   A. Track 1 macro-generated op      (`define_numeric_operation`)
-#   B. Track 1 hand-written op         (`abs_wrapping`)
-#   C. Track 2-4 domain module         (`FP16.to_f32`)
+#   A. macro-generated `SIMD` op       (`define_numeric_operation`)
+#   B. hand-written `SIMD` op          (`abs_wrapping`)
+#   C. domain module                   (`FP16.to_f32`)
 #   D. generated `compile_family` dispatcher (`r10_byte_union`)
 private module ValidationPrecedence
   # Some tier is always unsupported: the x86-64 tiers and the AArch64 tiers
@@ -39,7 +39,7 @@ describe "validation precedence: unsupported backend before argument checks" do
     SIMD::CPU.supported?(SIMD::Backend::Auto).should be_true
   end
 
-  describe "style A: macro-generated Track 1 op (SIMD.add)" do
+  describe "style A: macro-generated SIMD op (SIMD.add)" do
     it "reports the unsupported backend instead of the length mismatch" do
       dst = Slice(Int32).new(4, 0)
       a = Slice(Int32).new(4, 0)
@@ -64,7 +64,7 @@ describe "validation precedence: unsupported backend before argument checks" do
     end
   end
 
-  describe "style B: hand-written Track 1 op (SIMD.abs_wrapping)" do
+  describe "style B: hand-written SIMD op (SIMD.abs_wrapping)" do
     it "reports the unsupported backend instead of the length mismatch" do
       dst = Slice(Int16).new(4, 0)
       src = Slice(Int16).new(3, 0)
@@ -88,7 +88,7 @@ describe "validation precedence: unsupported backend before argument checks" do
     end
   end
 
-  describe "style C: Track 2-4 domain module (SIMD::FP16.to_f32)" do
+  describe "style C: domain module (SIMD::FP16.to_f32)" do
     it "reports the unsupported backend instead of the length mismatch" do
       dst = Slice(Float32).new(4, 0.0_f32)
       src = Slice(UInt16).new(3, 0_u16)
@@ -140,9 +140,9 @@ describe "validation precedence: unsupported backend before argument checks" do
     end
   end
 
-  # Style C is backend-first by convention, not by construction: these two Track 2
+  # Style C is backend-first by convention, not by construction: these two
   # domains validated their buffers before the backend, so they are pinned too.
-  describe "style C: buffer-validating Track 2 domains (compress, Base64)" do
+  describe "style C: buffer-validating domains (compress, Base64)" do
     it "reports the unsupported backend instead of a read-only empty destination" do
       read_only = Slice(UInt32).new(0, 0_u32, read_only: true)
       empty = Slice(UInt32).new(0)

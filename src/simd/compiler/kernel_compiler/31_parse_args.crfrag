@@ -129,9 +129,9 @@
           {% inputs << id %}
         {% end %}
       {% end %}
-      # R58: signed bytes in a UInt8 graph feed only dot_widen, opposite an
+      # Signed bytes in a UInt8 graph feed only dot_widen, opposite an
       # unsigned operand; the signed one becomes the second input (b).
-      # R66: load_lane(:source, lane, lanes) reads plane `lane` of a source
+      # load_lane(:source, lane, lanes) reads plane `lane` of a source
       # holding `lanes`-element tuples, lanes * n elements long. The first
       # read of a source creates one node per lane (consecutive, so the
       # lowering loads and shuffles the whole group at once).

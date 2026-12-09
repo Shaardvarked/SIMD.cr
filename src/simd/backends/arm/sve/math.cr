@@ -7,8 +7,8 @@
 # constants and the same fused operations, so the two match bit for bit; the
 # last partial vector included, where NEON leaves 1-3 elements to libm.
 #
-# S1 measured SVE kernels for softmax's max, sub, sum and scale passes too, on
-# Neoverse N2 and V3 (128-bit SVE): none beat NEON, so they were dropped.
+# The SVE pilot also measured SVE kernels for softmax's max, sub, sum and scale
+# passes, on Neoverse N2 and V3 (128-bit SVE): none beat NEON, so they were dropped.
 #
 # Registers: z0-z6, z16-z31 and p0-p2. AAPCS64 preserves only the low 64
 # bits of v8-v15, which the kernel never touches; every z and p register it

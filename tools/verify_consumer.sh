@@ -54,7 +54,7 @@ raise "incorrect double division" unless float64_dst[64] == 3.0
 raise "incorrect string search" unless SIMD.find_byte("hello, simd world!", '!'.ord.to_u8) == 17
 raise "incorrect string miss" unless SIMD.find_byte("hello, simd world!", 'z'.ord.to_u8).nil?
 
-# Track 2 smoke: compress / expand
+# Smoke: compress / expand
 comp_src = Slice[10_u32, 20_u32, 30_u32, 40_u32]
 comp_mask = Bytes[0b0000_0101_u8]
 comp_out = Slice(UInt32).new(4, 0_u32)
@@ -64,7 +64,7 @@ exp_out = Slice(UInt32).new(4, 99_u32)
 raise "incorrect expand count" unless SIMD.expand(exp_out, comp_out[0, 2], comp_mask) == 2
 raise "incorrect expand values" unless exp_out[0] == 10_u32 && exp_out[1] == 0_u32 && exp_out[2] == 30_u32 && exp_out[3] == 0_u32
 
-# Track 3 smoke: CLMUL/CRC32C, UTF-8, Base64, JSON
+# Smoke: CLMUL/CRC32C, UTF-8, Base64, JSON
 lo, hi = SIMD.clmul64(0x3_u64, 0x5_u64)
 raise "incorrect clmul64" unless lo == 0xF_u64 && hi == 0_u64
 raise "incorrect crc32c" unless SIMD.crc32c("123456789") == 0xE3069283_u32
@@ -76,7 +76,7 @@ raise "incorrect base64 decode" unless SIMD::Base64.decode_to_bytes(b64) == "hel
 json_idx = SIMD::JSON.index_structural_copy(%({"a":1,"b":[true,false]}))
 raise "incorrect json structural count" unless json_idx.size > 0 && json_idx[0] == 0_u32
 
-# Track 4 smoke: FP16/BF16, Math, Distances, Complex
+# Smoke: FP16/BF16, Math, Distances, Complex
 f32_in = Slice[1.0_f32, -2.5_f32, 0.0_f32, 4.0_f32]
 fp16_buf = Slice(UInt16).new(4, 0_u16)
 f32_rt = Slice(Float32).new(4, 0.0_f32)

@@ -12,7 +12,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R30 vector-valued clamp" do
+describe "vector-valued clamp" do
   it "implements min(max(value, lower), upper), including inverted bounds" do
     [0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 33, 257].each do |n|
       src = Slice(Int32).new(n) { |i| [Int32::MIN, Int32::MAX, -44, 0, 15, 49, 101][i % 7] }

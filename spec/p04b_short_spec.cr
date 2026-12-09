@@ -1,9 +1,9 @@
 require "./spec_helper"
 
-# P04-B: 32..63 byte searches use two bounded overlapping YMM loads;
+# 32..63 byte searches use two bounded overlapping YMM loads;
 # the second load may overlap the first but must never change first-match
 # ordering or count an overlapping byte twice.
-describe "P04-B short AVX2 byte scans" do
+describe "short AVX2 byte scans" do
   {% if flag?(:x86_64) %}
     if SIMD::CPU.supported?(SIMD::Backend::AVX2)
       it "finds every position correctly across short-vector and block boundaries" do

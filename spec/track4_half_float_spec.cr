@@ -61,7 +61,7 @@ describe SIMD::FP16 do
     expected_f32 = Slice(Float32).new(65536, 0.0_f32)
     SIMD::FP16.to_f32(expected_f32, all_u16, backend: SIMD::Backend::Scalar)
 
-    # Spot-check key IEEE 754 binary16 values (R4: subnormal e = 113_u32).
+    # Spot-check key IEEE 754 binary16 values (subnormal e = 113_u32).
     SIMD::FP16.to_f32_scalar(0x0000_u16).unsafe_as(UInt32).should eq(0x0000_0000_u32) # +0.0
     SIMD::FP16.to_f32_scalar(0x8000_u16).unsafe_as(UInt32).should eq(0x8000_0000_u32) # -0.0
     SIMD::FP16.to_f32_scalar(0x0001_u16).unsafe_as(UInt32).should eq(0x3380_0000_u32) # 2^-24 (smallest +subnormal)
@@ -213,7 +213,7 @@ describe SIMD::FP16 do
     end
   end
 
-  it "enforces R16 validation on FP16 methods (negative length, mismatch, read-only, overlap, invalid backend)" do
+  it "validates FP16 methods before any write (negative length, mismatch, read-only, overlap, invalid backend)" do
     f_buf = Slice(Float32).new(16, 1.0_f32)
     h_buf = Slice(UInt16).new(16, 0x3C00_u16)
     neg_f = Slice(Float32).new(f_buf.to_unsafe, -1)
@@ -271,7 +271,7 @@ describe SIMD::BF16 do
     end
   end
 
-  it "enforces hardware-aligned FTZ on F32 subnormals, RNE ties, overflow, and NaN quieting across all backends (R5)" do
+  it "enforces hardware-aligned FTZ on F32 subnormals, RNE ties, overflow, and NaN quieting across all backends" do
     test_cases = [
       {0x0000_0000_u32, 0x0000_u16}, # +0.0
       {0x8000_0000_u32, 0x8000_u16}, # -0.0
@@ -313,7 +313,7 @@ describe SIMD::BF16 do
     end
   end
 
-  it "enforces hardware-aligned DAZ on BF16 subnormal inputs in dot_f32 across all backends (R5)" do
+  it "enforces hardware-aligned DAZ on BF16 subnormal inputs in dot_f32 across all backends" do
     # 35 elements: indices 0..31 run in the vector body of every kernel (32 lanes for
     # AVX-512BF16, 8 for AVX2/NEON, 4 for SSE2) and 32..34 in the scalar tail.
     n = 35
@@ -338,7 +338,7 @@ describe SIMD::BF16 do
     end
   end
 
-  it "keeps subnormal products in the scalar oracle and allows native BF16 dot instructions to flush them (R5)" do
+  it "keeps subnormal products in the scalar oracle and allows native BF16 dot instructions to flush them" do
     # 0x0080 (2^-126) * 0x3F00 (0.5) = 2^-127, a subnormal product. Index 0 of 32 lanes is in
     # every kernel's vector body. IEEE F32 accumulation keeps it; vdpbf16ps and bfdot flush it.
     n = 32
@@ -416,7 +416,7 @@ describe SIMD::BF16 do
     end
   end
 
-  it "enforces R16 validation on BF16 methods (negative length, mismatch, read-only, overlap, invalid backend)" do
+  it "validates BF16 methods before any write (negative length, mismatch, read-only, overlap, invalid backend)" do
     f_buf = Slice(Float32).new(16, 1.0_f32)
     b_buf = Slice(UInt16).new(16, 0x3F80_u16)
     neg_f = Slice(Float32).new(f_buf.to_unsafe, -1)
@@ -454,7 +454,7 @@ describe SIMD::BF16 do
   end
 end
 
-describe "P2-17: Direct scalar FP16 and BF16 conversion edge cases" do
+describe "direct scalar FP16 and BF16 conversion edge cases" do
   it "handles RNE ties, subnormals, overflow, -0.0, and NaN in SIMD::FP16.from_f32_scalar" do
     # Zeroes and sign preservation
     SIMD::FP16.from_f32_scalar(0.0_f32).should eq(0x0000_u16)

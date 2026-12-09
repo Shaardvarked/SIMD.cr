@@ -1,4 +1,4 @@
-# P07: SSE2/AVX2 floating-point square root and bitwise sign operations.
+# SSE2/AVX2 floating-point square root and bitwise sign operations.
 # Explicit pointer locals are required at optimized ASM call boundaries.
 module SIMD::X86::SSE2
   macro float_unary(name, type, lanes, suffix, sign_shift)
@@ -147,7 +147,7 @@ module SIMD::X86::AVX2
   float_copy_sign Float64, 2, vpsllq, 63
 end
 
-# P09: Float32 SSE2 negate/copy-sign kernels initialize a mask once, then
+# Float32 SSE2 negate/copy-sign kernels initialize a mask once, then
 # process complete blocks in one bounded ASM loop. AVX2 and Float64 stay
 # unchanged because whole-loop experiments did not win consistently.
 module SIMD::X86::SSE2

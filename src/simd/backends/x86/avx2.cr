@@ -155,7 +155,7 @@ module SIMD::X86::AVX2
   @[TargetFeature("+avx2")]
   def self.count_byte(input : Bytes, needle : UInt8) : Int32
     return SSE2.count_byte(input, needle) if input.size < WIDTH
-    # From 32 to 63 bytes the P04-B two-load POPCNT kernel stays faster.
+    # From 32 to 63 bytes the bounded two-load POPCNT kernel stays faster.
     return short_count_byte_popcnt(input, needle) if input.size < 64 && CPU.popcnt?
 
     # 128 bytes per step (label 1): four compares, each match -1, added and

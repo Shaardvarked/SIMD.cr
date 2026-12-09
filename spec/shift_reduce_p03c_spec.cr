@@ -1,7 +1,7 @@
 require "./spec_helper"
 
-# P03-C: uniform unsigned shifts and rotate-left (not per-lane variable shifts).
-describe "P03-C unsigned 32-bit shifts and rotations" do
+# Uniform unsigned shifts and rotate-left (not per-lane variable shifts).
+describe "unsigned 32-bit shifts and rotations" do
   it "matches scalar at every vector edge, including counts above lane width" do
     counts = [0_u32, 1_u32, 2_u32, 7_u32, 15_u32, 16_u32, 30_u32, 31_u32,
               32_u32, 33_u32, 63_u32, 64_u32, 255_u32, UInt32::MAX]
@@ -55,7 +55,7 @@ describe "P03-C unsigned 32-bit shifts and rotations" do
   end
 end
 
-describe "P03-C widened byte sum" do
+describe "widened byte sum" do
   it "matches scalar on empty, misaligned, tails and large extreme-value buffers" do
     [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255, 256, 257, 4096, 65537, 1_048_577].each do |length|
       [0_u8, 1_u8, 255_u8].each do |fill|

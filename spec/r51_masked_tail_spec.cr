@@ -4,7 +4,7 @@ require "./support/register_poison"
 require "./support/canary_buffers"
 require "./support/guard_page"
 
-# R51: AVX-512 integer kernels finish the last partial vector with masked
+# AVX-512 integer kernels finish the last partial vector with masked
 # loads and stores instead of the scalar loop. The families below force the
 # masked tail at every length (`masked_tail: 1`); the `_d` families keep the
 # measured minimums and the `_n` families turn it off. Inputs and
@@ -196,7 +196,7 @@ module R51
   end
 end
 
-describe "R51 AVX-512 masked tails" do
+describe "AVX-512 masked tails" do
   {% for cfg in [{UInt8, "u8"}, {UInt16, "u16"}, {Int16, "i16"}, {UInt32, "u32"}, {Int32, "i32"}] %}
     {% t = cfg[0] %}{% s = cfg[1] %}
     it "counts, sums and stores without touching elements past the end ({{t.id}})" do

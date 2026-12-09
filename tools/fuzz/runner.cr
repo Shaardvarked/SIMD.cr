@@ -120,7 +120,7 @@ module FuzzMacroGraphs
       end
     end
 
-    # RT6-03: Finite-only float generators (preserve -0.0, 0.0, and subnormals; omit NaN/±Inf).
+    # Finite-only float generators (preserve -0.0, 0.0, and subnormals; omit NaN/±Inf).
     def rand_f32_finite(n : Int32) : Slice(Float32)
       Slice(Float32).new(n) do |i|
         if i % 29 == 0
@@ -387,7 +387,7 @@ module FuzzMacroGraphs
           with_sentinel(UInt8, n, 0xA5_u8) { |d| assert_eq(k.g25_u8_high_pressure_direct_avx512(d, u8a, u8b) == r25 && d == ref_u8_hp, "g25 n=#{n} avx512") }
         end
 
-        # g26, g27, g28 (R61 mixed widths)
+        # g26, g27, g28 (mixed-width narrow loads)
         k.g26_mix_u16_sat(ref_u8, u8a, i8a, backend: sc)
         k.g27_mix_i32_trunc(ref_i16, i16a, u8a, i8a, u16a, backend: sc)
         k.g28_mix_i32_sat_i8(ref_i8, i16a, i8a, backend: sc)
@@ -407,7 +407,7 @@ module FuzzMacroGraphs
           with_sentinel(Int8, n, -99_i8) { |d| k.g28_mix_i32_sat_i8_direct_avx512(d, i16a, i8a); assert_eq(d == ref_i8, "g28 n=#{n} avx512") }
         end
 
-        # g29, g30, g31 (R65 multi-output)
+        # g29, g30, g31 (multi-output)
         r29_0 = Slice(UInt16).new(n); r29_1 = Slice(UInt16).new(n)
         k.g29_multi_out_2(r29_0, r29_1, u16a, u16b, backend: sc)
         r30_0 = Slice(UInt16).new(n); r30_1 = Bytes.new(n); r30_2 = Bytes.new(n)
@@ -444,7 +444,7 @@ module FuzzMacroGraphs
           with_sentinel(Int32, n, -987654321) { |q0| with_sentinel(Int32, n, -987654321) { |q1| with_sentinel(Int32, n, -987654321) { |q2| with_sentinel(Int32, n, -987654321) { |q3| assert_eq(k.g31_multi_out_4_sum_direct_avx512(q0, q1, q2, q3, i32a, i32b) == r31_s && q0 == r31_0 && q1 == r31_1 && q2 == r31_2 && q3 == r31_3, "g31 n=#{n} avx512") } } } }
         end
 
-        # g32, g33, g34, g35, g36 (R66 load_lane & R68 store_lanes)
+        # g32, g33, g34, g35, g36 (load_lane & store_lanes)
         r32_0 = Slice(Int16).new(n); r32_1 = Slice(Int16).new(n); r32_2 = Slice(Int16).new(n)
         k.g32_load_lane_2_i16(r32_0, r32_1, r32_2, i16_2, backend: sc)
         r33_0 = Bytes.new(n); r33_1 = Bytes.new(n); r33_2 = Bytes.new(n)
@@ -530,7 +530,7 @@ module FuzzMacroGraphs
           assert_eq(k.g40_f32_cmp_count_direct_avx512(f32a, f32b) == r40, "g40 n=#{n} avx512")
         end
 
-        # g41, g42 (FMA; RT6-03: finite-only buffers for sum_float + explicit NaN propagation check)
+        # g41, g42 (FMA; finite-only buffers for sum_float + explicit NaN propagation check)
         k.g41_f32_fma_chain(ref_f32, f32a, f32b, 1.375_f32, backend: sc)
         r42 = k.g42_f32_fma_sum(f32_fin_a, f32_fin_b, f32_fin_c, backend: sc)
         assert_eq(!r42.nan?, "g42 finite ref not NaN n=#{n}")
@@ -563,7 +563,7 @@ module FuzzMacroGraphs
           with_sentinel_f32(n) { |d| k.g43_f32_round_all_direct_avx512(d, f32a, f32b); assert_eq(same_slice?(d, ref_f32), "g43 n=#{n} avx512") }
         end
 
-        # g44, g45 (R48 conversions)
+        # g44, g45 (converting loads and stores)
         k.g44_f32_conv_pixel(ref_u8, u8a, i16a, 0.75_f32, backend: sc)
         k.g45_f32_conv_round_i32(ref_i32, f32a, f32b, backend: sc)
         @backends.each do |bk|
@@ -579,7 +579,7 @@ module FuzzMacroGraphs
           with_sentinel(Int32, n, -987654321) { |d| k.g45_f32_conv_round_i32_direct_avx512(d, f32a, f32b); assert_eq(d == ref_i32, "g45 n=#{n} avx512") }
         end
 
-        # g46, g47 (R72 rsqrt + high pressure)
+        # g46, g47 (rsqrt + high register pressure)
         k.g46_f32_rsqrt_norm(ref_f32, f32pos, f32b, backend: sc)
         ref_f32_hp = Slice(Float32).new(n)
         k.g47_f32_high_pressure(ref_f32_hp, f32pos, f32b, f32c, backend: sc)
@@ -596,7 +596,7 @@ module FuzzMacroGraphs
           with_sentinel_f32(n) { |d| k.g47_f32_high_pressure_direct_avx512(d, f32pos, f32b, f32c); assert_eq(same_slice?(d, ref_f32_hp), "g47 n=#{n} avx512") }
         end
 
-        # g48, g49, g50 (Float64; RT6-03: finite-only buffers for dot_float + explicit NaN propagation checks)
+        # g48, g49, g50 (Float64; finite-only buffers for dot_float + explicit NaN propagation checks)
         r48 = k.g48_f64_dot_cse(f64_fin_a, f64_fin_b, backend: sc)
         assert_eq(!r48.nan?, "g48 finite ref not NaN n=#{n}")
         k.g49_f64_fma_choose(ref_f64, f64a, f64b, -0.625_f64, backend: sc)
@@ -643,7 +643,7 @@ module FuzzMacroGraphs
         assert_eq(k.g51_u8_all_match_masks_direct_sse41(u8a, u8b) == r51, "g51 n=#{n} sse41") if @has_sse41
         assert_eq(k.g51_u8_all_match_masks_direct_avx512(u8a, u8b) == r51, "g51 n=#{n} avx512") if @has_avx512
 
-        # RT4-13: g51 explicit all-true full-scan and last-lane-false passes
+        # g51 explicit all-true full-scan and last-lane-false passes
         g51_all_b = Bytes.new(n) { |i| u8a[i] ^ 0x55_u8 }
         r51_all = k.g51_u8_all_match_masks(u8a, g51_all_b, backend: sc)
         assert_eq(r51_all, "g51 all-true ref n=#{n}")
@@ -699,7 +699,7 @@ module FuzzMacroGraphs
         assert_eq(k.g55_i32_cmp_all_match_direct_sse41(i32a, i32b) == r55, "g55 n=#{n} sse41") if @has_sse41
         assert_eq(k.g55_i32_cmp_all_match_direct_avx512(i32a, i32b) == r55, "g55 n=#{n} avx512") if @has_avx512
 
-        # RT4-13: g55 explicit all-true full-scan and last-lane-false passes
+        # g55 explicit all-true full-scan and last-lane-false passes
         g55_all_a = Slice(Int32).new(n) { |i| i % 7 == 0 ? 0 : (i32a[i] == 0 ? 1 : i32a[i]) }
         g55_all_b = Slice(Int32).new(n) { |i| i % 7 == 0 ? 42 : i32b[i] }
         r55_all = k.g55_i32_cmp_all_match(g55_all_a, g55_all_b, backend: sc)
@@ -773,7 +773,7 @@ module FuzzMacroGraphs
           with_sentinel_f64(n) { |d| k.g61_f64_edge_sqrt_rsqrt_div_direct_avx512(d, e64a, e64b); assert_eq(same_slice?(d, ref_f64), "g61 n=#{n} avx512") }
         end
 
-        # g62 (UInt8 R75 runtime scalars + inline integer/char literals)
+        # g62 (UInt8 runtime scalars + inline integer/char literals)
         k.g62_u8_r75_scalars_lits(ref_u8, u8a, 13_u8, 0xA5_u8, backend: sc)
         @backends.each { |bk| with_sentinel(UInt8, n, 0xA5_u8) { |d| k.g62_u8_r75_scalars_lits(d, u8a, 13_u8, 0xA5_u8, backend: bk); assert_eq(d == ref_u8, "g62 n=#{n} bk=#{bk}") } }
         if @has_sse41
@@ -783,13 +783,13 @@ module FuzzMacroGraphs
           with_sentinel(UInt8, n, 0xA5_u8) { |d| k.g62_u8_r75_scalars_lits_direct_avx512(d, u8a, 13_u8, 0xA5_u8); assert_eq(d == ref_u8, "g62 n=#{n} avx512") }
         end
 
-        # g63 (Int16 R75 signed runtime scalars + negative inline literals + sum_widen)
+        # g63 (Int16 signed runtime scalars + negative inline literals + sum_widen)
         r63 = k.g63_i16_r75_signed_lits(i16a, -4000_i16, 4000_i16, backend: sc)
         @backends.each { |bk| assert_eq(k.g63_i16_r75_signed_lits(i16a, -4000_i16, 4000_i16, backend: bk) == r63, "g63 n=#{n} bk=#{bk}") }
         assert_eq(k.g63_i16_r75_signed_lits_direct_sse41(i16a, -4000_i16, 4000_i16) == r63, "g63 n=#{n} sse41") if @has_sse41
         assert_eq(k.g63_i16_r75_signed_lits_direct_avx512(i16a, -4000_i16, 4000_i16) == r63, "g63 n=#{n} avx512") if @has_avx512
 
-        # g64 (Float32 R75 inline float literals including -0.0_f32 + runtime scalar)
+        # g64 (Float32 inline float literals including -0.0_f32 + runtime scalar)
         k.g64_f32_r75_lits_neg_zero(ref_f32, f32a, 1.25_f32, backend: sc)
         @backends.each { |bk| with_sentinel_f32(n) { |d| k.g64_f32_r75_lits_neg_zero(d, f32a, 1.25_f32, backend: bk); assert_eq(same_slice?(d, ref_f32), "g64 n=#{n} bk=#{bk}") } }
         if @has_sse41
@@ -799,7 +799,7 @@ module FuzzMacroGraphs
           with_sentinel_f32(n) { |d| k.g64_f32_r75_lits_neg_zero_direct_avx512(d, f32a, 1.25_f32); assert_eq(same_slice?(d, ref_f32), "g64 n=#{n} avx512") }
         end
 
-        # g65 (UInt32 R76 bit_and_not + neg_wrap + clamp)
+        # g65 (UInt32 bit_and_not + neg_wrap + clamp)
         ref_u32_65 = Slice(UInt32).new(n)
         k.g65_u32_r76_andnot_neg(ref_u32_65, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32, backend: sc)
         @backends.each { |bk| with_sentinel(UInt32, n, 0xDEAD_BEEF_u32) { |d| k.g65_u32_r76_andnot_neg(d, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32, backend: bk); assert_eq(d == ref_u32_65, "g65 n=#{n} bk=#{bk}") } }
@@ -810,7 +810,7 @@ module FuzzMacroGraphs
           with_sentinel(UInt32, n, 0xDEAD_BEEF_u32) { |d| k.g65_u32_r76_andnot_neg_direct_avx512(d, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32); assert_eq(d == ref_u32_65, "g65 n=#{n} avx512") }
         end
 
-        # g66 (Int32 R76 abs_wrap + neg_wrap + bit_and_not)
+        # g66 (Int32 abs_wrap + neg_wrap + bit_and_not)
         ref_i32_66 = Slice(Int32).new(n)
         k.g66_i32_r76_abs_neg_andnot(ref_i32_66, i32a, i32b, backend: sc)
         @backends.each { |bk| with_sentinel(Int32, n, -987654321) { |d| k.g66_i32_r76_abs_neg_andnot(d, i32a, i32b, backend: bk); assert_eq(d == ref_i32_66, "g66 n=#{n} bk=#{bk}") } }
@@ -821,7 +821,7 @@ module FuzzMacroGraphs
           with_sentinel(Int32, n, -987654321) { |d| k.g66_i32_r76_abs_neg_andnot_direct_avx512(d, i32a, i32b); assert_eq(d == ref_i32_66, "g66 n=#{n} avx512") }
         end
 
-        # g67 (Float64 R76 float mask_xor + choose)
+        # g67 (Float64 float mask_xor + choose)
         k.g67_f64_r76_mask_xor(ref_f64, f64a, f64b, backend: sc)
         @backends.each { |bk| with_sentinel_f64(n) { |d| k.g67_f64_r76_mask_xor(d, f64a, f64b, backend: bk); assert_eq(same_slice?(d, ref_f64), "g67 n=#{n} bk=#{bk}") } }
         if @has_sse41
@@ -831,7 +831,7 @@ module FuzzMacroGraphs
           with_sentinel_f64(n) { |d| k.g67_f64_r76_mask_xor_direct_avx512(d, f64a, f64b); assert_eq(same_slice?(d, ref_f64), "g67 n=#{n} avx512") }
         end
 
-        # g68 (UInt16 R77 expression sugar + a & ~b auto-fusion + multi-output + count_match)
+        # g68 (UInt16 expression sugar + a & ~b auto-fusion + multi-output + count_match)
         ref_u16_68a = Slice(UInt16).new(n)
         ref_u16_68b = Slice(UInt16).new(n)
         r68 = k.g68_u16_r77_sugar_multi_out(ref_u16_68a, ref_u16_68b, u16a, u16b, backend: sc)
@@ -860,25 +860,25 @@ module FuzzMacroGraphs
           end
         end
 
-        # g69 (Float32 R78 first_match)
+        # g69 (Float32 first_match)
         r69 = k.g69_f32_r78_first_match(f32a, f32b, 25.0_f32, backend: sc)
         @backends.each { |bk| assert_eq(k.g69_f32_r78_first_match(f32a, f32b, 25.0_f32, backend: bk) == r69, "g69 n=#{n} bk=#{bk}") }
         assert_eq(k.g69_f32_r78_first_match_direct_sse41(f32a, f32b, 25.0_f32) == r69, "g69 n=#{n} sse41") if @has_sse41
         assert_eq(k.g69_f32_r78_first_match_direct_avx512(f32a, f32b, 25.0_f32) == r69, "g69 n=#{n} avx512") if @has_avx512
 
-        # g70 (Float64 R78 all_match)
+        # g70 (Float64 all_match)
         r70 = k.g70_f64_r78_all_match(f64a, f64b, backend: sc)
         @backends.each { |bk| assert_eq(k.g70_f64_r78_all_match(f64a, f64b, backend: bk) == r70, "g70 n=#{n} bk=#{bk}") }
         assert_eq(k.g70_f64_r78_all_match_direct_sse41(f64a, f64b) == r70, "g70 n=#{n} sse41") if @has_sse41
         assert_eq(k.g70_f64_r78_all_match_direct_avx512(f64a, f64b) == r70, "g70 n=#{n} avx512") if @has_avx512
 
-        # g71 (Float32 R78 clamp + any_match)
+        # g71 (Float32 clamp + any_match)
         r71 = k.g71_f32_r78_clamp_any(f32a, 0.25_f32, 1.5_f32, backend: sc)
         @backends.each { |bk| assert_eq(k.g71_f32_r78_clamp_any(f32a, 0.25_f32, 1.5_f32, backend: bk) == r71, "g71 n=#{n} bk=#{bk}") }
         assert_eq(k.g71_f32_r78_clamp_any_direct_sse41(f32a, 0.25_f32, 1.5_f32) == r71, "g71 n=#{n} sse41") if @has_sse41
         assert_eq(k.g71_f32_r78_clamp_any_direct_avx512(f32a, 0.25_f32, 1.5_f32) == r71, "g71 n=#{n} avx512") if @has_avx512
 
-        # g72 (Float32 R78 opt-in fuse_fma: true + clamp + store; gate direct :avx512 on @has_avx512 && @has_fma)
+        # g72 (Float32 opt-in fuse_fma: true + clamp + store; gate direct :avx512 on @has_avx512 && @has_fma)
         k.g72_f32_r78_fuse_fma(ref_f32, f32a, f32b, f32c, backend: sc)
         @backends.each { |bk| with_sentinel_f32(n) { |d| k.g72_f32_r78_fuse_fma(d, f32a, f32b, f32c, backend: bk); assert_eq(same_slice?(d, ref_f32), "g72 n=#{n} bk=#{bk}") } }
         if @has_avx512 && @has_fma
@@ -912,7 +912,7 @@ module FuzzMacroGraphs
           assert_eq(k.g75_i8_all_match_direct_avx512(i8a, i8b) == r75, "g75 n=#{n} avx512")
         end
 
-        # RT6-04: g74 explicit all-false full-scan and last-lane-true passes
+        # g74 explicit all-false full-scan and last-lane-true passes
         g74_a = Slice(Int8).new(n) { |i| i8a[i] == Int8::MIN ? -127_i8 : i8a[i] }
         g74_b = Slice(Int8).new(n) { |i| g74_a[i] - 1_i8 }
         r74_none = k.g74_i8_any_match(g74_a, g74_b, backend: sc)
@@ -929,7 +929,7 @@ module FuzzMacroGraphs
           assert_eq(k.g74_i8_any_match_direct_avx512(g74_a, g74_b) == r74_last, "g74 last-true n=#{n} avx512") if @has_avx512
         end
 
-        # RT6-04: g75 explicit all-true full-scan and last-lane-false passes
+        # g75 explicit all-true full-scan and last-lane-false passes
         g75_a = Slice(Int8).new(n) { |i| i8a[i] == Int8::MAX ? 126_i8 : i8a[i] }
         g75_b = Slice(Int8).new(n) { |i| i % 2 == 0 ? g75_a[i] : (g75_a[i] == Int8::MIN ? Int8::MIN : g75_a[i] - 1_i8) }
         r75_all = k.g75_i8_all_match(g75_a, g75_b, backend: sc)
@@ -970,7 +970,7 @@ module FuzzMacroGraphs
         assert_eq(k.g78_f64_any_match_direct_k1_false_direct_sse41(f64a, f64b) == r78, "g78 n=#{n} sse41") if @has_sse41
         assert_eq(k.g78_f64_any_match_direct_k1_false_direct_avx512(f64a, f64b) == r78, "g78 n=#{n} avx512") if @has_avx512
 
-        # RT6-04: g78 explicit all-false full-scan and last-lane-true passes
+        # g78 explicit all-false full-scan and last-lane-true passes
         g78_a = Slice(Float64).new(n) { |i| i % 3 == 0 ? 0.0_f64 : (i % 3 == 1 ? -0.0_f64 : (f64_fin_a[i].abs + 1.0_f64)) }
         g78_b = Slice(Float64).new(n) { |i| i % 3 == 2 ? (g78_a[i] - 1.0_f64) : 1.0_f64 }
         r78_none = k.g78_f64_any_match_direct_k1_false(g78_a, g78_b, backend: sc)
@@ -994,7 +994,7 @@ module FuzzMacroGraphs
         assert_eq(k.g79_f64_first_match_min_max_direct_sse41(f64a, f64b) == r79, "g79 n=#{n} sse41") if @has_sse41
         assert_eq(k.g79_f64_first_match_min_max_direct_avx512(f64a, f64b) == r79, "g79 n=#{n} avx512") if @has_avx512
 
-        # RT6-04: g79 explicit equal-pair nil full-scan and last-lane mismatch passes
+        # g79 explicit equal-pair nil full-scan and last-lane mismatch passes
         g79_a = Slice(Float64).new(n) { |i| f64_fin_a[i] }
         g79_b = Slice(Float64).new(n) { |i| f64_fin_a[i] }
         r79_none = k.g79_f64_first_match_min_max(g79_a, g79_b, backend: sc)
@@ -1018,13 +1018,13 @@ module FuzzMacroGraphs
           with_sentinel_f32(n) { |d| k.g80_f32_masked_tail_false_direct_avx512(d, f32a, f32b, f32c); assert_eq(same_slice?(d, ref_f32), "g80 n=#{n} avx512") }
         end
 
-        # RT2-17: In-place aliasing across Auto/SSE2/AVX2/direct :sse41/direct :avx512 + partial-overlap rejection
+        # In-place aliasing across Auto/SSE2/AVX2/direct :sse41/direct :avx512 + partial-overlap rejection
         exercise_aliasing(n, u8a, u8b, f32a, f32b, f64a, f64b)
         exercise_partial_overlap(n, u8b, f32b) if n >= 4
       end
     end
 
-    # RT2-17 (Part B Redline #6): In-place aliasing (dst == input and dst == src_b) on g01, g39, g49.
+    # In-place aliasing (dst == input and dst == src_b) on g01, g39, g49.
     def exercise_aliasing(n : Int32, u8a : Bytes, u8b : Bytes, f32a : Slice(Float32), f32b : Slice(Float32), f64a : Slice(Float64), f64b : Slice(Float64)) : Nil
       k = Kernels
       sc = SIMD::Backend::Scalar
@@ -1065,7 +1065,7 @@ module FuzzMacroGraphs
       end
     end
 
-    # RT2-17: Partial-overlap rejection checks (must raise ArgumentError containing "overlap").
+    # Partial-overlap rejection checks (must raise ArgumentError containing "overlap").
     def exercise_partial_overlap(n : Int32, u8b : Bytes, f32b : Slice(Float32)) : Nil
       k = Kernels
       buf_u8 = Bytes.new(n + 8, 0x11_u8)

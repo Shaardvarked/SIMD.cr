@@ -3,7 +3,7 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/guard_page"
 
-# R58: Int8 graphs and u8 x i8 dot products. Every kernel below is compiled
+# Int8 graphs and u8 x i8 dot products. Every kernel below is compiled
 # for :sse2, :sse41, :avx2 and :avx512 (masked tail from one element), the
 # dot products also as vpdpbusd kernels (AVX-VNNI on ymm, AVX512-VNNI on
 # zmm), and each must return exactly what the scalar projection returns over
@@ -290,7 +290,7 @@ private macro storing(name, args, slices)
 end
 
 {% if flag?(:x86_64) %}
-  describe "R58 Int8 kernels" do
+  describe "Int8 kernels" do
     reduction :dot, ["i", "i"], true
     reduction :square, ["i"], true
     reduction :dot_computed, ["i", "i"], true
@@ -323,14 +323,14 @@ end
     end
   end
 
-  describe "R58 Int8 dot products across VNNI chunk folds" do
+  describe "Int8 dot products across VNNI chunk folds" do
     reduction :dot, ["i", "i"], true, R58::LONG
     reduction :mixed, ["u", "i"], true, R58::LONG
     reduction :sum, ["i"], false, R58::LONG
   end
 {% end %}
 
-describe "R58 Int8 families" do
+describe "Int8 families" do
   # Every explicit backend runs the dots' VNNI, DotProd or I8MM kernel at
   # every length where its tier holds one (docs/PLAN.md D4).
   it "Auto and every explicit backend match the Scalar backend" do

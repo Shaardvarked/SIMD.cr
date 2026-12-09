@@ -18,10 +18,10 @@
     {% if avx512 %}
       {% prologue = prologue.map { |p| p.split("vpxor ").join("#{pxor_op.id} ").split("vmovdqu ").join("#{mov_u.id} ").split("vbroadcasti128 ").join("#{broadcast128_op.id} ") } %}
     {% end %}
-    # R66: the first live lane of an interleaved source allocates the whole
+    # The first live lane of an interleaved source allocates the whole
     # group (every live lane, plus the group's scratch) and lowers it.
     {% lane_leader = -1 %}{% lane_scratch = [] of Nil %}{% lane_base = -1 %}
-    # R68: an interleaving store's scratch (x86) or its k consecutive
+    # An interleaving store's scratch (x86) or its k consecutive
     # registers for st2/st3/st4 (NEON), held for the one node.
     {% store_scratch = [] of Nil %}{% store_base = -1 %}
     {% for node in nodes %}
@@ -150,7 +150,7 @@
           {% a = "#{prefix.id}#{inv_copy}" %}
         {% end %}
         {% if avx512 && masked_tail && !packed && (op == "sum_wrap" || op == "sum_widen" || op == "dot_widen") %}
-          # R51: the masked tail zeroes a reduction's inputs in the lanes past
+          # The masked tail zeroes a reduction's inputs in the lanes past
           # the end, so they add nothing (biases included: the corrections
           # after the loop count every lane of the final block).
           {% instructions << "#TZ# #{a.id}" %}{% instructions << "#TZ# #{b.id}" if op == "dot_widen" && b != a %}

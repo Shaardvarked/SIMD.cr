@@ -1,4 +1,5 @@
-# Track 4 ARM64 Native Conformance Harness.
+# ARM64 native conformance harness for FP16/BF16, SIMD::Math, bit/byte distances, SIMD::Complex
+# and SIMD::Quant.
 # Run on real AArch64 hardware (Linux or macOS):
 #   crystal run --release tools/probes/track4_arm64/native_conformance.cr
 #   SIMD_DISABLE_FEATURES=arm_fp16 crystal run --release tools/probes/track4_arm64/native_conformance.cr
@@ -159,8 +160,9 @@ require "../../../src/simd"
       end
     end
 
-    # R5 boundary inputs. Each is placed at every position of 8-, 16- and 17-element
-    # buffers, so it reaches every lane of the vector body as well as the scalar tail.
+    # Flush-to-zero boundary inputs: BF16.from_f32 flushes Float32 subnormals to zero on every
+    # backend, as the hardware conversion does. Each is placed at every position of 8-, 16- and
+    # 17-element buffers, so it reaches every lane of the vector body as well as the scalar tail.
     BF16_FTZ_BOUNDARIES = [
       0x0000_0001_u32, 0x8000_0001_u32, # smallest subnormals
       0x007F_FFFF_u32, 0x807F_FFFF_u32, # largest subnormals (round to 0x0080 without FTZ)
@@ -523,5 +525,5 @@ require "../../../src/simd"
   Track4Arm64Check.run_quant
   puts "TRACK4 ARM64 NATIVE CONFORMANCE PASS: #{Track4Arm64Check.checks} checks; neon=#{SIMD::CPU.features.neon?} arm_fp16=#{SIMD::CPU.arm_fp16?} arm_bf16=#{SIMD::CPU.arm_bf16?} dotprod=#{SIMD::CPU.dotprod?} i8mm=#{SIMD::CPU.i8mm?} sve=#{SIMD::CPU.sve?}"
 {% else %}
-  abort "Track 4 ARM64 native conformance requires aarch64"
+  abort "This ARM64 native conformance probe requires aarch64"
 {% end %}

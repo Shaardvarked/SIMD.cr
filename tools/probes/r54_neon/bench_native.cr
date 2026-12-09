@@ -1,6 +1,7 @@
-# R54 ARM benchmark. Run on a real AArch64 machine:
+# ARM benchmark of the generated NEON integer ops and reductions in graphs.cr.
+# Run on a real AArch64 machine:
 #   crystal run --release tools/probes/r54_neon/bench_native.cr
-# Prints ns per call and the Scalar / NEON speedup of each R54 family at
+# Prints ns per call and the Scalar / NEON speedup of each family at
 # several sizes. No numbers have been measured yet: there was no ARM host.
 require "./graphs"
 

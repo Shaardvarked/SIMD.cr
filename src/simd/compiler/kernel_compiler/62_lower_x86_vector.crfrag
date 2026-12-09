@@ -6,7 +6,7 @@
         # emits: (none)
 
         {% elsif op == "load_lane" %}
-          # R66: the group leader loads and shuffles every live lane of an
+          # The group leader loads and shuffles every live lane of an
           # interleaved source. A block of k lanes is k * vector_bytes input
           # bytes; register W_j holds 16-byte chunks j, j+k, j+2k, j+3k (one
           # per 128-bit segment), so one pshufb mask per (lane, chunk) is the
@@ -69,7 +69,7 @@
             {% end %}
           {% end %}
         {% elsif op == "load" && node[:storage] %}
-          # R61: a narrower slice, extended by its own signedness to the
+          # A narrower slice, extended by its own signedness to the
           # graph's lanes. It is addressed by @noff1@ (offset / 2) or
           # @noff2@ (offset / 4), which advance with @offset@.
           {% st = node[:storage] %}
@@ -113,7 +113,7 @@
           {% lo = "#{prefix.id}#{bound_regs[node[:params][0]]}" %}
           {% hi = "#{prefix.id}#{bound_regs[node[:params][1]]}" %}
           {% if avx512 %}
-            # R50: two opmask compares, the second masked by the first
+            # Two opmask compares, the second masked by the first
             # (x >= lo, then x <= hi), in the element's own signedness.
             {% sgn = signed_kind ? "" : "u" %}
             {% instructions << "vpcmp#{sgn.id}#{word_suffix.id} $$5, #{lo.id}, #{a.id}, %k1\nvpcmp#{sgn.id}#{word_suffix.id} $$2, #{hi.id}, #{a.id}, %k1{%k1}\nvpmovm2#{word_suffix.id} %k1, #{d.id}" %}
@@ -169,7 +169,7 @@
             {% end %}
           {% end %}
         {% elsif op == "shl_const" || op == "shr_const" || op == "sar_const" %}
-          # R61/Track 2: word, dword, or qword lanes. An immediate count past the lane width
+          # word, dword, or qword lanes. An immediate count past the lane width
           # gives 0 (psll/psrl) or the sign (psra), as the scalar projection.
           {% shift = node[:params][0] %}
           {% if op == "sar_const" && element_bytes == 8 && !avx512 %}
@@ -244,7 +244,7 @@
             {% end %}
           {% end %}
         {% elsif op == "add_sat" || op == "sub_sat" || op == "avg_round" %}
-          # R45: unsigned saturating (UInt8/UInt16), signed saturating (Int16)
+          # Unsigned saturating (UInt8/UInt16), signed saturating (Int16)
           # and rounding average (pavg: (a + b + 1) >> 1, unsigned).
           {% width = element_bytes == 2 ? "w" : "b" %}
           {% opcode = op == "avg_round" ? "pavg#{width.id}" : "p#{(op == "add_sat" ? "add" : "sub").id}#{(signed_kind ? "s" : "us").id}#{width.id}" %}
@@ -257,7 +257,7 @@
             {% instructions << "#{opcode.id} #{b.id}, #{d.id}" %}
           {% end %}
         {% elsif op == "byte_swap" %}
-          # R46: pshufb with a reserved mask where SSSE3 is available;
+          # pshufb with a reserved mask where SSSE3 is available;
           # SSE2 swaps the 16-bit halves of dwords with pshuflw/pshufhw,
           # then the bytes of each word with two shifts and an or.
           {% if sse41 || isa == :avx2 %}
@@ -281,7 +281,7 @@
             {% instructions << "psrlw $$8, #{s.id}\npsllw $$8, #{d.id}\npor #{s.id}, #{d.id}" %}
           {% end %}
         {% elsif op == "lookup16" || op == "lookup16_high" %}
-          # R46: table[v & 15] or table[v >> 4] with pshufb (SSSE3). The
+          # table[v & 15] or table[v >> 4] with pshufb (SSSE3). The
           # index is masked to 0..15, so pshufb's zeroing bit 7 never fires.
           {% n = "#{prefix.id}#{shuf_regs["15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15"]}" %}
           {% t = "#{prefix.id}#{shuf_regs[node[:params][0]]}" %}
@@ -300,11 +300,11 @@
           {% end %}
         {% elsif op == "lookup64" %}
           {% if avx512 && vbmi %}
-            # R62: vpermb reads the low six index bits itself (AVX512-VBMI).
+            # vpermb reads the low six index bits itself (AVX512-VBMI).
             {% t = "#{prefix.id}#{shuf_regs["z64:#{node[:params][0].id}"]}" %}
             {% instructions << "vpermb #{t.id}, #{a.id}, #{d.id}" %}
           {% else %}
-            # R62: table[v & 63] in four pshufb steps. Step q looks up
+            # table[v & 63] in four pshufb steps. Step q looks up
             # (v & 63) - 16q in the q-th differenced quarter; a lane whose
             # index went negative has bit 7 set and pshufb zeroes it, so the
             # XOR of steps 0..q telescopes to quarter q of the table.
@@ -336,10 +336,10 @@
         {% elsif op == "popcount" %}
           {% w = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
           {% if avx512 && vpopcnt %}
-            # R62: vpopcntb/w (AVX512-BITALG), vpopcntd (AVX512-VPOPCNTDQ).
+            # vpopcntb/w (AVX512-BITALG), vpopcntd (AVX512-VPOPCNTDQ).
             {% instructions << "vpopcnt#{w.id} #{a.id}, #{d.id}" %}
           {% elsif isa == :sse2 && !sse41 %}
-            # R62: SSE2 has no byte shuffle: count bits in each byte with
+            # SSE2 has no byte shuffle: count bits in each byte with
             # x - ((x >> 1) & 0x55), then 2-bit and 4-bit partial sums.
             # psrlw shifts across bytes; each mask clears the bits that crossed.
             {% s = "%xmm#{scratch}" %}
@@ -361,7 +361,7 @@
               {% end %}
             {% end %}
           {% else %}
-            # R62: per-byte counts from a 16-entry nibble table (pshufb).
+            # Per-byte counts from a 16-entry nibble table (pshufb).
             {% n = "#{prefix.id}#{shuf_regs["15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15"]}" %}
             {% t = "#{prefix.id}#{shuf_regs["0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4"]}" %}
             {% s = "#{prefix.id}#{scratch}" %}
@@ -385,7 +385,7 @@
             {% end %}
           {% end %}
         {% elsif op == "min_value" || op == "max_value" %}
-          # R43: only reached where native_minmax holds (see normalization).
+          # Only reached where native_minmax holds (see normalization).
           {% opcode = "p#{(op == "min_value" ? "min" : "max").id}#{(signed_kind ? "s" : "u").id}#{(element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b"))).id}" %}
           {% if isa == :avx2 %}
             {% instructions << "v#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}
@@ -396,7 +396,7 @@
             {% instructions << "#{opcode.id} #{b.id}, #{d.id}" %}
           {% end %}
         {% elsif op == "mul_high" %}
-          # R61: the high 16 bits of each 32-bit word product.
+          # The high 16 bits of each 32-bit word product.
           {% opcode = element_kind == :i16 ? "pmulhw" : "pmulhuw" %}
           {% if isa == :avx2 %}
             {% instructions << "v#{opcode.id} #{b.id}, #{a.id}, #{d.id}" %}

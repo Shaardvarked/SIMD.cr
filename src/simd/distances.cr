@@ -1,19 +1,19 @@
-# Track 4 Wave 4: Bit-Vector Distances (`SIMD.hamming_bits`, `SIMD.hamming_bytes`,
+# Bit-Vector Distances (`SIMD.hamming_bits`, `SIMD.hamming_bytes`,
 # `SIMD.jaccard_bits`, `SIMD.tanimoto_distance_bits`) over `Bytes` and `Slice(UInt64)`.
 #
 # Enforces:
 # - Zero `String` overloads (preserves `spec/p04b_byte_search_spec.cr` 16-String-overload invariant).
 # - Shared `{intersection, union}` helper so `tanimoto_distance_bits` computes
 #   `(union - intersection).to_f64 / union.to_f64` directly (no `1.0 - jaccard_bits` cancellation).
-# - R16: `CPU.validate!(backend)` and `size < 0` checked before `a.size != b.size` and `empty?`.
-# - A5: Uses `SIMD::Validation.bytesize_u64` for `Slice(UInt64)` byte counts; AVX-512 tail uses
-#   baseline `shlq %cl` (never `shlxq`) and `\x7b%k1}{z}` zero-masking (zero over-read, R15).
-# - R9: AVX-512BW `hamming_bytes` gated on `CPU.avx512? && CPU.popcnt?` (+ SWAR fallback when
+# - `CPU.validate!(backend)` and `size < 0` checked before `a.size != b.size` and `empty?`.
+# - Uses `SIMD::Validation.bytesize_u64` for `Slice(UInt64)` byte counts; AVX-512 tail uses
+#   baseline `shlq %cl` (never `shlxq`) and `\x7b%k1}{z}` zero-masking (no read past the input's end).
+# - AVX-512BW `hamming_bytes` gated on `CPU.avx512? && CPU.popcnt?` (+ SWAR fallback when
 #   `!CPU.popcnt?`); explicit `+popcnt` on every `popcnt`-using helper.
-# - A6: Mula `vpshufb`/`pshufb` nibble-LUT flushes every <= 16 vectors (<= 31 cap).
-# - R8/AAPCS64: AArch64 NEON uses `cnt` + `uaddlp`/`uadalp` + `addp d, v.2d` + `fmov` (never
+# - Mula `vpshufb`/`pshufb` nibble-LUT flushes every <= 16 vectors (<= 31 cap).
+# - AAPCS64: AArch64 NEON uses `cnt` + `uaddlp`/`uadalp` + `addp d, v.2d` + `fmov` (never
 #   `addv .2d`), caller-saved `v0`–`v7`/`v16`–`v31` only, no `"+r"` post-increment.
-# - R13/R14/ABI: Earlyclobber `"=&r"`, `vzeroupper` on every AVX2/AVX-512 exit path,
+# - ABI: earlyclobber `"=&r"`, `vzeroupper` on every AVX2/AVX-512 exit path,
 #   Win64 `xmm6`–`xmm15` clobbers, zero-alloc `StaticArray` LUTs.
 #
 # Every operation here runs per-call tiers (docs/PLAN.md D4): `Auto` takes the
@@ -105,7 +105,7 @@ module SIMD
   # SSSE3 are tier `SSE41`; docs/PLAN.md D4). Each `_by_tier` ladder yields
   # the suffix of the kernel it is about to call; the public method calls it
   # with an empty block, or through its out-of-line `_traced` copy while a
-  # dispatch sink is installed (D8). The kernels return a count, so no event
+  # dispatch sink is installed (docs/PLAN.md D8). The kernels return a count, so no event
   # carries `done`.
   #
   # `hamming_bits_avx2`/`_ssse3` and `bit_set_counts_avx2`/`_ssse3` count
@@ -334,7 +334,7 @@ module SIMD
   end
 end
 
-# Track 4 Expansion · Lane 1: Vectorized Float32 & Float64 Distances
+# Vectorized Float32 & Float64 Distances
 # (`SIMD.dot_f32`, `SIMD.dot_f64`, `SIMD.l2_squared_f32`, `SIMD.l2_squared_f64`,
 # `SIMD.l2_f32`, `SIMD.l2_f64`, `SIMD.cosine_similarity_f32`, `SIMD.cosine_similarity_f64`,
 # `SIMD.cosine_distance_f32`, `SIMD.cosine_distance_f64`).
@@ -422,7 +422,7 @@ module SIMD
   # differs from it only by its tier ceiling (docs/PLAN.md D4): explicit
   # `AVX512` runs the AVX-512 kernels, and `SSE41` and `SVE` run `SSE2`'s and
   # `NEON`'s. Each ladder yields the suffix of the kernel it is about to call
-  # (D8); the kernels return a sum, so no event carries `done`. `l2_f32` and
+  # (docs/PLAN.md D8); the kernels return a sum, so no event carries `done`. `l2_f32` and
   # `l2_f64` run `l2_squared_*`'s selection point and `cosine_distance_*` runs
   # `cosine_similarity_*`'s, so they report under those names.
   private def self.dot_f32_by_tier(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend, &) : Float32

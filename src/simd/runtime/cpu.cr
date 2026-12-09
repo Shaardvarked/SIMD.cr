@@ -56,7 +56,7 @@ module SIMD::CPU
       fun sysctlbyname(name : UInt8*, oldp : Void*, oldlenp : LibC::SizeT*, newp : Void*, newlen : LibC::SizeT) : LibC::Int
     end
 
-    # R55: macOS reports CPU features and cache sizes under sysctl.
+    # macOS reports CPU features and cache sizes under sysctl.
     # 0 when the name is missing or the call fails.
     private def self.darwin_sysctl(name : String) : Int64
       value = 0_i64
@@ -145,7 +145,7 @@ module SIMD::CPU
       {a, b, c, d}
     end
 
-    # R55: whether the OS saves and restores the opmask and ZMM state. macOS
+    # Whether the OS saves and restores the opmask and ZMM state. macOS
     # turns AVX-512 state on lazily, on a thread's first AVX-512 instruction,
     # so XCR0 bits 5-7 read clear on an Intel Mac with AVX-512 until then;
     # Apple's documented check is the sysctl hw.optional.avx512f. Linux and
@@ -169,7 +169,7 @@ module SIMD::CPU
     end
   {% end %}
 
-  # R49: L1 data cache size in bytes. On x86-64, read from CPUID's deterministic
+  # L1 data cache size in bytes. On x86-64, read from CPUID's deterministic
   # cache parameters (leaf 4 on Intel, 0x8000001D on AMD). On AArch64, read from
   # sysctl hw.l1dcachesize on Darwin or /sys/devices/system/cpu/cpu0/cache on
   # Linux. Auto uses an AVX-512 store kernel only while a call's data fits in L1.
@@ -258,40 +258,40 @@ module SIMD::CPU
         avx = (ecx1 & (1_u32 << 28)) != 0
         osxsave = (ecx1 & (1_u32 << 27)) != 0
         if avx && osxsave && (xgetbv(0_u32) & 0x6_u64) == 0x6_u64
-          # R57: FMA3 (leaf 1 ECX bit 12) is VEX-encoded and needs only the
+          # FMA3 (leaf 1 ECX bit 12) is VEX-encoded and needs only the
           # AVX state checked above.
           result |= Feature::FMA if (ecx1 & (1_u32 << 12)) != 0
-          # Track 4: F16C (leaf 1 ECX bit 29) is VEX-encoded and requires AVX + XCR0 XMM/YMM state.
+          # F16C (leaf 1 ECX bit 29) is VEX-encoded and requires AVX + XCR0 XMM/YMM state.
           result |= Feature::F16C if (ecx1 & (1_u32 << 29)) != 0
           if max_leaf >= 7_u32
             result |= Feature::AVX2 if (ebx7 & (1_u32 << 5)) != 0
-            # Track 3: VEX.256 vpclmulqdq requires CPUID(7,0).ECX[10] + PCLMULQDQ (A1) + AVX OS state (gated on AVX2).
+            # VEX.256 vpclmulqdq requires CPUID(7,0).ECX[10] + PCLMULQDQ (leaf 1 ECX bit 1) + AVX OS state (gated on AVX2).
             # EVEX.512 vpclmulqdq additionally requires CPU.avx512? (checked via CPU.vpclmulqdq_avx512?).
             result |= Feature::VPCLMULQDQ if result.avx2? && result.pclmulqdq? && (ecx7 & (1_u32 << 10)) != 0
-            # R52: AVX-VNNI (leaf 7 subleaf 1, EAX bit 4) is VEX-encoded and
+            # AVX-VNNI (leaf 7 subleaf 1, EAX bit 4) is VEX-encoded and
             # needs only the AVX2 state.
             eax71 = 0_u32
             if result.avx2? && max_sub7 >= 1_u32
               eax71, _, _, _ = cpuid(7_u32, 1_u32)
               result |= Feature::AVXVNNI if (eax71 & (1_u32 << 4)) != 0
             end
-            # R49: the AVX-512 tier needs F (16), DQ (17), BW (30) and VL (31),
+            # The AVX-512 tier needs F (16), DQ (17), BW (30) and VL (31),
             # and XCR0 opmask, ZMM_Hi256 and Hi16_ZMM state (bits 5-7), or on
-            # macOS the sysctl that stands for them (R55).
+            # macOS the sysctl that stands for them (`avx512_os_state?`).
             avx512 = 0xC003_0000_u32
             if result.avx2? && (ebx7 & avx512) == avx512 && avx512_os_state?
               result |= Feature::AVX512
-              # R52: AVX512-VNNI is leaf 7 ECX bit 11.
+              # AVX512-VNNI is leaf 7 ECX bit 11.
               result |= Feature::AVX512VNNI if (ecx7 & (1_u32 << 11)) != 0
-              # R62: AVX512-VBMI is ECX bit 1 (vpermb); AVX512POPCNT stands for
+              # AVX512-VBMI is ECX bit 1 (vpermb); AVX512POPCNT stands for
               # both BITALG (bit 12, vpopcntb/w) and VPOPCNTDQ (bit 14, vpopcntd/q).
               result |= Feature::AVX512VBMI if (ecx7 & (1_u32 << 1)) != 0
               result |= Feature::AVX512POPCNT if (ecx7 & 0x5000_u32) == 0x5000_u32
-              # Track 2: AVX512-CD is leaf 7 EBX bit 28 (vplzcntd/q);
+              # AVX512-CD is leaf 7 EBX bit 28 (vplzcntd/q);
               # AVX512-VBMI2 is leaf 7 ECX bit 6 (vpcompressb/w, vpexpandb/w, vpshldvw/vpshrdvw).
               result |= Feature::AVX512CD if (ebx7 & (1_u32 << 28)) != 0
               result |= Feature::AVX512VBMI2 if (ecx7 & (1_u32 << 6)) != 0
-              # Track 4: AVX512-BF16 is leaf 7 subleaf 1 EAX bit 5 (guarded by max_sub7 >= 1);
+              # AVX512-BF16 is leaf 7 subleaf 1 EAX bit 5 (guarded by max_sub7 >= 1);
               # AVX512-FP16 is leaf 7 subleaf 0 EDX bit 23.
               result |= Feature::AVX512BF16 if max_sub7 >= 1_u32 && (eax71 & (1_u32 << 5)) != 0
               result |= Feature::AVX512FP16 if (edx7 & (1_u32 << 23)) != 0
@@ -425,20 +425,20 @@ module SIMD::CPU
     FEATURES.sse41? && FEATURES.ssse3? && FEATURES.sse2?
   end
 
-  # R49: AVX-512 F/BW/DQ/VL with OS support; implies AVX2. Auto uses the
+  # AVX-512 F/BW/DQ/VL with OS support; implies AVX2. Auto uses the
   # _avx512 kernel of a generated float family where AVX2 would run.
   def self.avx512? : Bool
     FEATURES.avx512? && FEATURES.avx2?
   end
 
-  # R52: vpdpbusd on zmm (AVX512-VNNI, with the AVX-512 tier) and on ymm
+  # vpdpbusd on zmm (AVX512-VNNI, with the AVX-512 tier) and on ymm
   # (AVX-VNNI, VEX-encoded, with AVX2). Auto uses the _vnni kernels of a
   # UInt8 dot product family.
   def self.avx512_vnni? : Bool
     FEATURES.avx512_vnni? && avx512?
   end
 
-  # R62: vpermb (AVX512-VBMI) for lookup64 and vpopcntb/w/d (AVX512-BITALG
+  # vpermb (AVX512-VBMI) for lookup64 and vpopcntb/w/d (AVX512-BITALG
   # and AVX512-VPOPCNTDQ) for popcount, each with the AVX-512 tier. Auto
   # uses a family's _avx512_ext kernel when every feature it needs holds.
   def self.avx512_vbmi? : Bool
@@ -449,7 +449,7 @@ module SIMD::CPU
     FEATURES.avx512_popcnt? && avx512?
   end
 
-  # Track 2: AVX512-CD (vplzcntd/q) and AVX512-VBMI2 (vpcompressb/w, vpexpandb/w,
+  # AVX512-CD (vplzcntd/q) and AVX512-VBMI2 (vpcompressb/w, vpexpandb/w,
   # vpshldvw/vpshrdvw), each gated on the AVX-512 tier.
   def self.avx512_cd? : Bool
     FEATURES.avx512_cd? && avx512?
@@ -463,7 +463,7 @@ module SIMD::CPU
     FEATURES.avxvnni? && FEATURES.avx2?
   end
 
-  # R57: FMA3 with AVX state. Every AVX-512 CPU has it (AVX512F implies it);
+  # FMA3 with AVX state. Every AVX-512 CPU has it (AVX512F implies it);
   # an AVX2 kernel with mul_add_float runs only when this holds.
   def self.fma? : Bool
     FEATURES.fma? && FEATURES.avx2?
@@ -479,42 +479,42 @@ module SIMD::CPU
     FEATURES.bmi2?
   end
 
-  # Track 3: 128-bit PCLMULQDQ (requires SSE2).
+  # 128-bit PCLMULQDQ (requires SSE2).
   def self.pclmulqdq? : Bool
     FEATURES.pclmulqdq? && FEATURES.sse2?
   end
 
-  # Track 3: 256-bit VEX VPCLMULQDQ (requires PCLMULQDQ + AVX2 + AVX OS state).
+  # 256-bit VEX VPCLMULQDQ (requires PCLMULQDQ + AVX2 + AVX OS state).
   def self.vpclmulqdq? : Bool
     FEATURES.vpclmulqdq? && FEATURES.pclmulqdq? && FEATURES.avx2?
   end
 
-  # Track 3: 512-bit EVEX VPCLMULQDQ (requires PCLMULQDQ + AVX-512 tier).
+  # 512-bit EVEX VPCLMULQDQ (requires PCLMULQDQ + AVX-512 tier).
   def self.vpclmulqdq_avx512? : Bool
     FEATURES.vpclmulqdq? && FEATURES.pclmulqdq? && avx512?
   end
 
-  # Track 3: Legacy SSE GFNI (gf2p8affineqb xmm; requires SSE2).
+  # Legacy SSE GFNI (gf2p8affineqb xmm; requires SSE2).
   def self.gfni? : Bool
     FEATURES.gfni? && FEATURES.sse2?
   end
 
-  # Track 3: VEX.256 GFNI (vgf2p8affineqb ymm; requires AVX2).
+  # VEX.256 GFNI (vgf2p8affineqb ymm; requires AVX2).
   def self.gfni_avx2? : Bool
     FEATURES.gfni? && FEATURES.avx2?
   end
 
-  # Track 3: EVEX.512 GFNI (vgf2p8affineqb zmm; requires AVX-512 tier).
+  # EVEX.512 GFNI (vgf2p8affineqb zmm; requires AVX-512 tier).
   def self.gfni_avx512? : Bool
     FEATURES.gfni? && avx512?
   end
 
-  # Track 3: AArch64 FEAT_PMULL (64x64->128 pmull/pmull2; requires NEON).
+  # AArch64 FEAT_PMULL (64x64->128 pmull/pmull2; requires NEON).
   def self.pmull? : Bool
     FEATURES.pmull? && FEATURES.neon?
   end
 
-  # Track 4: x86-64 F16C (VEX vcvtph2ps / vcvtps2ph; requires AVX OS state checked at detect).
+  # x86-64 F16C (VEX vcvtph2ps / vcvtps2ph; requires AVX OS state checked at detect).
   def self.f16c? : Bool
     FEATURES.f16c? && FEATURES.sse2?
   end
@@ -527,24 +527,24 @@ module SIMD::CPU
     FEATURES.f16c? && fma?
   end
 
-  # Track 4: x86-64 AVX512-BF16 (vcvtneps2bf16 / vdpbf16ps; requires AVX-512 tier).
+  # x86-64 AVX512-BF16 (vcvtneps2bf16 / vdpbf16ps; requires AVX-512 tier).
   def self.avx512_bf16? : Bool
     FEATURES.avx512_bf16? && avx512?
   end
 
-  # Track 4 (forward-looking Wave 1 detection; verified in track4_cpu_features_spec.cr,
-  # not dispatched in Wave 2 conversion/dot kernels): x86-64 AVX512-FP16.
+  # x86-64 AVX512-FP16. The FP16 conversion and dot kernels do not dispatch on it;
+  # track4_cpu_features_spec.cr checks the detection.
   def self.avx512_fp16? : Bool
     FEATURES.avx512_fp16? && avx512?
   end
 
-  # Track 4 (forward-looking Wave 1 detection; verified in track4_cpu_features_spec.cr,
-  # not dispatched in Wave 2 conversion/dot kernels): AArch64 FEAT_FP16 (LLVM +fullfp16).
+  # AArch64 FEAT_FP16 (LLVM +fullfp16). The FP16 conversion and dot kernels do not
+  # dispatch on it; track4_cpu_features_spec.cr checks the detection.
   def self.arm_fp16? : Bool
     FEATURES.fp16? && FEATURES.neon?
   end
 
-  # Track 4: AArch64 FEAT_BF16 (bfcvtn / bfdot; requires baseline NEON).
+  # AArch64 FEAT_BF16 (bfcvtn / bfdot; requires baseline NEON).
   def self.arm_bf16? : Bool
     FEATURES.bf16? && FEATURES.neon?
   end
@@ -654,7 +654,7 @@ module SIMD::CPU
   end
 
   # :nodoc: `resolve` for an operation whose AVX2 family has an AVX-512 kernel
-  # above it (Track 1's `find_byte`, `count_byte`, `first_non_ascii` and
+  # above it (`find_byte`, `count_byte`, `first_non_ascii` and
   # `first_mismatch`): `AVX512` where that kernel runs, for `Auto` from
   # `wide_min` elements on a CPU with AVX-512 and for an explicit `AVX512` at
   # every length, else what `resolve` returns. The test sits in this

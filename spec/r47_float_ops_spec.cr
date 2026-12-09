@@ -3,7 +3,7 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/canary_buffers"
 
-# R47: division, square root, min/max, abs/neg, comparisons, masks, choose,
+# Division, square root, min/max, abs/neg, comparisons, masks, choose,
 # count_match and scalar parameters in Float32/Float64 graphs. Every family
 # runs on Scalar, SSE2, AVX2 and Auto, and the SSE2/AVX2 kernels are also
 # called directly with poisoned vector registers, against oracles written
@@ -256,7 +256,7 @@ module R47
 end
 
 macro r47_checks(t, suffix)
-  describe "R47 {{t}} float graph operations" do
+  describe "{{t}} float graph operations" do
     g = SIMD::X86::GeneratedFamily
     rng = Random.new(4700 + {{t == Float32 ? 32 : 64}})
 

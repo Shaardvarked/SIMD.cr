@@ -10,7 +10,7 @@ module SIMD::CPU
   end
 end
 
-describe "SIMD::CPU Track 3 features and SIMD::Validation" do
+describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Validation" do
   all_x86 = SIMD::CPU::Feature::SSE2 |
             SIMD::CPU::Feature::SSSE3 |
             SIMD::CPU::Feature::SSE41 |
@@ -165,7 +165,7 @@ describe "SIMD::CPU Track 3 features and SIMD::Validation" do
     {% end %}
   end
 
-  it "handles Track 3 tokens and cascading rules in apply_disabled" do
+  it "handles PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL tokens and cascading rules in apply_disabled" do
     # Empty or nil setting leaves features unchanged.
     SIMD::CPU._track3_spec_apply_disabled(all_x86, nil).should eq(all_x86)
     SIMD::CPU._track3_spec_apply_disabled(all_x86, "").should eq(all_x86)
@@ -306,7 +306,7 @@ describe "SIMD::CPU Track 3 features and SIMD::Validation" do
   end
 
   if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-    it "honors Track 3 SIMD_DISABLE_FEATURES tokens in subprocesses" do
+    it "honors PCLMULQDQ and VPCLMULQDQ SIMD_DISABLE_FEATURES tokens in subprocesses" do
       repo_root = File.expand_path("..", __DIR__)
       src_path = File.join(repo_root, "src")
       tmp_dir = ENV["TMPDIR"]? || Dir.tempdir

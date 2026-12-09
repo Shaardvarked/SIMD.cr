@@ -55,7 +55,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R21 signed 32-bit macro graph compiler" do
+describe "signed 32-bit macro graph compiler" do
   it "matches independent widened-arithmetic and signed-order oracles for scalar, SSE2 and AVX2" do
     edges = [Int32::MIN, Int32::MIN + 1, -123456789, -1, 0, 1, 127, 0x7ffffffe, Int32::MAX]
     [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 257, 4099].each do |n|

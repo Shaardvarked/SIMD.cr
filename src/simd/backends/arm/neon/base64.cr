@@ -1,10 +1,10 @@
-# Track 3 Wave 4: AArch64 NEON Base64 encode and decode kernels.
+# AArch64 NEON Base64 encode and decode kernels.
 #
 # Enforces:
-# - R8: Decode uses TWO 4-register `tbl` halves in caller-saved `v16..v23`
+# - Decode uses TWO 4-register `tbl` halves in caller-saved `v16..v23`
 #   (0x00..0x3F + `sub #0x40` for 0x40..0x7F + raw bit-7 OR), never a single
 #   4-register `tbl` over 0x20..0x7F.
-# - R14: Post-increment `ld3`/`st4`/`ld4`/`st3` ALWAYS uses `"=r"(ptr)` paired
+# - Post-increment `ld3`/`st4`/`ld4`/`st3` ALWAYS uses `"=r"(ptr)` paired
 #   with matching input `"0"(ptr)` (NEVER `"+r"` which segfaults crystal 1.22.3).
 #   Uses only caller-saved `v0..v7` and `v16..v28` (no callee-saved `v8..v15`).
 module SIMD::ARM::NEONBase64

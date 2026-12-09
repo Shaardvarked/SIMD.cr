@@ -12,7 +12,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-describe "R31/R32 native Int32 multiply and widened sum" do
+describe "native Int32 multiply and widened sum" do
   it "agrees with independent scalar wrapping multiplication on all backends" do
     [0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 127, 257, 1025].each do |n|
       input = Slice(Int32).new(n) { |i| (i.to_i64 &* 0x9e3779b9_i64 &+ 0x7fffffff_i64).to_i32! }

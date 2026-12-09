@@ -175,7 +175,7 @@ fma_reproducers = [
 end
 CRYSTAL
 
-describe "Track 4 Expansion · Lane 3: SIMD::BF16 arithmetic" do
+describe "SIMD::BF16 arithmetic" do
   it "matches scalar oracle bit-for-bit on add/sub/mul/div and <= 1 ULP on fma across lengths 0..135 and 257" do
     lengths = (0..135).to_a + [257]
     max_n = 257

@@ -25,7 +25,7 @@
     {% unless scalar_only %}
     # 3. Physical register ownership. -1 free, -2 invariant, -3 scratch;
     # nonnegative owners are stable SSA node IDs. No spill path exists.
-    # R53: AVX-512 has 32 vector registers (EVEX encodes zmm16-zmm31); every
+    # AVX-512 has 32 vector registers (EVEX encodes zmm16-zmm31); every
     # other ISA has 16. The allocator still takes the lowest free register,
     # so a kernel only reaches zmm16+ when it needs more than 16.
     # SIMD_TEST_AVX512_REGISTERS=16 at compile time restores the 16-register
@@ -64,7 +64,7 @@
         {% prologue << (element_bytes == 8 ? "movq @bound_#{b_idx}@, %xmm#{r}\npunpcklqdq %xmm#{r}, %xmm#{r}" : "movq @bound_#{b_idx}@, %xmm#{r}\npshufd $$0, %xmm#{r}, %xmm#{r}") %}
       {% end %}
     {% end %}
-    # R75: Pack live runtime scalar parameters and inline compile-time literals
+    # Pack live runtime scalar parameters and inline compile-time literals
     # into one shared _simd_ppar StaticArray(UInt64, N) pointer (zero churn on
     # existing between @bound_r@ registers).
     {% u32_u64_biased_bound = (element_kind == :u32 || (element_kind == :u64 && isa == :avx2)) && range_lowering == :saturating && !avx512 && isa != :neon %}
@@ -150,7 +150,7 @@
     {% end %}
     # A reduction accumulator owns a register across successive vector
     # blocks. It is not a graph value: no ordinary allocator reuse is legal.
-    # R46: 16-byte shuffle constants (byte_swap masks, the nibble mask and
+    # 16-byte shuffle constants (byte_swap masks, the nibble mask and
     # each distinct lookup table), in order of first live use. Each is read
     # from a stack StaticArray through a pointer operand: movdqu on SSE,
     # vbroadcasti128 on AVX2 (vpshufb shuffles each 128-bit half alone).
@@ -166,7 +166,7 @@
         {% swap = element_bytes == 8 ? "7,6,5,4,3,2,1,0,15,14,13,12,11,10,9,8" : (element_bytes == 2 ? "1,0,3,2,5,4,7,6,9,8,11,10,13,12,15,14" : "3,2,1,0,7,6,5,4,11,10,9,8,15,14,13,12") %}
         {% unless shuf_consts.includes?(swap) %}{% shuf_consts << swap %}{% legacy_consts += 1 %}{% end %}
       {% elsif node[:live] && node[:op] == "lookup64" %}
-        # R62: one 64-byte table for vpermb ("z64:" key, one zmm load); the
+        # One 64-byte table for vpermb ("z64:" key, one zmm load); the
         # four 16-byte quarters in four consecutive registers for NEON tbl
         # ("n64:<q>:" keys); otherwise the index mask 63, the step 16 and
         # the four XOR-differenced quarters T0, T0^T1, T1^T2, T2^T3 that
@@ -198,7 +198,7 @@
           {% end %}
         {% end %}
       {% elsif node[:live] && (node[:op] == "popcount" || node[:op] == "tzcnt" || (node[:op] == "lzcnt" && !(avx512 && cd && element_bytes >= 4))) && isa != :neon %}
-        # R62/Track 2 (R4): SSE2 counts bits with 0x55/0x33/0x0f masks; SSE4.1 and
+        # SSE2 counts bits with 0x55/0x33/0x0f masks; SSE4.1 and
         # AVX2 look up both nibbles in a 16-entry count table. 8-bit lzcnt also
         # hoists 0x7f/0x3f/0x0f bit-smear masks.
         {% nib = "15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15" %}
@@ -238,7 +238,7 @@
     # At most five 16-byte lookup tables, plus the nibble mask they share.
     {% max_tables16 = 5 %}
     {% if legacy_consts > max_tables16 + 1 %}{% raise "SIMD kernel: unsupported register pressure: at most five distinct lookup tables" %}{% end %}
-    # R62: each lookup64 table without vbmi holds four registers, so cap
+    # Each lookup64 table without vbmi holds four registers, so cap
     # the tables before allocation fails with a less specific message.
     {% unless avx512 && vbmi %}
       {% tables64 = [] of Nil %}

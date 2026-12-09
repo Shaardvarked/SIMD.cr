@@ -1,15 +1,15 @@
-# Track 3 Wave 5: AArch64 NEON JSON Stage-1 64-byte block classifier.
+# AArch64 NEON JSON Stage-1 64-byte block classifier.
 #
 # Processes 4x16 bytes per block using:
 # - cmeq for '\\' and '"'
 # - cmhi for unsigned `< 0x20` control characters
-# - tbl nibble-hash (`JSON_LO_NIBBLE_LUT` & `JSON_HI_NIBBLE_LUT`, R15) + cmtst for op/ws
+# - tbl nibble-hash (`JSON_LO_NIBBLE_LUT` & `JSON_HI_NIBBLE_LUT`) + cmtst for op/ws
 # - 3-level `addp` with `{1, 2, 4, 8, 16, 32, 64, 128}` bitmask to extract each 64-bit mask.
 #
-# Enforces Track 3 v2 redlines:
-# - R14: Strictly uses AAPCS64 caller-saved vector registers `v0`-`v7` and `v16`-`v31`
+# Invariants:
+# - Strictly uses AAPCS64 caller-saved vector registers `v0`-`v7` and `v16`-`v31`
 #   (never touches callee-saved `v8`-`v15`), and all LUTs are compile-time StaticArray constants.
-# - R15: JSON nibble-hash LUTs have `high_nibble_lut[8..15] == 0_u8`.
+# - JSON nibble-hash LUTs have `high_nibble_lut[8..15] == 0_u8`.
 module SIMD::ARM::NEONJSON
   private LUT_NEON = StaticArray[
     # Offset 0: JSON_LO_NIBBLE_LUT

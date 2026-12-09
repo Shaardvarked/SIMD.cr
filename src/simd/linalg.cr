@@ -1,4 +1,4 @@
-# Track 4: Vectorized Linear Algebra (`SIMD::LinAlg`).
+# Vectorized Linear Algebra (`SIMD::LinAlg`).
 #
 # Provides hardware-accelerated BLAS-1/2/3 primitives:
 # - `axpy_f32` / `axpy_f64`: `y = alpha * x + y`

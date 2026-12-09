@@ -1,4 +1,4 @@
-# Track 4: x86-64 SIMD Quantization Kernels (`dot_u8_i8`, `dot_i8_i8`,
+# x86-64 SIMD Quantization Kernels (`dot_u8_i8`, `dot_i8_i8`,
 # `quantize_sym_f32_to_i8`, `dequantize_sym_i8_to_f32`, `gemv_u8_i8_i32`).
 #
 # Provides AVX-512 VNNI, AVX-VNNI, AVX-512F/BW/VL, AVX2, and SSE2 kernels.

@@ -58,7 +58,7 @@ private def guard_slice(ptr : UInt8*, n : Int32, at_end : Bool, _type : T.class)
   Slice(T).new(base.as(Pointer(T)), n)
 end
 
-describe "Track 4 Expansion · Lane 1: Vectorized Float32 & Float64 Distances" do
+describe "Float32 and Float64 distances" do
   describe "empty and zero-vector semantics" do
     it "returns 0.0 for dot/l2/cosine_similarity and 1.0 for cosine_distance on empty slices" do
       e32 = Slice(Float32).empty

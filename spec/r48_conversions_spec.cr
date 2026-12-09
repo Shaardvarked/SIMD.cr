@@ -3,7 +3,7 @@ require "../src/simd/compiler"
 require "./support/register_poison"
 require "./support/canary_buffers"
 
-# R48: conversions in Float32/Float64 graphs. Slices may hold another storage
+# Conversions in Float32/Float64 graphs. Slices may hold another storage
 # type: a load converts it to the element type (Int32, Int16, UInt16 and
 # UInt8 into Float32; Float32 and Int32 into Float64), and store_trunc,
 # store_round and store_sat convert on the way out (Float32/Float64 to
@@ -213,7 +213,7 @@ module R48
   end
 end
 
-describe "R48 conversions in float graphs" do
+describe "conversions in float graphs" do
   it "widens Int32, UInt8, Int16 and UInt16 into Float32" do
     g = SIMD::X86::GeneratedFamily
     R48.each_case do |n, kind, rng|

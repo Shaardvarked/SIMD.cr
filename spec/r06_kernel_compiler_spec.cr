@@ -24,9 +24,9 @@ private def generated_packed_reference(dst : Bytes, input : Bytes, low : UInt8, 
   first
 end
 
-describe "R06 experimental macro-compiled SIMD graphs" do
+describe "experimental macro-compiled SIMD graphs" do
   {% if flag?(:x86_64) %}
-    it "reproduces fused R04 and packed R05 with independent scalar semantics" do
+    it "reproduces fused one-pass composition and packed masks with independent scalar semantics" do
       [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 4095, 4096, 4097].each do |len|
         3.times do |unaligned|
           input = Bytes.new(len + 7) { |i| ((i * 53 + len * 19 + unaligned * 11) & 255).to_u8 }[unaligned, len]
@@ -63,7 +63,7 @@ describe "R06 experimental macro-compiled SIMD graphs" do
       end
     end
 
-    it "preserves exact destination aliases of R04 in both native backends" do
+    it "preserves exact destination aliases of one-pass composition in both native backends" do
       [16, 17, 31, 32, 33, 65, 256].each do |len|
         3.times do |which|
           original = {Bytes.new(len) { |i| ((i * 17 + 77) & 255).to_u8 },

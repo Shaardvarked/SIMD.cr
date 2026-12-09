@@ -1,13 +1,13 @@
-# Track 3 Wave 2: Carry-Less Multiply (`SIMD.clmul64`), Inclusive Prefix XOR
-# (`SIMD.prefix_xor`), Castagnoli CRC-32C (`SIMD.crc32c`), GF(2)^8 Affine Transform
-# (`SIMD.gf2p8affine`), and Byte Bit-Reversal (`SIMD.bit_reverse_bytes`).
+# Carry-less multiply (`SIMD.clmul64`), inclusive prefix XOR (`SIMD.prefix_xor`),
+# CRC-32C (`SIMD.crc32c`), the GF(2^8) affine transform (`SIMD.gf2p8affine`) and
+# per-byte bit reversal (`SIMD.bit_reverse_bytes`).
 #
-# Enforces:
-# - R7: Explicit `backend:` dispatch ceilings and unconditional `CPU.validate!(backend)`
-#   at entry of every public function (including scalar `clmul64` and `prefix_xor`).
-# - R11/R16: Atomic pre-write validation via `SIMD::Validation.validate_writable!` and
-#   `SIMD::Validation.regions_overlap?` before any `empty?` early return.
-# - R14: Compile-time zero-allocation `StaticArray` lookup tables.
+# - Every public function calls `CPU.validate!(backend)` on entry, the scalar
+#   `clmul64` and `prefix_xor` included; an explicit `backend:` runs no kernel above
+#   that tier.
+# - `SIMD::Validation.validate_writable!` and `SIMD::Validation.regions_overlap?` run
+#   before anything is written and before the `empty?` early return.
+# - Lookup tables are `StaticArray` constants built at compile time; no call allocates.
 require "./core"
 
 {% if flag?(:x86_64) %}
@@ -20,7 +20,7 @@ require "./core"
 {% end %}
 
 module SIMD::Scalar
-  # Compile-time 256-entry Castagnoli CRC-32C table (reflected polynomial 0x82F63B78, R14).
+  # Compile-time 256-entry Castagnoli CRC-32C table (reflected polynomial 0x82F63B78).
   private LUT_CRC32C = StaticArray[
     0x00000000_u32, 0xf26b8303_u32, 0xe13b70f7_u32, 0x1350f3f4_u32, 0xc79a971f_u32, 0x35f1141c_u32, 0x26a1e7e8_u32, 0xd4ca64eb_u32,
     0x8ad958cf_u32, 0x78b2dbcc_u32, 0x6be22838_u32, 0x9989ab3b_u32, 0x4d43cfd0_u32, 0xbf284cd3_u32, 0xac78bf27_u32, 0x5e133c24_u32,
@@ -174,7 +174,7 @@ module SIMD
   # EVEX forms `AVX512`; PMULL is `NEON`'s. Each `_by_tier` ladder yields the
   # suffix of the kernel it is about to call; the public method calls it with
   # an empty block, or through its out-of-line `_traced` copy while a
-  # dispatch sink is installed (D8). The one-word `prefix_xor` instead
+  # dispatch sink is installed (docs/PLAN.md D8). The one-word `prefix_xor` instead
   # selects through `prefix_xor_word_kernel`, which callers that run it once
   # per block share, so they select once per call. No kernel returns how many
   # elements it handled, so no event carries `done`.

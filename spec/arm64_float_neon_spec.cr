@@ -30,7 +30,7 @@ module ARM64FloatNeonSpecKernels
       store(:dst, r)
     end
 
-    # 2. FMA (mul_add_float, mul_sub_float, neg_mul_add_float) + aliased operands (R11)
+    # 2. FMA (mul_add_float, mul_sub_float, neg_mul_add_float) + aliased operands
     SIMD::KernelCompiler.compile_float :fma_f32_{{suffix.id}}, isa: {{isa_mode}}, scalar_only: {{is_scalar}},
       params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32)},
       element_type: Float32 do
@@ -156,7 +156,7 @@ module ARM64FloatNeonSpecKernels
       store(:dst, choose(comb, a, b))
     end
 
-    # 7. R48 converting loads (Int32, Int16, UInt16, UInt8 -> Float32; Float32, Int32 -> Float64)
+    # 7. Converting loads (Int32, Int16, UInt16, UInt8 -> Float32; Float32, Int32 -> Float64)
     SIMD::KernelCompiler.compile_float :cvt_loads_f32_{{suffix.id}}, isa: {{isa_mode}}, scalar_only: {{is_scalar}},
       params: {dst: Slice(Float32), input: Slice(Int32), src_i16: Slice(Int16), src_u16: Slice(UInt16), src_u8: Bytes},
       element_type: Float32 do
@@ -175,7 +175,7 @@ module ARM64FloatNeonSpecKernels
       store(:dst, add_float(a, b))
     end
 
-    # 8. R48 converting stores (store_trunc, store_round, store_sat; including zero-user-param Float64 -> Int32 for R2)
+    # 8. Converting stores (store_trunc, store_round, store_sat; including zero-user-param Float64 -> Int32)
     SIMD::KernelCompiler.compile_float :store_trunc_f32_i32_{{suffix.id}}, isa: {{isa_mode}}, scalar_only: {{is_scalar}},
       params: {dst: Slice(Int32), input: Slice(Float32)},
       element_type: Float32 do
@@ -496,7 +496,7 @@ describe "ARM64 NEON float kernel compiler" do
       n.times { |i| float_bits_eq?(dn64[i], ds64[i]).should be_true }
     end
 
-    it "matches scalar on R48 converting loads and store_trunc / store_round / store_sat" do
+    it "matches scalar on converting loads and store_trunc / store_round / store_sat" do
       n = 71
       i32s = Slice(Int32).new(n) { |i| (i - 35) * 1000 }
       i16s = Slice(Int16).new(n) { |i| ((i - 35) * 200).to_i16 }

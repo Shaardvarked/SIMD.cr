@@ -1,10 +1,10 @@
-# Track 3 Wave 3: AArch64 NEON SIMD UTF-8 validation (Keiser-Lemire 3-table algorithm).
+# AArch64 NEON SIMD UTF-8 validation (Keiser-Lemire 3-table algorithm).
 #
-# Enforces Track 3 v2 redlines:
-# - R3: Uses `cmtst` (NOT invalid `cmhi #0`) for non-zero byte mask generation.
-# - R6: Strictly uses caller-saved registers `v0`-`v7` and `v16`-`v23` (never touches callee-saved `v8`-`v15`).
-# - R14: All LUTs are module-level compile-time `StaticArray` constants (zero runtime heap allocation).
-# - R15: Zero over-read past `len`; `< 16` byte tail is copied into a zero-initialized 64-byte stack buffer.
+# Invariants:
+# - Uses `cmtst` (NOT invalid `cmhi #0`) for non-zero byte mask generation.
+# - Strictly uses caller-saved registers `v0`-`v7` and `v16`-`v23` (never touches callee-saved `v8`-`v15`).
+# - All LUTs are module-level compile-time `StaticArray` constants (zero runtime heap allocation).
+# - Zero over-read past `len`; `< 16` byte tail is copied into a zero-initialized 64-byte stack buffer.
 module SIMD::ARM::NEONUTF8
   private LUT_NEON = StaticArray[
     # Offset 0: BYTE_1_HIGH

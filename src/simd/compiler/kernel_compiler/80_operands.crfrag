@@ -23,7 +23,7 @@
     {% output_names << "reduce_native" if reduce_minmax %}
     {% output_names << "reduce_tmp" if isa == :neon && reduce_minmax && element_bytes == 8 %}
     {% for k in noff_shifts %}{% output_names << "noff#{k}" %}{% end %}
-    # R66: the three-lane index (x86) or each interleaved source's pointer
+    # The three-lane index (x86) or each interleaved source's pointer
     # (NEON), and the shuffle-mask table for each lane count (x86).
     {% if isa == :neon %}
       {% for role, count in ilv_roles %}{% output_names << "lp_#{role.id}" %}{% end %}
@@ -33,7 +33,7 @@
     {% for role in output_names %}
       {% operands << {:name => role, :role => :output, :constraint => "=&r", :class => :gpr, :early => true, :expr => "_simd_#{role.id}".id} %}
     {% end %}
-    # R65: :dst first, then the other destinations in graph order.
+    # :dst first, then the other destinations in graph order.
     {% dest_roles = (stored_roles.includes?("dst") ? ["dst"] : [] of Nil) + stored_roles.reject { |r| r == "dst" } %}
     {% for role in sources + dest_roles + ["limit"] + (tail_mode ? ["tail"] : [] of StringLiteral) + (tail_mode && !noff_shifts.empty? ? ["tail_e"] : [] of StringLiteral) %}
       {% expr = role == "dst" ? "_simd_dest" : (role == "limit" ? "_simd_limit" : (role == "tail" ? "_simd_tail" : "_simd_#{role.id}")) %}
@@ -43,7 +43,7 @@
       {% for count in lane_roles.values.uniq.sort %}
         {% operands << {:name => "ltab#{count}", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "pointerof(#{lane_table_prefix.id}#{count})".id} %}
       {% end %}
-      # R68: the pshufb masks of a three-plane interleaving store.
+      # The pshufb masks of a three-plane interleaving store.
       {% if store_lane_roles.values.includes?(3) %}
         {% operands << {:name => "stab3", :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => "pointerof(#{store_table_prefix.id}3)".id} %}
       {% end %}

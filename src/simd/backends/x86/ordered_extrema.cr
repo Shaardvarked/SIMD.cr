@@ -1,4 +1,4 @@
-# P08: SSE2/AVX2 extrema using native MIN/MAX, ordered-equal tie fixup,
+# SSE2/AVX2 extrema using native MIN/MAX, ordered-equal tie fixup,
 # and explicit second-input NaN correction. Data pointers are materialized
 # before ASM. Every full block is unaligned and bounded; tails are scalar.
 module SIMD::X86::SSE2

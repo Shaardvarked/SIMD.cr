@@ -233,50 +233,51 @@ end
 
 # compile_family graphs with the shapes of the compiler fixtures: at least
 # one per policy in docs/PLAN.md's "Size policies" and per generated kernel
-# kind (D5). B2 added the first two: a UInt8 dot product, which has
-# AVX512-VNNI and AVX-VNNI kernels (N1), and a byte count, whose AVX-512
-# kernel uses popcntq (R4).
+# kind (D5). The first two came with the fix for explicit AVX512 running a
+# generated kernel without its own CPU check: a UInt8 dot product, which has
+# AVX512-VNNI and AVX-VNNI kernels, and a byte count, whose AVX-512 kernel
+# uses popcntq.
 module ExplicitTierFamilies
-  # R52
+  # As in r52_vnni_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_dot_u8, params: {input: Bytes, src_b: Bytes} do
     x = load(:input)
     y = load(:src_b)
     dot_widen(x, y)
   end
 
-  # R24
+  # As in r24_mask_reduction_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_count_between, params: {input: Bytes, low: UInt8, high: UInt8} do
     values = load(:input)
     count_match(between(values, :low, :high))
   end
 
-  # R58, R59 (`dot_mixed`)
+  # A u8 x i8 dot (r58_int8_spec.cr; `dot_mixed` in r59_auto_spec.cr)
   SIMD::KernelCompiler.compile_family :oracle_dot_u8_i8, params: {input: Bytes, src_w: Slice(Int8)} do
     x = load(:input)
     w = load(:src_w)
     dot_widen(x, w)
   end
 
-  # R56 (`fam_sum32`)
+  # `fam_sum32` in r56_float_tail_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_sum_f32, params: {input: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     sum_float(x)
   end
 
-  # R49, R50: a plain integer store
+  # A plain integer store (r49_avx512_spec.cr, r50_avx512_integer_spec.cr)
   SIMD::KernelCompiler.compile_family :oracle_add_u8, params: {dst: Bytes, input: Bytes, src_b: Bytes} do
     x = load(:input)
     y = load(:src_b)
     store(:dst, add_wrap(x, y))
   end
 
-  # R59 (`sum_u8`)
+  # `sum_u8` in r59_auto_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_sum_u8, params: {input: Bytes} do
     x = load(:input)
     sum_widen(x)
   end
 
-  # R68 (`r68_rgba`)
+  # `r68_rgba` in r68_store_lanes_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_rgba, params: {dst: Bytes, input: Bytes, src_g: Bytes, src_b: Bytes, src_a: Bytes}, element_type: UInt8 do
     r = load(:input)
     g = load(:src_g)
@@ -285,21 +286,21 @@ module ExplicitTierFamilies
     store_lanes(:dst, r, g, b, a)
   end
 
-  # R66 (`r66_mix`)
+  # `r66_mix` in r66_deinterleave_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_lane_mix, params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16 do
     a = load(:input)
     b = load_lane(:src_b, 3, 4)
     store(:dst, add_wrap(a, b))
   end
 
-  # R57 (`fam_axpy32`)
+  # `fam_axpy32` in r57_fma_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_axpy_f32, params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), a: Float32}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
     store(:dst, mul_add_float(:a, x, y))
   end
 
-  # R62 (`r62_pcsum`)
+  # `r62_pcsum` in r62_small_ops_spec.cr
   SIMD::KernelCompiler.compile_family :oracle_popcount_sum, params: {input: Bytes} do
     x = load(:input)
     sum_widen(popcount(x))
@@ -334,7 +335,7 @@ private def oracle_neon_rung(lanes : Int32 = 16, w : Int32 = lanes) : ExplicitTi
   ExplicitTier::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, w, auto_min: lanes)
 end
 
-# R59: in the AVX2 branch, below `max + 1` elements, a byte reduction or dot
+# In the AVX2 branch, below `max + 1` elements, a byte reduction or dot
 # runs the SSE kernel (SSE4.1 where the graph has one and the CPU has it).
 private def oracle_byte_cut_rung(max : Int32, suffix : String = "sse2", tier : Int32 = 1, predicate : Proc(Bool) = -> { SIMD::CPU.features.avx2? }) : ExplicitTier::Rung
   ExplicitTier::Rung.new(suffix, tier, predicate, 16, auto_min: 32, auto_max: max, auto_only: true)
@@ -342,12 +343,12 @@ end
 
 private def oracle_dot_row : ExplicitTier::OpRow
   ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_dot_u8", [
-    # R52: AVX512-VNNI from 28 elements, so from the AVX2 branch's 32.
+    # AVX512-VNNI from 28 elements, so from the AVX2 branch's 32.
     ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? }, 64, auto_min: 32),
-    # R59: below 64 elements, a byte dot without AVX512-VNNI runs SSE2.
+    # Below 64 elements, a byte dot without AVX512-VNNI runs SSE2.
     oracle_byte_cut_rung(63),
     ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 64, auto_min: 32),
-    # R52: AVX-VNNI from 128 elements. AVX-VNNI is a tier-3 feature (D4).
+    # AVX-VNNI from 128 elements. AVX-VNNI is a tier-3 feature (D4).
     ExplicitTier::Rung.new("avx2_vnni", 3, -> { SIMD::CPU.avx_vnni? }, 32, auto_min: 128),
     ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 32, auto_min: 32),
     oracle_sse2_rung,
@@ -362,8 +363,8 @@ end
 
 private def oracle_count_row : ExplicitTier::OpRow
   ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_count_between", [
-    # R59: a count runs its AVX-512 kernel from the masked tail's minimum,
-    # 6 elements; R49/R50: a counting kernel also needs POPCNT.
+    # A count runs its AVX-512 kernel from the masked tail's minimum,
+    # 6 elements; a counting kernel also needs POPCNT.
     ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.popcnt? }, 64, auto_min: 6),
     ExplicitTier::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 32, auto_min: 32),
     oracle_sse2_rung,
@@ -376,7 +377,7 @@ end
 
 private def oracle_mixed_dot_row : ExplicitTier::OpRow
   ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_dot_u8_i8", [
-    # R59: a u8 x i8 dot runs AVX512-VNNI from 16 elements (no bias
+    # A u8 x i8 dot runs AVX512-VNNI from 16 elements (no bias
     # correction, so one masked block beats SSE2).
     ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? }, 64, auto_min: 16),
     oracle_byte_cut_rung(63),
@@ -400,11 +401,11 @@ private def oracle_policy_rows : Array(ExplicitTier::OpRow)
   l1d = SIMD::CPU.l1d_bytes
   sparse = [] of ExplicitTier::Rung
   {% if flag?(:x86_64) %}
-    # R66: Auto runs the scalar projection at every size on x86-64.
+    # Auto runs the scalar projection at every size on x86-64.
     sparse << ExplicitTier::Rung.new("scalar", 0, -> { true }, 1, auto_only: true)
   {% end %}
   [
-    # R56: a Float32 sum runs AVX-512 from one element while its input is at
+    # A Float32 sum runs AVX-512 from one element while its input is at
     # most 8 KiB (2,048 elements), AVX2 beyond. Every kernel keeps 32
     # partial sums, so its block is 32 elements. 4 lanes.
     ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_sum_f32", [
@@ -416,7 +417,7 @@ private def oracle_policy_rows : Array(ExplicitTier::OpRow)
       ExplicitTierFamilies.oracle_sum_f32(oracle_f32(n), backend: backend)
       nil
     }),
-    # R49, R50: a plain integer store runs AVX-512 while the call's data (3
+    # A plain integer store runs AVX-512 while the call's data (3
     # bytes an element) fits in L1, AVX2 beyond.
     ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_add_u8", [
       ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 64, auto_min: 32, auto_max: l1d // 3),
@@ -427,8 +428,8 @@ private def oracle_policy_rows : Array(ExplicitTier::OpRow)
       ExplicitTierFamilies.oracle_add_u8(Bytes.new(n), oracle_bytes(n, 11), oracle_bytes(n, 7), backend: backend)
       nil
     }),
-    # R59: below 128 elements, a byte sum runs SSE2 where AVX2 would run;
-    # R50: AVX-512 at every size from there.
+    # Below 128 elements, a byte sum runs SSE2 where AVX2 would run;
+    # AVX-512 at every size from there.
     ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_sum_u8", [
       oracle_byte_cut_rung(127),
       ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 64, auto_min: 32),
@@ -439,7 +440,7 @@ private def oracle_policy_rows : Array(ExplicitTier::OpRow)
       ExplicitTierFamilies.oracle_sum_u8(oracle_bytes(n, 3), backend: backend)
       nil
     }),
-    # R68: four planes from plain sources interleave on AVX2 (no AVX-512
+    # Four planes from plain sources interleave on AVX2 (no AVX-512
     # kernel), and once the call's data (8 bytes an element) exceeds L1 Auto
     # runs the 16-byte kernel instead.
     ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_rgba", [
@@ -451,8 +452,8 @@ private def oracle_policy_rows : Array(ExplicitTier::OpRow)
       ExplicitTierFamilies.oracle_rgba(Bytes.new(4 * n), oracle_bytes(n, 1), oracle_bytes(n, 2), oracle_bytes(n, 3), oracle_bytes(n, 4), backend: backend)
       nil
     }),
-    # R66: one lane of a four-lane source. Auto runs the scalar projection on
-    # x86-64 at every size; R70: `_sse2` is the projection too (the graph
+    # One lane of a four-lane source. Auto runs the scalar projection on
+    # x86-64 at every size; `_sse2` is the projection too (the graph
     # deinterleaves with pshufb) and `_sse41` deinterleaves. 8 lanes; the
     # x86-64 rungs have no Auto window, because Auto never reaches them.
     ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_lane_mix", sparse + [
@@ -465,10 +466,10 @@ private def oracle_policy_rows : Array(ExplicitTier::OpRow)
       ExplicitTierFamilies.oracle_lane_mix(Slice(UInt16).new(n), Slice(UInt16).new(n) { |i| i.to_u16! }, Slice(UInt16).new(4 * n) { |i| (i &* 7).to_u16! }, backend: backend)
       nil
     }),
-    # R57: a store with mul_add_float runs its FMA kernels from 3 elements
+    # A store with mul_add_float runs its FMA kernels from 3 elements
     # where the CPU has FMA: AVX-512 while the call's data (12 bytes an
-    # element) fits in L1 (R49), AVX2 beyond. Without FMA the AVX2 branch
-    # runs the scalar projection, and `_sse2` is the projection too (R70).
+    # element) fits in L1, AVX2 beyond. Without FMA the AVX2 branch
+    # runs the scalar projection, and `_sse2` is the projection too.
     # 4 lanes.
     ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_axpy_f32", [
       ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.fma? }, 16, auto_min: 3, auto_max: l1d // 12),
@@ -480,9 +481,9 @@ private def oracle_policy_rows : Array(ExplicitTier::OpRow)
       ExplicitTierFamilies.oracle_axpy_f32(Slice(Float32).new(n), oracle_f32(n), oracle_f32(n), 1.5_f32, backend: backend)
       nil
     }),
-    # R62: a popcount sum has an SSE4.1 kernel (pshufb nibble table) and an
+    # A popcount sum has an SSE4.1 kernel (pshufb nibble table) and an
     # AVX-512 one with BITALG/VPOPCNTDQ (`_avx512_ext`), which runs wherever
-    # `_avx512` would and the CPU has them. R59: below 128 elements, where
+    # `_avx512` would and the CPU has them. Below 128 elements, where
     # AVX2 would run, Auto runs the SSE kernel, SSE4.1 where the CPU has it.
     ExplicitTier::OpRow.new("ExplicitTierFamilies.oracle_popcount_sum", [
       oracle_byte_cut_rung(127, "sse41", 2, -> { SIMD::CPU.features.avx2? && SIMD::CPU.sse41? }),
@@ -1338,7 +1339,7 @@ private def json_rows : Array(ExplicitTier::OpRow)
   ]
 end
 
-# Track 1 (src/simd.cr and src/simd/ops/*.cr; docs/API.md sections 3 to 5).
+# Core operations (src/simd.cr and src/simd/ops/*.cr; docs/API.md sections 3 to 5).
 # Each operation selects a kernel family through `SIMD::CPU.resolve` with a
 # minimum `min` of one 128-bit vector of its elements (16 bytes) unless its
 # row says otherwise: Auto runs Scalar below `min`, AVX2 from `2 * min` where
@@ -1356,9 +1357,10 @@ end
 # every length, Auto inside the windows `track1_rungs` takes. find_byte,
 # count_byte, first_non_ascii and first_mismatch run an AVX-512 kernel
 # (`avx512`) where the CPU has AVX-512: explicit AVX512 at every length, Auto
-# from `SIMD::AVX512_SCAN_MIN` bytes. Track 1's other operations have no
-# AVX-512 kernel and no other SVE one, so AVX512 runs AVX2's and SVE NEON's. Every kernel finishes its own tail and none returns a processed
-# count, so no event carries `done`; `w` is the kernel's vector in elements.
+# from `SIMD::AVX512_SCAN_MIN` bytes. The other core operations have no
+# AVX-512 kernel and no other SVE one, so AVX512 runs AVX2's and SVE NEON's.
+# Every kernel finishes its own tail and none returns a processed count, so
+# no event carries `done`; `w` is the kernel's vector in elements.
 # A call that delegates to another public operation reports as that one
 # (equal_bytes? as first_mismatch, less_mask as greater_mask,
 # greater_equal_mask as less_equal_mask, the packed-mask algebra as the
@@ -1961,7 +1963,7 @@ describe "explicit-tier oracle" do
     end
   end
 
-  describe "Track 1" do
+  describe "core operations" do
     it "runs today's Auto ladder" do
       track1_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty
     end
@@ -1981,10 +1983,11 @@ describe "explicit-tier oracle" do
     end
   end
 
-  # B2 (N1, R4): a generated kernel runs only where its own CPU requirement
-  # holds; before that fix, an AVX-512 host under SIMD_DISABLE_FEATURES=vnni
-  # or =popcnt failed the dot and count rows at explicit AVX512. B16: explicit
-  # AVX2 takes AVX-VNNI, and NEON and SVE take DotProd and I8MM.
+  # A generated kernel runs only where its own CPU requirement holds; when
+  # explicit AVX512 skipped that check, an AVX-512 host under
+  # SIMD_DISABLE_FEATURES=vnni or =popcnt failed the dot and count rows at
+  # explicit AVX512. Explicit AVX2 takes AVX-VNNI, and NEON and SVE take
+  # DotProd and I8MM.
   describe "compile_family" do
     it "runs today's Auto ladder" do
       compile_family_rows.flat_map { |row| ExplicitTier.check(row, [SIMD::Backend::Auto]) }.should be_empty

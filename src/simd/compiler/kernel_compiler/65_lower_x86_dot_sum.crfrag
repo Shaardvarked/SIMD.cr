@@ -6,17 +6,17 @@
         # emits: (none)
 
         {% elsif op == "dot_widen" %}
-          # R36: exact widened products summed into 64-bit lanes of the
+          # Exact widened products summed into 64-bit lanes of the
           # reserved accumulator. Neither input register is written before
           # both have been read, so dot_widen(x, x) (one register) is legal.
           {% s = "#{prefix.id}#{scratch}" %}{% t = "#{prefix.id}#{scratch2}" %}
           {% acc = "#{prefix.id}#{sum_acc}" %}
           {% same = args[0] == args[1] %}
           {% if vnni && mixed_dot %}
-            # R58: vpdpbusd's own operand types: unsigned a, signed b.
+            # vpdpbusd's own operand types: unsigned a, signed b.
             {% instructions << "#{(avx512 ? "" : "{vex} ").id}vpdpbusd #{b.id}, #{a.id}, #ACC#" %}
           {% elsif vnni && element_kind == :i8 %}
-            # R58: (a + 128) * b, summed; S collects b + 128 per byte, and
+            # (a + 128) * b, summed; S collects b + 128 per byte, and
             # 128 * (S - 128 * offset) is removed after the loop.
             {% z = "#{prefix.id}#{widen_zero}" %}
             {% instructions << "#{pxor_op.id} #{prefix.id}#{vnni_bias}, #{a.id}, #{s.id}\n#{(avx512 ? "" : "{vex} ").id}vpdpbusd #{b.id}, #{s.id}, #ACC#\n#{pxor_op.id} #{prefix.id}#{vnni_bias}, #{b.id}, #{s.id}\nvpsadbw #{z.id}, #{s.id}, #{s.id}\nvpaddq #{s.id}, #{prefix.id}#{vnni_s}, #{prefix.id}#{vnni_s}" %}
@@ -25,7 +25,7 @@
             {% instructions << "#{pxor_op.id} #{prefix.id}#{vnni_bias}, #{b.id}, #{s.id}\n#{(avx512 ? "" : "{vex} ").id}vpdpbusd #{s.id}, #{a.id}, #ACC#\nvpsadbw #{z.id}, #{a.id}, #{s.id}\nvpaddq #{s.id}, #{prefix.id}#{vnni_s}, #{prefix.id}#{vnni_s}" %}
           {% elsif isa == :avx2 %}
             {% if element_bytes == 1 && (mixed_dot || element_kind == :i8) %}
-              # R58: signed bytes are sign-extended to words (unpack with
+              # Signed bytes are sign-extended to words (unpack with
               # themselves, then an arithmetic shift), UInt8 a zero-extended.
               # Four products per dword lie within +-2^17; the dwords are
               # sign-extended to qwords before the 64-bit accumulator.
@@ -106,7 +106,7 @@
               {% instructions << "paddq #{a.id}, #{acc.id}\npaddq #{t.id}, #{acc.id}\npsrlq $$32, #{a.id}\npsrlq $$32, #{t.id}\npaddq #{t.id}, #{a.id}\npaddq #{a.id}, #{h.id}" %}
             {% else %}
               {% if element_kind == :i32 && sse41 %}
-                # R43: SSE4.1 pmuldq multiplies the signed low dword of each
+                # SSE4.1 pmuldq multiplies the signed low dword of each
                 # qword, so the products are exact and need no correction.
                 {% instructions << "movdqa #{a.id}, #{s.id}\nmovdqa #{b.id}, #{t.id}\npmuldq #{b.id}, #{a.id}\npsrlq $$32, #{s.id}\npsrlq $$32, #{t.id}\npmuldq #{t.id}, #{s.id}\npaddq #{s.id}, #{a.id}\npaddq #{a.id}, #{acc.id}" %}
               {% elsif element_kind == :i32 %}

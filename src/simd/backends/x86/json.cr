@@ -1,15 +1,15 @@
-# Track 3 Wave 5: x86-64 SIMD JSON Stage-1 64-byte block classifiers.
+# x86-64 SIMD JSON Stage-1 64-byte block classifiers.
 #
 # Implements:
 # - AVX-512BW (64B/iter): single 64-byte vmovdqu8 + vpcmpeqb/vpcmpub/vpshufb/vptestmb -> k1..k5 -> kmovq
 # - AVX2 (2x32B/iter): two 32-byte vmovdqu + vpcmpeqb/vpmaxub/vpshufb/vpcmpgtb -> vpmovmskb
 # - SSSE3 (4x16B/iter): four 16-byte movdqu + pcmpeqb/pmaxub/pshufb/pcmpgtb -> pmovmskb
 #
-# Enforces Track 3 v2 redlines:
-# - R4: Masks with `0x0F` immediately after every `psrlw $$4`/`vpsrlw $$4`.
-# - R14: Widens `vpbroadcastb` GPR operands to `UInt32` (`0x20_u32`); declares all touched
+# Invariants:
+# - Masks with `0x0F` immediately after every `psrlw $$4`/`vpsrlw $$4`.
+# - Widens `vpbroadcastb` GPR operands to `UInt32` (`0x20_u32`); declares all touched
 #   Win64 callee-saved xmm/ymm/zmm registers, `"k1"`..`"k7"`, `"cc"`, `"memory"`, and `vzeroupper`.
-# - R15: JSON nibble-hash LUTs have `high_nibble_lut[8..15] == 0_u8` (zero false positives for >= 0x80).
+# - JSON nibble-hash LUTs have `high_nibble_lut[8..15] == 0_u8` (zero false positives for >= 0x80).
 module SIMD::X86::JSON
   private macro build_json_lut_block(lanes)
     {% lo_lut = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x0a, 0x10, 0x04, 0x12, 0x00, 0x00] %}

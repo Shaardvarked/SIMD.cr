@@ -1,4 +1,4 @@
-# P04-B bounded two-load 32..63 byte AVX2 count: two overlapping full vectors
+# Bounded two-load 32..63 byte AVX2 count: two overlapping full vectors
 # cover the slice without crossing its bounds, and the second vector's mask
 # drops the bytes the first already counted. (The find kernels cover 32 to 63
 # bytes the same way inside their own asm; see AVX2.find_byte.)
