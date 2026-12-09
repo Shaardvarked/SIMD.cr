@@ -19,7 +19,8 @@ require "../src/simd/compiler"
 #    runs its scalar projection under Auto, which measured as fast as the
 #    vector kernels or faster, except on an AVX-512 host, where the early
 #    route for match terminals runs the AVX-512 kernel from 6 elements. The
-#    lane tables answer whether that route should skip these graphs.
+#    lane tables (three that count or search, three that store) answer
+#    whether the vector kernels should run them.
 #
 # Numbers are ns per call, median of 5 samples. Compare columns within one
 # run: they share a build, so code placement is the same for all of them.
@@ -64,6 +65,29 @@ module RoutingBench
     masked_tail: true,
     private_kernels: false do
     count_match(cmp_eq(add_wrap(load_lane(:input, 2, 4), load(:src_b)), :k))
+  end
+
+  # Stores: one byte of four added to a plain source, one UInt32 of two plus
+  # one, and a plain UInt16 source plus one UInt16 of four.
+  SIMD::KernelCompiler.compile_family :rt_lane4_store,
+    params: {dst: Bytes, input: Bytes, src_b: Bytes},
+    element_type: UInt8,
+    private_kernels: false do
+    store(:dst, add_wrap(load_lane(:input, 0, 4), load(:src_b)))
+  end
+
+  SIMD::KernelCompiler.compile_family :rt_lane2_u32_store,
+    params: {dst: Slice(UInt32), input: Slice(UInt32)},
+    element_type: UInt32,
+    private_kernels: false do
+    store(:dst, add_wrap(load_lane(:input, 1, 2), 1_u32))
+  end
+
+  SIMD::KernelCompiler.compile_family :rt_lane_mix_u16,
+    params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)},
+    element_type: UInt16,
+    private_kernels: false do
+    store(:dst, add_wrap(load(:input), load_lane(:src_b, 3, 4)))
   end
 end
 
@@ -117,6 +141,40 @@ module RoutingBenchRun
           got = RoutingBench.{{family.id}}_{{s.id}}(*args)
           raise "{{family.id}}_{{s.id}} n=#{bench_n}: #{got} != #{want}" unless got == want
           cells << median_ns { RoutingBenchRun.sink(RoutingBench.{{family.id}}_{{s.id}}(*args)) }
+        else
+          cells << nil
+        end
+      {% end %}
+      row(bench_n, cells)
+    end
+  end
+
+  # The same for graphs that store: `dst_type` is the destination's type,
+  # created n elements long, and the block returns the other arguments.
+  macro store_table(family, dst_type, names, lengths, &block)
+    {% suffixes = names.select { |s| s == "scalar" || RoutingBench.class.has_method?("#{family.id}_#{s.id}") } %}
+    puts ""
+    puts "### {{family.id}}"
+    puts ""
+    puts "| n | Auto | {{suffixes.map(&.id).join(" | ").id}} |"
+    puts "| ---: | ---: | {{suffixes.map { "---:" }.join(" | ").id}} |"
+    {{lengths}}.each do |bench_n|
+      {{block.args[0]}} = bench_n
+      args = begin
+        {{block.body}}
+      end
+      want = {{dst_type}}.new(bench_n)
+      RoutingBench.{{family.id}}_scalar(want, *args)
+      got = {{dst_type}}.new(bench_n)
+      RoutingBench.{{family.id}}(got, *args)
+      raise "{{family.id}} Auto n=#{bench_n}" unless got == want
+      cells = [median_ns { RoutingBench.{{family.id}}(got, *args); got[0].to_i64 }] of Float64?
+      {% for s in suffixes %}
+        if RoutingBenchRun.runs?({{s}})
+          got = {{dst_type}}.new(bench_n)
+          RoutingBench.{{family.id}}_{{s.id}}(got, *args)
+          raise "{{family.id}}_{{s.id}} n=#{bench_n}" unless got == want
+          cells << median_ns { RoutingBench.{{family.id}}_{{s.id}}(got, *args); got[0].to_i64 }
         else
           cells << nil
         end
@@ -182,6 +240,15 @@ module RoutingBenchRun
     end
     table(:rt_lane4_plus_count, ["scalar", "sse2", "sse41", "avx2", "avx512", "avx512_ext"], lane_lengths) do |n|
       {bytes(4 * n, 4), bytes(n, 5), 0x2A_u8}
+    end
+    store_table(:rt_lane4_store, Bytes, ["scalar", "sse2", "sse41", "avx2", "avx512"], lane_lengths) do |n|
+      {bytes(4 * n, 6), bytes(n, 7)}
+    end
+    store_table(:rt_lane2_u32_store, Slice(UInt32), ["scalar", "sse2", "sse41", "avx2", "avx512"], lane_lengths) do |n|
+      {Slice(UInt32).new(2 * n) { |i| i.to_u32 &* 2654435761_u32 }}
+    end
+    store_table(:rt_lane_mix_u16, Slice(UInt16), ["scalar", "sse2", "sse41", "avx2", "avx512"], lane_lengths) do |n|
+      {Slice(UInt16).new(n) { |i| i.to_u16! }, Slice(UInt16).new(4 * n) { |i| (i &* 7).to_u16! }}
     end
   end
 end
