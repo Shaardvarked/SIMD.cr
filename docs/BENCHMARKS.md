@@ -1209,6 +1209,82 @@ Considered and dropped:
   it (run 48253897689). The erratum is not all that placement
   decides on these cores.
 
+## `find_any_of` with five or more needles: tables by pointer
+
+For five or more distinct needles `find_any_of` builds two 16-byte nibble
+tables and a 32-byte bitmap and passed them to its kernels by value, as
+`StaticArray(UInt8, 16)` and `StaticArray(UInt64, 4)`. LLVM passes a
+by-value `[16 x i8]` as sixteen separate byte arguments, which the callee
+stores back to its stack one at a time: on the M5 Pro, NEON's exact nibble
+kernel took 9.75 ns on 24 bytes through that signature and 1.42 ns given the
+same tables by pointer. The SSSE3, AVX2 and NEON nibble kernels and
+`Scalar.find_any_of_bitmap` now take pointers to the caller's arrays.
+
+`Auto` on the 20-letter input of the previous section, 6 needles
+(`{}[]:,`, the exact kernel) and 12 (whitespace, those six, `"` and `\`, the
+verified kernel); *before* in ns per call in parentheses.
+
+M5 Pro (NEON), *before* `3332c0f` and *after* this change built locally with
+Crystal 1.22.2, run alternately five times each, each run the median of nine
+timed loops:
+
+| Bytes | 6 needles | 12 needles |
+| ---: | ---: | ---: |
+| 16 | 0.57 (16.6) | 0.62 (27.9) |
+| 24 | 0.56 (16.6) | 0.68 (29.1) |
+| 32 | 0.56 (16.6) | 0.63 (27.7) |
+| 64 | 0.59 (16.8) | 0.69 (26.3) |
+| 100 | 0.61 (17.5) | 0.67 (28.3) |
+| 256 | 0.65 (19.1) | 0.71 (30.7) |
+| 1,024 | 0.74 (31.8) | 0.74 (45.8) |
+| 4,096 | 0.92 (102.3) | 0.93 (126.8) |
+
+CI's x86-64 runners, run 48254806565 of the previous section (*before*
+`3332c0f`, *after* this change and the previous one). The previous change
+reaches these rows only from 17 to 31 bytes (the SSE2 kernels' scalar loop)
+and, with 12 needles, through the AVX2 verified kernel's last block from 32
+bytes; at 16 bytes and with 6 needles from 32 bytes the difference is this
+change alone.
+
+6 needles:
+
+| Bytes | Xeon 6975P-C | Zen 3 | Zen 4 | Core i7-8700B |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.53 (33.6) | 0.58 (50.4) | 0.50 (33.5) | 0.63 (53.5) |
+| 17 | 0.54 (34.2) | 0.60 (50.8) | 0.50 (33.7) | 0.59 (54.7) |
+| 24 | 0.52 (35.4) | 0.57 (53.5) | 0.48 (35.9) | 0.59 (62.8) |
+| 31 | 0.49 (37.4) | 0.53 (57.2) | 0.44 (38.5) | 0.53 (65.7) |
+| 64 | 0.54 (35.4) | 0.57 (53.3) | 0.51 (34.0) | 0.53 (58.0) |
+| 256 | 0.58 (38.1) | 0.59 (56.7) | 0.55 (36.2) | 0.56 (63.6) |
+| 1,024 | 0.80 (54.9) | 0.71 (75.5) | 0.68 (49.7) | 0.69 (74.5) |
+| 4,096 | 0.92 (118.6) | 0.82 (141.4) | 0.84 (97.7) | 0.76 (147.3) |
+
+12 needles:
+
+| Bytes | Xeon 6975P-C | Zen 3 | Zen 4 | Core i7-8700B |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.66 (43.2) | 0.69 (76.1) | 0.61 (44.0) | 0.69 (76.2) |
+| 17 | 0.67 (43.8) | 0.70 (76.2) | 0.61 (44.2) | 0.71 (75.1) |
+| 24 | 0.64 (45.8) | 0.67 (78.9) | 0.58 (46.3) | 0.69 (77.0) |
+| 31 | 0.62 (47.4) | 0.65 (81.7) | 0.54 (49.4) | 0.62 (86.6) |
+| 64 | 0.64 (44.6) | 0.68 (79.3) | 0.61 (45.0) | 0.71 (73.2) |
+| 256 | 0.69 (49.9) | 0.67 (82.6) | 0.62 (48.3) | 0.79 (77.6) |
+| 1,024 | 0.81 (72.4) | 0.76 (104.5) | 0.72 (63.7) | 0.96 (100.3) |
+| 4,096 | 0.90 (142.6) | 0.88 (199.9) | 0.72 (138.8) | 1.22 (205.7) |
+
+The saving, 7 to 31 ns a call, does not grow with the input, so the ratio
+rises toward 1 as the scan grows. The one cost, 1.22 with 12 needles at 4
+KiB on the Core i7, is AVX2's verified kernel, whose last block the previous
+change rewrote and whose loop it left alone; the previous section's
+unchanged AVX2 loops moved up to 1.30 on the same CPU.
+
+Building the tables still takes most of the remaining time at these
+lengths: `find_any_of` with 6 needles ran 9.3 ns at 16 and 24 bytes on the
+M5 Pro, and the NEON kernel, called directly with the tables built once, 2.4
+to 3.1 ns on 24 bytes. Building them in registers instead of in
+stack arrays was measured and dropped: on the M5 Pro the bitmap took 7.5 ns
+instead of 3.8 and the tables 5.0 instead of 3.2.
+
 ## SME `fmopa` gemm spike on the M5 Pro (TRIAGE P2-B2)
 
 `tools/probes/sme/gemm_f32_spike.cr` is a standalone program, not part of
