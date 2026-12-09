@@ -292,11 +292,12 @@ module SIMD
   # :nodoc: Whether count_byte_class runs AVX2's POPCNT kernel for `selected`.
   # This is an independently gated optimization, not an AVX2 guarantee. At
   # shorter lengths the original SAD kernel avoids extra setup, so Auto takes
-  # it from 4,096 bytes; an explicit request drops that speed floor
-  # (docs/PLAN.md D4). ASCII digits are not eligible.
+  # it from 4,096 bytes; an explicit request takes it from 64, below which the
+  # kernel itself runs the SAD kernel (docs/PLAN.md D4). ASCII digits are not
+  # eligible.
   @[AlwaysInline]
   private def self.count_byte_class_popcnt?(selected : Backend, backend : Backend, n : Int32, byte_class : ByteClass) : Bool
-    selected.avx2? && (!backend.auto? || n >= 4096) && !byte_class.ascii_digit? && CPU.popcnt?
+    selected.avx2? && n >= (backend.auto? ? 4096 : 64) && !byte_class.ascii_digit? && CPU.popcnt?
   end
 
   # :nodoc: `trace_resolve` for count_byte_class, naming the POPCNT kernel

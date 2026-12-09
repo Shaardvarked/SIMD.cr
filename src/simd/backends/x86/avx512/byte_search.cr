@@ -1,7 +1,8 @@
-# x86-64 byte-scan kernels for the AVX-512 tier: AVX-512 F, BW, DQ
-# and VL, which `SIMD::CPU.avx512?` requires. Explicit `AVX512` runs them at
-# every length and `Auto` from `SIMD::AVX512_SCAN_MIN` bytes; below that, and
-# on a CPU without AVX-512, `Auto` follows `CPU.resolve`'s policy: AVX2 from
+# x86-64 byte-scan kernels for the AVX-512 tier: AVX-512 F, BW, DQ and VL,
+# which `SIMD::CPU.avx512?` requires, plus BMI2 (`bzhi`, `shrx`) and POPCNT,
+# which `CPU.resolve_wide` also checks. Explicit `AVX512` runs them at every
+# length and `Auto` from `SIMD::AVX512_SCAN_MIN` bytes; below that, and on a
+# CPU without those features, `Auto` follows `CPU.resolve`'s policy: AVX2 from
 # 32 bytes, SSE2 from 16, scalar below (src/simd/runtime/cpu.cr).
 #
 # The find kernels take 256 bytes per step (label 1): four 64-byte blocks

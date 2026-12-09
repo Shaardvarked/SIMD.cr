@@ -80,7 +80,7 @@
         {% sse41_op = true %}{% sse2_missing_op = true %}
       {% end %}
       {% sse41_op = true if op_name == "mul_wrap" && (element_type_norm == "UInt32" || element_type_norm == "Int32") %}
-      {% sse41_op = true if op_name == "cmp_eq" && (element_type_norm == "UInt64" || element_type_norm == "Int64") %}
+      {% sse41_op = true if (op_name == "cmp_eq" || op_name == "cmp_ne") && (element_type_norm == "UInt64" || element_type_norm == "Int64") %}
       {% sse41_op = true if op_name == "dot_widen" && element_type_norm == "Int32" %}
       {% sse41_op = true if minmax_sse41 && ["min_reduce", "max_reduce", "min_value", "max_value", "clamp_value"].includes?(op_name) %}
       {% if int_mixed %}

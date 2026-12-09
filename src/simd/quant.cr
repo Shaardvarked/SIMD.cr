@@ -103,7 +103,8 @@ module SIMD::Quant
   private def self.resolve_dot_tier(backend : SIMD::Backend, neon_ext : Int32, len : Int32, vnni_step_down : Bool) : Int32
     t = SIMD::CPU.tier(backend)
     {% if flag?(:x86_64) %}
-      if t >= 4 && SIMD::CPU.avx512_vnni?
+      # The AVX512-VNNI set's masked tails build their masks with BMI2 `bzhi`.
+      if t >= 4 && SIMD::CPU.avx512_vnni? && SIMD::CPU.bmi2?
         TIER_AVX512_VNNI
       elsif t >= 3 && SIMD::CPU.avx_vnni?
         vnni_step_down && backend.auto? && len < 32 ? TIER_AVX2 : TIER_AVX_VNNI

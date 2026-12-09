@@ -744,14 +744,15 @@ jobs:
       # The masks that remove one feature an AVX-512 kernel needs beyond the
       # tier (docs/PLAN.md D4): the oracle checks that explicit
       # AVX512 then runs the next kernel down. `avx512vnni` leaves AVX-VNNI,
-      # so Quant's explicit AVX512 then runs its AVX-VNNI kernels. The
-      # release mask matrix runs them on hardware runners, which rarely have
+      # so Quant's explicit AVX512 then runs its AVX-VNNI kernels. `bmi2` and
+      # `popcnt` send the AVX-512 byte scans (and, for `bmi2`, Quant's
+      # AVX512-VNNI set) to AVX2. The release mask matrix runs them on hardware runners, which rarely have
       # AVX-512.
-      - name: Explicit-tier oracle under the vnni, avx512vnni and popcnt masks
+      - name: Explicit-tier oracle under the vnni, avx512vnni, popcnt and bmi2 masks
         if: env.ORACLE == '1'
         run: |
           status=0
-          for mask in vnni avx512vnni popcnt; do
+          for mask in vnni avx512vnni popcnt bmi2; do
             echo "SIMD_DISABLE_FEATURES=$mask"
             SIMD_DISABLE_FEATURES=$mask $RUN_UNDER "$RUNNER_TEMP/avx512_specs" --no-color -e "explicit-tier oracle" || status=1
           done

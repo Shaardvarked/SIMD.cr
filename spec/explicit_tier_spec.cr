@@ -1094,7 +1094,7 @@ end
 # each pass, `/max_abs` then `/quantize`.
 private def quant_dot_rungs(exts : Array({String, Proc(Bool)}), ext_w : Int32, ext_min : Int32, avx512_min : Int32 = 64, vnni_step_down : Bool = false) : Array(ExplicitTier::Rung)
   [
-    ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? }, 64, auto_min: avx512_min),
+    ExplicitTier::Rung.new("avx512_vnni", 4, -> { SIMD::CPU.avx512_vnni? && SIMD::CPU.bmi2? }, 64, auto_min: avx512_min),
     # AVX-VNNI: VEX-encoded vpdpbusd, a tier-3 feature (D4).
     # gemv: below one AVX-VNNI block, Auto steps down to the AVX2 kernels.
     ExplicitTier::Rung.new("avx_vnni", 3, -> { SIMD::CPU.avx_vnni? }, 32, auto_min: 32, step_down: vnni_step_down ? "avx2" : nil),
@@ -1351,13 +1351,13 @@ end
 # SSSE3 kernel and Int32/UInt32 min, max and mul an SSE4.1 kernel where the
 # CPU has the feature, and find_any_of's nibble paths have only an SSSE3
 # kernel there; SSSE3 and SSE4.1 belong to SSE41's tier (D4). count_byte_class
-# runs an AVX2+POPCNT kernel from 4,096 bytes for every class but ASCII
-# digits. find_any2, find_any3 and find_any_of up to 16 unique needles run an
-# SVE2 kernel (`sve2`, SVE's tier) where the CPU has SVE2: explicit SVE at
+# runs an AVX2+POPCNT kernel for every class but ASCII digits: Auto from 4,096
+# bytes, explicit AVX2 and AVX512 from 64. find_any2, find_any3 and
+# find_any_of up to 16 unique needles run an SVE2 kernel (`sve2`, SVE's tier) where the CPU has SVE2: explicit SVE at
 # every length, Auto inside the windows `track1_rungs` takes. find_byte,
 # count_byte, first_non_ascii and first_mismatch run an AVX-512 kernel
-# (`avx512`) where the CPU has AVX-512: explicit AVX512 at every length, Auto
-# from `SIMD::AVX512_SCAN_MIN` bytes. The other core operations have no
+# (`avx512`) where the CPU has AVX-512, BMI2 and POPCNT: explicit AVX512 at
+# every length, Auto from `SIMD::AVX512_SCAN_MIN` bytes. The other core operations have no
 # AVX-512 kernel and no other SVE one, so AVX512 runs AVX2's and SVE NEON's.
 # Every kernel finishes its own tail and none returns a processed count, so
 # no event carries `done`; `w` is the kernel's vector in elements.
@@ -1379,7 +1379,7 @@ private def track1_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = true,
   sse_max = SIMD::CPU.features.avx2? ? 2 * min - 1 : nil
   rungs = [] of ExplicitTier::Rung
   if low = avx512
-    rungs << ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 64, auto_min: low)
+    rungs << ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.bmi2? && SIMD::CPU.popcnt? }, 64, auto_min: low)
   end
   if windows = sve2
     low, high = windows
@@ -1445,7 +1445,7 @@ private def track1_byte_rows : Array(ExplicitTier::OpRow)
     rows << track1_row("SIMD.find_byte_class", bytes) { |n, backend| SIMD.find_byte_class(TRACK1_BYTES[0, n], byte_class, backend: backend); nil }
     count = bytes
     unless byte_class.ascii_digit?
-      count = [ExplicitTier::Rung.new("avx2_popcnt", 3, -> { SIMD::CPU.features.avx2? && SIMD::CPU.popcnt? }, 32, auto_min: 4096)] + bytes
+      count = [ExplicitTier::Rung.new("avx2_popcnt", 3, -> { SIMD::CPU.features.avx2? && SIMD::CPU.popcnt? }, 32, auto_min: 4096, explicit_min: 64)] + bytes
     end
     rows << track1_row("SIMD.count_byte_class", count) { |n, backend| SIMD.count_byte_class(TRACK1_BYTES[0, n], byte_class, backend: backend); nil }
   end

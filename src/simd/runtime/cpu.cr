@@ -431,6 +431,15 @@ module SIMD::CPU
     FEATURES.avx512? && FEATURES.avx2?
   end
 
+  # :nodoc: What the AVX-512 byte scans (`X86::AVX512`) need: the AVX-512 tier
+  # plus BMI2 (`bzhi`, `shrx`) and POPCNT, tested as one mask.
+  AVX512_SCAN_FEATURES = Feature::AVX512 | Feature::AVX2 | Feature::BMI2 | Feature::POPCNT
+
+  # :nodoc:
+  def self.avx512_scans? : Bool
+    FEATURES & AVX512_SCAN_FEATURES == AVX512_SCAN_FEATURES
+  end
+
   # vpdpbusd on zmm (AVX512-VNNI, with the AVX-512 tier) and on ymm
   # (AVX-VNNI, VEX-encoded, with AVX2). Auto uses the _vnni kernels of a
   # UInt8 dot product family.
@@ -661,14 +670,16 @@ module SIMD::CPU
   # every length, else what `resolve` returns. The test sits in this
   # out-of-line call, not in the dispatcher's AVX2 branch, so a dispatcher's
   # AVX2 path stays the jump-table entry and call it was. Its `Auto` policy is
-  # `resolve`'s with that one line added; keep the two in step.
+  # `resolve`'s with that one line added; keep the two in step. The kernels
+  # also use BMI2 and POPCNT, so a CPU (or `SIMD_DISABLE_FEATURES` mask)
+  # without either runs the AVX2 family instead, explicit `AVX512` included.
   def self.resolve_wide(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32) : SIMD::Backend
     raise ArgumentError.new("SIMD length must be non-negative (got #{length})") if length < 0
     raise ArgumentError.new("SIMD minimum must be non-negative (got #{minimum})") if minimum < 0
     if requested.auto?
       return SIMD::Backend::Scalar if length < minimum
       {% if flag?(:x86_64) %}
-        return SIMD::Backend::AVX512 if length >= wide_min && avx512?
+        return SIMD::Backend::AVX512 if length >= wide_min && avx512_scans?
       {% end %}
       return SIMD::Backend::AVX2 if FEATURES.avx2? && length.to_i64 >= minimum.to_i64 * 2_i64
       return SIMD::Backend::SSE2 if FEATURES.sse2?
@@ -676,7 +687,7 @@ module SIMD::CPU
       SIMD::Backend::Scalar
     else
       validate!(requested)
-      return SIMD::Backend::AVX512 if requested.avx512?
+      return SIMD::Backend::AVX512 if requested.avx512? && avx512_scans?
       requested.family
     end
   end
