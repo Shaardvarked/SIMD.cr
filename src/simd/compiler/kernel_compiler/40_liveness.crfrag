@@ -17,12 +17,12 @@
     {% sources = [] of Nil %}
     # Interleaved sources with a live lane, role => lanes.
     {% lane_roles = {} of Nil => Nil %}
-    {% lane_table_prefix = "R66_LANES_#{name.id.stringify.upcase.id}_" %}
+    {% lane_table_prefix = "SIMD_LANE_LOAD_#{name.id.stringify.upcase.id}_" %}
     # Destinations written interleaved (store_lanes), role => planes,
     # and every interleaved role read or written (the 3-lane index and the
     # NEON post-incremented pointers cover both).
     {% store_lane_roles = {} of Nil => Nil %}
-    {% store_table_prefix = "R68_STORE_#{name.id.stringify.upcase.id}_" %}
+    {% store_table_prefix = "SIMD_LANE_STORE_#{name.id.stringify.upcase.id}_" %}
     {% for node in nodes %}
       {% if node[:live] %}
         {% for input in node[:inputs] %}
