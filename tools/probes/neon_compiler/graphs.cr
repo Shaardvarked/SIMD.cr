@@ -4,7 +4,7 @@ require "../../../src/simd/compiler"
 
 {% if flag?(:aarch64) %}
   module SIMD::ARM::GeneratedFamily
-    SIMD::KernelCompiler.compile_family :r15_byte_union,
+    SIMD::KernelCompiler.compile_family :neon_byte_union,
       params: {dst: Bytes, input: Bytes, low: UInt8, high: UInt8, yes: Bytes, no: Bytes},
       private_kernels: false do
       values = load(:input)
@@ -14,7 +14,7 @@ require "../../../src/simd/compiler"
       first_match(hit)
     end
 
-    SIMD::KernelCompiler.compile_family :r15_word_arithmetic,
+    SIMD::KernelCompiler.compile_family :neon_word_arithmetic,
       params: {dst: Slice(UInt16), input: Slice(UInt16), low: UInt16, high: UInt16,
                yes: Slice(UInt16), no: Slice(UInt16)}, element_type: UInt16 do
       values = load(:input)
@@ -26,7 +26,7 @@ require "../../../src/simd/compiler"
       first_match(hit)
     end
 
-    SIMD::KernelCompiler.compile_family :r15_signed_filter,
+    SIMD::KernelCompiler.compile_family :neon_signed_filter,
       params: {dst: Slice(Int16), input: Slice(Int16), low: Int16, high: Int16,
                yes: Slice(Int16), no: Slice(Int16)}, element_type: Int16 do
       values = load(:input)
@@ -42,7 +42,7 @@ require "../../../src/simd/compiler"
       first_match(accepted)
     end
 
-    SIMD::KernelCompiler.compile_family :r15_byte_mixed,
+    SIMD::KernelCompiler.compile_family :neon_byte_mixed,
       params: {dst: Bytes, input: Bytes, src_extra: Bytes, yes: Bytes, no: Bytes} do
       values = load(:input)
       other = load(:src_extra)

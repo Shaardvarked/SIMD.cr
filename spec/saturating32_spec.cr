@@ -1,6 +1,6 @@
 require "./spec_helper"
 
-describe "P08 portable integer clamp and 32-bit saturation" do
+describe "portable integer clamp and 32-bit saturation" do
   {% for type in [Int32, UInt32] %}
     it "implements {{type}} saturating add/sub across the full range" do
       values = [{{type}}::MIN, {{type}}::MAX, {{type}}.new(0), {{type}}.new(1), {{type}}.new(7)]

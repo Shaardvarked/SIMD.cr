@@ -4,12 +4,12 @@
 require "../src/simd"
 
 {% if flag?(:aarch64) %}
-  module R15ManualNeonConformance
+  module ManualNeonConformance
     SIZES = (0..35).to_a + [47, 48, 49, 63, 64, 65, 127, 128, 129, 257, 1023, 1024, 4097]
     @@checks = 0_i64
 
     def self.check(ok : Bool, label : String) : Nil
-      raise "R15 manual NEON: #{label}" unless ok
+      raise "manual NEON: #{label}" unless ok
       @@checks += 1
     end
 
@@ -65,5 +65,5 @@ require "../src/simd"
     end
   end
 
-  R15ManualNeonConformance.run
+  ManualNeonConformance.run
 {% end %}

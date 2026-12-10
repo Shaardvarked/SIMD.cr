@@ -1,5 +1,5 @@
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r10_byte_union,
+  SIMD::KernelCompiler.compile_family :family_byte_union,
     params: {dst: Bytes, input: Bytes, low: UInt8, high: UInt8, yes: Bytes, no: Bytes} do
     values = load(:input)
     hit = between(values, :low, :high)
@@ -8,7 +8,7 @@ module SIMD::X86::GeneratedFamily
     first_match(hit)
   end
 
-  SIMD::KernelCompiler.compile_family :r10_word_arithmetic,
+  SIMD::KernelCompiler.compile_family :family_word_arithmetic,
     params: {dst: Slice(UInt16), input: Slice(UInt16), low: UInt16, high: UInt16,
              yes: Slice(UInt16), no: Slice(UInt16)}, element_type: UInt16 do
     values = load(:input)

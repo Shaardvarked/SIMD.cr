@@ -237,7 +237,7 @@ module FuzzMacroGraphs
     # --- Float literals, mask_xor, early-exit reductions and opt-in FMA (g64, g67, g69..g72) ---
 
     # 64. Float32 inline float literals (including -0.0_f32) + runtime scalar + store
-    fuzz_graph :g64_f32_r75_lits_neg_zero, {dst: Slice(Float32), input: Slice(Float32), scale: Float32}, Float32 do
+    fuzz_graph :g64_f32_lits_neg_zero, {dst: Slice(Float32), input: Slice(Float32), scale: Float32}, Float32 do
       x = load(:input)
       a = mul_float(x, :scale)
       b = add_float(a, 0.5_f32)
@@ -247,7 +247,7 @@ module FuzzMacroGraphs
     end
 
     # 67. Float64 float mask_xor + choose + store
-    fuzz_graph :g67_f64_r76_mask_xor, {dst: Slice(Float64), input: Slice(Float64), src_b: Slice(Float64)}, Float64 do
+    fuzz_graph :g67_f64_mask_xor, {dst: Slice(Float64), input: Slice(Float64), src_b: Slice(Float64)}, Float64 do
       x = load(:input)
       y = load(:src_b)
       m1 = cmp_gt_float(x, y)
@@ -258,28 +258,28 @@ module FuzzMacroGraphs
     end
 
     # 69. Float32 float first_match early-exit reduction
-    fuzz_graph :g69_f32_r78_first_match, {input: Slice(Float32), src_b: Slice(Float32), thresh: Float32}, Float32 do
+    fuzz_graph :g69_f32_first_match, {input: Slice(Float32), src_b: Slice(Float32), thresh: Float32}, Float32 do
       x = load(:input)
       y = load(:src_b)
       first_match((x > :thresh) & (y <= 10.0_f32))
     end
 
     # 70. Float64 float all_match early-exit reduction (covers n == 0 -> true and NaN)
-    fuzz_graph :g70_f64_r78_all_match, {input: Slice(Float64), src_b: Slice(Float64)}, Float64 do
+    fuzz_graph :g70_f64_all_match, {input: Slice(Float64), src_b: Slice(Float64)}, Float64 do
       x = load(:input)
       y = load(:src_b)
       all_match((x == x) | (y >= -1000.0))
     end
 
     # 71. Float32 clamp sugar + any_match early-exit reduction
-    fuzz_graph :g71_f32_r78_clamp_any, {input: Slice(Float32), gain: Float32, bias: Float32}, Float32 do
+    fuzz_graph :g71_f32_clamp_any, {input: Slice(Float32), gain: Float32, bias: Float32}, Float32 do
       x = load(:input)
       c = clamp(x * :gain + :bias, -10.0_f32, 10.0_f32)
       any_match(c >= 9.5_f32)
     end
 
     # 72. Float32 opt-in fuse_fma: true across all 4 FMA patterns + clamp + store
-    fuzz_graph :g72_f32_r78_fuse_fma, {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32)}, Float32, direct_sse41: false, fuse_fma: true do
+    fuzz_graph :g72_f32_fuse_fma, {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32)}, Float32, direct_sse41: false, fuse_fma: true do
       a = load(:input)
       b = load(:src_b)
       c = load(:src_c)

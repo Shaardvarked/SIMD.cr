@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r27_complements,
+  SIMD::KernelCompiler.compile_family :unary_cmp_complements,
     params: {dst: Bytes, input: Bytes, src_rhs: Bytes} do
     a = load(:input)
     b = load(:src_rhs)
@@ -25,7 +25,7 @@ describe "unary complement and inequality" do
       {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}.each do |backend|
         next if backend != SIMD::Backend::Scalar && backend != SIMD::Backend::Auto && !SIMD::CPU.supported?(backend)
         dest = Bytes.new(n, 0x5a_u8)
-        SIMD::X86::GeneratedFamily.r27_complements(dest, a, b, backend: backend).should eq(n.times.count { |i| a[i] != b[i] })
+        SIMD::X86::GeneratedFamily.unary_cmp_complements(dest, a, b, backend: backend).should eq(n.times.count { |i| a[i] != b[i] })
         dest.should eq(Bytes.new(n) { |i| a[i] ^ b[i] })
       end
     end

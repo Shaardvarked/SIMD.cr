@@ -2,7 +2,7 @@
 {% if flag?(:x86_64) %}
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
-    SIMD::KernelCompiler.compile :r11_byte_mixed, {{isa}},
+    SIMD::KernelCompiler.compile :unsigned_byte_mixed, {{isa}},
       params: {dst: Bytes, input: Bytes, src_extra: Bytes, yes: Bytes, no: Bytes} do
       values = load(:input)
       other = load(:src_extra)
@@ -20,7 +20,7 @@
       first_match(accepted)
     end
 
-    SIMD::KernelCompiler.compile :r11_word_mixed, {{isa}},
+    SIMD::KernelCompiler.compile :unsigned_word_mixed, {{isa}},
       params: {dst: Slice(UInt16), input: Slice(UInt16), src_extra: Slice(UInt16),
                yes: Slice(UInt16), no: Slice(UInt16)}, element_type: UInt16 do
       values = load(:input)

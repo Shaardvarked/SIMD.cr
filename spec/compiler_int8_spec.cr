@@ -13,7 +13,7 @@ require "./support/guard_page"
 # 255 * -128) in the data. zmm0-zmm31 and k1-k7 (ymm0-ymm15 with AVX2 only,
 # xmm0-xmm15 below that) are set to all-ones before each AVX-512 or AVX2 call,
 # and a store must not write past dst.
-module R58Kernels
+module I8Kernels
   macro g(name, params, element_type = Int8, vnni = false, &block)
     {% for isa in [:sse2, :sse41, :avx2] %}
       SIMD::KernelCompiler.compile :{{name.id}}_{{isa.id}}, {{isa}}, params: {{params}}, element_type: {{element_type}} do
@@ -146,25 +146,25 @@ module R58Kernels
 end
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r58_dot, params: {input: Slice(Int8), src_b: Slice(Int8)}, element_type: Int8, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :i8_dot, params: {input: Slice(Int8), src_b: Slice(Int8)}, element_type: Int8, private_kernels: false do
     x = load(:input)
     y = load(:src_b)
     dot_widen(x, y)
   end
-  SIMD::KernelCompiler.compile_family :r58_mixed, params: {input: Bytes, src_w: Slice(Int8)}, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :i8_mixed, params: {input: Bytes, src_w: Slice(Int8)}, private_kernels: false do
     x = load(:input)
     w = load(:src_w)
     dot_widen(x, w)
   end
-  SIMD::KernelCompiler.compile_family :r58_sum, params: {input: Slice(Int8)}, element_type: Int8, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :i8_sum, params: {input: Slice(Int8)}, element_type: Int8, private_kernels: false do
     x = load(:input)
     sum_widen(x)
   end
-  SIMD::KernelCompiler.compile_family :r58_min, params: {input: Slice(Int8)}, element_type: Int8, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :i8_min, params: {input: Slice(Int8)}, element_type: Int8, private_kernels: false do
     x = load(:input)
     min_reduce(x)
   end
-  SIMD::KernelCompiler.compile_family :r58_clamp, params: {dst: Slice(Int8), input: Slice(Int8), src_lo: Slice(Int8), src_hi: Slice(Int8)}, element_type: Int8, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :i8_clamp, params: {dst: Slice(Int8), input: Slice(Int8), src_lo: Slice(Int8), src_hi: Slice(Int8)}, element_type: Int8, private_kernels: false do
     x = load(:input)
     l = load(:src_lo)
     h = load(:src_hi)
@@ -173,7 +173,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-module R58
+module I8Spec
   PAD = 80
   # One AVX-512 VNNI chunk fold is 8192 blocks of 64 bytes; AVX2's is 8192
   # of 32.
@@ -216,7 +216,7 @@ module R58
   end
 end
 
-private macro reduction(name, slices, vnni = false, lengths = R58::LENGTHS)
+private macro reduction(name, slices, vnni = false, lengths = I8Spec::LENGTHS)
   it "{{name.id}} matches the scalar projection on every backend" do
     rng = Random.new(58)
     {{lengths}}.each do |n|
@@ -225,32 +225,32 @@ private macro reduction(name, slices, vnni = false, lengths = R58::LENGTHS)
           next if n > 4097 && kind > 1
           {% for s, i in slices %}
             {% if s == "u" %}
-              s{{i}} = R58.uint8(kind, n, off, rng)
+              s{{i}} = I8Spec.uint8(kind, n, off, rng)
             {% else %}
-              s{{i}} = R58.int8(kind == 2 ? 1 : kind, n, off, rng, {{i}} == 0 ? -128_i8 : 127_i8)
+              s{{i}} = I8Spec.int8(kind == 2 ? 1 : kind, n, off, rng, {{i}} == 0 ? -128_i8 : 127_i8)
             {% end %}
           {% end %}
-          %want = R58Kernels.{{name.id}}_ref({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %})
-          R58Kernels.{{name.id}}_sse2({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} sse2 n=#{n} off=#{off} kind=#{kind}"
+          %want = I8Kernels.{{name.id}}_ref({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %})
+          I8Kernels.{{name.id}}_sse2({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} sse2 n=#{n} off=#{off} kind=#{kind}"
           if SIMD::CPU.sse41?
-            R58Kernels.{{name.id}}_sse41({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} sse41 n=#{n} off=#{off} kind=#{kind}"
+            I8Kernels.{{name.id}}_sse41({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} sse41 n=#{n} off=#{off} kind=#{kind}"
           end
-          if R58.avx2?
+          if I8Spec.avx2?
             SIMDTestSupport.poison_for_cpu
-            R58Kernels.{{name.id}}_avx2({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} avx2 n=#{n} off=#{off} kind=#{kind}"
+            I8Kernels.{{name.id}}_avx2({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} avx2 n=#{n} off=#{off} kind=#{kind}"
           end
           if SIMD::CPU.avx512?
             SIMDTestSupport.poison_for_cpu
-            R58Kernels.{{name.id}}_avx512({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} avx512 n=#{n} off=#{off} kind=#{kind}"
+            I8Kernels.{{name.id}}_avx512({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} avx512 n=#{n} off=#{off} kind=#{kind}"
           end
           {% if vnni %}
-            if SIMD::CPU.avx_vnni? && R58.avx2?
+            if SIMD::CPU.avx_vnni? && I8Spec.avx2?
               SIMDTestSupport.poison_for_cpu
-              R58Kernels.{{name.id}}_avx2_vnni({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} avx2 vnni n=#{n} off=#{off} kind=#{kind}"
+              I8Kernels.{{name.id}}_avx2_vnni({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} avx2 vnni n=#{n} off=#{off} kind=#{kind}"
             end
             if SIMD::CPU.avx512_vnni?
               SIMDTestSupport.poison_for_cpu
-              R58Kernels.{{name.id}}_avx512_vnni({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} avx512 vnni n=#{n} off=#{off} kind=#{kind}"
+              I8Kernels.{{name.id}}_avx512_vnni({% for s, i in slices %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(%want), "{{name.id}} avx512 vnni n=#{n} off=#{off} kind=#{kind}"
             end
           {% end %}
         end
@@ -262,25 +262,25 @@ end
 private macro storing(name, args, slices)
   it "{{name.id}} matches the scalar projection and writes nothing past dst" do
     rng = Random.new(58)
-    R58::LENGTHS.each do |n|
+    I8Spec::LENGTHS.each do |n|
       {0, 2}.each do |off|
         (0..4).each do |kind|
           {% for s, i in slices %}
-            s{{i}} = R58.int8(kind, n, off, rng, {{i}} == 0 ? -128_i8 : 127_i8)
+            s{{i}} = I8Spec.int8(kind, n, off, rng, {{i}} == 0 ? -128_i8 : 127_i8)
           {% end %}
-          want = Slice(Int8).new(n + R58::PAD) { |i| (i &* 37 &+ 11).to_i8! }
-          R58Kernels.{{name.id}}_ref(want[0, n], {{args.splat}})
+          want = Slice(Int8).new(n + I8Spec::PAD) { |i| (i &* 37 &+ 11).to_i8! }
+          I8Kernels.{{name.id}}_ref(want[0, n], {{args.splat}})
           {% for isa in %w(sse2 sse41 avx2 avx512) %}
             run = case {{isa}}
                   when "sse41"  then SIMD::CPU.sse41?
-                  when "avx2"   then R58.avx2?
+                  when "avx2"   then I8Spec.avx2?
                   when "avx512" then SIMD::CPU.avx512?
                   else               true
                   end
             if run
-              got = Slice(Int8).new(n + R58::PAD) { |i| (i &* 37 &+ 11).to_i8! }
+              got = Slice(Int8).new(n + I8Spec::PAD) { |i| (i &* 37 &+ 11).to_i8! }
               SIMDTestSupport.poison_for_cpu if {{isa}} != "sse2"
-              R58Kernels.{{name.id}}_{{isa.id}}(got[0, n], {{args.splat}})
+              I8Kernels.{{name.id}}_{{isa.id}}(got[0, n], {{args.splat}})
               got.should eq(want), "{{name.id}} {{isa.id}} n=#{n} off=#{off} kind=#{kind}"
             end
           {% end %}
@@ -308,26 +308,26 @@ end
     storing :wrap, [s0, s1], [Int8, Int8]
 
     it "Int8 and u8 x i8 dot products return Int64" do
-      typeof(R58Kernels.dot_ref(Slice(Int8).new(1), Slice(Int8).new(1))).should eq(Int64)
-      typeof(R58Kernels.mixed_avx2(Bytes.new(1), Slice(Int8).new(1))).should eq(Int64)
-      typeof(R58Kernels.sum_sse2(Slice(Int8).new(1))).should eq(Int64)
-      typeof(R58Kernels.minimum_sse2(Slice(Int8).new(1))).should eq(Int8?)
+      typeof(I8Kernels.dot_ref(Slice(Int8).new(1), Slice(Int8).new(1))).should eq(Int64)
+      typeof(I8Kernels.mixed_avx2(Bytes.new(1), Slice(Int8).new(1))).should eq(Int64)
+      typeof(I8Kernels.sum_sse2(Slice(Int8).new(1))).should eq(Int64)
+      typeof(I8Kernels.minimum_sse2(Slice(Int8).new(1))).should eq(Int8?)
     end
 
     it "reaches the extremes: -128 * -128 and 255 * -128 summed over long inputs" do
-      n = 3 * R58::CHUNK + 17
+      n = 3 * I8Spec::CHUNK + 17
       a = Slice(Int8).new(n, -128_i8)
       u = Bytes.new(n, 255_u8)
-      R58Kernels.dot_ref(a, a).should eq(16384_i64 * n)
-      R58Kernels.mixed_ref(u, a).should eq(-32640_i64 * n)
-      R58Kernels.sum_ref(a).should eq(-128_i64 * n)
+      I8Kernels.dot_ref(a, a).should eq(16384_i64 * n)
+      I8Kernels.mixed_ref(u, a).should eq(-32640_i64 * n)
+      I8Kernels.sum_ref(a).should eq(-128_i64 * n)
     end
   end
 
   describe "Int8 dot products across VNNI chunk folds" do
-    reduction :dot, ["i", "i"], true, R58::LONG
-    reduction :mixed, ["u", "i"], true, R58::LONG
-    reduction :sum, ["i"], false, R58::LONG
+    reduction :dot, ["i", "i"], true, I8Spec::LONG
+    reduction :mixed, ["u", "i"], true, I8Spec::LONG
+    reduction :sum, ["i"], false, I8Spec::LONG
   end
 {% end %}
 
@@ -338,21 +338,21 @@ describe "Int8 families" do
     rng = Random.new(580)
     backends = [SIMD::Backend::Auto] + explicit_backends
     ((0..300).to_a + [1000, 4097, 70000]).each do |n|
-      a = R58.int8(0, n, 1, rng, -128_i8)
-      b = R58.int8(n.odd? ? 3 : 0, n, 0, rng, 127_i8)
-      lo = R58.int8(0, n, 0, rng, 0_i8)
-      u = R58.uint8(n.even? ? 3 : 0, n, 2, rng)
+      a = I8Spec.int8(0, n, 1, rng, -128_i8)
+      b = I8Spec.int8(n.odd? ? 3 : 0, n, 0, rng, 127_i8)
+      lo = I8Spec.int8(0, n, 0, rng, 0_i8)
+      u = I8Spec.uint8(n.even? ? 3 : 0, n, 2, rng)
       gen = SIMD::X86::GeneratedFamily
-      want = {gen.r58_dot(a, b, backend: SIMD::Backend::Scalar), gen.r58_mixed(u, b, backend: SIMD::Backend::Scalar),
-              gen.r58_sum(a, backend: SIMD::Backend::Scalar), gen.r58_min(a, backend: SIMD::Backend::Scalar)}
+      want = {gen.i8_dot(a, b, backend: SIMD::Backend::Scalar), gen.i8_mixed(u, b, backend: SIMD::Backend::Scalar),
+              gen.i8_sum(a, backend: SIMD::Backend::Scalar), gen.i8_min(a, backend: SIMD::Backend::Scalar)}
       wd = Slice(Int8).new(n)
-      gen.r58_clamp(wd, a, lo, b, backend: SIMD::Backend::Scalar)
+      gen.i8_clamp(wd, a, lo, b, backend: SIMD::Backend::Scalar)
       backends.each do |be|
         SIMDTestSupport.poison_for_cpu
-        got = {gen.r58_dot(a, b, backend: be), gen.r58_mixed(u, b, backend: be), gen.r58_sum(a, backend: be), gen.r58_min(a, backend: be)}
+        got = {gen.i8_dot(a, b, backend: be), gen.i8_mixed(u, b, backend: be), gen.i8_sum(a, backend: be), gen.i8_min(a, backend: be)}
         got.should eq(want), "#{be} n=#{n}"
         d = Slice(Int8).new(n)
-        gen.r58_clamp(d, a, lo, b, backend: be)
+        gen.i8_clamp(d, a, lo, b, backend: be)
         d.should eq(wd), "clamp #{be} n=#{n}"
       end
     end
@@ -361,11 +361,11 @@ describe "Int8 families" do
   {% if flag?(:x86_64) %}
     it "has VNNI kernels for Int8 and u8 x i8 dots and an SSE4.1 kernel for Int8 extrema" do
       gen = SIMD::X86::GeneratedFamily
-      gen.responds_to?(:r58_dot_avx512_vnni).should be_true
-      gen.responds_to?(:r58_mixed_avx2_vnni).should be_true
-      gen.responds_to?(:r58_min_sse41).should be_true
-      gen.responds_to?(:r58_clamp_sse41).should be_true
-      gen.responds_to?(:r58_sum_avx512_vnni).should be_false
+      gen.responds_to?(:i8_dot_avx512_vnni).should be_true
+      gen.responds_to?(:i8_mixed_avx2_vnni).should be_true
+      gen.responds_to?(:i8_min_sse41).should be_true
+      gen.responds_to?(:i8_clamp_sse41).should be_true
+      gen.responds_to?(:i8_sum_avx512_vnni).should be_false
     end
   {% end %}
 
@@ -384,21 +384,21 @@ describe "Int8 families" do
       b = Slice(Int8).new((end_b - n).as(Int8*), n)
       n.times { |i| u[i] = rng.rand(256).to_u8 }
       n.times { |i| b[i] = rng.rand(-128..127).to_i8 }
-      want_mixed = gen.r58_mixed(u, b, backend: SIMD::Backend::Scalar)
-      want_dot = gen.r58_dot(a, b, backend: SIMD::Backend::Scalar)
+      want_mixed = gen.i8_mixed(u, b, backend: SIMD::Backend::Scalar)
+      want_dot = gen.i8_dot(a, b, backend: SIMD::Backend::Scalar)
       backends.each do |be|
-        gen.r58_mixed(u, b, backend: be).should eq(want_mixed), "mixed #{be} n=#{n}"
-        gen.r58_dot(a, b, backend: be).should eq(want_dot), "dot #{be} n=#{n}"
+        gen.i8_mixed(u, b, backend: be).should eq(want_mixed), "mixed #{be} n=#{n}"
+        gen.i8_dot(a, b, backend: be).should eq(want_dot), "dot #{be} n=#{n}"
       end
     end
   end
 
   it "rejects mismatched source lengths" do
     expect_raises(ArgumentError, /source length mismatch/) do
-      SIMD::X86::GeneratedFamily.r58_mixed(Bytes.new(4), Slice(Int8).new(3))
+      SIMD::X86::GeneratedFamily.i8_mixed(Bytes.new(4), Slice(Int8).new(3))
     end
     expect_raises(ArgumentError, /source length mismatch/) do
-      SIMD::X86::GeneratedFamily.r58_dot(Slice(Int8).new(4), Slice(Int8).new(5))
+      SIMD::X86::GeneratedFamily.i8_dot(Slice(Int8).new(4), Slice(Int8).new(5))
     end
   end
 end

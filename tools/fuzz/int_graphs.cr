@@ -526,7 +526,7 @@ module FuzzMacroGraphs
     # --- Runtime scalars, literals, wrapping ops, expression sugar (g62, g63, g65, g66, g68) ---
 
     # 62. UInt8 runtime scalars + inline integer/char literals + choose + store
-    fuzz_graph :g62_u8_r75_scalars_lits, {dst: Bytes, input: Bytes, bias: UInt8, mask: UInt8}, UInt8 do
+    fuzz_graph :g62_u8_scalars_lits, {dst: Bytes, input: Bytes, bias: UInt8, mask: UInt8}, UInt8 do
       x = load(:input)
       lo = cmp_ge_unsigned(x, 'a')
       hi = cmp_le_unsigned(x, 122)
@@ -539,7 +539,7 @@ module FuzzMacroGraphs
     end
 
     # 63. Int16 signed runtime scalars + negative inline literals + min/max + sum_widen
-    fuzz_graph :g63_i16_r75_signed_lits, {input: Slice(Int16), lo: Int16, hi: Int16}, Int16 do
+    fuzz_graph :g63_i16_signed_lits, {input: Slice(Int16), lo: Int16, hi: Int16}, Int16 do
       x = load(:input)
       a = add_sat(x, -100)
       b = sub_sat(a, 42)
@@ -549,7 +549,7 @@ module FuzzMacroGraphs
     end
 
     # 65. UInt32 bit_and_not + neg_wrap + clamp + store
-    fuzz_graph :g65_u32_r76_andnot_neg, {dst: Slice(UInt32), input: Slice(UInt32), src_b: Slice(UInt32), lo: UInt32, hi: UInt32}, UInt32 do
+    fuzz_graph :g65_u32_andnot_neg, {dst: Slice(UInt32), input: Slice(UInt32), src_b: Slice(UInt32), lo: UInt32, hi: UInt32}, UInt32 do
       x = load(:input)
       y = load(:src_b)
       a = bit_and_not(x, y)
@@ -559,7 +559,7 @@ module FuzzMacroGraphs
     end
 
     # 66. Int32 abs_wrap (including Int32::MIN) + neg_wrap + bit_and_not + store
-    fuzz_graph :g66_i32_r76_abs_neg_andnot, {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32)}, Int32 do
+    fuzz_graph :g66_i32_abs_neg_andnot, {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32)}, Int32 do
       x = load(:input)
       y = load(:src_b)
       a = abs_wrap(x)
@@ -569,7 +569,7 @@ module FuzzMacroGraphs
     end
 
     # 68. UInt16 expression sugar + a & ~b auto-fusion + multi-output post-store sugar + count_match
-    fuzz_graph :g68_u16_r77_sugar_multi_out, {dst: Slice(UInt16), dst_hi: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, UInt16 do
+    fuzz_graph :g68_u16_sugar_multi_out, {dst: Slice(UInt16), dst_hi: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, UInt16 do
       a = load(:input)
       b = load(:src_b)
       r1 = (a & ~b) &+ (~b & a)

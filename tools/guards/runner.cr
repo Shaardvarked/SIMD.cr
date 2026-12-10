@@ -1,11 +1,11 @@
 {% if flag?(:linux) && flag?(:x86_64) %}
-  module R44R72Guard
+  module CompilerGuard
     LENGTHS = (0..131).to_a
 
     @@checks = 0_i64
 
     def self.check(ok : Bool, label : String) : Nil
-      raise "R44-R72 guard failure: #{label}" unless ok
+      raise "compiler guard failure: #{label}" unless ok
       @@checks += 1
     end
 
@@ -68,7 +68,7 @@
     end
 
     def self.exercise_all(arenas : Array(GuardArena), n : Int32, edge : Symbol, backends : Array(SIMD::Backend)) : Nil
-      k = R44R72GuardKernels
+      k = CompilerGuardKernels
       sc = SIMD::Backend::Scalar
 
       # 1. Float ops + sum + dot
@@ -79,18 +79,18 @@
         ref = Slice(Float32).new(n)
         fill_f32(a, 1)
         fill_f32(b, 2, positive: true)
-        k.r47_f32_ops(ref, a, b, backend: sc)
-        ref_sum = k.r44_f32_sum(a, b, backend: sc)
+        k.f32_ops(ref, a, b, backend: sc)
+        ref_sum = k.f32_sum(a, b, backend: sc)
         backends.each do |bk|
-          k.r47_f32_ops(dst, a, b, backend: bk)
-          check(same_slice_f32?(dst, ref), "r47_f32_ops n=#{n} edge=#{edge} bk=#{bk}")
-          got_sum = k.r44_f32_sum(a, b, backend: bk)
-          check(same_bits?(got_sum, ref_sum), "r44_f32_sum n=#{n} edge=#{edge} bk=#{bk}")
+          k.f32_ops(dst, a, b, backend: bk)
+          check(same_slice_f32?(dst, ref), "f32_ops n=#{n} edge=#{edge} bk=#{bk}")
+          got_sum = k.f32_sum(a, b, backend: bk)
+          check(same_bits?(got_sum, ref_sum), "f32_sum n=#{n} edge=#{edge} bk=#{bk}")
         end
         if SIMD::CPU.avx512?
-          k.r56_f32_masked_ref(ref, a, b)
-          k.r56_f32_masked_avx512(dst, a, b)
-          check(same_slice_f32?(dst, ref), "r56_f32_masked_avx512 n=#{n} edge=#{edge}")
+          k.f32_masked_ref(ref, a, b)
+          k.f32_masked_avx512(dst, a, b)
+          check(same_slice_f32?(dst, ref), "f32_masked_avx512 n=#{n} edge=#{edge}")
         end
       end
 
@@ -101,13 +101,13 @@
         fill_f64(a, 3)
         fill_f64(b, 4)
         fill_f64(c, 5)
-        ref_dot = k.r44_f64_dot(a, b, backend: sc)
-        ref_fma = k.r57_fma_f64_sum(a, b, c, backend: sc)
-        ref_rsq = k.r72_rsqrt_f64_sum(a, backend: sc)
+        ref_dot = k.f64_dot(a, b, backend: sc)
+        ref_fma = k.fma_f64_sum(a, b, c, backend: sc)
+        ref_rsq = k.rsqrt_f64_sum(a, backend: sc)
         backends.each do |bk|
-          check(same_bits?(k.r44_f64_dot(a, b, backend: bk), ref_dot), "r44_f64_dot n=#{n} edge=#{edge} bk=#{bk}")
-          check(same_bits?(k.r57_fma_f64_sum(a, b, c, backend: bk), ref_fma), "r57_fma_f64_sum n=#{n} edge=#{edge} bk=#{bk}")
-          check(same_bits?(k.r72_rsqrt_f64_sum(a, backend: bk), ref_rsq), "r72_rsqrt_f64_sum n=#{n} edge=#{edge} bk=#{bk}")
+          check(same_bits?(k.f64_dot(a, b, backend: bk), ref_dot), "f64_dot n=#{n} edge=#{edge} bk=#{bk}")
+          check(same_bits?(k.fma_f64_sum(a, b, c, backend: bk), ref_fma), "fma_f64_sum n=#{n} edge=#{edge} bk=#{bk}")
+          check(same_bits?(k.rsqrt_f64_sum(a, backend: bk), ref_rsq), "rsqrt_f64_sum n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -117,10 +117,10 @@
         dst = arenas[1].slice(UInt8, n, edge)
         ref = Bytes.new(n)
         fill_u8(inp, 6)
-        k.r48_pixel_sat(ref, inp, 1.35_f32, -20.5_f32, backend: sc)
+        k.pixel_sat(ref, inp, 1.35_f32, -20.5_f32, backend: sc)
         backends.each do |bk|
-          k.r48_pixel_sat(dst, inp, 1.35_f32, -20.5_f32, backend: bk)
-          check(dst == ref, "r48_pixel_sat n=#{n} edge=#{edge} bk=#{bk}")
+          k.pixel_sat(dst, inp, 1.35_f32, -20.5_f32, backend: bk)
+          check(dst == ref, "pixel_sat n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -131,10 +131,10 @@
         ref = Slice(Int16).new(n)
         fill_i16(a, 7)
         fill_u16(b, 8)
-        k.r48_conv_i16_sat(ref, a, b, backend: sc)
+        k.conv_i16_sat(ref, a, b, backend: sc)
         backends.each do |bk|
-          k.r48_conv_i16_sat(dst, a, b, backend: bk)
-          check(dst == ref, "r48_conv_i16_sat n=#{n} edge=#{edge} bk=#{bk}")
+          k.conv_i16_sat(dst, a, b, backend: bk)
+          check(dst == ref, "conv_i16_sat n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -146,9 +146,9 @@
         ref = Slice(Int32).new(n)
         fill_i32(a, 9)
         fill_i32(b, 10)
-        ref_cnt = k.r51_i32_masked_ref(ref, a, b, -500_000_000, 500_000_000)
-        got_cnt = k.r51_i32_masked_avx512(dst, a, b, -500_000_000, 500_000_000)
-        check(got_cnt == ref_cnt && dst == ref, "r51_i32_masked_avx512 n=#{n} edge=#{edge}")
+        ref_cnt = k.i32_masked_ref(ref, a, b, -500_000_000, 500_000_000)
+        got_cnt = k.i32_masked_avx512(dst, a, b, -500_000_000, 500_000_000)
+        check(got_cnt == ref_cnt && dst == ref, "i32_masked_avx512 n=#{n} edge=#{edge}")
       end
 
       # 4. FMA Float32 + rsqrt Float32 + float rounding
@@ -161,19 +161,19 @@
         ref_rsq = Slice(Float32).new(n)
         fill_f32(a, 11)
         fill_f32(b, 12)
-        k.r57_fma_f32(ref_fma, a, b, -1.75_f32, backend: sc)
-        k.r62_fround_f32(ref_rnd, a, b, backend: sc)
+        k.fma_f32(ref_fma, a, b, -1.75_f32, backend: sc)
+        k.fround_f32(ref_rnd, a, b, backend: sc)
         fill_f32(b, 13, positive: true)
-        k.r72_rsqrt_f32(ref_rsq, b, backend: sc)
+        k.rsqrt_f32(ref_rsq, b, backend: sc)
         backends.each do |bk|
           fill_f32(b, 12)
-          k.r57_fma_f32(dst, a, b, -1.75_f32, backend: bk)
-          check(same_slice_f32?(dst, ref_fma), "r57_fma_f32 n=#{n} edge=#{edge} bk=#{bk}")
-          k.r62_fround_f32(dst, a, b, backend: bk)
-          check(same_slice_f32?(dst, ref_rnd), "r62_fround_f32 n=#{n} edge=#{edge} bk=#{bk}")
+          k.fma_f32(dst, a, b, -1.75_f32, backend: bk)
+          check(same_slice_f32?(dst, ref_fma), "fma_f32 n=#{n} edge=#{edge} bk=#{bk}")
+          k.fround_f32(dst, a, b, backend: bk)
+          check(same_slice_f32?(dst, ref_rnd), "fround_f32 n=#{n} edge=#{edge} bk=#{bk}")
           fill_f32(b, 13, positive: true)
-          k.r72_rsqrt_f32(dst, b, backend: bk)
-          check(same_slice_f32?(dst, ref_rsq), "r72_rsqrt_f32 n=#{n} edge=#{edge} bk=#{bk}")
+          k.rsqrt_f32(dst, b, backend: bk)
+          check(same_slice_f32?(dst, ref_rsq), "rsqrt_f32 n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -187,14 +187,14 @@
         fill_i8(a, 14)
         fill_i8(b, 15)
         fill_u8(u, 16)
-        ref_dot = k.r58_i8_dot(a, b, backend: sc)
-        ref_mix = k.r58_u8_i8_dot(u, b, backend: sc)
-        k.r58_i8_sat(ref_sat, a, b, backend: sc)
+        ref_dot = k.i8_dot(a, b, backend: sc)
+        ref_mix = k.u8_i8_dot(u, b, backend: sc)
+        k.i8_sat(ref_sat, a, b, backend: sc)
         backends.each do |bk|
-          check(k.r58_i8_dot(a, b, backend: bk) == ref_dot, "r58_i8_dot n=#{n} edge=#{edge} bk=#{bk}")
-          check(k.r58_u8_i8_dot(u, b, backend: bk) == ref_mix, "r58_u8_i8_dot n=#{n} edge=#{edge} bk=#{bk}")
-          k.r58_i8_sat(dst, a, b, backend: bk)
-          check(dst == ref_sat, "r58_i8_sat n=#{n} edge=#{edge} bk=#{bk}")
+          check(k.i8_dot(a, b, backend: bk) == ref_dot, "i8_dot n=#{n} edge=#{edge} bk=#{bk}")
+          check(k.u8_i8_dot(u, b, backend: bk) == ref_mix, "u8_i8_dot n=#{n} edge=#{edge} bk=#{bk}")
+          k.i8_sat(dst, a, b, backend: bk)
+          check(dst == ref_sat, "i8_sat n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -206,10 +206,10 @@
         ref = Bytes.new(n)
         fill_u8(a, 17)
         fill_i8(b, 18)
-        k.r61_mix_sat(ref, a, b, backend: sc)
+        k.mix_sat(ref, a, b, backend: sc)
         backends.each do |bk|
-          k.r61_mix_sat(dst, a, b, backend: bk)
-          check(dst == ref, "r61_mix_sat n=#{n} edge=#{edge} bk=#{bk}")
+          k.mix_sat(dst, a, b, backend: bk)
+          check(dst == ref, "mix_sat n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -222,10 +222,10 @@
         fill_i16(a, 19)
         fill_u8(b, 20)
         fill_i8(c, 21)
-        k.r61_mix_trunc(ref, a, b, c, backend: sc)
+        k.mix_trunc(ref, a, b, c, backend: sc)
         backends.each do |bk|
-          k.r61_mix_trunc(dst, a, b, c, backend: bk)
-          check(dst == ref, "r61_mix_trunc n=#{n} edge=#{edge} bk=#{bk}")
+          k.mix_trunc(dst, a, b, c, backend: bk)
+          check(dst == ref, "mix_trunc n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -235,10 +235,10 @@
         dst = arenas[1].slice(UInt16, n, edge)
         ref = Slice(UInt16).new(n)
         fill_u16(a, 22)
-        k.r62_popcount_u16(ref, a, backend: sc)
+        k.popcount_u16(ref, a, backend: sc)
         backends.each do |bk|
-          k.r62_popcount_u16(dst, a, backend: bk)
-          check(dst == ref, "r62_popcount_u16 n=#{n} edge=#{edge} bk=#{bk}")
+          k.popcount_u16(dst, a, backend: bk)
+          check(dst == ref, "popcount_u16 n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -247,10 +247,10 @@
         dst = arenas[1].slice(UInt8, n, edge)
         ref = Bytes.new(n)
         fill_u8(a, 23)
-        k.r62_lookup64(ref, a, backend: sc)
+        k.u8_lookup64(ref, a, backend: sc)
         backends.each do |bk|
-          k.r62_lookup64(dst, a, backend: bk)
-          check(dst == ref, "r62_lookup64 n=#{n} edge=#{edge} bk=#{bk}")
+          k.u8_lookup64(dst, a, backend: bk)
+          check(dst == ref, "u8_lookup64 n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -266,10 +266,10 @@
         r2 = Bytes.new(n)
         fill_u8(a, 24)
         fill_u8(b, 25)
-        k.r65_multi_out(r0, r1, r2, a, b, backend: sc)
+        k.multi_out(r0, r1, r2, a, b, backend: sc)
         backends.each do |bk|
-          k.r65_multi_out(d0, d1, d2, a, b, backend: bk)
-          check(d0 == r0 && d1 == r1 && d2 == r2, "r65_multi_out n=#{n} edge=#{edge} bk=#{bk}")
+          k.multi_out(d0, d1, d2, a, b, backend: bk)
+          check(d0 == r0 && d1 == r1 && d2 == r2, "multi_out n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -281,10 +281,10 @@
         r0 = Slice(Int16).new(n)
         r1 = Slice(Int16).new(n)
         fill_i16(inp, 26)
-        k.r66_load2(r0, r1, inp, backend: sc)
+        k.load2(r0, r1, inp, backend: sc)
         backends.each do |bk|
-          k.r66_load2(d0, d1, inp, backend: bk)
-          check(d0 == r0 && d1 == r1, "r66_load2 n=#{n} edge=#{edge} bk=#{bk}")
+          k.load2(d0, d1, inp, backend: bk)
+          check(d0 == r0 && d1 == r1, "load2 n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -297,10 +297,10 @@
         r1 = Bytes.new(n)
         r2 = Bytes.new(n)
         fill_u8(inp, 27)
-        k.r66_load3(r0, r1, r2, inp, backend: sc)
+        k.load3(r0, r1, r2, inp, backend: sc)
         backends.each do |bk|
-          k.r66_load3(d0, d1, d2, inp, backend: bk)
-          check(d0 == r0 && d1 == r1 && d2 == r2, "r66_load3 n=#{n} edge=#{edge} bk=#{bk}")
+          k.load3(d0, d1, d2, inp, backend: bk)
+          check(d0 == r0 && d1 == r1 && d2 == r2, "load3 n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -315,10 +315,10 @@
         r2 = Bytes.new(n)
         r3 = Bytes.new(n)
         fill_u8(inp, 28)
-        k.r66_load4(r0, r1, r2, r3, inp, backend: sc)
+        k.load4(r0, r1, r2, r3, inp, backend: sc)
         backends.each do |bk|
-          k.r66_load4(d0, d1, d2, d3, inp, backend: bk)
-          check(d0 == r0 && d1 == r1 && d2 == r2 && d3 == r3, "r66_load4 n=#{n} edge=#{edge} bk=#{bk}")
+          k.load4(d0, d1, d2, d3, inp, backend: bk)
+          check(d0 == r0 && d1 == r1 && d2 == r2 && d3 == r3, "load4 n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -330,10 +330,10 @@
         ref = Slice(Int16).new(n * 2)
         fill_i16(a, 29)
         fill_i16(b, 30)
-        k.r68_store2(ref, a, b, backend: sc)
+        k.store2(ref, a, b, backend: sc)
         backends.each do |bk|
-          k.r68_store2(dst, a, b, backend: bk)
-          check(dst == ref, "r68_store2 n=#{n} edge=#{edge} bk=#{bk}")
+          k.store2(dst, a, b, backend: bk)
+          check(dst == ref, "store2 n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -346,10 +346,10 @@
         fill_u8(r, 31)
         fill_u8(g, 32)
         fill_u8(b, 33)
-        k.r68_store3(ref, r, g, b, backend: sc)
+        k.store3(ref, r, g, b, backend: sc)
         backends.each do |bk|
-          k.r68_store3(dst, r, g, b, backend: bk)
-          check(dst == ref, "r68_store3 n=#{n} edge=#{edge} bk=#{bk}")
+          k.store3(dst, r, g, b, backend: bk)
+          check(dst == ref, "store3 n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -364,10 +364,10 @@
         fill_u8(g, 35)
         fill_u8(b, 36)
         fill_u8(a, 37)
-        k.r68_store4(ref, r, g, b, a, backend: sc)
+        k.store4(ref, r, g, b, a, backend: sc)
         backends.each do |bk|
-          k.r68_store4(dst, r, g, b, a, backend: bk)
-          check(dst == ref, "r68_store4 n=#{n} edge=#{edge} bk=#{bk}")
+          k.store4(dst, r, g, b, a, backend: bk)
+          check(dst == ref, "store4 n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -383,16 +383,16 @@
         ref_i32 = Slice(Int32).new(n)
         fill_f64(a, 38)
         fill_f64(b, 39)
-        k.r44_f64_store(ref_f64, a, b, backend: sc)
-        k.r48_f64_store_round_f32(ref_f32, a, b, backend: sc)
-        k.r48_f64_store_trunc_i32(ref_i32, a, b, backend: sc)
+        k.f64_store(ref_f64, a, b, backend: sc)
+        k.f64_store_round_f32(ref_f32, a, b, backend: sc)
+        k.f64_store_trunc_i32(ref_i32, a, b, backend: sc)
         backends.each do |bk|
-          k.r44_f64_store(d_f64, a, b, backend: bk)
-          check(same_slice_f64?(d_f64, ref_f64), "r44_f64_store n=#{n} edge=#{edge} bk=#{bk}")
-          k.r48_f64_store_round_f32(d_f32, a, b, backend: bk)
-          check(same_slice_f32?(d_f32, ref_f32), "r48_f64_store_round_f32 n=#{n} edge=#{edge} bk=#{bk}")
-          k.r48_f64_store_trunc_i32(d_i32, a, b, backend: bk)
-          check(d_i32 == ref_i32, "r48_f64_store_trunc_i32 n=#{n} edge=#{edge} bk=#{bk}")
+          k.f64_store(d_f64, a, b, backend: bk)
+          check(same_slice_f64?(d_f64, ref_f64), "f64_store n=#{n} edge=#{edge} bk=#{bk}")
+          k.f64_store_round_f32(d_f32, a, b, backend: bk)
+          check(same_slice_f32?(d_f32, ref_f32), "f64_store_round_f32 n=#{n} edge=#{edge} bk=#{bk}")
+          k.f64_store_trunc_i32(d_i32, a, b, backend: bk)
+          check(d_i32 == ref_i32, "f64_store_trunc_i32 n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -406,9 +406,9 @@
         r1 = Slice(UInt16).new(n)
         fill_u16(a, 40)
         fill_u16(b, 41)
-        k.r65_multi_masked_ref(r0, r1, a, b)
-        k.r65_multi_masked_avx512(d0, d1, a, b)
-        check(d0 == r0 && d1 == r1, "r65_multi_masked_avx512 n=#{n} edge=#{edge}")
+        k.multi_masked_ref(r0, r1, a, b)
+        k.multi_masked_avx512(d0, d1, a, b)
+        check(d0 == r0 && d1 == r1, "multi_masked_avx512 n=#{n} edge=#{edge}")
       end
 
       # 13. avg_round + store_packed (packed byte count = (n + 7) // 8)
@@ -420,10 +420,10 @@
         ref = Bytes.new(packed_len)
         fill_u8(a, 42)
         fill_u8(b, 43)
-        k.r45_store_packed_avg(ref, a, b, 64_u8, 192_u8, backend: sc)
+        k.store_packed_avg(ref, a, b, 64_u8, 192_u8, backend: sc)
         backends.each do |bk|
-          k.r45_store_packed_avg(dst, a, b, 64_u8, 192_u8, backend: bk)
-          check(dst == ref, "r45_store_packed_avg n=#{n} edge=#{edge} bk=#{bk}")
+          k.store_packed_avg(dst, a, b, 64_u8, 192_u8, backend: bk)
+          check(dst == ref, "store_packed_avg n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -433,10 +433,10 @@
         d16 = arenas[1].slice(UInt16, n, edge)
         r16 = Slice(UInt16).new(n)
         fill_u16(a16, 44)
-        k.r46_bswap_u16(r16, a16, backend: sc)
+        k.bswap_u16(r16, a16, backend: sc)
         backends.each do |bk|
-          k.r46_bswap_u16(d16, a16, backend: bk)
-          check(d16 == r16, "r46_bswap_u16 n=#{n} edge=#{edge} bk=#{bk}")
+          k.bswap_u16(d16, a16, backend: bk)
+          check(d16 == r16, "bswap_u16 n=#{n} edge=#{edge} bk=#{bk}")
         end
 
         a8 = arenas[0].slice(UInt8, n, edge)
@@ -445,12 +445,12 @@
         r8 = Bytes.new(n)
         fill_u8(a8, 45)
         fill_u8(b8, 46)
-        k.r46_lookup16_u8(r8, a8, backend: sc)
-        ref_vnni = k.r52_u8_u8_vnni_dot(a8, b8, backend: sc)
+        k.lookup16_u8(r8, a8, backend: sc)
+        ref_vnni = k.u8_u8_vnni_dot(a8, b8, backend: sc)
         backends.each do |bk|
-          k.r46_lookup16_u8(d8, a8, backend: bk)
-          check(d8 == r8, "r46_lookup16_u8 n=#{n} edge=#{edge} bk=#{bk}")
-          check(k.r52_u8_u8_vnni_dot(a8, b8, backend: bk) == ref_vnni, "r52_u8_u8_vnni_dot n=#{n} edge=#{edge} bk=#{bk}")
+          k.lookup16_u8(d8, a8, backend: bk)
+          check(d8 == r8, "lookup16_u8 n=#{n} edge=#{edge} bk=#{bk}")
+          check(k.u8_u8_vnni_dot(a8, b8, backend: bk) == ref_vnni, "u8_u8_vnni_dot n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -464,9 +464,9 @@
         fill_u8(a, 47)
         fill_u8(b, 48)
         fill_u8(c, 49)
-        k.r53_high_reg_ref(ref, a, b, c)
-        k.r53_high_reg_avx512(dst, a, b, c)
-        check(dst == ref, "r53_high_reg_avx512 n=#{n} edge=#{edge}")
+        k.high_reg_ref(ref, a, b, c)
+        k.high_reg_avx512(dst, a, b, c)
+        check(dst == ref, "high_reg_avx512 n=#{n} edge=#{edge}")
       end
 
       # 16. Int32 runtime scalars + inline literals + bit_and_not + neg_wrap + abs_wrap + clamp
@@ -477,10 +477,10 @@
         ref = Slice(Int32).new(n)
         fill_i32(a, 60)
         fill_i32(b, 61)
-        k.r75_r76_i32_scalars_abs_andnot(ref, a, b, -50000, 50000, backend: sc)
+        k.i32_scalars_abs_andnot(ref, a, b, -50000, 50000, backend: sc)
         backends.each do |bk|
-          k.r75_r76_i32_scalars_abs_andnot(dst, a, b, -50000, 50000, backend: bk)
-          check(dst == ref, "r75_r76_i32_scalars_abs_andnot n=#{n} edge=#{edge} bk=#{bk}")
+          k.i32_scalars_abs_andnot(dst, a, b, -50000, 50000, backend: bk)
+          check(dst == ref, "i32_scalars_abs_andnot n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -494,10 +494,10 @@
         r1 = Bytes.new(n)
         fill_u8(a, 62)
         fill_u8(b, 63)
-        ref_cnt = k.r77_u8_sugar_multi_out(r0, r1, a, b, 0x5A_u8, backend: sc)
+        ref_cnt = k.u8_sugar_multi_out(r0, r1, a, b, 0x5A_u8, backend: sc)
         backends.each do |bk|
-          got_cnt = k.r77_u8_sugar_multi_out(d0, d1, a, b, 0x5A_u8, backend: bk)
-          check(got_cnt == ref_cnt && d0 == r0 && d1 == r1, "r77_u8_sugar_multi_out n=#{n} edge=#{edge} bk=#{bk}")
+          got_cnt = k.u8_sugar_multi_out(d0, d1, a, b, 0x5A_u8, backend: bk)
+          check(got_cnt == ref_cnt && d0 == r0 && d1 == r1, "u8_sugar_multi_out n=#{n} edge=#{edge} bk=#{bk}")
         end
       end
 
@@ -513,18 +513,18 @@
         fill_f32(c32, 66)
 
         # Pass 1: no match (thresh = 100.0 > max(fill_f32) = 32.125), so the scan reaches the right PROT_NONE guard page.
-        ref_any_none = k.r78_f32_any_match(a32, 100.0_f32, backend: sc)
-        ref_first_none = k.r78_f32_first_match(a32, b32, 100.0_f32, backend: sc)
-        check(!ref_any_none && ref_first_none.nil?, "r78_f32_nomatch_ref n=#{n} edge=#{edge}")
+        ref_any_none = k.f32_any_match(a32, 100.0_f32, backend: sc)
+        ref_first_none = k.f32_first_match(a32, b32, 100.0_f32, backend: sc)
+        check(!ref_any_none && ref_first_none.nil?, "f32_nomatch_ref n=#{n} edge=#{edge}")
         backends.each do |bk|
-          check(k.r78_f32_any_match(a32, 100.0_f32, backend: bk) == ref_any_none, "r78_f32_any_match_nomatch n=#{n} edge=#{edge} bk=#{bk}")
-          check(k.r78_f32_first_match(a32, b32, 100.0_f32, backend: bk) == ref_first_none, "r78_f32_first_match_nomatch n=#{n} edge=#{edge} bk=#{bk}")
+          check(k.f32_any_match(a32, 100.0_f32, backend: bk) == ref_any_none, "f32_any_match_nomatch n=#{n} edge=#{edge} bk=#{bk}")
+          check(k.f32_first_match(a32, b32, 100.0_f32, backend: bk) == ref_first_none, "f32_first_match_nomatch n=#{n} edge=#{edge} bk=#{bk}")
         end
         if SIMD::CPU.avx512?
-          ref_any_none_512 = k.r78_f32_any_match_ref(a32, 100.0_f32)
-          check(k.r78_f32_any_match_avx512(a32, 100.0_f32) == ref_any_none_512, "r78_f32_any_match_avx512_nomatch n=#{n} edge=#{edge}")
-          ref_first_none_512 = k.r78_f32_first_match_ref(a32, b32, 100.0_f32)
-          check(k.r78_f32_first_match_avx512(a32, b32, 100.0_f32) == ref_first_none_512, "r78_f32_first_match_avx512_nomatch n=#{n} edge=#{edge}")
+          ref_any_none_512 = k.f32_any_match_ref(a32, 100.0_f32)
+          check(k.f32_any_match_avx512(a32, 100.0_f32) == ref_any_none_512, "f32_any_match_avx512_nomatch n=#{n} edge=#{edge}")
+          ref_first_none_512 = k.f32_first_match_ref(a32, b32, 100.0_f32)
+          check(k.f32_first_match_avx512(a32, b32, 100.0_f32) == ref_first_none_512, "f32_first_match_avx512_nomatch n=#{n} edge=#{edge}")
         end
 
         # Pass 2: Last-element-only match right at the guard boundary.
@@ -533,73 +533,73 @@
           orig_b = b32[n - 1]
           a32[n - 1] = 150.0_f32
           b32[n - 1] = 0.0_f32
-          ref_any_last = k.r78_f32_any_match(a32, 100.0_f32, backend: sc)
-          ref_first_last = k.r78_f32_first_match(a32, b32, 100.0_f32, backend: sc)
-          check(ref_any_last && ref_first_last == n - 1, "r78_f32_last_ref n=#{n} edge=#{edge}")
+          ref_any_last = k.f32_any_match(a32, 100.0_f32, backend: sc)
+          ref_first_last = k.f32_first_match(a32, b32, 100.0_f32, backend: sc)
+          check(ref_any_last && ref_first_last == n - 1, "f32_last_ref n=#{n} edge=#{edge}")
           backends.each do |bk|
-            check(k.r78_f32_any_match(a32, 100.0_f32, backend: bk) == ref_any_last, "r78_f32_any_match_last n=#{n} edge=#{edge} bk=#{bk}")
-            check(k.r78_f32_first_match(a32, b32, 100.0_f32, backend: bk) == ref_first_last, "r78_f32_first_match_last n=#{n} edge=#{edge} bk=#{bk}")
+            check(k.f32_any_match(a32, 100.0_f32, backend: bk) == ref_any_last, "f32_any_match_last n=#{n} edge=#{edge} bk=#{bk}")
+            check(k.f32_first_match(a32, b32, 100.0_f32, backend: bk) == ref_first_last, "f32_first_match_last n=#{n} edge=#{edge} bk=#{bk}")
           end
           if SIMD::CPU.avx512?
-            ref_any_last_512 = k.r78_f32_any_match_ref(a32, 100.0_f32)
-            check(k.r78_f32_any_match_avx512(a32, 100.0_f32) == ref_any_last_512, "r78_f32_any_match_avx512_last n=#{n} edge=#{edge}")
-            ref_first_last_512 = k.r78_f32_first_match_ref(a32, b32, 100.0_f32)
-            check(k.r78_f32_first_match_avx512(a32, b32, 100.0_f32) == ref_first_last_512, "r78_f32_first_match_avx512_last n=#{n} edge=#{edge}")
+            ref_any_last_512 = k.f32_any_match_ref(a32, 100.0_f32)
+            check(k.f32_any_match_avx512(a32, 100.0_f32) == ref_any_last_512, "f32_any_match_avx512_last n=#{n} edge=#{edge}")
+            ref_first_last_512 = k.f32_first_match_ref(a32, b32, 100.0_f32)
+            check(k.f32_first_match_avx512(a32, b32, 100.0_f32) == ref_first_last_512, "f32_first_match_avx512_last n=#{n} edge=#{edge}")
           end
           a32[n - 1] = orig_a
           b32[n - 1] = orig_b
         end
 
         # Pass 3: General-match pass + mask_xor + clamp/fuse_fma.
-        ref_any = k.r78_f32_any_match(a32, 20.0_f32, backend: sc)
-        ref_first = k.r78_f32_first_match(a32, b32, 15.0_f32, backend: sc)
-        k.r78_f32_clamp_fuse_fma(r32, a32, b32, c32, backend: sc)
+        ref_any = k.f32_any_match(a32, 20.0_f32, backend: sc)
+        ref_first = k.f32_first_match(a32, b32, 15.0_f32, backend: sc)
+        k.f32_clamp_fuse_fma(r32, a32, b32, c32, backend: sc)
         r32_xor = Slice(Float32).new(n)
-        k.r78_f32_mask_xor(r32_xor, a32, b32, 5.0_f32, backend: sc)
+        k.f32_mask_xor(r32_xor, a32, b32, 5.0_f32, backend: sc)
         backends.each do |bk|
-          check(k.r78_f32_any_match(a32, 20.0_f32, backend: bk) == ref_any, "r78_f32_any_match n=#{n} edge=#{edge} bk=#{bk}")
-          check(k.r78_f32_first_match(a32, b32, 15.0_f32, backend: bk) == ref_first, "r78_f32_first_match n=#{n} edge=#{edge} bk=#{bk}")
-          k.r78_f32_clamp_fuse_fma(d32, a32, b32, c32, backend: bk)
-          check(same_slice_f32?(d32, r32), "r78_f32_clamp_fuse_fma n=#{n} edge=#{edge} bk=#{bk}")
-          k.r78_f32_mask_xor(d32, a32, b32, 5.0_f32, backend: bk)
-          check(same_slice_f32?(d32, r32_xor), "r78_f32_mask_xor n=#{n} edge=#{edge} bk=#{bk}")
+          check(k.f32_any_match(a32, 20.0_f32, backend: bk) == ref_any, "f32_any_match n=#{n} edge=#{edge} bk=#{bk}")
+          check(k.f32_first_match(a32, b32, 15.0_f32, backend: bk) == ref_first, "f32_first_match n=#{n} edge=#{edge} bk=#{bk}")
+          k.f32_clamp_fuse_fma(d32, a32, b32, c32, backend: bk)
+          check(same_slice_f32?(d32, r32), "f32_clamp_fuse_fma n=#{n} edge=#{edge} bk=#{bk}")
+          k.f32_mask_xor(d32, a32, b32, 5.0_f32, backend: bk)
+          check(same_slice_f32?(d32, r32_xor), "f32_mask_xor n=#{n} edge=#{edge} bk=#{bk}")
         end
         if SIMD::CPU.avx512?
-          ref_any_512 = k.r78_f32_any_match_ref(a32, 20.0_f32)
-          check(k.r78_f32_any_match_avx512(a32, 20.0_f32) == ref_any_512, "r78_f32_any_match_avx512 n=#{n} edge=#{edge}")
-          ref_first_512 = k.r78_f32_first_match_ref(a32, b32, 15.0_f32)
-          check(k.r78_f32_first_match_avx512(a32, b32, 15.0_f32) == ref_first_512, "r78_f32_first_match_avx512 n=#{n} edge=#{edge}")
-          k.r78_f32_mask_xor_ref(r32_xor, a32, b32, 5.0_f32)
-          k.r78_f32_mask_xor_avx512(d32, a32, b32, 5.0_f32)
-          check(same_slice_f32?(d32, r32_xor), "r78_f32_mask_xor_avx512 n=#{n} edge=#{edge}")
+          ref_any_512 = k.f32_any_match_ref(a32, 20.0_f32)
+          check(k.f32_any_match_avx512(a32, 20.0_f32) == ref_any_512, "f32_any_match_avx512 n=#{n} edge=#{edge}")
+          ref_first_512 = k.f32_first_match_ref(a32, b32, 15.0_f32)
+          check(k.f32_first_match_avx512(a32, b32, 15.0_f32) == ref_first_512, "f32_first_match_avx512 n=#{n} edge=#{edge}")
+          k.f32_mask_xor_ref(r32_xor, a32, b32, 5.0_f32)
+          k.f32_mask_xor_avx512(d32, a32, b32, 5.0_f32)
+          check(same_slice_f32?(d32, r32_xor), "f32_mask_xor_avx512 n=#{n} edge=#{edge}")
         end
         if SIMD::CPU.avx512? && SIMD::CPU.fma?
-          k.r78_f32_clamp_fuse_fma_ref(r32, a32, b32, c32)
-          k.r78_f32_clamp_fuse_fma_avx512(d32, a32, b32, c32)
-          check(same_slice_f32?(d32, r32), "r78_f32_clamp_fuse_fma_avx512 n=#{n} edge=#{edge}")
+          k.f32_clamp_fuse_fma_ref(r32, a32, b32, c32)
+          k.f32_clamp_fuse_fma_avx512(d32, a32, b32, c32)
+          check(same_slice_f32?(d32, r32), "f32_clamp_fuse_fma_avx512 n=#{n} edge=#{edge}")
         end
 
         a64 = arenas[0].slice(Float64, n, edge)
         fill_f64(a64, 67)
-        ref_all = k.r78_f64_all_match(a64, -20.0_f64, backend: sc)
+        ref_all = k.f64_all_match(a64, -20.0_f64, backend: sc)
         backends.each do |bk|
-          check(k.r78_f64_all_match(a64, -20.0_f64, backend: bk) == ref_all, "r78_f64_all_match n=#{n} edge=#{edge} bk=#{bk}")
+          check(k.f64_all_match(a64, -20.0_f64, backend: bk) == ref_all, "f64_all_match n=#{n} edge=#{edge} bk=#{bk}")
         end
         if SIMD::CPU.avx512?
-          ref_all_512 = k.r78_f64_all_match_ref(a64, -20.0_f64)
-          check(k.r78_f64_all_match_avx512(a64, -20.0_f64) == ref_all_512, "r78_f64_all_match_avx512 n=#{n} edge=#{edge}")
+          ref_all_512 = k.f64_all_match_ref(a64, -20.0_f64)
+          check(k.f64_all_match_avx512(a64, -20.0_f64) == ref_all_512, "f64_all_match_avx512 n=#{n} edge=#{edge}")
         end
         if n > 0
           orig_64 = a64[n - 1]
           a64[n - 1] = -25.0_f64
-          ref_all_last = k.r78_f64_all_match(a64, -20.0_f64, backend: sc)
-          check(!ref_all_last, "r78_f64_all_match_last_ref n=#{n} edge=#{edge}")
+          ref_all_last = k.f64_all_match(a64, -20.0_f64, backend: sc)
+          check(!ref_all_last, "f64_all_match_last_ref n=#{n} edge=#{edge}")
           backends.each do |bk|
-            check(k.r78_f64_all_match(a64, -20.0_f64, backend: bk) == ref_all_last, "r78_f64_all_match_last n=#{n} edge=#{edge} bk=#{bk}")
+            check(k.f64_all_match(a64, -20.0_f64, backend: bk) == ref_all_last, "f64_all_match_last n=#{n} edge=#{edge} bk=#{bk}")
           end
           if SIMD::CPU.avx512?
-            ref_all_last_512 = k.r78_f64_all_match_ref(a64, -20.0_f64)
-            check(k.r78_f64_all_match_avx512(a64, -20.0_f64) == ref_all_last_512, "r78_f64_all_match_avx512_last n=#{n} edge=#{edge}")
+            ref_all_last_512 = k.f64_all_match_ref(a64, -20.0_f64)
+            check(k.f64_all_match_avx512(a64, -20.0_f64) == ref_all_last_512, "f64_all_match_avx512_last n=#{n} edge=#{edge}")
           end
           a64[n - 1] = orig_64
         end
@@ -617,20 +617,20 @@
           end
           # Pass 1: a full scan with no match, up to the right PROT_NONE guard page.
           ref_pos = SIMD.find_any_of(haystack, needles, backend: sc)
-          check(ref_pos.nil?, "r78_find_any_of_nomatch_ref n=#{n} m=#{m} edge=#{edge}")
+          check(ref_pos.nil?, "find_any_of_nomatch_ref n=#{n} m=#{m} edge=#{edge}")
           backends.each do |bk|
             got_pos = SIMD.find_any_of(haystack, needles, backend: bk)
-            check(got_pos == ref_pos, "r78_find_any_of_nomatch n=#{n} m=#{m} edge=#{edge} bk=#{bk}")
+            check(got_pos == ref_pos, "find_any_of_nomatch n=#{n} m=#{m} edge=#{edge} bk=#{bk}")
           end
           # Pass 2: Last-byte match right at the guard boundary.
           if n > 0 && m > 0
             orig_h = haystack[n - 1]
             haystack[n - 1] = needles[m - 1]
             ref_last = SIMD.find_any_of(haystack, needles, backend: sc)
-            check(ref_last == n - 1, "r78_find_any_of_last_ref n=#{n} m=#{m} edge=#{edge}")
+            check(ref_last == n - 1, "find_any_of_last_ref n=#{n} m=#{m} edge=#{edge}")
             backends.each do |bk|
               got_last = SIMD.find_any_of(haystack, needles, backend: bk)
-              check(got_last == ref_last, "r78_find_any_of_last n=#{n} m=#{m} edge=#{edge} bk=#{bk}")
+              check(got_last == ref_last, "find_any_of_last n=#{n} m=#{m} edge=#{edge} bk=#{bk}")
             end
             haystack[n - 1] = orig_h
           end
@@ -731,39 +731,39 @@
 
     # Split-projection guard pass at large lengths (1025, 4097) on 10-page GuardArenas.
     def self.exercise_split_projection(backends : Array(SIMD::Backend)) : Nil
-      k = R44R72GuardKernels
+      k = CompilerGuardKernels
       sc = SIMD::Backend::Scalar
       arenas = Array.new(5) { GuardArena.new(10) }
       begin
         [1025, 4097].each do |n|
           [:left, :right].each do |edge|
-            # r47_f32_ops
+            # f32_ops
             a32 = arenas[0].slice(Float32, n, edge)
             b32 = arenas[1].slice(Float32, n, edge)
             d32 = arenas[2].slice(Float32, n, edge)
             r32 = Slice(Float32).new(n)
             fill_f32(a32, 51)
             fill_f32(b32, 52, positive: true)
-            k.r47_f32_ops(r32, a32, b32, backend: sc)
+            k.f32_ops(r32, a32, b32, backend: sc)
             backends.each do |bk|
-              k.r47_f32_ops(d32, a32, b32, backend: bk)
-              check(same_slice_f32?(d32, r32), "split r47_f32_ops n=#{n} edge=#{edge} bk=#{bk}")
+              k.f32_ops(d32, a32, b32, backend: bk)
+              check(same_slice_f32?(d32, r32), "split f32_ops n=#{n} edge=#{edge} bk=#{bk}")
             end
 
-            # r44_f64_store
+            # f64_store
             a64 = arenas[0].slice(Float64, n, edge)
             b64 = arenas[1].slice(Float64, n, edge)
             d64 = arenas[2].slice(Float64, n, edge)
             r64 = Slice(Float64).new(n)
             fill_f64(a64, 53)
             fill_f64(b64, 54)
-            k.r44_f64_store(r64, a64, b64, backend: sc)
+            k.f64_store(r64, a64, b64, backend: sc)
             backends.each do |bk|
-              k.r44_f64_store(d64, a64, b64, backend: bk)
-              check(same_slice_f64?(d64, r64), "split r44_f64_store n=#{n} edge=#{edge} bk=#{bk}")
+              k.f64_store(d64, a64, b64, backend: bk)
+              check(same_slice_f64?(d64, r64), "split f64_store n=#{n} edge=#{edge} bk=#{bk}")
             end
 
-            # r65_multi_out
+            # multi_out
             u0 = arenas[0].slice(UInt8, n, edge)
             u1 = arenas[1].slice(UInt8, n, edge)
             m0 = arenas[2].slice(UInt16, n, edge)
@@ -774,13 +774,13 @@
             rm2 = Bytes.new(n)
             fill_u8(u0, 55)
             fill_u8(u1, 56)
-            k.r65_multi_out(rm0, rm1, rm2, u0, u1, backend: sc)
+            k.multi_out(rm0, rm1, rm2, u0, u1, backend: sc)
             backends.each do |bk|
-              k.r65_multi_out(m0, m1, m2, u0, u1, backend: bk)
-              check(m0 == rm0 && m1 == rm1 && m2 == rm2, "split r65_multi_out n=#{n} edge=#{edge} bk=#{bk}")
+              k.multi_out(m0, m1, m2, u0, u1, backend: bk)
+              check(m0 == rm0 && m1 == rm1 && m2 == rm2, "split multi_out n=#{n} edge=#{edge} bk=#{bk}")
             end
 
-            # r66_load3
+            # load3
             inp3 = arenas[0].slice(UInt8, n * 3, edge)
             l0 = arenas[1].slice(UInt8, n, edge)
             l1 = arenas[2].slice(UInt8, n, edge)
@@ -789,10 +789,10 @@
             rl1 = Bytes.new(n)
             rl2 = Bytes.new(n)
             fill_u8(inp3, 57)
-            k.r66_load3(rl0, rl1, rl2, inp3, backend: sc)
+            k.load3(rl0, rl1, rl2, inp3, backend: sc)
             backends.each do |bk|
-              k.r66_load3(l0, l1, l2, inp3, backend: bk)
-              check(l0 == rl0 && l1 == rl1 && l2 == rl2, "split r66_load3 n=#{n} edge=#{edge} bk=#{bk}")
+              k.load3(l0, l1, l2, inp3, backend: bk)
+              check(l0 == rl0 && l1 == rl1 && l2 == rl2, "split load3 n=#{n} edge=#{edge} bk=#{bk}")
             end
           end
         end

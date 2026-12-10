@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r33_shared_zero_and_cse,
+  SIMD::KernelCompiler.compile_family :alloc_shared_zero_and_cse,
     params: {input: Bytes, src_other: Bytes, low: UInt8, high: UInt8} do
     x = load(:input)
     y = load(:src_other)
@@ -26,7 +26,7 @@ describe "invariant reuse and multiply value numbering" do
       end
       {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}.each do |backend|
         next if backend != SIMD::Backend::Scalar && backend != SIMD::Backend::Auto && !SIMD::CPU.supported?(backend)
-        SIMD::X86::GeneratedFamily.r33_shared_zero_and_cse(x, y, 33_u8, 197_u8, backend: backend).should eq(expected)
+        SIMD::X86::GeneratedFamily.alloc_shared_zero_and_cse(x, y, 33_u8, 197_u8, backend: backend).should eq(expected)
       end
     end
   end

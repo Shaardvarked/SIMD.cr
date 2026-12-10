@@ -12,7 +12,7 @@ require "../src/simd"
 require "../src/simd/compiler"
 
 {% if flag?(:linux) && flag?(:x86_64) %}
-  module Track2GuardKernels
+  module BitOpsGuardKernels
     SIMD::KernelCompiler.compile_family :i64_arith_between,
       params: {dst: Slice(Int64), input: Slice(Int64), src_b: Slice(Int64), lo: Int64, hi: Int64},
       element_type: Int64,
@@ -44,7 +44,7 @@ require "../src/simd/compiler"
     end
   end
 
-  module Track2Guard
+  module BitOpsGuard
     PAGE = LibC.sysconf(LibC::SC_PAGESIZE).to_i
 
     struct GuardArena
@@ -319,12 +319,12 @@ require "../src/simd/compiler"
         u64_b = Slice(UInt64).new(len) { |i| (i % 80).to_u64 }
 
         want_arith = Slice(Int64).new(len, 0_i64)
-        Track2GuardKernels.i64_arith_between(want_arith, i64_a, i64_b, -1_000_000_000_000_i64, 1_000_000_000_000_i64, backend: SIMD::Backend::Scalar)
+        BitOpsGuardKernels.i64_arith_between(want_arith, i64_a, i64_b, -1_000_000_000_000_i64, 1_000_000_000_000_i64, backend: SIMD::Backend::Scalar)
 
         want_bits = Slice(UInt64).new(len, 0_u64)
-        Track2GuardKernels.u64_bitops_shifts(want_bits, u64_a, u64_b, backend: SIMD::Backend::Scalar)
+        BitOpsGuardKernels.u64_bitops_shifts(want_bits, u64_a, u64_b, backend: SIMD::Backend::Scalar)
 
-        want_min = Track2GuardKernels.i64_min_reduce(i64_a, backend: SIMD::Backend::Scalar)
+        want_min = BitOpsGuardKernels.i64_min_reduce(i64_a, backend: SIMD::Backend::Scalar)
 
         {:left, :right}.each do |edge|
           ga_i64 = a_src.slice(Int64, len, edge)
@@ -338,11 +338,11 @@ require "../src/simd/compiler"
             gd_i64 = a_dst.slice(Int64, len, edge)
             sentinel_i64 = canary(Int64) ^ (bidx.to_i64 &* 0x0101010101010101_i64)
             len.times { |i| gd_i64[i] = sentinel_i64 }
-            Track2GuardKernels.i64_arith_between(gd_i64, ga_i64, gb_i64, -1_000_000_000_000_i64, 1_000_000_000_000_i64, backend: backend)
+            BitOpsGuardKernels.i64_arith_between(gd_i64, ga_i64, gb_i64, -1_000_000_000_000_i64, 1_000_000_000_000_i64, backend: backend)
             raise "i64_arith_between mismatch n=#{len} #{edge} #{backend}" unless gd_i64 == want_arith
             assertions += 1
 
-            got_min = Track2GuardKernels.i64_min_reduce(ga_i64, backend: backend)
+            got_min = BitOpsGuardKernels.i64_min_reduce(ga_i64, backend: backend)
             raise "i64_min_reduce mismatch n=#{len} #{edge} #{backend}" unless got_min == want_min
             assertions += 1
           end
@@ -358,7 +358,7 @@ require "../src/simd/compiler"
             gd_u64 = a_dst.slice(UInt64, len, edge)
             sentinel_u64 = canary(UInt64) ^ (bidx.to_u64 &* 0x0101010101010101_u64)
             len.times { |i| gd_u64[i] = sentinel_u64 }
-            Track2GuardKernels.u64_bitops_shifts(gd_u64, ga_u64, gb_u64, backend: backend)
+            BitOpsGuardKernels.u64_bitops_shifts(gd_u64, ga_u64, gb_u64, backend: backend)
             raise "u64_bitops_shifts mismatch n=#{len} #{edge} #{backend}" unless gd_u64 == want_bits
             assertions += 1
           end
@@ -375,13 +375,13 @@ require "../src/simd/compiler"
   end
 
   if ARGV == ["--negative-read"]
-    Track2Guard.must_fault(:read)
+    BitOpsGuard.must_fault(:read)
   elsif ARGV == ["--negative-left"]
-    Track2Guard.must_fault(:left)
+    BitOpsGuard.must_fault(:left)
   elsif ARGV == ["--negative-write"]
-    Track2Guard.must_fault(:write)
+    BitOpsGuard.must_fault(:write)
   elsif ARGV.empty?
-    Track2Guard.run
+    BitOpsGuard.run
   else
     abort "Usage: bit_ops_guard_pages [--negative-read | --negative-left | --negative-write]"
   end

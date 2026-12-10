@@ -6,7 +6,7 @@ require "file_utils"
 # compile_family element_type inference and trace: :family/true, and
 # AST-pinned diagnostics (defaulted-parameter errors included) with
 # SUGGEST_ALIAS / cross-domain op hints.
-module R74Kernels
+module ErgoKernels
   # Slice(UInt8) accepted interchangeably with Bytes everywhere.
   SIMD::KernelCompiler.compile_family :xor_slice_u8,
     params: {dst: Slice(UInt8), input: Slice(UInt8), src_mask: Slice(UInt8)} do
@@ -178,14 +178,14 @@ module R74Kernels
   end
 end
 
-private module R74Probe
+private module ErgoProbe
   REPO_ROOT = File.expand_path("..", __DIR__)
   SRC_PATH  = File.join(REPO_ROOT, "src")
 
   def self.run_probe(code : String) : {Int32, String, String, String}
     tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
     Dir.mkdir_p(tmp_dir)
-    path = File.join(tmp_dir, "r74_probe_#{Random.rand(1_000_000_000)}.cr")
+    path = File.join(tmp_dir, "ergo_probe_#{Random.rand(1_000_000_000)}.cr")
     File.write(path, code)
     begin
       cp_io = IO::Memory.new
@@ -209,12 +209,12 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
       mask = Slice(UInt8).new(n) { |i| (i * 5 + 3).to_u8! }
       dst = Slice(UInt8).new(n, 0_u8)
 
-      R74Kernels.xor_slice_u8(dst, input, mask)
+      ErgoKernels.xor_slice_u8(dst, input, mask)
       n.times { |i| dst[i].should eq(input[i] ^ mask[i]) }
 
       {% if flag?(:x86_64) %}
         packed = Slice(UInt8).new((n + 7) // 8, 0_u8)
-        R74Kernels.packed_slice_u8(packed, input, 32_u8, 128_u8)
+        ErgoKernels.packed_slice_u8(packed, input, 32_u8, 128_u8)
         n.times do |i|
           bit = (packed[i >> 3] >> (i & 7)) & 1_u8
           expected = (input[i] >= 32_u8 && input[i] <= 128_u8) ? 1_u8 : 0_u8
@@ -224,7 +224,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
 
       {% if flag?(:x86_64) %}
         dst2 = Slice(UInt8).new(n, 0_u8)
-        R74Kernels.direct_slice_u8_sse2(dst2, input, mask)
+        ErgoKernels.direct_slice_u8_sse2(dst2, input, mask)
         n.times { |i| dst2[i].should eq(input[i] &+ mask[i]) }
       {% end %}
     end
@@ -238,17 +238,17 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
       dst = Slice(Float32).new(37, 0.0_f32)
 
       expected_sum = a.reduce(0.0_f32) { |acc, v| acc + v }
-      R74Kernels.one_stmt_sum_f32(a).should eq(expected_sum)
+      ErgoKernels.one_stmt_sum_f32(a).should eq(expected_sum)
       {% if flag?(:x86_64) %}
-        R74Kernels.one_stmt_compile_f32(a).should eq(expected_sum)
-        R74Kernels.one_stmt_compile_float_f32(a).should eq(expected_sum)
+        ErgoKernels.one_stmt_compile_f32(a).should eq(expected_sum)
+        ErgoKernels.one_stmt_compile_float_f32(a).should eq(expected_sum)
       {% end %}
 
       expected_dot = 0.0_f64
       29.times { |i| expected_dot += b[i] * c[i] }
-      R74Kernels.one_stmt_dot_f64(b, c).should eq(expected_dot)
+      ErgoKernels.one_stmt_dot_f64(b, c).should eq(expected_dot)
 
-      R74Kernels.one_stmt_copy_f32(dst, a)
+      ErgoKernels.one_stmt_copy_f32(dst, a)
       dst.should eq(a)
     end
 
@@ -262,7 +262,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
           end
         end
         CR
-        exit_code, _out, err, _path = R74Probe.run_probe(code)
+        exit_code, _out, err, _path = ErgoProbe.run_probe(code)
         exit_code.should_not eq(0)
         err.should contain("graph has no observable output")
         err.should_not contain("expected a sequence of operations")
@@ -276,52 +276,52 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
       u8a = Bytes.new(n) { |i| i.to_u8 }
       u8b = Bytes.new(n) { |i| (i * 3).to_u8 }
       u8d = Bytes.new(n, 0_u8)
-      R74Kernels.infer_u8(u8d, u8a, u8b)
+      ErgoKernels.infer_u8(u8d, u8a, u8b)
       n.times { |i| u8d[i].should eq(u8a[i] &+ u8b[i]) }
 
       i8a = Slice(Int8).new(n) { |i| (i - 10).to_i8 }
       i8b = Slice(Int8).new(n) { |i| (i * 2).to_i8 }
       i8d = Slice(Int8).new(n, 0_i8)
-      R74Kernels.infer_i8(i8d, i8a, i8b)
+      ErgoKernels.infer_i8(i8d, i8a, i8b)
       n.times { |i| i8d[i].should eq((i8a[i].to_i32 + i8b[i].to_i32).clamp(-128, 127).to_i8) }
 
       u16a = Slice(UInt16).new(n) { |i| (i * 100).to_u16 }
       u16b = Slice(UInt16).new(n) { |i| (i * 50).to_u16 }
       u16d = Slice(UInt16).new(n, 0_u16)
-      R74Kernels.infer_u16(u16d, u16a, u16b)
+      ErgoKernels.infer_u16(u16d, u16a, u16b)
       n.times { |i| u16d[i].should eq(u16a[i] &+ u16b[i]) }
 
       i16a = Slice(Int16).new(n) { |i| (i * 1000 - 15000).to_i16 }
       i16b = Slice(Int16).new(n) { |i| (i * 500).to_i16 }
       i16d = Slice(Int16).new(n, 0_i16)
-      R74Kernels.infer_i16(i16d, i16a, i16b)
+      ErgoKernels.infer_i16(i16d, i16a, i16b)
       n.times { |i| i16d[i].should eq((i16a[i].to_i32 + i16b[i].to_i32).clamp(-32768, 32767).to_i16) }
 
       u32a = Slice(UInt32).new(n) { |i| (i * 1000).to_u32 }
       u32b = Slice(UInt32).new(n) { |i| (i * 7).to_u32 }
       u32d = Slice(UInt32).new(n, 0_u32)
-      R74Kernels.infer_u32(u32d, u32a, u32b)
+      ErgoKernels.infer_u32(u32d, u32a, u32b)
       n.times { |i| u32d[i].should eq(u32a[i] &+ u32b[i]) }
 
       i32a = Slice(Int32).new(n) { |i| i * 1000 - 10000 }
       i32b = Slice(Int32).new(n) { |i| i * 11 }
       i32d = Slice(Int32).new(n, 0)
-      R74Kernels.infer_i32(i32d, i32a, i32b)
+      ErgoKernels.infer_i32(i32d, i32a, i32b)
       n.times { |i| i32d[i].should eq(i32a[i] &+ i32b[i]) }
 
       f32a = Slice(Float32).new(n) { |i| (i + 1).to_f32 }
       f32d = Slice(Float32).new(n, 0.0_f32)
-      R74Kernels.infer_f32(f32d, f32a, 2.5_f32)
+      ErgoKernels.infer_f32(f32d, f32a, 2.5_f32)
       n.times { |i| f32d[i].should eq(f32a[i] * 2.5_f32) }
 
       f64a = Slice(Float64).new(n) { |i| (i + 1).to_f64 }
       f64d = Slice(Float64).new(n, 0.0_f64)
-      R74Kernels.infer_f64(f64d, f64a, 0.5_f64)
+      ErgoKernels.infer_f64(f64d, f64a, 0.5_f64)
       n.times { |i| f64d[i].should eq(f64a[i] * 0.5_f64) }
 
       {% if flag?(:x86_64) %}
         packed16 = Slice(UInt8).new((n + 7) // 8, 0_u8)
-        R74Kernels.infer_packed_u16(packed16, u16a, 500_u16, 2000_u16)
+        ErgoKernels.infer_packed_u16(packed16, u16a, 500_u16, 2000_u16)
         n.times do |i|
           bit = (packed16[i >> 3] >> (i & 7)) & 1_u8
           expected = (u16a[i] >= 500_u16 && u16a[i] <= 2000_u16) ? 1_u8 : 0_u8
@@ -331,8 +331,8 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
 
       expected_dot = 0_i64
       n.times { |i| expected_dot += u8a[i].to_i64 * i8a[i].to_i64 }
-      R74Kernels.infer_dot_u8_i8_bytes(u8a, i8a).should eq(expected_dot)
-      R74Kernels.infer_dot_u8_i8_slice(u8a, i8a).should eq(expected_dot)
+      ErgoKernels.infer_dot_u8_i8_bytes(u8a, i8a).should eq(expected_dot)
+      ErgoKernels.infer_dot_u8_i8_slice(u8a, i8a).should eq(expected_dot)
     end
 
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
@@ -347,7 +347,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        exit_code, _out, err, path = R74Probe.run_probe(code)
+        exit_code, _out, err, path = ErgoProbe.run_probe(code)
         exit_code.should_not eq(0)
         err.should contain("SIMD family: mixed parameter types (UInt16, UInt8); specify element_type: explicitly")
         err.should contain("#{path}:4:")
@@ -370,7 +370,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        exit_code, out, err, _path = R74Probe.run_probe(code)
+        exit_code, out, err, _path = ErgoProbe.run_probe(code)
         exit_code.should eq(0), "stderr: #{err}"
         out.should contain("SIMD FAMILY tr_f32 element_type=Float32 tiers=")
         out.should_not contain("SIMD FLOAT")
@@ -399,7 +399,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        exit_code, out, err, _path = R74Probe.run_probe(code)
+        exit_code, out, err, _path = ErgoProbe.run_probe(code)
         exit_code.should eq(0), "stderr: #{err}"
         out.should contain("SIMD FAMILY tr_int element_type=UInt8 tiers=")
         out.should contain("SIMD ALLOCATION")
@@ -422,7 +422,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec1, _o1, err1, path1 = R74Probe.run_probe(code1)
+        ec1, _o1, err1, path1 = ErgoProbe.run_probe(code1)
         ec1.should_not eq(0)
         err1.should contain("UInt16 element_type requires explicit params: declaration")
         err1.should contain("#{path1}:3:")
@@ -437,7 +437,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec2, _o2, err2, path2 = R74Probe.run_probe(code2)
+        ec2, _o2, err2, path2 = ErgoProbe.run_probe(code2)
         ec2.should_not eq(0)
         err2.should contain("store_trunc/store_sat need a 16- or 32-bit element_type")
         err2.should contain("#{path2}:3:")
@@ -451,7 +451,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec3, _o3, err3, path3 = R74Probe.run_probe(code3)
+        ec3, _o3, err3, path3 = ErgoProbe.run_probe(code3)
         ec3.should_not eq(0)
         err3.should contain("an explicit params: named-tuple literal is required")
         err3.should contain("#{path3}:3:")
@@ -467,7 +467,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec, _o, err, path = R74Probe.run_probe(code_name)
+        ec, _o, err, path = ErgoProbe.run_probe(code_name)
         ec.should_not eq(0)
         err.should contain("Error: SIMD kernel: invalid method name or trace option")
         err.should contain("note: method name :BadName")
@@ -483,7 +483,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec, _o, err, path = R74Probe.run_probe(code_et)
+        ec, _o, err, path = ErgoProbe.run_probe(code_et)
         ec.should_not eq(0)
         err.should contain("Error: SIMD kernel: element_type must be UInt8, Int8, UInt16, Int16, UInt32, Int32, UInt64 or Int64")
         err.should contain("help: for floating-point graphs, pass element_type: Float32 or element_type: Float64")
@@ -499,7 +499,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec, _o, err, path = R74Probe.run_probe(code_slice)
+        ec, _o, err, path = ErgoProbe.run_probe(code_slice)
         ec.should_not eq(0)
         err.should contain("Error: SIMD kernel: bound parameter weights requires UInt8")
         err.should contain("note: weights was declared as Bytes, which is a slice type")
@@ -519,7 +519,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec, _o, err, path = R74Probe.run_probe(code_add)
+        ec, _o, err, path = ErgoProbe.run_probe(code_add)
         ec.should_not eq(0)
         err.should contain("Error: SIMD kernel: unsupported assignment or operand shape: unknown operation add")
         err.should contain("help: integer addition must specify overflow behavior: use add_wrap or add_sat (or add_float for floats)")
@@ -535,7 +535,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec, _o, err, path = R74Probe.run_probe(code_sum)
+        ec, _o, err, path = ErgoProbe.run_probe(code_sum)
         ec.should_not eq(0)
         err.should contain("help: use sum_widen (full-width UInt64/Int64) or sum_wrap (lane-width wrapping, or sum_float for floats)")
         err.should contain("#{path}:5:")
@@ -551,7 +551,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec, _o, err, path = R74Probe.run_probe(code_xdom_int)
+        ec, _o, err, path = ErgoProbe.run_probe(code_xdom_int)
         ec.should_not eq(0)
         err.should contain("help: add_float is a Float32/Float64 operation; pass element_type: Float32 or element_type: Float64")
         err.should contain("#{path}:6:")
@@ -569,7 +569,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec, _o, err, path = R74Probe.run_probe(code_xdom_flt)
+        ec, _o, err, path = ErgoProbe.run_probe(code_xdom_flt)
         ec.should_not eq(0)
         err.should contain("help: add_wrap is an integer graph operation")
         err.should contain("#{path}:8:")
@@ -588,7 +588,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec, _o, err, _path = R74Probe.run_probe(code_f32_inferred)
+        ec, _o, err, _path = ErgoProbe.run_probe(code_f32_inferred)
         ec.should_not eq(0)
         err.should contain("SIMD family: parameter input must be a Slice or Bytes (got Float32)")
         err.should_not contain("Division by 0")
@@ -601,7 +601,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec2, _o2, err2, _path2 = R74Probe.run_probe(code_f32_explicit)
+        ec2, _o2, err2, _path2 = ErgoProbe.run_probe(code_f32_explicit)
         ec2.should_not eq(0)
         err2.should contain("SIMD family: parameter input must be a Slice or Bytes (got Float32)")
         err2.should_not contain("Division by 0")
@@ -614,7 +614,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec3, _o3, err3, _path3 = R74Probe.run_probe(code_f64)
+        ec3, _o3, err3, _path3 = ErgoProbe.run_probe(code_f64)
         ec3.should_not eq(0)
         err3.should contain("SIMD family: parameter input must be a Slice or Bytes (got Float64)")
         err3.should_not contain("Division by 0")
@@ -627,7 +627,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec4, _o4, err4, _path4 = R74Probe.run_probe(code_u8)
+        ec4, _o4, err4, _path4 = ErgoProbe.run_probe(code_u8)
         ec4.should_not eq(0)
         err4.should contain("SIMD family: parameter input must be a Slice or Bytes (got UInt8)")
         err4.should_not contain("Division by 0")
@@ -644,7 +644,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec1, _o1, err1, _p1 = R74Probe.run_probe(code_sat)
+        ec1, _o1, err1, _p1 = ErgoProbe.run_probe(code_sat)
         ec1.should_not eq(0)
         err1.should contain("SIMD family: mixed parameter types (UInt8, Int16); specify element_type: explicitly (e.g. element_type: Int16)")
 
@@ -658,7 +658,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec2, _o2, err2, _p2 = R74Probe.run_probe(code_round)
+        ec2, _o2, err2, _p2 = ErgoProbe.run_probe(code_round)
         ec2.should_not eq(0)
         err2.should contain("SIMD family: mixed parameter types (Int32, Float32); specify element_type: explicitly (e.g. element_type: Float32)")
 
@@ -672,7 +672,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec3, _o3, err3, _p3 = R74Probe.run_probe(code_i128)
+        ec3, _o3, err3, _p3 = ErgoProbe.run_probe(code_i128)
         ec3.should_not eq(0)
         err3.should contain("SIMD family: unsupported parameter type Slice(Int128) for dst")
 
@@ -686,7 +686,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec4, _o4, err4, _p4 = R74Probe.run_probe(code_u8_i8_no_dot)
+        ec4, _o4, err4, _p4 = ErgoProbe.run_probe(code_u8_i8_no_dot)
         ec4.should_not eq(0)
         err4.should contain("SIMD family: mixed parameter types (Int8, UInt8); specify element_type: explicitly")
       end
@@ -706,7 +706,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec1, out1, err1, _p1 = R74Probe.run_probe(code_dedup)
+        ec1, out1, err1, _p1 = ErgoProbe.run_probe(code_dedup)
         ec1.should eq(0), "stderr: #{err1}"
         out1.scan(/hoist lit_\d+ reg=/).size.should eq(1)
 
@@ -721,7 +721,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec2, out2, err2, _p2 = R74Probe.run_probe(code_signed_zero)
+        ec2, out2, err2, _p2 = ErgoProbe.run_probe(code_signed_zero)
         ec2.should eq(0), "stderr: #{err2}"
         out2.scan(/hoist lit_\d+ reg=/).size.should eq(2)
 
@@ -736,7 +736,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec3, out3, err3, _p3 = R74Probe.run_probe(code_f64_f32_lit)
+        ec3, out3, err3, _p3 = ErgoProbe.run_probe(code_f64_f32_lit)
         ec3.should eq(0), "stderr: #{err3}"
         # 3 distinct literals: 0.0, 0.1_f32, and 0.1
         out3.scan(/hoist lit_\d+ reg=/).size.should eq(3)
@@ -752,19 +752,19 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
       f64_dst = Slice(Float64).new(n, 0.0_f64)
 
       backends.each do |backend|
-        R74Kernels.rt07_signed_zero_f32(f32_dst, f32_in, backend: backend)
+        ErgoKernels.rt07_signed_zero_f32(f32_dst, f32_in, backend: backend)
         n.times do |i|
           expected_bits = i.even? ? 0x00000000_u32 : 0x80000000_u32
           f32_dst[i].unsafe_as(UInt32).should eq(expected_bits)
         end
 
-        R74Kernels.rt07_signed_zero_f64(f64_dst, f64_in, backend: backend)
+        ErgoKernels.rt07_signed_zero_f64(f64_dst, f64_in, backend: backend)
         n.times do |i|
           expected_bits = i.even? ? 0x0000000000000000_u64 : 0x8000000000000000_u64
           f64_dst[i].unsafe_as(UInt64).should eq(expected_bits)
         end
 
-        R74Kernels.rt07_f32_vs_f64_lit(f64_dst, f64_in, backend: backend)
+        ErgoKernels.rt07_f32_vs_f64_lit(f64_dst, f64_in, backend: backend)
         n.times do |i|
           expected_bits = i.even? ? Float64.new(0.1_f32).unsafe_as(UInt64) : 0.1_f64.unsafe_as(UInt64)
           f64_dst[i].unsafe_as(UInt64).should eq(expected_bits)
@@ -777,7 +777,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
       n = 35
       f32_in = Slice(Float32).new(n) { |i| i.to_f32 }
       f32_dst = Slice(Float32).new(n, 0.0_f32)
-      R74Kernels.rt09c_float_user_temp(f32_dst, f32_in)
+      ErgoKernels.rt09c_float_user_temp(f32_dst, f32_in)
       n.times { |i| f32_dst[i].should eq(f32_in[i] + 1.0_f32) }
 
       if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
@@ -792,7 +792,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec1, _o1, err1, _p1 = R74Probe.run_probe(code_arity)
+        ec1, _o1, err1, _p1 = ErgoProbe.run_probe(code_arity)
         ec1.should_not eq(0)
         err1.should contain("load expects 1 arguments")
         err1.should_not contain("undefined virtual value load()")
@@ -811,7 +811,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec2, _o2, err2, _p2 = R74Probe.run_probe(code_r1)
+        ec2, _o2, err2, _p2 = ErgoProbe.run_probe(code_r1)
         ec2.should_not eq(0)
         err2.should contain("follows the graph's output")
         err2.should_not contain("undefined virtual value y")
@@ -828,7 +828,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         end
       end
       CR
-        ec3, _o3, err3, _p3 = R74Probe.run_probe(code_multi)
+        ec3, _o3, err3, _p3 = ErgoProbe.run_probe(code_multi)
         ec3.should_not eq(0)
         err3.should contain("a float graph takes one store")
       end
@@ -871,7 +871,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         CR
         ]
         probes.each do |tag, code|
-          ec, _out, err, _path = R74Probe.run_probe(code)
+          ec, _out, err, _path = ErgoProbe.run_probe(code)
           ec.should_not eq(0), "expected #{tag} to fail compilation"
           err.should contain("between requires declared scalar bound symbols"), "#{tag} got: #{err}"
           err.should_not contain("unexpected token"), "#{tag} leaked syntax error: #{err}"
@@ -918,7 +918,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         CR
         ]
         probes.each do |tag, expected, code|
-          ec, _out, err, _path = R74Probe.run_probe(code)
+          ec, _out, err, _path = ErgoProbe.run_probe(code)
           ec.should_not eq(0), "expected #{tag} to fail compilation"
           err.should contain(expected), "#{tag} got: #{err}"
         end
@@ -946,7 +946,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         CR
         ]
         probes.each do |tag, code|
-          ec, _out, err, _path = R74Probe.run_probe(code)
+          ec, _out, err, _path = ErgoProbe.run_probe(code)
           ec.should_not eq(0), "expected #{tag} to fail compilation"
           err.should contain("load_lane(source, lane, lanes) takes 2, 3 or 4 lanes"), "#{tag} got: #{err}"
         end
@@ -974,7 +974,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         CR
         ]
         probes.each do |tag, code|
-          ec, _out, err, _path = R74Probe.run_probe(code)
+          ec, _out, err, _path = ErgoProbe.run_probe(code)
           ec.should_not eq(0), "expected #{tag} to fail compilation"
           err.should contain("store_round is a Float32/Float64 operation"), "#{tag} got: #{err}"
         end
@@ -1013,7 +1013,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         CR
         ]
         probes.each do |tag, code|
-          ec, _out, err, _path = R74Probe.run_probe(code)
+          ec, _out, err, _path = ErgoProbe.run_probe(code)
           ec.should_not eq(0), "expected #{tag} to fail compilation"
           err.should contain("is a Crystal reserved keyword"), "#{tag} got: #{err}"
         end
@@ -1057,7 +1057,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
           CR
           ]
           probes.each do |tag, code|
-            ec, _out, err, _path = R74Probe.run_probe(code)
+            ec, _out, err, _path = ErgoProbe.run_probe(code)
             ec.should_not eq(0), "expected #{tag} to fail compilation"
             err.should contain("is a Crystal reserved keyword"), "#{tag} got: #{err}"
             err.should_not contain("unexpected token"), "#{tag} leaked syntax error: #{err}"
@@ -1105,7 +1105,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         CR
         ]
         probes.each do |tag, code|
-          ec, _out, err, _path = R74Probe.run_probe(code)
+          ec, _out, err, _path = ErgoProbe.run_probe(code)
           ec.should_not eq(0), "expected #{tag} to fail compilation"
           err.should contain("load_lane(source, lane, lanes) takes 2, 3 or 4 lanes"), "#{tag} got: #{err}"
           err.should_not contain("to_i"), "#{tag} leaked to_i traceback: #{err}"
@@ -1139,7 +1139,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         CR
         ]
         family_probes.each do |tag, code|
-          ec, _out, err, _path = R74Probe.run_probe(code)
+          ec, _out, err, _path = ErgoProbe.run_probe(code)
           ec.should_not eq(0), "expected #{tag} to fail compilation"
           err.should contain("between requires declared scalar bound symbols"), "#{tag} got: #{err}"
           err.should_not contain("no overload matches"), "#{tag} leaked type error: #{err}"
@@ -1172,7 +1172,7 @@ describe "DSL ergonomics: slices, short blocks, inference, trace and diagnostics
         CR
         ]
         compile_probes.each do |tag, code|
-          ec, _out, err, _path = R74Probe.run_probe(code)
+          ec, _out, err, _path = ErgoProbe.run_probe(code)
           ec.should_not eq(0), "expected #{tag} to fail compilation"
           err.should contain("invalid bound parameter"), "#{tag} got: #{err}"
           err.should_not contain("no overload matches"), "#{tag} leaked type error: #{err}"

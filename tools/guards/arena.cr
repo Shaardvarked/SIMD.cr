@@ -2,7 +2,7 @@ require "c/sys/mman"
 require "c/unistd"
 
 {% if flag?(:linux) && flag?(:x86_64) %}
-  module R44R72Guard
+  module CompilerGuard
     PAGE = LibC.sysconf(LibC::SC_PAGESIZE).to_i
 
     # A reusable multi-page guard arena: [PROT_NONE | @usable_pages * RW | PROT_NONE].

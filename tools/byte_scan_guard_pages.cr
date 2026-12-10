@@ -251,7 +251,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
       end
     end
 
-    def self.verify_r03(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_bitwise(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1023, 1024].each do |n|
         [:left, :right].each do |edge|
           {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] %}
@@ -345,7 +345,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
 
     # abs_bits, negate_bits, copy_sign_bits and sqrt: independently guarded IEEE float
     # lanes at both page edges.
-    def self.verify_p07(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_float_bits(backends : Array(SIMD::Backend)) : Nil
       {% for type in [Float32, Float64] %}
         [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1024].each do |n|
           [:left, :right].each do |edge|
@@ -359,14 +359,14 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                     a.fill({{type}}.new(-4))
                     b.fill({{type}}.new(-1))
                     SIMD.abs_bits(dst, a, backend: backend)
-                    check(dst.all? { |x| x == {{type}}.new(4) }, "P07 abs {{type}} #{n}/#{edge}/#{backend}")
+                    check(dst.all? { |x| x == {{type}}.new(4) }, "float bits abs {{type}} #{n}/#{edge}/#{backend}")
                     SIMD.negate_bits(dst, a, backend: backend)
-                    check(dst.all? { |x| x == {{type}}.new(4) }, "P07 negate {{type}} #{n}/#{edge}/#{backend}")
+                    check(dst.all? { |x| x == {{type}}.new(4) }, "float bits negate {{type}} #{n}/#{edge}/#{backend}")
                     a.fill({{type}}.new(4))
                     SIMD.copy_sign_bits(dst, a, b, backend: backend)
-                    check(dst.all? { |x| x == {{type}}.new(-4) }, "P07 copy sign {{type}} #{n}/#{edge}/#{backend}")
+                    check(dst.all? { |x| x == {{type}}.new(-4) }, "float bits copy sign {{type}} #{n}/#{edge}/#{backend}")
                     SIMD.sqrt(dst, a, backend: backend)
-                    check(dst.all? { |x| x == {{type}}.new(2) }, "P07 sqrt {{type}} #{n}/#{edge}/#{backend}")
+                    check(dst.all? { |x| x == {{type}}.new(2) }, "float bits sqrt {{type}} #{n}/#{edge}/#{backend}")
                   end
                 end
               end
@@ -378,7 +378,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
 
     # min_num, max_num, clamp and add/sub_saturating: guarded whole-vector/tail loads,
     # bounds buffers and destination stores.
-    def self.verify_p08(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_float_extrema(backends : Array(SIMD::Backend)) : Nil
       {% for type in [Float32, Float64] %}
         [0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129].each do |n|
           [:left, :right].each do |edge|
@@ -392,9 +392,9 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                     a.fill({{type}}.new(4))
                     b.fill({{type}}.new(-4))
                     SIMD.min_num(d, a, b, backend: backend)
-                    check(d.all? { |x| x == {{type}}.new(-4) }, "P08 float min {{type}} #{n}/#{edge}/#{backend}")
+                    check(d.all? { |x| x == {{type}}.new(-4) }, "float extrema float min {{type}} #{n}/#{edge}/#{backend}")
                     SIMD.max_num(d, a, b, backend: backend)
-                    check(d.all? { |x| x == {{type}}.new(4) }, "P08 float max {{type}} #{n}/#{edge}/#{backend}")
+                    check(d.all? { |x| x == {{type}}.new(4) }, "float extrema float max {{type}} #{n}/#{edge}/#{backend}")
                   end
                 end
               end
@@ -418,10 +418,10 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                       b.fill({{type}}.new(2))
                       c.fill({{type}}.new(5))
                       SIMD.clamp(d, a, b, c, backend: backend)
-                      check(d.all? { |x| x == {{type}}.new(5) }, "P08 clamp upper {{type}} #{n}/#{edge}/#{backend}")
+                      check(d.all? { |x| x == {{type}}.new(5) }, "float extrema clamp upper {{type}} #{n}/#{edge}/#{backend}")
                       a.fill({{type}}.zero)
                       SIMD.clamp(d, a, b, c, backend: backend)
-                      check(d.all? { |x| x == {{type}}.new(2) }, "P08 clamp lower {{type}} #{n}/#{edge}/#{backend}")
+                      check(d.all? { |x| x == {{type}}.new(2) }, "float extrema clamp lower {{type}} #{n}/#{edge}/#{backend}")
                     end
                   end
                 end
@@ -443,10 +443,10 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                     a.fill({{type}}::MAX)
                     b.fill({{type}}::MAX)
                     SIMD.add_saturating(d, a, b, backend: backend)
-                    check(d.all? { |x| x == {{type}}::MAX }, "P08 sat add {{type}} #{n}/#{edge}/#{backend}")
+                    check(d.all? { |x| x == {{type}}::MAX }, "float extrema sat add {{type}} #{n}/#{edge}/#{backend}")
                     a.fill({{type}}::MIN)
                     SIMD.sub_saturating(d, a, b, backend: backend)
-                    check(d.all? { |x| x == {{type}}::MIN }, "P08 sat sub {{type}} #{n}/#{edge}/#{backend}")
+                    check(d.all? { |x| x == {{type}}::MIN }, "float extrema sat sub {{type}} #{n}/#{edge}/#{backend}")
                   end
                 end
               end
@@ -458,7 +458,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
 
     # select_byte_range: independently protected input, truth/falsity buffers and output.
     # Both edges catch full-block loads/stores beyond the published slice.
-    def self.verify_r04(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_select_byte_range(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255, 256, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
           with_slice(n, edge) do |input|
@@ -493,7 +493,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
 
     # range_mask_packed, pack_mask/unpack_mask, select_mask_packed and mask_not_packed:
     # input and packed output independently abut protected pages.
-    def self.verify_r05(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_packed_masks(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
           with_slice(n, edge) do |input|
@@ -504,20 +504,20 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                   input[n - 1] = 49_u8 unless input.empty?
                   packed.fill(0x77_u8)
                   first = SIMD.range_mask_packed(packed, input, 48_u8, 57_u8, backend: backend)
-                  check(first == (n > 0 ? n - 1 : nil), "R05 first #{n}/#{edge}/#{backend}")
+                  check(first == (n > 0 ? n - 1 : nil), "packed masks first #{n}/#{edge}/#{backend}")
                   expected = Bytes.new(packed.size)
                   expected[(n - 1) >> 3] = 1_u8 << ((n - 1) & 7) if n > 0
-                  check(packed == expected, "R05 packed #{n}/#{edge}/#{backend}")
+                  check(packed == expected, "packed masks packed #{n}/#{edge}/#{backend}")
                   SIMD.unpack_mask(selected, packed, backend: backend)
-                  check(selected.count(0xff_u8) == (n > 0 ? 1 : 0), "R05 unpack #{n}/#{edge}/#{backend}")
+                  check(selected.count(0xff_u8) == (n > 0 ? 1 : 0), "packed masks unpack #{n}/#{edge}/#{backend}")
                   SIMD.pack_mask(packed, selected, backend: backend)
-                  check(packed == expected, "R05 repack #{n}/#{edge}/#{backend}")
+                  check(packed == expected, "packed masks repack #{n}/#{edge}/#{backend}")
                   a = Bytes.new(n, 0x15_u8)
                   b = Bytes.new(n, 0x39_u8)
                   SIMD.select_mask_packed(selected, packed, a, b, backend: backend)
-                  check(n.times.all? { |i| selected[i] == (i == n - 1 ? 0x15_u8 : 0x39_u8) }, "R05 selection #{n}/#{edge}/#{backend}")
+                  check(n.times.all? { |i| selected[i] == (i == n - 1 ? 0x15_u8 : 0x39_u8) }, "packed masks selection #{n}/#{edge}/#{backend}")
                   SIMD.mask_not_packed(packed, packed, n, backend: backend)
-                  check(n.times.all? { |i| ((packed[i >> 3] >> (i & 7)) & 1) == (i == n - 1 ? 0 : 1) }, "R05 not #{n}/#{edge}/#{backend}")
+                  check(n.times.all? { |i| ((packed[i >> 3] >> (i & 7)) & 1) == (i == n - 1 ? 0 : 1) }, "packed masks not #{n}/#{edge}/#{backend}")
                 end
               end
             end
@@ -528,7 +528,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
 
     # The generated select_byte_range and range_mask_packed graph kernels at both
     # protected-page edges, called without going through a manual dispatch/kernel.
-    def self.verify_r06(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_graph_selection(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255, 256, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
           with_slice(n, edge) do |input|
@@ -549,18 +549,18 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                               else
                                 SIMD::X86::SSE2.select_byte_range_generated(dst, input, 0x30_u8, 0x39_u8, yes, no)
                               end
-                      check(first == (n > 0 ? n - 1 : nil), "R06 first #{n}/#{edge}/#{backend}")
-                      check(dst == expected, "R06 dst #{n}/#{edge}/#{backend}")
+                      check(first == (n > 0 ? n - 1 : nil), "graph selection first #{n}/#{edge}/#{backend}")
+                      check(dst == expected, "graph selection dst #{n}/#{edge}/#{backend}")
                       packed.fill(0xff_u8)
                       first = if backend.avx2?
                                 SIMD::X86::AVX2.range_mask_packed_generated(packed, input, 0x30_u8, 0x39_u8)
                               else
                                 SIMD::X86::SSE2.range_mask_packed_generated(packed, input, 0x30_u8, 0x39_u8)
                               end
-                      check(first == (n > 0 ? n - 1 : nil), "R06 packed first #{n}/#{edge}/#{backend}")
+                      check(first == (n > 0 ? n - 1 : nil), "graph selection packed first #{n}/#{edge}/#{backend}")
                       expected_packed = Bytes.new(packed.size, 0_u8)
                       expected_packed[(n - 1) >> 3] = 1_u8 << ((n - 1) & 7) if n > 0
-                      check(packed == expected_packed, "R06 packed #{n}/#{edge}/#{backend}")
+                      check(packed == expected_packed, "graph selection packed #{n}/#{edge}/#{backend}")
                       # Exact alias must not permit a load after an output write.
                       input.fill(0xff_u8)
                       input[n - 1] = 0x39_u8 unless input.empty?
@@ -569,8 +569,8 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                               else
                                 SIMD::X86::SSE2.select_byte_range_generated(input, input, 0x30_u8, 0x39_u8, yes, no)
                               end
-                      check(first == (n > 0 ? n - 1 : nil), "R06 alias first #{n}/#{edge}/#{backend}")
-                      check(input == expected, "R06 alias dst #{n}/#{edge}/#{backend}")
+                      check(first == (n > 0 ? n - 1 : nil), "graph selection alias first #{n}/#{edge}/#{backend}")
+                      check(input == expected, "graph selection alias dst #{n}/#{edge}/#{backend}")
                     end
                   end
                 end
@@ -583,7 +583,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
 
     # Fused two-predicate graphs (classify_select, exclude_range): independently protected
     # inputs and destination, both edges, both Boolean modes and each exact destination alias.
-    def self.verify_r07(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_fused_predicates(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 15, 16, 17, 31, 32, 33, 65, 257, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
           with_slice(n, edge) do |input|
@@ -604,8 +604,8 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                                 else
                                   exclude ? SIMD::X86::SSE2.exclude_range_generated(output, input, 48_u8, 90_u8, 65_u8, 90_u8, yes, no) : SIMD::X86::SSE2.classify_select_generated(output, input, 48_u8, 57_u8, 65_u8, 90_u8, yes, no)
                                 end
-                        check(first == (n > 0 ? n - 1 : nil), "R07 first #{n}/#{edge}/#{backend}/#{exclude}/#{alias_kind}")
-                        check(n.times.all? { |i| output[i] == (i == n - 1 ? 19_u8 : 193_u8) }, "R07 output #{n}/#{edge}/#{backend}/#{exclude}/#{alias_kind}")
+                        check(first == (n > 0 ? n - 1 : nil), "fused predicates first #{n}/#{edge}/#{backend}/#{exclude}/#{alias_kind}")
+                        check(n.times.all? { |i| output[i] == (i == n - 1 ? 19_u8 : 193_u8) }, "fused predicates output #{n}/#{edge}/#{backend}/#{exclude}/#{alias_kind}")
                       end
                     end
                   end
@@ -621,7 +621,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
     # xor/and/or graphs) at PROT_NONE boundaries. Independent oracle for three
     # inputs (one hit at the last byte, every byte a hit, no hit) and exact
     # aliases. 50 is a hit in every mode and 255 in none.
-    def self.verify_r08(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_lowering_graphs(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 15, 16, 17, 31, 32, 33, 65, 257, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
           with_slice(n, edge) do |input|
@@ -641,22 +641,22 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                           lb, hb = mode == :and ? {49_u8, 60_u8} : {65_u8, 90_u8}
                           first = if backend.avx2?
                                     case mode
-                                    when :or      then SIMD::X86::AVX2.r08_union_minmax(output, input, 48_u8, 57_u8, lb, hb, 0_u8, yes, no)
-                                    when :xor     then SIMD::X86::AVX2.r08_mask_xor(output, input, 48_u8, 57_u8, lb, hb, yes, no)
-                                    when :and     then SIMD::X86::AVX2.r08_mask_and(output, input, 48_u8, 57_u8, lb, hb, yes, no)
-                                    else               SIMD::X86::AVX2.r08_exclude_minmax(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    when :or      then SIMD::X86::AVX2.lowering_union_minmax(output, input, 48_u8, 57_u8, lb, hb, 0_u8, yes, no)
+                                    when :xor     then SIMD::X86::AVX2.lowering_mask_xor(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    when :and     then SIMD::X86::AVX2.lowering_mask_and(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    else               SIMD::X86::AVX2.lowering_exclude_minmax(output, input, 48_u8, 57_u8, lb, hb, yes, no)
                                     end
                                   else
                                     case mode
-                                    when :or      then SIMD::X86::SSE2.r08_union_minmax(output, input, 48_u8, 57_u8, lb, hb, 0_u8, yes, no)
-                                    when :xor     then SIMD::X86::SSE2.r08_mask_xor(output, input, 48_u8, 57_u8, lb, hb, yes, no)
-                                    when :and     then SIMD::X86::SSE2.r08_mask_and(output, input, 48_u8, 57_u8, lb, hb, yes, no)
-                                    else               SIMD::X86::SSE2.r08_exclude_minmax(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    when :or      then SIMD::X86::SSE2.lowering_union_minmax(output, input, 48_u8, 57_u8, lb, hb, 0_u8, yes, no)
+                                    when :xor     then SIMD::X86::SSE2.lowering_mask_xor(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    when :and     then SIMD::X86::SSE2.lowering_mask_and(output, input, 48_u8, 57_u8, lb, hb, yes, no)
+                                    else               SIMD::X86::SSE2.lowering_exclude_minmax(output, input, 48_u8, 57_u8, lb, hb, yes, no)
                                     end
                                   end
                           want_first = n == 0 || hits == :none ? nil : (hits == :all ? 0 : n - 1)
-                          check(first == want_first, "R08 first #{n}/#{edge}/#{backend}/#{mode}/#{hits}/#{alias_kind}")
-                          check(n.times.all? { |i| output[i] == ((hits == :all || (hits == :last && i == n - 1)) ? 19_u8 : 193_u8) }, "R08 output #{n}/#{edge}/#{backend}/#{mode}/#{hits}/#{alias_kind}")
+                          check(first == want_first, "lowering first #{n}/#{edge}/#{backend}/#{mode}/#{hits}/#{alias_kind}")
+                          check(n.times.all? { |i| output[i] == ((hits == :all || (hits == :last && i == n - 1)) ? 19_u8 : 193_u8) }, "lowering output #{n}/#{edge}/#{backend}/#{mode}/#{hits}/#{alias_kind}")
                         end
                       end
                     end
@@ -669,10 +669,10 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
       end
     end
 
-    # UInt16 word graphs r09_word_union and r09_word_arithmetic: independent protected
+    # UInt16 word graphs u16_word_union and u16_word_arithmetic: independent protected
     # mappings for the input, selection arms and destination, including legal exact aliases.
     # Offsets are whole UInt16 elements; no half-word pointers are formed.
-    def self.verify_r09(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_word_graphs(backends : Array(SIMD::Backend)) : Nil
       lengths = [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 257, 2048, 4094]
       lengths.each do |n|
         [:left, :right].each do |edge|
@@ -714,19 +714,19 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                           end
                           first = if backend.avx2?
                                     if mode == :arithmetic
-                                      SIMD::X86::AVX2.r09_word_arithmetic(output, input, 0_u16, 0_u16, 0x1111_u16, 0x1111_u16, 0_u16, yes, no)
+                                      SIMD::X86::AVX2.u16_word_arithmetic(output, input, 0_u16, 0_u16, 0x1111_u16, 0x1111_u16, 0_u16, yes, no)
                                     else
-                                      SIMD::X86::AVX2.r09_word_union(output, input, 0x8000_u16, 0x8000_u16, 0xffff_u16, 0xffff_u16, 0_u16, yes, no)
+                                      SIMD::X86::AVX2.u16_word_union(output, input, 0x8000_u16, 0x8000_u16, 0xffff_u16, 0xffff_u16, 0_u16, yes, no)
                                     end
                                   else
                                     if mode == :arithmetic
-                                      SIMD::X86::SSE2.r09_word_arithmetic(output, input, 0_u16, 0_u16, 0x1111_u16, 0x1111_u16, 0_u16, yes, no)
+                                      SIMD::X86::SSE2.u16_word_arithmetic(output, input, 0_u16, 0_u16, 0x1111_u16, 0x1111_u16, 0_u16, yes, no)
                                     else
-                                      SIMD::X86::SSE2.r09_word_union(output, input, 0x8000_u16, 0x8000_u16, 0xffff_u16, 0xffff_u16, 0_u16, yes, no)
+                                      SIMD::X86::SSE2.u16_word_union(output, input, 0x8000_u16, 0x8000_u16, 0xffff_u16, 0xffff_u16, 0_u16, yes, no)
                                     end
                                   end
-                          check(first == first_expected, "R09 first #{n}/#{edge}/#{offset}/#{backend}/#{mode}/#{alias_kind}")
-                          check(output == expected, "R09 data #{n}/#{edge}/#{offset}/#{backend}/#{mode}/#{alias_kind}")
+                          check(first == first_expected, "word graphs first #{n}/#{edge}/#{offset}/#{backend}/#{mode}/#{alias_kind}")
+                          check(output == expected, "word graphs data #{n}/#{edge}/#{offset}/#{backend}/#{mode}/#{alias_kind}")
                         end
                       end
                     end
@@ -741,7 +741,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
 
     # unpack_mask and select_mask_packed: guard the packed source, both selected inputs,
     # and output in distinct mappings. One vector byte over either boundary must fault.
-    def self.verify_r05b(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_packed_selection(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 4095, 4096, 4097].each do |n|
         [:left, :right].each do |edge|
           with_slice((n + 7) // 8, edge) do |packed|
@@ -756,9 +756,9 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
                   end
                   backends.each do |backend|
                     SIMD.unpack_mask(dst, packed, backend: backend)
-                    check(n.times.all? { |i| dst[i] == ((packed[i >> 3] & (1_u8 << (i & 7))) != 0 ? 0xff_u8 : 0_u8) }, "R05B unpack guard #{n}/#{edge}/#{backend}")
+                    check(n.times.all? { |i| dst[i] == ((packed[i >> 3] & (1_u8 << (i & 7))) != 0 ? 0xff_u8 : 0_u8) }, "packed selection unpack guard #{n}/#{edge}/#{backend}")
                     SIMD.select_mask_packed(dst, packed, yes, no, backend: backend)
-                    check(n.times.all? { |i| dst[i] == ((packed[i >> 3] & (1_u8 << (i & 7))) != 0 ? yes[i] : no[i]) }, "R05B selection guard #{n}/#{edge}/#{backend}")
+                    check(n.times.all? { |i| dst[i] == ((packed[i >> 3] & (1_u8 << (i & 7))) != 0 ? yes[i] : no[i]) }, "packed selection selection guard #{n}/#{edge}/#{backend}")
                   end
                 end
               end
@@ -947,7 +947,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
           rescue ArgumentError
             rejected = true
           end
-          check(rejected, "P06 readonly select before inaccessible output #{backend}")
+          check(rejected, "readonly select before inaccessible output #{backend}")
           packed_readonly = Slice(UInt8).new(memory.as(Pointer(UInt8)), 8, read_only: true)
           rejected = false
           begin
@@ -955,7 +955,7 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
           rescue ArgumentError
             rejected = true
           end
-          check(rejected, "R05 readonly packed mask before inaccessible output #{backend}")
+          check(rejected, "packed masks readonly packed mask before inaccessible output #{backend}")
         end
       ensure
         LibC.munmap(memory, PAGE_SIZE)
@@ -983,16 +983,16 @@ require "../spec/support/compiler_fixtures/uint16_graphs"
       end
       verify_typed(backends)
       verify_extensions(backends)
-      verify_r03(backends)
-      verify_p07(backends)
-      verify_p08(backends)
-      verify_r04(backends)
-      verify_r05(backends)
-      verify_r05b(backends)
-      verify_r06(backends)
-      verify_r07(backends)
-      verify_r08(backends)
-      verify_r09(backends)
+      verify_bitwise(backends)
+      verify_float_bits(backends)
+      verify_float_extrema(backends)
+      verify_select_byte_range(backends)
+      verify_packed_masks(backends)
+      verify_packed_selection(backends)
+      verify_graph_selection(backends)
+      verify_fused_predicates(backends)
+      verify_lowering_graphs(backends)
+      verify_word_graphs(backends)
       verify_numeric_complete(backends)
       verify_packed_masks_complete(backends)
       verify_readonly(backends)

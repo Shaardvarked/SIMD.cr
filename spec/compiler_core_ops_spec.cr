@@ -4,7 +4,7 @@ require "file_utils"
 
 # The DSL ops bit_and_not, neg_wrap and abs_wrap, and mask_xor in float
 # graphs (float_kernel_compiler).
-module R76Kernels
+module CoreKernels
   # --- bit_and_not (a & ~b, non-commutative) across the 8- to 32-bit integer types ---
   SIMD::KernelCompiler.compile_family :u8_bit_and_not,
     params: {dst: Bytes, input: Bytes, src_b: Bytes},
@@ -261,13 +261,13 @@ module R76Kernels
   end
 end
 
-private module R76Probe
+private module CoreProbe
   REPO_ROOT = File.expand_path("..", __DIR__)
   SRC_PATH  = File.join(REPO_ROOT, "src")
 
   def self.tmp_dir : String
     base = ENV["TMPDIR"]? || Dir.tempdir
-    dir = File.join(base, "r76_probes_#{Process.pid}")
+    dir = File.join(base, "core_probes_#{Process.pid}")
     FileUtils.mkdir_p(dir)
     dir
   end
@@ -288,7 +288,7 @@ private module R76Probe
   end
 end
 
-private def r76_backends : Array(SIMD::Backend)
+private def core_backends : Array(SIMD::Backend)
   list = [SIMD::Backend::Scalar]
   list << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
   list << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
@@ -296,24 +296,24 @@ private def r76_backends : Array(SIMD::Backend)
   list
 end
 
-private R76_LENGTHS = [0, 1, 3, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129]
+private CORE_LENGTHS = [0, 1, 3, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129]
 
 describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
   describe "bit_and_not(a, b) = a & ~b" do
     it "computes non-commutative a & ~b accurately for UInt8 across all tiers" do
-      R76_LENGTHS.each do |n|
+      CORE_LENGTHS.each do |n|
         a = Bytes.new(n) { |i| ((i * 37 + 13) & 0xFF).to_u8 }
         b = Bytes.new(n) { |i| ((i * 53 + 7) & 0xFF).to_u8 }
         expected = Bytes.new(n) { |i| a[i] & ~b[i] }
-        r76_backends.each do |backend|
+        core_backends.each do |backend|
           dst = Bytes.new(n, 0xCC_u8)
-          R76Kernels.u8_bit_and_not(dst, a, b, backend: backend)
+          CoreKernels.u8_bit_and_not(dst, a, b, backend: backend)
           dst.should eq(expected)
         end
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             dst = Bytes.new(n, 0xCC_u8)
-            R76Kernels.u8_bit_and_not_avx512(dst, a, b)
+            CoreKernels.u8_bit_and_not_avx512(dst, a, b)
             dst.should eq(expected)
           end
         {% end %}
@@ -321,25 +321,25 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
     end
 
     it "verifies bit_and_not non-commutativity, live reuse, runtime scalars, and literals" do
-      R76_LENGTHS.each do |n|
+      CORE_LENGTHS.each do |n|
         a = Bytes.new(n) { |i| ((i * 19 + 0xA5) & 0xFF).to_u8 }
         b = Bytes.new(n) { |i| ((i * 29 + 0x3C) & 0xFF).to_u8 }
         exp_live = Bytes.new(n) { |i| (a[i] & ~b[i]) | (b[i] & ~a[i]) }
         mask = 0x5A_u8
         exp_scalar = Bytes.new(n) { |i| ((a[i] & ~mask) & ~0x0F_u8) | (mask & ~a[i]) }
-        r76_backends.each do |backend|
+        core_backends.each do |backend|
           d1 = Bytes.new(n, 0xEE_u8)
-          R76Kernels.u8_bit_and_not_live(d1, a, b, backend: backend)
+          CoreKernels.u8_bit_and_not_live(d1, a, b, backend: backend)
           d1.should eq(exp_live)
 
           d2 = Bytes.new(n, 0xEE_u8)
-          R76Kernels.u8_bit_and_not_scalar_lit(d2, a, mask, backend: backend)
+          CoreKernels.u8_bit_and_not_scalar_lit(d2, a, mask, backend: backend)
           d2.should eq(exp_scalar)
         end
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             d2 = Bytes.new(n, 0xEE_u8)
-            R76Kernels.u8_bit_and_not_scalar_lit_avx512(d2, a, mask)
+            CoreKernels.u8_bit_and_not_scalar_lit_avx512(d2, a, mask)
             d2.should eq(exp_scalar)
           end
         {% end %}
@@ -347,7 +347,7 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
     end
 
     it "computes bit_and_not accurately for Int8, UInt16, Int16, UInt32, Int32 across all tiers" do
-      R76_LENGTHS.each do |n|
+      CORE_LENGTHS.each do |n|
         # Int8
         a_i8 = Slice(Int8).new(n) { |i| ((i * 23 - 100) & 0xFF).to_i8! }
         b_i8 = Slice(Int8).new(n) { |i| ((i * 41 + 17) & 0xFF).to_i8! }
@@ -369,48 +369,48 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
         b_i32 = Slice(Int32).new(n) { |i| b_u32[i].to_i32! }
         exp_i32 = Slice(Int32).new(n) { |i| a_i32[i] & ~b_i32[i] }
 
-        r76_backends.each do |backend|
+        core_backends.each do |backend|
           d_i8 = Slice(Int8).new(n)
-          R76Kernels.i8_bit_and_not(d_i8, a_i8, b_i8, backend: backend)
+          CoreKernels.i8_bit_and_not(d_i8, a_i8, b_i8, backend: backend)
           d_i8.should eq(exp_i8)
 
           d_u16 = Slice(UInt16).new(n)
-          R76Kernels.u16_bit_and_not(d_u16, a_u16, b_u16, backend: backend)
+          CoreKernels.u16_bit_and_not(d_u16, a_u16, b_u16, backend: backend)
           d_u16.should eq(exp_u16)
 
           d_i16 = Slice(Int16).new(n)
-          R76Kernels.i16_bit_and_not(d_i16, a_i16, b_i16, backend: backend)
+          CoreKernels.i16_bit_and_not(d_i16, a_i16, b_i16, backend: backend)
           d_i16.should eq(exp_i16)
 
           d_u32 = Slice(UInt32).new(n)
-          R76Kernels.u32_bit_and_not(d_u32, a_u32, b_u32, backend: backend)
+          CoreKernels.u32_bit_and_not(d_u32, a_u32, b_u32, backend: backend)
           d_u32.should eq(exp_u32)
 
           d_i32 = Slice(Int32).new(n)
-          R76Kernels.i32_bit_and_not(d_i32, a_i32, b_i32, backend: backend)
+          CoreKernels.i32_bit_and_not(d_i32, a_i32, b_i32, backend: backend)
           d_i32.should eq(exp_i32)
         end
 
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             d_i8 = Slice(Int8).new(n)
-            R76Kernels.i8_bit_and_not_avx512(d_i8, a_i8, b_i8)
+            CoreKernels.i8_bit_and_not_avx512(d_i8, a_i8, b_i8)
             d_i8.should eq(exp_i8)
 
             d_u16 = Slice(UInt16).new(n)
-            R76Kernels.u16_bit_and_not_avx512(d_u16, a_u16, b_u16)
+            CoreKernels.u16_bit_and_not_avx512(d_u16, a_u16, b_u16)
             d_u16.should eq(exp_u16)
 
             d_i16 = Slice(Int16).new(n)
-            R76Kernels.i16_bit_and_not_avx512(d_i16, a_i16, b_i16)
+            CoreKernels.i16_bit_and_not_avx512(d_i16, a_i16, b_i16)
             d_i16.should eq(exp_i16)
 
             d_u32 = Slice(UInt32).new(n)
-            R76Kernels.u32_bit_and_not_avx512(d_u32, a_u32, b_u32)
+            CoreKernels.u32_bit_and_not_avx512(d_u32, a_u32, b_u32)
             d_u32.should eq(exp_u32)
 
             d_i32 = Slice(Int32).new(n)
-            R76Kernels.i32_bit_and_not_avx512(d_i32, a_i32, b_i32)
+            CoreKernels.i32_bit_and_not_avx512(d_i32, a_i32, b_i32)
             d_i32.should eq(exp_i32)
           end
         {% end %}
@@ -420,7 +420,7 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
 
   describe "neg_wrap(a) = 0 &- a" do
     it "computes two's-complement wrapping negation on the 8- to 32-bit integer types including MIN values" do
-      R76_LENGTHS.each do |n|
+      CORE_LENGTHS.each do |n|
         in_u8 = Bytes.new(n) { |i| i == 0 ? 0_u8 : (i == 1 ? 128_u8 : (i == 2 ? 255_u8 : ((i * 29) & 0xFF).to_u8)) }
         exp_u8 = Bytes.new(n) { |i| 0_u8 &- in_u8[i] }
 
@@ -439,31 +439,31 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
         in_i32 = Slice(Int32).new(n) { |i| i == 0 ? Int32::MIN : (i == 1 ? Int32::MAX : (i == 2 ? 0_i32 : (i == 3 ? -1_i32 : (i.to_u32 &* 0x9E3779B9_u32).to_i32!))) }
         exp_i32 = Slice(Int32).new(n) { |i| 0_i32 &- in_i32[i] }
 
-        r76_backends.each do |backend|
+        core_backends.each do |backend|
           d_u8 = Bytes.new(n)
-          R76Kernels.u8_neg_wrap(d_u8, in_u8, backend: backend)
+          CoreKernels.u8_neg_wrap(d_u8, in_u8, backend: backend)
           d_u8.should eq(exp_u8)
 
           d_i8 = Slice(Int8).new(n)
-          R76Kernels.i8_neg_wrap(d_i8, in_i8, backend: backend)
+          CoreKernels.i8_neg_wrap(d_i8, in_i8, backend: backend)
           d_i8.should eq(exp_i8)
           d_i8[0].should eq(Int8::MIN) if n > 0
 
           d_u16 = Slice(UInt16).new(n)
-          R76Kernels.u16_neg_wrap(d_u16, in_u16, backend: backend)
+          CoreKernels.u16_neg_wrap(d_u16, in_u16, backend: backend)
           d_u16.should eq(exp_u16)
 
           d_i16 = Slice(Int16).new(n)
-          R76Kernels.i16_neg_wrap(d_i16, in_i16, backend: backend)
+          CoreKernels.i16_neg_wrap(d_i16, in_i16, backend: backend)
           d_i16.should eq(exp_i16)
           d_i16[0].should eq(Int16::MIN) if n > 0
 
           d_u32 = Slice(UInt32).new(n)
-          R76Kernels.u32_neg_wrap(d_u32, in_u32, backend: backend)
+          CoreKernels.u32_neg_wrap(d_u32, in_u32, backend: backend)
           d_u32.should eq(exp_u32)
 
           d_i32 = Slice(Int32).new(n)
-          R76Kernels.i32_neg_wrap(d_i32, in_i32, backend: backend)
+          CoreKernels.i32_neg_wrap(d_i32, in_i32, backend: backend)
           d_i32.should eq(exp_i32)
           d_i32[0].should eq(Int32::MIN) if n > 0
         end
@@ -471,27 +471,27 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             d_u8 = Bytes.new(n)
-            R76Kernels.u8_neg_wrap_avx512(d_u8, in_u8)
+            CoreKernels.u8_neg_wrap_avx512(d_u8, in_u8)
             d_u8.should eq(exp_u8)
 
             d_i8 = Slice(Int8).new(n)
-            R76Kernels.i8_neg_wrap_avx512(d_i8, in_i8)
+            CoreKernels.i8_neg_wrap_avx512(d_i8, in_i8)
             d_i8.should eq(exp_i8)
 
             d_u16 = Slice(UInt16).new(n)
-            R76Kernels.u16_neg_wrap_avx512(d_u16, in_u16)
+            CoreKernels.u16_neg_wrap_avx512(d_u16, in_u16)
             d_u16.should eq(exp_u16)
 
             d_i16 = Slice(Int16).new(n)
-            R76Kernels.i16_neg_wrap_avx512(d_i16, in_i16)
+            CoreKernels.i16_neg_wrap_avx512(d_i16, in_i16)
             d_i16.should eq(exp_i16)
 
             d_u32 = Slice(UInt32).new(n)
-            R76Kernels.u32_neg_wrap_avx512(d_u32, in_u32)
+            CoreKernels.u32_neg_wrap_avx512(d_u32, in_u32)
             d_u32.should eq(exp_u32)
 
             d_i32 = Slice(Int32).new(n)
-            R76Kernels.i32_neg_wrap_avx512(d_i32, in_i32)
+            CoreKernels.i32_neg_wrap_avx512(d_i32, in_i32)
             d_i32.should eq(exp_i32)
           end
         {% end %}
@@ -503,9 +503,9 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
       input = Slice(Int16).new(n) { |i| i == 0 ? Int16::MIN : (i * 111 - 500).to_i16! }
       bias = Int16::MIN
       expected = Slice(Int16).new(n) { |i| input[i] &+ (0_i16 &- bias) &+ 7_i16 }
-      r76_backends.each do |backend|
+      core_backends.each do |backend|
         dst = Slice(Int16).new(n)
-        R76Kernels.i16_neg_wrap_identity_and_scalar(dst, input, bias, backend: backend)
+        CoreKernels.i16_neg_wrap_identity_and_scalar(dst, input, bias, backend: backend)
         dst.should eq(expected)
       end
     end
@@ -513,7 +513,7 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
 
   describe "abs_wrap(a) (signed Int8, Int16, Int32, Int64)" do
     it "computes wrapping abs accurately including MIN->MIN across Scalar, SSE2, SSE4.1, AVX2, AVX-512" do
-      R76_LENGTHS.each do |n|
+      CORE_LENGTHS.each do |n|
         in_i8 = Slice(Int8).new(n) { |i| i == 0 ? Int8::MIN : (i == 1 ? Int8::MAX : (i == 2 ? 0_i8 : (i == 3 ? -1_i8 : (i == 4 ? 1_i8 : ((i * 37 - 128) & 0xFF).to_i8!)))) }
         exp_i8 = Slice(Int8).new(n) { |i| v = in_i8[i]; v < 0 ? (0_i8 &- v) : v }
 
@@ -528,24 +528,24 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
         in_i64 = Slice(Int64).new(n) { |i| i == 0 ? Int64::MIN : (i == 1 ? Int64::MAX : (i == 2 ? 0_i64 : (i == 3 ? -1_i64 : (i == 4 ? 1_i64 : (i == 5 ? Int64::MIN + 1 : (i.to_u64 &* 0x9E3779B97F4A7C15_u64).to_i64!))))) }
         exp_i64 = Slice(Int64).new(n) { |i| v = in_i64[i]; v < 0 ? (0_i64 &- v) : v }
 
-        r76_backends.each do |backend|
+        core_backends.each do |backend|
           d_i8 = Slice(Int8).new(n)
-          R76Kernels.i8_abs_wrap(d_i8, in_i8, backend: backend)
+          CoreKernels.i8_abs_wrap(d_i8, in_i8, backend: backend)
           d_i8.should eq(exp_i8)
           d_i8[0].should eq(Int8::MIN) if n > 0
 
           d_i16 = Slice(Int16).new(n)
-          R76Kernels.i16_abs_wrap(d_i16, in_i16, backend: backend)
+          CoreKernels.i16_abs_wrap(d_i16, in_i16, backend: backend)
           d_i16.should eq(exp_i16)
           d_i16[0].should eq(Int16::MIN) if n > 0
 
           d_i32 = Slice(Int32).new(n)
-          R76Kernels.i32_abs_wrap(d_i32, in_i32, backend: backend)
+          CoreKernels.i32_abs_wrap(d_i32, in_i32, backend: backend)
           d_i32.should eq(exp_i32)
           d_i32[0].should eq(Int32::MIN) if n > 0
 
           d_i64 = Slice(Int64).new(n)
-          R76Kernels.i64_abs_wrap(d_i64, in_i64, backend: backend)
+          CoreKernels.i64_abs_wrap(d_i64, in_i64, backend: backend)
           d_i64.should eq(exp_i64)
           d_i64[0].should eq(Int64::MIN) if n > 0
         end
@@ -553,15 +553,15 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
         {% if flag?(:x86_64) %}
           if SIMD::CPU.sse41?
             d_i8 = Slice(Int8).new(n)
-            R76Kernels.i8_abs_wrap_sse41(d_i8, in_i8)
+            CoreKernels.i8_abs_wrap_sse41(d_i8, in_i8)
             d_i8.should eq(exp_i8)
 
             d_i16 = Slice(Int16).new(n)
-            R76Kernels.i16_abs_wrap_sse41(d_i16, in_i16)
+            CoreKernels.i16_abs_wrap_sse41(d_i16, in_i16)
             d_i16.should eq(exp_i16)
 
             d_i32 = Slice(Int32).new(n)
-            R76Kernels.i32_abs_wrap_sse41(d_i32, in_i32)
+            CoreKernels.i32_abs_wrap_sse41(d_i32, in_i32)
             d_i32.should eq(exp_i32)
           end
         {% end %}
@@ -569,19 +569,19 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             d_i8 = Slice(Int8).new(n)
-            R76Kernels.i8_abs_wrap_avx512(d_i8, in_i8)
+            CoreKernels.i8_abs_wrap_avx512(d_i8, in_i8)
             d_i8.should eq(exp_i8)
 
             d_i16 = Slice(Int16).new(n)
-            R76Kernels.i16_abs_wrap_avx512(d_i16, in_i16)
+            CoreKernels.i16_abs_wrap_avx512(d_i16, in_i16)
             d_i16.should eq(exp_i16)
 
             d_i32 = Slice(Int32).new(n)
-            R76Kernels.i32_abs_wrap_avx512(d_i32, in_i32)
+            CoreKernels.i32_abs_wrap_avx512(d_i32, in_i32)
             d_i32.should eq(exp_i32)
 
             d_i64 = Slice(Int64).new(n)
-            R76Kernels.i64_abs_wrap_avx512(d_i64, in_i64)
+            CoreKernels.i64_abs_wrap_avx512(d_i64, in_i64)
             d_i64.should eq(exp_i64)
           end
         {% end %}
@@ -596,9 +596,9 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
         v = input[i] < 0 ? (0_i8 &- input[i]) : input[i]
         (v &+ 42_i8) ^ Int8::MIN
       end
-      r76_backends.each do |backend|
+      core_backends.each do |backend|
         dst = Slice(Int8).new(n)
-        R76Kernels.i8_abs_wrap_idem_scalar(dst, input, k, backend: backend)
+        CoreKernels.i8_abs_wrap_idem_scalar(dst, input, k, backend: backend)
         dst.should eq(expected)
       end
     end
@@ -610,7 +610,7 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
           {"u16", "Slice(UInt16)", "UInt16"},
           {"u32", "Slice(UInt32)", "UInt32"},
         ].each do |tag, slice_t, elem_t|
-          code, err = R76Probe.compile_fail("abs_unsigned_#{tag}", <<-CR)
+          code, err = CoreProbe.compile_fail("abs_unsigned_#{tag}", <<-CR)
           module AbsUnsigned_#{tag}
             SIMD::KernelCompiler.compile :k, :sse2,
               params: {dst: #{slice_t}, input: #{slice_t}},
@@ -630,7 +630,7 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
 
   describe "mask_xor in float_kernel_compiler" do
     it "computes Float32 mask_xor in choose and count_match across all tiers including NaN" do
-      R76_LENGTHS.each do |n|
+      CORE_LENGTHS.each do |n|
         a = Slice(Float32).new(n) do |i|
           case i % 7
           when 0 then -5.0_f32
@@ -655,9 +655,9 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
         exp_choose = Slice(Float32).new(n) { |i| ((a[i] > 0.0_f32) ^ (b[i] > 0.0_f32)) ? a[i] : b[i] }
         exp_count = (0...n).count { |i| (a[i] < 10.0_f32) ^ (b[i] >= 5.0_f32) }
 
-        r76_backends.each do |backend|
+        core_backends.each do |backend|
           dst = Slice(Float32).new(n, 0.0_f32)
-          R76Kernels.f32_mask_xor_choose(dst, a, b, backend: backend)
+          CoreKernels.f32_mask_xor_choose(dst, a, b, backend: backend)
           n.times do |i|
             if exp_choose[i].nan?
               dst[i].nan?.should be_true
@@ -666,13 +666,13 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
             end
           end
 
-          R76Kernels.f32_mask_xor_count(a, b, backend: backend).should eq(exp_count)
+          CoreKernels.f32_mask_xor_count(a, b, backend: backend).should eq(exp_count)
         end
 
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             dst = Slice(Float32).new(n, 0.0_f32)
-            R76Kernels.f32_mask_xor_choose_avx512(dst, a, b)
+            CoreKernels.f32_mask_xor_choose_avx512(dst, a, b)
             n.times do |i|
               if exp_choose[i].nan?
                 dst[i].nan?.should be_true
@@ -686,7 +686,7 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
     end
 
     it "computes Float64 mask_xor in choose and count_match across all tiers including NaN" do
-      R76_LENGTHS.each do |n|
+      CORE_LENGTHS.each do |n|
         a = Slice(Float64).new(n) do |i|
           case i % 6
           when 0 then -3.0
@@ -709,18 +709,18 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
         exp_choose = Slice(Float64).new(n) { |i| ((a[i] >= 0.0) ^ (b[i] <= 0.0)) ? 1.0 : -1.0 }
         exp_count = (0...n).count { |i| (a[i] == b[i]) ^ (a[i] > 0.0) }
 
-        r76_backends.each do |backend|
+        core_backends.each do |backend|
           dst = Slice(Float64).new(n, 0.0)
-          R76Kernels.f64_mask_xor_choose(dst, a, b, backend: backend)
+          CoreKernels.f64_mask_xor_choose(dst, a, b, backend: backend)
           dst.should eq(exp_choose)
 
-          R76Kernels.f64_mask_xor_count(a, b, backend: backend).should eq(exp_count)
+          CoreKernels.f64_mask_xor_count(a, b, backend: backend).should eq(exp_count)
         end
 
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             dst = Slice(Float64).new(n, 0.0)
-            R76Kernels.f64_mask_xor_choose_avx512(dst, a, b)
+            CoreKernels.f64_mask_xor_choose_avx512(dst, a, b)
             dst.should eq(exp_choose)
           end
         {% end %}
@@ -731,13 +731,13 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
   describe "AArch64 NEON cross-compile for bit_and_not, neg_wrap, abs_wrap" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
       it "emits legal NEON bic, neg, and abs instructions" do
-        dir = R76Probe.tmp_dir
-        src = File.join(dir, "r76_neon_cross.cr")
-        out_obj = File.join(dir, "r76_neon_cross")
+        dir = CoreProbe.tmp_dir
+        src = File.join(dir, "core_neon_cross.cr")
+        out_obj = File.join(dir, "core_neon_cross")
         File.write(src, <<-CR)
         require "simd/compiler"
 
-        module R76NeonCross
+        module CoreNeonCross
           SIMD::KernelCompiler.compile :u8_bic, :neon,
             params: {dst: Bytes, input: Bytes, src_b: Bytes} do
             a = load(:input)
@@ -764,11 +764,11 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
         end
 
         d8 = Bytes.new(32)
-        R76NeonCross.u8_bic(d8, Bytes.new(32), Bytes.new(32))
+        CoreNeonCross.u8_bic(d8, Bytes.new(32), Bytes.new(32))
         d16 = Slice(Int16).new(16)
-        R76NeonCross.i16_neg(d16, Slice(Int16).new(16))
+        CoreNeonCross.i16_neg(d16, Slice(Int16).new(16))
         d32 = Slice(Int32).new(8)
-        R76NeonCross.i32_abs(d32, Slice(Int32).new(8))
+        CoreNeonCross.i32_abs(d32, Slice(Int32).new(8))
       CR
 
         stdout = IO::Memory.new
@@ -779,7 +779,7 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
           # compile-time pkg-config call fails on a Windows host; the emitted
           # kernels are the same.
           ["build", "--cross-compile", "--target", "aarch64-unknown-linux-gnu", "-Dgc_none", "--release", "--emit", "asm", "-o", out_obj, src],
-          env: R76Probe.crystal_env,
+          env: CoreProbe.crystal_env,
           output: stdout,
           error: stderr
         )

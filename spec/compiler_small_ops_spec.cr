@@ -13,7 +13,7 @@ require "./support/register_poison"
 # (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) set to all-ones before
 # each AVX call. A store must not write past dst. Float results are compared
 # bit for bit (signed zeros, NaN).
-module R62Kernels
+module SmallKernels
   T64A = [11, 48, 85, 122, 159, 196, 233, 14, 51, 88, 125, 162, 199, 236, 17, 54,
           91, 128, 165, 202, 239, 20, 57, 94, 131, 168, 205, 242, 23, 60, 97, 134,
           171, 208, 245, 26, 63, 100, 137, 174, 211, 248, 29, 66, 103, 140, 177, 214,
@@ -206,19 +206,19 @@ module R62Kernels
 end
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r62_pc, params: {dst: Slice(UInt16), input: Slice(UInt16)}, element_type: UInt16, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :small_pc, params: {dst: Slice(UInt16), input: Slice(UInt16)}, element_type: UInt16, private_kernels: false do
     x = load(:input)
     y = popcount(x)
     store(:dst, y)
   end
 
-  SIMD::KernelCompiler.compile_family :r62_pcsum, params: {input: Bytes} do
+  SIMD::KernelCompiler.compile_family :small_pcsum, params: {input: Bytes} do
     x = load(:input)
     y = popcount(x)
     sum_widen(y)
   end
 
-  SIMD::KernelCompiler.compile_family :r62_lu, params: {dst: Bytes, input: Bytes}, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :small_lu, params: {dst: Bytes, input: Bytes}, private_kernels: false do
     x = load(:input)
     y = lookup64(x, [0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50,
                      0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66,
@@ -227,7 +227,7 @@ module SIMD::X86::GeneratedFamily
     store(:dst, y)
   end
 
-  SIMD::KernelCompiler.compile_family :r62_lucount, params: {input: Bytes, src_b: Bytes}, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :small_lucount, params: {input: Bytes, src_b: Bytes}, private_kernels: false do
     x = load(:input)
     y = load(:src_b)
     a = lookup64(x, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
@@ -237,20 +237,20 @@ module SIMD::X86::GeneratedFamily
     count_match(m)
   end
 
-  SIMD::KernelCompiler.compile_family :r62_floor, params: {dst: Slice(Float32), input: Slice(Float32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :small_floor, params: {dst: Slice(Float32), input: Slice(Float32)}, element_type: Float32, private_kernels: false do
     x = load(:input)
     y = floor_float(x)
     store(:dst, y)
   end
 
-  SIMD::KernelCompiler.compile_family :r62_round_sum, params: {input: Slice(Float64)}, element_type: Float64 do
+  SIMD::KernelCompiler.compile_family :small_round_sum, params: {input: Slice(Float64)}, element_type: Float64 do
     x = load(:input)
     y = round_float(x)
     sum_float(y)
   end
 end
 
-module R62
+module SmallSpec
   PAD     = 80
   LENGTHS = (0..300).to_a + [511, 512, 513, 1023, 4097]
   F32     = [0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.0, -0.0, -0.3, 0.3, -0.7, 0.7, 0.49999997, -0.49999997,
@@ -324,19 +324,19 @@ end
 private macro int_store(name, t, sources, isas)
   it "{{name.id}} matches the scalar projection and writes nothing past dst" do
     rng = Random.new(62)
-    R62::LENGTHS.each do |n|
+    SmallSpec::LENGTHS.each do |n|
       {0, 3}.each do |off|
         (0..4).each do |kind|
           {% for i in 0...sources %}
-            s{{i}} = R62.ints({{t}}, {{i}} == 0 ? kind : 0, n, off, rng)
+            s{{i}} = SmallSpec.ints({{t}}, {{i}} == 0 ? kind : 0, n, off, rng)
           {% end %}
-          want = Slice({{t}}).new(n + R62::PAD) { |i| {{t}}.new!(i &* 37 &+ 11) }
-          R62Kernels.{{name.id}}_ref(want[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
+          want = Slice({{t}}).new(n + SmallSpec::PAD) { |i| {{t}}.new!(i &* 37 &+ 11) }
+          SmallKernels.{{name.id}}_ref(want[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
           {% for isa in isas %}
-            if R62.run?({{isa}})
-              got = Slice({{t}}).new(n + R62::PAD) { |i| {{t}}.new!(i &* 37 &+ 11) }
+            if SmallSpec.run?({{isa}})
+              got = Slice({{t}}).new(n + SmallSpec::PAD) { |i| {{t}}.new!(i &* 37 &+ 11) }
               SIMDTestSupport.poison_for_cpu
-              R62Kernels.{{name.id}}_{{(isa == "vbmi" || isa == "vpopcnt" ? "ext" : isa).id}}(got[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
+              SmallKernels.{{name.id}}_{{(isa == "vbmi" || isa == "vpopcnt" ? "ext" : isa).id}}(got[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
               got.should eq(want), "{{name.id}} {{isa.id}} n=#{n} off=#{off} kind=#{kind}"
             end
           {% end %}
@@ -349,17 +349,17 @@ end
 private macro int_reduce(name, t, sources, isas)
   it "{{name.id}} matches the scalar projection" do
     rng = Random.new(620)
-    R62::LENGTHS.each do |n|
+    SmallSpec::LENGTHS.each do |n|
       {0, 1, 3}.each do |off|
         (0..4).each do |kind|
           {% for i in 0...sources %}
-            s{{i}} = R62.ints({{t}}, {{i}} == 0 ? kind : (kind + 2) % 5, n, off, rng)
+            s{{i}} = SmallSpec.ints({{t}}, {{i}} == 0 ? kind : (kind + 2) % 5, n, off, rng)
           {% end %}
-          want = R62Kernels.{{name.id}}_ref({% for i in 0...sources %}{{",".id if i > 0}}s{{i}}{% end %})
+          want = SmallKernels.{{name.id}}_ref({% for i in 0...sources %}{{",".id if i > 0}}s{{i}}{% end %})
           {% for isa in isas %}
-            if R62.run?({{isa}})
+            if SmallSpec.run?({{isa}})
               SIMDTestSupport.poison_for_cpu
-              R62Kernels.{{name.id}}_{{(isa == "vbmi" || isa == "vpopcnt" || isa == "both" ? "ext" : isa).id}}({% for i in 0...sources %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(want), "{{name.id}} {{isa.id}} n=#{n} off=#{off} kind=#{kind}"
+              SmallKernels.{{name.id}}_{{(isa == "vbmi" || isa == "vpopcnt" || isa == "both" ? "ext" : isa).id}}({% for i in 0...sources %}{{",".id if i > 0}}s{{i}}{% end %}).should eq(want), "{{name.id}} {{isa.id}} n=#{n} off=#{off} kind=#{kind}"
             end
           {% end %}
         end
@@ -371,20 +371,20 @@ end
 private macro float_store(name, t, sources)
   it "{{name.id}} matches the scalar projection bit for bit and writes nothing past dst" do
     rng = Random.new(621)
-    R62::LENGTHS.each do |n|
+    SmallSpec::LENGTHS.each do |n|
       {0, 1}.each do |off|
         (0..3).each do |kind|
           {% for i in 0...sources %}
-            s{{i}} = R62.floats({{t}}, {{i}} == 0 ? kind : (kind + 1) % 4, n, off, rng)
+            s{{i}} = SmallSpec.floats({{t}}, {{i}} == 0 ? kind : (kind + 1) % 4, n, off, rng)
           {% end %}
-          want = Slice({{t}}).new(n + R62::PAD) { |i| {{t}}.new(i) }
-          R62Kernels.{{name.id}}_ref(want[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
+          want = Slice({{t}}).new(n + SmallSpec::PAD) { |i| {{t}}.new(i) }
+          SmallKernels.{{name.id}}_ref(want[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
           {% for isa in %w(sse41 avx2 avx512) %}
-            if R62.run?({{isa}})
-              got = Slice({{t}}).new(n + R62::PAD) { |i| {{t}}.new(i) }
+            if SmallSpec.run?({{isa}})
+              got = Slice({{t}}).new(n + SmallSpec::PAD) { |i| {{t}}.new(i) }
               SIMDTestSupport.poison_for_cpu
-              R62Kernels.{{name.id}}_{{isa.id}}(got[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
-              R62.same_bits?(got, want).should be_true, "{{name.id}} {{isa.id}} n=#{n} off=#{off} kind=#{kind}"
+              SmallKernels.{{name.id}}_{{isa.id}}(got[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
+              SmallSpec.same_bits?(got, want).should be_true, "{{name.id}} {{isa.id}} n=#{n} off=#{off} kind=#{kind}"
             end
           {% end %}
         end
@@ -405,15 +405,15 @@ describe "popcount" do
 
   it "the scalar projection is the bit count in the element type" do
     d = Slice(Int8).new(2)
-    R62Kernels.pc_int8_ref(d, Slice(Int8).new(2) { |i| i == 0 ? -1_i8 : -128_i8 })
+    SmallKernels.pc_int8_ref(d, Slice(Int8).new(2) { |i| i == 0 ? -1_i8 : -128_i8 })
     d.should eq(Slice[8_i8, 1_i8])
     w = Slice(Int32).new(1)
-    R62Kernels.pc_int32_ref(w, Slice[-1])
+    SmallKernels.pc_int32_ref(w, Slice[-1])
     w[0].should eq(32)
     q = Slice(Int64).new(3)
-    R62Kernels.pc_int64_ref(q, Slice[-1_i64, Int64::MIN, 0x5555555555555555_i64])
+    SmallKernels.pc_int64_ref(q, Slice[-1_i64, Int64::MIN, 0x5555555555555555_i64])
     q.should eq(Slice[64_i64, 1_i64, 32_i64])
-    R62Kernels.pcsum_ref(Bytes.new(1000, 255_u8)).should eq(8000_u64)
+    SmallKernels.pcsum_ref(Bytes.new(1000, 255_u8)).should eq(8000_u64)
   end
 end
 
@@ -429,8 +429,8 @@ describe "lookup64" do
   it "the scalar projection is table[v & 63]" do
     src = Bytes.new(256) { |i| i.to_u8 }
     d = Bytes.new(256)
-    R62Kernels.lu_ref(d, src)
-    d.each_with_index { |v, i| v.should eq(R62Kernels::T64A[i & 63]) }
+    SmallKernels.lu_ref(d, src)
+    d.each_with_index { |v, i| v.should eq(SmallKernels::T64A[i & 63]) }
   end
 end
 
@@ -443,14 +443,14 @@ describe "float rounding" do
 
     it "frsum_{{t.stringify.downcase.id}} matches the scalar projection" do
       rng = Random.new(622)
-      R62::LENGTHS.each do |n|
+      SmallSpec::LENGTHS.each do |n|
         (0..3).each do |kind|
-          s = R62.floats({{t}}, kind == 1 ? 2 : kind, n, 1, rng)
-          want = R62Kernels.frsum_{{t.stringify.downcase.id}}_ref(s)
+          s = SmallSpec.floats({{t}}, kind == 1 ? 2 : kind, n, 1, rng)
+          want = SmallKernels.frsum_{{t.stringify.downcase.id}}_ref(s)
           {% for isa in %w(sse41 avx2 avx512) %}
-            if R62.run?({{isa}})
+            if SmallSpec.run?({{isa}})
               SIMDTestSupport.poison_for_cpu
-              got = R62Kernels.frsum_{{t.stringify.downcase.id}}_{{isa.id}}(s)
+              got = SmallKernels.frsum_{{t.stringify.downcase.id}}_{{isa.id}}(s)
               # Sums group lanes differently from the scalar loop; rounded
               # values are integers, so small sums are exact.
               got.should eq(want), "frsum {{isa.id}} n=#{n} kind=#{kind}" if kind != 3
@@ -464,10 +464,10 @@ describe "float rounding" do
   it "rounds halves, signed zeros and the largest non-integers exactly" do
     src = Slice[-2.5_f32, -1.5_f32, -0.5_f32, -0.3_f32, 0.5_f32, 1.5_f32, 2.5_f32, -0.0_f32, 8388607.5_f32, -8388607.5_f32]
     d = Slice(Float32).new(src.size)
-    R62Kernels.round_float_float32_ref(d, src)
-    R62.same_bits?(d, Slice[-2.0_f32, -2.0_f32, -0.0_f32, -0.0_f32, 0.0_f32, 2.0_f32, 2.0_f32, -0.0_f32, 8388608.0_f32, -8388608.0_f32]).should be_true
-    R62Kernels.ceil_float_float32_ref(d, src)
-    R62.same_bits?(d, Slice[-2.0_f32, -1.0_f32, -0.0_f32, -0.0_f32, 1.0_f32, 2.0_f32, 3.0_f32, -0.0_f32, 8388608.0_f32, -8388607.0_f32]).should be_true
+    SmallKernels.round_float_float32_ref(d, src)
+    SmallSpec.same_bits?(d, Slice[-2.0_f32, -2.0_f32, -0.0_f32, -0.0_f32, 0.0_f32, 2.0_f32, 2.0_f32, -0.0_f32, 8388608.0_f32, -8388608.0_f32]).should be_true
+    SmallKernels.ceil_float_float32_ref(d, src)
+    SmallSpec.same_bits?(d, Slice[-2.0_f32, -1.0_f32, -0.0_f32, -0.0_f32, 1.0_f32, 2.0_f32, 3.0_f32, -0.0_f32, 8388608.0_f32, -8388607.0_f32]).should be_true
   end
 end
 
@@ -484,13 +484,13 @@ describe "float rounding under another MXCSR rounding mode" do
   it "floor, ceil, round and trunc ignore the caller's rounding mode" do
     {% for t in [Float32, Float64] %}
       {% sfx = t.stringify.downcase.id %}
-      src = ({{t == Float32 ? "R62::F32".id : "R62::F64".id}}).map(&.to_{{t == Float32 ? "f32".id : "f64".id}})
+      src = ({{t == Float32 ? "SmallSpec::F32".id : "SmallSpec::F64".id}}).map(&.to_{{t == Float32 ? "f32".id : "f64".id}})
       src = Slice({{t}}).new(src.size * 3) { |i| src[i % src.size] * (i // src.size + 1) }
       {% for op in %w(floor_float ceil_float round_float trunc_float) %}
         want = Slice({{t}}).new(src.size)
-        R62Kernels.{{op.id}}_{{sfx}}_ref(want, src)
+        SmallKernels.{{op.id}}_{{sfx}}_ref(want, src)
         {% for isa in %w(sse41 avx2 avx512) %}
-          if R62.run?({{isa}})
+          if SmallSpec.run?({{isa}})
             # fesetround values for downward, upward and toward zero: glibc and
             # Apple use the MXCSR rounding-control bits; the Windows CRT uses its
             # own _RC_DOWN/_RC_UP/_RC_CHOP, and rejects the glibc values.
@@ -500,11 +500,11 @@ describe "float rounding under another MXCSR rounding mode" do
               LibR62Fenv.fesetround(mode).should eq(0)
               begin
                 SIMDTestSupport.poison_for_cpu
-                R62Kernels.{{op.id}}_{{sfx}}_{{isa.id}}(got, src)
+                SmallKernels.{{op.id}}_{{sfx}}_{{isa.id}}(got, src)
               ensure
                 LibR62Fenv.fesetround(old)
               end
-              R62.same_bits?(got, want).should be_true, "{{op.id}} {{sfx}} {{isa.id}} mode=#{mode}"
+              SmallSpec.same_bits?(got, want).should be_true, "{{op.id}} {{sfx}} {{isa.id}} mode=#{mode}"
             end
           end
         {% end %}
@@ -519,35 +519,35 @@ describe "popcount, lookup64 and float rounding families" do
     rng = Random.new(6262)
     backends = [SIMD::Backend::Auto]
     backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-    backends << SIMD::Backend::AVX2 if R62.avx2?
+    backends << SIMD::Backend::AVX2 if SmallSpec.avx2?
     gen = SIMD::X86::GeneratedFamily
     ((0..300).to_a + [1000, 4097, 70000]).each do |n|
-      a = R62.ints(UInt16, n % 5, n, 1, rng)
-      b = R62.ints(UInt8, n % 5, n, 0, rng)
-      c = R62.ints(UInt8, (n + 2) % 5, n, 2, rng)
-      f = R62.floats(Float32, n % 4, n, 0, rng)
-      e = R62.floats(Float64, n.odd? ? 2 : 0, n, 0, rng)
+      a = SmallSpec.ints(UInt16, n % 5, n, 1, rng)
+      b = SmallSpec.ints(UInt8, n % 5, n, 0, rng)
+      c = SmallSpec.ints(UInt8, (n + 2) % 5, n, 2, rng)
+      f = SmallSpec.floats(Float32, n % 4, n, 0, rng)
+      e = SmallSpec.floats(Float64, n.odd? ? 2 : 0, n, 0, rng)
       wa = Slice(UInt16).new(n)
-      gen.r62_pc(wa, a, backend: SIMD::Backend::Scalar)
+      gen.small_pc(wa, a, backend: SIMD::Backend::Scalar)
       wb = Bytes.new(n)
-      gen.r62_lu(wb, b, backend: SIMD::Backend::Scalar)
+      gen.small_lu(wb, b, backend: SIMD::Backend::Scalar)
       wf = Slice(Float32).new(n)
-      gen.r62_floor(wf, f, backend: SIMD::Backend::Scalar)
-      want = {gen.r62_pcsum(b, backend: SIMD::Backend::Scalar), gen.r62_lucount(b, c, backend: SIMD::Backend::Scalar),
-              gen.r62_round_sum(e, backend: SIMD::Backend::Scalar)}
+      gen.small_floor(wf, f, backend: SIMD::Backend::Scalar)
+      want = {gen.small_pcsum(b, backend: SIMD::Backend::Scalar), gen.small_lucount(b, c, backend: SIMD::Backend::Scalar),
+              gen.small_round_sum(e, backend: SIMD::Backend::Scalar)}
       backends.each do |be|
         SIMDTestSupport.poison_for_cpu
-        got = {gen.r62_pcsum(b, backend: be), gen.r62_lucount(b, c, backend: be), gen.r62_round_sum(e, backend: be)}
+        got = {gen.small_pcsum(b, backend: be), gen.small_lucount(b, c, backend: be), gen.small_round_sum(e, backend: be)}
         got.should eq(want), "#{be} n=#{n}"
         da = Slice(UInt16).new(n)
-        gen.r62_pc(da, a, backend: be)
+        gen.small_pc(da, a, backend: be)
         da.should eq(wa), "pc #{be} n=#{n}"
         db = Bytes.new(n)
-        gen.r62_lu(db, b, backend: be)
+        gen.small_lu(db, b, backend: be)
         db.should eq(wb), "lu #{be} n=#{n}"
         df = Slice(Float32).new(n)
-        gen.r62_floor(df, f, backend: be)
-        R62.same_bits?(df, wf).should be_true, "floor #{be} n=#{n}"
+        gen.small_floor(df, f, backend: be)
+        SmallSpec.same_bits?(df, wf).should be_true, "floor #{be} n=#{n}"
       end
     end
   end
@@ -555,14 +555,14 @@ describe "popcount, lookup64 and float rounding families" do
   {% if flag?(:x86_64) %}
     it "has _avx512_ext kernels for popcount and lookup64 graphs and SSE4.1 kernels" do
       gen = SIMD::X86::GeneratedFamily
-      gen.responds_to?(:r62_pc_avx512_ext).should be_true
-      gen.responds_to?(:r62_lu_avx512_ext).should be_true
-      gen.responds_to?(:r62_lucount_avx512_ext).should be_true
-      gen.responds_to?(:r62_pc_sse41).should be_true
-      gen.responds_to?(:r62_lu_sse41).should be_true
-      gen.responds_to?(:r62_floor_sse41).should be_true
-      gen.responds_to?(:r62_floor_avx512_ext).should be_false
-      gen.responds_to?(:r46_pop_avx512_ext).should be_false
+      gen.responds_to?(:small_pc_avx512_ext).should be_true
+      gen.responds_to?(:small_lu_avx512_ext).should be_true
+      gen.responds_to?(:small_lucount_avx512_ext).should be_true
+      gen.responds_to?(:small_pc_sse41).should be_true
+      gen.responds_to?(:small_lu_sse41).should be_true
+      gen.responds_to?(:small_floor_sse41).should be_true
+      gen.responds_to?(:small_floor_avx512_ext).should be_false
+      gen.responds_to?(:shuffle_pop_avx512_ext).should be_false
     end
   {% end %}
 end

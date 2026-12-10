@@ -5,7 +5,7 @@ require "../src/simd/compiler"
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
     {% for count in [0, 1, 13, 31, 32, 63, 255] %}
-      {% name = (":r22_unsigned_#{count}_#{isa.id}").id %}
+      {% name = (":const_shift_unsigned_#{count}_#{isa.id}").id %}
       SIMD::KernelCompiler.compile {{name}}, {{isa}},
         params: {dst: Slice(UInt32), input: Slice(UInt32), yes: Slice(UInt32), no: Slice(UInt32)},
         element_type: UInt32 do
@@ -18,7 +18,7 @@ require "../src/simd/compiler"
         store(:dst, selection)
         first_match(accepts)
       end
-      {% name_signed = (":r22_signed_#{count}_#{isa.id}").id %}
+      {% name_signed = (":const_shift_signed_#{count}_#{isa.id}").id %}
       SIMD::KernelCompiler.compile {{name_signed}}, {{isa}},
         params: {dst: Slice(Int32), input: Slice(Int32), yes: Slice(Int32), no: Slice(Int32)},
         element_type: Int32 do
@@ -35,7 +35,7 @@ require "../src/simd/compiler"
 {% end %}
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r22_const_shift_family,
+  SIMD::KernelCompiler.compile_family :const_shift_family,
     params: {dst: Slice(UInt32), input: Slice(UInt32), yes: Slice(UInt32), no: Slice(UInt32)},
     element_type: UInt32 do
     x = load(:input)
@@ -68,7 +68,7 @@ describe "constant-count shift graph compiler" do
         end
         {% if flag?(:x86_64) %}
           {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
-            {% name = "r22_unsigned_#{count}_#{isa.id}".id %}
+            {% name = "const_shift_unsigned_#{count}_#{isa.id}".id %}
             if SIMD::CPU.supported?(SIMD::Backend::{{isa == :sse2 ? "SSE2".id : "AVX2".id}})
               dst = Slice(UInt32).new(n, 0xdeadbeef_u32)
               {{target}}.{{name}}(dst, input, yes, no).should eq(first)
@@ -79,7 +79,7 @@ describe "constant-count shift graph compiler" do
         {% if count == 13 %}
           {SIMD::Backend::Scalar, SIMD::Backend::Auto}.each do |backend|
             dst = Slice(UInt32).new(n)
-            SIMD::X86::GeneratedFamily.r22_const_shift_family(dst, input, yes, no, backend: backend).should eq(first)
+            SIMD::X86::GeneratedFamily.const_shift_family(dst, input, yes, no, backend: backend).should eq(first)
             dst.should eq(expected)
           end
         {% end %}
@@ -104,7 +104,7 @@ describe "constant-count shift graph compiler" do
           first ||= i if accepted
         end
         {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
-          {% name = "r22_signed_#{count}_#{isa.id}".id %}
+          {% name = "const_shift_signed_#{count}_#{isa.id}".id %}
           if SIMD::CPU.supported?(SIMD::Backend::{{isa == :sse2 ? "SSE2".id : "AVX2".id}})
             dst = Slice(Int32).new(n)
             {{target}}.{{name}}(dst, input, yes, no).should eq(first)

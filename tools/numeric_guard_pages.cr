@@ -18,7 +18,7 @@ require "../src/simd"
   require "c/sys/mman"
   require "c/unistd"
 
-  module Track4Guard
+  module NumericGuard
     PAGE = LibC.sysconf(LibC::SC_PAGESIZE).to_i
 
     struct GuardArena
@@ -702,13 +702,13 @@ require "../src/simd"
   end
 
   if ARGV == ["--negative-read"]
-    Track4Guard.must_fault(:read)
+    NumericGuard.must_fault(:read)
   elsif ARGV == ["--negative-left"]
-    Track4Guard.must_fault(:left)
+    NumericGuard.must_fault(:left)
   elsif ARGV == ["--negative-write"]
-    Track4Guard.must_fault(:write)
+    NumericGuard.must_fault(:write)
   elsif ARGV.empty?
-    Track4Guard.run
+    NumericGuard.run
   else
     abort "Usage: numeric_guard_pages [--negative-read | --negative-left | --negative-write]"
   end

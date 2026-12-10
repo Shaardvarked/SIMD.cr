@@ -3,7 +3,7 @@ require "./spec_helper"
 # Canonical lane masks use every bit set for true, zero for false.
 # These signed/unsigned types have native SSE2 min/max instructions.
 macro predicate_suite(type)
-  describe "SIMD P03 integer predicates {{type}}" do
+  describe "SIMD integer predicates {{type}}" do
     it "matches the scalar reference at short, vector, and long boundaries" do
       values = [{{type}}::MIN, {{type}}::MAX, ({{type}}::MIN ^ {{type}}::MIN),
                 {{type}}::MIN &+ 1, {{type}}::MAX &- 1,

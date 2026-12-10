@@ -170,8 +170,8 @@ describe "subprocess fallback dispatch parity under SIMD_DISABLE_FEATURES" do
     tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
     Dir.mkdir_p(tmp_dir)
     stamp = "#{Process.pid}_#{Time.utc.to_unix_ns}"
-    src_path = File.join(tmp_dir, "phase4_fallback_runner_#{stamp}.cr")
-    bin_path = File.join(tmp_dir, "phase4_fallback_runner_#{stamp}")
+    src_path = File.join(tmp_dir, "simd_fallback_runner_#{stamp}.cr")
+    bin_path = File.join(tmp_dir, "simd_fallback_runner_#{stamp}")
 
     begin
       File.write(src_path, RUNNER_SRC)

@@ -4,7 +4,7 @@ require "../src/simd/compiler"
 module SIMD::X86::GeneratedFamily
   # The first alternative remains live after choose, forcing the allocator
   # to consider reuse of the *false* branch's final source register.
-  SIMD::KernelCompiler.compile_family :r33_blend_false_reuse,
+  SIMD::KernelCompiler.compile_family :blend_false_reuse,
     params: {dst: Slice(UInt32), input: Slice(UInt32), src_other: Slice(UInt32)}, element_type: UInt32 do
     a = load(:input)
     b = load(:src_other)
@@ -16,7 +16,7 @@ module SIMD::X86::GeneratedFamily
 
   # Conversely, this graph can reuse the true operand while preserving the
   # later use of the false operand.
-  SIMD::KernelCompiler.compile_family :r33_blend_true_reuse,
+  SIMD::KernelCompiler.compile_family :blend_true_reuse,
     params: {dst: Slice(UInt32), input: Slice(UInt32), src_other: Slice(UInt32)}, element_type: UInt32 do
     a = load(:input)
     b = load(:src_other)
@@ -38,8 +38,8 @@ describe "AVX2 blend instruction selection and register reuse" do
         next if backend != SIMD::Backend::Scalar && backend != SIMD::Backend::Auto && !SIMD::CPU.supported?(backend)
         first_result = Slice(UInt32).new(n, 0_u32)
         second_result = Slice(UInt32).new(n, 0_u32)
-        SIMD::X86::GeneratedFamily.r33_blend_false_reuse(first_result, a, b, backend: backend)
-        SIMD::X86::GeneratedFamily.r33_blend_true_reuse(second_result, a, b, backend: backend)
+        SIMD::X86::GeneratedFamily.blend_false_reuse(first_result, a, b, backend: backend)
+        SIMD::X86::GeneratedFamily.blend_true_reuse(second_result, a, b, backend: backend)
         first_result.to_a.should eq(first)
         second_result.to_a.should eq(second)
       end

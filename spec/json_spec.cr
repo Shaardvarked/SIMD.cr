@@ -2,7 +2,7 @@ require "json"
 require "./spec_helper"
 require "./support/guard_page"
 
-private module Track3JSONOracle
+private module JSONOracle
   # Exact sequential bit-by-bit reference for backslash escaping.
   def self.find_escaped_ref(bs_bits : UInt64, prev_escaped : UInt64) : {UInt64, UInt64}
     escaped = 0_u64
@@ -72,7 +72,7 @@ private def json_active_backends : Array(SIMD::Backend)
 end
 
 private def assert_json_parity(src : Bytes, *, validate_utf8 : Bool = true, label : String = "")
-  expected = Track3JSONOracle.index_structural_ref(src, validate_utf8: validate_utf8)
+  expected = JSONOracle.index_structural_ref(src, validate_utf8: validate_utf8)
   canary = 0xdead_beef_u32
 
   json_active_backends.each do |backend|
@@ -105,13 +105,13 @@ describe "SIMD::JSON Stage-1 structural indexer" do
         65536.times do |pat|
           p64 = pat.to_u64
           # Low 16 bits
-          SIMD::JSON.find_escaped(p64, prev).should eq(Track3JSONOracle.find_escaped_ref(p64, prev))
+          SIMD::JSON.find_escaped(p64, prev).should eq(JSONOracle.find_escaped_ref(p64, prev))
           # High 16 bits (exercises bit 63 carry boundary)
           hi = p64 << 48
-          SIMD::JSON.find_escaped(hi, prev).should eq(Track3JSONOracle.find_escaped_ref(hi, prev))
+          SIMD::JSON.find_escaped(hi, prev).should eq(JSONOracle.find_escaped_ref(hi, prev))
           # Replicated across all 64 bits
           rep = p64 | (p64 << 16) | (p64 << 32) | (p64 << 48)
-          SIMD::JSON.find_escaped(rep, prev).should eq(Track3JSONOracle.find_escaped_ref(rep, prev))
+          SIMD::JSON.find_escaped(rep, prev).should eq(JSONOracle.find_escaped_ref(rep, prev))
         end
       end
     end
@@ -134,11 +134,11 @@ describe "SIMD::JSON Stage-1 structural indexer" do
         edge_masks.each do |m2|
           {0_u64, 1_u64}.each do |prev0|
             e1, c1 = SIMD::JSON.find_escaped(m1, prev0)
-            re1, rc1 = Track3JSONOracle.find_escaped_ref(m1, prev0)
+            re1, rc1 = JSONOracle.find_escaped_ref(m1, prev0)
             {e1, c1}.should eq({re1, rc1})
 
             e2, c2 = SIMD::JSON.find_escaped(m2, c1)
-            re2, rc2 = Track3JSONOracle.find_escaped_ref(m2, rc1)
+            re2, rc2 = JSONOracle.find_escaped_ref(m2, rc1)
             {e2, c2}.should eq({re2, rc2})
           end
         end
@@ -172,7 +172,7 @@ describe "SIMD::JSON Stage-1 structural indexer" do
         assert_json_parity(s.to_slice, label: "sample_#{idx}")
 
         # Verify String overload matches Bytes overload
-        expected = Track3JSONOracle.index_structural_ref(s.to_slice)
+        expected = JSONOracle.index_structural_ref(s.to_slice)
         json_active_backends.each do |backend|
           dst = Slice(UInt32).new(expected.size + 4, 0xaaaa_aaaa_u32)
           n = SIMD::JSON.index_structural(dst, s, backend: backend)
@@ -327,13 +327,13 @@ describe "SIMD::JSON Stage-1 structural indexer" do
 
         # With validate_utf8: false, indexing succeeds
         written = SIMD::JSON.index_structural(dst, invalid, validate_utf8: false, backend: backend)
-        written.should eq(Track3JSONOracle.index_structural_ref(invalid, validate_utf8: false).size)
+        written.should eq(JSONOracle.index_structural_ref(invalid, validate_utf8: false).size)
       end
     end
 
     it "rejects undersized dst, read-only dst and overlapping dst/src" do
       src = "{\"a\":1,\"b\":[2,3,4]}".to_slice
-      expected_count = Track3JSONOracle.index_structural_ref(src).size
+      expected_count = JSONOracle.index_structural_ref(src).size
 
       json_active_backends.each do |backend|
         # Undersized dst
@@ -419,11 +419,11 @@ describe "SIMD::JSON Stage-1 structural indexer" do
                 # input is the longest accepted prefix, padded with spaces to n.
                 input = Bytes.new(n, 0x20_u8)
                 m = n
-                while (Track3JSONOracle.index_structural_ref(source[0, m]) rescue nil).nil?
+                while (JSONOracle.index_structural_ref(source[0, m]) rescue nil).nil?
                   m -= 1
                 end
                 input.copy_from(source.to_unsafe, m)
-                expected = Track3JSONOracle.index_structural_ref(input)
+                expected = JSONOracle.index_structural_ref(input)
                 {src_start, src_end - n}.each do |src_ptr|
                   src = Bytes.new(src_ptr, n)
                   src.copy_from(input)

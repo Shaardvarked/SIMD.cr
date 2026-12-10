@@ -3,8 +3,8 @@
 require "./graphs"
 
 {% if flag?(:aarch64) %}
-  private def r15_check(actual, expected, what : String)
-    raise "R15 ARM #{what}: #{actual} != #{expected}" unless actual == expected
+  private def neon_check(actual, expected, what : String)
+    raise "ARM #{what}: #{actual} != #{expected}" unless actual == expected
   end
 
   checks = 0_i64
@@ -64,14 +64,14 @@ require "./graphs"
           mixed_output = Bytes.new(n + 8, 0xa5_u8)[3, n]
           word_output = Slice(UInt16).new(n + 8, 4567_u16)[3, n]
           signed_output = Slice(Int16).new(n + 8, 4567_i16)[3, n]
-          r15_check(SIMD::ARM::GeneratedFamily.r15_byte_union(byte_output, input, 25_u8, 180_u8, yes, no, backend: backend), first_byte, "byte first/#{n}/#{backend}")
-          r15_check(byte_output, byte_expected, "byte values/#{n}/#{backend}")
-          r15_check(SIMD::ARM::GeneratedFamily.r15_byte_mixed(mixed_output, input, extra, yes, no, backend: backend), first_mixed, "mixed first/#{n}/#{backend}")
-          r15_check(mixed_output, mixed_expected, "mixed values/#{n}/#{backend}")
-          r15_check(SIMD::ARM::GeneratedFamily.r15_word_arithmetic(word_output, words, 111_u16, 34000_u16, word_yes, word_no, backend: backend), first_word, "word first/#{n}/#{backend}")
-          r15_check(word_output, word_expected, "word values/#{n}/#{backend}")
-          r15_check(SIMD::ARM::GeneratedFamily.r15_signed_filter(signed_output, signed, -16000_i16, 16000_i16, signed_yes, signed_no, backend: backend), first_signed, "signed first/#{n}/#{backend}")
-          r15_check(signed_output, signed_expected, "signed values/#{n}/#{backend}")
+          neon_check(SIMD::ARM::GeneratedFamily.neon_byte_union(byte_output, input, 25_u8, 180_u8, yes, no, backend: backend), first_byte, "byte first/#{n}/#{backend}")
+          neon_check(byte_output, byte_expected, "byte values/#{n}/#{backend}")
+          neon_check(SIMD::ARM::GeneratedFamily.neon_byte_mixed(mixed_output, input, extra, yes, no, backend: backend), first_mixed, "mixed first/#{n}/#{backend}")
+          neon_check(mixed_output, mixed_expected, "mixed values/#{n}/#{backend}")
+          neon_check(SIMD::ARM::GeneratedFamily.neon_word_arithmetic(word_output, words, 111_u16, 34000_u16, word_yes, word_no, backend: backend), first_word, "word first/#{n}/#{backend}")
+          neon_check(word_output, word_expected, "word values/#{n}/#{backend}")
+          neon_check(SIMD::ARM::GeneratedFamily.neon_signed_filter(signed_output, signed, -16000_i16, 16000_i16, signed_yes, signed_no, backend: backend), first_signed, "signed first/#{n}/#{backend}")
+          neon_check(signed_output, signed_expected, "signed values/#{n}/#{backend}")
           checks += n.to_i64 * 4 + 4
         end
       end
@@ -84,24 +84,24 @@ require "./graphs"
   dest = Bytes.new(65, 33_u8)
   before = dest.dup
   begin
-    SIMD::ARM::GeneratedFamily.r15_byte_union(dest[0, 64], input, 10_u8, 150_u8, yes, no)
+    SIMD::ARM::GeneratedFamily.neon_byte_union(dest[0, 64], input, 10_u8, 150_u8, yes, no)
     raise "missing short-destination rejection"
   rescue ArgumentError
   end
-  r15_check(dest, before, "no mutation after failed length validation")
+  neon_check(dest, before, "no mutation after failed length validation")
   begin
-    SIMD::ARM::GeneratedFamily.r15_byte_union(dest, input, 160_u8, 10_u8, yes, no)
+    SIMD::ARM::GeneratedFamily.neon_byte_union(dest, input, 160_u8, 10_u8, yes, no)
     raise "missing invalid-bound rejection"
   rescue ArgumentError
   end
-  r15_check(dest, before, "no mutation after failed bound validation")
+  neon_check(dest, before, "no mutation after failed bound validation")
   if !SIMD::CPU.supported?(SIMD::Backend::NEON)
     begin
-      SIMD::ARM::GeneratedFamily.r15_byte_union(dest, input, 10_u8, 160_u8, yes, no, backend: SIMD::Backend::NEON)
+      SIMD::ARM::GeneratedFamily.neon_byte_union(dest, input, 10_u8, 160_u8, yes, no, backend: SIMD::Backend::NEON)
       raise "NEON unexpectedly eligible while masked"
     rescue ArgumentError
     end
-    r15_check(dest, before, "no mutation after missing NEON")
+    neon_check(dest, before, "no mutation after missing NEON")
   end
   puts "NEON COMPILER ARM64 NATIVE CONFORMANCE PASS: #{checks} scalar-grounded checks; neon=#{SIMD::CPU.features.neon?}"
 {% end %}

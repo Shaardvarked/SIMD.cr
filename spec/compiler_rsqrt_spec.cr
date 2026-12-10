@@ -13,7 +13,7 @@ require "./support/canary_buffers"
 # each AVX call. The scalar projection itself must be `1 / Math.sqrt(x)` in
 # the element type. Float results are compared bit for bit (signed zeros,
 # infinities), any NaN matching any NaN.
-module R72Kernels
+module RsqrtKernels
   macro f(name, params, element_type, &block)
     {% for isa in [:sse2, :sse41, :avx2] %}
       SIMD::KernelCompiler.compile :{{name.id}}_{{isa.id}}, {{isa}}, params: {{params}}, element_type: {{element_type}} do
@@ -117,13 +117,13 @@ module R72Kernels
 end
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r72_rsqrt, params: {dst: Slice(Float32), input: Slice(Float32)}, element_type: Float32 do
+  SIMD::KernelCompiler.compile_family :rsqrt_f32, params: {dst: Slice(Float32), input: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     y = rsqrt_float(x)
     store(:dst, y)
   end
 
-  SIMD::KernelCompiler.compile_family :r72_norm64, params: {dst: Slice(Float64), input: Slice(Float64), src_b: Slice(Float64)}, element_type: Float64 do
+  SIMD::KernelCompiler.compile_family :rsqrt_norm64, params: {dst: Slice(Float64), input: Slice(Float64), src_b: Slice(Float64)}, element_type: Float64 do
     x = load(:input)
     y = load(:src_b)
     a = mul_float(x, x)
@@ -134,39 +134,39 @@ module SIMD::X86::GeneratedFamily
     store(:dst, d)
   end
 
-  SIMD::KernelCompiler.compile_family :r72_rsqrt_sum, params: {input: Slice(Float64)}, element_type: Float64, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :rsqrt_sum, params: {input: Slice(Float64)}, element_type: Float64, private_kernels: false do
     x = load(:input)
     a = abs_float(x)
     y = rsqrt_float(a)
     sum_float(y)
   end
 
-  SIMD::KernelCompiler.compile_family :r72_div_dot, params: {input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :rsqrt_div_dot, params: {input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32, private_kernels: false do
     x = load(:input)
     y = load(:src_b)
     q = div_float(x, y)
     dot_float(q, y)
   end
 
-  SIMD::KernelCompiler.compile_family :r72_sqrt_sum, params: {input: Slice(Float32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :rsqrt_sqrt_sum, params: {input: Slice(Float32)}, element_type: Float32, private_kernels: false do
     x = load(:input)
     s = sqrt_float(abs_float(x))
     sum_float(s)
   end
 
-  SIMD::KernelCompiler.compile_family :r72_plain_sum, params: {input: Slice(Float32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :rsqrt_plain_sum, params: {input: Slice(Float32)}, element_type: Float32, private_kernels: false do
     x = load(:input)
     sum_float(x)
   end
 
-  SIMD::KernelCompiler.compile_family :r72_plain_dot, params: {input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :rsqrt_plain_dot, params: {input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32, private_kernels: false do
     x = load(:input)
     y = load(:src_b)
     dot_float(x, y)
   end
 end
 
-module R72
+module RsqrtSpec
   PAD     = 80
   LENGTHS = (0..300).to_a + [511, 512, 513, 1023, 4097]
   F32     = [0.0, -0.0, 1.0, 4.0, 0.25, 2.0, 3.0, -1.0, -4.0, 1.0e-40, -1.0e-40, 1.0e-45, 1.17549435e-38,
@@ -207,19 +207,19 @@ end
 private macro float_store(name, t, sources, isas = %w(sse2 sse41 avx2 avx512))
   it "{{name.id}} matches the scalar projection bit for bit and writes nothing past dst" do
     rng = Random.new(721)
-    R72::LENGTHS.each do |n|
+    RsqrtSpec::LENGTHS.each do |n|
       {0, 1}.each do |off|
         (0..3).each do |kind|
           {% for i in 0...sources %}
-            s{{i}} = R72.floats({{t}}, {{i}} == 0 ? kind : (kind + 1) % 4, n, off, rng)
+            s{{i}} = RsqrtSpec.floats({{t}}, {{i}} == 0 ? kind : (kind + 1) % 4, n, off, rng)
           {% end %}
-          want = Slice({{t}}).new(n + R72::PAD) { |i| {{t}}.new(i) }
-          R72Kernels.{{name.id}}_ref(want[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
+          want = Slice({{t}}).new(n + RsqrtSpec::PAD) { |i| {{t}}.new(i) }
+          RsqrtKernels.{{name.id}}_ref(want[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
           {% for isa in isas %}
-            if R72.run?({{isa}})
-              got = Slice({{t}}).new(n + R72::PAD) { |i| {{t}}.new(i) }
+            if RsqrtSpec.run?({{isa}})
+              got = Slice({{t}}).new(n + RsqrtSpec::PAD) { |i| {{t}}.new(i) }
               SIMDTestSupport.poison_for_cpu
-              R72Kernels.{{name.id}}_{{isa.id}}(got[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
+              RsqrtKernels.{{name.id}}_{{isa.id}}(got[0, n]{% for i in 0...sources %}, s{{i}}{% end %})
               SIMDTestSupport.same_bits?(got, want).should be_true, "{{name.id}} {{isa.id}} n=#{n} off=#{off} kind=#{kind}"
             end
           {% end %}
@@ -239,17 +239,17 @@ describe "rsqrt_float" do
 
     it "rsparam_{{sfx}} matches the scalar projection bit for bit" do
       rng = Random.new(722)
-      R72::LENGTHS.each do |n|
+      RsqrtSpec::LENGTHS.each do |n|
         (0..3).each do |kind|
-          s = R72.floats({{t}}, kind, n, 1, rng)
+          s = RsqrtSpec.floats({{t}}, kind, n, 1, rng)
           {% for scale in [1.0, 0.5, 3.0e-5] %}
             want = Slice({{t}}).new(n)
-            R72Kernels.rsparam_{{sfx}}_ref(want, s, {{t}}.new({{scale}}))
+            RsqrtKernels.rsparam_{{sfx}}_ref(want, s, {{t}}.new({{scale}}))
             {% for isa in %w(sse2 sse41 avx2 avx512) %}
-              if R72.run?({{isa}})
+              if RsqrtSpec.run?({{isa}})
                 got = Slice({{t}}).new(n)
                 SIMDTestSupport.poison_for_cpu
-                R72Kernels.rsparam_{{sfx}}_{{isa.id}}(got, s, {{t}}.new({{scale}}))
+                RsqrtKernels.rsparam_{{sfx}}_{{isa.id}}(got, s, {{t}}.new({{scale}}))
                 SIMDTestSupport.same_bits?(got, want).should be_true, "rsparam {{isa.id}} n=#{n} kind=#{kind} scale={{scale}}"
               end
             {% end %}
@@ -260,14 +260,14 @@ describe "rsqrt_float" do
 
     it "rssum_{{sfx}} matches the scalar projection" do
       rng = Random.new(723)
-      R72::LENGTHS.each do |n|
+      RsqrtSpec::LENGTHS.each do |n|
         {0, 2, 3}.each do |kind|
-          s = R72.floats({{t}}, kind, n, 1, rng)
-          want = R72Kernels.rssum_{{sfx}}_ref(s)
+          s = RsqrtSpec.floats({{t}}, kind, n, 1, rng)
+          want = RsqrtKernels.rssum_{{sfx}}_ref(s)
           {% for isa in %w(sse2 sse41 avx2 avx512) %}
-            if R72.run?({{isa}})
+            if RsqrtSpec.run?({{isa}})
               SIMDTestSupport.poison_for_cpu
-              got = R72Kernels.rssum_{{sfx}}_{{isa.id}}(s)
+              got = RsqrtKernels.rssum_{{sfx}}_{{isa.id}}(s)
               # Same summation order on every backend, as in every float graph.
               SIMDTestSupport.same_bits?(Slice[got], Slice[want]).should be_true, "rssum {{isa.id}} n=#{n} kind=#{kind}"
             end
@@ -277,10 +277,10 @@ describe "rsqrt_float" do
     end
 
     it "the {{sfx}} scalar projection is 1 / Math.sqrt(x), with IEEE special cases" do
-      src = (({{t == Float32 ? "R72::F32".id : "R72::F64".id}}).map { |v| {{t}}.new(v) } + [{{t}}::MIN_POSITIVE, {{t}}::MAX, {{t}}.new(2) ** 100]).to_a
+      src = (({{t == Float32 ? "RsqrtSpec::F32".id : "RsqrtSpec::F64".id}}).map { |v| {{t}}.new(v) } + [{{t}}::MIN_POSITIVE, {{t}}::MAX, {{t}}.new(2) ** 100]).to_a
       s = Slice.new(src.size) { |i| src[i] }
       got = Slice({{t}}).new(s.size)
-      R72Kernels.rs_{{sfx}}_ref(got, s)
+      RsqrtKernels.rs_{{sfx}}_ref(got, s)
       s.each_with_index do |x, i|
         expected = {{t}}.new(1) / Math.sqrt(x)
         if expected.nan?
@@ -291,14 +291,14 @@ describe "rsqrt_float" do
         end
       end
       # Signed zeros give signed infinities, +inf gives +0, negatives NaN.
-      R72Kernels.rs_{{sfx}}_ref(got[0, 4], Slice[{{t}}.new(0), -{{t}}.new(0), {{t}}::INFINITY, {{t}}.new(-1)])
+      RsqrtKernels.rs_{{sfx}}_ref(got[0, 4], Slice[{{t}}.new(0), -{{t}}.new(0), {{t}}::INFINITY, {{t}}.new(-1)])
       got[0].should eq({{t}}::INFINITY)
       got[1].should eq(-{{t}}::INFINITY)
       got[2].should eq({{t}}.new(0))
       got[2].sign_bit.should eq(1)
       got[3].nan?.should be_true
       # Exact where the root is: 1/sqrt(4) = 0.5, 1/sqrt(0.25) = 2.
-      R72Kernels.rs_{{sfx}}_ref(got[0, 2], Slice[{{t}}.new(4), {{t}}.new(0.25)])
+      RsqrtKernels.rs_{{sfx}}_ref(got[0, 2], Slice[{{t}}.new(4), {{t}}.new(0.25)])
       got[0].should eq({{t}}.new(0.5))
       got[1].should eq({{t}}.new(2))
     end
@@ -318,12 +318,12 @@ describe "rsqrt_float" do
       LibR72Fenv.fesetround(mode).should eq(0)
       begin
         want = Slice(Float32).new(src.size)
-        R72Kernels.rs_float32_ref(want, src)
+        RsqrtKernels.rs_float32_ref(want, src)
         {% for isa in %w(sse2 sse41 avx2 avx512) %}
-          if R72.run?({{isa}})
+          if RsqrtSpec.run?({{isa}})
             got = Slice(Float32).new(src.size)
             SIMDTestSupport.poison_for_cpu
-            R72Kernels.rs_float32_{{isa.id}}(got, src)
+            RsqrtKernels.rs_float32_{{isa.id}}(got, src)
             SIMDTestSupport.same_bits?(got, want).should be_true, "{{isa.id}} mode=#{mode}"
           end
         {% end %}
@@ -345,38 +345,38 @@ describe "rsqrt_float families" do
     rng = Random.new(7272)
     backends = [SIMD::Backend::Auto]
     backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-    backends << SIMD::Backend::AVX2 if R72.avx2?
+    backends << SIMD::Backend::AVX2 if RsqrtSpec.avx2?
     gen = SIMD::X86::GeneratedFamily
     ((0..300).to_a + [1000, 4097, 70000]).each do |n|
-      f = R72.floats(Float32, n % 4, n, 0, rng)
-      x = R72.floats(Float64, n % 4, n, 1, rng)
-      y = R72.floats(Float64, (n + 2) % 4, n, 0, rng)
+      f = RsqrtSpec.floats(Float32, n % 4, n, 0, rng)
+      x = RsqrtSpec.floats(Float64, n % 4, n, 1, rng)
+      y = RsqrtSpec.floats(Float64, (n + 2) % 4, n, 0, rng)
       wf = Slice(Float32).new(n)
-      gen.r72_rsqrt(wf, f, backend: SIMD::Backend::Scalar)
+      gen.rsqrt_f32(wf, f, backend: SIMD::Backend::Scalar)
       wn = Slice(Float64).new(n)
-      gen.r72_norm64(wn, x, y, backend: SIMD::Backend::Scalar)
-      ws = gen.r72_rsqrt_sum(y, backend: SIMD::Backend::Scalar)
+      gen.rsqrt_norm64(wn, x, y, backend: SIMD::Backend::Scalar)
+      ws = gen.rsqrt_sum(y, backend: SIMD::Backend::Scalar)
       backends.each do |be|
         SIMDTestSupport.poison_for_cpu
         df = Slice(Float32).new(n)
-        gen.r72_rsqrt(df, f, backend: be)
+        gen.rsqrt_f32(df, f, backend: be)
         SIMDTestSupport.same_bits?(df, wf).should be_true, "rsqrt #{be} n=#{n}"
         dn = Slice(Float64).new(n)
-        gen.r72_norm64(dn, x, y, backend: be)
+        gen.rsqrt_norm64(dn, x, y, backend: be)
         SIMDTestSupport.same_bits?(dn, wn).should be_true, "norm64 #{be} n=#{n}"
-        SIMDTestSupport.same_bits?(Slice[gen.r72_rsqrt_sum(y, backend: be)], Slice[ws]).should be_true, "sum #{be} n=#{n}"
+        SIMDTestSupport.same_bits?(Slice[gen.rsqrt_sum(y, backend: be)], Slice[ws]).should be_true, "sum #{be} n=#{n}"
       end
     end
   end
 
   it "respects float_no_avx512 for rsqrt_float/div_float/sqrt_float with sum_float and dot_float" do
     gen = SIMD::X86::GeneratedFamily
-    gen.responds_to?(:r72_rsqrt_sum_avx512).should be_false
-    gen.responds_to?(:r72_div_dot_avx512).should be_false
-    gen.responds_to?(:r72_sqrt_sum_avx512).should be_false
+    gen.responds_to?(:rsqrt_sum_avx512).should be_false
+    gen.responds_to?(:rsqrt_div_dot_avx512).should be_false
+    gen.responds_to?(:rsqrt_sqrt_sum_avx512).should be_false
     {% if flag?(:x86_64) %}
-      gen.responds_to?(:r72_plain_sum_avx512).should be_true
-      gen.responds_to?(:r72_plain_dot_avx512).should be_true
+      gen.responds_to?(:rsqrt_plain_sum_avx512).should be_true
+      gen.responds_to?(:rsqrt_plain_dot_avx512).should be_true
     {% end %}
   end
 end

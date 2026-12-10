@@ -5,7 +5,7 @@ require "./spec_helper"
 # synthetic x86-64 and AArch64 feature masks on any host architecture.
 module SIMD::CPU
   # :nodoc:
-  def self._track3_spec_apply_disabled(detected : Feature, setting : String?) : Feature
+  def self._encoding_spec_apply_disabled(detected : Feature, setting : String?) : Feature
     apply_disabled(detected, setting)
   end
 end
@@ -167,14 +167,14 @@ describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Va
 
   it "handles PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL tokens and cascading rules in apply_disabled" do
     # Empty or nil setting leaves features unchanged.
-    SIMD::CPU._track3_spec_apply_disabled(all_x86, nil).should eq(all_x86)
-    SIMD::CPU._track3_spec_apply_disabled(all_x86, "").should eq(all_x86)
-    SIMD::CPU._track3_spec_apply_disabled(all_x86, " , ").should eq(all_x86)
-    SIMD::CPU._track3_spec_apply_disabled(all_arm64, nil).should eq(all_arm64)
+    SIMD::CPU._encoding_spec_apply_disabled(all_x86, nil).should eq(all_x86)
+    SIMD::CPU._encoding_spec_apply_disabled(all_x86, "").should eq(all_x86)
+    SIMD::CPU._encoding_spec_apply_disabled(all_x86, " , ").should eq(all_x86)
+    SIMD::CPU._encoding_spec_apply_disabled(all_arm64, nil).should eq(all_arm64)
 
     # Disabling pclmulqdq / clmul / pclmul clears PCLMULQDQ and cascades to VPCLMULQDQ.
     {"pclmulqdq", "clmul", "pclmul", " PCLMULQDQ ", " ClMul "}.each do |token|
-      res = SIMD::CPU._track3_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._encoding_spec_apply_disabled(all_x86, token)
       res.pclmulqdq?.should be_false
       res.vpclmulqdq?.should be_false
       res.gfni?.should be_true
@@ -185,7 +185,7 @@ describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Va
 
     # Disabling vpclmulqdq / vpclmul clears only VPCLMULQDQ, leaving 128-bit PCLMULQDQ active.
     {"vpclmulqdq", "vpclmul", " VPCLMULQDQ "}.each do |token|
-      res = SIMD::CPU._track3_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._encoding_spec_apply_disabled(all_x86, token)
       res.vpclmulqdq?.should be_false
       res.pclmulqdq?.should be_true
       res.gfni?.should be_true
@@ -195,7 +195,7 @@ describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Va
 
     # Disabling gfni clears only GFNI.
     {"gfni", " GFNI "}.each do |token|
-      res = SIMD::CPU._track3_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._encoding_spec_apply_disabled(all_x86, token)
       res.gfni?.should be_false
       res.pclmulqdq?.should be_true
       res.vpclmulqdq?.should be_true
@@ -206,7 +206,7 @@ describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Va
 
     # Disabling pmull clears only PMULL, leaving NEON and other ARM64 features active.
     {"pmull", " PMULL "}.each do |token|
-      res = SIMD::CPU._track3_spec_apply_disabled(all_arm64, token)
+      res = SIMD::CPU._encoding_spec_apply_disabled(all_arm64, token)
       res.pmull?.should be_false
       res.neon?.should be_true
       res.dotprod?.should be_true
@@ -217,7 +217,7 @@ describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Va
 
     # Disabling avx512 / avx512f preserves AVX2, PCLMULQDQ, VPCLMULQDQ, and GFNI.
     {"avx512", "avx512f"}.each do |token|
-      res = SIMD::CPU._track3_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._encoding_spec_apply_disabled(all_x86, token)
       res.avx512?.should be_false
       res.avx2?.should be_true
       res.pclmulqdq?.should be_true
@@ -226,7 +226,7 @@ describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Va
     end
 
     # Disabling avx2 cascades to VPCLMULQDQ, while preserving legacy PCLMULQDQ and GFNI.
-    no_avx2 = SIMD::CPU._track3_spec_apply_disabled(all_x86, "avx2")
+    no_avx2 = SIMD::CPU._encoding_spec_apply_disabled(all_x86, "avx2")
     no_avx2.avx2?.should be_false
     no_avx2.avx512?.should be_false
     no_avx2.vpclmulqdq?.should be_false
@@ -235,7 +235,7 @@ describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Va
     no_avx2.sse2?.should be_true
 
     # Disabling sse2 cascades to PCLMULQDQ, VPCLMULQDQ, and GFNI, preserving POPCNT and BMI2.
-    no_sse2 = SIMD::CPU._track3_spec_apply_disabled(all_x86, "sse2")
+    no_sse2 = SIMD::CPU._encoding_spec_apply_disabled(all_x86, "sse2")
     no_sse2.sse2?.should be_false
     no_sse2.pclmulqdq?.should be_false
     no_sse2.vpclmulqdq?.should be_false
@@ -244,7 +244,7 @@ describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Va
     no_sse2.bmi2?.should be_true
 
     # Disabling neon cascades to PMULL.
-    no_neon = SIMD::CPU._track3_spec_apply_disabled(all_arm64, "neon")
+    no_neon = SIMD::CPU._encoding_spec_apply_disabled(all_arm64, "neon")
     no_neon.neon?.should be_false
     no_neon.pmull?.should be_false
     no_neon.dotprod?.should be_false
@@ -253,16 +253,16 @@ describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Va
     no_neon.sve2?.should be_false
 
     # "all" clears every bit on both architectures.
-    SIMD::CPU._track3_spec_apply_disabled(all_x86, "all").should eq(SIMD::CPU::Feature::None)
-    SIMD::CPU._track3_spec_apply_disabled(all_arm64, "all").should eq(SIMD::CPU::Feature::None)
+    SIMD::CPU._encoding_spec_apply_disabled(all_x86, "all").should eq(SIMD::CPU::Feature::None)
+    SIMD::CPU._encoding_spec_apply_disabled(all_arm64, "all").should eq(SIMD::CPU::Feature::None)
 
     # Disabling never enables undetected features.
     sse2_only = SIMD::CPU::Feature::SSE2
-    SIMD::CPU._track3_spec_apply_disabled(sse2_only, "pclmulqdq,vpclmulqdq,gfni,pmull").should eq(SIMD::CPU::Feature::SSE2)
+    SIMD::CPU._encoding_spec_apply_disabled(sse2_only, "pclmulqdq,vpclmulqdq,gfni,pmull").should eq(SIMD::CPU::Feature::SSE2)
 
     # Unknown tokens raise ArgumentError.
     expect_raises(ArgumentError, /unknown SIMD_DISABLE_FEATURES entry/) do
-      SIMD::CPU._track3_spec_apply_disabled(all_x86, "gfni2")
+      SIMD::CPU._encoding_spec_apply_disabled(all_x86, "gfni2")
     end
   end
 
@@ -310,8 +310,8 @@ describe "SIMD::CPU PCLMULQDQ, VPCLMULQDQ, GFNI and PMULL features, and SIMD::Va
       repo_root = File.expand_path("..", __DIR__)
       src_path = File.join(repo_root, "src")
       tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
-      probe_src = File.join(tmp_dir, "track3_cpu_probe_#{Process.pid}.cr")
-      probe_bin = File.join(tmp_dir, "track3_cpu_probe_#{Process.pid}")
+      probe_src = File.join(tmp_dir, "encoding_cpu_probe_#{Process.pid}.cr")
+      probe_bin = File.join(tmp_dir, "encoding_cpu_probe_#{Process.pid}")
 
       cp_io = IO::Memory.new
       Process.run("crystal", ["env", "CRYSTAL_PATH"], output: cp_io)

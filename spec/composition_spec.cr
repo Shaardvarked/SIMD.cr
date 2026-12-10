@@ -1,6 +1,6 @@
 require "./spec_helper"
 
-private def r04_reference(dst : Bytes, input : Bytes, low : UInt8, high : UInt8, yes : Bytes, no : Bytes) : Int32?
+private def composition_reference(dst : Bytes, input : Bytes, low : UInt8, high : UInt8, yes : Bytes, no : Bytes) : Int32?
   first = nil.as(Int32?)
   input.size.times do |i|
     match = (input[i] >= low && input[i] <= high)
@@ -20,7 +20,7 @@ describe "one-pass buffer composition" do
         no = Bytes.new(len + 19) { |i| ((i * 119 + 13) & 255).to_u8 }[5, len]
         [{0_u8, 255_u8}, {48_u8, 57_u8}, {128_u8, 240_u8}, {0_u8, 0_u8}, {255_u8, 255_u8}].each do |low, high|
           expected = Bytes.new(len, 0_u8)
-          expected_first = r04_reference(expected, input, low, high, yes, no)
+          expected_first = composition_reference(expected, input, low, high, yes, no)
           ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             dst_buf = Bytes.new(len + 40, 0xe2_u8)
             dst = dst_buf[7, len]
@@ -43,7 +43,7 @@ describe "one-pass buffer composition" do
       [0, 1, 2].each do |alias_index|
         parts = {src.dup, yes.dup, no.dup}
         expected = Bytes.new(65)
-        first = r04_reference(expected, parts[0], 33_u8, 200_u8, parts[1], parts[2])
+        first = composition_reference(expected, parts[0], 33_u8, 200_u8, parts[1], parts[2])
         output = parts[alias_index]
         SIMD.select_byte_range(output, parts[0], 33_u8, 200_u8, parts[1], parts[2], backend: backend).should eq(first)
         output.should eq(expected)

@@ -13,38 +13,38 @@
 require "../../../src/simd"
 
 {% if flag?(:aarch64) %}
-  module Track4Arm64Check
+  module NumericArm64Check
     SIZES         = (0..68).to_a + [127, 128, 129, 257]
     COMPLEX_SIZES = (0..68).step(2).to_a + [128, 130, 256]
     BACKENDS      = [SIMD::Backend::NEON, SIMD::Backend::SVE, SIMD::Backend::Auto]
     class_property checks = 0_i64
 
     def self.check(actual, expected, what : String) : Nil
-      raise "Track4 ARM64 #{what}: got #{actual.inspect}, want #{expected.inspect}" unless actual == expected
+      raise "Numeric ARM64 #{what}: got #{actual.inspect}, want #{expected.inspect}" unless actual == expected
       @@checks += 1
     end
 
     def self.check_close_f32(actual : Float32, expected : Float32, what : String, rtol : Float32 = 1e-4_f32, atol : Float32 = 1e-5_f32) : Nil
       unless actual == expected || (!actual.nan? && !expected.nan? && (actual - expected).abs <= atol + rtol * (expected.abs > 1.0_f32 ? expected.abs : 1.0_f32))
-        raise "Track4 ARM64 #{what}: got #{actual}, want #{expected}"
+        raise "Numeric ARM64 #{what}: got #{actual}, want #{expected}"
       end
       @@checks += 1
     end
 
     def self.check_close_f64(actual : Float64, expected : Float64, what : String, rtol : Float64 = 1e-11_f64, atol : Float64 = 1e-12_f64) : Nil
       unless actual == expected || (!actual.nan? && !expected.nan? && (actual - expected).abs <= atol + rtol * (expected.abs > 1.0_f64 ? expected.abs : 1.0_f64))
-        raise "Track4 ARM64 #{what}: got #{actual}, want #{expected}"
+        raise "Numeric ARM64 #{what}: got #{actual}, want #{expected}"
       end
       @@checks += 1
     end
 
     def self.check_slice_f32(actual : Slice(Float32), expected : Slice(Float32), what : String) : Nil
-      raise "Track4 ARM64 #{what}: size mismatch #{actual.size} != #{expected.size}" unless actual.size == expected.size
+      raise "Numeric ARM64 #{what}: size mismatch #{actual.size} != #{expected.size}" unless actual.size == expected.size
       actual.size.times { |i| check_close_f32(actual[i], expected[i], "#{what}[#{i}]") }
     end
 
     def self.check_slice_f64(actual : Slice(Float64), expected : Slice(Float64), what : String) : Nil
-      raise "Track4 ARM64 #{what}: size mismatch #{actual.size} != #{expected.size}" unless actual.size == expected.size
+      raise "Numeric ARM64 #{what}: size mismatch #{actual.size} != #{expected.size}" unless actual.size == expected.size
       actual.size.times { |i| check_close_f64(actual[i], expected[i], "#{what}[#{i}]") }
     end
 
@@ -55,7 +55,7 @@ require "../../../src/simd"
       rescue E
         raised = true
       end
-      raise "Track4 ARM64 #{what}: expected #{E} to be raised" unless raised
+      raise "Numeric ARM64 #{what}: expected #{E} to be raised" unless raised
       @@checks += 1
     end
 
@@ -91,7 +91,7 @@ require "../../../src/simd"
       Slice(UInt64).new(len) { |i| (i.to_u64 &* 0x9e3779b97f4a7c15_u64) ^ (0x0123456789abcdef_u64 &+ seed) }
     end
 
-    def self.run_wave2_half_float : Nil
+    def self.run_half_float : Nil
       sc = SIMD::Backend::Scalar
       extra = 13
       f32_canary = -7654.25_f32
@@ -189,7 +189,7 @@ require "../../../src/simd"
       end
     end
 
-    def self.run_wave3_math : Nil
+    def self.run_math : Nil
       sc = SIMD::Backend::Scalar
       extra = 13
       canary = -7654.25_f32
@@ -297,7 +297,7 @@ require "../../../src/simd"
       end
     end
 
-    def self.run_wave4_distances : Nil
+    def self.run_distances : Nil
       sc = SIMD::Backend::Scalar
       SIZES.each do |n|
         a_b = make_bytes(n, 11_u32)
@@ -330,7 +330,7 @@ require "../../../src/simd"
       end
     end
 
-    def self.run_wave4_complex : Nil
+    def self.run_complex : Nil
       sc = SIMD::Backend::Scalar
       extra = 13
       f32_canary = -7654.25_f32
@@ -526,13 +526,13 @@ require "../../../src/simd"
     end
   end
 
-  Track4Arm64Check.run_wave2_half_float
-  Track4Arm64Check.run_bf16_ftz_boundaries
-  Track4Arm64Check.run_wave3_math
-  Track4Arm64Check.run_wave4_distances
-  Track4Arm64Check.run_wave4_complex
-  Track4Arm64Check.run_quant
-  puts "NUMERIC ARM64 NATIVE CONFORMANCE PASS: #{Track4Arm64Check.checks} checks; neon=#{SIMD::CPU.features.neon?} arm_fp16=#{SIMD::CPU.arm_fp16?} arm_bf16=#{SIMD::CPU.arm_bf16?} dotprod=#{SIMD::CPU.dotprod?} i8mm=#{SIMD::CPU.i8mm?} sve=#{SIMD::CPU.sve?}"
+  NumericArm64Check.run_half_float
+  NumericArm64Check.run_bf16_ftz_boundaries
+  NumericArm64Check.run_math
+  NumericArm64Check.run_distances
+  NumericArm64Check.run_complex
+  NumericArm64Check.run_quant
+  puts "NUMERIC ARM64 NATIVE CONFORMANCE PASS: #{NumericArm64Check.checks} checks; neon=#{SIMD::CPU.features.neon?} arm_fp16=#{SIMD::CPU.arm_fp16?} arm_bf16=#{SIMD::CPU.arm_bf16?} dotprod=#{SIMD::CPU.dotprod?} i8mm=#{SIMD::CPU.i8mm?} sve=#{SIMD::CPU.sve?}"
 {% else %}
   abort "This ARM64 native conformance probe requires aarch64"
 {% end %}

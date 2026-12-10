@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r28_extrema_u32,
+  SIMD::KernelCompiler.compile_family :extrema_u32,
     params: {dst: Slice(UInt32), input: Slice(UInt32), src_rhs: Slice(UInt32)}, element_type: UInt32 do
     a = load(:input)
     b = load(:src_rhs)
@@ -15,7 +15,7 @@ module SIMD::X86::GeneratedFamily
     all_match(predicate)
   end
 
-  SIMD::KernelCompiler.compile_family :r28_extrema_i16,
+  SIMD::KernelCompiler.compile_family :extrema_i16,
     params: {dst: Slice(Int16), input: Slice(Int16), src_rhs: Slice(Int16)}, element_type: Int16 do
     a = load(:input)
     b = load(:src_rhs)
@@ -36,7 +36,7 @@ describe "vector min/max graph normalization" do
       {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}.each do |backend|
         next if backend != SIMD::Backend::Scalar && backend != SIMD::Backend::Auto && !SIMD::CPU.supported?(backend)
         dest = Slice(UInt32).new(n, 0xfeed1234_u32)
-        SIMD::X86::GeneratedFamily.r28_extrema_u32(dest, a, b, backend: backend).should be_true
+        SIMD::X86::GeneratedFamily.extrema_u32(dest, a, b, backend: backend).should be_true
         dest.should eq(Slice(UInt32).new(n) { |i| (a[i] < b[i] ? b[i] &- a[i] : a[i] &- b[i]) })
       end
     end
@@ -49,7 +49,7 @@ describe "vector min/max graph normalization" do
       {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}.each do |backend|
         next if backend != SIMD::Backend::Scalar && backend != SIMD::Backend::Auto && !SIMD::CPU.supported?(backend)
         dest = Slice(Int16).new(n, -77_i16)
-        SIMD::X86::GeneratedFamily.r28_extrema_i16(dest, a, b, backend: backend).should be_true
+        SIMD::X86::GeneratedFamily.extrema_i16(dest, a, b, backend: backend).should be_true
         dest.should eq(Slice(Int16).new(n) { |i| a[i] > b[i] ? a[i] &- b[i] : b[i] &- a[i] })
       end
     end

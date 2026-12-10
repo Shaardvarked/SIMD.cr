@@ -9,13 +9,13 @@
 require "../../../src/simd"
 
 {% if flag?(:aarch64) %}
-  module Track3Arm64Check
+  module EncodingArm64Check
     SIZES    = (0..68).to_a + [127, 128, 129, 257]
     BACKENDS = [SIMD::Backend::NEON, SIMD::Backend::Auto]
     class_property checks = 0_i64
 
     def self.check(actual, expected, what : String) : Nil
-      raise "Track3 ARM64 #{what}: got #{actual.inspect}, want #{expected.inspect}" unless actual == expected
+      raise "Encoding ARM64 #{what}: got #{actual.inspect}, want #{expected.inspect}" unless actual == expected
       @@checks += 1
     end
 
@@ -26,7 +26,7 @@ require "../../../src/simd"
       rescue E
         raised = true
       end
-      raise "Track3 ARM64 #{what}: expected #{E} to be raised" unless raised
+      raise "Encoding ARM64 #{what}: expected #{E} to be raised" unless raised
       @@checks += 1
     end
 
@@ -96,7 +96,7 @@ require "../../../src/simd"
       io.to_slice
     end
 
-    def self.run_wave2_clmul_gfni : Nil
+    def self.run_clmul_gfni : Nil
       sc = SIMD::Backend::Scalar
       u64_canary = 0x5a5a_5a5a_5a5a_5a5a_u64
       u8_canary = 0x5a_u8
@@ -165,7 +165,7 @@ require "../../../src/simd"
       end
     end
 
-    def self.run_wave3_utf8 : Nil
+    def self.run_utf8 : Nil
       sc = SIMD::Backend::Scalar
       SIZES.each do |n|
         ascii = Bytes.new(n) { |i| (0x20_u8 + (i % 95).to_u8) }
@@ -247,7 +247,7 @@ require "../../../src/simd"
       end
     end
 
-    def self.run_wave4_base64 : Nil
+    def self.run_base64 : Nil
       sc = SIMD::Backend::Scalar
       canary = 0x5a_u8
       extra = 19
@@ -405,7 +405,7 @@ require "../../../src/simd"
       end
     end
 
-    def self.run_wave5_json : Nil
+    def self.run_json : Nil
       sc = SIMD::Backend::Scalar
       canary = 0x5a5a_5a5a_u32
       extra = 17
@@ -516,11 +516,11 @@ require "../../../src/simd"
     end
   end
 
-  Track3Arm64Check.run_wave2_clmul_gfni
-  Track3Arm64Check.run_wave3_utf8
-  Track3Arm64Check.run_wave4_base64
-  Track3Arm64Check.run_wave5_json
-  puts "ENCODING ARM64 NATIVE CONFORMANCE PASS: #{Track3Arm64Check.checks} checks; neon=#{SIMD::CPU.features.neon?} pmull=#{SIMD::CPU.pmull?}"
+  EncodingArm64Check.run_clmul_gfni
+  EncodingArm64Check.run_utf8
+  EncodingArm64Check.run_base64
+  EncodingArm64Check.run_json
+  puts "ENCODING ARM64 NATIVE CONFORMANCE PASS: #{EncodingArm64Check.checks} checks; neon=#{SIMD::CPU.features.neon?} pmull=#{SIMD::CPU.pmull?}"
 {% else %}
   abort "This ARM64 native conformance probe requires aarch64"
 {% end %}

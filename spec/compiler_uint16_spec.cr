@@ -7,7 +7,7 @@ require "./support/compiler_fixtures/lowering_graphs"
 
 # Independent scalar oracle: simple widened arithmetic and inclusive unsigned
 # comparisons, intentionally unrelated to the SIMD saturation algorithm.
-module R09Oracle
+module U16Oracle
   def self.call(dst : Slice(UInt16), input : Slice(UInt16), bounds : Tuple(UInt16, UInt16, UInt16, UInt16), yes : Slice(UInt16), no : Slice(UInt16), mode : Symbol) : Int32?
     first = nil.as(Int32?)
     input.each_with_index do |value, i|
@@ -41,43 +41,43 @@ module R09Oracle
 end
 
 {% if flag?(:x86_64) %}
-  private def r09_word_call(backend : SIMD::Backend, mode : Symbol, dst : Slice(UInt16), input : Slice(UInt16), bounds : Tuple(UInt16, UInt16, UInt16, UInt16), yes : Slice(UInt16), no : Slice(UInt16)) : Int32?
+  private def u16_word_call(backend : SIMD::Backend, mode : Symbol, dst : Slice(UInt16), input : Slice(UInt16), bounds : Tuple(UInt16, UInt16, UInt16, UInt16), yes : Slice(UInt16), no : Slice(UInt16)) : Int32?
     if backend.avx2?
-      r09_word_invoke(SIMD::X86::AVX2, mode, dst, input, bounds, yes, no)
+      u16_word_invoke(SIMD::X86::AVX2, mode, dst, input, bounds, yes, no)
     else
-      r09_word_invoke(SIMD::X86::SSE2, mode, dst, input, bounds, yes, no)
+      u16_word_invoke(SIMD::X86::SSE2, mode, dst, input, bounds, yes, no)
     end
   end
 
-  private def r09_word_invoke(target : T.class, mode : Symbol, dst : Slice(UInt16), input : Slice(UInt16), bounds : Tuple(UInt16, UInt16, UInt16, UInt16), yes : Slice(UInt16), no : Slice(UInt16)) : Int32? forall T
+  private def u16_word_invoke(target : T.class, mode : Symbol, dst : Slice(UInt16), input : Slice(UInt16), bounds : Tuple(UInt16, UInt16, UInt16, UInt16), yes : Slice(UInt16), no : Slice(UInt16)) : Int32? forall T
     case mode
-    when :union      then target.r09_word_union(dst, input, *bounds, 0_u16, yes, no)
-    when :reordered  then target.r09_word_union_reordered(dst, input, *bounds, 0_u16, yes, no)
-    when :arithmetic then target.r09_word_arithmetic(dst, input, *bounds, 0_u16, yes, no)
-    when :and        then target.r09_word_and(dst, input, *bounds, yes, no)
-    when :xor        then target.r09_word_xor(dst, input, *bounds, yes, no)
+    when :union      then target.u16_word_union(dst, input, *bounds, 0_u16, yes, no)
+    when :reordered  then target.u16_word_union_reordered(dst, input, *bounds, 0_u16, yes, no)
+    when :arithmetic then target.u16_word_arithmetic(dst, input, *bounds, 0_u16, yes, no)
+    when :and        then target.u16_word_and(dst, input, *bounds, yes, no)
+    when :xor        then target.u16_word_xor(dst, input, *bounds, yes, no)
     else                  raise "unknown graph mode"
     end
   end
 
-  private def r09_byte_call(backend : SIMD::Backend, dst : Bytes, input : Bytes, low : UInt8, high : UInt8, yes : Bytes, no : Bytes) : Int32?
+  private def u16_byte_call(backend : SIMD::Backend, dst : Bytes, input : Bytes, low : UInt8, high : UInt8, yes : Bytes, no : Bytes) : Int32?
     if backend.avx2?
-      SIMD::X86::AVX2.r09_byte_add(dst, input, low, high, yes, no)
+      SIMD::X86::AVX2.u16_byte_add(dst, input, low, high, yes, no)
     else
-      SIMD::X86::SSE2.r09_byte_add(dst, input, low, high, yes, no)
+      SIMD::X86::SSE2.u16_byte_add(dst, input, low, high, yes, no)
     end
   end
 
   @[NoInline]
-  private def r09_nested_word_call(backend : SIMD::Backend, dst : Slice(UInt16), input : Slice(UInt16), bounds : Tuple(UInt16, UInt16, UInt16, UInt16), yes : Slice(UInt16), no : Slice(UInt16))
+  private def u16_nested_word_call(backend : SIMD::Backend, dst : Slice(UInt16), input : Slice(UInt16), bounds : Tuple(UInt16, UInt16, UInt16, UInt16), yes : Slice(UInt16), no : Slice(UInt16))
     sentinel = (input.size.to_u64 &* 0x12345_u64) ^ 0xfeedbeef_u64
-    result = r09_word_call(backend, :arithmetic, dst, input, bounds, yes, no)
+    result = u16_word_call(backend, :arithmetic, dst, input, bounds, yes, no)
     raise "nested call corrupted scalar state" unless sentinel == ((input.size.to_u64 &* 0x12345_u64) ^ 0xfeedbeef_u64)
     result
   end
 {% end %}
 
-private def r09_fixture_word(n : Int32, offset : Int32, seed = 20261012_u32) : Slice(UInt16)
+private def u16_fixture_word(n : Int32, offset : Int32, seed = 20261012_u32) : Slice(UInt16)
   state = seed
   backing = Slice(UInt16).new(n + offset + 2) do |i|
     state = state &* 1664525_u32 &+ 1013904223_u32
@@ -108,18 +108,18 @@ describe "unified UInt16 kernel compiler" do
       ]
       [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 257, 4096, 4097].each do |n|
         [0, 1, 2].each do |offset|
-          input = r09_fixture_word(n, offset)
-          yes = r09_fixture_word(n, (offset + 1) % 3, 0xdeadbeef_u32)
-          no = r09_fixture_word(n, (offset + 2) % 3, 0xfeed1234_u32)
+          input = u16_fixture_word(n, offset)
+          yes = u16_fixture_word(n, (offset + 1) % 3, 0xdeadbeef_u32)
+          no = u16_fixture_word(n, (offset + 2) % 3, 0xfeed1234_u32)
           ranges.each do |bounds|
             modes.each do |mode|
               expected = Slice(UInt16).new(n)
-              first = R09Oracle.call(expected, input, bounds, yes, no, mode == :reordered ? :union : mode)
+              first = U16Oracle.call(expected, input, bounds, yes, no, mode == :reordered ? :union : mode)
               [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
                 next unless SIMD::CPU.supported?(backend)
                 storage = Slice(UInt16).new(n + offset + 3, 0xa55a_u16)
                 dst = storage[offset, n]
-                r09_word_call(backend, mode, dst, input, bounds, yes, no).should eq(first)
+                u16_word_call(backend, mode, dst, input, bounds, yes, no).should eq(first)
                 dst.should eq(expected)
                 storage[0, offset].all? { |x| x == 0xa55a_u16 }.should be_true
                 storage[offset + n, 3].all? { |x| x == 0xa55a_u16 }.should be_true
@@ -140,52 +140,52 @@ describe "unified UInt16 kernel compiler" do
        {0xfffe_u16, 0xffff_u16, 0_u16, 1_u16}].each do |bounds|
         [:union, :arithmetic, :xor].each do |mode|
           expected = Slice(UInt16).new(input.size)
-          first = R09Oracle.call(expected, input, bounds, yes, no, mode)
+          first = U16Oracle.call(expected, input, bounds, yes, no, mode)
           [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
             next unless SIMD::CPU.supported?(backend)
             dst = Slice(UInt16).new(input.size)
-            r09_word_call(backend, mode, dst, input, bounds, yes, no).should eq(first)
+            u16_word_call(backend, mode, dst, input, bounds, yes, no).should eq(first)
             dst.should eq(expected)
           end
         end
       end
       # 1,048,576 UInt16 elements: distinguish element count from byte offsets
       # beyond the short-vector/exhaustive control range.
-      large_input = r09_fixture_word(1_048_576, 2)
-      large_yes = r09_fixture_word(large_input.size, 1, 0x1234abcd_u32)
-      large_no = r09_fixture_word(large_input.size, 0, 0xfedc1234_u32)
+      large_input = u16_fixture_word(1_048_576, 2)
+      large_yes = u16_fixture_word(large_input.size, 1, 0x1234abcd_u32)
+      large_no = u16_fixture_word(large_input.size, 0, 0xfedc1234_u32)
       large_bounds = {0_u16, 16_u16, 0x8000_u16, 0xffff_u16}
       large_expected = Slice(UInt16).new(large_input.size)
-      large_first = R09Oracle.call(large_expected, large_input, large_bounds, large_yes, large_no, :arithmetic)
+      large_first = U16Oracle.call(large_expected, large_input, large_bounds, large_yes, large_no, :arithmetic)
       [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
         next unless SIMD::CPU.supported?(backend)
         large_dst = Slice(UInt16).new(large_input.size)
-        r09_word_call(backend, :arithmetic, large_dst, large_input, large_bounds, large_yes, large_no).should eq(large_first)
+        u16_word_call(backend, :arithmetic, large_dst, large_input, large_bounds, large_yes, large_no).should eq(large_first)
         large_dst.should eq(large_expected)
       end
       [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
         next unless SIMD::CPU.supported?(backend)
         dst = Slice(UInt16).new(input.size)
         # No value is in both singleton ranges ({0} and {65535}), so :and matches nothing.
-        r09_word_call(backend, :and, dst, input, {0_u16, 0_u16, 65535_u16, 65535_u16}, yes, no).should be_nil
+        u16_word_call(backend, :and, dst, input, {0_u16, 0_u16, 65535_u16, 65535_u16}, yes, no).should be_nil
         dst.all? { |x| x == 0xfffe_u16 }.should be_true
       end
     end
 
     it "preserves exact aliases, shared live sources, wrap boundaries and nested ABI" do
       [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 65, 257].each do |n|
-        original = r09_fixture_word(n, 1)
-        yes_original = r09_fixture_word(n, 2, 0x66aabb33_u32)
-        no_original = r09_fixture_word(n, 0, 0x7799cc22_u32)
+        original = u16_fixture_word(n, 1)
+        yes_original = u16_fixture_word(n, 2, 0x66aabb33_u32)
+        no_original = u16_fixture_word(n, 0, 0x7799cc22_u32)
         bounds = {0_u16, 0x8000_u16, 0x7fff_u16, 0xffff_u16}
         expected = Slice(UInt16).new(n)
-        first = R09Oracle.call(expected, original, bounds, yes_original, no_original, :arithmetic)
+        first = U16Oracle.call(expected, original, bounds, yes_original, no_original, :arithmetic)
         [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
           next unless SIMD::CPU.supported?(backend)
           3.times do |which|
             input, yes, no = original.dup, yes_original.dup, no_original.dup
             dst = {input, yes, no}[which]
-            r09_nested_word_call(backend, dst, input, bounds, yes, no).should eq(first)
+            u16_nested_word_call(backend, dst, input, bounds, yes, no).should eq(first)
             dst.should eq(expected)
           end
         end
@@ -198,11 +198,11 @@ describe "unified UInt16 kernel compiler" do
         yes = Bytes.new(n) { |i| ((i * 17 + 1) & 255).to_u8 }
         no = Bytes.new(n, 0xb3_u8)
         expected = Bytes.new(n)
-        first = R09Oracle.byte_add(expected, input, 0_u8, 17_u8, yes, no)
+        first = U16Oracle.byte_add(expected, input, 0_u8, 17_u8, yes, no)
         [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
           next unless SIMD::CPU.supported?(backend)
           dst = Bytes.new(n)
-          r09_byte_call(backend, dst, input, 0_u8, 17_u8, yes, no).should eq(first)
+          u16_byte_call(backend, dst, input, 0_u8, 17_u8, yes, no).should eq(first)
           dst.should eq(expected)
         end
       end
@@ -230,18 +230,18 @@ describe "unified UInt16 kernel compiler" do
         selected.should eq(expected)
         generated = Bytes.new(input.size)
         if backend.avx2?
-          SIMD::X86::AVX2.r08_single_minmax(generated, input, 30_u8, 90_u8, yes, no)
+          SIMD::X86::AVX2.lowering_single_minmax(generated, input, 30_u8, 90_u8, yes, no)
         else
-          SIMD::X86::SSE2.r08_single_minmax(generated, input, 30_u8, 90_u8, yes, no)
+          SIMD::X86::SSE2.lowering_single_minmax(generated, input, 30_u8, 90_u8, yes, no)
         end
         generated.should eq(expected)
-        words = r09_fixture_word(33, 1)
+        words = u16_fixture_word(33, 1)
         wyes = Slice(UInt16).new(words.size, 43_u16)
         wno = Slice(UInt16).new(words.size, 77_u16)
         word_expected = Slice(UInt16).new(words.size)
-        first = R09Oracle.call(word_expected, words, {0_u16, 1_u16, 0xffff_u16, 0xffff_u16}, wyes, wno, :union)
+        first = U16Oracle.call(word_expected, words, {0_u16, 1_u16, 0xffff_u16, 0xffff_u16}, wyes, wno, :union)
         word_dst = Slice(UInt16).new(words.size)
-        r09_word_call(backend, :union, word_dst, words, {0_u16, 1_u16, 0xffff_u16, 0xffff_u16}, wyes, wno).should eq(first)
+        u16_word_call(backend, :union, word_dst, words, {0_u16, 1_u16, 0xffff_u16, 0xffff_u16}, wyes, wno).should eq(first)
         word_dst.should eq(word_expected)
       end
     end

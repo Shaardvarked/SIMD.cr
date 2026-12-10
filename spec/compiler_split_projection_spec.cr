@@ -10,7 +10,7 @@ require "../src/simd/compiler"
 # plain Crystal loop over plane lengths that start, end and cross block
 # edges, and must not write past any destination. The families check the
 # Scalar backend, the SSE2 backend and Auto the same way.
-module R67Kernels
+module SplitKernels
   macro k(name, params, element_type, &block)
     SIMD::KernelCompiler.compile {{name}}, :sse2, scalar_only: true, params: {{params}}, element_type: {{element_type}} do
       {{block.body}}
@@ -107,7 +107,7 @@ module R67Kernels
 end
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r67_rgba, params: {dst: Bytes, dst_g: Bytes, dst_b: Bytes, dst_a: Bytes, input: Bytes}, element_type: UInt8 do
+  SIMD::KernelCompiler.compile_family :split_rgba, params: {dst: Bytes, dst_g: Bytes, dst_b: Bytes, dst_a: Bytes, input: Bytes}, element_type: UInt8 do
     r = load_lane(:input, 0, 4)
     g = load_lane(:input, 1, 4)
     b = load_lane(:input, 2, 4)
@@ -117,7 +117,7 @@ module SIMD::X86::GeneratedFamily
     store(:dst_b, b)
     store(:dst_a, a)
   end
-  SIMD::KernelCompiler.compile_family :r67_quad32, params: {dst: Slice(Int32), dst_b: Slice(Int32), input: Slice(Int32)}, element_type: Int32 do
+  SIMD::KernelCompiler.compile_family :split_quad32, params: {dst: Slice(Int32), dst_b: Slice(Int32), input: Slice(Int32)}, element_type: Int32 do
     a = load_lane(:input, 0, 4)
     b = load_lane(:input, 1, 4)
     c = load_lane(:input, 2, 4)
@@ -129,7 +129,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-module R67
+module SplitSpec
   SIZES = [0, 1, 7, 63, 1000, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097, 8192, 9001, 12289]
   PAD   = 32
 
@@ -153,39 +153,39 @@ end
   describe "per-destination scalar projection" do
     it "splits RGBA bytes into four planes across block edges" do
       rng = Random.new(67)
-      R67::SIZES.each do |n|
+      SplitSpec::SIZES.each do |n|
         input = Bytes.new(4 * n) { rng.rand(256).to_u8 }
-        d = Array.new(4) { R67.dest(UInt8, n) }
-        R67Kernels.rgba(d[0][0, n], d[1][0, n], d[2][0, n], d[3][0, n], input)
+        d = Array.new(4) { SplitSpec.dest(UInt8, n) }
+        SplitKernels.rgba(d[0][0, n], d[1][0, n], d[2][0, n], d[3][0, n], input)
         4.times do |l|
           n.times { |i| d[l][i].should eq(input[i * 4 + l]) }
-          R67.tail_intact?(d[l], n).should be_true
+          SplitSpec.tail_intact?(d[l], n).should be_true
         end
       end
     end
 
     it "splits RGB bytes with a computed plane" do
       rng = Random.new(670)
-      R67::SIZES.each do |n|
+      SplitSpec::SIZES.each do |n|
         input = Bytes.new(3 * n) { rng.rand(256).to_u8 }
-        d = Array.new(3) { R67.dest(UInt8, n) }
-        R67Kernels.rgb(d[0][0, n], d[1][0, n], d[2][0, n], input)
+        d = Array.new(3) { SplitSpec.dest(UInt8, n) }
+        SplitKernels.rgb(d[0][0, n], d[1][0, n], d[2][0, n], input)
         n.times do |i|
           d[0][i].should eq(input[3 * i])
           d[1][i].should eq(input[3 * i + 1])
           d[2][i].should eq(~input[3 * i + 2])
         end
-        3.times { |l| R67.tail_intact?(d[l], n).should be_true }
+        3.times { |l| SplitSpec.tail_intact?(d[l], n).should be_true }
       end
     end
 
     it "returns a match count from its own pass (signed bytes)" do
       rng = Random.new(671)
-      R67::SIZES.each do |n|
+      SplitSpec::SIZES.each do |n|
         input = Slice(Int8).new(4 * n) { rng.rand(256).to_u8!.to_i8! }
-        a = R67.dest(Int8, n)
-        b = R67.dest(Int8, n)
-        count = R67Kernels.cnt(a[0, n], b[0, n], input)
+        a = SplitSpec.dest(Int8, n)
+        b = SplitSpec.dest(Int8, n)
+        count = SplitKernels.cnt(a[0, n], b[0, n], input)
         want = 0
         n.times do |i|
           a[i].should eq(input[4 * i])
@@ -193,30 +193,30 @@ end
           want += 1 if input[4 * i + 2] > input[4 * i + 3]
         end
         count.should eq(want)
-        R67.tail_intact?(a, n).should be_true
-        R67.tail_intact?(b, n).should be_true
+        SplitSpec.tail_intact?(a, n).should be_true
+        SplitSpec.tail_intact?(b, n).should be_true
       end
     end
 
     it "splits 32-bit triples and quads, with a sum pass, in blocks of 1024" do
       rng = Random.new(672)
-      R67::SIZES.each do |n|
+      SplitSpec::SIZES.each do |n|
         t3 = Slice(UInt32).new(3 * n) { rng.rand(UInt32::MIN..UInt32::MAX) }
-        d = Array.new(2) { R67.dest(UInt32, n) }
-        lo = R67.dest(UInt8, n)
-        R67Kernels.tri32(d[0][0, n], d[1][0, n], lo[0, n], t3)
+        d = Array.new(2) { SplitSpec.dest(UInt32, n) }
+        lo = SplitSpec.dest(UInt8, n)
+        SplitKernels.tri32(d[0][0, n], d[1][0, n], lo[0, n], t3)
         n.times do |i|
           d[0][i].should eq(t3[3 * i])
           d[1][i].should eq(t3[3 * i + 1])
           lo[i].should eq((t3[3 * i + 2] >> 3).to_u8!)
         end
-        2.times { |l| R67.tail_intact?(d[l], n).should be_true }
-        R67.tail_intact?(lo, n).should be_true
+        2.times { |l| SplitSpec.tail_intact?(d[l], n).should be_true }
+        SplitSpec.tail_intact?(lo, n).should be_true
 
         q4 = Slice(Int32).new(4 * n) { rng.rand(Int32::MIN..Int32::MAX) }
-        a = R67.dest(Int32, n)
-        b = R67.dest(Int32, n)
-        sum = R67Kernels.quad32(a[0, n], b[0, n], q4)
+        a = SplitSpec.dest(Int32, n)
+        b = SplitSpec.dest(Int32, n)
+        sum = SplitKernels.quad32(a[0, n], b[0, n], q4)
         want = 0_i32
         n.times do |i|
           a[i].should eq(q4[4 * i])
@@ -224,8 +224,8 @@ end
           want = want &+ (q4[4 * i + 2] &* q4[4 * i + 3])
         end
         sum.should eq(want)
-        R67.tail_intact?(a, n).should be_true
-        R67.tail_intact?(b, n).should be_true
+        SplitSpec.tail_intact?(a, n).should be_true
+        SplitSpec.tail_intact?(b, n).should be_true
       end
     end
   end
@@ -233,42 +233,42 @@ end
   describe "projections that keep one loop" do
     it "computes planes from shared lanes (Int16 and bytes)" do
       rng = Random.new(673)
-      R67::SIZES.each do |n|
+      SplitSpec::SIZES.each do |n|
         i2 = Slice(Int16).new(2 * n) { rng.rand(65536).to_u16!.to_i16! }
-        q = Array.new(3) { R67.dest(Int16, n) }
-        R67Kernels.iq(q[0][0, n], q[1][0, n], q[2][0, n], i2)
+        q = Array.new(3) { SplitSpec.dest(Int16, n) }
+        SplitKernels.iq(q[0][0, n], q[1][0, n], q[2][0, n], i2)
         n.times do |i|
           q[0][i].should eq(i2[2 * i])
           q[1][i].should eq(i2[2 * i + 1])
           q[2][i].should eq(i2[2 * i] &- i2[2 * i + 1])
         end
-        3.times { |l| R67.tail_intact?(q[l], n).should be_true }
+        3.times { |l| SplitSpec.tail_intact?(q[l], n).should be_true }
 
         b2 = Bytes.new(2 * n) { rng.rand(256).to_u8 }
-        d = Array.new(3) { R67.dest(UInt8, n) }
-        R67Kernels.diff8(d[0][0, n], d[1][0, n], d[2][0, n], b2)
+        d = Array.new(3) { SplitSpec.dest(UInt8, n) }
+        SplitKernels.diff8(d[0][0, n], d[1][0, n], d[2][0, n], b2)
         n.times do |i|
           d[0][i].should eq(b2[2 * i])
           d[1][i].should eq(b2[2 * i + 1])
           d[2][i].should eq(b2[2 * i] &- b2[2 * i + 1])
         end
-        3.times { |l| R67.tail_intact?(d[l], n).should be_true }
+        3.times { |l| SplitSpec.tail_intact?(d[l], n).should be_true }
       end
     end
 
     it "writes over a plain source in place while another plane still reads it" do
       rng = Random.new(674)
-      R67::SIZES.each do |n|
+      SplitSpec::SIZES.each do |n|
         x = Bytes.new(n) { rng.rand(256).to_u8 }
         old = x.dup
         src = Bytes.new(2 * n) { rng.rand(256).to_u8 }
-        other = R67.dest(UInt8, n)
-        R67Kernels.inplace(x, other[0, n], x, src)
+        other = SplitSpec.dest(UInt8, n)
+        SplitKernels.inplace(x, other[0, n], x, src)
         n.times do |i|
           x[i].should eq(old[i] &+ src[2 * i])
           other[i].should eq(old[i] &+ src[2 * i + 1])
         end
-        R67.tail_intact?(other, n).should be_true
+        SplitSpec.tail_intact?(other, n).should be_true
       end
     end
   end
@@ -278,27 +278,27 @@ describe "split scalar projection families" do
   it "Scalar, SSE2 and Auto split RGBA bytes and Int32 quads exactly" do
     gen = SIMD::X86::GeneratedFamily
     rng = Random.new(675)
-    R67::SIZES.each do |n|
+    SplitSpec::SIZES.each do |n|
       b4 = Bytes.new(4 * n) { rng.rand(256).to_u8 }
       q4 = Slice(Int32).new(4 * n) { rng.rand(Int32::MIN..Int32::MAX) }
       want = 0_i32
       n.times { |i| want = want &+ (q4[4 * i + 2] &* q4[4 * i + 3]) }
-      R67.backends.each do |be|
-        d = Array.new(4) { R67.dest(UInt8, n) }
-        gen.r67_rgba(d[0][0, n], d[1][0, n], d[2][0, n], d[3][0, n], b4, backend: be)
+      SplitSpec.backends.each do |be|
+        d = Array.new(4) { SplitSpec.dest(UInt8, n) }
+        gen.split_rgba(d[0][0, n], d[1][0, n], d[2][0, n], d[3][0, n], b4, backend: be)
         4.times do |l|
           n.times { |i| d[l][i].should eq(b4[i * 4 + l]) }
-          R67.tail_intact?(d[l], n).should be_true
+          SplitSpec.tail_intact?(d[l], n).should be_true
         end
-        a = R67.dest(Int32, n)
-        b = R67.dest(Int32, n)
-        gen.r67_quad32(a[0, n], b[0, n], q4, backend: be).should eq(want)
+        a = SplitSpec.dest(Int32, n)
+        b = SplitSpec.dest(Int32, n)
+        gen.split_quad32(a[0, n], b[0, n], q4, backend: be).should eq(want)
         n.times do |i|
           a[i].should eq(q4[4 * i])
           b[i].should eq(q4[4 * i + 1])
         end
-        R67.tail_intact?(a, n).should be_true
-        R67.tail_intact?(b, n).should be_true
+        SplitSpec.tail_intact?(a, n).should be_true
+        SplitSpec.tail_intact?(b, n).should be_true
       end
     end
   end

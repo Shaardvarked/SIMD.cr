@@ -4,7 +4,7 @@ require "../src/simd/compiler"
 {% if flag?(:x86_64) %}
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
-    SIMD::KernelCompiler.compile :r20_u32_graph, {{isa}},
+    SIMD::KernelCompiler.compile :u32_graph, {{isa}},
       params: {dst: Slice(UInt32), input: Slice(UInt32), low: UInt32, high: UInt32,
                yes: Slice(UInt32), no: Slice(UInt32), src_aux: Slice(UInt32)},
       element_type: UInt32 do
@@ -27,7 +27,7 @@ require "../src/simd/compiler"
 {% end %}
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r20_u32_family,
+  SIMD::KernelCompiler.compile_family :u32_family,
     params: {dst: Slice(UInt32), input: Slice(UInt32), low: UInt32, high: UInt32,
              yes: Slice(UInt32), no: Slice(UInt32), src_aux: Slice(UInt32)},
     element_type: UInt32 do
@@ -80,7 +80,7 @@ describe "32-bit typed graph compiler" do
             next unless SIMD::CPU.supported?(backend)
             actual = Slice(UInt32).new(n + 5, 0xdeadbeef_u32)
             target = actual[2, n]
-            SIMD::X86::GeneratedFamily.r20_u32_family(target, input, *bounds, yes, no, aux, backend: backend).should eq(first)
+            SIMD::X86::GeneratedFamily.u32_family(target, input, *bounds, yes, no, aux, backend: backend).should eq(first)
             target.should eq(expected)
             actual[0, 2].all?(&.== 0xdeadbeef_u32).should be_true
             actual[n + 2, 3].all?(&.== 0xdeadbeef_u32).should be_true
@@ -93,7 +93,7 @@ end
 
 {% if flag?(:x86_64) %}
 module SIMD::X86::AVX2
-  SIMD::KernelCompiler.compile :r20_u32_minmax, :avx2,
+  SIMD::KernelCompiler.compile :u32_minmax, :avx2,
     params: {dst: Slice(UInt32), input: Slice(UInt32), low: UInt32, high: UInt32, yes: Slice(UInt32), no: Slice(UInt32)},
     element_type: UInt32, range_lowering: :minmax do
     values = load(:input)
@@ -106,7 +106,7 @@ end
 
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
-    SIMD::KernelCompiler.compile :r20_u32_predicates, {{isa}},
+    SIMD::KernelCompiler.compile :u32_predicates, {{isa}},
       params: {dst: Slice(UInt32), input: Slice(UInt32), yes: Slice(UInt32), no: Slice(UInt32), src_aux: Slice(UInt32)},
       element_type: UInt32 do
       x = load(:input)
@@ -138,7 +138,7 @@ describe "additional UInt32 comparison and minmax code paths" do
         oracle = Slice(UInt32).new(input.size) { |i| input[i] >= lo && input[i] <= hi ? yes[i] : no[i] }
         first = input.index { |v| v >= lo && v <= hi }
         dst = Slice(UInt32).new(input.size)
-        SIMD::X86::AVX2.r20_u32_minmax(dst, input, lo, hi, yes, no).should eq(first)
+        SIMD::X86::AVX2.u32_minmax(dst, input, lo, hi, yes, no).should eq(first)
         dst.should eq(oracle)
       end
     end
@@ -161,9 +161,9 @@ describe "additional UInt32 comparison and minmax code paths" do
         next unless SIMD::CPU.supported?(backend)
         dst = Slice(UInt32).new(n)
         if backend.sse2?
-          SIMD::X86::SSE2.r20_u32_predicates(dst, input, yes, no, aux).should eq(first)
+          SIMD::X86::SSE2.u32_predicates(dst, input, yes, no, aux).should eq(first)
         else
-          SIMD::X86::AVX2.r20_u32_predicates(dst, input, yes, no, aux).should eq(first)
+          SIMD::X86::AVX2.u32_predicates(dst, input, yes, no, aux).should eq(first)
         end
         dst.should eq(expected)
       end

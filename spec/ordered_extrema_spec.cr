@@ -1,6 +1,6 @@
 require "./spec_helper"
 
-describe "P08 number-preferential IEEE floating extrema" do
+describe "number-preferential IEEE floating extrema" do
   {% for entry in [{Float32, UInt32, 0x8000_0000_u32, 0x7f80_0000_u32, 0x7fc0_1357_u32, 0x7fc0_abcd_u32}, {Float64, UInt64, 0x8000_0000_0000_0000_u64, 0x7ff0_0000_0000_0000_u64, 0x7ff8_0000_0000_1357_u64, 0x7ff8_0000_0000_abcd_u64}] %}
     {% type = entry[0] %}
     {% bits = entry[1] %}

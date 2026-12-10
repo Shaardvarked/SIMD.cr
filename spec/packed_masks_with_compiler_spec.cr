@@ -36,9 +36,9 @@ describe "native packed masks alongside opt-in compiled graphs" do
             next unless SIMD::CPU.supported?(backend)
             generated = Bytes.new(n)
             first = if backend.avx2?
-                      SIMD::X86::AVX2.r08_union_minmax(generated, input, 48_u8, 57_u8, 65_u8, 90_u8, 0_u8, yes, no)
+                      SIMD::X86::AVX2.lowering_union_minmax(generated, input, 48_u8, 57_u8, 65_u8, 90_u8, 0_u8, yes, no)
                     else
-                      SIMD::X86::SSE2.r08_union_minmax(generated, input, 48_u8, 57_u8, 65_u8, 90_u8, 0_u8, yes, no)
+                      SIMD::X86::SSE2.lowering_union_minmax(generated, input, 48_u8, 57_u8, 65_u8, 90_u8, 0_u8, yes, no)
                     end
             first.should eq(expected_first)
             generated.should eq(expected)

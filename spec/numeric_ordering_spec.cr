@@ -2,7 +2,7 @@ require "./spec_helper"
 
 # The SSE2 implementation is deliberately synthesized from SSE2 instructions.
 # Exercise sign boundaries, all-one mask encoding and exact alias semantics.
-macro p03a2_suite(type)
+macro ordering_suite(type)
   describe "{{type}} ordering and equality" do
     it "matches scalar across vector and tail boundaries" do
       values = [{{type}}::MIN, {{type}}::MIN &+ 1, {{type}}::MIN &+ 127,
@@ -79,8 +79,8 @@ macro p03a2_suite(type)
   end
 end
 
-p03a2_suite Int8
-p03a2_suite UInt16
+ordering_suite Int8
+ordering_suite UInt16
 
 it "uses all bits one for true and zero for false" do
   a8 = Slice[-128_i8, -1_i8, 0_i8, 127_i8]

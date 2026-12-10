@@ -4,7 +4,7 @@ require "./support/compiler_fixtures/lowering_graphs"
 
 # Deliberately independent of the compiler's scalar lowering: enumerate the
 # 256 possible byte values, then select through a lookup table.
-module R08Oracle
+module LoweringOracle
   def self.call(dst : Bytes, input : Bytes, a : Tuple(UInt8, UInt8), b : Tuple(UInt8, UInt8), yes : Bytes, no : Bytes, mode : Symbol)
     mask = Array(Bool).new(256) do |value|
       left = (a[0].to_i..a[1].to_i).includes?(value)
@@ -30,24 +30,24 @@ module R08Oracle
 end
 
 {% if flag?(:x86_64) %}
-  private def r08_backend_calls(backend : SIMD::Backend, mode : Symbol, dst : Bytes, input : Bytes, bounds : Tuple(UInt8, UInt8, UInt8, UInt8), yes : Bytes, no : Bytes)
+  private def lowering_backend_calls(backend : SIMD::Backend, mode : Symbol, dst : Bytes, input : Bytes, bounds : Tuple(UInt8, UInt8, UInt8, UInt8), yes : Bytes, no : Bytes)
     if backend.avx2?
-      r08_invoke(SIMD::X86::AVX2, mode, dst, input, bounds, yes, no)
+      lowering_invoke(SIMD::X86::AVX2, mode, dst, input, bounds, yes, no)
     else
-      r08_invoke(SIMD::X86::SSE2, mode, dst, input, bounds, yes, no)
+      lowering_invoke(SIMD::X86::SSE2, mode, dst, input, bounds, yes, no)
     end
   end
 
-  private def r08_invoke(backend : T.class, mode : Symbol, dst : Bytes, input : Bytes, bounds : Tuple(UInt8, UInt8, UInt8, UInt8), yes : Bytes, no : Bytes) forall T
+  private def lowering_invoke(backend : T.class, mode : Symbol, dst : Bytes, input : Bytes, bounds : Tuple(UInt8, UInt8, UInt8, UInt8), yes : Bytes, no : Bytes) forall T
     case mode
-    when :or         then backend.r08_union_minmax(dst, input, *bounds, 77_u8, yes, no)
-    when :reordered  then backend.r08_union_reordered(dst, input, *bounds, 77_u8, yes, no)
-    when :saturating then backend.r08_union_saturating(dst, input, *bounds, 77_u8, yes, no)
-    when :exclude    then backend.r08_exclude_minmax(dst, input, *bounds, yes, no)
-    when :xor        then backend.r08_mask_xor(dst, input, *bounds, yes, no)
-    when :and        then backend.r08_mask_and(dst, input, *bounds, yes, no)
-    when :same_xor   then backend.r08_same_xor(dst, input, bounds[0], bounds[1], yes, no)
-    when :dead       then backend.r08_dead(dst, input, *bounds, yes, no)
+    when :or         then backend.lowering_union_minmax(dst, input, *bounds, 77_u8, yes, no)
+    when :reordered  then backend.lowering_union_reordered(dst, input, *bounds, 77_u8, yes, no)
+    when :saturating then backend.lowering_union_saturating(dst, input, *bounds, 77_u8, yes, no)
+    when :exclude    then backend.lowering_exclude_minmax(dst, input, *bounds, yes, no)
+    when :xor        then backend.lowering_mask_xor(dst, input, *bounds, yes, no)
+    when :and        then backend.lowering_mask_and(dst, input, *bounds, yes, no)
+    when :same_xor   then backend.lowering_same_xor(dst, input, bounds[0], bounds[1], yes, no)
+    when :dead       then backend.lowering_dead(dst, input, *bounds, yes, no)
     else                  raise "unknown graph"
     end
   end
@@ -71,12 +71,12 @@ describe "explicit ABI, lowering alternatives and mask operations" do
             modes.each do |mode|
               expected = Bytes.new(n)
               expected_mode = (mode == :reordered || mode == :saturating) ? :or : mode
-              first = R08Oracle.call(expected, input, {bounds[0], bounds[1]}, {bounds[2], bounds[3]}, yes, no, expected_mode)
+              first = LoweringOracle.call(expected, input, {bounds[0], bounds[1]}, {bounds[2], bounds[3]}, yes, no, expected_mode)
               [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
                 next unless SIMD::CPU.supported?(backend)
                 storage = Bytes.new(n + offset + 32, 0xa5_u8)
                 dst = storage[offset, n]
-                r08_backend_calls(backend, mode, dst, input, bounds, yes, no).should eq(first)
+                lowering_backend_calls(backend, mode, dst, input, bounds, yes, no).should eq(first)
                 dst.should eq(expected)
                 storage[0, offset].all? { |byte| byte == 0xa5_u8 }.should be_true
                 storage[offset + n, 32].all? { |byte| byte == 0xa5_u8 }.should be_true
@@ -107,19 +107,19 @@ describe "explicit ABI, lowering alternatives and mask operations" do
             dst = Bytes.new(n)
             bits = Bytes.new((n + 7) // 8, 0xff_u8)
             if backend.avx2?
-              SIMD::X86::AVX2.r08_single_minmax(dst, input, low, high, yes, no).should eq(first)
+              SIMD::X86::AVX2.lowering_single_minmax(dst, input, low, high, yes, no).should eq(first)
               dst.should eq(selected)
               SIMD::X86::AVX2.select_byte_range_generated(dst, input, low, high, yes, no).should eq(first)
               dst.should eq(selected)
-              SIMD::X86::AVX2.r08_packed_minmax(bits, input, low, high).should eq(first)
+              SIMD::X86::AVX2.lowering_packed_minmax(bits, input, low, high).should eq(first)
               bits.should eq(packed)
               SIMD::X86::AVX2.range_mask_packed_generated(bits, input, low, high).should eq(first)
             else
-              SIMD::X86::SSE2.r08_single_minmax(dst, input, low, high, yes, no).should eq(first)
+              SIMD::X86::SSE2.lowering_single_minmax(dst, input, low, high, yes, no).should eq(first)
               dst.should eq(selected)
               SIMD::X86::SSE2.select_byte_range_generated(dst, input, low, high, yes, no).should eq(first)
               dst.should eq(selected)
-              SIMD::X86::SSE2.r08_packed_minmax(bits, input, low, high).should eq(first)
+              SIMD::X86::SSE2.lowering_packed_minmax(bits, input, low, high).should eq(first)
               bits.should eq(packed)
               SIMD::X86::SSE2.range_mask_packed_generated(bits, input, low, high).should eq(first)
             end
@@ -136,9 +136,9 @@ describe "explicit ABI, lowering alternatives and mask operations" do
       dst = Bytes.new(input.size)
       [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
         next unless SIMD::CPU.supported?(backend)
-        lhs = r08_backend_calls(backend, :or, dst, input, {10_u8, 70_u8, 150_u8, 230_u8}, yes, no)
-        lhs.should eq(r08_backend_calls(backend, :reordered, dst, input, {10_u8, 70_u8, 150_u8, 230_u8}, yes, no))
-        rhs = r08_backend_calls(backend, :dead, dst, input, {10_u8, 70_u8, 150_u8, 230_u8}, yes, no)
+        lhs = lowering_backend_calls(backend, :or, dst, input, {10_u8, 70_u8, 150_u8, 230_u8}, yes, no)
+        lhs.should eq(lowering_backend_calls(backend, :reordered, dst, input, {10_u8, 70_u8, 150_u8, 230_u8}, yes, no))
+        rhs = lowering_backend_calls(backend, :dead, dst, input, {10_u8, 70_u8, 150_u8, 230_u8}, yes, no)
         rhs.should eq(1)
       end
     end
@@ -151,13 +151,13 @@ describe "explicit ABI, lowering alternatives and mask operations" do
         no_original = Bytes.new(n) { |i| ((i * 5 + 13) & 255).to_u8 }
         [:or, :xor, :and, :exclude].each do |mode|
           expected = Bytes.new(n)
-          first = R08Oracle.call(expected, original, {ranges[0], ranges[1]}, {ranges[2], ranges[3]}, yes_original, no_original, mode)
+          first = LoweringOracle.call(expected, original, {ranges[0], ranges[1]}, {ranges[2], ranges[3]}, yes_original, no_original, mode)
           [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
             next unless SIMD::CPU.supported?(backend)
             3.times do |which|
               input, yes, no = original.dup, yes_original.dup, no_original.dup
               dst = {input, yes, no}[which]
-              r08_backend_calls(backend, mode, dst, input, ranges, yes, no).should eq(first)
+              lowering_backend_calls(backend, mode, dst, input, ranges, yes, no).should eq(first)
               dst.should eq(expected)
             end
           end

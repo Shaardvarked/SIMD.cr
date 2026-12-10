@@ -1,6 +1,6 @@
 require "./spec_helper"
 
-private def r05_truth(input : Bytes, lo : UInt8, hi : UInt8) : {Bytes, Int32?}
+private def packed_masks_truth(input : Bytes, lo : UInt8, hi : UInt8) : {Bytes, Int32?}
   output = Bytes.new((input.size + 7) // 8, 0_u8)
   first = nil.as(Int32?)
   input.size.times do |i|
@@ -18,7 +18,7 @@ describe "caller-owned packed Boolean masks" do
       3.times do |offset|
         input = Bytes.new(n + offset + 4) { |i| ((i * 29 + n * 7 + offset * 13) & 255).to_u8 }[offset, n]
         [{0_u8, 255_u8}, {48_u8, 57_u8}, {0_u8, 0_u8}, {255_u8, 255_u8}, {128_u8, 200_u8}].each do |lo, hi|
-          expected, first = r05_truth(input, lo, hi)
+          expected, first = packed_masks_truth(input, lo, hi)
           ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             backing = Bytes.new(expected.size + 15, 0xa6_u8)
             result = backing[7, expected.size]
@@ -94,7 +94,7 @@ describe "caller-owned packed Boolean masks" do
       data = Bytes.new(n) { |i| ((i * 29 + 43) & 255).to_u8 }
       yes = Bytes.new(n) { |i| ((i * 31 + 9) & 255).to_u8 }
       no = Bytes.new(n) { |i| ((i * 7 + 88) & 255).to_u8 }
-      mask, _ = r05_truth(data, 60_u8, 120_u8)
+      mask, _ = packed_masks_truth(data, 60_u8, 120_u8)
       expected = Bytes.new(n) { |i| (mask[i >> 3] & (1_u8 << (i & 7))) == 0 ? no[i] : yes[i] }
       ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
         output = Bytes.new(n)

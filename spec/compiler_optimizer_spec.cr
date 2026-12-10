@@ -4,7 +4,7 @@ require "../src/simd/compiler"
 {% if flag?(:x86_64) %}
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
-    SIMD::KernelCompiler.compile :r19_value_numbering, {{isa}},
+    SIMD::KernelCompiler.compile :optimizer_value_numbering, {{isa}},
       params: {dst: Slice(UInt16), input: Slice(UInt16), low: UInt16, high: UInt16,
                low_other: UInt16, high_other: UInt16, yes: Slice(UInt16), no: Slice(UInt16)},
       element_type: UInt16 do
@@ -24,7 +24,7 @@ require "../src/simd/compiler"
       first_match(merged)
     end
 
-    SIMD::KernelCompiler.compile :r19_distinct_bounds, {{isa}},
+    SIMD::KernelCompiler.compile :optimizer_distinct_bounds, {{isa}},
       params: {dst: Slice(UInt16), input: Slice(UInt16), low: UInt16, high: UInt16,
                low_other: UInt16, high_other: UInt16, yes: Slice(UInt16), no: Slice(UInt16)},
       element_type: UInt16 do
@@ -37,7 +37,7 @@ require "../src/simd/compiler"
       first_match(selected)
     end
 
-    SIMD::KernelCompiler.compile :r19_identical_branches, {{isa}},
+    SIMD::KernelCompiler.compile :optimizer_identical_branches, {{isa}},
       params: {dst: Slice(UInt16), input: Slice(UInt16), low: UInt16, high: UInt16, yes: Slice(UInt16), no: Slice(UInt16)},
       element_type: UInt16 do
       x = load(:input)
@@ -73,11 +73,11 @@ describe "typed SSA graph value numbering" do
           out_opt = Slice(UInt16).new(n)
           out_distinct = Slice(UInt16).new(n)
           if backend.sse2?
-            SIMD::X86::SSE2.r19_value_numbering(out_opt, input, *ranges, yes, no).should eq(first)
-            SIMD::X86::SSE2.r19_distinct_bounds(out_distinct, input, *ranges, yes, no).should eq(first)
+            SIMD::X86::SSE2.optimizer_value_numbering(out_opt, input, *ranges, yes, no).should eq(first)
+            SIMD::X86::SSE2.optimizer_distinct_bounds(out_distinct, input, *ranges, yes, no).should eq(first)
           else
-            SIMD::X86::AVX2.r19_value_numbering(out_opt, input, *ranges, yes, no).should eq(first)
-            SIMD::X86::AVX2.r19_distinct_bounds(out_distinct, input, *ranges, yes, no).should eq(first)
+            SIMD::X86::AVX2.optimizer_value_numbering(out_opt, input, *ranges, yes, no).should eq(first)
+            SIMD::X86::AVX2.optimizer_distinct_bounds(out_distinct, input, *ranges, yes, no).should eq(first)
           end
           out_opt.should eq(expected)
           out_distinct.should eq(expected)
@@ -95,9 +95,9 @@ describe "typed SSA graph value numbering" do
           next unless SIMD::CPU.supported?(backend)
           dst = Slice(UInt16).new(n, 0x1234_u16)
           if backend.sse2?
-            SIMD::X86::SSE2.r19_identical_branches(dst, input, 50_u16, 250_u16, yes, no).should eq(expected_first)
+            SIMD::X86::SSE2.optimizer_identical_branches(dst, input, 50_u16, 250_u16, yes, no).should eq(expected_first)
           else
-            SIMD::X86::AVX2.r19_identical_branches(dst, input, 50_u16, 250_u16, yes, no).should eq(expected_first)
+            SIMD::X86::AVX2.optimizer_identical_branches(dst, input, 50_u16, 250_u16, yes, no).should eq(expected_first)
           end
           dst.should eq(yes)
         end

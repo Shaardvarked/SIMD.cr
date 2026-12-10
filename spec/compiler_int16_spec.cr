@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "./support/compiler_fixtures/int16_graphs"
 
-private def r13_reference(dst : Slice(Int16), input : Slice(Int16), low : Int16, high : Int16, yes : Slice(Int16), no : Slice(Int16)) : Int32?
+private def i16_reference(dst : Slice(Int16), input : Slice(Int16), low : Int16, high : Int16, yes : Slice(Int16), no : Slice(Int16)) : Int32?
   first = nil.as(Int32?)
   input.each_with_index do |v, i|
     wrapped = ((v.to_i32 + yes[i].to_i32) & 65535)
@@ -14,7 +14,7 @@ private def r13_reference(dst : Slice(Int16), input : Slice(Int16), low : Int16,
   first
 end
 
-private def r13_signed_data(n : Int32, offset : Int32, seed : Int32) : Slice(Int16)
+private def i16_signed_data(n : Int32, offset : Int32, seed : Int32) : Slice(Int16)
   Slice(Int16).new(n + offset + 3) do |i|
     case i % 17
     when 0 then Int16::MIN
@@ -33,17 +33,17 @@ describe "signed Int16 kernel compilation" do
     ranges = [{Int16::MIN, Int16::MAX}, {-100_i16, 100_i16}, {-32_768_i16, -32_768_i16}, {32_767_i16, 32_767_i16}, {-500_i16, -1_i16}, {0_i16, 1000_i16}]
     lengths.each do |n|
       (0..2).each do |offset|
-        values = r13_signed_data(n, offset, 104)
-        yes = r13_signed_data(n, (offset + 1) % 3, 271)
-        no = r13_signed_data(n, (offset + 2) % 3, 819)
+        values = i16_signed_data(n, offset, 104)
+        yes = i16_signed_data(n, (offset + 1) % 3, 271)
+        no = i16_signed_data(n, (offset + 2) % 3, 819)
         ranges.each do |lo, hi|
           expected = Slice(Int16).new(n)
-          first = r13_reference(expected, values, lo, hi, yes, no)
+          first = i16_reference(expected, values, lo, hi, yes, no)
           [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto].each do |backend|
             next unless SIMD::CPU.supported?(backend)
             backing = Slice(Int16).new(n + 7, 9123_i16)
             destination = backing[3, n]
-            SIMD::X86::SignedFamily.r13_signed_filter(destination, values, lo, hi, yes, no, backend: backend).should eq(first)
+            SIMD::X86::SignedFamily.i16_signed_filter(destination, values, lo, hi, yes, no, backend: backend).should eq(first)
             destination.should eq(expected)
             backing[0, 3].all?(&.== 9123_i16).should be_true
             backing[n + 3, 4].all?(&.== 9123_i16).should be_true
@@ -58,11 +58,11 @@ describe "signed Int16 kernel compilation" do
     yes = Slice(Int16).new(values.size, -1_i16)
     no = Slice(Int16).new(values.size, 7_i16)
     reference = Slice(Int16).new(values.size)
-    first = r13_reference(reference, values, -27000_i16, 15000_i16, yes, no)
+    first = i16_reference(reference, values, -27000_i16, 15000_i16, yes, no)
     [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
       next unless SIMD::CPU.supported?(backend)
       output = Slice(Int16).new(values.size)
-      SIMD::X86::SignedFamily.r13_signed_filter(output, values, -27000_i16, 15000_i16, yes, no, backend: backend).should eq(first)
+      SIMD::X86::SignedFamily.i16_signed_filter(output, values, -27000_i16, 15000_i16, yes, no, backend: backend).should eq(first)
       output.should eq(reference)
     end
   end

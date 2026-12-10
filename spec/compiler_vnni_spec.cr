@@ -17,18 +17,18 @@ require "./support/guard_page"
 # CPU has it (docs/PLAN.md D4).
 module SIMD::X86::GeneratedFamily
   {% for v in [{"", true}, {"_t1", 1}, {"_n", false}] %}
-    SIMD::KernelCompiler.compile_family :r52_dot{{v[0].id}}, params: {input: Bytes, src_b: Bytes}, masked_tail: {{v[1]}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :vnni_dot{{v[0].id}}, params: {input: Bytes, src_b: Bytes}, masked_tail: {{v[1]}}, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       dot_widen(x, y)
     end
   {% end %}
-  SIMD::KernelCompiler.compile_family :r52_self, params: {input: Bytes}, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :vnni_self, params: {input: Bytes}, private_kernels: false do
     x = load(:input)
     dot_widen(x, x)
   end
   # Computed operands: the masked tail must zero both past the end.
-  SIMD::KernelCompiler.compile_family :r52_dotnot, params: {input: Bytes, src_b: Bytes}, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :vnni_dotnot, params: {input: Bytes, src_b: Bytes}, private_kernels: false do
     x = load(:input)
     y = load(:src_b)
     u = bit_not(x)
@@ -37,7 +37,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-module R52
+module VNNISpec
   PAD = 80
   # One AVX-512 chunk fold is 8192 blocks of 64 bytes; AVX2's is 8192 of 32.
   CHUNK   = 8192 * 64
@@ -82,11 +82,11 @@ module R52
       SIMD::X86::GeneratedFamily.{{name.id}}({{args.splat}}, backend: %backend).should eq(%want)
     end
     {% if flag?(:x86_64) %}
-      if R52.avx512?
+      if VNNISpec.avx512?
         SIMDTestSupport.poison_for_cpu
         SIMD::X86::GeneratedFamily.{{(name.id.stringify + "_avx512_vnni").id}}({{args.splat}}).should eq(%want)
       end
-      if R52.avx2?
+      if VNNISpec.avx2?
         SIMDTestSupport.poison_for_cpu
         SIMD::X86::GeneratedFamily.{{(name.id.stringify + "_avx2_vnni").id}}({{args.splat}}).should eq(%want)
       end
@@ -101,52 +101,52 @@ end
 describe "VNNI byte dot products" do
   it "matches Scalar for every length, distribution and offset" do
     rng = Random.new(52)
-    R52::LENGTHS.each do |n|
+    VNNISpec::LENGTHS.each do |n|
       big = n > 5000
-      R52::KINDS.times do |kind|
+      VNNISpec::KINDS.times do |kind|
         (big ? 1 : 4).times do |off|
-          a, b = R52.views(n, kind, off, rng)
-          R52.check(r52_dot, a, b)
-          R52.check(r52_self, a)
-          R52.check(r52_dotnot, a, b)
+          a, b = VNNISpec.views(n, kind, off, rng)
+          VNNISpec.check(vnni_dot, a, b)
+          VNNISpec.check(vnni_self, a)
+          VNNISpec.check(vnni_dotnot, a, b)
           next if big
-          R52.check(r52_dot_t1, a, b)
-          R52.check(r52_dot_n, a, b)
+          VNNISpec.check(vnni_dot_t1, a, b)
+          VNNISpec.check(vnni_dot_n, a, b)
         end
       end
     end
   end
 
   it "reaches the exact maximum and minimum of the bias correction" do
-    n = 3 * R52::CHUNK + 17
+    n = 3 * VNNISpec::CHUNK + 17
     a = Bytes.new(n, 255_u8)
-    SIMD::X86::GeneratedFamily.r52_self(a).should eq(255_u64 * 255 * n)
+    SIMD::X86::GeneratedFamily.vnni_self(a).should eq(255_u64 * 255 * n)
     {% if flag?(:x86_64) %}
-      if R52.avx512?
-        SIMD::X86::GeneratedFamily.r52_self_avx512_vnni(a).should eq(255_u64 * 255 * n)
+      if VNNISpec.avx512?
+        SIMD::X86::GeneratedFamily.vnni_self_avx512_vnni(a).should eq(255_u64 * 255 * n)
       end
-      if R52.avx2?
-        SIMD::X86::GeneratedFamily.r52_self_avx2_vnni(a).should eq(255_u64 * 255 * n)
+      if VNNISpec.avx2?
+        SIMD::X86::GeneratedFamily.vnni_self_avx2_vnni(a).should eq(255_u64 * 255 * n)
       end
     {% end %}
     z = Bytes.new(n, 0_u8)
-    SIMD::X86::GeneratedFamily.r52_dot(a, z).should eq(0)
-    SIMD::X86::GeneratedFamily.r52_dot(z, a).should eq(0)
+    SIMD::X86::GeneratedFamily.vnni_dot(a, z).should eq(0)
+    SIMD::X86::GeneratedFamily.vnni_dot(z, a).should eq(0)
   end
 
   it "never faults on masked lanes or tails beyond an inaccessible page" do
-    end_a = R52.guarded
-    end_b = R52.guarded
+    end_a = VNNISpec.guarded
+    end_b = VNNISpec.guarded
     rng = Random.new(521)
     (1..300).each do |n|
       a = Bytes.new(end_a - n, n)
       b = Bytes.new(end_b - n, n)
       a.map! { rng.rand(256).to_u8 }
       b.map! { rng.rand(256).to_u8 }
-      R52.check(r52_dot, a, b)
-      R52.check(r52_dot_t1, a, b)
-      R52.check(r52_dotnot, a, b)
-      R52.check(r52_self, a)
+      VNNISpec.check(vnni_dot, a, b)
+      VNNISpec.check(vnni_dot_t1, a, b)
+      VNNISpec.check(vnni_dotnot, a, b)
+      VNNISpec.check(vnni_self, a)
     end
   end
 end

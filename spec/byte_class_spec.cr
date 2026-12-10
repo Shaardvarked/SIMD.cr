@@ -33,7 +33,7 @@ private def expected_count_class(input : Bytes, byte_class : SIMD::ByteClass) : 
   input.count { |value| expected_byte_class?(value, byte_class) }
 end
 
-CLASSES_P03B2 = SIMD::ByteClass.values
+BYTE_CLASSES = SIMD::ByteClass.values
 
 private def deterministic_class_bytes(length : Int32, seed : Int32) : Bytes
   Bytes.new(length) { |i| ((i * 73 + seed * 29 + (i >> 2) * 11) & 255).to_u8 }
@@ -41,7 +41,7 @@ end
 
 describe "scanner byte classes" do
   it "defines exact ASCII membership for every byte value" do
-    CLASSES_P03B2.each do |byte_class|
+    BYTE_CLASSES.each do |byte_class|
       256.times do |value|
         byte = value.to_u8
         SIMD::Scalar.byte_class?(byte, byte_class).should eq(expected_byte_class?(byte, byte_class))
@@ -50,7 +50,7 @@ describe "scanner byte classes" do
   end
 
   it "keeps non-ASCII bytes outside every class" do
-    CLASSES_P03B2.each do |byte_class|
+    BYTE_CLASSES.each do |byte_class|
       (0x80..0xff).each do |value|
         SIMD::Scalar.byte_class?(value.to_u8, byte_class).should be_false
       end
@@ -66,7 +66,7 @@ describe "scanner byte classes" do
         generated = deterministic_class_bytes(length, offset + length)
         input.copy_from(generated)
         before = storage.dup
-        CLASSES_P03B2.each do |byte_class|
+        BYTE_CLASSES.each do |byte_class|
           expected_find = expected_find_class(input, byte_class)
           expected_count = expected_count_class(input, byte_class)
           ([SIMD::Backend::Auto] + explicit_backends).each do |backend|

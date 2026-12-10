@@ -3,7 +3,7 @@
 require "./graphs"
 
 {% if flag?(:aarch64) %}
-  raise "R15 native NEON benchmark requires an eligible NEON backend" unless SIMD::CPU.supported?(SIMD::Backend::NEON)
+  raise "Native NEON benchmark requires an eligible NEON backend" unless SIMD::CPU.supported?(SIMD::Backend::NEON)
   puts "family,elements,backend,round,ns,result_index"
   [4096, 524288].each do |n|
     input = Bytes.new(n) { |i| ((i * 107 + 71) & 255).to_u8 }
@@ -14,10 +14,10 @@ require "./graphs"
     dst = Bytes.new(n)
     invoke = ->(backend : Symbol) do
       case backend
-      when :scalar then SIMD::ARM::GeneratedFamily.r15_byte_union(dst, input, 25_u8, 180_u8, yes, no, backend: SIMD::Backend::Scalar)
-      when :neon   then SIMD::ARM::GeneratedFamily.r15_byte_union(dst, input, 25_u8, 180_u8, yes, no, backend: SIMD::Backend::NEON)
-      when :auto   then SIMD::ARM::GeneratedFamily.r15_byte_union(dst, input, 25_u8, 180_u8, yes, no, backend: SIMD::Backend::Auto)
-      when :direct then SIMD::ARM::GeneratedFamily.r15_byte_union_neon(dst, input, 25_u8, 180_u8, yes, no)
+      when :scalar then SIMD::ARM::GeneratedFamily.neon_byte_union(dst, input, 25_u8, 180_u8, yes, no, backend: SIMD::Backend::Scalar)
+      when :neon   then SIMD::ARM::GeneratedFamily.neon_byte_union(dst, input, 25_u8, 180_u8, yes, no, backend: SIMD::Backend::NEON)
+      when :auto   then SIMD::ARM::GeneratedFamily.neon_byte_union(dst, input, 25_u8, 180_u8, yes, no, backend: SIMD::Backend::Auto)
+      when :direct then SIMD::ARM::GeneratedFamily.neon_byte_union_neon(dst, input, 25_u8, 180_u8, yes, no)
       else              raise "invalid benchmark variant"
       end
     end
@@ -25,7 +25,7 @@ require "./graphs"
     variants.each do |backend|
       3.times do
         index = invoke.call(backend)
-        raise "R15 benchmark oracle mismatch" unless index == first && dst == expected
+        raise "NEON benchmark oracle mismatch" unless index == first && dst == expected
       end
     end
     7.times do |round|
@@ -33,7 +33,7 @@ require "./graphs"
         start = Time.instant
         index = invoke.call(backend)
         elapsed = (Time.instant - start).total_nanoseconds.to_i64
-        raise "R15 benchmark result mismatch" unless index == first && dst == expected
+        raise "NEON benchmark result mismatch" unless index == first && dst == expected
         puts "byte_union,#{n},#{backend},#{round},#{elapsed},#{index || -1}"
       end
     end

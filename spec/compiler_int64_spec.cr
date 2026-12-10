@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "file_utils"
 
-module Track2Int64Probe
+module Int64Probe
   REPO_ROOT  = File.expand_path("..", __DIR__)
   SRC_PATH   = File.join(REPO_ROOT, "src")
   BASE_CPATH = `crystal env CRYSTAL_PATH`.strip
@@ -10,7 +10,7 @@ module Track2Int64Probe
   def self.compile_fail(tag : String, body : String) : {Int32, String}
     tmp = ENV["TMPDIR"]? || Dir.tempdir
     FileUtils.mkdir_p(tmp)
-    path = File.join(tmp, "track2_i64_probe_#{tag}_#{Process.pid}_#{Random.rand(100_000)}.cr")
+    path = File.join(tmp, "bit_ops_i64_probe_#{tag}_#{Process.pid}_#{Random.rand(100_000)}.cr")
     out_bin = "#{path}.bin"
     File.write(path, "require \"simd/compiler\"\n#{body}\n")
     env = {
@@ -27,7 +27,7 @@ module Track2Int64Probe
   end
 end
 
-module Track2Int64Kernels
+module Int64Kernels
   # ---- Families (with inferred and explicit element_type) ----
 
   # Int64 arithmetic + bitwise + literals + scalar params (inferred element_type)
@@ -467,46 +467,46 @@ describe "Int64 / UInt64 kernel compiler and family lanes" do
       ref_sp_i = Slice(Int64).new(n)
       ref_sp_u = Slice(UInt64).new(n)
 
-      Track2Int64Kernels.i64_arith_bit(ref_i, a_i, b_i, k_i, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.u64_arith_bit(ref_u, a_u, b_u, k_u, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.i64_mul(ref_mul_i, a_i, b_i, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.i64_mul_reuse_b(ref_mul_rb, a_i, b_i, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.u64_mul(ref_mul_u, a_u, b_u, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.i64_shifts(ref_sh_i, a_i, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.u64_shifts(ref_sh_u, a_u, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.i64_swap_pop(ref_sp_i, a_i, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.u64_swap_pop(ref_sp_u, a_u, backend: SIMD::Backend::Scalar)
+      Int64Kernels.i64_arith_bit(ref_i, a_i, b_i, k_i, backend: SIMD::Backend::Scalar)
+      Int64Kernels.u64_arith_bit(ref_u, a_u, b_u, k_u, backend: SIMD::Backend::Scalar)
+      Int64Kernels.i64_mul(ref_mul_i, a_i, b_i, backend: SIMD::Backend::Scalar)
+      Int64Kernels.i64_mul_reuse_b(ref_mul_rb, a_i, b_i, backend: SIMD::Backend::Scalar)
+      Int64Kernels.u64_mul(ref_mul_u, a_u, b_u, backend: SIMD::Backend::Scalar)
+      Int64Kernels.i64_shifts(ref_sh_i, a_i, backend: SIMD::Backend::Scalar)
+      Int64Kernels.u64_shifts(ref_sh_u, a_u, backend: SIMD::Backend::Scalar)
+      Int64Kernels.i64_swap_pop(ref_sp_i, a_i, backend: SIMD::Backend::Scalar)
+      Int64Kernels.u64_swap_pop(ref_sp_u, a_u, backend: SIMD::Backend::Scalar)
 
       backends.each do |be|
         next if be.scalar?
         dst_i = Slice(Int64).new(n)
         dst_u = Slice(UInt64).new(n)
 
-        Track2Int64Kernels.i64_arith_bit(dst_i, a_i, b_i, k_i, backend: be)
+        Int64Kernels.i64_arith_bit(dst_i, a_i, b_i, k_i, backend: be)
         dst_i.should eq(ref_i)
 
-        Track2Int64Kernels.u64_arith_bit(dst_u, a_u, b_u, k_u, backend: be)
+        Int64Kernels.u64_arith_bit(dst_u, a_u, b_u, k_u, backend: be)
         dst_u.should eq(ref_u)
 
-        Track2Int64Kernels.i64_mul(dst_i, a_i, b_i, backend: be)
+        Int64Kernels.i64_mul(dst_i, a_i, b_i, backend: be)
         dst_i.should eq(ref_mul_i)
 
-        Track2Int64Kernels.i64_mul_reuse_b(dst_i, a_i, b_i, backend: be)
+        Int64Kernels.i64_mul_reuse_b(dst_i, a_i, b_i, backend: be)
         dst_i.should eq(ref_mul_rb)
 
-        Track2Int64Kernels.u64_mul(dst_u, a_u, b_u, backend: be)
+        Int64Kernels.u64_mul(dst_u, a_u, b_u, backend: be)
         dst_u.should eq(ref_mul_u)
 
-        Track2Int64Kernels.i64_shifts(dst_i, a_i, backend: be)
+        Int64Kernels.i64_shifts(dst_i, a_i, backend: be)
         dst_i.should eq(ref_sh_i)
 
-        Track2Int64Kernels.u64_shifts(dst_u, a_u, backend: be)
+        Int64Kernels.u64_shifts(dst_u, a_u, backend: be)
         dst_u.should eq(ref_sh_u)
 
-        Track2Int64Kernels.i64_swap_pop(dst_i, a_i, backend: be)
+        Int64Kernels.i64_swap_pop(dst_i, a_i, backend: be)
         dst_i.should eq(ref_sp_i)
 
-        Track2Int64Kernels.u64_swap_pop(dst_u, a_u, backend: be)
+        Int64Kernels.u64_swap_pop(dst_u, a_u, backend: be)
         dst_u.should eq(ref_sp_u)
       end
     end
@@ -547,34 +547,34 @@ describe "Int64 / UInt64 kernel compiler and family lanes" do
       ref_mm_u = Slice(UInt64).new(n)
       ref_bp_u = Slice(UInt64).new(n)
 
-      Track2Int64Kernels.i64_cmp_choose(ref_cmp_i, a_i, b_i, yes_i, no_i, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.u64_cmp_choose(ref_cmp_u, a_u, b_u, yes_u, no_u, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.u64_cmp_lt_reuse_a(ref_lt_ra, a_u, b_u, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.i64_minmax_clamp(ref_mm_i, a_i, b_i, lo_i, hi_i, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.u64_minmax_clamp(ref_mm_u, a_u, b_u, lo_u, hi_u, backend: SIMD::Backend::Scalar)
-      Track2Int64Kernels.u64_between_and_param(ref_bp_u, a_u, lo_u, hi_u, backend: SIMD::Backend::Scalar)
+      Int64Kernels.i64_cmp_choose(ref_cmp_i, a_i, b_i, yes_i, no_i, backend: SIMD::Backend::Scalar)
+      Int64Kernels.u64_cmp_choose(ref_cmp_u, a_u, b_u, yes_u, no_u, backend: SIMD::Backend::Scalar)
+      Int64Kernels.u64_cmp_lt_reuse_a(ref_lt_ra, a_u, b_u, backend: SIMD::Backend::Scalar)
+      Int64Kernels.i64_minmax_clamp(ref_mm_i, a_i, b_i, lo_i, hi_i, backend: SIMD::Backend::Scalar)
+      Int64Kernels.u64_minmax_clamp(ref_mm_u, a_u, b_u, lo_u, hi_u, backend: SIMD::Backend::Scalar)
+      Int64Kernels.u64_between_and_param(ref_bp_u, a_u, lo_u, hi_u, backend: SIMD::Backend::Scalar)
 
       backends.each do |be|
         next if be.scalar?
         dst_i = Slice(Int64).new(n)
         dst_u = Slice(UInt64).new(n)
 
-        Track2Int64Kernels.i64_cmp_choose(dst_i, a_i, b_i, yes_i, no_i, backend: be)
+        Int64Kernels.i64_cmp_choose(dst_i, a_i, b_i, yes_i, no_i, backend: be)
         dst_i.should eq(ref_cmp_i)
 
-        Track2Int64Kernels.u64_cmp_choose(dst_u, a_u, b_u, yes_u, no_u, backend: be)
+        Int64Kernels.u64_cmp_choose(dst_u, a_u, b_u, yes_u, no_u, backend: be)
         dst_u.should eq(ref_cmp_u)
 
-        Track2Int64Kernels.u64_cmp_lt_reuse_a(dst_u, a_u, b_u, backend: be)
+        Int64Kernels.u64_cmp_lt_reuse_a(dst_u, a_u, b_u, backend: be)
         dst_u.should eq(ref_lt_ra)
 
-        Track2Int64Kernels.i64_minmax_clamp(dst_i, a_i, b_i, lo_i, hi_i, backend: be)
+        Int64Kernels.i64_minmax_clamp(dst_i, a_i, b_i, lo_i, hi_i, backend: be)
         dst_i.should eq(ref_mm_i)
 
-        Track2Int64Kernels.u64_minmax_clamp(dst_u, a_u, b_u, lo_u, hi_u, backend: be)
+        Int64Kernels.u64_minmax_clamp(dst_u, a_u, b_u, lo_u, hi_u, backend: be)
         dst_u.should eq(ref_mm_u)
 
-        Track2Int64Kernels.u64_between_and_param(dst_u, a_u, lo_u, hi_u, backend: be)
+        Int64Kernels.u64_between_and_param(dst_u, a_u, lo_u, hi_u, backend: be)
         dst_u.should eq(ref_bp_u)
       end
     end
@@ -590,35 +590,35 @@ describe "Int64 / UInt64 kernel compiler and family lanes" do
       lo_u = 0x8000_0000_u64
       hi_u = 0x8000_0000_0000_0001_u64
 
-      ref_cnt_i = Track2Int64Kernels.i64_between_count(a_i, lo_i, hi_i, backend: SIMD::Backend::Scalar)
-      ref_cnt_u = Track2Int64Kernels.u64_between_count(a_u, lo_u, hi_u, backend: SIMD::Backend::Scalar)
-      ref_first_i = Track2Int64Kernels.i64_first_match(a_i, lo_i, hi_i, backend: SIMD::Backend::Scalar)
-      ref_any_u = Track2Int64Kernels.u64_any_match(a_u, lo_u, hi_u, backend: SIMD::Backend::Scalar)
-      ref_all_i = Track2Int64Kernels.i64_all_match(a_i, Int64::MIN, Int64::MAX, backend: SIMD::Backend::Scalar)
-      ref_all_i_f = Track2Int64Kernels.i64_all_match(a_i, lo_i, hi_i, backend: SIMD::Backend::Scalar)
-      ref_sum_i = Track2Int64Kernels.i64_sum_wrap(a_i, backend: SIMD::Backend::Scalar)
-      ref_sum_u = Track2Int64Kernels.u64_sum_wrap(a_u, backend: SIMD::Backend::Scalar)
-      ref_min_i = Track2Int64Kernels.i64_min_reduce(a_i, backend: SIMD::Backend::Scalar)
-      ref_max_i = Track2Int64Kernels.i64_max_reduce(a_i, backend: SIMD::Backend::Scalar)
-      ref_min_u = Track2Int64Kernels.u64_min_reduce(a_u, backend: SIMD::Backend::Scalar)
-      ref_max_u = Track2Int64Kernels.u64_max_reduce(a_u, backend: SIMD::Backend::Scalar)
-      ref_min_p = Track2Int64Kernels.u64_min_reduce_param(a_u, 0x8000_0000_0000_0007_u64, backend: SIMD::Backend::Scalar)
+      ref_cnt_i = Int64Kernels.i64_between_count(a_i, lo_i, hi_i, backend: SIMD::Backend::Scalar)
+      ref_cnt_u = Int64Kernels.u64_between_count(a_u, lo_u, hi_u, backend: SIMD::Backend::Scalar)
+      ref_first_i = Int64Kernels.i64_first_match(a_i, lo_i, hi_i, backend: SIMD::Backend::Scalar)
+      ref_any_u = Int64Kernels.u64_any_match(a_u, lo_u, hi_u, backend: SIMD::Backend::Scalar)
+      ref_all_i = Int64Kernels.i64_all_match(a_i, Int64::MIN, Int64::MAX, backend: SIMD::Backend::Scalar)
+      ref_all_i_f = Int64Kernels.i64_all_match(a_i, lo_i, hi_i, backend: SIMD::Backend::Scalar)
+      ref_sum_i = Int64Kernels.i64_sum_wrap(a_i, backend: SIMD::Backend::Scalar)
+      ref_sum_u = Int64Kernels.u64_sum_wrap(a_u, backend: SIMD::Backend::Scalar)
+      ref_min_i = Int64Kernels.i64_min_reduce(a_i, backend: SIMD::Backend::Scalar)
+      ref_max_i = Int64Kernels.i64_max_reduce(a_i, backend: SIMD::Backend::Scalar)
+      ref_min_u = Int64Kernels.u64_min_reduce(a_u, backend: SIMD::Backend::Scalar)
+      ref_max_u = Int64Kernels.u64_max_reduce(a_u, backend: SIMD::Backend::Scalar)
+      ref_min_p = Int64Kernels.u64_min_reduce_param(a_u, 0x8000_0000_0000_0007_u64, backend: SIMD::Backend::Scalar)
 
       backends.each do |be|
         next if be.scalar?
-        Track2Int64Kernels.i64_between_count(a_i, lo_i, hi_i, backend: be).should eq(ref_cnt_i)
-        Track2Int64Kernels.u64_between_count(a_u, lo_u, hi_u, backend: be).should eq(ref_cnt_u)
-        Track2Int64Kernels.i64_first_match(a_i, lo_i, hi_i, backend: be).should eq(ref_first_i)
-        Track2Int64Kernels.u64_any_match(a_u, lo_u, hi_u, backend: be).should eq(ref_any_u)
-        Track2Int64Kernels.i64_all_match(a_i, Int64::MIN, Int64::MAX, backend: be).should eq(ref_all_i)
-        Track2Int64Kernels.i64_all_match(a_i, lo_i, hi_i, backend: be).should eq(ref_all_i_f)
-        Track2Int64Kernels.i64_sum_wrap(a_i, backend: be).should eq(ref_sum_i)
-        Track2Int64Kernels.u64_sum_wrap(a_u, backend: be).should eq(ref_sum_u)
-        Track2Int64Kernels.i64_min_reduce(a_i, backend: be).should eq(ref_min_i)
-        Track2Int64Kernels.i64_max_reduce(a_i, backend: be).should eq(ref_max_i)
-        Track2Int64Kernels.u64_min_reduce(a_u, backend: be).should eq(ref_min_u)
-        Track2Int64Kernels.u64_max_reduce(a_u, backend: be).should eq(ref_max_u)
-        Track2Int64Kernels.u64_min_reduce_param(a_u, 0x8000_0000_0000_0007_u64, backend: be).should eq(ref_min_p)
+        Int64Kernels.i64_between_count(a_i, lo_i, hi_i, backend: be).should eq(ref_cnt_i)
+        Int64Kernels.u64_between_count(a_u, lo_u, hi_u, backend: be).should eq(ref_cnt_u)
+        Int64Kernels.i64_first_match(a_i, lo_i, hi_i, backend: be).should eq(ref_first_i)
+        Int64Kernels.u64_any_match(a_u, lo_u, hi_u, backend: be).should eq(ref_any_u)
+        Int64Kernels.i64_all_match(a_i, Int64::MIN, Int64::MAX, backend: be).should eq(ref_all_i)
+        Int64Kernels.i64_all_match(a_i, lo_i, hi_i, backend: be).should eq(ref_all_i_f)
+        Int64Kernels.i64_sum_wrap(a_i, backend: be).should eq(ref_sum_i)
+        Int64Kernels.u64_sum_wrap(a_u, backend: be).should eq(ref_sum_u)
+        Int64Kernels.i64_min_reduce(a_i, backend: be).should eq(ref_min_i)
+        Int64Kernels.i64_max_reduce(a_i, backend: be).should eq(ref_max_i)
+        Int64Kernels.u64_min_reduce(a_u, backend: be).should eq(ref_min_u)
+        Int64Kernels.u64_max_reduce(a_u, backend: be).should eq(ref_max_u)
+        Int64Kernels.u64_min_reduce_param(a_u, 0x8000_0000_0000_0007_u64, backend: be).should eq(ref_min_p)
       end
     end
   end
@@ -656,49 +656,49 @@ describe "Int64 / UInt64 kernel compiler and family lanes" do
         if SIMD::CPU.supported?(SIMD::Backend::SSE2)
           dst_i = Slice(Int64).new(n)
           dst_u = Slice(UInt64).new(n)
-          Track2Int64Kernels.direct_i64_all_sse2(dst_i, a_i, b_i, lo_i, hi_i)
+          Int64Kernels.direct_i64_all_sse2(dst_i, a_i, b_i, lo_i, hi_i)
           dst_i.should eq(ref_i)
-          Track2Int64Kernels.direct_u64_all_sse2(dst_u, a_u, b_u, lo_u, hi_u)
+          Int64Kernels.direct_u64_all_sse2(dst_u, a_u, b_u, lo_u, hi_u)
           dst_u.should eq(ref_u)
-          Track2Int64Kernels.direct_u64_min_sse2(a_u).should eq(ref_min_u)
-          Track2Int64Kernels.direct_i64_max_sse2(a_i).should eq(ref_max_i)
+          Int64Kernels.direct_u64_min_sse2(a_u).should eq(ref_min_u)
+          Int64Kernels.direct_i64_max_sse2(a_i).should eq(ref_max_i)
         end
 
         if SIMD::CPU.sse41?
           dst_i = Slice(Int64).new(n)
           dst_u = Slice(UInt64).new(n)
-          Track2Int64Kernels.direct_i64_all_sse41(dst_i, a_i, b_i, lo_i, hi_i)
+          Int64Kernels.direct_i64_all_sse41(dst_i, a_i, b_i, lo_i, hi_i)
           dst_i.should eq(ref_i)
-          Track2Int64Kernels.direct_u64_all_sse41(dst_u, a_u, b_u, lo_u, hi_u)
+          Int64Kernels.direct_u64_all_sse41(dst_u, a_u, b_u, lo_u, hi_u)
           dst_u.should eq(ref_u)
-          Track2Int64Kernels.direct_u64_min_sse41(a_u).should eq(ref_min_u)
-          Track2Int64Kernels.direct_i64_max_sse41(a_i).should eq(ref_max_i)
+          Int64Kernels.direct_u64_min_sse41(a_u).should eq(ref_min_u)
+          Int64Kernels.direct_i64_max_sse41(a_i).should eq(ref_max_i)
         end
 
         if SIMD::CPU.supported?(SIMD::Backend::AVX2)
           dst_i = Slice(Int64).new(n)
           dst_u = Slice(UInt64).new(n)
-          Track2Int64Kernels.direct_i64_all_avx2(dst_i, a_i, b_i, lo_i, hi_i)
+          Int64Kernels.direct_i64_all_avx2(dst_i, a_i, b_i, lo_i, hi_i)
           dst_i.should eq(ref_i)
-          Track2Int64Kernels.direct_u64_all_avx2(dst_u, a_u, b_u, lo_u, hi_u)
+          Int64Kernels.direct_u64_all_avx2(dst_u, a_u, b_u, lo_u, hi_u)
           dst_u.should eq(ref_u)
-          Track2Int64Kernels.direct_u64_min_avx2(a_u).should eq(ref_min_u)
-          Track2Int64Kernels.direct_i64_max_avx2(a_i).should eq(ref_max_i)
+          Int64Kernels.direct_u64_min_avx2(a_u).should eq(ref_min_u)
+          Int64Kernels.direct_i64_max_avx2(a_i).should eq(ref_max_i)
         end
 
         if SIMD::CPU.avx512?
           dst_i = Slice(Int64).new(n)
           dst_u = Slice(UInt64).new(n)
-          Track2Int64Kernels.direct_i64_all_avx512(dst_i, a_i, b_i, lo_i, hi_i)
+          Int64Kernels.direct_i64_all_avx512(dst_i, a_i, b_i, lo_i, hi_i)
           dst_i.should eq(ref_i)
-          Track2Int64Kernels.direct_u64_all_avx512(dst_u, a_u, b_u, lo_u, hi_u)
+          Int64Kernels.direct_u64_all_avx512(dst_u, a_u, b_u, lo_u, hi_u)
           dst_u.should eq(ref_u)
-          Track2Int64Kernels.direct_u64_min_avx512(a_u).should eq(ref_min_u)
-          Track2Int64Kernels.direct_i64_max_avx512(a_i).should eq(ref_max_i)
+          Int64Kernels.direct_u64_min_avx512(a_u).should eq(ref_min_u)
+          Int64Kernels.direct_i64_max_avx512(a_i).should eq(ref_max_i)
 
           if SIMD::CPU.avx512_popcnt?
             dst_p = Slice(UInt64).new(n)
-            Track2Int64Kernels.direct_u64_vpopcnt_avx512(dst_p, a_u)
+            Int64Kernels.direct_u64_vpopcnt_avx512(dst_p, a_u)
             dst_p.should eq(Slice(UInt64).new(n) { |i| a_u[i].popcount.to_u64! })
           end
         end
@@ -718,80 +718,80 @@ describe "Int64 / UInt64 kernel compiler and family lanes" do
 
       backends.each do |be|
         dst.fill(0xDEAD_u64)
-        Track2Int64Kernels.u64_self_cmp_lt(dst, input, backend: be)
+        Int64Kernels.u64_self_cmp_lt(dst, input, backend: be)
         dst.should eq(zeros)
 
         dst.fill(0xDEAD_u64)
-        Track2Int64Kernels.u64_self_cmp_gt(dst, input, backend: be)
+        Int64Kernels.u64_self_cmp_gt(dst, input, backend: be)
         dst.should eq(zeros)
 
         dst.fill(0xDEAD_u64)
-        Track2Int64Kernels.u64_self_cmp_le(dst, input, backend: be)
+        Int64Kernels.u64_self_cmp_le(dst, input, backend: be)
         dst.should eq(ones)
 
         dst.fill(0xDEAD_u64)
-        Track2Int64Kernels.u64_self_cmp_ge(dst, input, backend: be)
+        Int64Kernels.u64_self_cmp_ge(dst, input, backend: be)
         dst.should eq(ones)
       end
 
       {% if flag?(:x86_64) %}
         if SIMD::CPU.supported?(SIMD::Backend::SSE2)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_lt_sse2(dst, input)
+          Int64Kernels.direct_u64_self_cmp_lt_sse2(dst, input)
           dst.should eq(zeros)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_gt_sse2(dst, input)
+          Int64Kernels.direct_u64_self_cmp_gt_sse2(dst, input)
           dst.should eq(zeros)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_le_sse2(dst, input)
+          Int64Kernels.direct_u64_self_cmp_le_sse2(dst, input)
           dst.should eq(ones)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_ge_sse2(dst, input)
+          Int64Kernels.direct_u64_self_cmp_ge_sse2(dst, input)
           dst.should eq(ones)
         end
 
         if SIMD::CPU.sse41?
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_lt_sse41(dst, input)
+          Int64Kernels.direct_u64_self_cmp_lt_sse41(dst, input)
           dst.should eq(zeros)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_gt_sse41(dst, input)
+          Int64Kernels.direct_u64_self_cmp_gt_sse41(dst, input)
           dst.should eq(zeros)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_le_sse41(dst, input)
+          Int64Kernels.direct_u64_self_cmp_le_sse41(dst, input)
           dst.should eq(ones)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_ge_sse41(dst, input)
+          Int64Kernels.direct_u64_self_cmp_ge_sse41(dst, input)
           dst.should eq(ones)
         end
 
         if SIMD::CPU.supported?(SIMD::Backend::AVX2)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_lt_avx2(dst, input)
+          Int64Kernels.direct_u64_self_cmp_lt_avx2(dst, input)
           dst.should eq(zeros)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_gt_avx2(dst, input)
+          Int64Kernels.direct_u64_self_cmp_gt_avx2(dst, input)
           dst.should eq(zeros)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_le_avx2(dst, input)
+          Int64Kernels.direct_u64_self_cmp_le_avx2(dst, input)
           dst.should eq(ones)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_ge_avx2(dst, input)
+          Int64Kernels.direct_u64_self_cmp_ge_avx2(dst, input)
           dst.should eq(ones)
         end
 
         if SIMD::CPU.avx512?
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_lt_avx512(dst, input)
+          Int64Kernels.direct_u64_self_cmp_lt_avx512(dst, input)
           dst.should eq(zeros)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_gt_avx512(dst, input)
+          Int64Kernels.direct_u64_self_cmp_gt_avx512(dst, input)
           dst.should eq(zeros)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_le_avx512(dst, input)
+          Int64Kernels.direct_u64_self_cmp_le_avx512(dst, input)
           dst.should eq(ones)
           dst.fill(0xDEAD_u64)
-          Track2Int64Kernels.direct_u64_self_cmp_ge_avx512(dst, input)
+          Int64Kernels.direct_u64_self_cmp_ge_avx512(dst, input)
           dst.should eq(ones)
         end
       {% end %}
@@ -816,8 +816,8 @@ describe "Int64 / UInt64 kernel compiler and family lanes" do
 
       cases.each do |tag, dst_t, elem_t, body_expr, expected_err|
         params_decl = (tag == "dot_widen" || tag == "sum_widen") ? "{input: Slice(#{elem_t})}" : "{dst: #{dst_t}, input: Slice(#{elem_t})}"
-        code, err = Track2Int64Probe.compile_fail(tag, <<-CR)
-          module Track2Reject_#{tag}
+        code, err = Int64Probe.compile_fail(tag, <<-CR)
+          module BitOpsReject_#{tag}
             SIMD::KernelCompiler.compile :k, #{isa_sym},
               params: #{params_decl},
               element_type: #{elem_t} do

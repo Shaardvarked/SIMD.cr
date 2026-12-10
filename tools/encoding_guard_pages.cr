@@ -13,7 +13,7 @@ require "../src/simd"
   require "c/sys/mman"
   require "c/unistd"
 
-  module Track3Guard
+  module EncodingGuard
     PAGE = LibC.sysconf(LibC::SC_PAGESIZE).to_i
 
     struct GuardArena
@@ -444,13 +444,13 @@ require "../src/simd"
   end
 
   if ARGV == ["--negative-read"]
-    Track3Guard.must_fault(:read)
+    EncodingGuard.must_fault(:read)
   elsif ARGV == ["--negative-left"]
-    Track3Guard.must_fault(:left)
+    EncodingGuard.must_fault(:left)
   elsif ARGV == ["--negative-write"]
-    Track3Guard.must_fault(:write)
+    EncodingGuard.must_fault(:write)
   elsif ARGV.empty?
-    Track3Guard.run
+    EncodingGuard.run
   else
     abort "Usage: encoding_guard_pages [--negative-read | --negative-left | --negative-write]"
   end

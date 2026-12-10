@@ -12,7 +12,7 @@ require "./support/guard_page"
 # the end are extreme values, and must not write past any destination.
 # zmm0-zmm31 and k1-k7 (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) are
 # set to all-ones before each call.
-module R66Kernels
+module DeintKernels
   macro g(name, params, element_type, &block)
     {% for isa in [:sse41, :avx2, :avx512] %}
       SIMD::KernelCompiler.compile :{{name.id}}_{{isa.id}}, {{isa}}, params: {{params}}, element_type: {{element_type}} do
@@ -108,7 +108,7 @@ module R66Kernels
 end
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r66_rgb, params: {dst: Bytes, dst_g: Bytes, dst_b: Bytes, input: Bytes}, element_type: UInt8 do
+  SIMD::KernelCompiler.compile_family :deint_rgb, params: {dst: Bytes, dst_g: Bytes, dst_b: Bytes, input: Bytes}, element_type: UInt8 do
     r = load_lane(:input, 0, 3)
     g = load_lane(:input, 1, 3)
     b = load_lane(:input, 2, 3)
@@ -116,21 +116,21 @@ module SIMD::X86::GeneratedFamily
     store(:dst_g, g)
     store(:dst_b, b)
   end
-  SIMD::KernelCompiler.compile_family :r66_mix, params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16 do
+  SIMD::KernelCompiler.compile_family :deint_mix, params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16 do
     a = load(:input)
     b = load_lane(:src_b, 3, 4)
     s = add_wrap(a, b)
     store(:dst, s)
   end
   # A byte dot product of interleaved pairs (also gets VNNI kernels).
-  SIMD::KernelCompiler.compile_family :r66_dot, params: {input: Bytes}, element_type: UInt8 do
+  SIMD::KernelCompiler.compile_family :deint_dot, params: {input: Bytes}, element_type: UInt8 do
     a = load_lane(:input, 0, 2)
     b = load_lane(:input, 1, 2)
     dot_widen(a, b)
   end
 end
 
-module R66
+module DeintSpec
   PAD     = 80
   LENGTHS = (0..300).to_a + [511, 512, 513, 1023, 4097]
 
@@ -175,26 +175,26 @@ end
 private macro lanes(name, dests, sources)
   it "{{name.id}} matches the scalar projection and writes nothing past its destinations" do
     rng = Random.new(66)
-    R66::LENGTHS.each do |n|
+    DeintSpec::LENGTHS.each do |n|
       {0, 1, 3}.each do |off|
         (0..4).each do |kind|
           {% for s, i in sources %}
-            s{{i}} = R66.buf({{s[0]}}, kind, n * {{s[1]}}, off, rng, {{i}}.odd?)
+            s{{i}} = DeintSpec.buf({{s[0]}}, kind, n * {{s[1]}}, off, rng, {{i}}.odd?)
           {% end %}
           {% for t, i in dests %}
-            w{{i}} = R66.dest({{t}}, n, {{i * 13 + 5}})
+            w{{i}} = DeintSpec.dest({{t}}, n, {{i * 13 + 5}})
           {% end %}
-          want = R66Kernels.{{name.id}}_ref({% for t, i in dests %}w{{i}}[0, n], {% end %}{% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
-          R66.isas.each do |isa|
+          want = DeintKernels.{{name.id}}_ref({% for t, i in dests %}w{{i}}[0, n], {% end %}{% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
+          DeintSpec.isas.each do |isa|
             {% for t, i in dests %}
-              g{{i}} = R66.dest({{t}}, n, {{i * 13 + 5}})
+              g{{i}} = DeintSpec.dest({{t}}, n, {{i * 13 + 5}})
             {% end %}
             SIMDTestSupport.poison_for_cpu
             got = case isa
                   {% for isa in %w(sse41 avx2 avx512) %}
-                    when {{isa}} then R66Kernels.{{name.id}}_{{isa.id}}({% for t, i in dests %}g{{i}}[0, n], {% end %}{% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
+                    when {{isa}} then DeintKernels.{{name.id}}_{{isa.id}}({% for t, i in dests %}g{{i}}[0, n], {% end %}{% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
                   {% end %}
-                  else R66Kernels.{{name.id}}_avx512m({% for t, i in dests %}g{{i}}[0, n], {% end %}{% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
+                  else DeintKernels.{{name.id}}_avx512m({% for t, i in dests %}g{{i}}[0, n], {% end %}{% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
                   end
             got.should eq(want), "{{name.id}} result #{isa} n=#{n} off=#{off} kind=#{kind}"
             {% for t, i in dests %}
@@ -220,7 +220,7 @@ end
     lanes :dotlanes, [] of Nil, [{Int32, 2}]
 
     it "reads and writes nothing past sources and destinations that end at an inaccessible page" do
-      ends = Array.new(5) { R66.guarded }
+      ends = Array.new(5) { DeintSpec.guarded }
       rng = Random.new(662)
       (1..200).each do |n|
         inp = Bytes.new(ends[0] - 3 * n, 3 * n)
@@ -228,24 +228,24 @@ end
         q = Slice(Int16).new((ends[4] - 4 * n).as(Int16*), 2 * n)
         q.each_index { |i| q[i] = rng.rand(65536).to_u16!.to_i16! }
         wr = Bytes.new(n); wg = Bytes.new(n); wb = Bytes.new(n)
-        R66Kernels.rgb_ref(wr, wg, wb, inp)
+        DeintKernels.rgb_ref(wr, wg, wb, inp)
         wi = Slice(Int16).new(n); wq = Slice(Int16).new(n); wd = Slice(Int16).new(n)
-        R66Kernels.iq_ref(wi, wq, wd, q)
-        R66.isas.each do |isa|
+        DeintKernels.iq_ref(wi, wq, wd, q)
+        DeintSpec.isas.each do |isa|
           r = Bytes.new(ends[1] - n, n); g = Bytes.new(ends[2] - n, n); b = Bytes.new(ends[3] - n, n)
           case isa
-          when "sse41"  then R66Kernels.rgb_sse41(r, g, b, inp)
-          when "avx2"   then R66Kernels.rgb_avx2(r, g, b, inp)
-          when "avx512" then R66Kernels.rgb_avx512(r, g, b, inp)
-          else               R66Kernels.rgb_avx512m(r, g, b, inp)
+          when "sse41"  then DeintKernels.rgb_sse41(r, g, b, inp)
+          when "avx2"   then DeintKernels.rgb_avx2(r, g, b, inp)
+          when "avx512" then DeintKernels.rgb_avx512(r, g, b, inp)
+          else               DeintKernels.rgb_avx512m(r, g, b, inp)
           end
           {r, g, b}.should eq({wr, wg, wb}), "rgb #{isa} n=#{n}"
           i = Slice(Int16).new((ends[1] - 2 * n).as(Int16*), n); qq = Slice(Int16).new((ends[2] - 2 * n).as(Int16*), n); d = Slice(Int16).new((ends[3] - 2 * n).as(Int16*), n)
           case isa
-          when "sse41"  then R66Kernels.iq_sse41(i, qq, d, q)
-          when "avx2"   then R66Kernels.iq_avx2(i, qq, d, q)
-          when "avx512" then R66Kernels.iq_avx512(i, qq, d, q)
-          else               R66Kernels.iq_avx512m(i, qq, d, q)
+          when "sse41"  then DeintKernels.iq_sse41(i, qq, d, q)
+          when "avx2"   then DeintKernels.iq_avx2(i, qq, d, q)
+          when "avx512" then DeintKernels.iq_avx512(i, qq, d, q)
+          else               DeintKernels.iq_avx512m(i, qq, d, q)
           end
           {i, qq, d}.should eq({wi, wq, wd}), "iq #{isa} n=#{n}"
         end
@@ -255,7 +255,7 @@ end
     it "the scalar projection reads lane l of element i at i * lanes + l" do
       inp = Bytes.new(12) { |i| i.to_u8 }
       r = Bytes.new(4); g = Bytes.new(4); b = Bytes.new(4)
-      R66Kernels.rgb_ref(r, g, b, inp)
+      DeintKernels.rgb_ref(r, g, b, inp)
       {r, g, b}.should eq({Bytes[0, 3, 6, 9], Bytes[1, 4, 7, 10], Bytes[2, 5, 8, 11]})
     end
   end
@@ -269,24 +269,24 @@ describe "deinterleaving families" do
     backends << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
     gen = SIMD::X86::GeneratedFamily
     ((0..200).to_a + [1000, 4097, 70000]).each do |n|
-      b3 = R66.buf(UInt8, n.odd? ? 3 : 0, 3 * n, 1, rng, true)
-      u16 = R66.buf(UInt16, 0, n, 0, rng, false)
-      u16x4 = R66.buf(UInt16, n % 3 == 0 ? 3 : 0, 4 * n, 2, rng, true)
-      b2 = R66.buf(UInt8, n % 5 == 0 ? 2 : 0, 2 * n, 1, rng, false)
+      b3 = DeintSpec.buf(UInt8, n.odd? ? 3 : 0, 3 * n, 1, rng, true)
+      u16 = DeintSpec.buf(UInt16, 0, n, 0, rng, false)
+      u16x4 = DeintSpec.buf(UInt16, n % 3 == 0 ? 3 : 0, 4 * n, 2, rng, true)
+      b2 = DeintSpec.buf(UInt8, n % 5 == 0 ? 2 : 0, 2 * n, 1, rng, false)
       wr = Bytes.new(n); wg = Bytes.new(n); wb = Bytes.new(n)
-      gen.r66_rgb(wr, wg, wb, b3, backend: SIMD::Backend::Scalar)
+      gen.deint_rgb(wr, wg, wb, b3, backend: SIMD::Backend::Scalar)
       wm = Slice(UInt16).new(n)
-      gen.r66_mix(wm, u16, u16x4, backend: SIMD::Backend::Scalar)
-      wd = gen.r66_dot(b2, backend: SIMD::Backend::Scalar)
+      gen.deint_mix(wm, u16, u16x4, backend: SIMD::Backend::Scalar)
+      wd = gen.deint_dot(b2, backend: SIMD::Backend::Scalar)
       backends.each do |be|
         SIMDTestSupport.poison_for_cpu
         gr = Bytes.new(n); gg = Bytes.new(n); gb = Bytes.new(n)
-        gen.r66_rgb(gr, gg, gb, b3, backend: be)
+        gen.deint_rgb(gr, gg, gb, b3, backend: be)
         {gr, gg, gb}.should eq({wr, wg, wb}), "rgb #{be} n=#{n}"
         gm = Slice(UInt16).new(n)
-        gen.r66_mix(gm, u16, u16x4, backend: be)
+        gen.deint_mix(gm, u16, u16x4, backend: be)
         gm.should eq(wm), "mix #{be} n=#{n}"
-        gen.r66_dot(b2, backend: be).should eq(wd), "dot #{be} n=#{n}"
+        gen.deint_dot(b2, backend: be).should eq(wd), "dot #{be} n=#{n}"
       end
     end
   end
@@ -300,7 +300,7 @@ describe "deinterleaving families" do
       want = Slice(UInt16).new(n) { |i| a[i] &+ q[4 * i + 3] }
       [SIMD::Backend::Auto, SIMD::Backend::Scalar].each do |be|
         x = a.dup
-        gen.r66_mix(x, x, q, backend: be)
+        gen.deint_mix(x, x, q, backend: be)
         x.should eq(want), "in place #{be} n=#{n}"
       end
     end
@@ -308,19 +308,19 @@ describe "deinterleaving families" do
 
   it "rejects lengths that do not fit the interleave and destinations over an interleaved source" do
     gen = SIMD::X86::GeneratedFamily
-    expect_raises(ArgumentError, /not a multiple of its lane count/) { gen.r66_rgb(Bytes.new(3), Bytes.new(3), Bytes.new(3), Bytes.new(10)) }
-    expect_raises(ArgumentError, /destination length mismatch/) { gen.r66_rgb(Bytes.new(3), Bytes.new(4), Bytes.new(3), Bytes.new(9)) }
-    expect_raises(ArgumentError, /source length mismatch/) { gen.r66_mix(Slice(UInt16).new(4), Slice(UInt16).new(4), Slice(UInt16).new(15)) }
-    expect_raises(ArgumentError, /not a multiple of its lane count/) { gen.r66_dot(Bytes.new(7)) }
+    expect_raises(ArgumentError, /not a multiple of its lane count/) { gen.deint_rgb(Bytes.new(3), Bytes.new(3), Bytes.new(3), Bytes.new(10)) }
+    expect_raises(ArgumentError, /destination length mismatch/) { gen.deint_rgb(Bytes.new(3), Bytes.new(4), Bytes.new(3), Bytes.new(9)) }
+    expect_raises(ArgumentError, /source length mismatch/) { gen.deint_mix(Slice(UInt16).new(4), Slice(UInt16).new(4), Slice(UInt16).new(15)) }
+    expect_raises(ArgumentError, /not a multiple of its lane count/) { gen.deint_dot(Bytes.new(7)) }
     buf = Bytes.new(30)
-    expect_raises(ArgumentError, /overlaps an interleaved source/) { gen.r66_rgb(buf[0, 10], Bytes.new(10), Bytes.new(10), buf) }
-    expect_raises(ArgumentError, /overlaps an interleaved source/) { gen.r66_rgb(Bytes.new(10), Bytes.new(10), buf[20, 10], buf) }
+    expect_raises(ArgumentError, /overlaps an interleaved source/) { gen.deint_rgb(buf[0, 10], Bytes.new(10), Bytes.new(10), buf) }
+    expect_raises(ArgumentError, /overlaps an interleaved source/) { gen.deint_rgb(Bytes.new(10), Bytes.new(10), buf[20, 10], buf) }
     q = Slice(UInt16).new(16)
-    expect_raises(ArgumentError, /overlaps an interleaved source/) { gen.r66_mix(q[0, 4], Slice(UInt16).new(4), q) }
+    expect_raises(ArgumentError, /overlaps an interleaved source/) { gen.deint_mix(q[0, 4], Slice(UInt16).new(4), q) }
     d = Bytes.new(10)
-    expect_raises(ArgumentError, /destinations overlap/) { gen.r66_rgb(d, d, Bytes.new(10), Bytes.new(30)) }
-    expect_raises(ArgumentError, /read-only/) { gen.r66_rgb(Bytes.new(2), Bytes.new(2, read_only: true), Bytes.new(2), Bytes.new(6)) }
+    expect_raises(ArgumentError, /destinations overlap/) { gen.deint_rgb(d, d, Bytes.new(10), Bytes.new(30)) }
+    expect_raises(ArgumentError, /read-only/) { gen.deint_rgb(Bytes.new(2), Bytes.new(2, read_only: true), Bytes.new(2), Bytes.new(6)) }
     a = Slice(UInt16).new(8)
-    expect_raises(ArgumentError, /partial overlap/) { gen.r66_mix(a[0, 4], a[2, 4], Slice(UInt16).new(16)) }
+    expect_raises(ArgumentError, /partial overlap/) { gen.deint_mix(a[0, 4], a[2, 4], Slice(UInt16).new(16)) }
   end
 end

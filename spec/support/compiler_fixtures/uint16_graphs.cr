@@ -2,7 +2,7 @@
 # as the byte graphs. Bounds in params: order, not graph order, define the call ABI.
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
-    SIMD::KernelCompiler.compile :r09_word_union, {{isa}},
+    SIMD::KernelCompiler.compile :u16_word_union, {{isa}},
       params: {dst: Slice(UInt16), input: Slice(UInt16), low_a: UInt16, high_a: UInt16,
                low_b: UInt16, high_b: UInt16, unused: UInt16, yes: Slice(UInt16), no: Slice(UInt16)},
       element_type: UInt16 do
@@ -15,7 +15,7 @@
       first_match(accepted)
     end
 
-    SIMD::KernelCompiler.compile :r09_word_union_reordered, {{isa}},
+    SIMD::KernelCompiler.compile :u16_word_union_reordered, {{isa}},
       params: {dst: Slice(UInt16), input: Slice(UInt16), low_a: UInt16, high_a: UInt16,
                low_b: UInt16, high_b: UInt16, unused: UInt16, yes: Slice(UInt16), no: Slice(UInt16)},
       element_type: UInt16 do
@@ -29,7 +29,7 @@
       first_match(accepted)
     end
 
-    SIMD::KernelCompiler.compile :r09_word_arithmetic, {{isa}},
+    SIMD::KernelCompiler.compile :u16_word_arithmetic, {{isa}},
       params: {dst: Slice(UInt16), input: Slice(UInt16), low_a: UInt16, high_a: UInt16,
                low_b: UInt16, high_b: UInt16, unused: UInt16, yes: Slice(UInt16), no: Slice(UInt16)},
       element_type: UInt16 do
@@ -44,7 +44,7 @@
       first_match(accepted)
     end
 
-    SIMD::KernelCompiler.compile :r09_word_and, {{isa}},
+    SIMD::KernelCompiler.compile :u16_word_and, {{isa}},
       params: {dst: Slice(UInt16), input: Slice(UInt16), low_a: UInt16, high_a: UInt16,
                low_b: UInt16, high_b: UInt16, yes: Slice(UInt16), no: Slice(UInt16)},
       element_type: UInt16 do
@@ -57,7 +57,7 @@
       first_match(accepted)
     end
 
-    SIMD::KernelCompiler.compile :r09_word_xor, {{isa}},
+    SIMD::KernelCompiler.compile :u16_word_xor, {{isa}},
       params: {dst: Slice(UInt16), input: Slice(UInt16), low_a: UInt16, high_a: UInt16,
                low_b: UInt16, high_b: UInt16, yes: Slice(UInt16), no: Slice(UInt16)},
       element_type: UInt16 do
@@ -70,7 +70,7 @@
       first_match(accepted)
     end
 
-    SIMD::KernelCompiler.compile :r09_byte_add, {{isa}},
+    SIMD::KernelCompiler.compile :u16_byte_add, {{isa}},
       params: {dst: Bytes, input: Bytes, low: UInt8, high: UInt8, yes: Bytes, no: Bytes} do
       values = load(:input)
       other = load(:yes)

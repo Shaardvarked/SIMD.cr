@@ -11,7 +11,7 @@ require "../src/simd/compiler"
 # elements past the end match the search and are extreme values, so a read
 # past the end changes the result. The release gate also runs this file
 # with each SIMD_DISABLE_FEATURES mask, so every route's fallback is covered.
-module R59Families
+module RoutingFamilies
   SIMD::KernelCompiler.compile_family :count_u8, params: {input: Bytes, lo: UInt8, hi: UInt8} do
     x = load(:input)
     m = between(x, :lo, :hi)
@@ -96,68 +96,68 @@ module R59Families
   end
 end
 
-private R59_LENGTHS = (0..300).to_a + [383, 384, 385, 511, 512, 513, 1023, 4097]
+private ROUTING_LENGTHS = (0..300).to_a + [383, 384, 385, 511, 512, 513, 1023, 4097]
 
-private def r59_bytes(n, off, seed, past : UInt8)
+private def routing_bytes(n, off, seed, past : UInt8)
   rng = Random.new(seed)
   buf = Bytes.new(n + off + 64, past)
   n.times { |i| buf[off + i] = rng.rand(256).to_u8 }
   buf[off, n]
 end
 
-private def r59_slice(type : T.class, n, off, seed, past : T) forall T
+private def routing_slice(type : T.class, n, off, seed, past : T) forall T
   rng = Random.new(seed)
   buf = Slice(T).new(n + off + 32, past)
   n.times { |i| buf[off + i] = T.new!(rng.rand(UInt32::MAX).to_u32! &- (1_u32 << 31)) }
   buf[off, n]
 end
 
-private macro r59_check(call, *args)
+private macro routing_check(call, *args)
   ({{call}}({{args.splat}})).should eq({{call}}({{args.splat}}, backend: SIMD::Backend::Scalar))
 end
 
 describe "Auto routing" do
   it "matches the Scalar backend for searches at every length" do
-    R59_LENGTHS.each do |n|
+    ROUTING_LENGTHS.each do |n|
       4.times do |off|
         # The window 200-203 matches about 1 element in 64, the bytes past
         # the end always; a full-range window matches everything.
-        b = r59_bytes(n, off, n * 4 + off, 201_u8)
-        r59_check R59Families.count_u8, b, 200_u8, 203_u8
-        r59_check R59Families.first_u8, b, 200_u8, 203_u8
-        r59_check R59Families.any_u8, b, 200_u8, 203_u8
-        r59_check R59Families.all_u8, b, 0_u8, 255_u8
-        r59_check R59Families.all_u8, b, 1_u8, 255_u8
-        w = r59_slice(UInt16, n, off, n * 4 + off + 1, 40000_u16)
-        r59_check R59Families.count_u16, w, 39000_u16, 41000_u16
-        d = r59_slice(Int32, n, off, n * 4 + off + 2, 7)
-        r59_check R59Families.first_i32, d, 0, 50_000_000
+        b = routing_bytes(n, off, n * 4 + off, 201_u8)
+        routing_check RoutingFamilies.count_u8, b, 200_u8, 203_u8
+        routing_check RoutingFamilies.first_u8, b, 200_u8, 203_u8
+        routing_check RoutingFamilies.any_u8, b, 200_u8, 203_u8
+        routing_check RoutingFamilies.all_u8, b, 0_u8, 255_u8
+        routing_check RoutingFamilies.all_u8, b, 1_u8, 255_u8
+        w = routing_slice(UInt16, n, off, n * 4 + off + 1, 40000_u16)
+        routing_check RoutingFamilies.count_u16, w, 39000_u16, 41000_u16
+        d = routing_slice(Int32, n, off, n * 4 + off + 2, 7)
+        routing_check RoutingFamilies.first_i32, d, 0, 50_000_000
       end
     end
   end
 
   it "matches the Scalar backend for reductions and dots at every length" do
-    R59_LENGTHS.each do |n|
+    ROUTING_LENGTHS.each do |n|
       4.times do |off|
-        b = r59_bytes(n, off, n * 8 + off, 0_u8)
-        c = r59_bytes(n, off, n * 8 + off + 3, 255_u8)
+        b = routing_bytes(n, off, n * 8 + off, 0_u8)
+        c = routing_bytes(n, off, n * 8 + off + 3, 255_u8)
         s = Slice(Int8).new(c.to_unsafe.as(Int8*), n)
-        r59_check R59Families.sum_u8, c
-        r59_check R59Families.sum_i8, s
-        r59_check R59Families.min_u8, c
-        r59_check R59Families.max_i8, s
-        r59_check R59Families.dot_u8, b, c
-        r59_check R59Families.dot_u8_plain, c, c
-        r59_check R59Families.dot_mixed, c, s
-        w = r59_slice(UInt16, n, off, n * 8 + off + 5, 0_u16)
-        x = r59_slice(UInt16, n, off, n * 8 + off + 6, 65535_u16)
-        r59_check R59Families.sum_u16, x
-        r59_check R59Families.max_u16, w
-        h = r59_slice(Int16, n, off, n * 8 + off + 7, Int16::MIN)
-        r59_check R59Families.dot_i16, h, h
-        i = r59_slice(Int32, n, off, n * 8 + off + 9, Int32::MIN)
-        r59_check R59Families.sum_i32, i
-        r59_check R59Families.min_i32, i
+        routing_check RoutingFamilies.sum_u8, c
+        routing_check RoutingFamilies.sum_i8, s
+        routing_check RoutingFamilies.min_u8, c
+        routing_check RoutingFamilies.max_i8, s
+        routing_check RoutingFamilies.dot_u8, b, c
+        routing_check RoutingFamilies.dot_u8_plain, c, c
+        routing_check RoutingFamilies.dot_mixed, c, s
+        w = routing_slice(UInt16, n, off, n * 8 + off + 5, 0_u16)
+        x = routing_slice(UInt16, n, off, n * 8 + off + 6, 65535_u16)
+        routing_check RoutingFamilies.sum_u16, x
+        routing_check RoutingFamilies.max_u16, w
+        h = routing_slice(Int16, n, off, n * 8 + off + 7, Int16::MIN)
+        routing_check RoutingFamilies.dot_i16, h, h
+        i = routing_slice(Int32, n, off, n * 8 + off + 9, Int32::MIN)
+        routing_check RoutingFamilies.sum_i32, i
+        routing_check RoutingFamilies.min_i32, i
       end
     end
   end

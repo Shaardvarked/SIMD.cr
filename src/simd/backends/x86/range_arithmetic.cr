@@ -107,7 +107,7 @@ module SIMD::X86::AVX2
           return i if lp[i] > hp[i]
           i += 1
         end
-        raise "P09 bounds validation vector/scalar disagreement"
+        raise "range bounds validation vector/scalar disagreement"
       end
       while i < low.size
         return i if lp[i] > hp[i]
@@ -328,7 +328,7 @@ module SIMD::X86::SSE2
           return i if lp[i] > hp[i]
           i += 1
         end
-        raise "P09 SSE2 bounds validation vector/scalar disagreement"
+        raise "range SSE2 bounds validation vector/scalar disagreement"
       end
       while i < low.size
         return i if lp[i] > hp[i]

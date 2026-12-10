@@ -6,14 +6,14 @@ require "../src/simd/compiler"
 # the bias is removed once after the loop. Expected values come from an
 # independent Int128 oracle, never from a generated method.
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r39_dot_i16,
+  SIMD::KernelCompiler.compile_family :dot_bias_dot_i16,
     params: {input: Slice(Int16), src_other: Slice(Int16)}, element_type: Int16 do
     x = load(:input)
     y = load(:src_other)
     dot_widen(x, y)
   end
 
-  SIMD::KernelCompiler.compile_family :r39_square_i16,
+  SIMD::KernelCompiler.compile_family :dot_bias_square_i16,
     params: {input: Slice(Int16)}, element_type: Int16 do
     x = load(:input)
     dot_widen(x, x)
@@ -23,7 +23,7 @@ module SIMD::X86::GeneratedFamily
   # fallback at K = 12 and 14. Since
   # the exact register-pressure estimate, K = 12 takes the bias lowering too.
   {% for k in [10, 12, 14] %}
-    SIMD::KernelCompiler.compile_family :r39_p{{k}}_dot_i16,
+    SIMD::KernelCompiler.compile_family :dot_bias_p{{k}}_dot_i16,
       params: {input: Slice(Int16), src_other: Slice(Int16)}, element_type: Int16, fold_linear: false do
       x = load(:input)
       y = load(:src_other)
@@ -38,34 +38,34 @@ module SIMD::X86::GeneratedFamily
   {% end %}
 end
 
-private R39_BACKENDS = {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}
-private R39_LENGTHS  = (0..300).to_a + [383, 384, 385, 511, 512, 513, 1023, 1024, 1025, 4095, 4096, 4097]
+private DOT_BIAS_BACKENDS = {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}
+private DOT_BIAS_LENGTHS  = (0..300).to_a + [383, 384, 385, 511, 512, 513, 1023, 1024, 1025, 4095, 4096, 4097]
 
-private def r39_backends
-  R39_BACKENDS.reject { |b| b != SIMD::Backend::Scalar && b != SIMD::Backend::Auto && !SIMD::CPU.supported?(b) }
+private def dot_bias_backends
+  DOT_BIAS_BACKENDS.reject { |b| b != SIMD::Backend::Scalar && b != SIMD::Backend::Auto && !SIMD::CPU.supported?(b) }
 end
 
-private def r39_value(i : Int32, salt : Int64) : Int16
+private def dot_bias_value(i : Int32, salt : Int64) : Int16
   ((i.to_i64 &* 0x9e3779b97f4a7c15_u64.to_i64! &+ salt) ^ (i.to_i64 << 29)).to_i16!
 end
 
-private def r39_oracle(x : Enumerable(Int16), y : Enumerable(Int16)) : Int64
+private def dot_bias_oracle(x : Enumerable(Int16), y : Enumerable(Int16)) : Int64
   total = 0_i128
   x.zip(y) { |a, b| total += a.to_i128 * b.to_i128 }
   total.to_i64
 end
 
-private def r39_check(x : Slice(Int16), y : Slice(Int16))
-  expected = r39_oracle(x.to_a, y.to_a)
-  square = r39_oracle(x.to_a, x.to_a)
-  r39_backends.each do |backend|
-    SIMD::X86::GeneratedFamily.r39_dot_i16(x, y, backend: backend).should eq(expected)
-    SIMD::X86::GeneratedFamily.r39_square_i16(x, backend: backend).should eq(square)
+private def dot_bias_check(x : Slice(Int16), y : Slice(Int16))
+  expected = dot_bias_oracle(x.to_a, y.to_a)
+  square = dot_bias_oracle(x.to_a, x.to_a)
+  dot_bias_backends.each do |backend|
+    SIMD::X86::GeneratedFamily.dot_bias_dot_i16(x, y, backend: backend).should eq(expected)
+    SIMD::X86::GeneratedFamily.dot_bias_square_i16(x, backend: backend).should eq(square)
   end
 end
 
 # Per-element vectors of the K-vector pressure graph, in wrapping Int16.
-private def r39_pressure_pair(a : Int16, b : Int16, k : Int32) : {Int16, Int16}
+private def dot_bias_pressure_pair(a : Int16, b : Int16, k : Int32) : {Int16, Int16}
   v = [] of Int16
   (1..k).each do |i|
     previous = i == 1 ? a : v[-1]
@@ -80,20 +80,20 @@ end
 describe "Int16 dot_widen with biased pair sums" do
   it "returns Int64 zero for empty input on every backend" do
     empty = Slice(Int16).new(0)
-    r39_backends.each do |backend|
-      got = SIMD::X86::GeneratedFamily.r39_dot_i16(empty, empty, backend: backend)
+    dot_bias_backends.each do |backend|
+      got = SIMD::X86::GeneratedFamily.dot_bias_dot_i16(empty, empty, backend: backend)
       typeof(got).should eq(Int64)
       got.should eq(0_i64)
-      SIMD::X86::GeneratedFamily.r39_square_i16(empty, backend: backend).should eq(0_i64)
+      SIMD::X86::GeneratedFamily.dot_bias_square_i16(empty, backend: backend).should eq(0_i64)
     end
   end
 
   it "matches the oracle at every length to 300, larger boundaries and three offsets" do
-    R39_LENGTHS.each do |n|
-      xs = Slice(Int16).new(n + 3) { |i| r39_value(i, 0x3901_i64) }
-      ys = Slice(Int16).new(n + 3) { |i| r39_value(i, -0x2b7_i64) }
+    DOT_BIAS_LENGTHS.each do |n|
+      xs = Slice(Int16).new(n + 3) { |i| dot_bias_value(i, 0x3901_i64) }
+      ys = Slice(Int16).new(n + 3) { |i| dot_bias_value(i, -0x2b7_i64) }
       {0, 1, 3}.each do |offset|
-        r39_check(xs[offset, n], ys[3 - offset, n])
+        dot_bias_check(xs[offset, n], ys[3 - offset, n])
       end
     end
   end
@@ -107,23 +107,23 @@ describe "Int16 dot_widen with biased pair sums" do
         {Int16::MIN, Int16::MIN}, {Int16::MIN, Int16::MAX}, {Int16::MAX, Int16::MAX},
         {Int16::MAX, Int16::MIN}, {Int16::MIN, 0_i16}, {-1_i16, -1_i16},
       }.each do |a, b|
-        r39_check(Slice(Int16).new(n, a), Slice(Int16).new(n, b))
+        dot_bias_check(Slice(Int16).new(n, a), Slice(Int16).new(n, b))
       end
       alternating = Slice(Int16).new(n) { |i| i.even? ? Int16::MIN : Int16::MAX }
-      r39_check(alternating, alternating)
+      dot_bias_check(alternating, alternating)
       pairs = Slice(Int16).new(n) { |i| (i // 2).even? ? Int16::MIN : Int16::MAX }
-      r39_check(pairs, Slice(Int16).new(n, Int16::MIN))
+      dot_bias_check(pairs, Slice(Int16).new(n, Int16::MIN))
     end
   end
 
   it "places a 2^31 pair sum in every lane and tail position" do
     {300, 301}.each do |n|
       n.times do |position|
-        x = Slice(Int16).new(n) { |i| i == position ? Int16::MIN : r39_value(i, 7_i64) }
-        y = Slice(Int16).new(n) { |i| i == position ? Int16::MIN : r39_value(i, 11_i64) }
-        r39_check(x, y)
+        x = Slice(Int16).new(n) { |i| i == position ? Int16::MIN : dot_bias_value(i, 7_i64) }
+        y = Slice(Int16).new(n) { |i| i == position ? Int16::MIN : dot_bias_value(i, 11_i64) }
+        dot_bias_check(x, y)
         mixed = Slice(Int16).new(n) { |i| (i | 1) == (position | 1) ? Int16::MIN : Int16::MAX }
-        r39_check(mixed, mixed)
+        dot_bias_check(mixed, mixed)
       end
     end
   end
@@ -131,14 +131,14 @@ describe "Int16 dot_widen with biased pair sums" do
   it "stays correct with 10, 12 and 14 live vectors (bias lowering, then the sign-fix fallback)" do
     [1, 15, 16, 17, 31, 63, 64, 65, 255, 257, 1025, 65_537].each do |n|
       {
-        {Slice(Int16).new(n) { |i| r39_value(i, 5_i64) }, Slice(Int16).new(n) { |i| r39_value(i, -31_i64) }},
+        {Slice(Int16).new(n) { |i| dot_bias_value(i, 5_i64) }, Slice(Int16).new(n) { |i| dot_bias_value(i, -31_i64) }},
         {Slice(Int16).new(n, Int16::MIN), Slice(Int16).new(n, Int16::MAX)},
       }.each do |x, y|
         {% for k in [10, 12, 14] %}
-          pairs = (0...n).map { |i| r39_pressure_pair(x[i], y[i], {{k}}) }
-          expected = r39_oracle(pairs.map(&.[0]), pairs.map(&.[1]))
-          r39_backends.each do |backend|
-            SIMD::X86::GeneratedFamily.r39_p{{k}}_dot_i16(x, y, backend: backend).should eq(expected)
+          pairs = (0...n).map { |i| dot_bias_pressure_pair(x[i], y[i], {{k}}) }
+          expected = dot_bias_oracle(pairs.map(&.[0]), pairs.map(&.[1]))
+          dot_bias_backends.each do |backend|
+            SIMD::X86::GeneratedFamily.dot_bias_p{{k}}_dot_i16(x, y, backend: backend).should eq(expected)
           end
         {% end %}
       end

@@ -13,18 +13,18 @@ require "./support/canary_buffers"
 # here without Float#round.
 module SIMD::X86::GeneratedFamily
   # Loads: every storage type widened into Float32.
-  SIMD::KernelCompiler.compile_family :r48_i32_f32, params: {dst: Slice(Float32), input: Slice(Int32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_i32_f32, params: {dst: Slice(Float32), input: Slice(Int32)}, element_type: Float32, private_kernels: false do
     x = load(:input)
     store(:dst, x)
   end
 
-  SIMD::KernelCompiler.compile_family :r48_u8_scale, params: {dst: Slice(Float32), input: Bytes, scale: Float32}, element_type: Float32 do
+  SIMD::KernelCompiler.compile_family :conv_u8_scale, params: {dst: Slice(Float32), input: Bytes, scale: Float32}, element_type: Float32 do
     x = load(:input)
     y = mul_float(x, :scale)
     store(:dst, y)
   end
 
-  SIMD::KernelCompiler.compile_family :r48_mixed_sum, params: {input: Slice(Int16), src_b: Slice(UInt16), src_c: Bytes, src_d: Slice(Int32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_mixed_sum, params: {input: Slice(Int16), src_b: Slice(UInt16), src_c: Bytes, src_d: Slice(Int32)}, element_type: Float32, private_kernels: false do
     a = load(:input)
     b = load(:src_b)
     c = load(:src_c)
@@ -35,39 +35,39 @@ module SIMD::X86::GeneratedFamily
     sum_float(u)
   end
 
-  SIMD::KernelCompiler.compile_family :r48_i16_count, params: {input: Slice(Int16), lo: Float32}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_i16_count, params: {input: Slice(Int16), lo: Float32}, element_type: Float32, private_kernels: false do
     x = load(:input)
     m = cmp_ge_float(x, :lo)
     count_match(m)
   end
 
   # Stores out of Float32.
-  SIMD::KernelCompiler.compile_family :r48_trunc_f32, params: {dst: Slice(Int32), input: Slice(Float32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_trunc_f32, params: {dst: Slice(Int32), input: Slice(Float32)}, element_type: Float32, private_kernels: false do
     x = load(:input)
     store_trunc(:dst, x)
   end
 
-  SIMD::KernelCompiler.compile_family :r48_round_f32, params: {dst: Slice(Int32), input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_round_f32, params: {dst: Slice(Int32), input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32, private_kernels: false do
     x = load(:input)
     y = load(:src_b)
     s = add_float(x, y)
     store_round(:dst, s)
   end
 
-  SIMD::KernelCompiler.compile_family :r48_sat_u8, params: {dst: Bytes, input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_sat_u8, params: {dst: Bytes, input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32, private_kernels: false do
     x = load(:input)
     y = load(:src_b)
     p = mul_float(x, y)
     store_sat(:dst, p)
   end
 
-  SIMD::KernelCompiler.compile_family :r48_sat_i16, params: {dst: Slice(Int16), input: Slice(Float32)}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_sat_i16, params: {dst: Slice(Int16), input: Slice(Float32)}, element_type: Float32, private_kernels: false do
     x = load(:input)
     store_sat(:dst, x)
   end
 
   # Bytes in, gain and bias, bytes out: a pixel transform.
-  SIMD::KernelCompiler.compile_family :r48_pixel, params: {dst: Bytes, input: Bytes, gain: Float32, bias: Float32}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_pixel, params: {dst: Bytes, input: Bytes, gain: Float32, bias: Float32}, element_type: Float32, private_kernels: false do
     x = load(:input)
     y = mul_float(x, :gain)
     z = add_float(y, :bias)
@@ -75,36 +75,36 @@ module SIMD::X86::GeneratedFamily
   end
 
   # A stored scalar parameter is copied before it is converted.
-  SIMD::KernelCompiler.compile_family :r48_param_store, params: {dst: Slice(Int32), input: Slice(Float32), k: Float32}, element_type: Float32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_param_store, params: {dst: Slice(Int32), input: Slice(Float32), k: Float32}, element_type: Float32, private_kernels: false do
     x = load(:input)
     store_trunc(:dst, :k)
   end
 
   # Float64 graphs: Float32 and Int32 in, Float32 and Int32 out.
-  SIMD::KernelCompiler.compile_family :r48_f32_sum64, params: {input: Slice(Float32)}, element_type: Float64, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_f32_sum64, params: {input: Slice(Float32)}, element_type: Float64, private_kernels: false do
     x = load(:input)
     sum_float(x)
   end
 
-  SIMD::KernelCompiler.compile_family :r48_i32_dot64, params: {input: Slice(Int32), src_b: Slice(Float64)}, element_type: Float64, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_i32_dot64, params: {input: Slice(Int32), src_b: Slice(Float64)}, element_type: Float64, private_kernels: false do
     x = load(:input)
     y = load(:src_b)
     dot_float(x, y)
   end
 
-  SIMD::KernelCompiler.compile_family :r48_to_f32, params: {dst: Slice(Float32), input: Slice(Float64), src_b: Slice(Float32)}, element_type: Float64, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_to_f32, params: {dst: Slice(Float32), input: Slice(Float64), src_b: Slice(Float32)}, element_type: Float64, private_kernels: false do
     x = load(:input)
     y = load(:src_b)
     s = add_float(x, y)
     store_round(:dst, s)
   end
 
-  SIMD::KernelCompiler.compile_family :r48_trunc_f64, params: {dst: Slice(Int32), input: Slice(Float64)}, element_type: Float64, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_trunc_f64, params: {dst: Slice(Int32), input: Slice(Float64)}, element_type: Float64, private_kernels: false do
     x = load(:input)
     store_trunc(:dst, x)
   end
 
-  SIMD::KernelCompiler.compile_family :r48_round_f64, params: {dst: Slice(Int32), input: Slice(Float64), src_b: Slice(Int32)}, element_type: Float64, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :conv_round_f64, params: {dst: Slice(Int32), input: Slice(Float64), src_b: Slice(Int32)}, element_type: Float64, private_kernels: false do
     x = load(:input)
     y = load(:src_b)
     s = mul_float(x, y)
@@ -112,7 +112,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-module R48
+module ConvSpec
   BACKENDS = [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto]
   LENGTHS  = (0..70).to_a + [127, 128, 129, 255, 256, 257, 1023, 1025, 4097]
 
@@ -216,12 +216,12 @@ end
 describe "conversions in float graphs" do
   it "widens Int32, UInt8, Int16 and UInt16 into Float32" do
     g = SIMD::X86::GeneratedFamily
-    R48.each_case do |n, kind, rng|
-      ints = R48.i32s(n, kind, rng)
+    ConvSpec.each_case do |n, kind, rng|
+      ints = ConvSpec.i32s(n, kind, rng)
       want = Slice(Float32).new(n) { |i| ints[i].to_f64.to_f32! }
-      R48.supported.each do |b|
+      ConvSpec.supported.each do |b|
         got = Slice(Float32).new(n, Float32::NAN)
-        g.r48_i32_f32(got, ints, backend: b)
+        g.conv_i32_f32(got, ints, backend: b)
         n.times { |i| SIMDTestSupport.same_bits?(got[i], want[i]).should be_true }
       end
       {% if flag?(:x86_64) %}
@@ -229,7 +229,7 @@ describe "conversions in float graphs" do
         if SIMD::CPU.supported?(SIMD::Backend::{{k.upcase.id}})
           got = Slice(Float32).new(n, Float32::NAN)
           SIMDTestSupport.poison_xmm
-          g.r48_i32_f32_{{k.id}}(got, ints)
+          g.conv_i32_f32_{{k.id}}(got, ints)
           n.times { |i| SIMDTestSupport.same_bits?(got[i], want[i]).should be_true }
         end
         {% end %}
@@ -238,30 +238,30 @@ describe "conversions in float graphs" do
       bytes = Bytes.new(n) { rng.rand(256).to_u8 }
       scale = kind == 2 ? -0.0_f32 : rng.rand(-2.0..2.0).to_f32
       want = Slice(Float32).new(n) { |i| bytes[i].to_f32 * scale }
-      R48.supported.each do |b|
+      ConvSpec.supported.each do |b|
         got = Slice(Float32).new(n, Float32::NAN)
-        g.r48_u8_scale(got, bytes, scale, backend: b)
+        g.conv_u8_scale(got, bytes, scale, backend: b)
         n.times { |i| SIMDTestSupport.same_bits?(got[i], want[i]).should be_true }
       end
 
       a = Slice(Int16).new(n) { rng.rand(Int16::MIN..Int16::MAX) }
       bb = Slice(UInt16).new(n) { rng.rand(UInt16::MIN..UInt16::MAX) }
       c = Bytes.new(n) { rng.rand(256).to_u8 }
-      d = R48.i32s(n, kind, rng)
-      expect = R48.canonical(Array(Float32).new(n) { |i| (a[i].to_f32 + bb[i].to_f32) * c[i].to_f32 - d[i].to_f64.to_f32! })
+      d = ConvSpec.i32s(n, kind, rng)
+      expect = ConvSpec.canonical(Array(Float32).new(n) { |i| (a[i].to_f32 + bb[i].to_f32) * c[i].to_f32 - d[i].to_f64.to_f32! })
       lo = (kind == 2 ? -32768 : rng.rand(-40000..40000)).to_f32
       count = a.count { |v| v.to_f32 >= lo }
-      R48.supported.each do |b|
-        SIMDTestSupport.same_bits?(g.r48_mixed_sum(a, bb, c, d, backend: b), expect).should be_true
-        g.r48_i16_count(a, lo, backend: b).should eq(count)
+      ConvSpec.supported.each do |b|
+        SIMDTestSupport.same_bits?(g.conv_mixed_sum(a, bb, c, d, backend: b), expect).should be_true
+        g.conv_i16_count(a, lo, backend: b).should eq(count)
       end
       {% if flag?(:x86_64) %}
         {% for k in %w(sse2 avx2) %}
         if SIMD::CPU.supported?(SIMD::Backend::{{k.upcase.id}})
           SIMDTestSupport.poison_xmm
-          SIMDTestSupport.same_bits?(g.r48_mixed_sum_{{k.id}}(a, bb, c, d), expect).should be_true
+          SIMDTestSupport.same_bits?(g.conv_mixed_sum_{{k.id}}(a, bb, c, d), expect).should be_true
           SIMDTestSupport.poison_xmm
-          g.r48_i16_count_{{k.id}}(a, lo).should eq(count)
+          g.conv_i16_count_{{k.id}}(a, lo).should eq(count)
         end
         {% end %}
       {% end %}
@@ -270,20 +270,20 @@ describe "conversions in float graphs" do
 
   it "truncates and rounds Float32 into Int32 with x86 out-of-range results" do
     g = SIMD::X86::GeneratedFamily
-    R48.each_case do |n, kind, rng|
-      x = R48.f32s(n, kind, rng)
-      y = R48.f32s(n, kind == 2 ? 2 : 0, rng)
-      want_t = Slice(Int32).new(n) { |i| R48.trunc(x[i].to_f64) }
-      want_r = Slice(Int32).new(n) { |i| R48.round((x[i] + y[i]).to_f64) }
+    ConvSpec.each_case do |n, kind, rng|
+      x = ConvSpec.f32s(n, kind, rng)
+      y = ConvSpec.f32s(n, kind == 2 ? 2 : 0, rng)
+      want_t = Slice(Int32).new(n) { |i| ConvSpec.trunc(x[i].to_f64) }
+      want_r = Slice(Int32).new(n) { |i| ConvSpec.round((x[i] + y[i]).to_f64) }
       k = x.size > 0 ? x[0] : 7.9_f32
-      want_k = Slice(Int32).new(n) { R48.trunc(k.to_f64) }
-      R48.supported.each do |b|
+      want_k = Slice(Int32).new(n) { ConvSpec.trunc(k.to_f64) }
+      ConvSpec.supported.each do |b|
         got = Slice(Int32).new(n, 12345)
-        g.r48_trunc_f32(got, x, backend: b)
+        g.conv_trunc_f32(got, x, backend: b)
         got.should eq(want_t)
-        g.r48_round_f32(got, x, y, backend: b)
+        g.conv_round_f32(got, x, y, backend: b)
         got.should eq(want_r)
-        g.r48_param_store(got, x, k, backend: b)
+        g.conv_param_store(got, x, k, backend: b)
         got.should eq(want_k)
       end
       {% if flag?(:x86_64) %}
@@ -291,13 +291,13 @@ describe "conversions in float graphs" do
         if SIMD::CPU.supported?(SIMD::Backend::{{k.upcase.id}})
           got = Slice(Int32).new(n, 12345)
           SIMDTestSupport.poison_xmm
-          g.r48_trunc_f32_{{k.id}}(got, x)
+          g.conv_trunc_f32_{{k.id}}(got, x)
           got.should eq(want_t)
           SIMDTestSupport.poison_xmm
-          g.r48_round_f32_{{k.id}}(got, x, y)
+          g.conv_round_f32_{{k.id}}(got, x, y)
           got.should eq(want_r)
           SIMDTestSupport.poison_xmm
-          g.r48_param_store_{{k.id}}(got, x, k)
+          g.conv_param_store_{{k.id}}(got, x, k)
           got.should eq(want_k)
         end
         {% end %}
@@ -307,27 +307,27 @@ describe "conversions in float graphs" do
 
   it "rounds and saturates Float32 into UInt8 and Int16" do
     g = SIMD::X86::GeneratedFamily
-    R48.each_case do |n, kind, rng|
-      x = R48.f32s(n, kind, rng)
-      y = R48.f32s(n, kind == 1 ? 0 : kind, rng)
-      want8 = Bytes.new(n) { |i| R48.sat(x[i] * y[i], 0.0, 255.0).to_u8 }
-      want16 = Slice(Int16).new(n) { |i| R48.sat(x[i], -32768.0, 32767.0).to_i16 }
+    ConvSpec.each_case do |n, kind, rng|
+      x = ConvSpec.f32s(n, kind, rng)
+      y = ConvSpec.f32s(n, kind == 1 ? 0 : kind, rng)
+      want8 = Bytes.new(n) { |i| ConvSpec.sat(x[i] * y[i], 0.0, 255.0).to_u8 }
+      want16 = Slice(Int16).new(n) { |i| ConvSpec.sat(x[i], -32768.0, 32767.0).to_i16 }
       pix = Bytes.new(n) { rng.rand(256).to_u8 }
       gain = kind == 2 ? 1.0_f32 : rng.rand(-2.0..3.0).to_f32
       bias = kind == 2 ? 0.5_f32 : rng.rand(-64.0..64.0).to_f32
-      wantp = Bytes.new(n) { |i| R48.sat(pix[i].to_f32 * gain + bias, 0.0, 255.0).to_u8 }
-      R48.supported.each do |b|
+      wantp = Bytes.new(n) { |i| ConvSpec.sat(pix[i].to_f32 * gain + bias, 0.0, 255.0).to_u8 }
+      ConvSpec.supported.each do |b|
         got8 = Bytes.new(n, 77_u8)
-        g.r48_sat_u8(got8, x, y, backend: b)
+        g.conv_sat_u8(got8, x, y, backend: b)
         got8.should eq(want8)
         got16 = Slice(Int16).new(n, 77_i16)
-        g.r48_sat_i16(got16, x, backend: b)
+        g.conv_sat_i16(got16, x, backend: b)
         got16.should eq(want16)
-        g.r48_pixel(got8, pix, gain, bias, backend: b)
+        g.conv_pixel(got8, pix, gain, bias, backend: b)
         got8.should eq(wantp)
         # In place: a pixel transform may write over its own input.
         inplace = pix.dup
-        g.r48_pixel(inplace, inplace, gain, bias, backend: b)
+        g.conv_pixel(inplace, inplace, gain, bias, backend: b)
         inplace.should eq(wantp)
       end
       {% if flag?(:x86_64) %}
@@ -335,14 +335,14 @@ describe "conversions in float graphs" do
         if SIMD::CPU.supported?(SIMD::Backend::{{k.upcase.id}})
           got8 = Bytes.new(n, 77_u8)
           SIMDTestSupport.poison_xmm
-          g.r48_sat_u8_{{k.id}}(got8, x, y)
+          g.conv_sat_u8_{{k.id}}(got8, x, y)
           got8.should eq(want8)
           got16 = Slice(Int16).new(n, 77_i16)
           SIMDTestSupport.poison_xmm
-          g.r48_sat_i16_{{k.id}}(got16, x)
+          g.conv_sat_i16_{{k.id}}(got16, x)
           got16.should eq(want16)
           SIMDTestSupport.poison_xmm
-          g.r48_pixel_{{k.id}}(got8, pix, gain, bias)
+          g.conv_pixel_{{k.id}}(got8, pix, gain, bias)
           got8.should eq(wantp)
         end
         {% end %}
@@ -352,49 +352,49 @@ describe "conversions in float graphs" do
 
   it "converts Float32 and Int32 into Float64 and back" do
     g = SIMD::X86::GeneratedFamily
-    R48.each_case do |n, kind, rng|
-      f = R48.f32s(n, kind, rng)
-      i = R48.i32s(n, kind, rng)
-      d = R48.f64s(n, kind, rng)
-      sum = R48.canonical(Array(Float64).new(n) { |j| f[j].to_f64 })
-      dot = R48.canonical(Array(Float64).new(n) { |j| i[j].to_f64 * d[j] })
+    ConvSpec.each_case do |n, kind, rng|
+      f = ConvSpec.f32s(n, kind, rng)
+      i = ConvSpec.i32s(n, kind, rng)
+      d = ConvSpec.f64s(n, kind, rng)
+      sum = ConvSpec.canonical(Array(Float64).new(n) { |j| f[j].to_f64 })
+      dot = ConvSpec.canonical(Array(Float64).new(n) { |j| i[j].to_f64 * d[j] })
       want_f = Slice(Float32).new(n) { |j| (d[j] + f[j].to_f64).to_f32! }
-      want_t = Slice(Int32).new(n) { |j| R48.trunc(d[j]) }
-      want_r = Slice(Int32).new(n) { |j| R48.round(d[j] * i[j].to_f64) }
-      R48.supported.each do |b|
-        SIMDTestSupport.same_bits?(g.r48_f32_sum64(f, backend: b), sum).should be_true
-        SIMDTestSupport.same_bits?(g.r48_i32_dot64(i, d, backend: b), dot).should be_true
+      want_t = Slice(Int32).new(n) { |j| ConvSpec.trunc(d[j]) }
+      want_r = Slice(Int32).new(n) { |j| ConvSpec.round(d[j] * i[j].to_f64) }
+      ConvSpec.supported.each do |b|
+        SIMDTestSupport.same_bits?(g.conv_f32_sum64(f, backend: b), sum).should be_true
+        SIMDTestSupport.same_bits?(g.conv_i32_dot64(i, d, backend: b), dot).should be_true
         gf = Slice(Float32).new(n, Float32::NAN)
-        g.r48_to_f32(gf, d, f, backend: b)
+        g.conv_to_f32(gf, d, f, backend: b)
         n.times { |j| SIMDTestSupport.same_bits?(gf[j], want_f[j]).should be_true }
         gi = Slice(Int32).new(n, 12345)
-        g.r48_trunc_f64(gi, d, backend: b)
+        g.conv_trunc_f64(gi, d, backend: b)
         gi.should eq(want_t)
-        g.r48_round_f64(gi, d, i, backend: b)
+        g.conv_round_f64(gi, d, i, backend: b)
         gi.should eq(want_r)
         # Exact alias with the same element size: Int32 written over the
         # Int32 source it reads.
         alias_i = i.dup
-        g.r48_round_f64(alias_i, d, alias_i, backend: b)
+        g.conv_round_f64(alias_i, d, alias_i, backend: b)
         alias_i.should eq(want_r)
       end
       {% if flag?(:x86_64) %}
         {% for k in %w(sse2 avx2) %}
         if SIMD::CPU.supported?(SIMD::Backend::{{k.upcase.id}})
           SIMDTestSupport.poison_xmm
-          SIMDTestSupport.same_bits?(g.r48_f32_sum64_{{k.id}}(f), sum).should be_true
+          SIMDTestSupport.same_bits?(g.conv_f32_sum64_{{k.id}}(f), sum).should be_true
           SIMDTestSupport.poison_xmm
-          SIMDTestSupport.same_bits?(g.r48_i32_dot64_{{k.id}}(i, d), dot).should be_true
+          SIMDTestSupport.same_bits?(g.conv_i32_dot64_{{k.id}}(i, d), dot).should be_true
           gf = Slice(Float32).new(n, Float32::NAN)
           SIMDTestSupport.poison_xmm
-          g.r48_to_f32_{{k.id}}(gf, d, f)
+          g.conv_to_f32_{{k.id}}(gf, d, f)
           n.times { |j| SIMDTestSupport.same_bits?(gf[j], want_f[j]).should be_true }
           gi = Slice(Int32).new(n, 12345)
           SIMDTestSupport.poison_xmm
-          g.r48_trunc_f64_{{k.id}}(gi, d)
+          g.conv_trunc_f64_{{k.id}}(gi, d)
           gi.should eq(want_t)
           SIMDTestSupport.poison_xmm
-          g.r48_round_f64_{{k.id}}(gi, d, i)
+          g.conv_round_f64_{{k.id}}(gi, d, i)
           gi.should eq(want_r)
         end
         {% end %}
@@ -405,13 +405,13 @@ describe "conversions in float graphs" do
   it "rejects mismatched lengths and overlap across element sizes" do
     g = SIMD::X86::GeneratedFamily
     f = Slice(Float32).new(64) { |i| i.to_f32 }
-    expect_raises(ArgumentError, /destination length mismatch/) { g.r48_trunc_f32(Slice(Int32).new(63), f) }
-    expect_raises(ArgumentError, /source length mismatch/) { g.r48_round_f32(Slice(Int32).new(64), f, Slice(Float32).new(63)) }
-    expect_raises(ArgumentError, /source length mismatch/) { g.r48_mixed_sum(Slice(Int16).new(8), Slice(UInt16).new(8), Bytes.new(7), Slice(Int32).new(8)) }
+    expect_raises(ArgumentError, /destination length mismatch/) { g.conv_trunc_f32(Slice(Int32).new(63), f) }
+    expect_raises(ArgumentError, /source length mismatch/) { g.conv_round_f32(Slice(Int32).new(64), f, Slice(Float32).new(63)) }
+    expect_raises(ArgumentError, /source length mismatch/) { g.conv_mixed_sum(Slice(Int16).new(8), Slice(UInt16).new(8), Bytes.new(7), Slice(Int32).new(8)) }
     bytes = Bytes.new(64 * 4)
     floats = Slice(Float32).new(bytes.to_unsafe.as(Float32*), 64)
     # UInt8 output over its own Float32 input: same start, different size.
-    expect_raises(ArgumentError, /overlaps a source of another element size/) { g.r48_sat_u8(bytes[0, 64], floats, floats) }
-    g.r48_sat_u8(Bytes.new(64), floats, floats)
+    expect_raises(ArgumentError, /overlaps a source of another element size/) { g.conv_sat_u8(bytes[0, 64], floats, floats) }
+    g.conv_sat_u8(Bytes.new(64), floats, floats)
   end
 end

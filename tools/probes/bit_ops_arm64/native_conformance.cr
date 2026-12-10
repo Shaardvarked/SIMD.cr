@@ -9,7 +9,7 @@ require "../../../src/simd"
 require "../../../src/simd/compiler"
 
 {% if flag?(:aarch64) %}
-  module Track2Arm64Families
+  module BitOpsArm64Families
     # 1. 64-bit integer kernel compiler (Int64 and UInt64)
     SIMD::KernelCompiler.compile_family :i64_arith_cmp,
       params: {dst: Slice(Int64), input: Slice(Int64), src_b: Slice(Int64), lo: Int64, hi: Int64},
@@ -119,13 +119,13 @@ require "../../../src/simd/compiler"
     end
   end
 
-  module Track2Check
+  module BitOpsCheck
     SIZES    = (0..68).to_a + [127, 128, 129, 257]
     BACKENDS = [SIMD::Backend::NEON, SIMD::Backend::Auto]
     class_property checks = 0_i64
 
     def self.check(actual, expected, what : String) : Nil
-      raise "Track2 ARM64 #{what}: got #{actual.inspect}, want #{expected.inspect}" unless actual == expected
+      raise "Bit ops ARM64 #{what}: got #{actual.inspect}, want #{expected.inspect}" unless actual == expected
       @@checks += 1
     end
 
@@ -135,7 +135,7 @@ require "../../../src/simd/compiler"
 
     SHIFT_EDGES = [0, 1, 7, 15, 16, 31, 32, 63, 64, 200, 256, -1]
 
-    def self.run_int64_and_wave3 : Nil
+    def self.run_int64_and_bit_shifts : Nil
       SIZES.each do |n|
         u8_a = Bytes.new(n) { |i| i % 11 == 0 ? 0_u8 : ((i * 37 + 13) & 0xff).to_u8 }
         u16_a = Slice(UInt16).new(n) { |i| i % 13 == 0 ? 0_u16 : ((i * 1021 + 257) & 0xffff).to_u16 }
@@ -155,69 +155,69 @@ require "../../../src/simd/compiler"
 
         sc = SIMD::Backend::Scalar
         w_i64 = Slice(Int64).new(n, 0_i64)
-        Track2Arm64Families.i64_arith_cmp(w_i64, i64_a, i64_b, -500_000_000_000_i64, 500_000_000_000_i64, backend: sc)
+        BitOpsArm64Families.i64_arith_cmp(w_i64, i64_a, i64_b, -500_000_000_000_i64, 500_000_000_000_i64, backend: sc)
         w_u64 = Slice(UInt64).new(n, 0_u64)
-        Track2Arm64Families.u64_ops(w_u64, u64_a, u64_b, backend: sc)
-        w_sum = Track2Arm64Families.i64_sum(i64_a, backend: sc)
-        w_min = Track2Arm64Families.i64_min(i64_a, backend: sc)
-        w_max = Track2Arm64Families.u64_max(u64_a, backend: sc)
-        w_cnt = Track2Arm64Families.i64_count(i64_a, i64_b, backend: sc)
+        BitOpsArm64Families.u64_ops(w_u64, u64_a, u64_b, backend: sc)
+        w_sum = BitOpsArm64Families.i64_sum(i64_a, backend: sc)
+        w_min = BitOpsArm64Families.i64_min(i64_a, backend: sc)
+        w_max = BitOpsArm64Families.u64_max(u64_a, backend: sc)
+        w_cnt = BitOpsArm64Families.i64_count(i64_a, i64_b, backend: sc)
 
         w_u8_lz = Bytes.new(n, 0_u8)
-        Track2Arm64Families.u8_lz_tz(w_u8_lz, u8_a, backend: sc)
+        BitOpsArm64Families.u8_lz_tz(w_u8_lz, u8_a, backend: sc)
         w_u16_w3 = Slice(UInt16).new(n, 0_u16)
-        Track2Arm64Families.u16_w3(w_u16_w3, u16_a, u16_b, backend: sc)
+        BitOpsArm64Families.u16_w3(w_u16_w3, u16_a, u16_b, backend: sc)
         w_i16_sar = Slice(Int16).new(n, 0_i16)
-        Track2Arm64Families.i16_sar_var(w_i16_sar, i16_a, i16_b, backend: sc)
+        BitOpsArm64Families.i16_sar_var(w_i16_sar, i16_a, i16_b, backend: sc)
         w_u32_w3 = Slice(UInt32).new(n, 0_u32)
-        Track2Arm64Families.u32_w3(w_u32_w3, u32_a, u32_b, backend: sc)
+        BitOpsArm64Families.u32_w3(w_u32_w3, u32_a, u32_b, backend: sc)
         w_i32_sar = Slice(Int32).new(n, 0_i32)
-        Track2Arm64Families.i32_sar_var(w_i32_sar, i32_a, i32_b, backend: sc)
+        BitOpsArm64Families.i32_sar_var(w_i32_sar, i32_a, i32_b, backend: sc)
         w_u64_w3 = Slice(UInt64).new(n, 0_u64)
-        Track2Arm64Families.u64_w3(w_u64_w3, u64_a, u64_b, backend: sc)
+        BitOpsArm64Families.u64_w3(w_u64_w3, u64_a, u64_b, backend: sc)
         w_i64_sar = Slice(Int64).new(n, 0_i64)
-        Track2Arm64Families.i64_sar_var(w_i64_sar, i64_a, i64_b, backend: sc)
+        BitOpsArm64Families.i64_sar_var(w_i64_sar, i64_a, i64_b, backend: sc)
 
         active_backends.each do |bk|
           g_i64 = Slice(Int64).new(n, canary(Int64))
-          Track2Arm64Families.i64_arith_cmp(g_i64, i64_a, i64_b, -500_000_000_000_i64, 500_000_000_000_i64, backend: bk)
+          BitOpsArm64Families.i64_arith_cmp(g_i64, i64_a, i64_b, -500_000_000_000_i64, 500_000_000_000_i64, backend: bk)
           check(g_i64, w_i64, "i64_arith_cmp n=#{n} #{bk}")
 
           g_u64 = Slice(UInt64).new(n, canary(UInt64))
-          Track2Arm64Families.u64_ops(g_u64, u64_a, u64_b, backend: bk)
+          BitOpsArm64Families.u64_ops(g_u64, u64_a, u64_b, backend: bk)
           check(g_u64, w_u64, "u64_ops n=#{n} #{bk}")
 
-          check(Track2Arm64Families.i64_sum(i64_a, backend: bk), w_sum, "i64_sum n=#{n} #{bk}")
-          check(Track2Arm64Families.i64_min(i64_a, backend: bk), w_min, "i64_min n=#{n} #{bk}")
-          check(Track2Arm64Families.u64_max(u64_a, backend: bk), w_max, "u64_max n=#{n} #{bk}")
-          check(Track2Arm64Families.i64_count(i64_a, i64_b, backend: bk), w_cnt, "i64_count n=#{n} #{bk}")
+          check(BitOpsArm64Families.i64_sum(i64_a, backend: bk), w_sum, "i64_sum n=#{n} #{bk}")
+          check(BitOpsArm64Families.i64_min(i64_a, backend: bk), w_min, "i64_min n=#{n} #{bk}")
+          check(BitOpsArm64Families.u64_max(u64_a, backend: bk), w_max, "u64_max n=#{n} #{bk}")
+          check(BitOpsArm64Families.i64_count(i64_a, i64_b, backend: bk), w_cnt, "i64_count n=#{n} #{bk}")
 
           g_u8_lz = Bytes.new(n, canary(UInt8))
-          Track2Arm64Families.u8_lz_tz(g_u8_lz, u8_a, backend: bk)
+          BitOpsArm64Families.u8_lz_tz(g_u8_lz, u8_a, backend: bk)
           check(g_u8_lz, w_u8_lz, "u8_lz_tz n=#{n} #{bk}")
 
           g_u16_w3 = Slice(UInt16).new(n, canary(UInt16))
-          Track2Arm64Families.u16_w3(g_u16_w3, u16_a, u16_b, backend: bk)
+          BitOpsArm64Families.u16_w3(g_u16_w3, u16_a, u16_b, backend: bk)
           check(g_u16_w3, w_u16_w3, "u16_w3 n=#{n} #{bk}")
 
           g_i16_sar = Slice(Int16).new(n, canary(Int16))
-          Track2Arm64Families.i16_sar_var(g_i16_sar, i16_a, i16_b, backend: bk)
+          BitOpsArm64Families.i16_sar_var(g_i16_sar, i16_a, i16_b, backend: bk)
           check(g_i16_sar, w_i16_sar, "i16_sar_var n=#{n} #{bk}")
 
           g_u32_w3 = Slice(UInt32).new(n, canary(UInt32))
-          Track2Arm64Families.u32_w3(g_u32_w3, u32_a, u32_b, backend: bk)
+          BitOpsArm64Families.u32_w3(g_u32_w3, u32_a, u32_b, backend: bk)
           check(g_u32_w3, w_u32_w3, "u32_w3 n=#{n} #{bk}")
 
           g_i32_sar = Slice(Int32).new(n, canary(Int32))
-          Track2Arm64Families.i32_sar_var(g_i32_sar, i32_a, i32_b, backend: bk)
+          BitOpsArm64Families.i32_sar_var(g_i32_sar, i32_a, i32_b, backend: bk)
           check(g_i32_sar, w_i32_sar, "i32_sar_var n=#{n} #{bk}")
 
           g_u64_w3 = Slice(UInt64).new(n, canary(UInt64))
-          Track2Arm64Families.u64_w3(g_u64_w3, u64_a, u64_b, backend: bk)
+          BitOpsArm64Families.u64_w3(g_u64_w3, u64_a, u64_b, backend: bk)
           check(g_u64_w3, w_u64_w3, "u64_w3 n=#{n} #{bk}")
 
           g_i64_sar = Slice(Int64).new(n, canary(Int64))
-          Track2Arm64Families.i64_sar_var(g_i64_sar, i64_a, i64_b, backend: bk)
+          BitOpsArm64Families.i64_sar_var(g_i64_sar, i64_a, i64_b, backend: bk)
           check(g_i64_sar, w_i64_sar, "i64_sar_var n=#{n} #{bk}")
         end
       end
@@ -458,10 +458,10 @@ require "../../../src/simd/compiler"
     end
   end
 
-  Track2Check.run_int64_and_wave3
-  Track2Check.run_compress_expand
-  Track2Check.run_float_bit_preservation
-  puts "BIT OPS ARM64 NATIVE CONFORMANCE PASS: #{Track2Check.checks} checks; neon=#{SIMD::CPU.features.neon?}"
+  BitOpsCheck.run_int64_and_bit_shifts
+  BitOpsCheck.run_compress_expand
+  BitOpsCheck.run_float_bit_preservation
+  puts "BIT OPS ARM64 NATIVE CONFORMANCE PASS: #{BitOpsCheck.checks} checks; neon=#{SIMD::CPU.features.neon?}"
 {% else %}
   abort "This ARM64 native conformance probe requires aarch64"
 {% end %}

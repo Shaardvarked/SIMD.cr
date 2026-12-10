@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r29_relations_i32,
+  SIMD::KernelCompiler.compile_family :relational_relations_i32,
     params: {input: Slice(Int32), src_rhs: Slice(Int32)}, element_type: Int32 do
     a = load(:input)
     b = load(:src_rhs)
@@ -25,7 +25,7 @@ describe "richer signed comparisons" do
       expected = a.each_index.count { |i| a[i] < b[i] }
       {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}.each do |backend|
         next if backend != SIMD::Backend::Scalar && backend != SIMD::Backend::Auto && !SIMD::CPU.supported?(backend)
-        SIMD::X86::GeneratedFamily.r29_relations_i32(a, b, backend: backend).should eq(expected)
+        SIMD::X86::GeneratedFamily.relational_relations_i32(a, b, backend: backend).should eq(expected)
       end
     end
   end

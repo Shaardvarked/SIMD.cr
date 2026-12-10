@@ -13,7 +13,7 @@ require "./support/guard_page"
 # past the end are extreme values, and must not write past any destination.
 # zmm0-zmm31 and k1-k7 (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) are
 # set to all-ones before each call.
-module R68Kernels
+module StoreLanesKernels
   macro g(name, params, element_type, sse2 = true, &block)
     {% for isa in (sse2 ? [:sse2, :sse41, :avx2, :avx512] : [:sse41, :avx2, :avx512]) %}
       SIMD::KernelCompiler.compile :{{name.id}}_{{isa.id}}, {{isa}}, params: {{params}}, element_type: {{element_type}} do
@@ -130,25 +130,25 @@ module R68Kernels
 end
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r68_rgba, params: {dst: Bytes, input: Bytes, src_g: Bytes, src_b: Bytes, src_a: Bytes}, element_type: UInt8 do
+  SIMD::KernelCompiler.compile_family :store_lanes_rgba, params: {dst: Bytes, input: Bytes, src_g: Bytes, src_b: Bytes, src_a: Bytes}, element_type: UInt8 do
     r = load(:input)
     g = load(:src_g)
     b = load(:src_b)
     a = load(:src_a)
     store_lanes(:dst, r, g, b, a)
   end
-  SIMD::KernelCompiler.compile_family :r68_rgb, params: {dst: Bytes, input: Bytes, src_g: Bytes, src_b: Bytes}, element_type: UInt8 do
+  SIMD::KernelCompiler.compile_family :store_lanes_rgb, params: {dst: Bytes, input: Bytes, src_g: Bytes, src_b: Bytes}, element_type: UInt8 do
     r = load(:input)
     g = load(:src_g)
     b = load(:src_b)
     store_lanes(:dst, r, g, b)
   end
-  SIMD::KernelCompiler.compile_family :r68_iq, params: {dst: Slice(Int16), input: Slice(Int16), src_b: Slice(Int16)}, element_type: Int16 do
+  SIMD::KernelCompiler.compile_family :store_lanes_iq, params: {dst: Slice(Int16), input: Slice(Int16), src_b: Slice(Int16)}, element_type: Int16 do
     i = load(:input)
     q = load(:src_b)
     store_lanes(:dst, i, q)
   end
-  SIMD::KernelCompiler.compile_family :r68_swap, params: {dst: Bytes, input: Bytes}, element_type: UInt8 do
+  SIMD::KernelCompiler.compile_family :store_lanes_swap, params: {dst: Bytes, input: Bytes}, element_type: UInt8 do
     r = load_lane(:input, 0, 4)
     g = load_lane(:input, 1, 4)
     b = load_lane(:input, 2, 4)
@@ -157,7 +157,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-module R68
+module StoreLanesSpec
   PAD     = 80
   LENGTHS = (0..300).to_a + [511, 512, 513, 1023, 4097]
 
@@ -202,25 +202,25 @@ end
 private macro interleave(name, dest, sources, sse2 = true)
   it "{{name.id}} matches the scalar projection and writes nothing past its destination" do
     rng = Random.new(68)
-    R68::LENGTHS.each do |n|
+    StoreLanesSpec::LENGTHS.each do |n|
       {0, 1, 3}.each do |off|
         (0..4).each do |kind|
           {% for s, i in sources %}
-            s{{i}} = R68.buf({{s[0]}}, kind, n * {{s[1]}}, off, rng, {{i}}.odd?)
+            s{{i}} = StoreLanesSpec.buf({{s[0]}}, kind, n * {{s[1]}}, off, rng, {{i}}.odd?)
           {% end %}
-          w = R68.dest({{dest[0]}}, n * {{dest[1]}}, 5)
-          R68Kernels.{{name.id}}_ref(w[0, n * {{dest[1]}}], {% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
-          R68.isas({{sse2}}).each do |isa|
-            got = R68.dest({{dest[0]}}, n * {{dest[1]}}, 5)
+          w = StoreLanesSpec.dest({{dest[0]}}, n * {{dest[1]}}, 5)
+          StoreLanesKernels.{{name.id}}_ref(w[0, n * {{dest[1]}}], {% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
+          StoreLanesSpec.isas({{sse2}}).each do |isa|
+            got = StoreLanesSpec.dest({{dest[0]}}, n * {{dest[1]}}, 5)
             SIMDTestSupport.poison_for_cpu
             case isa
             {% if sse2 %}
-              when "sse2" then R68Kernels.{{name.id}}_sse2(got[0, n * {{dest[1]}}], {% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
+              when "sse2" then StoreLanesKernels.{{name.id}}_sse2(got[0, n * {{dest[1]}}], {% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
             {% end %}
             {% for isa in %w(sse41 avx2 avx512) %}
-              when {{isa}} then R68Kernels.{{name.id}}_{{isa.id}}(got[0, n * {{dest[1]}}], {% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
+              when {{isa}} then StoreLanesKernels.{{name.id}}_{{isa.id}}(got[0, n * {{dest[1]}}], {% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
             {% end %}
-            else R68Kernels.{{name.id}}_avx512m(got[0, n * {{dest[1]}}], {% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
+            else StoreLanesKernels.{{name.id}}_avx512m(got[0, n * {{dest[1]}}], {% for s, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
             end
             got.should eq(w), "{{name.id}} #{isa} n=#{n} off=#{off} kind=#{kind}"
           end
@@ -246,19 +246,19 @@ end
 
     it "an interleaved store beside a plain store and a reduction matches the scalar projection" do
       rng = Random.new(683)
-      R68::LENGTHS.each do |n|
-        a = R68.buf(UInt8, n % 5, n, 1, rng, true)
-        b = R68.buf(UInt8, 0, n, 2, rng, false)
-        wd = R68.dest(UInt8, 2 * n, 5); ws = R68.dest(UInt8, n, 9)
-        want = R68Kernels.mixed_ref(wd[0, 2 * n], ws[0, n], a, b)
-        R68.isas(true).each do |isa|
-          gd = R68.dest(UInt8, 2 * n, 5); gs = R68.dest(UInt8, n, 9)
+      StoreLanesSpec::LENGTHS.each do |n|
+        a = StoreLanesSpec.buf(UInt8, n % 5, n, 1, rng, true)
+        b = StoreLanesSpec.buf(UInt8, 0, n, 2, rng, false)
+        wd = StoreLanesSpec.dest(UInt8, 2 * n, 5); ws = StoreLanesSpec.dest(UInt8, n, 9)
+        want = StoreLanesKernels.mixed_ref(wd[0, 2 * n], ws[0, n], a, b)
+        StoreLanesSpec.isas(true).each do |isa|
+          gd = StoreLanesSpec.dest(UInt8, 2 * n, 5); gs = StoreLanesSpec.dest(UInt8, n, 9)
           SIMDTestSupport.poison_for_cpu
           got = case isa
-                when "sse2"  then R68Kernels.mixed_sse2(gd[0, 2 * n], gs[0, n], a, b)
-                when "sse41" then R68Kernels.mixed_sse41(gd[0, 2 * n], gs[0, n], a, b)
-                when "avx2"  then R68Kernels.mixed_avx2(gd[0, 2 * n], gs[0, n], a, b)
-                else              R68Kernels.mixed_avx512(gd[0, 2 * n], gs[0, n], a, b)
+                when "sse2"  then StoreLanesKernels.mixed_sse2(gd[0, 2 * n], gs[0, n], a, b)
+                when "sse41" then StoreLanesKernels.mixed_sse41(gd[0, 2 * n], gs[0, n], a, b)
+                when "avx2"  then StoreLanesKernels.mixed_avx2(gd[0, 2 * n], gs[0, n], a, b)
+                else              StoreLanesKernels.mixed_avx512(gd[0, 2 * n], gs[0, n], a, b)
                 end
           {got, gd, gs}.should eq({want, wd, ws}), "mixed #{isa} n=#{n}"
         end
@@ -267,18 +267,18 @@ end
 
     it "swaps in place: the destination may be the interleaved source" do
       rng = Random.new(681)
-      R68::LENGTHS.each do |n|
-        src = R68.buf(UInt8, 0, 4 * n, 0, rng, true)
+      StoreLanesSpec::LENGTHS.each do |n|
+        src = StoreLanesSpec.buf(UInt8, 0, 4 * n, 0, rng, true)
         want = Bytes.new(4 * n)
-        R68Kernels.swap_ref(want, src)
-        R68.isas(false).each do |isa|
+        StoreLanesKernels.swap_ref(want, src)
+        StoreLanesSpec.isas(false).each do |isa|
           x = src.dup
           SIMDTestSupport.poison_for_cpu
           case isa
-          when "sse41"  then R68Kernels.swap_sse41(x, x)
-          when "avx2"   then R68Kernels.swap_avx2(x, x)
-          when "avx512" then R68Kernels.swap_avx512(x, x)
-          else               R68Kernels.swap_avx512m(x, x)
+          when "sse41"  then StoreLanesKernels.swap_sse41(x, x)
+          when "avx2"   then StoreLanesKernels.swap_avx2(x, x)
+          when "avx512" then StoreLanesKernels.swap_avx512(x, x)
+          else               StoreLanesKernels.swap_avx512m(x, x)
           end
           x.should eq(want), "swap in place #{isa} n=#{n}"
         end
@@ -286,32 +286,32 @@ end
     end
 
     it "reads and writes nothing past sources and a destination that end at an inaccessible page" do
-      ends = Array.new(5) { R68.guarded }
+      ends = Array.new(5) { StoreLanesSpec.guarded }
       rng = Random.new(682)
       (1..200).each do |n|
         r = Bytes.new(ends[0] - n, n); g = Bytes.new(ends[1] - n, n); b = Bytes.new(ends[2] - n, n)
         {r, g, b}.each { |s| s.each_index { |i| s[i] = rng.rand(256).to_u8 } }
         want = Bytes.new(3 * n)
-        R68Kernels.p3_ref(want, r, g, b)
+        StoreLanesKernels.p3_ref(want, r, g, b)
         w4 = Slice(UInt32).new(4 * n)
         q = Slice(UInt32).new((ends[3] - 4 * n).as(UInt32*), n)
         q.each_index { |i| q[i] = rng.rand(UInt32) }
-        R68Kernels.p4d_ref(w4, q, q, q, q)
-        R68.isas(false).each do |isa|
+        StoreLanesKernels.p4d_ref(w4, q, q, q, q)
+        StoreLanesSpec.isas(false).each do |isa|
           d = Bytes.new(ends[4] - 3 * n, 3 * n)
           case isa
-          when "sse41"  then R68Kernels.p3_sse41(d, r, g, b)
-          when "avx2"   then R68Kernels.p3_avx2(d, r, g, b)
-          when "avx512" then R68Kernels.p3_avx512(d, r, g, b)
-          else               R68Kernels.p3_avx512m(d, r, g, b)
+          when "sse41"  then StoreLanesKernels.p3_sse41(d, r, g, b)
+          when "avx2"   then StoreLanesKernels.p3_avx2(d, r, g, b)
+          when "avx512" then StoreLanesKernels.p3_avx512(d, r, g, b)
+          else               StoreLanesKernels.p3_avx512m(d, r, g, b)
           end
           d.should eq(want), "p3 #{isa} n=#{n}"
           d4 = Slice(UInt32).new((ends[4] - 16 * n).as(UInt32*), 4 * n)
           case isa
-          when "sse41"  then R68Kernels.p4d_sse41(d4, q, q, q, q)
-          when "avx2"   then R68Kernels.p4d_avx2(d4, q, q, q, q)
-          when "avx512" then R68Kernels.p4d_avx512(d4, q, q, q, q)
-          else               R68Kernels.p4d_avx512m(d4, q, q, q, q)
+          when "sse41"  then StoreLanesKernels.p4d_sse41(d4, q, q, q, q)
+          when "avx2"   then StoreLanesKernels.p4d_avx2(d4, q, q, q, q)
+          when "avx512" then StoreLanesKernels.p4d_avx512(d4, q, q, q, q)
+          else               StoreLanesKernels.p4d_avx512m(d4, q, q, q, q)
           end
           d4.should eq(w4), "p4d #{isa} n=#{n}"
         end
@@ -320,10 +320,10 @@ end
 
     it "the scalar projection writes plane l of element i at i * k + l" do
       d = Bytes.new(6)
-      R68Kernels.p3_ref(d, Bytes[1, 2], Bytes[3, 4], Bytes[5, 6])
+      StoreLanesKernels.p3_ref(d, Bytes[1, 2], Bytes[3, 4], Bytes[5, 6])
       d.should eq(Bytes[1, 3, 5, 2, 4, 6])
       w = Slice(Int16).new(4)
-      R68Kernels.p2w_ref(w, Slice(Int16).new(2) { |i| (10 * i + 7).to_i16 }, Slice(Int16).new(2) { |i| (i + 2).to_i16 })
+      StoreLanesKernels.p2w_ref(w, Slice(Int16).new(2) { |i| (10 * i + 7).to_i16 }, Slice(Int16).new(2) { |i| (i + 2).to_i16 })
       w.to_a.should eq([7, 5, 17, 14])
     end
   end
@@ -337,27 +337,27 @@ describe "interleaving store families" do
     backends << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
     gen = SIMD::X86::GeneratedFamily
     ((0..200).to_a + [1000, 4097, 6145, 70000]).each do |n|
-      pl = Array.new(4) { |p| R68.buf(UInt8, n % 5 == p ? 3 : 0, n, p, rng, p.odd?) }
-      iq = Array.new(2) { |p| R68.buf(Int16, 0, n, p, rng, true) }
-      px = R68.buf(UInt8, 0, 4 * n, 1, rng, false)
+      pl = Array.new(4) { |p| StoreLanesSpec.buf(UInt8, n % 5 == p ? 3 : 0, n, p, rng, p.odd?) }
+      iq = Array.new(2) { |p| StoreLanesSpec.buf(Int16, 0, n, p, rng, true) }
+      px = StoreLanesSpec.buf(UInt8, 0, 4 * n, 1, rng, false)
       w4 = Bytes.new(4 * n); w3 = Bytes.new(3 * n); wi = Slice(Int16).new(2 * n); ws = Bytes.new(4 * n)
-      gen.r68_rgba(w4, pl[0], pl[1], pl[2], pl[3], backend: SIMD::Backend::Scalar)
-      gen.r68_rgb(w3, pl[0], pl[1], pl[2], backend: SIMD::Backend::Scalar)
-      gen.r68_iq(wi, iq[0], iq[1], backend: SIMD::Backend::Scalar)
-      gen.r68_swap(ws, px, backend: SIMD::Backend::Scalar)
+      gen.store_lanes_rgba(w4, pl[0], pl[1], pl[2], pl[3], backend: SIMD::Backend::Scalar)
+      gen.store_lanes_rgb(w3, pl[0], pl[1], pl[2], backend: SIMD::Backend::Scalar)
+      gen.store_lanes_iq(wi, iq[0], iq[1], backend: SIMD::Backend::Scalar)
+      gen.store_lanes_swap(ws, px, backend: SIMD::Backend::Scalar)
       backends.each do |be|
         SIMDTestSupport.poison_for_cpu
         g4 = Bytes.new(4 * n); g3 = Bytes.new(3 * n); gi = Slice(Int16).new(2 * n); gs = Bytes.new(4 * n)
-        gen.r68_rgba(g4, pl[0], pl[1], pl[2], pl[3], backend: be)
+        gen.store_lanes_rgba(g4, pl[0], pl[1], pl[2], pl[3], backend: be)
         g4.should eq(w4), "rgba #{be} n=#{n}"
-        gen.r68_rgb(g3, pl[0], pl[1], pl[2], backend: be)
+        gen.store_lanes_rgb(g3, pl[0], pl[1], pl[2], backend: be)
         g3.should eq(w3), "rgb #{be} n=#{n}"
-        gen.r68_iq(gi, iq[0], iq[1], backend: be)
+        gen.store_lanes_iq(gi, iq[0], iq[1], backend: be)
         gi.should eq(wi), "iq #{be} n=#{n}"
-        gen.r68_swap(gs, px, backend: be)
+        gen.store_lanes_swap(gs, px, backend: be)
         gs.should eq(ws), "swap #{be} n=#{n}"
         x = px.dup
-        gen.r68_swap(x, x, backend: be)
+        gen.store_lanes_swap(x, x, backend: be)
         x.should eq(ws), "swap in place #{be} n=#{n}"
       end
     end
@@ -365,14 +365,14 @@ describe "interleaving store families" do
 
   it "rejects destination lengths that do not fit the interleave and overlapping buffers" do
     gen = SIMD::X86::GeneratedFamily
-    expect_raises(ArgumentError) { gen.r68_rgb(Bytes.new(8), Bytes.new(3), Bytes.new(3), Bytes.new(3)) }
-    expect_raises(ArgumentError) { gen.r68_rgb(Bytes.new(9), Bytes.new(3), Bytes.new(4), Bytes.new(3)) }
-    expect_raises(ArgumentError) { gen.r68_iq(Slice(Int16).new(5), Slice(Int16).new(3), Slice(Int16).new(3)) }
-    expect_raises(ArgumentError) { gen.r68_swap(Bytes.new(8), Bytes.new(12)) }
+    expect_raises(ArgumentError) { gen.store_lanes_rgb(Bytes.new(8), Bytes.new(3), Bytes.new(3), Bytes.new(3)) }
+    expect_raises(ArgumentError) { gen.store_lanes_rgb(Bytes.new(9), Bytes.new(3), Bytes.new(4), Bytes.new(3)) }
+    expect_raises(ArgumentError) { gen.store_lanes_iq(Slice(Int16).new(5), Slice(Int16).new(3), Slice(Int16).new(3)) }
+    expect_raises(ArgumentError) { gen.store_lanes_swap(Bytes.new(8), Bytes.new(12)) }
     buf = Bytes.new(40)
-    expect_raises(ArgumentError, /interleaved destination overlaps a source/) { gen.r68_rgb(buf[0, 30], buf[25, 10], Bytes.new(10), Bytes.new(10)) }
-    expect_raises(ArgumentError, /interleaved destination overlaps a source/) { gen.r68_rgb(buf[10, 30], buf[5, 10], Bytes.new(10), Bytes.new(10)) }
-    expect_raises(ArgumentError, /interleaved destination overlaps a source/) { gen.r68_swap(buf[0, 36], buf[4, 36]) }
-    expect_raises(ArgumentError, /read-only/) { gen.r68_iq(Slice(Int16).new(4, read_only: true), Slice(Int16).new(2), Slice(Int16).new(2)) }
+    expect_raises(ArgumentError, /interleaved destination overlaps a source/) { gen.store_lanes_rgb(buf[0, 30], buf[25, 10], Bytes.new(10), Bytes.new(10)) }
+    expect_raises(ArgumentError, /interleaved destination overlaps a source/) { gen.store_lanes_rgb(buf[10, 30], buf[5, 10], Bytes.new(10), Bytes.new(10)) }
+    expect_raises(ArgumentError, /interleaved destination overlaps a source/) { gen.store_lanes_swap(buf[0, 36], buf[4, 36]) }
+    expect_raises(ArgumentError, /read-only/) { gen.store_lanes_iq(Slice(Int16).new(4, read_only: true), Slice(Int16).new(2), Slice(Int16).new(2)) }
   end
 end

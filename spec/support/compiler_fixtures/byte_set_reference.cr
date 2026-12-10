@@ -1,6 +1,6 @@
 # Independent development oracle: build a 256-entry set by enumeration, rather
 # than copying saturation/compare assembly or the compiler's scalar projection.
-module R07Reference
+module OwnershipReference
   def self.select(dst : Bytes, input : Bytes, low_a : UInt8, high_a : UInt8, low_b : UInt8, high_b : UInt8, yes : Bytes, no : Bytes, exclude : Bool) : Int32?
     accepted = Array(Bool).new(256, false)
     (low_a.to_i..high_a.to_i).each { |i| accepted[i] = true }

@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r31_mul_widen_i32,
+  SIMD::KernelCompiler.compile_family :mul_widen_i32,
     params: {dst: Slice(Int32), input: Slice(Int32), src_other: Slice(Int32)}, element_type: Int32 do
     x = load(:input)
     y = load(:src_other)
@@ -22,7 +22,7 @@ describe "native Int32 multiply and widened sum" do
       {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}.each do |backend|
         next if backend != SIMD::Backend::Scalar && backend != SIMD::Backend::Auto && !SIMD::CPU.supported?(backend)
         dst = Slice(Int32).new(n, 0_i32)
-        SIMD::X86::GeneratedFamily.r31_mul_widen_i32(dst, input, other, backend: backend).should eq(sum)
+        SIMD::X86::GeneratedFamily.mul_widen_i32(dst, input, other, backend: backend).should eq(sum)
         dst.to_a.should eq(oracle)
       end
     end
@@ -34,14 +34,14 @@ describe "native Int32 multiply and widened sum" do
     oracle = src.zip(other).map { |a, b| a &* b }
     result = oracle.reduce(0_i64) { |total, value| total + value.to_i64 }
     selected = SIMD::CPU.supported?(SIMD::Backend::SSE2) ? SIMD::Backend::SSE2 : SIMD::Backend::Scalar
-    SIMD::X86::GeneratedFamily.r31_mul_widen_i32(src, src, other, backend: selected).should eq(result)
+    SIMD::X86::GeneratedFamily.mul_widen_i32(src, src, other, backend: selected).should eq(result)
     src.to_a.should eq(oracle)
     buffer = Slice(Int32).new(16, 0_i32)
-    expect_raises(ArgumentError, /length mismatch/) { SIMD::X86::GeneratedFamily.r31_mul_widen_i32(buffer, src, other) }
+    expect_raises(ArgumentError, /length mismatch/) { SIMD::X86::GeneratedFamily.mul_widen_i32(buffer, src, other) }
     buffer.to_a.should eq(Array(Int32).new(16, 0_i32))
     storage = Slice(Int32).new(18, 0_i32)
-    expect_raises(ArgumentError, /partial overlap/) { SIMD::X86::GeneratedFamily.r31_mul_widen_i32(storage[1, 17], storage[0, 17], other) }
+    expect_raises(ArgumentError, /partial overlap/) { SIMD::X86::GeneratedFamily.mul_widen_i32(storage[1, 17], storage[0, 17], other) }
     readonly = Slice(Int32).new(buffer.to_unsafe, buffer.size, read_only: true)
-    expect_raises(ArgumentError, /read-only/) { SIMD::X86::GeneratedFamily.r31_mul_widen_i32(readonly, buffer, buffer) }
+    expect_raises(ArgumentError, /read-only/) { SIMD::X86::GeneratedFamily.mul_widen_i32(readonly, buffer, buffer) }
   end
 end

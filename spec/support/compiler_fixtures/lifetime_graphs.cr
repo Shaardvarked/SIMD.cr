@@ -3,7 +3,7 @@
 {% if flag?(:x86_64) %}
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
-    SIMD::KernelCompiler.compile :r07_lifetime, {{isa}} do
+    SIMD::KernelCompiler.compile :ownership_lifetime, {{isa}} do
       x = load(:input)
       a = between(x, :low_a, :high_a)
       b = between(x, :low_b, :high_b)
@@ -16,7 +16,7 @@
       first_match(b)
     end
 
-    SIMD::KernelCompiler.compile :r07_packed_distinct, {{isa}} do
+    SIMD::KernelCompiler.compile :ownership_packed_distinct, {{isa}} do
       x = load(:input)
       a = between(x, :low_a, :high_a)
       b = between(x, :low_b, :high_b)
@@ -25,7 +25,7 @@
       first_match(b)
     end
 
-    SIMD::KernelCompiler.compile :r07_identical_arms, {{isa}} do
+    SIMD::KernelCompiler.compile :ownership_identical_arms, {{isa}} do
       x = load(:input)
       same_x = load(:input)
       mask = between(same_x, :low, :high)

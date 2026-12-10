@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "./support/compiler_fixtures/family_graphs"
 
-module R10NegativeLengthProbe
+module FamilyNegativeLengthProbe
   SIMD::KernelCompiler.compile_family :rt4_01_any_zero_u8, params: {input: Bytes}, element_type: UInt8 do
     x = load(:input)
     hit = x == 0_u8
@@ -21,7 +21,7 @@ describe "checked generated SIMD families" do
       [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto].each do |backend|
         next unless SIMD::CPU.supported?(backend)
         result = Bytes.new(n)
-        SIMD::X86::GeneratedFamily.r10_byte_union(result, input, 40_u8, 170_u8, yes, no, backend: backend).should eq(first)
+        SIMD::X86::GeneratedFamily.family_byte_union(result, input, 40_u8, 170_u8, yes, no, backend: backend).should eq(first)
         result.should eq(expected)
       end
       word = Slice(UInt16).new(n) { |i| ((i * 1009 + 65530) & 65535).to_u16 }
@@ -32,7 +32,7 @@ describe "checked generated SIMD families" do
       [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto].each do |backend|
         next unless SIMD::CPU.supported?(backend)
         result = Slice(UInt16).new(n)
-        SIMD::X86::GeneratedFamily.r10_word_arithmetic(result, word, 250_u16, 34000_u16, y_word, n_word, backend: backend).should eq(first_word)
+        SIMD::X86::GeneratedFamily.family_word_arithmetic(result, word, 250_u16, 34000_u16, y_word, n_word, backend: backend).should eq(first_word)
         result.should eq(expected_word)
       end
     end
@@ -43,40 +43,40 @@ describe "checked generated SIMD families" do
     no = Bytes.new(36, 0x11_u8)
     destination = Bytes.new(36, 0x77_u8)
     expect_raises(ArgumentError, /destination length/) do
-      SIMD::X86::GeneratedFamily.r10_byte_union(destination[0, 35], input, 10_u8, 200_u8, yes, no)
+      SIMD::X86::GeneratedFamily.family_byte_union(destination[0, 35], input, 10_u8, 200_u8, yes, no)
     end
     destination.all?(&.== 0x77_u8).should be_true
     expect_raises(ArgumentError, /source length/) do
-      SIMD::X86::GeneratedFamily.r10_byte_union(destination, input, 10_u8, 200_u8, yes[0, 35], no)
+      SIMD::X86::GeneratedFamily.family_byte_union(destination, input, 10_u8, 200_u8, yes[0, 35], no)
     end
     destination.all?(&.== 0x77_u8).should be_true
     expect_raises(ArgumentError, /invalid inclusive range/) do
-      SIMD::X86::GeneratedFamily.r10_byte_union(destination, input, 200_u8, 10_u8, yes, no)
+      SIMD::X86::GeneratedFamily.family_byte_union(destination, input, 200_u8, 10_u8, yes, no)
     end
     destination.all?(&.== 0x77_u8).should be_true
     # NEON and the x86 tiers are mutually exclusive, so some tier is always unsupported.
     unsupported = SIMD::Backend.values.find { |b| !SIMD::CPU.supported?(b) }.not_nil!
     expect_raises(ArgumentError, /unsupported SIMD backend for this CPU/) do
-      SIMD::X86::GeneratedFamily.r10_byte_union(destination, input, 10_u8, 200_u8, yes, no, backend: unsupported)
+      SIMD::X86::GeneratedFamily.family_byte_union(destination, input, 10_u8, 200_u8, yes, no, backend: unsupported)
     end
     destination.all?(&.== 0x77_u8).should be_true
     readonly = Slice(UInt8).new(destination.to_unsafe, destination.size, read_only: true)
     expect_raises(ArgumentError, /read-only/) do
-      SIMD::X86::GeneratedFamily.r10_byte_union(readonly, input, 10_u8, 200_u8, yes, no)
+      SIMD::X86::GeneratedFamily.family_byte_union(readonly, input, 10_u8, 200_u8, yes, no)
     end
     source = Bytes.new(37) { |i| ((i * 17) & 255).to_u8 }
     expect_raises(ArgumentError, /partial overlap/) do
-      SIMD::X86::GeneratedFamily.r10_byte_union(source[1, 36], source[0, 36], 10_u8, 200_u8, yes, no)
+      SIMD::X86::GeneratedFamily.family_byte_union(source[1, 36], source[0, 36], 10_u8, 200_u8, yes, no)
     end
     expected_alias = Bytes.new(36) { |i| input[i] >= 10 && input[i] <= 200 ? 0xee_u8 : 0x11_u8 }
     [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
       next unless SIMD::CPU.supported?(backend)
       aliased = input.dup
-      SIMD::X86::GeneratedFamily.r10_byte_union(aliased, aliased, 10_u8, 200_u8, yes, no, backend: backend)
+      SIMD::X86::GeneratedFamily.family_byte_union(aliased, aliased, 10_u8, 200_u8, yes, no, backend: backend)
       aliased.should eq(expected_alias)
     end
     shared = Bytes.new(37) { |i| ((i * 13) & 255).to_u8 }
-    SIMD::X86::GeneratedFamily.r10_byte_union(destination, input, 10_u8, 200_u8,
+    SIMD::X86::GeneratedFamily.family_byte_union(destination, input, 10_u8, 200_u8,
       shared[0, 36], shared[1, 36], backend: SIMD::Backend::Scalar)
   end
 
@@ -149,7 +149,7 @@ describe "checked generated SIMD families" do
       # 1-arg reduction family on Auto and Scalar
       [SIMD::Backend::Auto, SIMD::Backend::Scalar].each do |backend|
         expect_raises(ArgumentError, /negative slice length/) do
-          R10NegativeLengthProbe.rt4_01_any_zero_u8(neg_u8, backend: backend)
+          FamilyNegativeLengthProbe.rt4_01_any_zero_u8(neg_u8, backend: backend)
         end
       end
 

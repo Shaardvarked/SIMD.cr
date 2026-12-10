@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r31_mul_widen_u16,
+  SIMD::KernelCompiler.compile_family :mul_widen_u16,
     params: {dst: Slice(UInt16), input: Slice(UInt16), src_other: Slice(UInt16)}, element_type: UInt16 do
     x = load(:input)
     y = load(:src_other)
@@ -22,7 +22,7 @@ describe "native UInt16 multiply and widened sum" do
       {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}.each do |backend|
         next if backend != SIMD::Backend::Scalar && backend != SIMD::Backend::Auto && !SIMD::CPU.supported?(backend)
         dst = Slice(UInt16).new(n, 0_u16)
-        SIMD::X86::GeneratedFamily.r31_mul_widen_u16(dst, input, other, backend: backend).should eq(sum)
+        SIMD::X86::GeneratedFamily.mul_widen_u16(dst, input, other, backend: backend).should eq(sum)
         dst.to_a.should eq(oracle)
       end
     end
@@ -34,14 +34,14 @@ describe "native UInt16 multiply and widened sum" do
     oracle = src.zip(other).map { |a, b| a &* b }
     result = oracle.reduce(0_u64) { |total, value| total + value.to_u64 }
     selected = SIMD::CPU.supported?(SIMD::Backend::SSE2) ? SIMD::Backend::SSE2 : SIMD::Backend::Scalar
-    SIMD::X86::GeneratedFamily.r31_mul_widen_u16(src, src, other, backend: selected).should eq(result)
+    SIMD::X86::GeneratedFamily.mul_widen_u16(src, src, other, backend: selected).should eq(result)
     src.to_a.should eq(oracle)
     buffer = Slice(UInt16).new(16, 0_u16)
-    expect_raises(ArgumentError, /length mismatch/) { SIMD::X86::GeneratedFamily.r31_mul_widen_u16(buffer, src, other) }
+    expect_raises(ArgumentError, /length mismatch/) { SIMD::X86::GeneratedFamily.mul_widen_u16(buffer, src, other) }
     buffer.to_a.should eq(Array(UInt16).new(16, 0_u16))
     storage = Slice(UInt16).new(18, 0_u16)
-    expect_raises(ArgumentError, /partial overlap/) { SIMD::X86::GeneratedFamily.r31_mul_widen_u16(storage[1, 17], storage[0, 17], other) }
+    expect_raises(ArgumentError, /partial overlap/) { SIMD::X86::GeneratedFamily.mul_widen_u16(storage[1, 17], storage[0, 17], other) }
     readonly = Slice(UInt16).new(buffer.to_unsafe, buffer.size, read_only: true)
-    expect_raises(ArgumentError, /read-only/) { SIMD::X86::GeneratedFamily.r31_mul_widen_u16(readonly, buffer, buffer) }
+    expect_raises(ArgumentError, /read-only/) { SIMD::X86::GeneratedFamily.mul_widen_u16(readonly, buffer, buffer) }
   end
 end

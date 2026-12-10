@@ -8,7 +8,7 @@ require "c/unistd"
 require "./probes/neon_compiler/graphs"
 
 {% if flag?(:linux) && flag?(:aarch64) %}
-  module Track1GuardFamilies
+  module ByteSearchGuardFamilies
     SIMD::KernelCompiler.compile_family :guard_f32_fma,
       params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), scale: Float32},
       element_type: Float32,
@@ -41,7 +41,7 @@ require "./probes/neon_compiler/graphs"
     end
   end
 
-  module R15NativeGuards
+  module NeonNativeGuards
     PAGE  = LibC.sysconf(LibC::SC_PAGESIZE).to_i
     SPACE = PAGE * 2
     TOTAL = SPACE + PAGE * 2
@@ -54,7 +54,7 @@ require "./probes/neon_compiler/graphs"
     @@checks = 0_i64
 
     def self.checked(condition : Bool, context : String)
-      raise "R15 native guard failure: #{context}" unless condition
+      raise "NEON native guard failure: #{context}" unless condition
       @@checks += 1
     end
 
@@ -82,7 +82,7 @@ require "./probes/neon_compiler/graphs"
               raw_no.fill(87_u8)
               raw_output.fill(11_u8)
               raw_input[n - 1] = 100_u8 if n > 0
-              index = SIMD::ARM::GeneratedFamily.r15_byte_union(raw_output, raw_input, 50_u8, 125_u8, raw_yes, raw_no, backend: backend)
+              index = SIMD::ARM::GeneratedFamily.neon_byte_union(raw_output, raw_input, 50_u8, 125_u8, raw_yes, raw_no, backend: backend)
               checked(index == (n > 0 ? n - 1 : nil), "byte first/#{n}/#{edge}/#{backend}")
               checked(n.times.all? { |i| raw_output[i] == (i == n - 1 ? 23_u8 : 87_u8) }, "byte value/#{n}/#{edge}/#{backend}")
             end
@@ -104,7 +104,7 @@ require "./probes/neon_compiler/graphs"
               yes.fill(257_u16)
               no.fill(327_u16)
               input[n - 1] = 100_u16 if n > 0
-              first = SIMD::ARM::GeneratedFamily.r15_word_arithmetic(dst_values, input, 357_u16, 357_u16, yes, no, backend: backend)
+              first = SIMD::ARM::GeneratedFamily.neon_word_arithmetic(dst_values, input, 357_u16, 357_u16, yes, no, backend: backend)
               checked(first == (n > 0 ? n - 1 : nil), "word first/#{n}/#{edge}/#{backend}")
               checked(n.times.all? { |i| dst_values[i] == (i == n - 1 ? 257_u16 : 327_u16) }, "word value/#{n}/#{edge}/#{backend}")
             end
@@ -128,7 +128,7 @@ require "./probes/neon_compiler/graphs"
               input[n - 1] = 21_i16 if n > 0
               # The signed graph's asymmetry mask is true when input != yes;
               # use a same-value reference to independently check every output.
-              first = SIMD::ARM::GeneratedFamily.r15_signed_filter(dst_values, input, -30000_i16, -29970_i16, yes, no, backend: backend)
+              first = SIMD::ARM::GeneratedFamily.neon_signed_filter(dst_values, input, -30000_i16, -29970_i16, yes, no, backend: backend)
               checked(first == (n > 0 ? 0 : nil), "signed first/#{n}/#{edge}/#{backend}")
               checked(n.times.all? { |i| dst_values[i] == 19_i16 }, "signed value/#{n}/#{edge}/#{backend}")
             end
@@ -204,7 +204,7 @@ require "./probes/neon_compiler/graphs"
       end
     end
 
-    def self.test_track1_guards(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
+    def self.test_byte_search_guards(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
       # Byte search and numeric ops: shrn movemask searches, find_any_nibble_exact (6 needles), clamp, packed_masks, store_packed, dot_widen
       mapped(n, edge) do |buf|
         mapped(n, edge) do |other|
@@ -246,7 +246,7 @@ require "./probes/neon_compiler/graphs"
               SIMD.select_mask_packed(dst, pk, buf, other, backend: backend)
               checked(dst.all? { |v| v == 0xFF_u8 }, "t1 select_mask_packed/#{n}/#{edge}/#{backend}")
               buf.fill(25_u8)
-              Track1GuardFamilies.guard_packed_u8(pk, buf, 10_u8, 40_u8, backend: backend)
+              ByteSearchGuardFamilies.guard_packed_u8(pk, buf, 10_u8, 40_u8, backend: backend)
               SIMD.unpack_mask(dst, pk, backend: backend)
               checked(dst.all? { |v| v == 0xFF_u8 }, "t1 store_packed/#{n}/#{edge}/#{backend}")
             end
@@ -254,10 +254,10 @@ require "./probes/neon_compiler/graphs"
             # dot_widen (UInt8 and mixed u8 x i8)
             buf.fill(2_u8)
             other.fill(3_u8)
-            checked(Track1GuardFamilies.guard_dot_u8(buf, other, backend: backend) == (n.to_u64 * 6_u64), "t1 dot_u8/#{n}/#{edge}/#{backend}")
+            checked(ByteSearchGuardFamilies.guard_dot_u8(buf, other, backend: backend) == (n.to_u64 * 6_u64), "t1 dot_u8/#{n}/#{edge}/#{backend}")
             i8_other = Slice(Int8).new(other.to_unsafe.as(Pointer(Int8)), n)
             i8_other.fill(-3_i8)
-            checked(Track1GuardFamilies.guard_dot_u8_i8(buf, i8_other, backend: backend) == (n.to_i64 * -6_i64), "t1 dot_u8_i8/#{n}/#{edge}/#{backend}")
+            checked(ByteSearchGuardFamilies.guard_dot_u8_i8(buf, i8_other, backend: backend) == (n.to_i64 * -6_i64), "t1 dot_u8_i8/#{n}/#{edge}/#{backend}")
           end
         end
       end
@@ -272,7 +272,7 @@ require "./probes/neon_compiler/graphs"
               dst_f32 = Slice(Float32).new(dst_raw.to_unsafe.as(Pointer(Float32)), n)
               a_f32.fill(2.0_f32)
               b_f32.fill(3.0_f32)
-              Track1GuardFamilies.guard_f32_fma(dst_f32, a_f32, b_f32, 1.5_f32, backend: backend)
+              ByteSearchGuardFamilies.guard_f32_fma(dst_f32, a_f32, b_f32, 1.5_f32, backend: backend)
               checked(dst_f32.all? { |v| v == 7.5_f32 }, "t1 guard_f32_fma/#{n}/#{edge}/#{backend}")
             end
           end
@@ -283,7 +283,7 @@ require "./probes/neon_compiler/graphs"
             in_f64 = Slice(Float64).new(in_raw.to_unsafe.as(Pointer(Float64)), n)
             out_i32 = Slice(Int32).new(out_raw.to_unsafe.as(Pointer(Int32)), n)
             in_f64.fill(-42.75)
-            Track1GuardFamilies.guard_f64_to_i32_trunc(out_i32, in_f64, backend: backend)
+            ByteSearchGuardFamilies.guard_f64_to_i32_trunc(out_i32, in_f64, backend: backend)
             checked(out_i32.all? { |v| v == -42 }, "t1 guard_f64_to_i32_trunc/#{n}/#{edge}/#{backend}")
           end
         end
@@ -364,7 +364,7 @@ require "./probes/neon_compiler/graphs"
             test_words(n, edge, backend)
             test_signed(n, edge, backend)
             test_manual_neon(n, edge, backend)
-            test_track1_guards(n, edge, backend)
+            test_byte_search_guards(n, edge, backend)
           end
         end
       end
@@ -385,9 +385,9 @@ require "./probes/neon_compiler/graphs"
   end
 
   if ARGV == ["--negative-read"]
-    R15NativeGuards.negative
+    NeonNativeGuards.negative
   elsif ARGV.empty?
-    R15NativeGuards.run
+    NeonNativeGuards.run
   else
     abort "usage: neon_guard_pages [--negative-read]"
   end

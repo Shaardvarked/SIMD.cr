@@ -11,16 +11,16 @@ require "./guards/runner"
 
 {% if flag?(:linux) && flag?(:x86_64) %}
   if ARGV == ["--negative-read"]
-    R44R72Guard.must_fault(:read)
+    CompilerGuard.must_fault(:read)
   elsif ARGV == ["--negative-left"]
-    R44R72Guard.must_fault(:left)
+    CompilerGuard.must_fault(:left)
   elsif ARGV == ["--negative-write"]
-    R44R72Guard.must_fault(:write)
+    CompilerGuard.must_fault(:write)
   elsif ARGV.empty?
-    R44R72Guard.run
+    CompilerGuard.run
   else
     abort "Usage: compiler_guard_pages [--negative-read | --negative-left | --negative-write]"
   end
 {% else %}
-  abort "R44-R72 guarded memory checks require Linux/x86-64"
+  abort "Compiler guarded memory checks require Linux/x86-64"
 {% end %}

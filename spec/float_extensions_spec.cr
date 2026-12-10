@@ -1,6 +1,6 @@
 require "./spec_helper"
 
-describe "P07 IEEE sign operations and square root" do
+describe "IEEE sign operations and square root" do
   {% for entry in [{Float32, UInt32, 0x8000_0000_u32, 0x7f80_0000_u32, 0x7fc0_1234_u32, 0x7f80_1234_u32}, {Float64, UInt64, 0x8000_0000_0000_0000_u64, 0x7ff0_0000_0000_0000_u64, 0x7ff8_0000_0000_1234_u64, 0x7ff0_0000_0000_1234_u64}] %}
     {% type = entry[0] %}
     {% bits = entry[1] %}

@@ -1,7 +1,7 @@
 require "./spec_helper"
 require "../src/simd/compiler"
 
-module R78TrackAKernels
+module FloatMatchKernels
   # --- Float32 early-exit match reductions (family + direct AVX-512 default and masked_tail: 1) ---
   SIMD::KernelCompiler.compile_family :f32_any_gt,
     params: {input: Slice(Float32), thresh: Float32} do
@@ -252,14 +252,14 @@ module R78TrackAKernels
   end
 end
 
-private module R78Probe
+private module FloatMatchProbe
   REPO_ROOT = File.expand_path("..", __DIR__)
   SRC_PATH  = File.join(REPO_ROOT, "src")
 
   def self.run_crystal(args : Array(String), code : String, extra_env = {} of String => String) : {Int32, String, String}
     tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
     Dir.mkdir_p(tmp_dir)
-    path = File.join(tmp_dir, "r78_probe_#{Random.rand(1_000_000_000)}.cr")
+    path = File.join(tmp_dir, "float_match_probe_#{Random.rand(1_000_000_000)}.cr")
     File.write(path, code)
     begin
       cp_io = IO::Memory.new
@@ -275,7 +275,7 @@ private module R78Probe
   end
 end
 
-private def r78_active_backends : Array(SIMD::Backend)
+private def float_match_active_backends : Array(SIMD::Backend)
   backends = [SIMD::Backend::Scalar]
   {% if flag?(:x86_64) %}
     backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
@@ -287,31 +287,31 @@ private def r78_active_backends : Array(SIMD::Backend)
   backends
 end
 
-private def r78_same_f32_bits?(a : Float32, b : Float32) : Bool
+private def float_match_same_f32_bits?(a : Float32, b : Float32) : Bool
   a.unsafe_as(UInt32) == b.unsafe_as(UInt32)
 end
 
-private def r78_same_f64_bits?(a : Float64, b : Float64) : Bool
+private def float_match_same_f64_bits?(a : Float64, b : Float64) : Bool
   a.unsafe_as(UInt64) == b.unsafe_as(UInt64)
 end
 
-private R78_MATCH_LENGTHS = [0, 1, 2, 3, 4, 7, 8, 9, 10, 15, 16, 17, 18, 20, 24, 31, 32, 33, 47, 48, 63, 64, 65, 95, 96, 127, 128, 129, 130, 131]
-private R78_CLAMP_LENGTHS = [0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 131]
+private FLOAT_MATCH_MATCH_LENGTHS = [0, 1, 2, 3, 4, 7, 8, 9, 10, 15, 16, 17, 18, 20, 24, 31, 32, 33, 47, 48, 63, 64, 65, 95, 96, 127, 128, 129, 130, 131]
+private FLOAT_MATCH_CLAMP_LENGTHS = [0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 131]
 
 describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
   describe "Float32 any_match / first_match / all_match" do
     it "returns exact empty-slice semantics (n == 0)" do
       empty = Slice(Float32).empty
-      r78_active_backends.each do |backend|
-        R78TrackAKernels.f32_any_gt(empty, 0.0_f32, backend: backend).should be_false
-        R78TrackAKernels.f32_first_gt(empty, 0.0_f32, backend: backend).should be_nil
-        R78TrackAKernels.f32_all_finite_pos(empty, 0.0_f32, backend: backend).should be_true
+      float_match_active_backends.each do |backend|
+        FloatMatchKernels.f32_any_gt(empty, 0.0_f32, backend: backend).should be_false
+        FloatMatchKernels.f32_first_gt(empty, 0.0_f32, backend: backend).should be_nil
+        FloatMatchKernels.f32_all_finite_pos(empty, 0.0_f32, backend: backend).should be_true
       end
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?
-          R78TrackAKernels.f32_any_gt_avx512_mt1(empty, 0.0_f32).should be_false
-          R78TrackAKernels.f32_first_gt_avx512_mt1(empty, 0.0_f32).should be_nil
-          R78TrackAKernels.f32_all_finite_pos_avx512_mt1(empty, 0.0_f32).should be_true
+          FloatMatchKernels.f32_any_gt_avx512_mt1(empty, 0.0_f32).should be_false
+          FloatMatchKernels.f32_first_gt_avx512_mt1(empty, 0.0_f32).should be_nil
+          FloatMatchKernels.f32_all_finite_pos_avx512_mt1(empty, 0.0_f32).should be_true
         end
       {% end %}
     end
@@ -319,24 +319,24 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
     it "maintains exact all_match parity across every length 0..131 (including the masked tails at 17..31)" do
       (0..131).each do |n|
         all_ok = Slice(Float32).new(n) { |i| i.to_f32 }
-        r78_active_backends.each do |backend|
-          R78TrackAKernels.f32_all_finite_pos(all_ok, 0.0_f32, backend: backend).should be_true
+        float_match_active_backends.each do |backend|
+          FloatMatchKernels.f32_all_finite_pos(all_ok, 0.0_f32, backend: backend).should be_true
         end
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
-            R78TrackAKernels.f32_all_finite_pos_avx512_mt1(all_ok, 0.0_f32).should be_true
+            FloatMatchKernels.f32_all_finite_pos_avx512_mt1(all_ok, 0.0_f32).should be_true
           end
         {% end %}
 
         if n > 0
           [0, n // 2, n - 1].uniq.each do |bad_pos|
             with_bad = Slice(Float32).new(n) { |i| i == bad_pos ? -1.0_f32 : i.to_f32 }
-            r78_active_backends.each do |backend|
-              R78TrackAKernels.f32_all_finite_pos(with_bad, 0.0_f32, backend: backend).should be_false
+            float_match_active_backends.each do |backend|
+              FloatMatchKernels.f32_all_finite_pos(with_bad, 0.0_f32, backend: backend).should be_false
             end
             {% if flag?(:x86_64) %}
               if SIMD::CPU.avx512?
-                R78TrackAKernels.f32_all_finite_pos_avx512_mt1(with_bad, 0.0_f32).should be_false
+                FloatMatchKernels.f32_all_finite_pos_avx512_mt1(with_bad, 0.0_f32).should be_false
               end
             {% end %}
           end
@@ -345,17 +345,17 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
     end
 
     it "maintains exact any_match and first_match parity across lengths, lane positions, and multiple matches" do
-      R78_MATCH_LENGTHS.each do |n|
+      FLOAT_MATCH_MATCH_LENGTHS.each do |n|
         # No match
         none = Slice(Float32).new(n, 1.0_f32)
-        r78_active_backends.each do |backend|
-          R78TrackAKernels.f32_any_gt(none, 5.0_f32, backend: backend).should be_false
-          R78TrackAKernels.f32_first_gt(none, 5.0_f32, backend: backend).should be_nil
+        float_match_active_backends.each do |backend|
+          FloatMatchKernels.f32_any_gt(none, 5.0_f32, backend: backend).should be_false
+          FloatMatchKernels.f32_first_gt(none, 5.0_f32, backend: backend).should be_nil
         end
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
-            R78TrackAKernels.f32_any_gt_avx512_mt1(none, 5.0_f32).should be_false
-            R78TrackAKernels.f32_first_gt_avx512_mt1(none, 5.0_f32).should be_nil
+            FloatMatchKernels.f32_any_gt_avx512_mt1(none, 5.0_f32).should be_false
+            FloatMatchKernels.f32_first_gt_avx512_mt1(none, 5.0_f32).should be_nil
           end
         {% end %}
 
@@ -367,14 +367,14 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
           buf = Slice(Float32).new(n, 1.0_f32)
           buf[pos] = 10.0_f32
           buf[n - 1] = 20.0_f32 if pos < n - 1 # multiple matches: first_match must return lowest index
-          r78_active_backends.each do |backend|
-            R78TrackAKernels.f32_any_gt(buf, 5.0_f32, backend: backend).should be_true
-            R78TrackAKernels.f32_first_gt(buf, 5.0_f32, backend: backend).should eq(pos)
+          float_match_active_backends.each do |backend|
+            FloatMatchKernels.f32_any_gt(buf, 5.0_f32, backend: backend).should be_true
+            FloatMatchKernels.f32_first_gt(buf, 5.0_f32, backend: backend).should eq(pos)
           end
           {% if flag?(:x86_64) %}
             if SIMD::CPU.avx512?
-              R78TrackAKernels.f32_any_gt_avx512_mt1(buf, 5.0_f32).should be_true
-              R78TrackAKernels.f32_first_gt_avx512_mt1(buf, 5.0_f32).should eq(pos)
+              FloatMatchKernels.f32_any_gt_avx512_mt1(buf, 5.0_f32).should be_true
+              FloatMatchKernels.f32_first_gt_avx512_mt1(buf, 5.0_f32).should eq(pos)
             end
           {% end %}
         end
@@ -386,18 +386,18 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
         # NaN is never > thresh and fails (x == x) in all_match
         nan_buf = Slice(Float32).new(n, -0.0_f32)
         nan_buf[n - 1] = Float32::NAN
-        r78_active_backends.each do |backend|
-          R78TrackAKernels.f32_any_gt(nan_buf, 0.0_f32, backend: backend).should be_false
-          R78TrackAKernels.f32_first_gt(nan_buf, 0.0_f32, backend: backend).should be_nil
-          R78TrackAKernels.f32_all_finite_pos(nan_buf, 0.0_f32, backend: backend).should be_false
+        float_match_active_backends.each do |backend|
+          FloatMatchKernels.f32_any_gt(nan_buf, 0.0_f32, backend: backend).should be_false
+          FloatMatchKernels.f32_first_gt(nan_buf, 0.0_f32, backend: backend).should be_nil
+          FloatMatchKernels.f32_all_finite_pos(nan_buf, 0.0_f32, backend: backend).should be_false
         end
 
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             eq_buf = Slice(Float32).new(n, 1.5_f32)
-            R78TrackAKernels.f32_any_eq_param_avx512(eq_buf, 2.5_f32).should be_false
+            FloatMatchKernels.f32_any_eq_param_avx512(eq_buf, 2.5_f32).should be_false
             eq_buf[n - 1] = 2.5_f32
-            R78TrackAKernels.f32_any_eq_param_avx512(eq_buf, 2.5_f32).should be_true
+            FloatMatchKernels.f32_any_eq_param_avx512(eq_buf, 2.5_f32).should be_true
           end
         {% end %}
 
@@ -405,10 +405,10 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
         inf_buf = Slice(Float32).new(n, -0.0_f32)
         inf_buf[0] = -Float32::INFINITY if n > 1
         inf_buf[n - 1] = Float32::INFINITY
-        r78_active_backends.each do |backend|
-          R78TrackAKernels.f32_any_gt(inf_buf, 1000.0_f32, backend: backend).should be_true
-          R78TrackAKernels.f32_first_gt(inf_buf, 1000.0_f32, backend: backend).should eq(n - 1)
-          R78TrackAKernels.f32_all_finite_pos(inf_buf, 0.0_f32, backend: backend).should eq(n == 1)
+        float_match_active_backends.each do |backend|
+          FloatMatchKernels.f32_any_gt(inf_buf, 1000.0_f32, backend: backend).should be_true
+          FloatMatchKernels.f32_first_gt(inf_buf, 1000.0_f32, backend: backend).should eq(n - 1)
+          FloatMatchKernels.f32_all_finite_pos(inf_buf, 0.0_f32, backend: backend).should eq(n == 1)
         end
       end
     end
@@ -417,16 +417,16 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
   describe "Float64 any_match / first_match / all_match" do
     it "returns exact empty-slice semantics (n == 0)" do
       empty = Slice(Float64).empty
-      r78_active_backends.each do |backend|
-        R78TrackAKernels.f64_any_gt(empty, 0.0, backend: backend).should be_false
-        R78TrackAKernels.f64_first_gt(empty, 0.0, backend: backend).should be_nil
-        R78TrackAKernels.f64_all_finite_pos(empty, 0.0, backend: backend).should be_true
+      float_match_active_backends.each do |backend|
+        FloatMatchKernels.f64_any_gt(empty, 0.0, backend: backend).should be_false
+        FloatMatchKernels.f64_first_gt(empty, 0.0, backend: backend).should be_nil
+        FloatMatchKernels.f64_all_finite_pos(empty, 0.0, backend: backend).should be_true
       end
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?
-          R78TrackAKernels.f64_any_gt_avx512_mt1(empty, 0.0).should be_false
-          R78TrackAKernels.f64_first_gt_avx512_mt1(empty, 0.0).should be_nil
-          R78TrackAKernels.f64_all_finite_pos_avx512_mt1(empty, 0.0).should be_true
+          FloatMatchKernels.f64_any_gt_avx512_mt1(empty, 0.0).should be_false
+          FloatMatchKernels.f64_first_gt_avx512_mt1(empty, 0.0).should be_nil
+          FloatMatchKernels.f64_all_finite_pos_avx512_mt1(empty, 0.0).should be_true
         end
       {% end %}
     end
@@ -434,24 +434,24 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
     it "maintains exact all_match parity across every length 0..131 (including the masked tails at 9..15)" do
       (0..131).each do |n|
         all_ok = Slice(Float64).new(n) { |i| i.to_f64 }
-        r78_active_backends.each do |backend|
-          R78TrackAKernels.f64_all_finite_pos(all_ok, 0.0, backend: backend).should be_true
+        float_match_active_backends.each do |backend|
+          FloatMatchKernels.f64_all_finite_pos(all_ok, 0.0, backend: backend).should be_true
         end
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
-            R78TrackAKernels.f64_all_finite_pos_avx512_mt1(all_ok, 0.0).should be_true
+            FloatMatchKernels.f64_all_finite_pos_avx512_mt1(all_ok, 0.0).should be_true
           end
         {% end %}
 
         if n > 0
           [0, n // 2, n - 1].uniq.each do |bad_pos|
             with_bad = Slice(Float64).new(n) { |i| i == bad_pos ? Float64::NAN : i.to_f64 }
-            r78_active_backends.each do |backend|
-              R78TrackAKernels.f64_all_finite_pos(with_bad, 0.0, backend: backend).should be_false
+            float_match_active_backends.each do |backend|
+              FloatMatchKernels.f64_all_finite_pos(with_bad, 0.0, backend: backend).should be_false
             end
             {% if flag?(:x86_64) %}
               if SIMD::CPU.avx512?
-                R78TrackAKernels.f64_all_finite_pos_avx512_mt1(with_bad, 0.0).should be_false
+                FloatMatchKernels.f64_all_finite_pos_avx512_mt1(with_bad, 0.0).should be_false
               end
             {% end %}
           end
@@ -460,16 +460,16 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
     end
 
     it "maintains exact any_match and first_match parity across lengths and lane positions" do
-      R78_MATCH_LENGTHS.each do |n|
+      FLOAT_MATCH_MATCH_LENGTHS.each do |n|
         none = Slice(Float64).new(n, -0.0)
-        r78_active_backends.each do |backend|
-          R78TrackAKernels.f64_any_gt(none, 0.0, backend: backend).should be_false
-          R78TrackAKernels.f64_first_gt(none, 0.0, backend: backend).should be_nil
+        float_match_active_backends.each do |backend|
+          FloatMatchKernels.f64_any_gt(none, 0.0, backend: backend).should be_false
+          FloatMatchKernels.f64_first_gt(none, 0.0, backend: backend).should be_nil
         end
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
-            R78TrackAKernels.f64_any_gt_avx512_mt1(none, 0.0).should be_false
-            R78TrackAKernels.f64_first_gt_avx512_mt1(none, 0.0).should be_nil
+            FloatMatchKernels.f64_any_gt_avx512_mt1(none, 0.0).should be_false
+            FloatMatchKernels.f64_first_gt_avx512_mt1(none, 0.0).should be_nil
           end
         {% end %}
 
@@ -480,14 +480,14 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
           buf = Slice(Float64).new(n, 0.0)
           buf[pos] = 42.5
           buf[n - 1] = 99.0 if pos < n - 1
-          r78_active_backends.each do |backend|
-            R78TrackAKernels.f64_any_gt(buf, 10.0, backend: backend).should be_true
-            R78TrackAKernels.f64_first_gt(buf, 10.0, backend: backend).should eq(pos)
+          float_match_active_backends.each do |backend|
+            FloatMatchKernels.f64_any_gt(buf, 10.0, backend: backend).should be_true
+            FloatMatchKernels.f64_first_gt(buf, 10.0, backend: backend).should eq(pos)
           end
           {% if flag?(:x86_64) %}
             if SIMD::CPU.avx512?
-              R78TrackAKernels.f64_any_gt_avx512_mt1(buf, 10.0).should be_true
-              R78TrackAKernels.f64_first_gt_avx512_mt1(buf, 10.0).should eq(pos)
+              FloatMatchKernels.f64_any_gt_avx512_mt1(buf, 10.0).should be_true
+              FloatMatchKernels.f64_first_gt_avx512_mt1(buf, 10.0).should eq(pos)
             end
           {% end %}
         end
@@ -497,23 +497,23 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
 
   describe "clamp(x, lo, hi) sugar" do
     it "matches min_value(max_value(...)) across UInt8, Int8, UInt16, Int16, UInt32, Int32" do
-      R78_CLAMP_LENGTHS.each do |n|
+      FLOAT_MATCH_CLAMP_LENGTHS.each do |n|
         # UInt8 flat + scalar bounds
         u8_in = Fixture.bytes(n, 0x7801_u32)
         u8_ref = Bytes.new(n, 0_u8)
-        R78TrackAKernels.u8_clamp_ref(u8_ref, u8_in, 20_u8, 220_u8, backend: SIMD::Backend::Scalar)
-        r78_active_backends.each do |backend|
+        FloatMatchKernels.u8_clamp_ref(u8_ref, u8_in, 20_u8, 220_u8, backend: SIMD::Backend::Scalar)
+        float_match_active_backends.each do |backend|
           dst = Bytes.new(n, 0_u8)
-          R78TrackAKernels.u8_clamp_flat(dst, u8_in, 20_u8, 220_u8, backend: backend)
+          FloatMatchKernels.u8_clamp_flat(dst, u8_in, 20_u8, 220_u8, backend: backend)
           dst.should eq(u8_ref)
         end
 
         # Int8 literal bounds
         i8_in = Slice(Int8).new(n) { |i| ((i * 37) % 256 - 128).to_i8 }
         i8_exp = Slice(Int8).new(n) { |i| v = i8_in[i]; v = -40_i8 if v < -40_i8; v = 40_i8 if v > 40_i8; v }
-        r78_active_backends.each do |backend|
+        float_match_active_backends.each do |backend|
           dst = Slice(Int8).new(n, 0_i8)
-          R78TrackAKernels.i8_clamp_lit(dst, i8_in, backend: backend)
+          FloatMatchKernels.i8_clamp_lit(dst, i8_in, backend: backend)
           dst.should eq(i8_exp)
         end
 
@@ -527,9 +527,9 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
           v = u16_hi[i] if v > u16_hi[i]
           v
         end
-        r78_active_backends.each do |backend|
+        float_match_active_backends.each do |backend|
           dst = Slice(UInt16).new(n, 0_u16)
-          R78TrackAKernels.u16_clamp_vec(dst, u16_in, u16_lo, u16_hi, backend: backend)
+          FloatMatchKernels.u16_clamp_vec(dst, u16_in, u16_lo, u16_hi, backend: backend)
           dst.should eq(u16_exp)
         end
 
@@ -541,9 +541,9 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
           v = 1000_i16 if v > 1000_i16
           v
         end
-        r78_active_backends.each do |backend|
+        float_match_active_backends.each do |backend|
           dst = Slice(Int16).new(n, 0_i16)
-          R78TrackAKernels.i16_clamp_nested(dst, i16_in, -1000_i16, 1000_i16, backend: backend)
+          FloatMatchKernels.i16_clamp_nested(dst, i16_in, -1000_i16, 1000_i16, backend: backend)
           dst.should eq(i16_exp)
         end
 
@@ -555,9 +555,9 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
           v = 10000_u32 if v > 10000_u32
           v
         end
-        r78_active_backends.each do |backend|
+        float_match_active_backends.each do |backend|
           dst = Slice(UInt32).new(n, 0_u32)
-          R78TrackAKernels.u32_clamp_lit(dst, u32_in, backend: backend)
+          FloatMatchKernels.u32_clamp_lit(dst, u32_in, backend: backend)
           dst.should eq(u32_exp)
         end
 
@@ -570,16 +570,16 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
           v = i32_hi[i] if v > i32_hi[i]
           v
         end
-        r78_active_backends.each do |backend|
+        float_match_active_backends.each do |backend|
           dst = Slice(Int32).new(n, 0_i32)
-          R78TrackAKernels.i32_clamp_mix(dst, i32_in, i32_hi, -500_i32, backend: backend)
+          FloatMatchKernels.i32_clamp_mix(dst, i32_in, i32_hi, -500_i32, backend: backend)
           dst.should eq(i32_exp)
         end
       end
     end
 
     it "matches min_float(max_float(...)) bit-for-bit on Float32 and Float64 including NaN, -0.0, ±Inf" do
-      R78_CLAMP_LENGTHS.each do |n|
+      FLOAT_MATCH_CLAMP_LENGTHS.each do |n|
         f32_in = Slice(Float32).new(n) do |i|
           case i % 7
           when 0 then Float32::NAN
@@ -590,21 +590,21 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
           end
         end
         f32_ref = Slice(Float32).new(n, 0.0_f32)
-        R78TrackAKernels.f32_clamp_ref(f32_ref, f32_in, -2.5_f32, 3.5_f32, backend: SIMD::Backend::Scalar)
-        r78_active_backends.each do |backend|
+        FloatMatchKernels.f32_clamp_ref(f32_ref, f32_in, -2.5_f32, 3.5_f32, backend: SIMD::Backend::Scalar)
+        float_match_active_backends.each do |backend|
           dst = Slice(Float32).new(n, 0.0_f32)
-          R78TrackAKernels.f32_clamp_flat(dst, f32_in, -2.5_f32, 3.5_f32, backend: backend)
-          n.times { |i| r78_same_f32_bits?(dst[i], f32_ref[i]).should be_true }
+          FloatMatchKernels.f32_clamp_flat(dst, f32_in, -2.5_f32, 3.5_f32, backend: backend)
+          n.times { |i| float_match_same_f32_bits?(dst[i], f32_ref[i]).should be_true }
         end
 
         f64_in = Slice(Float64).new(n) { |i| i % 9 == 0 ? Float64::NAN : (i - 15).to_f64 * 0.9 }
         f64_lo = Slice(Float64).new(n) { |i| -3.0 + (i % 5).to_f64 }
         f64_ref = Slice(Float64).new(n, 0.0)
-        R78TrackAKernels.f64_clamp_nested_vec(f64_ref, f64_in, f64_lo, backend: SIMD::Backend::Scalar)
-        r78_active_backends.each do |backend|
+        FloatMatchKernels.f64_clamp_nested_vec(f64_ref, f64_in, f64_lo, backend: SIMD::Backend::Scalar)
+        float_match_active_backends.each do |backend|
           dst = Slice(Float64).new(n, 0.0)
-          R78TrackAKernels.f64_clamp_nested_vec(dst, f64_in, f64_lo, backend: backend)
-          n.times { |i| r78_same_f64_bits?(dst[i], f64_ref[i]).should be_true }
+          FloatMatchKernels.f64_clamp_nested_vec(dst, f64_in, f64_lo, backend: backend)
+          n.times { |i| float_match_same_f64_bits?(dst[i], f64_ref[i]).should be_true }
         end
       end
     end
@@ -636,48 +636,48 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
         fma_sub_exp.should eq(fma_add_exp)
         fma_nma_exp.should eq(-fma_add_exp)
 
-        r78_active_backends.each do |backend|
+        float_match_active_backends.each do |backend|
           dst = Slice(Float64).new(n, 0.0)
 
           # Default fuse_fma: false preserves two roundings
-          R78TrackAKernels.f64_unfused_default(dst, a, b, c1, backend: backend)
-          n.times { |i| r78_same_f64_bits?(dst[i], unfused_exp).should be_true }
+          FloatMatchKernels.f64_unfused_default(dst, a, b, c1, backend: backend)
+          n.times { |i| float_match_same_f64_bits?(dst[i], unfused_exp).should be_true }
 
           # (a * b) + c -> mul_add_float
-          R78TrackAKernels.f64_fused_ab_plus_c(dst, a, b, c1, backend: backend)
-          n.times { |i| r78_same_f64_bits?(dst[i], fma_add_exp).should be_true }
+          FloatMatchKernels.f64_fused_ab_plus_c(dst, a, b, c1, backend: backend)
+          n.times { |i| float_match_same_f64_bits?(dst[i], fma_add_exp).should be_true }
 
           # c + (a * b) -> mul_add_float
-          R78TrackAKernels.f64_fused_c_plus_ab(dst, a, b, c1, backend: backend)
-          n.times { |i| r78_same_f64_bits?(dst[i], fma_add_exp).should be_true }
+          FloatMatchKernels.f64_fused_c_plus_ab(dst, a, b, c1, backend: backend)
+          n.times { |i| float_match_same_f64_bits?(dst[i], fma_add_exp).should be_true }
 
           # (a * b) - c -> mul_sub_float
-          R78TrackAKernels.f64_fused_ab_minus_c(dst, a, b, c2, backend: backend)
-          n.times { |i| r78_same_f64_bits?(dst[i], fma_sub_exp).should be_true }
+          FloatMatchKernels.f64_fused_ab_minus_c(dst, a, b, c2, backend: backend)
+          n.times { |i| float_match_same_f64_bits?(dst[i], fma_sub_exp).should be_true }
 
           # c - (a * b) -> neg_mul_add_float
-          R78TrackAKernels.f64_fused_c_minus_ab(dst, a, b, c2, backend: backend)
-          n.times { |i| r78_same_f64_bits?(dst[i], fma_nma_exp).should be_true }
+          FloatMatchKernels.f64_fused_c_minus_ab(dst, a, b, c2, backend: backend)
+          n.times { |i| float_match_same_f64_bits?(dst[i], fma_nma_exp).should be_true }
         end
       end
     end
 
     it "matches scalar Math.fma bit-for-bit for explicit mul_sub_float / neg_mul_add_float and fused match" do
-      R78_CLAMP_LENGTHS.each do |n|
+      FLOAT_MATCH_CLAMP_LENGTHS.each do |n|
         a = Slice(Float32).new(n) { |i| ((i % 13) - 6).to_f32 * 0.75_f32 }
         b = Slice(Float32).new(n) { |i| ((i % 11) - 5).to_f32 * 1.25_f32 }
         c = Slice(Float32).new(n) { |i| ((i % 7) - 3).to_f32 * 0.5_f32 }
 
         ref = Slice(Float32).new(n, 0.0_f32)
-        R78TrackAKernels.f32_explicit_fma_ops(ref, a, b, c, backend: SIMD::Backend::Scalar)
-        match_ref = R78TrackAKernels.f32_fused_match(a, b, c, 20.0_f32, backend: SIMD::Backend::Scalar)
+        FloatMatchKernels.f32_explicit_fma_ops(ref, a, b, c, backend: SIMD::Backend::Scalar)
+        match_ref = FloatMatchKernels.f32_fused_match(a, b, c, 20.0_f32, backend: SIMD::Backend::Scalar)
 
-        r78_active_backends.each do |backend|
+        float_match_active_backends.each do |backend|
           dst = Slice(Float32).new(n, 0.0_f32)
-          R78TrackAKernels.f32_explicit_fma_ops(dst, a, b, c, backend: backend)
-          n.times { |i| r78_same_f32_bits?(dst[i], ref[i]).should be_true }
+          FloatMatchKernels.f32_explicit_fma_ops(dst, a, b, c, backend: backend)
+          n.times { |i| float_match_same_f32_bits?(dst[i], ref[i]).should be_true }
 
-          R78TrackAKernels.f32_fused_match(a, b, c, 20.0_f32, backend: backend).should eq(match_ref)
+          FloatMatchKernels.f32_fused_match(a, b, c, 20.0_f32, backend: backend).should eq(match_ref)
         end
       end
     end
@@ -700,7 +700,7 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
           end
         end
       CR
-        status, stdout, stderr = R78Probe.run_crystal(["build", "--no-codegen"], code)
+        status, stdout, stderr = FloatMatchProbe.run_crystal(["build", "--no-codegen"], code)
         status.should eq(0), "trace probe failed: #{stderr}"
         stdout.should contain("sse2(scalar)")
       end
@@ -722,7 +722,7 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
           # Pin the default register file: the nested build inherits the
           # environment, and under SIMD_TEST_HIGH_REGISTERS=1 (the checkpoint's
           # high-registers step) the kernel is renumbered to zmm16+ by design.
-          status, stdout, stderr = R78Probe.run_crystal(["build", "--no-codegen"], code, {"SIMD_TEST_HIGH_REGISTERS" => "0"})
+          status, stdout, stderr = FloatMatchProbe.run_crystal(["build", "--no-codegen"], code, {"SIMD_TEST_HIGH_REGISTERS" => "0"})
           status.should eq(0), "direct_k1 probe failed: #{stderr}"
           stdout.should contain("clobbers ")
           stdout.should contain(",k1,")
@@ -833,7 +833,7 @@ describe "float early-exit match, clamp sugar and opt-in fuse_fma" do
         ]
 
         cases.each do |tag, code, expected_err|
-          status, _, stderr = R78Probe.run_crystal(["build", "--no-codegen"], code)
+          status, _, stderr = FloatMatchProbe.run_crystal(["build", "--no-codegen"], code)
           status.should_not eq(0), "expected #{tag} to fail compilation"
           stderr.should contain(expected_err), "#{tag} got unexpected error: #{stderr}"
         end

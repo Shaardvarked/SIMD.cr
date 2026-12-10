@@ -1,6 +1,6 @@
 require "./spec_helper"
 
-describe "P04 independent POPCNT count eligibility" do
+describe "independent POPCNT count eligibility" do
   it "never exposes a masked-in unsupported hardware feature" do
     # The effective set may disable hardware features, never enable them.
     hardware = SIMD::CPU.hardware_features

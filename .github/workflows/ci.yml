@@ -286,7 +286,7 @@ jobs:
           python3 - "$ARM64_DISASM" << 'PYEOF'
           import re, sys
           asm = open(sys.argv[1]).read()
-          track4_re = re.compile(r'(HalfFloat|FP16|BF16|SIMD::Math|NEONDistances|NEONComplex|NEONQuant|Distances|Complex|Quant)', re.I)
+          numeric_re = re.compile(r'(HalfFloat|FP16|BF16|SIMD::Math|NEONDistances|NEONComplex|NEONQuant|Distances|Complex|Quant)', re.I)
           # Check inline-asm clobbers of callee-saved v8-v15 (d8-d15/q8-q15, and z8-z15, whose low 64 bits
           # are d8-d15) without stp/str [sp save in the half-float, math, distance and quant symbols
           sym_blocks = re.split(r'\n(?=[0-9a-f]+ <[^>]+>:)', asm)
@@ -294,7 +294,7 @@ jobs:
           bad = []
           for blk in sym_blocks:
             m = re.match(r'[0-9a-f]+ <([^>]+)>:', blk)
-            if not m or not track4_re.search(m.group(1)):
+            if not m or not numeric_re.search(m.group(1)):
               continue
             matched_symbols += 1
             sym = m.group(1)
@@ -422,11 +422,11 @@ jobs:
         if: runner.os == 'Linux'
         run: node tools/run_numeric_guards.mjs --release
       - name: Measure matched native scalar, direct NEON and checked families
-        run: crystal run --release --warnings all --error-on-warnings tools/probes/neon_compiler/bench_native.cr > r15-arm64-benchmark.csv
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/neon_compiler/bench_native.cr > neon-compiler-benchmark.csv
       - uses: actions/upload-artifact@v7
         with:
-          name: r15-arm64-${{ matrix.os }}-${{ matrix.crystal }}
-          path: r15-arm64-benchmark.csv
+          name: neon-compiler-benchmark-${{ matrix.os }}-${{ matrix.crystal }}
+          path: neon-compiler-benchmark.csv
           retention-days: 7
       - name: Verify ordinary manual NEON consumer
         run: crystal run --release --warnings all --error-on-warnings examples/smoke.cr -- 1031
@@ -437,11 +437,11 @@ jobs:
       - name: Generated NEON ops, disabled-NEON fallback in release
         run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/neon_integer_compiler/native_conformance.cr
       - name: Generated NEON ops, scalar vs NEON timings
-        run: crystal run --release --warnings all --error-on-warnings tools/probes/neon_integer_compiler/bench_native.cr > r54-arm64-benchmark.txt
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/neon_integer_compiler/bench_native.cr > neon-integer-benchmark.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: r54-arm64-${{ matrix.os }}-${{ matrix.crystal }}
-          path: r54-arm64-benchmark.txt
+          name: neon-integer-benchmark-${{ matrix.os }}-${{ matrix.crystal }}
+          path: neon-integer-benchmark.txt
           retention-days: 7
       - name: ARM64 conformance, core float and byte ops (default features)
         run: crystal run --release --warnings all --error-on-warnings tools/probes/byte_search_arm64/native_conformance.cr

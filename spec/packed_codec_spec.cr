@@ -1,7 +1,7 @@
 require "./spec_helper"
 
 # Independent scalar reference deliberately does not call SIMD::Scalar.
-private def r12_expected_bits(lanes : Slice(T)) : Bytes forall T
+private def codec_expected_bits(lanes : Slice(T)) : Bytes forall T
   result = Bytes.new((lanes.size + 7) // 8, 0_u8)
   lanes.each_with_index do |v, i|
     result[i // 8] |= 1_u8 << (i % 8) if v != 0
@@ -16,7 +16,7 @@ describe "compact mask codecs" do
       (0..2).each do |offset|
         data = Bytes.new(n + offset + 8) { |i| ((i * 61 + n * 3) & 7) < 3 ? 0xff_u8 : 0_u8 }
         lanes = data[offset, n]
-        expected = r12_expected_bits(lanes)
+        expected = codec_expected_bits(lanes)
         ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
           backing = Bytes.new(expected.size + 11, 0x69_u8)
           dst = backing[5, expected.size]
@@ -35,7 +35,7 @@ describe "compact mask codecs" do
       (0..2).each do |offset|
         backing = Slice(UInt16).new(n + offset + 7) { |i| ((i * 29 + n * 7) % 9) < 4 ? 0xffff_u16 : 0_u16 }
         lanes = backing[offset, n]
-        expected = r12_expected_bits(lanes)
+        expected = codec_expected_bits(lanes)
         yes = Slice(UInt16).new(n) { |i| (i &* 73).to_u16! }
         no = Slice(UInt16).new(n) { |i| (i &* 17).to_u16! }
         selected = Slice(UInt16).new(n) { |i| lanes[i] == 0xffff_u16 ? yes[i] : no[i] }

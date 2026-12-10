@@ -12,9 +12,9 @@ require "./support/canary_buffers"
 # Auto. The Scalar projections are checked against independent oracles by
 # the earlier integer graph specs.
 module SIMD::X86::GeneratedFamily
-  macro r50_int(t, st, s, lt, gt, le, ge)
+  macro avx512_int_int(t, st, s, lt, gt, le, ge)
     # Arithmetic, bit logic, min/max/clamp, a store and a count.
-    SIMD::KernelCompiler.compile_family :r50_arith_{{s.id}}, params: {dst: {{st}}, input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_arith_{{s.id}}, params: {dst: {{st}}, input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       a = add_wrap(x, y)
@@ -36,7 +36,7 @@ module SIMD::X86::GeneratedFamily
 
     # Every comparison of the type, between, all mask operations and choose
     # from vectors and slices; a1 is used again after its first choose.
-    SIMD::KernelCompiler.compile_family :r50_masks_{{s.id}}, params: {dst: {{st}}, input: {{st}}, src_b: {{st}}, lo: {{t}}, hi: {{t}}, yes: {{st}}, no: {{st}}}, element_type: {{t}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_masks_{{s.id}}, params: {dst: {{st}}, input: {{st}}, src_b: {{st}}, lo: {{t}}, hi: {{t}}, yes: {{st}}, no: {{st}}}, element_type: {{t}}, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       m1 = {{lt.id}}(x, y)
@@ -63,7 +63,7 @@ module SIMD::X86::GeneratedFamily
     # Masks that stay in k1: g is read back into k1 right after it is
     # expanded and read again later as a vector (by mask_or) and through k1
     # after other masks have passed through k1 (n, then e).
-    SIMD::KernelCompiler.compile_family :r50_kmask_{{s.id}}, params: {dst: {{st}}, input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_kmask_{{s.id}}, params: {dst: {{st}}, input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       e = cmp_eq(x, y)
@@ -79,7 +79,7 @@ module SIMD::X86::GeneratedFamily
 
     # The four mask terminals over the same predicate.
     {% for term in %w(count_match any_match all_match first_match) %}
-      SIMD::KernelCompiler.compile_family :r50_{{term.id}}_{{s.id}}, params: {input: {{st}}, src_b: {{st}}, lo: {{t}}, hi: {{t}}}, element_type: {{t}}, private_kernels: false do
+      SIMD::KernelCompiler.compile_family :avx512_int_{{term.id}}_{{s.id}}, params: {input: {{st}}, src_b: {{st}}, lo: {{t}}, hi: {{t}}}, element_type: {{t}}, private_kernels: false do
         x = load(:input)
         y = load(:src_b)
         bt = between(x, :lo, :hi)
@@ -90,44 +90,44 @@ module SIMD::X86::GeneratedFamily
     {% end %}
 
     # Reductions.
-    SIMD::KernelCompiler.compile_family :r50_sum_{{s.id}}, params: {input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_sum_{{s.id}}, params: {input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       v = bit_xor(x, y)
       sum_widen(v)
     end
-    SIMD::KernelCompiler.compile_family :r50_wrap_{{s.id}}, params: {input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_wrap_{{s.id}}, params: {input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       v = add_wrap(x, y)
       sum_wrap(v)
     end
-    SIMD::KernelCompiler.compile_family :r50_dot_{{s.id}}, params: {input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_dot_{{s.id}}, params: {input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       dot_widen(x, y)
     end
-    SIMD::KernelCompiler.compile_family :r50_min_{{s.id}}, params: {input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_min_{{s.id}}, params: {input: {{st}}, src_b: {{st}}}, element_type: {{t}}, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       v = sub_wrap(x, y)
       min_reduce(v)
     end
-    SIMD::KernelCompiler.compile_family :r50_max_{{s.id}}, params: {input: {{st}}}, element_type: {{t}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_max_{{s.id}}, params: {input: {{st}}}, element_type: {{t}}, private_kernels: false do
       x = load(:input)
       max_reduce(x)
     end
   end
 
-  r50_int UInt8, Bytes, u8, cmp_lt_unsigned, cmp_gt_unsigned, cmp_le_unsigned, cmp_ge_unsigned
-  r50_int UInt16, Slice(UInt16), u16, cmp_lt_unsigned, cmp_gt_unsigned, cmp_le_unsigned, cmp_ge_unsigned
-  r50_int Int16, Slice(Int16), i16, cmp_lt_signed, cmp_gt_signed, cmp_le_signed, cmp_ge_signed
-  r50_int UInt32, Slice(UInt32), u32, cmp_lt_unsigned, cmp_gt_unsigned, cmp_le_unsigned, cmp_ge_unsigned
-  r50_int Int32, Slice(Int32), i32, cmp_lt_signed, cmp_gt_signed, cmp_le_signed, cmp_ge_signed
+  avx512_int_int UInt8, Bytes, u8, cmp_lt_unsigned, cmp_gt_unsigned, cmp_le_unsigned, cmp_ge_unsigned
+  avx512_int_int UInt16, Slice(UInt16), u16, cmp_lt_unsigned, cmp_gt_unsigned, cmp_le_unsigned, cmp_ge_unsigned
+  avx512_int_int Int16, Slice(Int16), i16, cmp_lt_signed, cmp_gt_signed, cmp_le_signed, cmp_ge_signed
+  avx512_int_int UInt32, Slice(UInt32), u32, cmp_lt_unsigned, cmp_gt_unsigned, cmp_le_unsigned, cmp_ge_unsigned
+  avx512_int_int Int32, Slice(Int32), i32, cmp_lt_signed, cmp_gt_signed, cmp_le_signed, cmp_ge_signed
 
   # Saturating and rounding-average arithmetic.
   {% for cfg in [{UInt8, "Bytes", "u8", true}, {UInt16, "Slice(UInt16)", "u16", true}, {Int16, "Slice(Int16)", "i16", false}] %}
-    SIMD::KernelCompiler.compile_family :r50_sat_{{cfg[2].id}}, params: {dst: {{cfg[1].id}}, input: {{cfg[1].id}}, src_b: {{cfg[1].id}}}, element_type: {{cfg[0]}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_sat_{{cfg[2].id}}, params: {dst: {{cfg[1].id}}, input: {{cfg[1].id}}, src_b: {{cfg[1].id}}}, element_type: {{cfg[0]}}, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       a = add_sat(x, y)
@@ -145,7 +145,7 @@ module SIMD::X86::GeneratedFamily
 
   # Byte swaps and constant shifts.
   {% for cfg in [{UInt16, "Slice(UInt16)", "u16"}, {Int16, "Slice(Int16)", "i16"}, {UInt32, "Slice(UInt32)", "u32"}, {Int32, "Slice(Int32)", "i32"}] %}
-    SIMD::KernelCompiler.compile_family :r50_swap_{{cfg[2].id}}, params: {dst: {{cfg[1].id}}, input: {{cfg[1].id}}, src_b: {{cfg[1].id}}}, element_type: {{cfg[0]}}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_swap_{{cfg[2].id}}, params: {dst: {{cfg[1].id}}, input: {{cfg[1].id}}, src_b: {{cfg[1].id}}}, element_type: {{cfg[0]}}, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       a = byte_swap(x)
@@ -154,14 +154,14 @@ module SIMD::X86::GeneratedFamily
       store(:dst, c)
     end
   {% end %}
-  SIMD::KernelCompiler.compile_family :r50_shift_u32, params: {dst: Slice(UInt32), input: Slice(UInt32)}, element_type: UInt32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :avx512_int_shift_u32, params: {dst: Slice(UInt32), input: Slice(UInt32)}, element_type: UInt32, private_kernels: false do
     x = load(:input)
     a = shl_const(x, 7)
     b = shr_const(x, 25)
     c = bit_or(a, b)
     store(:dst, c)
   end
-  SIMD::KernelCompiler.compile_family :r50_sar_i32, params: {dst: Slice(Int32), input: Slice(Int32)}, element_type: Int32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :avx512_int_sar_i32, params: {dst: Slice(Int32), input: Slice(Int32)}, element_type: Int32, private_kernels: false do
     x = load(:input)
     a = sar_const(x, 13)
     b = add_wrap(a, x)
@@ -169,7 +169,7 @@ module SIMD::X86::GeneratedFamily
   end
 
   # Table lookups (pshufb on zmm stays within each 128-bit lane).
-  SIMD::KernelCompiler.compile_family :r50_lut_u8, params: {dst: Bytes, input: Bytes}, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :avx512_int_lut_u8, params: {dst: Bytes, input: Bytes}, private_kernels: false do
     x = load(:input)
     a = lookup16(x, [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102])
     b = lookup16_high(x, [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4])
@@ -179,12 +179,12 @@ module SIMD::X86::GeneratedFamily
 
   {% if flag?(:x86_64) %}
     # Packed bit stores: 64 bytes (kmovq) and 32 words (kmovd) per chunk.
-    SIMD::KernelCompiler.compile_family :r50_packed_u8, params: {dst: Bytes, input: Bytes, lo: UInt8, hi: UInt8}, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_packed_u8, params: {dst: Bytes, input: Bytes, lo: UInt8, hi: UInt8}, private_kernels: false do
       x = load(:input)
       m = between(x, :lo, :hi)
       store_packed(:dst, m)
     end
-    SIMD::KernelCompiler.compile_family :r50_packed_u16, params: {dst: Bytes, input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16, private_kernels: false do
+    SIMD::KernelCompiler.compile_family :avx512_int_packed_u16, params: {dst: Bytes, input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16, private_kernels: false do
       x = load(:input)
       y = load(:src_b)
       m = cmp_lt_unsigned(x, y)
@@ -195,7 +195,7 @@ module SIMD::X86::GeneratedFamily
   {% end %}
 
   # The :minmax range lowering (UInt8 has it on every ISA).
-  SIMD::KernelCompiler.compile_family :r50_minmax_u8, params: {dst: Bytes, input: Bytes, lo: UInt8, hi: UInt8, yes: Bytes, no: Bytes}, range_lowering: :minmax, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :avx512_int_minmax_u8, params: {dst: Bytes, input: Bytes, lo: UInt8, hi: UInt8, yes: Bytes, no: Bytes}, range_lowering: :minmax, private_kernels: false do
     x = load(:input)
     m = between(x, :lo, :hi)
     c = choose(m, :yes, :no)
@@ -208,7 +208,7 @@ module SIMD::X86::GeneratedFamily
     # kernels, not families; the AVX-512 kernel is checked against the AVX2 kernel.
     {% for cfg in [{UInt16, "Slice(UInt16)", "u16"}, {UInt32, "Slice(UInt32)", "u32"}] %}
       {% for isa in [:avx2, :avx512] %}
-        SIMD::KernelCompiler.compile :r50_minmax_{{cfg[2].id}}_{{isa.id}}, {{isa}}, params: {dst: {{cfg[1].id}}, input: {{cfg[1].id}}, lo: {{cfg[0]}}, hi: {{cfg[0]}}, yes: {{cfg[1].id}}, no: {{cfg[1].id}}}, element_type: {{cfg[0]}}, range_lowering: :minmax do
+        SIMD::KernelCompiler.compile :avx512_int_minmax_{{cfg[2].id}}_{{isa.id}}, {{isa}}, params: {dst: {{cfg[1].id}}, input: {{cfg[1].id}}, lo: {{cfg[0]}}, hi: {{cfg[0]}}, yes: {{cfg[1].id}}, no: {{cfg[1].id}}}, element_type: {{cfg[0]}}, range_lowering: :minmax do
           x = load(:input)
           m = between(x, :lo, :hi)
           c = choose(m, :yes, :no)
@@ -226,7 +226,7 @@ module SIMD::X86::GeneratedFamily
     {% type = cfg[0] %}{% tag = cfg[1] %}
     {% for side in [{"fit", cfg[2], false}, {"edge", cfg[3], cfg[4]}] %}
       {% k = side[1] %}{% extra = side[2] %}
-      SIMD::KernelCompiler.compile_family :r50_{{side[0].id}}_sum_{{tag.id}},
+      SIMD::KernelCompiler.compile_family :avx512_int_{{side[0].id}}_sum_{{tag.id}},
         params: {input: Slice({{type}}), src_b: Slice({{type}})}, element_type: {{type}}, fold_linear: false, private_kernels: false do
         x = load(:input)
         y = load(:src_b)
@@ -247,7 +247,7 @@ module SIMD::X86::GeneratedFamily
   {% end %}
 end
 
-module R50
+module AVX512IntSpec
   LENGTHS  = (0..70).to_a + [127, 128, 129, 191, 192, 193, 255, 256, 257, 511, 512, 513, 1023, 1025, 4097, 8193]
   BACKENDS = [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto]
 
@@ -324,32 +324,32 @@ describe "AVX-512 integer kernels" do
   {% for cfg in [{UInt8, "u8"}, {UInt16, "u16"}, {Int16, "i16"}, {UInt32, "u32"}, {Int32, "i32"}] %}
     {% t = cfg[0] %}{% s = cfg[1] %}
     it "matches Scalar for arithmetic, logic, min/max and clamp ({{t.id}})" do
-      R50.each_case do |n, kind, rng|
-        a = R50.ints({{t}}, n, kind, rng)
-        b = R50.ints({{t}}, n, (kind + 1) % 3, rng)
-        R50.check({{t}}, n) { |d, how, be| R50.run(r50_arith_{{s.id}}, how, be, d, a, b) }
+      AVX512IntSpec.each_case do |n, kind, rng|
+        a = AVX512IntSpec.ints({{t}}, n, kind, rng)
+        b = AVX512IntSpec.ints({{t}}, n, (kind + 1) % 3, rng)
+        AVX512IntSpec.check({{t}}, n) { |d, how, be| AVX512IntSpec.run(avx512_int_arith_{{s.id}}, how, be, d, a, b) }
       end
     end
 
     it "matches Scalar for every comparison, mask operation and choose ({{t.id}})" do
-      R50.each_case do |n, kind, rng|
-        a = R50.ints({{t}}, n, kind, rng)
-        b = R50.ints({{t}}, n, kind, rng)
-        yes = R50.ints({{t}}, n, 1, rng)
-        no = R50.ints({{t}}, n, 2, rng)
-        lo, hi = R50.bounds({{t}}, kind, rng)
-        R50.check({{t}}, n) { |d, how, be| R50.run(r50_masks_{{s.id}}, how, be, d, a, b, lo, hi, yes, no) }
-        R50.check({{t}}, n) { |d, how, be| R50.run(r50_kmask_{{s.id}}, how, be, d, a, b) }
+      AVX512IntSpec.each_case do |n, kind, rng|
+        a = AVX512IntSpec.ints({{t}}, n, kind, rng)
+        b = AVX512IntSpec.ints({{t}}, n, kind, rng)
+        yes = AVX512IntSpec.ints({{t}}, n, 1, rng)
+        no = AVX512IntSpec.ints({{t}}, n, 2, rng)
+        lo, hi = AVX512IntSpec.bounds({{t}}, kind, rng)
+        AVX512IntSpec.check({{t}}, n) { |d, how, be| AVX512IntSpec.run(avx512_int_masks_{{s.id}}, how, be, d, a, b, lo, hi, yes, no) }
+        AVX512IntSpec.check({{t}}, n) { |d, how, be| AVX512IntSpec.run(avx512_int_kmask_{{s.id}}, how, be, d, a, b) }
       end
     end
 
     it "matches Scalar for count, any, all and first ({{t.id}})" do
-      R50.each_case do |n, kind, rng|
-        a = R50.ints({{t}}, n, kind, rng)
-        b = R50.ints({{t}}, n, kind == 2 ? 1 : kind, rng)
-        lo, hi = R50.bounds({{t}}, kind, rng)
+      AVX512IntSpec.each_case do |n, kind, rng|
+        a = AVX512IntSpec.ints({{t}}, n, kind, rng)
+        b = AVX512IntSpec.ints({{t}}, n, kind == 2 ? 1 : kind, rng)
+        lo, hi = AVX512IntSpec.bounds({{t}}, kind, rng)
         {% for term in %w(count_match any_match all_match first_match) %}
-          R50.check(UInt8, 0) { |_, how, be| R50.run(r50_{{term.id}}_{{s.id}}, how, be, a, b, lo, hi) }
+          AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_{{term.id}}_{{s.id}}, how, be, a, b, lo, hi) }
         {% end %}
         # A single match placed at each position of the last chunk.
         if n > 0 && kind == 0
@@ -358,72 +358,72 @@ describe "AVX-512 integer kernels" do
           [0, n // 2, n - 1].each do |i|
             z.fill({{t}}::MAX // 2)
             z[i] = {{t}}.zero
-            R50.check(UInt8, 0) { |_, how, be| R50.run(r50_first_match_{{s.id}}, how, be, z, top, {{t}}.zero, {{t}}.zero) }
-            R50.check(UInt8, 0) { |_, how, be| R50.run(r50_count_match_{{s.id}}, how, be, z, top, {{t}}.zero, {{t}}.zero) }
+            AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_first_match_{{s.id}}, how, be, z, top, {{t}}.zero, {{t}}.zero) }
+            AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_count_match_{{s.id}}, how, be, z, top, {{t}}.zero, {{t}}.zero) }
           end
         end
       end
     end
 
     it "matches Scalar for sums, wrapping sums, dot products and min/max ({{t.id}})" do
-      R50.each_case do |n, kind, rng|
-        a = R50.ints({{t}}, n, kind, rng)
-        b = R50.ints({{t}}, n, kind, rng)
-        R50.check(UInt8, 0) { |_, how, be| R50.run(r50_sum_{{s.id}}, how, be, a, b) }
-        R50.check(UInt8, 0) { |_, how, be| R50.run(r50_wrap_{{s.id}}, how, be, a, b) }
-        R50.check(UInt8, 0) { |_, how, be| R50.run(r50_dot_{{s.id}}, how, be, a, b) }
-        R50.check(UInt8, 0) { |_, how, be| R50.run(r50_min_{{s.id}}, how, be, a, b) }
-        R50.check(UInt8, 0) { |_, how, be| R50.run(r50_max_{{s.id}}, how, be, a) }
+      AVX512IntSpec.each_case do |n, kind, rng|
+        a = AVX512IntSpec.ints({{t}}, n, kind, rng)
+        b = AVX512IntSpec.ints({{t}}, n, kind, rng)
+        AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_sum_{{s.id}}, how, be, a, b) }
+        AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_wrap_{{s.id}}, how, be, a, b) }
+        AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_dot_{{s.id}}, how, be, a, b) }
+        AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_min_{{s.id}}, how, be, a, b) }
+        AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_max_{{s.id}}, how, be, a) }
       end
     end
   {% end %}
 
   it "matches Scalar for saturating, averaging, byte-swap, shift and lookup graphs" do
-    R50.each_case do |n, kind, rng|
+    AVX512IntSpec.each_case do |n, kind, rng|
       {% for cfg in [{UInt8, "u8"}, {UInt16, "u16"}, {Int16, "i16"}] %}
-        a = R50.ints({{cfg[0]}}, n, kind, rng)
-        b = R50.ints({{cfg[0]}}, n, (kind + 2) % 3, rng)
-        R50.check({{cfg[0]}}, n) { |d, how, be| R50.run(r50_sat_{{cfg[1].id}}, how, be, d, a, b) }
+        a = AVX512IntSpec.ints({{cfg[0]}}, n, kind, rng)
+        b = AVX512IntSpec.ints({{cfg[0]}}, n, (kind + 2) % 3, rng)
+        AVX512IntSpec.check({{cfg[0]}}, n) { |d, how, be| AVX512IntSpec.run(avx512_int_sat_{{cfg[1].id}}, how, be, d, a, b) }
       {% end %}
       {% for cfg in [{UInt16, "u16"}, {Int16, "i16"}, {UInt32, "u32"}, {Int32, "i32"}] %}
-        a = R50.ints({{cfg[0]}}, n, kind, rng)
-        b = R50.ints({{cfg[0]}}, n, 1, rng)
-        R50.check({{cfg[0]}}, n) { |d, how, be| R50.run(r50_swap_{{cfg[1].id}}, how, be, d, a, b) }
+        a = AVX512IntSpec.ints({{cfg[0]}}, n, kind, rng)
+        b = AVX512IntSpec.ints({{cfg[0]}}, n, 1, rng)
+        AVX512IntSpec.check({{cfg[0]}}, n) { |d, how, be| AVX512IntSpec.run(avx512_int_swap_{{cfg[1].id}}, how, be, d, a, b) }
       {% end %}
-      u = R50.ints(UInt32, n, kind, rng)
-      R50.check(UInt32, n) { |d, how, be| R50.run(r50_shift_u32, how, be, d, u) }
-      i = R50.ints(Int32, n, kind, rng)
-      R50.check(Int32, n) { |d, how, be| R50.run(r50_sar_i32, how, be, d, i) }
-      bytes = R50.ints(UInt8, n, 1, rng)
-      R50.check(UInt8, n) { |d, how, be| R50.run(r50_lut_u8, how, be, d, bytes) }
+      u = AVX512IntSpec.ints(UInt32, n, kind, rng)
+      AVX512IntSpec.check(UInt32, n) { |d, how, be| AVX512IntSpec.run(avx512_int_shift_u32, how, be, d, u) }
+      i = AVX512IntSpec.ints(Int32, n, kind, rng)
+      AVX512IntSpec.check(Int32, n) { |d, how, be| AVX512IntSpec.run(avx512_int_sar_i32, how, be, d, i) }
+      bytes = AVX512IntSpec.ints(UInt8, n, 1, rng)
+      AVX512IntSpec.check(UInt8, n) { |d, how, be| AVX512IntSpec.run(avx512_int_lut_u8, how, be, d, bytes) }
     end
   end
 
   it "matches Scalar for packed bit stores and the :minmax range lowering" do
-    R50.each_case do |n, kind, rng|
-      a = R50.ints(UInt8, n, kind, rng)
-      lo, hi = R50.bounds(UInt8, kind, rng)
+    AVX512IntSpec.each_case do |n, kind, rng|
+      a = AVX512IntSpec.ints(UInt8, n, kind, rng)
+      lo, hi = AVX512IntSpec.bounds(UInt8, kind, rng)
       {% if flag?(:x86_64) %}
-        R50.check(UInt8, (n + 7) // 8) { |d, how, be| R50.run(r50_packed_u8, how, be, d, a, lo, hi) }
-        w = R50.ints(UInt16, n, kind, rng)
-        v = R50.ints(UInt16, n, kind, rng)
-        R50.check(UInt8, (n + 7) // 8) { |d, how, be| R50.run(r50_packed_u16, how, be, d, w, v) }
+        AVX512IntSpec.check(UInt8, (n + 7) // 8) { |d, how, be| AVX512IntSpec.run(avx512_int_packed_u8, how, be, d, a, lo, hi) }
+        w = AVX512IntSpec.ints(UInt16, n, kind, rng)
+        v = AVX512IntSpec.ints(UInt16, n, kind, rng)
+        AVX512IntSpec.check(UInt8, (n + 7) // 8) { |d, how, be| AVX512IntSpec.run(avx512_int_packed_u16, how, be, d, w, v) }
       {% end %}
-      yes = R50.ints(UInt8, n, 1, rng)
-      no = R50.ints(UInt8, n, 1, rng)
-      R50.check(UInt8, n) { |d, how, be| R50.run(r50_minmax_u8, how, be, d, a, lo, hi, yes, no) }
+      yes = AVX512IntSpec.ints(UInt8, n, 1, rng)
+      no = AVX512IntSpec.ints(UInt8, n, 1, rng)
+      AVX512IntSpec.check(UInt8, n) { |d, how, be| AVX512IntSpec.run(avx512_int_minmax_u8, how, be, d, a, lo, hi, yes, no) }
       {% if flag?(:x86_64) %}
-        if R50.direct?
+        if AVX512IntSpec.direct?
           {% for cfg in [{UInt16, "u16"}, {UInt32, "u32"}] %}
-            x = R50.ints({{cfg[0]}}, n, kind, rng)
-            y = R50.ints({{cfg[0]}}, n, 1, rng)
-            z = R50.ints({{cfg[0]}}, n, 2, rng)
-            l, h = R50.bounds({{cfg[0]}}, kind, rng)
+            x = AVX512IntSpec.ints({{cfg[0]}}, n, kind, rng)
+            y = AVX512IntSpec.ints({{cfg[0]}}, n, 1, rng)
+            z = AVX512IntSpec.ints({{cfg[0]}}, n, 2, rng)
+            l, h = AVX512IntSpec.bounds({{cfg[0]}}, kind, rng)
             want = Slice({{cfg[0]}}).new(n, {{cfg[0]}}.zero)
             got = Slice({{cfg[0]}}).new(n, {{cfg[0]}}.zero)
-            first = SIMD::X86::GeneratedFamily.r50_minmax_{{cfg[1].id}}_avx2(want, x, l, h, y, z)
+            first = SIMD::X86::GeneratedFamily.avx512_int_minmax_{{cfg[1].id}}_avx2(want, x, l, h, y, z)
             SIMDTestSupport.poison_zmm
-            SIMD::X86::GeneratedFamily.r50_minmax_{{cfg[1].id}}_avx512(got, x, l, h, y, z).should eq(first)
+            SIMD::X86::GeneratedFamily.avx512_int_minmax_{{cfg[1].id}}_avx512(got, x, l, h, y, z).should eq(first)
             got.should eq(want)
           {% end %}
         end
@@ -432,12 +432,12 @@ describe "AVX-512 integer kernels" do
   end
 
   it "keeps the vector sum and the per-block widening fallback under register pressure" do
-    R50.each_case do |n, kind, rng|
+    AVX512IntSpec.each_case do |n, kind, rng|
       {% for cfg in [{UInt32, "u32"}, {Int32, "i32"}, {Int16, "i16"}, {UInt16, "u16"}] %}
-        a = R50.ints({{cfg[0]}}, n, kind, rng)
-        b = R50.ints({{cfg[0]}}, n, 1, rng)
-        R50.check(UInt8, 0) { |_, how, be| R50.run(r50_fit_sum_{{cfg[1].id}}, how, be, a, b) }
-        R50.check(UInt8, 0) { |_, how, be| R50.run(r50_edge_sum_{{cfg[1].id}}, how, be, a, b) }
+        a = AVX512IntSpec.ints({{cfg[0]}}, n, kind, rng)
+        b = AVX512IntSpec.ints({{cfg[0]}}, n, 1, rng)
+        AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_fit_sum_{{cfg[1].id}}, how, be, a, b) }
+        AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_edge_sum_{{cfg[1].id}}, how, be, a, b) }
       {% end %}
     end
   end
@@ -445,15 +445,15 @@ describe "AVX-512 integer kernels" do
   it "matches Scalar on long inputs, where Auto always uses AVX-512 for a reduction" do
     rng = Random.new(5050)
     [65_537, 300_001].each do |n|
-      a = R50.ints(UInt8, n, 1, rng)
-      b = R50.ints(UInt8, n, 0, rng)
-      R50.check(UInt8, 0) { |_, how, be| R50.run(r50_count_match_u8, how, be, a, b, 10_u8, 200_u8) }
-      R50.check(UInt8, 0) { |_, how, be| R50.run(r50_sum_u8, how, be, a, b) }
-      R50.check(UInt8, 0) { |_, how, be| R50.run(r50_dot_u8, how, be, a, b) }
-      w = R50.ints(Int16, n, 1, rng)
-      v = R50.ints(Int16, n, 1, rng)
-      R50.check(UInt8, 0) { |_, how, be| R50.run(r50_dot_i16, how, be, w, v) }
-      R50.check(UInt8, 0) { |_, how, be| R50.run(r50_edge_sum_i16, how, be, w, v) }
+      a = AVX512IntSpec.ints(UInt8, n, 1, rng)
+      b = AVX512IntSpec.ints(UInt8, n, 0, rng)
+      AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_count_match_u8, how, be, a, b, 10_u8, 200_u8) }
+      AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_sum_u8, how, be, a, b) }
+      AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_dot_u8, how, be, a, b) }
+      w = AVX512IntSpec.ints(Int16, n, 1, rng)
+      v = AVX512IntSpec.ints(Int16, n, 1, rng)
+      AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_dot_i16, how, be, w, v) }
+      AVX512IntSpec.check(UInt8, 0) { |_, how, be| AVX512IntSpec.run(avx512_int_edge_sum_i16, how, be, w, v) }
     end
   end
 
@@ -461,12 +461,12 @@ describe "AVX-512 integer kernels" do
     rng = Random.new(5051)
     edge = SIMD::CPU.l1d_bytes // 3 # dst, input and src_b: 3 bytes per element
     [edge - 1, edge, edge + 1].each do |n|
-      a = R50.ints(UInt8, n, 1, rng)
-      b = R50.ints(UInt8, n, 0, rng)
+      a = AVX512IntSpec.ints(UInt8, n, 1, rng)
+      b = AVX512IntSpec.ints(UInt8, n, 0, rng)
       want = Bytes.new(n, 0_u8)
       got = Bytes.new(n, 0_u8)
-      SIMD::X86::GeneratedFamily.r50_arith_u8(want, a, b, backend: SIMD::Backend::Scalar).should eq(
-        SIMD::X86::GeneratedFamily.r50_arith_u8(got, a, b))
+      SIMD::X86::GeneratedFamily.avx512_int_arith_u8(want, a, b, backend: SIMD::Backend::Scalar).should eq(
+        SIMD::X86::GeneratedFamily.avx512_int_arith_u8(got, a, b))
       got.should eq(want)
     end
   end
@@ -474,17 +474,17 @@ describe "AVX-512 integer kernels" do
   it "runs an in-place AVX-512 store kernel" do
     rng = Random.new(5052)
     [64, 1000, 4097].each do |n|
-      buf = R50.ints(UInt16, n, 1, rng)
-      other = R50.ints(UInt16, n, 1, rng)
+      buf = AVX512IntSpec.ints(UInt16, n, 1, rng)
+      other = AVX512IntSpec.ints(UInt16, n, 1, rng)
       want = Slice(UInt16).new(n, 0_u16)
-      SIMD::X86::GeneratedFamily.r50_sat_u16(want, buf, other, backend: SIMD::Backend::Scalar)
+      SIMD::X86::GeneratedFamily.avx512_int_sat_u16(want, buf, other, backend: SIMD::Backend::Scalar)
       copy = buf.dup
-      SIMD::X86::GeneratedFamily.r50_sat_u16(copy, copy, other)
+      SIMD::X86::GeneratedFamily.avx512_int_sat_u16(copy, copy, other)
       copy.should eq(want)
       {% if flag?(:x86_64) %}
-        if R50.direct?
+        if AVX512IntSpec.direct?
           copy = buf.dup
-          SIMD::X86::GeneratedFamily.r50_sat_u16_avx512(copy, copy, other)
+          SIMD::X86::GeneratedFamily.avx512_int_sat_u16_avx512(copy, copy, other)
           copy.should eq(want)
         end
       {% end %}
@@ -496,9 +496,9 @@ describe "AVX-512 integer kernels" do
     y = Bytes.new(32, 1_u8)
     z = Bytes.new(32, 2_u8)
     dst = Bytes.new(32, 0_u8)
-    R50.supported.each do |be|
+    AVX512IntSpec.supported.each do |be|
       expect_raises(ArgumentError, "SIMD family: invalid inclusive range") do
-        SIMD::X86::GeneratedFamily.r50_minmax_u8(dst, x, 200_u8, 100_u8, y, z, backend: be)
+        SIMD::X86::GeneratedFamily.avx512_int_minmax_u8(dst, x, 200_u8, 100_u8, y, z, backend: be)
       end
     end
   end

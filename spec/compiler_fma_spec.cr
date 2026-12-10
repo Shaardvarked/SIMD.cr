@@ -12,7 +12,7 @@ require "./support/canary_buffers"
 # projection (Math.fma) for lengths 0-200, 255-257, 1,023 and 4,097, with
 # -0.0, NaN, infinities and denormals in the data and NaN past the end. A
 # store must leave the elements past the end of dst untouched.
-module R57Kernels
+module FMAKernels
   macro g(name, params, element_type = Float32, &block)
     SIMD::KernelCompiler.compile :{{name.id}}_x2, :avx2, params: {{params}}, element_type: {{element_type}} do
       {{block.body}}
@@ -202,7 +202,7 @@ module R57Kernels
   end
 end
 
-module R57
+module FMASpec
   PAD     = 70
   LENGTHS = (0..200).to_a + [255, 256, 257, 1023, 4097]
   SPECIAL = [-0.0, 0.0, Float64::NAN, Float64::INFINITY, -Float64::INFINITY, 1.0e-310, 1.0e-40, -1.5, 2.5, 3.0e9, -3.0e9, 1.0 + 2.0**-23, 1.0 - 2.0**-24, 1.0 + 2.0**-52]
@@ -227,17 +227,17 @@ private macro reduction(name, args, slices)
   it "{{name.id}} matches the scalar projection" do
     next unless SIMD::CPU.fma?
     rng = Random.new(57)
-    R57::LENGTHS.each do |n|
+    FMASpec::LENGTHS.each do |n|
       {0, 1, 3}.each do |off|
         {% for s, i in slices %}
-          s{{i}} = R57.fill({{s}}, n, off, rng)
+          s{{i}} = FMASpec.fill({{s}}, n, off, rng)
         {% end %}
-        want = R57Kernels.{{name.id}}_ref({{args.splat}})
-        got = R57Kernels.{{name.id}}_x2({{args.splat}})
+        want = FMAKernels.{{name.id}}_ref({{args.splat}})
+        got = FMAKernels.{{name.id}}_x2({{args.splat}})
         SIMDTestSupport.same_bits?(got, want).should be_true, "#{ {{name.stringify}} } avx2 n=#{n} off=#{off}: #{got} vs #{want}"
         if SIMD::CPU.avx512?
           SIMDTestSupport.poison_zmm
-          got = R57Kernels.{{name.id}}_x512({{args.splat}})
+          got = FMAKernels.{{name.id}}_x512({{args.splat}})
           SIMDTestSupport.same_bits?(got, want).should be_true, "#{ {{name.stringify}} } avx512 n=#{n} off=#{off}: #{got} vs #{want}"
         end
       end
@@ -249,18 +249,18 @@ private macro storing(name, dst_type, args, slices)
   it "{{name.id}} matches the scalar projection and writes nothing past dst" do
     next unless SIMD::CPU.fma?
     rng = Random.new(57)
-    R57::LENGTHS.each do |n|
+    FMASpec::LENGTHS.each do |n|
       {0, 2}.each do |off|
         {% for s, i in slices %}
-          s{{i}} = R57.fill({{s}}, n, off, rng)
+          s{{i}} = FMASpec.fill({{s}}, n, off, rng)
         {% end %}
-        want = SIMDTestSupport.dest_canary({{dst_type}}, n, R57::PAD)
-        R57Kernels.{{name.id}}_ref(want[0, n], {{args.splat}})
+        want = SIMDTestSupport.dest_canary({{dst_type}}, n, FMASpec::PAD)
+        FMAKernels.{{name.id}}_ref(want[0, n], {{args.splat}})
         {% for kind in ["x2", "x512"] %}
           if {{kind}} == "x2" || SIMD::CPU.avx512?
-            got = SIMDTestSupport.dest_canary({{dst_type}}, n, R57::PAD)
+            got = SIMDTestSupport.dest_canary({{dst_type}}, n, FMASpec::PAD)
             SIMDTestSupport.poison_zmm if {{kind}} == "x512"
-            R57Kernels.{{name.id}}_{{kind.id}}(got[0, n], {{args.splat}})
+            FMAKernels.{{name.id}}_{{kind.id}}(got[0, n], {{args.splat}})
             (0...got.size).each do |i|
               SIMDTestSupport.same_bits?(got[i], want[i]).should be_true, "#{ {{name.stringify}} } {{kind.id}} n=#{n} off=#{off} i=#{i}: #{got[i]} vs #{want[i]}"
             end
@@ -297,12 +297,12 @@ end
       c = Slice(Float32).new(9, -1.0_f32)
       fused = Slice(Float32).new(9)
       plain = Slice(Float32).new(9)
-      R57Kernels.axpy32_x2(fused, b, c, (1.0 + 2.0**-23).to_f32)
-      R57Kernels.unfused32(plain, a, b, c)
+      FMAKernels.axpy32_x2(fused, b, c, (1.0 + 2.0**-23).to_f32)
+      FMAKernels.unfused32(plain, a, b, c)
       fused.each { |v| v.should eq(-(2.0_f32**-46)) }
       plain.each { |v| v.should eq(0.0_f32) }
       want = Slice(Float32).new(9)
-      R57Kernels.axpy32_ref(want, b, c, (1.0 + 2.0**-23).to_f32)
+      FMAKernels.axpy32_ref(want, b, c, (1.0 + 2.0**-23).to_f32)
       want.should eq(fused)
     end
   end
@@ -311,36 +311,36 @@ end
 describe "FMA families" do
   it "Auto matches the Scalar backend bit for bit" do
     rng = Random.new(5757)
-    R57::LENGTHS.each do |n|
-      a = R57.fill(Float32, n, 1, rng)
-      b = R57.fill(Float32, n, 1, rng)
-      t = R57.fill(Float32, n, 1, rng)
-      d = R57.fill(Float64, n, 1, rng)
-      SIMDTestSupport.same_bits?(R57Kernels.fam_lerp32(a, b, t), R57Kernels.fam_lerp32(a, b, t, backend: SIMD::Backend::Scalar)).should be_true
+    FMASpec::LENGTHS.each do |n|
+      a = FMASpec.fill(Float32, n, 1, rng)
+      b = FMASpec.fill(Float32, n, 1, rng)
+      t = FMASpec.fill(Float32, n, 1, rng)
+      d = FMASpec.fill(Float64, n, 1, rng)
+      SIMDTestSupport.same_bits?(FMAKernels.fam_lerp32(a, b, t), FMAKernels.fam_lerp32(a, b, t, backend: SIMD::Backend::Scalar)).should be_true
       want = Slice(Float32).new(n + 8, 7.0_f32)
       got = Slice(Float32).new(n + 8, 7.0_f32)
-      R57Kernels.fam_axpy32(want[0, n], a, b, 1.5_f32, backend: SIMD::Backend::Scalar)
-      R57Kernels.fam_axpy32(got[0, n], a, b, 1.5_f32)
+      FMAKernels.fam_axpy32(want[0, n], a, b, 1.5_f32, backend: SIMD::Backend::Scalar)
+      FMAKernels.fam_axpy32(got[0, n], a, b, 1.5_f32)
       (0...got.size).each { |i| SIMDTestSupport.same_bits?(got[i], want[i]).should be_true }
       want64 = Slice(Float64).new(n + 8, 7.0)
       got64 = Slice(Float64).new(n + 8, 7.0)
-      R57Kernels.fam_horner64(want64[0, n], d, 1.0, -0.5, 0.25, backend: SIMD::Backend::Scalar)
-      R57Kernels.fam_horner64(got64[0, n], d, 1.0, -0.5, 0.25)
+      FMAKernels.fam_horner64(want64[0, n], d, 1.0, -0.5, 0.25, backend: SIMD::Backend::Scalar)
+      FMAKernels.fam_horner64(got64[0, n], d, 1.0, -0.5, 0.25)
       (0...got64.size).each { |i| SIMDTestSupport.same_bits?(got64[i], want64[i]).should be_true }
       backends = [] of SIMD::Backend
       backends << SIMD::Backend::SSE2 if SIMD::CPU::FEATURES.sse2?
       backends << SIMD::Backend::AVX2 if SIMD::CPU::FEATURES.avx2?
       backends.each do |backend|
-        SIMDTestSupport.same_bits?(R57Kernels.fam_lerp32(a, b, t, backend: backend), R57Kernels.fam_lerp32(a, b, t, backend: SIMD::Backend::Scalar)).should be_true
+        SIMDTestSupport.same_bits?(FMAKernels.fam_lerp32(a, b, t, backend: backend), FMAKernels.fam_lerp32(a, b, t, backend: SIMD::Backend::Scalar)).should be_true
       end
     end
   end
 
   {% if flag?(:x86_64) %}
     it "has AVX2 and AVX-512 FMA kernels and a scalar SSE2 entry" do
-      R57Kernels.responds_to?(:fam_axpy32_avx2).should be_true
-      R57Kernels.responds_to?(:fam_lerp32_avx512).should be_true
-      R57Kernels.responds_to?(:fam_horner64_sse2).should be_true
+      FMAKernels.responds_to?(:fam_axpy32_avx2).should be_true
+      FMAKernels.responds_to?(:fam_lerp32_avx512).should be_true
+      FMAKernels.responds_to?(:fam_horner64_sse2).should be_true
     end
   {% end %}
 

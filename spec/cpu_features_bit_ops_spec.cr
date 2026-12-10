@@ -5,7 +5,7 @@ require "./spec_helper"
 # synthetic x86-64 feature masks on any host architecture.
 module SIMD::CPU
   # :nodoc:
-  def self._track2_spec_apply_disabled(detected : Feature, setting : String?) : Feature
+  def self._bit_ops_spec_apply_disabled(detected : Feature, setting : String?) : Feature
     apply_disabled(detected, setting)
   end
 end
@@ -101,13 +101,13 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
 
   it "handles BMI2, AVX512CD and AVX512VBMI2 tokens and cascading rules in apply_disabled" do
     # Empty or nil setting leaves features unchanged.
-    SIMD::CPU._track2_spec_apply_disabled(all_x86, nil).should eq(all_x86)
-    SIMD::CPU._track2_spec_apply_disabled(all_x86, "").should eq(all_x86)
-    SIMD::CPU._track2_spec_apply_disabled(all_x86, " , ").should eq(all_x86)
+    SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, nil).should eq(all_x86)
+    SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, "").should eq(all_x86)
+    SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, " , ").should eq(all_x86)
 
     # Disabling bmi2 clears only BMI2.
     {"bmi2", " BMI2 "}.each do |token|
-      res = SIMD::CPU._track2_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, token)
       res.bmi2?.should be_false
       res.avx512_cd?.should be_true
       res.avx512_vbmi2?.should be_true
@@ -119,7 +119,7 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
 
     # Disabling cd / avx512cd / avx512_cd clears only AVX512CD.
     {"cd", "avx512cd", "avx512_cd", " AVX512CD "}.each do |token|
-      res = SIMD::CPU._track2_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, token)
       res.avx512_cd?.should be_false
       res.avx512_vbmi2?.should be_true
       res.avx512?.should be_true
@@ -128,7 +128,7 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
 
     # Disabling vbmi2 / avx512vbmi2 / avx512_vbmi2 clears only AVX512VBMI2.
     {"vbmi2", "avx512vbmi2", "avx512_vbmi2", " AVX512_VBMI2 "}.each do |token|
-      res = SIMD::CPU._track2_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, token)
       res.avx512_vbmi2?.should be_false
       res.avx512_cd?.should be_true
       res.avx512?.should be_true
@@ -137,7 +137,7 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
 
     # Disabling avx512 / avx512f cascades to AVX512CD and AVX512VBMI2, preserving BMI2.
     {"avx512", "avx512f"}.each do |token|
-      res = SIMD::CPU._track2_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, token)
       res.avx512?.should be_false
       res.avx512_cd?.should be_false
       res.avx512_vbmi2?.should be_false
@@ -151,7 +151,7 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
     end
 
     # Disabling fma cascades to AVX512, AVX512CD, and AVX512VBMI2, preserving AVX2 and BMI2.
-    no_fma = SIMD::CPU._track2_spec_apply_disabled(all_x86, "fma")
+    no_fma = SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, "fma")
     no_fma.fma?.should be_false
     no_fma.avx512?.should be_false
     no_fma.avx512_cd?.should be_false
@@ -161,7 +161,7 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
     no_fma.popcnt?.should be_true
 
     # Disabling avx2 cascades to AVX512, AVX512CD, and AVX512VBMI2, preserving SSE2, POPCNT, and BMI2.
-    no_avx2 = SIMD::CPU._track2_spec_apply_disabled(all_x86, "avx2")
+    no_avx2 = SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, "avx2")
     no_avx2.avx2?.should be_false
     no_avx2.fma?.should be_false
     no_avx2.avx512?.should be_false
@@ -174,7 +174,7 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
     no_avx2.popcnt?.should be_true
 
     # Disabling sse2 cascades to AVX2/AVX512/AVX512CD/AVX512VBMI2, while preserving independent scalar POPCNT and BMI2.
-    no_sse2 = SIMD::CPU._track2_spec_apply_disabled(all_x86, "sse2")
+    no_sse2 = SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, "sse2")
     no_sse2.sse2?.should be_false
     no_sse2.ssse3?.should be_false
     no_sse2.sse41?.should be_false
@@ -187,22 +187,22 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
 
     # Disabling ssse3 or sse41 does not clear BMI2, AVX512CD, or AVX512VBMI2.
     {"ssse3", "sse41"}.each do |token|
-      res = SIMD::CPU._track2_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, token)
       res.bmi2?.should be_true
       res.avx512_cd?.should be_true
       res.avx512_vbmi2?.should be_true
     end
 
     # "all" clears everything including BMI2, AVX512CD, and AVX512VBMI2.
-    SIMD::CPU._track2_spec_apply_disabled(all_x86, "all").should eq(SIMD::CPU::Feature::None)
+    SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, "all").should eq(SIMD::CPU::Feature::None)
 
     # Disabling never enables undetected features.
     sse2_only = SIMD::CPU::Feature::SSE2
-    SIMD::CPU._track2_spec_apply_disabled(sse2_only, "bmi2,avx512cd,avx512vbmi2").should eq(SIMD::CPU::Feature::SSE2)
+    SIMD::CPU._bit_ops_spec_apply_disabled(sse2_only, "bmi2,avx512cd,avx512vbmi2").should eq(SIMD::CPU::Feature::SSE2)
 
     # Unknown tokens raise ArgumentError.
     expect_raises(ArgumentError, /unknown SIMD_DISABLE_FEATURES entry/) do
-      SIMD::CPU._track2_spec_apply_disabled(all_x86, "bmi3")
+      SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, "bmi3")
     end
   end
 
@@ -211,8 +211,8 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
       repo_root = File.expand_path("..", __DIR__)
       src_path = File.join(repo_root, "src")
       tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
-      probe_src = File.join(tmp_dir, "track2_cpu_probe_#{Process.pid}.cr")
-      probe_bin = File.join(tmp_dir, "track2_cpu_probe_#{Process.pid}")
+      probe_src = File.join(tmp_dir, "bit_ops_cpu_probe_#{Process.pid}.cr")
+      probe_bin = File.join(tmp_dir, "bit_ops_cpu_probe_#{Process.pid}")
 
       cp_io = IO::Memory.new
       Process.run("crystal", ["env", "CRYSTAL_PATH"], output: cp_io)

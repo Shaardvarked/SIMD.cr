@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r30_clamp_i32,
+  SIMD::KernelCompiler.compile_family :clamp_i32,
     params: {dst: Slice(Int32), input: Slice(Int32), src_lower: Slice(Int32), src_upper: Slice(Int32)}, element_type: Int32 do
     value = load(:input)
     lo = load(:src_lower)
@@ -22,7 +22,7 @@ describe "vector-valued clamp" do
       {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}.each do |backend|
         next if backend != SIMD::Backend::Scalar && backend != SIMD::Backend::Auto && !SIMD::CPU.supported?(backend)
         output = Slice(Int32).new(n, -13)
-        SIMD::X86::GeneratedFamily.r30_clamp_i32(output, src, lower, upper, backend: backend).should be_nil
+        SIMD::X86::GeneratedFamily.clamp_i32(output, src, lower, upper, backend: backend).should be_nil
         output.should eq(expected)
       end
     end

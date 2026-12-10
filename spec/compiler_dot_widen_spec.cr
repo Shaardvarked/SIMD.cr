@@ -9,7 +9,7 @@ module SIMD::X86::GeneratedFamily
     {% type = spec[0] %}
     {% tag = spec[1] %}
     {% slice = type.stringify == "UInt8" ? "Bytes" : "Slice(#{type})" %}
-    SIMD::KernelCompiler.compile_family :r36_dot_{{tag.id}},
+    SIMD::KernelCompiler.compile_family :dot_widen_dot_{{tag.id}},
       params: {input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}} do
       x = load(:input)
       y = load(:src_other)
@@ -17,14 +17,14 @@ module SIMD::X86::GeneratedFamily
     end
 
     # Both operands are the same register.
-    SIMD::KernelCompiler.compile_family :r36_square_{{tag.id}},
+    SIMD::KernelCompiler.compile_family :dot_widen_square_{{tag.id}},
       params: {input: {{slice.id}}}, element_type: {{type}} do
       x = load(:input)
       dot_widen(x, x)
     end
 
     # One ordered store, then a dot product of a derived vector.
-    SIMD::KernelCompiler.compile_family :r36_store_dot_{{tag.id}},
+    SIMD::KernelCompiler.compile_family :dot_widen_store_dot_{{tag.id}},
       params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}} do
       x = load(:input)
       y = load(:src_other)
@@ -36,7 +36,7 @@ module SIMD::X86::GeneratedFamily
 
     # Ten live derived vectors leave the accumulator, scratch and fold
     # registers only just enough room.
-    SIMD::KernelCompiler.compile_family :r36_pressure_dot_{{tag.id}},
+    SIMD::KernelCompiler.compile_family :dot_widen_pressure_dot_{{tag.id}},
       params: {input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: false do
       x = load(:input)
       y = load(:src_other)
@@ -51,16 +51,16 @@ module SIMD::X86::GeneratedFamily
   {% end %}
 end
 
-private R36_LENGTHS = [1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1023, 1025]
+private DOT_WIDEN_LENGTHS = [1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1023, 1025]
 
 # Auto and every explicit backend this CPU accepts: the UInt8 dot runs its
 # AVX512-VNNI, AVX-VNNI or DotProd kernel at every length under the explicit
 # backend whose tier holds it (docs/PLAN.md D4).
-private def r36_backends
+private def dot_widen_backends
   [SIMD::Backend::Auto] + explicit_backends
 end
 
-private def r36_value(type : T.class, i : Int32, salt : Int64) : T forall T
+private def dot_widen_value(type : T.class, i : Int32, salt : Int64) : T forall T
   bits = (i.to_i64 &* 0x9e3779b97f4a7c15_u64.to_i64! &+ salt) ^ (i.to_i64 << 29)
   {% begin %}
     {% if T == UInt8 %}bits.to_u8!
@@ -72,7 +72,7 @@ private def r36_value(type : T.class, i : Int32, salt : Int64) : T forall T
 end
 
 # Exact Int128 sum of exact products, wrapped to the 64-bit result type once.
-private def r36_oracle(x : Enumerable(T), y : Enumerable(T)) forall T
+private def dot_widen_oracle(x : Enumerable(T), y : Enumerable(T)) forall T
   total = 0_i128
   x.zip(y) { |a, b| total += a.to_i128 * b.to_i128 }
   {% if T == Int16 || T == Int32 %}
@@ -89,27 +89,27 @@ end
   describe "#{{{type.stringify}}} generated dot_widen" do
     it "returns a zero of the widened type for empty input on every backend" do
       empty = Slice({{type}}).new(0)
-      r36_backends.each do |backend|
-        got = SIMD::X86::GeneratedFamily.r36_dot_{{tag.id}}(empty, empty, backend: backend)
+      dot_widen_backends.each do |backend|
+        got = SIMD::X86::GeneratedFamily.dot_widen_dot_{{tag.id}}(empty, empty, backend: backend)
         typeof(got).should eq({{result}})
         got.should eq({{result}}.zero)
-        SIMD::X86::GeneratedFamily.r36_square_{{tag.id}}(empty, backend: backend).should eq({{result}}.zero)
-        SIMD::X86::GeneratedFamily.r36_store_dot_{{tag.id}}(Slice({{type}}).new(0), empty, empty, backend: backend).should eq({{result}}.zero)
+        SIMD::X86::GeneratedFamily.dot_widen_square_{{tag.id}}(empty, backend: backend).should eq({{result}}.zero)
+        SIMD::X86::GeneratedFamily.dot_widen_store_dot_{{tag.id}}(Slice({{type}}).new(0), empty, empty, backend: backend).should eq({{result}}.zero)
       end
     end
 
     it "matches an exact oracle over vector boundaries and offsets" do
-      R36_LENGTHS.each do |n|
-        xs = Slice({{type}}).new(n + 3) { |i| r36_value({{type}}, i, 0x1234_i64) }
-        ys = Slice({{type}}).new(n + 3) { |i| r36_value({{type}}, i, -0x777_i64) }
+      DOT_WIDEN_LENGTHS.each do |n|
+        xs = Slice({{type}}).new(n + 3) { |i| dot_widen_value({{type}}, i, 0x1234_i64) }
+        ys = Slice({{type}}).new(n + 3) { |i| dot_widen_value({{type}}, i, -0x777_i64) }
         {0, 1, 3}.each do |offset|
           x = xs[offset, n]
           y = ys[3 - offset, n]
-          expected = r36_oracle(x.to_a, y.to_a)
-          square = r36_oracle(x.to_a, x.to_a)
-          r36_backends.each do |backend|
-            SIMD::X86::GeneratedFamily.r36_dot_{{tag.id}}(x, y, backend: backend).should eq(expected)
-            SIMD::X86::GeneratedFamily.r36_square_{{tag.id}}(x, backend: backend).should eq(square)
+          expected = dot_widen_oracle(x.to_a, y.to_a)
+          square = dot_widen_oracle(x.to_a, x.to_a)
+          dot_widen_backends.each do |backend|
+            SIMD::X86::GeneratedFamily.dot_widen_dot_{{tag.id}}(x, y, backend: backend).should eq(expected)
+            SIMD::X86::GeneratedFamily.dot_widen_square_{{tag.id}}(x, backend: backend).should eq(square)
           end
         end
       end
@@ -122,9 +122,9 @@ end
           {1, 17, 64, 65, 129}.each do |n|
             x = Slice({{type}}).new(n, a)
             y = Slice({{type}}).new(n, b)
-            expected = r36_oracle(x.to_a, y.to_a)
-            r36_backends.each do |backend|
-              SIMD::X86::GeneratedFamily.r36_dot_{{tag.id}}(x, y, backend: backend).should eq(expected)
+            expected = dot_widen_oracle(x.to_a, y.to_a)
+            dot_widen_backends.each do |backend|
+              SIMD::X86::GeneratedFamily.dot_widen_dot_{{tag.id}}(x, y, backend: backend).should eq(expected)
             end
           end
         end
@@ -140,10 +140,10 @@ end
           x = Slice({{type}}).new(n) { |i| i == position ? {{type}}::MIN : {{type}}.new(1) }
           y = Slice({{type}}).new(n) { |i| i == position ? {{type}}::MIN : {{type}}::MAX }
           mixed = Slice({{type}}).new(n) { |i| i == position ? {{type}}::MAX : {{type}}::MIN }
-          r36_backends.each do |backend|
-            SIMD::X86::GeneratedFamily.r36_dot_{{tag.id}}(x, y, backend: backend).should eq(r36_oracle(x.to_a, y.to_a))
-            SIMD::X86::GeneratedFamily.r36_dot_{{tag.id}}(mixed, y, backend: backend).should eq(r36_oracle(mixed.to_a, y.to_a))
-            SIMD::X86::GeneratedFamily.r36_square_{{tag.id}}(y, backend: backend).should eq(r36_oracle(y.to_a, y.to_a))
+          dot_widen_backends.each do |backend|
+            SIMD::X86::GeneratedFamily.dot_widen_dot_{{tag.id}}(x, y, backend: backend).should eq(dot_widen_oracle(x.to_a, y.to_a))
+            SIMD::X86::GeneratedFamily.dot_widen_dot_{{tag.id}}(mixed, y, backend: backend).should eq(dot_widen_oracle(mixed.to_a, y.to_a))
+            SIMD::X86::GeneratedFamily.dot_widen_square_{{tag.id}}(y, backend: backend).should eq(dot_widen_oracle(y.to_a, y.to_a))
           end
         end
       end
@@ -153,33 +153,33 @@ end
       n = 100_003
       x = Slice({{type}}).new(n, {{type}}::MIN)
       y = Slice({{type}}).new(n) { |i| i.even? ? {{type}}::MIN : {{type}}::MAX }
-      expected = r36_oracle(x.to_a, y.to_a)
-      square = r36_oracle(x.to_a, x.to_a)
-      r36_backends.each do |backend|
-        SIMD::X86::GeneratedFamily.r36_dot_{{tag.id}}(x, y, backend: backend).should eq(expected)
-        SIMD::X86::GeneratedFamily.r36_square_{{tag.id}}(y, backend: backend).should eq(r36_oracle(y.to_a, y.to_a))
-        SIMD::X86::GeneratedFamily.r36_square_{{tag.id}}(x, backend: backend).should eq(square)
+      expected = dot_widen_oracle(x.to_a, y.to_a)
+      square = dot_widen_oracle(x.to_a, x.to_a)
+      dot_widen_backends.each do |backend|
+        SIMD::X86::GeneratedFamily.dot_widen_dot_{{tag.id}}(x, y, backend: backend).should eq(expected)
+        SIMD::X86::GeneratedFamily.dot_widen_square_{{tag.id}}(y, backend: backend).should eq(dot_widen_oracle(y.to_a, y.to_a))
+        SIMD::X86::GeneratedFamily.dot_widen_square_{{tag.id}}(x, backend: backend).should eq(square)
       end
     end
 
     it "takes the dot product of derived vectors after an ordered store" do
-      R36_LENGTHS.each do |n|
-        x = Slice({{type}}).new(n) { |i| r36_value({{type}}, i, 77_i64) }
-        y = Slice({{type}}).new(n) { |i| r36_value({{type}}, i, -991_i64) }
+      DOT_WIDEN_LENGTHS.each do |n|
+        x = Slice({{type}}).new(n) { |i| dot_widen_value({{type}}, i, 77_i64) }
+        y = Slice({{type}}).new(n) { |i| dot_widen_value({{type}}, i, -991_i64) }
         sums = x.to_a.zip(y.to_a).map { |p, q| p &+ q }
         differences = x.to_a.zip(y.to_a).map { |p, q| p &- q }
-        r36_backends.each do |backend|
+        dot_widen_backends.each do |backend|
           dst = Slice({{type}}).new(n, {{type}}.zero)
-          SIMD::X86::GeneratedFamily.r36_store_dot_{{tag.id}}(dst, x, y, backend: backend).should eq(r36_oracle(sums, differences))
+          SIMD::X86::GeneratedFamily.dot_widen_store_dot_{{tag.id}}(dst, x, y, backend: backend).should eq(dot_widen_oracle(sums, differences))
           dst.to_a.should eq(sums)
         end
       end
     end
 
     it "stays correct under register pressure" do
-      R36_LENGTHS.each do |n|
-        x = Slice({{type}}).new(n) { |i| r36_value({{type}}, i, 5_i64) }
-        y = Slice({{type}}).new(n) { |i| r36_value({{type}}, i, -31_i64) }
+      DOT_WIDEN_LENGTHS.each do |n|
+        x = Slice({{type}}).new(n) { |i| dot_widen_value({{type}}, i, 5_i64) }
+        y = Slice({{type}}).new(n) { |i| dot_widen_value({{type}}, i, -31_i64) }
         lefts = [] of {{type}}
         rights = [] of {{type}}
         n.times do |i|
@@ -196,26 +196,26 @@ end
           lefts << w
           rights << v[0]
         end
-        expected = r36_oracle(lefts, rights)
-        r36_backends.each do |backend|
-          SIMD::X86::GeneratedFamily.r36_pressure_dot_{{tag.id}}(x, y, backend: backend).should eq(expected)
+        expected = dot_widen_oracle(lefts, rights)
+        dot_widen_backends.each do |backend|
+          SIMD::X86::GeneratedFamily.dot_widen_pressure_dot_{{tag.id}}(x, y, backend: backend).should eq(expected)
         end
       end
     end
 
     it "permits an exact store alias and rejects unsafe buffers before writing" do
-      x = Slice({{type}}).new(17) { |i| r36_value({{type}}, i, 5_i64) }
-      y = Slice({{type}}).new(17) { |i| r36_value({{type}}, i, 9_i64) }
+      x = Slice({{type}}).new(17) { |i| dot_widen_value({{type}}, i, 5_i64) }
+      y = Slice({{type}}).new(17) { |i| dot_widen_value({{type}}, i, 9_i64) }
       sums = x.to_a.zip(y.to_a).map { |p, q| p &+ q }
       differences = x.to_a.zip(y.to_a).map { |p, q| p &- q }
-      SIMD::X86::GeneratedFamily.r36_store_dot_{{tag.id}}(x, x, y).should eq(r36_oracle(sums, differences))
+      SIMD::X86::GeneratedFamily.dot_widen_store_dot_{{tag.id}}(x, x, y).should eq(dot_widen_oracle(sums, differences))
       x.to_a.should eq(sums)
       short = Slice({{type}}).new(16, {{type}}.zero)
-      expect_raises(ArgumentError, /length mismatch/) { SIMD::X86::GeneratedFamily.r36_store_dot_{{tag.id}}(short, x, y) }
+      expect_raises(ArgumentError, /length mismatch/) { SIMD::X86::GeneratedFamily.dot_widen_store_dot_{{tag.id}}(short, x, y) }
       short.to_a.should eq(Array({{type}}).new(16, {{type}}.zero))
-      expect_raises(ArgumentError, /length mismatch/) { SIMD::X86::GeneratedFamily.r36_dot_{{tag.id}}(x, short) }
+      expect_raises(ArgumentError, /length mismatch/) { SIMD::X86::GeneratedFamily.dot_widen_dot_{{tag.id}}(x, short) }
       readonly = Slice({{type}}).new(x.to_unsafe, x.size, read_only: true)
-      expect_raises(ArgumentError, /read-only/) { SIMD::X86::GeneratedFamily.r36_store_dot_{{tag.id}}(readonly, x, y) }
+      expect_raises(ArgumentError, /read-only/) { SIMD::X86::GeneratedFamily.dot_widen_store_dot_{{tag.id}}(readonly, x, y) }
     end
   end
 {% end %}

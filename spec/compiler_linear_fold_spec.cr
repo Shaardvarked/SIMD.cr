@@ -17,7 +17,7 @@ module SIMD::X86::GeneratedFamily
       {% suffix = fold ? "" : "_plain" %}
 
       # The extremum and widening-sum specs' pressure chain: 12 live derived vectors, stored.
-      SIMD::KernelCompiler.compile_family :r42_chain_store_{{tag.id}}{{suffix.id}},
+      SIMD::KernelCompiler.compile_family :fold_chain_store_{{tag.id}}{{suffix.id}},
         params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
         y = load(:src_other)
@@ -32,7 +32,7 @@ module SIMD::X86::GeneratedFamily
 
       # The same chain with 14 vectors into sum_widen (the per-block fallback
       # for 16-bit and Int32 when not folded).
-      SIMD::KernelCompiler.compile_family :r42_chain_sum_{{tag.id}}{{suffix.id}},
+      SIMD::KernelCompiler.compile_family :fold_chain_sum_{{tag.id}}{{suffix.id}},
         params: {input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
         y = load(:src_other)
@@ -46,7 +46,7 @@ module SIMD::X86::GeneratedFamily
       end
 
       # A zero combination: (x + y) - (y + x), rebuilt as v - v.
-      SIMD::KernelCompiler.compile_family :r42_zero_{{tag.id}}{{suffix.id}},
+      SIMD::KernelCompiler.compile_family :fold_zero_{{tag.id}}{{suffix.id}},
         params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
         y = load(:src_other)
@@ -57,7 +57,7 @@ module SIMD::X86::GeneratedFamily
       end
 
       # Only a negative term: six operations that leave -x.
-      SIMD::KernelCompiler.compile_family :r42_negative_{{tag.id}}{{suffix.id}},
+      SIMD::KernelCompiler.compile_family :fold_negative_{{tag.id}}{{suffix.id}},
         params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
         y = load(:src_other)
@@ -71,7 +71,7 @@ module SIMD::X86::GeneratedFamily
       end
 
       # Coefficient 3 (doubling plus one add), with y cancelling out.
-      SIMD::KernelCompiler.compile_family :r42_triple_{{tag.id}}{{suffix.id}},
+      SIMD::KernelCompiler.compile_family :fold_triple_{{tag.id}}{{suffix.id}},
         params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
         y = load(:src_other)
@@ -86,7 +86,7 @@ module SIMD::X86::GeneratedFamily
       # through +y -y +y -y; and the same value as its negation (which is the
       # same coefficient modulo 2^bits).
       {% for side in ["half", "half_negated"] %}
-        SIMD::KernelCompiler.compile_family :r42_{{side.id}}_{{tag.id}}{{suffix.id}},
+        SIMD::KernelCompiler.compile_family :fold_{{side.id}}_{{tag.id}}{{suffix.id}},
           params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
           x = load(:input)
           y = load(:src_other)
@@ -110,7 +110,7 @@ module SIMD::X86::GeneratedFamily
       {% end %}
 
       # Shared subexpressions feeding a store and a terminal.
-      SIMD::KernelCompiler.compile_family :r42_shared_{{tag.id}}{{suffix.id}},
+      SIMD::KernelCompiler.compile_family :fold_shared_{{tag.id}}{{suffix.id}},
         params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
         y = load(:src_other)
@@ -126,7 +126,7 @@ module SIMD::X86::GeneratedFamily
 
       # A chain around a non-linear operation: the max is a leaf, and a chain
       # that cancels back to exactly that leaf needs no operation at all.
-      SIMD::KernelCompiler.compile_family :r42_around_max_{{tag.id}}{{suffix.id}},
+      SIMD::KernelCompiler.compile_family :fold_around_max_{{tag.id}}{{suffix.id}},
         params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
         y = load(:src_other)
@@ -144,7 +144,7 @@ module SIMD::X86::GeneratedFamily
       # Two opposite differences: x - y stored and y - x summed, each behind
       # a redundant +y/-y (+x/-x) pair. sub_wrap must not be treated as
       # commutative when identical rebuilt operations are shared.
-      SIMD::KernelCompiler.compile_family :r42_opposite_{{tag.id}}{{suffix.id}},
+      SIMD::KernelCompiler.compile_family :fold_opposite_{{tag.id}}{{suffix.id}},
         params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
         y = load(:src_other)
@@ -160,7 +160,7 @@ module SIMD::X86::GeneratedFamily
 
       # Folding would save add/sub operations here but keep both loads live
       # to the end in place of s, so the peak-live guard keeps the graph.
-      SIMD::KernelCompiler.compile_family :r42_peak_{{tag.id}}{{suffix.id}},
+      SIMD::KernelCompiler.compile_family :fold_peak_{{tag.id}}{{suffix.id}},
         params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
         y = load(:src_other)
@@ -184,7 +184,7 @@ module SIMD::X86::GeneratedFamily
       end
 
       # Nothing to gain: 2x - y is already two operations.
-      SIMD::KernelCompiler.compile_family :r42_minimal_{{tag.id}}{{suffix.id}},
+      SIMD::KernelCompiler.compile_family :fold_minimal_{{tag.id}}{{suffix.id}},
         params: {dst: {{slice.id}}, input: {{slice.id}}, src_other: {{slice.id}}}, element_type: {{type}}, fold_linear: {{fold}} do
         x = load(:input)
         y = load(:src_other)
@@ -198,7 +198,7 @@ module SIMD::X86::GeneratedFamily
   # Int16 dot_widen with 13 live vectors: the sign-fix fallback when not
   # folded, the bias lowering when folded.
   {% for fold in [true, false] %}
-    SIMD::KernelCompiler.compile_family :r42_chain_dot_i16{{(fold ? "" : "_plain").id}},
+    SIMD::KernelCompiler.compile_family :fold_chain_dot_i16{{(fold ? "" : "_plain").id}},
       params: {input: Slice(Int16), src_other: Slice(Int16)}, element_type: Int16, fold_linear: {{fold}} do
       x = load(:input)
       y = load(:src_other)
@@ -213,14 +213,14 @@ module SIMD::X86::GeneratedFamily
   {% end %}
 end
 
-private R42_BACKENDS = {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}
-private R42_LENGTHS  = (0..70).to_a + [127, 128, 129, 255, 256, 257, 1023, 1025, 4097, 65_537]
+private FOLD_BACKENDS = {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}
+private FOLD_LENGTHS  = (0..70).to_a + [127, 128, 129, 255, 256, 257, 1023, 1025, 4097, 65_537]
 
-private def r42_backends
-  R42_BACKENDS.reject { |b| b != SIMD::Backend::Scalar && b != SIMD::Backend::Auto && !SIMD::CPU.supported?(b) }
+private def fold_backends
+  FOLD_BACKENDS.reject { |b| b != SIMD::Backend::Scalar && b != SIMD::Backend::Auto && !SIMD::CPU.supported?(b) }
 end
 
-private def r42_value(type : T.class, i : Int32, salt : Int64) : T forall T
+private def fold_value(type : T.class, i : Int32, salt : Int64) : T forall T
   bits = (i.to_i64 &* 0x9e3779b97f4a7c15_u64.to_i64! &+ salt) ^ (i.to_i64 << 29)
   {% begin %}
     {% if T == UInt8 %}bits.to_u8!
@@ -231,9 +231,9 @@ private def r42_value(type : T.class, i : Int32, salt : Int64) : T forall T
   {% end %}
 end
 
-private def r42_inputs(type : T.class, n : Int32) forall T
+private def fold_inputs(type : T.class, n : Int32) forall T
   {
-    {Slice(T).new(n) { |i| r42_value(T, i, 0x4242_i64) }, Slice(T).new(n) { |i| r42_value(T, i, -0x5f_i64) }},
+    {Slice(T).new(n) { |i| fold_value(T, i, 0x4242_i64) }, Slice(T).new(n) { |i| fold_value(T, i, -0x5f_i64) }},
     {Slice(T).new(n, T::MAX), Slice(T).new(n, T::MIN)},
     {Slice(T).new(n, T::MIN), Slice(T).new(n) { |i| i.even? ? T::MAX : T::MIN }},
     {Slice(T).new(n) { |i| T.new(i % 3) }, Slice(T).new(n) { |i| i.odd? ? T::MAX : T.new(1) }},
@@ -241,7 +241,7 @@ private def r42_inputs(type : T.class, n : Int32) forall T
 end
 
 # The K-vector chain evaluated as authored: {w_K, v_1}.
-private def r42_chain(a : T, b : T, k : Int32) : {T, T} forall T
+private def fold_chain(a : T, b : T, k : Int32) : {T, T} forall T
   v = [] of T
   (1..k).each do |i|
     previous = i == 1 ? a : v[-1]
@@ -253,7 +253,7 @@ private def r42_chain(a : T, b : T, k : Int32) : {T, T} forall T
   {w, v[0]}
 end
 
-private def r42_widen(values : Enumerable(T)) forall T
+private def fold_widen(values : Enumerable(T)) forall T
   total = 0_i128
   values.each { |v| total += v.to_i128 }
   {% if T == Int16 || T == Int32 %}
@@ -264,23 +264,23 @@ private def r42_widen(values : Enumerable(T)) forall T
 end
 
 # 2^(bits-1) * a in wrapping arithmetic, by the same doublings as the graph.
-private def r42_half(a : T) : T forall T
+private def fold_half(a : T) : T forall T
   d = a &+ a
   (sizeof(T) * 8 - 2).times { d = d &+ d }
   d
 end
 
-private def r42_slice_for(type : T.class, n : Int32) forall T
+private def fold_slice_for(type : T.class, n : Int32) forall T
   {% if T == UInt8 %}Bytes.new(n){% else %}Slice(T).new(n){% end %}
 end
 
-macro r42_store_case(kernel, type, &expected)
-  R42_LENGTHS.each do |n|
-    r42_inputs({{type}}, n).each do |x, y|
+macro fold_store_case(kernel, type, &expected)
+  FOLD_LENGTHS.each do |n|
+    fold_inputs({{type}}, n).each do |x, y|
       want = Slice({{type}}).new(n) { |i| a = x[i]; b = y[i]; {{expected.body}} }
-      r42_backends.each do |backend|
+      fold_backends.each do |backend|
         {% for variant in ["", "_plain"] %}
-          dst = r42_slice_for({{type}}, n)
+          dst = fold_slice_for({{type}}, n)
           dst.fill({{type}}.new(7))
           SIMD::X86::GeneratedFamily.{{kernel.id}}{{variant.id}}(dst, x, y, backend: backend)
           dst.to_a.should eq(want.to_a)
@@ -295,41 +295,41 @@ end
   {% tag = spec[1] %}
   describe "linear fold, #{{{type.stringify}}}" do
     it "stores the 12-vector chain exactly" do
-      r42_store_case(r42_chain_store_{{tag.id}}, {{type}}) { r42_chain(a, b, 12)[0] }
+      fold_store_case(fold_chain_store_{{tag.id}}, {{type}}) { fold_chain(a, b, 12)[0] }
     end
 
     it "sums the 14-vector chain exactly" do
-      R42_LENGTHS.each do |n|
-        r42_inputs({{type}}, n).each do |x, y|
-          want = r42_widen((0...n).map { |i| r42_chain(x[i], y[i], 14)[0] })
-          r42_backends.each do |backend|
-            SIMD::X86::GeneratedFamily.r42_chain_sum_{{tag.id}}(x, y, backend: backend).should eq(want)
-            SIMD::X86::GeneratedFamily.r42_chain_sum_{{tag.id}}_plain(x, y, backend: backend).should eq(want)
+      FOLD_LENGTHS.each do |n|
+        fold_inputs({{type}}, n).each do |x, y|
+          want = fold_widen((0...n).map { |i| fold_chain(x[i], y[i], 14)[0] })
+          fold_backends.each do |backend|
+            SIMD::X86::GeneratedFamily.fold_chain_sum_{{tag.id}}(x, y, backend: backend).should eq(want)
+            SIMD::X86::GeneratedFamily.fold_chain_sum_{{tag.id}}_plain(x, y, backend: backend).should eq(want)
           end
         end
       end
     end
 
     it "rebuilds a zero combination, a negative-only one and coefficient 3" do
-      r42_store_case(r42_zero_{{tag.id}}, {{type}}) { (a &+ b) &- (b &+ a) }
-      r42_store_case(r42_negative_{{tag.id}}, {{type}}) { {{type}}.zero &- a }
-      r42_store_case(r42_triple_{{tag.id}}, {{type}}) { a &+ a &+ a }
+      fold_store_case(fold_zero_{{tag.id}}, {{type}}) { (a &+ b) &- (b &+ a) }
+      fold_store_case(fold_negative_{{tag.id}}, {{type}}) { {{type}}.zero &- a }
+      fold_store_case(fold_triple_{{tag.id}}, {{type}}) { a &+ a &+ a }
     end
 
     it "handles the coefficient 2^(bits-1) reached either way" do
-      r42_store_case(r42_half_{{tag.id}}, {{type}}) { r42_half(a) }
-      r42_store_case(r42_half_negated_{{tag.id}}, {{type}}) { {{type}}.zero &- r42_half(a) }
+      fold_store_case(fold_half_{{tag.id}}, {{type}}) { fold_half(a) }
+      fold_store_case(fold_half_negated_{{tag.id}}, {{type}}) { {{type}}.zero &- fold_half(a) }
     end
 
     it "keeps shared values, a store and a terminal consistent" do
-      R42_LENGTHS.each do |n|
-        r42_inputs({{type}}, n).each do |x, y|
+      FOLD_LENGTHS.each do |n|
+        fold_inputs({{type}}, n).each do |x, y|
           stored = (0...n).map { |i| x[i] &+ x[i] }
-          summed = r42_widen((0...n).map { |i| x[i] &+ y[i] })
-          r42_backends.each do |backend|
+          summed = fold_widen((0...n).map { |i| x[i] &+ y[i] })
+          fold_backends.each do |backend|
             {% for variant in ["", "_plain"] %}
-              dst = r42_slice_for({{type}}, n)
-              SIMD::X86::GeneratedFamily.r42_shared_{{tag.id}}{{variant.id}}(dst, x, y, backend: backend).should eq(summed)
+              dst = fold_slice_for({{type}}, n)
+              SIMD::X86::GeneratedFamily.fold_shared_{{tag.id}}{{variant.id}}(dst, x, y, backend: backend).should eq(summed)
               dst.to_a.should eq(stored)
             {% end %}
           end
@@ -338,14 +338,14 @@ end
     end
 
     it "keeps opposite differences apart" do
-      R42_LENGTHS.each do |n|
-        r42_inputs({{type}}, n).each do |x, y|
+      FOLD_LENGTHS.each do |n|
+        fold_inputs({{type}}, n).each do |x, y|
           stored = (0...n).map { |i| x[i] &- y[i] }
-          summed = r42_widen((0...n).map { |i| y[i] &- x[i] })
-          r42_backends.each do |backend|
+          summed = fold_widen((0...n).map { |i| y[i] &- x[i] })
+          fold_backends.each do |backend|
             {% for variant in ["", "_plain"] %}
-              dst = r42_slice_for({{type}}, n)
-              SIMD::X86::GeneratedFamily.r42_opposite_{{tag.id}}{{variant.id}}(dst, x, y, backend: backend).should eq(summed)
+              dst = fold_slice_for({{type}}, n)
+              SIMD::X86::GeneratedFamily.fold_opposite_{{tag.id}}{{variant.id}}(dst, x, y, backend: backend).should eq(summed)
               dst.to_a.should eq(stored)
             {% end %}
           end
@@ -354,7 +354,7 @@ end
     end
 
     it "is exact where the peak-live guard keeps the authored graph" do
-      r42_store_case(r42_peak_{{tag.id}}, {{type}}) do
+      fold_store_case(fold_peak_{{tag.id}}, {{type}}) do
         s = a &+ b
         n1 = ~s
         n2 = n1 & s
@@ -366,24 +366,24 @@ end
     end
 
     it "folds around a non-linear operation and leaves minimal graphs alone" do
-      r42_store_case(r42_around_max_{{tag.id}}, {{type}}) { t = a &+ a; t > b ? t : b }
-      r42_store_case(r42_minimal_{{tag.id}}, {{type}}) { (a &+ a) &- b }
+      fold_store_case(fold_around_max_{{tag.id}}, {{type}}) { t = a &+ a; t > b ? t : b }
+      fold_store_case(fold_minimal_{{tag.id}}, {{type}}) { (a &+ a) &- b }
     end
   end
 {% end %}
 
 describe "linear fold, Int16 dot_widen with 13 live vectors" do
   it "matches the oracle folded and unfolded" do
-    R42_LENGTHS.each do |n|
-      r42_inputs(Int16, n).each do |x, y|
+    FOLD_LENGTHS.each do |n|
+      fold_inputs(Int16, n).each do |x, y|
         total = 0_i128
         n.times do |i|
-          w, v1 = r42_chain(x[i], y[i], 13)
+          w, v1 = fold_chain(x[i], y[i], 13)
           total += w.to_i128 * v1.to_i128
         end
-        r42_backends.each do |backend|
-          SIMD::X86::GeneratedFamily.r42_chain_dot_i16(x, y, backend: backend).should eq(total.to_i64)
-          SIMD::X86::GeneratedFamily.r42_chain_dot_i16_plain(x, y, backend: backend).should eq(total.to_i64)
+        fold_backends.each do |backend|
+          SIMD::X86::GeneratedFamily.fold_chain_dot_i16(x, y, backend: backend).should eq(total.to_i64)
+          SIMD::X86::GeneratedFamily.fold_chain_dot_i16_plain(x, y, backend: backend).should eq(total.to_i64)
         end
       end
     end

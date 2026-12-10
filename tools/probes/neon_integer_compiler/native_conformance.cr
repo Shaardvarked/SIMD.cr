@@ -10,13 +10,13 @@
 require "./graphs"
 
 {% if flag?(:aarch64) %}
-  module R54Check
+  module NeonIntCheck
     LENGTHS  = (0..200).to_a + [255, 256, 257, 1023, 1024, 1025, 4097, 65536, 65537]
     BACKENDS = [SIMD::Backend::Scalar, SIMD::Backend::NEON, SIMD::Backend::Auto]
     class_property checks = 0_i64
 
     def self.check(actual, expected, what : String) : Nil
-      raise "R54 ARM #{what}: got #{actual.inspect}, want #{expected.inspect}" unless actual == expected
+      raise "ARM #{what}: got #{actual.inspect}, want #{expected.inspect}" unless actual == expected
       @@checks += 1
     end
 
@@ -42,12 +42,12 @@ require "./graphs"
   {% for t in [{UInt8, "u8", UInt64, true, false}, {UInt16, "u16", UInt64, true, false}, {Int16, "i16", Int64, true, true},
                {UInt32, "u32", UInt64, false, false}, {Int32, "i32", Int64, false, true}] %}
     {% type = t[0] %}{% tag = t[1] %}{% wide = t[2] %}
-    R54Check::LENGTHS.each do |n|
+    NeonIntCheck::LENGTHS.each do |n|
       4.times do |off|
         5.times do |pattern|
-          a = R54Check.view({{type}}, n, off, pattern, 1)
-          b = R54Check.view({{type}}, n, off, (pattern + 3) % 5, 7)
-          lo = {{type}}.new!(R54Check.value({{type}}, 3, n, 5) // 2)
+          a = NeonIntCheck.view({{type}}, n, off, pattern, 1)
+          b = NeonIntCheck.view({{type}}, n, off, (pattern + 3) % 5, 7)
+          lo = {{type}}.new!(NeonIntCheck.value({{type}}, 3, n, 5) // 2)
           # Midpoint of lo..MAX, computed in Int64: for a signed type with a
           # negative lo, MAX - lo exceeds the type and raises OverflowError.
           hi = {{type}}.new(lo.to_i64 + ({{type}}::MAX.to_i64 - lo.to_i64) // 2)
@@ -65,40 +65,40 @@ require "./graphs"
             # products already overflow it.
             dot: {% if t[3] %}(0...n).sum({{wide}}.zero) { |i| {{wide}}.new(a[i]) &* {{wide}}.new(b[i]) }{% else %}nil{% end %},
           }
-          R54Check::BACKENDS.each do |backend|
+          NeonIntCheck::BACKENDS.each do |backend|
             next if backend.neon? && !SIMD::CPU.supported?(backend)
             where = "{{tag.id}} n=#{n} off=#{off} pattern=#{pattern} #{backend}"
-            R54Check.check(R54Neon.count_{{tag.id}}(a, b, backend: backend), oracle[:count], "count #{where}")
-            R54Check.check(R54Neon.any_{{tag.id}}(a, b, backend: backend), oracle[:any], "any #{where}")
-            R54Check.check(R54Neon.all_{{tag.id}}(a, b, backend: backend), oracle[:all], "all #{where}")
-            R54Check.check(R54Neon.first_{{tag.id}}(a, lo, hi, backend: backend), oracle[:first], "first #{where}")
-            R54Check.check(R54Neon.wrap_{{tag.id}}(a, b, backend: backend), oracle[:wrap], "sum_wrap #{where}")
-            R54Check.check(R54Neon.widen_{{tag.id}}(a, backend: backend), oracle[:widen], "sum_widen #{where}")
-            R54Check.check(R54Neon.min_{{tag.id}}(a, b, backend: backend), oracle[:min], "min_reduce #{where}")
-            R54Check.check(R54Neon.max_{{tag.id}}(a, backend: backend), oracle[:max], "max_reduce #{where}")
-            {% if t[3] %}R54Check.check(R54Neon.dot_{{tag.id}}(a, b, backend: backend), oracle[:dot], "dot_widen #{where}"){% end %}
+            NeonIntCheck.check(NeonIntGraphs.count_{{tag.id}}(a, b, backend: backend), oracle[:count], "count #{where}")
+            NeonIntCheck.check(NeonIntGraphs.any_{{tag.id}}(a, b, backend: backend), oracle[:any], "any #{where}")
+            NeonIntCheck.check(NeonIntGraphs.all_{{tag.id}}(a, b, backend: backend), oracle[:all], "all #{where}")
+            NeonIntCheck.check(NeonIntGraphs.first_{{tag.id}}(a, lo, hi, backend: backend), oracle[:first], "first #{where}")
+            NeonIntCheck.check(NeonIntGraphs.wrap_{{tag.id}}(a, b, backend: backend), oracle[:wrap], "sum_wrap #{where}")
+            NeonIntCheck.check(NeonIntGraphs.widen_{{tag.id}}(a, backend: backend), oracle[:widen], "sum_widen #{where}")
+            NeonIntCheck.check(NeonIntGraphs.min_{{tag.id}}(a, b, backend: backend), oracle[:min], "min_reduce #{where}")
+            NeonIntCheck.check(NeonIntGraphs.max_{{tag.id}}(a, backend: backend), oracle[:max], "max_reduce #{where}")
+            {% if t[3] %}NeonIntCheck.check(NeonIntGraphs.dot_{{tag.id}}(a, b, backend: backend), oracle[:dot], "dot_widen #{where}"){% end %}
           end
           # Element-wise ops: NEON and Auto against the Scalar projection,
           # destinations padded past the end.
           want = Slice({{type}}).new(n + 8, {{type}}.new!(0x5A))
           {% if tag == "u16" %}
-            R54Neon.ops_{{tag.id}}(want[0, n], a, b, backend: SIMD::Backend::Scalar)
+            NeonIntGraphs.ops_{{tag.id}}(want[0, n], a, b, backend: SIMD::Backend::Scalar)
           {% else %}
-            R54Neon.ops_{{tag.id}}(want[0, n], a, b, lo, hi, backend: SIMD::Backend::Scalar)
+            NeonIntGraphs.ops_{{tag.id}}(want[0, n], a, b, lo, hi, backend: SIMD::Backend::Scalar)
           {% end %}
           [SIMD::Backend::NEON, SIMD::Backend::Auto].each do |backend|
             next if backend.neon? && !SIMD::CPU.supported?(backend)
             got = Slice({{type}}).new(n + 8, {{type}}.new!(0x5A))
             {% if tag == "u16" %}
-              R54Neon.ops_{{tag.id}}(got[0, n], a, b, backend: backend)
+              NeonIntGraphs.ops_{{tag.id}}(got[0, n], a, b, backend: backend)
             {% else %}
-              R54Neon.ops_{{tag.id}}(got[0, n], a, b, lo, hi, backend: backend)
+              NeonIntGraphs.ops_{{tag.id}}(got[0, n], a, b, lo, hi, backend: backend)
             {% end %}
-            R54Check.check(got, want, "ops {{tag.id}} n=#{n} off=#{off} pattern=#{pattern} #{backend}")
+            NeonIntCheck.check(got, want, "ops {{tag.id}} n=#{n} off=#{off} pattern=#{pattern} #{backend}")
           end
         end
       end
     end
   {% end %}
-  puts "NEON INTEGER COMPILER ARM64 NATIVE CONFORMANCE PASS: #{R54Check.checks} checks; neon=#{SIMD::CPU.features.neon?}"
+  puts "NEON INTEGER COMPILER ARM64 NATIVE CONFORMANCE PASS: #{NeonIntCheck.checks} checks; neon=#{SIMD::CPU.features.neon?}"
 {% end %}

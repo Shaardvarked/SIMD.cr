@@ -14,7 +14,7 @@ require "../src/simd/compiler"
 #    they length-check by name and left out Slice(UInt8), which a 16- or
 #    32-bit graph accepts as a narrow source; the packed overlap check also
 #    sized every reader by the input's element type.
-module R69Kernels
+module RegressKernels
   macro g(name, params, element_type, &block)
     {% for isa in [:sse2, :sse41, :avx2, :avx512] %}
       SIMD::KernelCompiler.compile :{{name.id}}_{{isa.id}}, {{isa}}, params: {{params}}, element_type: {{element_type}} do
@@ -81,9 +81,9 @@ module R69Kernels
   {% end %}
 end
 
-module R69Families
+module RegressFamilies
   {% if flag?(:x86_64) %}
-    SIMD::KernelCompiler.compile_family :r69_packed_u8,
+    SIMD::KernelCompiler.compile_family :regress_packed_u8,
       params: {dst: Bytes, input: Slice(UInt16), src_b: Slice(UInt8)},
       element_type: UInt16 do
       a = load(:input)
@@ -93,7 +93,7 @@ module R69Families
     end
   {% end %}
 
-  SIMD::KernelCompiler.compile_family :r69_store_u8,
+  SIMD::KernelCompiler.compile_family :regress_store_u8,
     params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt8)},
     element_type: UInt16 do
     a = load(:input)
@@ -102,7 +102,7 @@ module R69Families
     store(:dst, c)
   end
 
-  SIMD::KernelCompiler.compile_family :r69_sum_u8,
+  SIMD::KernelCompiler.compile_family :regress_sum_u8,
     params: {input: Slice(UInt16), src_b: Slice(UInt8)},
     element_type: UInt16 do
     a = load(:input)
@@ -112,7 +112,7 @@ module R69Families
   end
 
   {% if flag?(:x86_64) %}
-    SIMD::KernelCompiler.compile_family :r69_u16_packed_first_same,
+    SIMD::KernelCompiler.compile_family :regress_u16_packed_first_same,
       params: {dst: Bytes, input: Slice(UInt16), lo: UInt16, hi: UInt16},
       element_type: UInt16 do
       x = load(:input)
@@ -121,7 +121,7 @@ module R69Families
       first_match(m1)
     end
 
-    SIMD::KernelCompiler.compile_family :r69_u16_packed_first_diff,
+    SIMD::KernelCompiler.compile_family :regress_u16_packed_first_diff,
       params: {dst: Bytes, input: Slice(UInt16), lo1: UInt16, hi1: UInt16, lo2: UInt16, hi2: UInt16},
       element_type: UInt16 do
       x = load(:input)
@@ -133,7 +133,7 @@ module R69Families
   {% end %}
 end
 
-module R69
+module RegressSpec
   PAD     = 80
   LENGTHS = (0..140).to_a + [255, 256, 257, 511, 1023, 4097]
 
@@ -161,24 +161,24 @@ end
   describe "linear fold keeps narrow loads narrow" do
     it "f16: (x + y - y) * y over a Bytes source matches a plain loop on every kernel" do
       rng = Random.new(69)
-      R69::LENGTHS.each do |n|
+      RegressSpec::LENGTHS.each do |n|
         [0, 1, 3].each do |off|
-          y = R69.buf(UInt16, n, off, rng)
-          x = R69.buf(UInt8, n, off, rng)
+          y = RegressSpec.buf(UInt16, n, off, rng)
+          x = RegressSpec.buf(UInt8, n, off, rng)
           want = Slice(UInt16).new(n) { |i| x[i].to_u16 &* y[i] }
-          R69.isas.each do |isa|
-            store = Slice(UInt16).new(n + R69::PAD, 0xA5A5_u16)
+          RegressSpec.isas.each do |isa|
+            store = Slice(UInt16).new(n + RegressSpec::PAD, 0xA5A5_u16)
             dst = store[0, n]
             case isa
-            when "sse2"    then R69Kernels.f16_sse2(dst, y, x)
-            when "sse41"   then R69Kernels.f16_sse41(dst, y, x)
-            when "avx2"    then R69Kernels.f16_avx2(dst, y, x)
-            when "avx512"  then R69Kernels.f16_avx512(dst, y, x)
-            when "avx512m" then R69Kernels.f16_avx512m(dst, y, x)
-            else                R69Kernels.f16_ref(dst, y, x)
+            when "sse2"    then RegressKernels.f16_sse2(dst, y, x)
+            when "sse41"   then RegressKernels.f16_sse41(dst, y, x)
+            when "avx2"    then RegressKernels.f16_avx2(dst, y, x)
+            when "avx512"  then RegressKernels.f16_avx512(dst, y, x)
+            when "avx512m" then RegressKernels.f16_avx512m(dst, y, x)
+            else                RegressKernels.f16_ref(dst, y, x)
             end
             dst.should eq(want), "#{isa} n=#{n} off=#{off}"
-            store[n, R69::PAD].all? { |v| v == 0xA5A5_u16 }.should be_true, "#{isa} wrote past dst at n=#{n}"
+            store[n, RegressSpec::PAD].all? { |v| v == 0xA5A5_u16 }.should be_true, "#{isa} wrote past dst at n=#{n}"
           end
         end
       end
@@ -186,21 +186,21 @@ end
 
     it "f32: two folds over Int8 and UInt16 sources in an Int32 graph match a plain loop" do
       rng = Random.new(6932)
-      R69::LENGTHS.each do |n|
+      RegressSpec::LENGTHS.each do |n|
         [0, 2].each do |off|
-          y = R69.buf(Int32, n, off, rng)
-          b = R69.buf(Int8, n, off, rng)
-          c = R69.buf(UInt16, n, off, rng)
+          y = RegressSpec.buf(Int32, n, off, rng)
+          b = RegressSpec.buf(Int8, n, off, rng)
+          c = RegressSpec.buf(UInt16, n, off, rng)
           want = Slice(Int32).new(n) { |i| b[i].to_i32 &* c[i].to_i32 }
-          R69.isas.each do |isa|
+          RegressSpec.isas.each do |isa|
             dst = Slice(Int32).new(n)
             case isa
-            when "sse2"    then R69Kernels.f32_sse2(dst, y, b, c)
-            when "sse41"   then R69Kernels.f32_sse41(dst, y, b, c)
-            when "avx2"    then R69Kernels.f32_avx2(dst, y, b, c)
-            when "avx512"  then R69Kernels.f32_avx512(dst, y, b, c)
-            when "avx512m" then R69Kernels.f32_avx512m(dst, y, b, c)
-            else                R69Kernels.f32_ref(dst, y, b, c)
+            when "sse2"    then RegressKernels.f32_sse2(dst, y, b, c)
+            when "sse41"   then RegressKernels.f32_sse41(dst, y, b, c)
+            when "avx2"    then RegressKernels.f32_avx2(dst, y, b, c)
+            when "avx512"  then RegressKernels.f32_avx512(dst, y, b, c)
+            when "avx512m" then RegressKernels.f32_avx512m(dst, y, b, c)
+            else                RegressKernels.f32_ref(dst, y, b, c)
             end
             dst.should eq(want), "#{isa} n=#{n} off=#{off}"
           end
@@ -210,18 +210,18 @@ end
 
     it "fsum: a folded narrow source feeding sum_widen matches a plain loop" do
       rng = Random.new(6933)
-      R69::LENGTHS.each do |n|
-        y = R69.buf(UInt16, n, 1, rng)
-        x = R69.buf(UInt8, n, 1, rng)
+      RegressSpec::LENGTHS.each do |n|
+        y = RegressSpec.buf(UInt16, n, 1, rng)
+        x = RegressSpec.buf(UInt8, n, 1, rng)
         want = x.sum(0_u64) { |v| v.to_u64 }
-        R69.isas.each do |isa|
+        RegressSpec.isas.each do |isa|
           got = case isa
-                when "sse2"    then R69Kernels.fsum_sse2(y, x)
-                when "sse41"   then R69Kernels.fsum_sse41(y, x)
-                when "avx2"    then R69Kernels.fsum_avx2(y, x)
-                when "avx512"  then R69Kernels.fsum_avx512(y, x)
-                when "avx512m" then R69Kernels.fsum_avx512m(y, x)
-                else                R69Kernels.fsum_ref(y, x)
+                when "sse2"    then RegressKernels.fsum_sse2(y, x)
+                when "sse41"   then RegressKernels.fsum_sse41(y, x)
+                when "avx2"    then RegressKernels.fsum_avx2(y, x)
+                when "avx512"  then RegressKernels.fsum_avx512(y, x)
+                when "avx512m" then RegressKernels.fsum_avx512m(y, x)
+                else                RegressKernels.fsum_ref(y, x)
                 end
           got.to_u64.should eq(want), "#{isa} n=#{n}"
         end
@@ -235,17 +235,17 @@ describe "families length-check Slice(UInt8) sources" do
     n = 64
     a = Slice(UInt16).new(n) { |i| i.to_u16 }
     short = Slice(UInt8).new(8, 1_u8)
-    R69.backends.each do |backend|
+    RegressSpec.backends.each do |backend|
       {% if flag?(:x86_64) %}
         expect_raises(ArgumentError, "source length mismatch") do
-          R69Families.r69_packed_u8(Bytes.new(8), a, short, backend: backend)
+          RegressFamilies.regress_packed_u8(Bytes.new(8), a, short, backend: backend)
         end
       {% end %}
       expect_raises(ArgumentError, "source length mismatch") do
-        R69Families.r69_store_u8(Slice(UInt16).new(n), a, short, backend: backend)
+        RegressFamilies.regress_store_u8(Slice(UInt16).new(n), a, short, backend: backend)
       end
       expect_raises(ArgumentError, "source length mismatch") do
-        R69Families.r69_sum_u8(a, short, backend: backend)
+        RegressFamilies.regress_sum_u8(a, short, backend: backend)
       end
     end
   end
@@ -257,9 +257,9 @@ describe "families length-check Slice(UInt8) sources" do
       backing = Bytes.new(n + 8)
       src = backing[0, n]
       expect_raises(ArgumentError, "overlaps") do
-        R69Families.r69_packed_u8(backing[n - 4, 8], a, src)
+        RegressFamilies.regress_packed_u8(backing[n - 4, 8], a, src)
       end
-      R69Families.r69_packed_u8(backing[n, 8], a, src)
+      RegressFamilies.regress_packed_u8(backing[n, 8], a, src)
     end
   {% end %}
 
@@ -274,16 +274,16 @@ describe "families length-check Slice(UInt8) sources" do
       {% end %}
       sums = Slice(UInt16).new(n) { |i| a[i] &+ b[i].to_u16 }
       total = sums.sum(0_u64) { |v| v.to_u64 }
-      R69.backends.each do |backend|
+      RegressSpec.backends.each do |backend|
         {% if flag?(:x86_64) %}
           packed = Bytes.new((n + 7) // 8)
-          R69Families.r69_packed_u8(packed, a, b, backend: backend)
+          RegressFamilies.regress_packed_u8(packed, a, b, backend: backend)
           packed.should eq(bits), "#{backend} packed n=#{n}"
         {% end %}
         dst = Slice(UInt16).new(n)
-        R69Families.r69_store_u8(dst, a, b, backend: backend)
+        RegressFamilies.regress_store_u8(dst, a, b, backend: backend)
         dst.should eq(sums), "#{backend} store n=#{n}"
-        R69Families.r69_sum_u8(a, b, backend: backend).to_u64.should eq(total), "#{backend} sum n=#{n}"
+        RegressFamilies.regress_sum_u8(a, b, backend: backend).to_u64.should eq(total), "#{backend} sum n=#{n}"
       end
     end
   end
@@ -305,26 +305,26 @@ end
             input[n - 1] = 175_u16 if pos + 7 < n
           end
           want_dst = Bytes.new(packed_len)
-          want_idx = R69Kernels.u16_packed_first_same_ref(want_dst, input, lo, hi)
+          want_idx = RegressKernels.u16_packed_first_same_ref(want_dst, input, lo, hi)
           want_idx.should eq(pos)
 
-          R69.isas.each do |isa|
+          RegressSpec.isas.each do |isa|
             dst = Bytes.new(packed_len, 0xA5_u8)
             got_idx = case isa
-                      when "sse2"    then R69Kernels.u16_packed_first_same_sse2(dst, input, lo, hi)
-                      when "sse41"   then R69Kernels.u16_packed_first_same_sse41(dst, input, lo, hi)
-                      when "avx2"    then R69Kernels.u16_packed_first_same_avx2(dst, input, lo, hi)
-                      when "avx512"  then R69Kernels.u16_packed_first_same_avx512(dst, input, lo, hi)
-                      when "avx512m" then R69Kernels.u16_packed_first_same_avx512m(dst, input, lo, hi)
-                      else                R69Kernels.u16_packed_first_same_ref(dst, input, lo, hi)
+                      when "sse2"    then RegressKernels.u16_packed_first_same_sse2(dst, input, lo, hi)
+                      when "sse41"   then RegressKernels.u16_packed_first_same_sse41(dst, input, lo, hi)
+                      when "avx2"    then RegressKernels.u16_packed_first_same_avx2(dst, input, lo, hi)
+                      when "avx512"  then RegressKernels.u16_packed_first_same_avx512(dst, input, lo, hi)
+                      when "avx512m" then RegressKernels.u16_packed_first_same_avx512m(dst, input, lo, hi)
+                      else                RegressKernels.u16_packed_first_same_ref(dst, input, lo, hi)
                       end
             got_idx.should eq(want_idx), "same #{isa} n=#{n} pos=#{pos}"
             dst.should eq(want_dst), "same dst #{isa} n=#{n} pos=#{pos}"
           end
 
-          R69.backends.each do |backend|
+          RegressSpec.backends.each do |backend|
             dst = Bytes.new(packed_len, 0xA5_u8)
-            got_idx = R69Families.r69_u16_packed_first_same(dst, input, lo, hi, backend: backend)
+            got_idx = RegressFamilies.regress_u16_packed_first_same(dst, input, lo, hi, backend: backend)
             got_idx.should eq(want_idx), "same family #{backend} n=#{n} pos=#{pos}"
             dst.should eq(want_dst), "same family dst #{backend} n=#{n} pos=#{pos}"
           end
@@ -339,26 +339,26 @@ end
           input[idx] = 150_u16
           input[n - 1] = 180_u16 if idx + 5 < n
           want_dst = Bytes.new(packed_len)
-          want_idx = R69Kernels.u16_packed_first_same_ref(want_dst, input, lo, hi)
+          want_idx = RegressKernels.u16_packed_first_same_ref(want_dst, input, lo, hi)
           want_idx.should eq(idx)
 
-          R69.isas.each do |isa|
+          RegressSpec.isas.each do |isa|
             dst = Bytes.new(packed_len, 0x5A_u8)
             got_idx = case isa
-                      when "sse2"    then R69Kernels.u16_packed_first_same_sse2(dst, input, lo, hi)
-                      when "sse41"   then R69Kernels.u16_packed_first_same_sse41(dst, input, lo, hi)
-                      when "avx2"    then R69Kernels.u16_packed_first_same_avx2(dst, input, lo, hi)
-                      when "avx512"  then R69Kernels.u16_packed_first_same_avx512(dst, input, lo, hi)
-                      when "avx512m" then R69Kernels.u16_packed_first_same_avx512m(dst, input, lo, hi)
-                      else                R69Kernels.u16_packed_first_same_ref(dst, input, lo, hi)
+                      when "sse2"    then RegressKernels.u16_packed_first_same_sse2(dst, input, lo, hi)
+                      when "sse41"   then RegressKernels.u16_packed_first_same_sse41(dst, input, lo, hi)
+                      when "avx2"    then RegressKernels.u16_packed_first_same_avx2(dst, input, lo, hi)
+                      when "avx512"  then RegressKernels.u16_packed_first_same_avx512(dst, input, lo, hi)
+                      when "avx512m" then RegressKernels.u16_packed_first_same_avx512m(dst, input, lo, hi)
+                      else                RegressKernels.u16_packed_first_same_ref(dst, input, lo, hi)
                       end
             got_idx.should eq(want_idx), "same #{isa} n=#{n} idx=#{idx}"
             dst.should eq(want_dst), "same dst #{isa} n=#{n} idx=#{idx}"
           end
 
-          R69.backends.each do |backend|
+          RegressSpec.backends.each do |backend|
             dst = Bytes.new(packed_len, 0x5A_u8)
-            got_idx = R69Families.r69_u16_packed_first_same(dst, input, lo, hi, backend: backend)
+            got_idx = RegressFamilies.regress_u16_packed_first_same(dst, input, lo, hi, backend: backend)
             got_idx.should eq(want_idx), "same family #{backend} n=#{n} idx=#{idx}"
             dst.should eq(want_dst), "same family dst #{backend} n=#{n} idx=#{idx}"
           end
@@ -382,26 +382,26 @@ end
             input[n - 1] = 575_u16 if pos + 7 < n
           end
           want_dst = Bytes.new(packed_len)
-          want_idx = R69Kernels.u16_packed_first_diff_ref(want_dst, input, lo1, hi1, lo2, hi2)
+          want_idx = RegressKernels.u16_packed_first_diff_ref(want_dst, input, lo1, hi1, lo2, hi2)
           want_idx.should eq(pos)
 
-          R69.isas.each do |isa|
+          RegressSpec.isas.each do |isa|
             dst = Bytes.new(packed_len, 0xA5_u8)
             got_idx = case isa
-                      when "sse2"    then R69Kernels.u16_packed_first_diff_sse2(dst, input, lo1, hi1, lo2, hi2)
-                      when "sse41"   then R69Kernels.u16_packed_first_diff_sse41(dst, input, lo1, hi1, lo2, hi2)
-                      when "avx2"    then R69Kernels.u16_packed_first_diff_avx2(dst, input, lo1, hi1, lo2, hi2)
-                      when "avx512"  then R69Kernels.u16_packed_first_diff_avx512(dst, input, lo1, hi1, lo2, hi2)
-                      when "avx512m" then R69Kernels.u16_packed_first_diff_avx512m(dst, input, lo1, hi1, lo2, hi2)
-                      else                R69Kernels.u16_packed_first_diff_ref(dst, input, lo1, hi1, lo2, hi2)
+                      when "sse2"    then RegressKernels.u16_packed_first_diff_sse2(dst, input, lo1, hi1, lo2, hi2)
+                      when "sse41"   then RegressKernels.u16_packed_first_diff_sse41(dst, input, lo1, hi1, lo2, hi2)
+                      when "avx2"    then RegressKernels.u16_packed_first_diff_avx2(dst, input, lo1, hi1, lo2, hi2)
+                      when "avx512"  then RegressKernels.u16_packed_first_diff_avx512(dst, input, lo1, hi1, lo2, hi2)
+                      when "avx512m" then RegressKernels.u16_packed_first_diff_avx512m(dst, input, lo1, hi1, lo2, hi2)
+                      else                RegressKernels.u16_packed_first_diff_ref(dst, input, lo1, hi1, lo2, hi2)
                       end
             got_idx.should eq(want_idx), "diff #{isa} n=#{n} pos=#{pos}"
             dst.should eq(want_dst), "diff dst #{isa} n=#{n} pos=#{pos}"
           end
 
-          R69.backends.each do |backend|
+          RegressSpec.backends.each do |backend|
             dst = Bytes.new(packed_len, 0xA5_u8)
-            got_idx = R69Families.r69_u16_packed_first_diff(dst, input, lo1, hi1, lo2, hi2, backend: backend)
+            got_idx = RegressFamilies.regress_u16_packed_first_diff(dst, input, lo1, hi1, lo2, hi2, backend: backend)
             got_idx.should eq(want_idx), "diff family #{backend} n=#{n} pos=#{pos}"
             dst.should eq(want_dst), "diff family dst #{backend} n=#{n} pos=#{pos}"
           end
@@ -416,26 +416,26 @@ end
           input[idx] = 550_u16
           input[n - 1] = 580_u16 if idx + 5 < n
           want_dst = Bytes.new(packed_len)
-          want_idx = R69Kernels.u16_packed_first_diff_ref(want_dst, input, lo1, hi1, lo2, hi2)
+          want_idx = RegressKernels.u16_packed_first_diff_ref(want_dst, input, lo1, hi1, lo2, hi2)
           want_idx.should eq(idx)
 
-          R69.isas.each do |isa|
+          RegressSpec.isas.each do |isa|
             dst = Bytes.new(packed_len, 0x5A_u8)
             got_idx = case isa
-                      when "sse2"    then R69Kernels.u16_packed_first_diff_sse2(dst, input, lo1, hi1, lo2, hi2)
-                      when "sse41"   then R69Kernels.u16_packed_first_diff_sse41(dst, input, lo1, hi1, lo2, hi2)
-                      when "avx2"    then R69Kernels.u16_packed_first_diff_avx2(dst, input, lo1, hi1, lo2, hi2)
-                      when "avx512"  then R69Kernels.u16_packed_first_diff_avx512(dst, input, lo1, hi1, lo2, hi2)
-                      when "avx512m" then R69Kernels.u16_packed_first_diff_avx512m(dst, input, lo1, hi1, lo2, hi2)
-                      else                R69Kernels.u16_packed_first_diff_ref(dst, input, lo1, hi1, lo2, hi2)
+                      when "sse2"    then RegressKernels.u16_packed_first_diff_sse2(dst, input, lo1, hi1, lo2, hi2)
+                      when "sse41"   then RegressKernels.u16_packed_first_diff_sse41(dst, input, lo1, hi1, lo2, hi2)
+                      when "avx2"    then RegressKernels.u16_packed_first_diff_avx2(dst, input, lo1, hi1, lo2, hi2)
+                      when "avx512"  then RegressKernels.u16_packed_first_diff_avx512(dst, input, lo1, hi1, lo2, hi2)
+                      when "avx512m" then RegressKernels.u16_packed_first_diff_avx512m(dst, input, lo1, hi1, lo2, hi2)
+                      else                RegressKernels.u16_packed_first_diff_ref(dst, input, lo1, hi1, lo2, hi2)
                       end
             got_idx.should eq(want_idx), "diff #{isa} n=#{n} idx=#{idx}"
             dst.should eq(want_dst), "diff dst #{isa} n=#{n} idx=#{idx}"
           end
 
-          R69.backends.each do |backend|
+          RegressSpec.backends.each do |backend|
             dst = Bytes.new(packed_len, 0x5A_u8)
-            got_idx = R69Families.r69_u16_packed_first_diff(dst, input, lo1, hi1, lo2, hi2, backend: backend)
+            got_idx = RegressFamilies.regress_u16_packed_first_diff(dst, input, lo1, hi1, lo2, hi2, backend: backend)
             got_idx.should eq(want_idx), "diff family #{backend} n=#{n} idx=#{idx}"
             dst.should eq(want_dst), "diff family dst #{backend} n=#{n} idx=#{idx}"
           end

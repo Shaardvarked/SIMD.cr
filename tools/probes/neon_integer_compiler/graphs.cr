@@ -6,7 +6,7 @@
 # On an x86 host this file is only cross-compiled (codegen proof).
 require "../../../src/simd/compiler"
 
-module R54Neon
+module NeonIntGraphs
   macro terminals(tag, type, slice, signed, dot)
       SIMD::KernelCompiler.compile_family :count_{{tag.id}}, params: {input: {{slice}}, src_b: {{slice}}}, element_type: {{type}} do
         x = load(:input)

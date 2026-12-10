@@ -4,7 +4,7 @@ require "file_utils"
 
 # DSL expression sugar and the Hash-IR front end, with post-store ordering checks
 # (15_desugar.crfrag + 18_scan.crfrag) and float ^ lowered to mask_xor.
-module R77Kernels
+module SugarKernels
   # --- Integer expression sugar: ASCII digit filter + auto-fused bit_and_not + nested choose ---
   SIMD::KernelCompiler.compile_family :u8_ascii_clean,
     params: {dst: Bytes, input: Bytes, mask: UInt8},
@@ -172,14 +172,14 @@ module R77Kernels
   end
 end
 
-private module R77Probe
+private module SugarProbe
   REPO_ROOT = File.expand_path("..", __DIR__)
   SRC_PATH  = File.join(REPO_ROOT, "src")
 
   def self.run_crystal(args : Array(String), code : String) : {Int32, String, String}
     tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
     Dir.mkdir_p(tmp_dir)
-    path = File.join(tmp_dir, "r77_probe_#{Random.rand(1_000_000_000)}.cr")
+    path = File.join(tmp_dir, "sugar_probe_#{Random.rand(1_000_000_000)}.cr")
     File.write(path, code)
     begin
       cp_io = IO::Memory.new
@@ -195,7 +195,7 @@ private module R77Probe
   end
 end
 
-private def r77_active_backends : Array(SIMD::Backend)
+private def sugar_active_backends : Array(SIMD::Backend)
   backends = [SIMD::Backend::Scalar]
   {% if flag?(:x86_64) %}
     backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
@@ -207,27 +207,27 @@ private def r77_active_backends : Array(SIMD::Backend)
   backends
 end
 
-private R77_LENGTHS = [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 257]
+private SUGAR_LENGTHS = [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 257]
 
 describe "expression sugar and the Hash-IR front end" do
   describe "integer expression sugar & cross-backend parity" do
     it "evaluates u8_ascii_clean with (x >= '0') & (x <= '9'), x &- 48, and auto-fused x & ~:mask" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         input = Bytes.new(n) { |i| ((i * 19 + 37) & 0xFF).to_u8 }
         mask = 0x5A_u8
         expected = Bytes.new(n) do |i|
           x = input[i]
           (x >= '0'.ord.to_u8 && x <= '9'.ord.to_u8) ? (x &- 48_u8) : (x & ~mask)
         end
-        r77_active_backends.each do |backend|
+        sugar_active_backends.each do |backend|
           dst = Bytes.new(n, 0xCC_u8)
-          R77Kernels.u8_ascii_clean(dst, input, mask, backend: backend)
+          SugarKernels.u8_ascii_clean(dst, input, mask, backend: backend)
           dst.should eq(expected), "u8_ascii_clean mismatch for n=#{n} backend=#{backend}"
         end
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             dst512 = Bytes.new(n, 0xCC_u8)
-            R77Kernels.u8_ascii_clean_avx512(dst512, input, mask)
+            SugarKernels.u8_ascii_clean_avx512(dst512, input, mask)
             dst512.should eq(expected), "u8_ascii_clean_avx512 mismatch for n=#{n}"
           end
         {% end %}
@@ -235,7 +235,7 @@ describe "expression sugar and the Hash-IR front end" do
     end
 
     it "evaluates u8_and_not_fusion (a & ~b, ~a & b, a & ~(b | c)) across all backends" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         a = Bytes.new(n) { |i| ((i * 31 + 7) & 0xFF).to_u8 }
         b = Bytes.new(n) { |i| ((i * 53 + 13) & 0xFF).to_u8 }
         c = Bytes.new(n) { |i| ((i * 17 + 99) & 0xFF).to_u8 }
@@ -245,16 +245,16 @@ describe "expression sugar and the Hash-IR front end" do
           r3 = a[i] & ~(b[i] | c[i])
           (r1 | r2) ^ r3
         end
-        r77_active_backends.each do |backend|
+        sugar_active_backends.each do |backend|
           dst = Bytes.new(n, 0_u8)
-          R77Kernels.u8_and_not_fusion(dst, a, b, c, backend: backend)
+          SugarKernels.u8_and_not_fusion(dst, a, b, c, backend: backend)
           dst.should eq(expected), "u8_and_not_fusion mismatch for n=#{n} backend=#{backend}"
         end
       end
     end
 
     it "evaluates u8_mask_sugar (!m, ~m, m1 & ~m2, ~m1 & m2, m1 & !m2, !m1 & m2, ^, |)" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         a = Bytes.new(n) { |i| ((i * 29 + 5) & 0xFF).to_u8 }
         b = Bytes.new(n) { |i| ((i * 11 + 5) & 0xFF).to_u8 }
         expected = Bytes.new(n) do |i|
@@ -269,16 +269,16 @@ describe "expression sugar and the Hash-IR front end" do
           combined = (k1 ^ k2) || ((k3 && k4) ^ !m1)
           !combined ? (ai &+ bi) : (0_u8 &- ai)
         end
-        r77_active_backends.each do |backend|
+        sugar_active_backends.each do |backend|
           dst = Bytes.new(n, 0_u8)
-          R77Kernels.u8_mask_sugar(dst, a, b, backend: backend)
+          SugarKernels.u8_mask_sugar(dst, a, b, backend: backend)
           dst.should eq(expected), "u8_mask_sugar mismatch for n=#{n} backend=#{backend}"
         end
       end
     end
 
     it "evaluates i16_signed_sugar (signed <, <=, >, >=, &+, &-, &*, unary &-, >>, <<)" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         x = Slice(Int16).new(n) { |i| ((i * 137 - 4000) & 0xFFFF).to_i16! }
         y = Slice(Int16).new(n) { |i| ((i * 89 - 1200) & 0xFFFF).to_i16! }
         bias = -321_i16
@@ -291,16 +291,16 @@ describe "expression sugar and the Hash-IR front end" do
           prod = (0_i16 &- xi) &* yi
           (neg_or_big ^ mid) ? prod : shifted
         end
-        r77_active_backends.each do |backend|
+        sugar_active_backends.each do |backend|
           dst = Slice(Int16).new(n, 0_i16)
-          R77Kernels.i16_signed_sugar(dst, x, y, bias, backend: backend)
+          SugarKernels.i16_signed_sugar(dst, x, y, bias, backend: backend)
           dst.should eq(expected), "i16_signed_sugar mismatch for n=#{n} backend=#{backend}"
         end
       end
     end
 
     it "evaluates u32_private_sugar with inferred element_type, private_kernels: true, and &* / >>" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         a = Slice(UInt32).new(n) { |i| (i.to_u32 &* 75000_u32) &+ 12345_u32 }
         b = Slice(UInt32).new(n) { |i| (i.to_u32 &* 41000_u32) &+ 9876_u32 }
         factor = 7_u32
@@ -312,16 +312,16 @@ describe "expression sugar and the Hash-IR front end" do
           v2 = (ai & ~bi) ^ (~ai & bi)
           hi ? v1 : v2
         end
-        r77_active_backends.each do |backend|
+        sugar_active_backends.each do |backend|
           dst = Slice(UInt32).new(n, 0_u32)
-          R77Kernels.u32_private_sugar(dst, a, b, factor, backend: backend)
+          SugarKernels.u32_private_sugar(dst, a, b, factor, backend: backend)
           dst.should eq(expected), "u32_private_sugar mismatch for n=#{n} backend=#{backend}"
         end
       end
     end
 
     it "evaluates i32_nested_abs_neg, i8_signed_cmp_sugar, and u16_nested_sum across all backends" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         a32 = Slice(Int32).new(n) { |i| i == 0 ? Int32::MIN : (i * 10007 - 500000) }
         b32 = Slice(Int32).new(n) { |i| i == 0 ? 0_i32 : (i * 3001 - 200000) }
         exp32 = Slice(Int32).new(n) do |i|
@@ -329,24 +329,24 @@ describe "expression sugar and the Hash-IR front end" do
           ad = d < 0 ? (0_i32 &- d) : d
           ad &+ (0_i32 &- b32[i])
         end
-        r77_active_backends.each do |backend|
+        sugar_active_backends.each do |backend|
           dst = Slice(Int32).new(n, 0_i32)
-          R77Kernels.i32_nested_abs_neg(dst, a32, b32, backend: backend)
+          SugarKernels.i32_nested_abs_neg(dst, a32, b32, backend: backend)
           dst.should eq(exp32)
         end
         {% if flag?(:x86_64) %}
           if SIMD::CPU.sse41?
             dst41 = Slice(Int32).new(n, 0_i32)
-            R77Kernels.i32_nested_abs_neg_sse41(dst41, a32, b32)
+            SugarKernels.i32_nested_abs_neg_sse41(dst41, a32, b32)
             dst41.should eq(exp32)
           end
         {% end %}
 
         a8 = Slice(Int8).new(n) { |i| ((i * 7 - 64) & 0xFF).to_i8! }
         exp8 = Slice(Int8).new(n) { |i| (a8[i] >= -10_i8 && a8[i] <= 10_i8) ? (a8[i] &+ 5_i8) : (0_i8 &- a8[i]) }
-        r77_active_backends.each do |backend|
+        sugar_active_backends.each do |backend|
           dst = Slice(Int8).new(n, 0_i8)
-          R77Kernels.i8_signed_cmp_sugar(dst, a8, backend: backend)
+          SugarKernels.i8_signed_cmp_sugar(dst, a8, backend: backend)
           dst.should eq(exp8)
         end
 
@@ -354,8 +354,8 @@ describe "expression sugar and the Hash-IR front end" do
         u16b = Slice(UInt16).new(n) { |i| ((i * 113 + 42) & 0xFFFF).to_u16 }
         exp_sum = 0_u64
         n.times { |i| exp_sum &+= ((u16a[i] &+ u16b[i]) & ~1_u16).to_u64 }
-        r77_active_backends.each do |backend|
-          R77Kernels.u16_nested_sum(u16a, u16b, backend: backend).should eq(exp_sum)
+        sugar_active_backends.each do |backend|
+          SugarKernels.u16_nested_sum(u16a, u16b, backend: backend).should eq(exp_sum)
         end
       end
     end
@@ -363,16 +363,16 @@ describe "expression sugar and the Hash-IR front end" do
 
   describe "float expression sugar & ^ as mask_xor" do
     it "evaluates f32_full_sugar (+, -, *, /, unary -, cmp, &, |, ^ -> mask_xor, !m, ~m)" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         x = Slice(Float32).new(n) { |i| ((i % 23) - 11).to_f32 * 0.5_f32 }
         y = Slice(Float32).new(n) { |i| ((i % 17) - 8).to_f32 * 0.25_f32 }
         lo = -2.0_f32
         hi = 3.0_f32
         expected = Slice(Float32).new(n, 0.0_f32)
-        R77Kernels.f32_full_sugar(expected, x, y, lo, hi, backend: SIMD::Backend::Scalar)
-        r77_active_backends.each do |backend|
+        SugarKernels.f32_full_sugar(expected, x, y, lo, hi, backend: SIMD::Backend::Scalar)
+        sugar_active_backends.each do |backend|
           dst = Slice(Float32).new(n, 0.0_f32)
-          R77Kernels.f32_full_sugar(dst, x, y, lo, hi, backend: backend)
+          SugarKernels.f32_full_sugar(dst, x, y, lo, hi, backend: backend)
           dst.size.times do |i|
             dst[i].unsafe_as(UInt32).should eq(expected[i].unsafe_as(UInt32)), "f32_full_sugar mismatch at i=#{i} n=#{n} backend=#{backend}"
           end
@@ -381,14 +381,14 @@ describe "expression sugar and the Hash-IR front end" do
     end
 
     it "evaluates f32_normalise (rsqrt_float(x * x + y * y + 1.0)) with private_kernels: true" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         x = Slice(Float32).new(n) { |i| ((i % 19) - 9).to_f32 * 0.3_f32 }
         y = Slice(Float32).new(n) { |i| ((i % 13) - 6).to_f32 * 0.4_f32 }
         expected = Slice(Float32).new(n, 0.0_f32)
-        R77Kernels.f32_normalise(expected, x, y, backend: SIMD::Backend::Scalar)
-        r77_active_backends.each do |backend|
+        SugarKernels.f32_normalise(expected, x, y, backend: SIMD::Backend::Scalar)
+        sugar_active_backends.each do |backend|
           dst = Slice(Float32).new(n, 0.0_f32)
-          R77Kernels.f32_normalise(dst, x, y, backend: backend)
+          SugarKernels.f32_normalise(dst, x, y, backend: backend)
           dst.size.times do |i|
             dst[i].unsafe_as(UInt32).should eq(expected[i].unsafe_as(UInt32)), "f32_normalise mismatch at i=#{i} n=#{n} backend=#{backend}"
           end
@@ -397,16 +397,16 @@ describe "expression sugar and the Hash-IR front end" do
     end
 
     it "evaluates f64_mask_xor_count and f64_arith_sugar across all backends (including AVX-512 masked_tail)" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         x = Slice(Float64).new(n) { |i| ((i % 29) - 14).to_f64 * 0.75 }
         y = Slice(Float64).new(n) { |i| ((i % 19) - 9).to_f64 * 0.5 }
-        exp_count = R77Kernels.f64_mask_xor_count(x, y, 1.5, backend: SIMD::Backend::Scalar)
+        exp_count = SugarKernels.f64_mask_xor_count(x, y, 1.5, backend: SIMD::Backend::Scalar)
         exp_arith = Slice(Float64).new(n, 0.0)
-        R77Kernels.f64_arith_sugar(exp_arith, x, y, 2.5, backend: SIMD::Backend::Scalar)
-        r77_active_backends.each do |backend|
-          R77Kernels.f64_mask_xor_count(x, y, 1.5, backend: backend).should eq(exp_count)
+        SugarKernels.f64_arith_sugar(exp_arith, x, y, 2.5, backend: SIMD::Backend::Scalar)
+        sugar_active_backends.each do |backend|
+          SugarKernels.f64_mask_xor_count(x, y, 1.5, backend: backend).should eq(exp_count)
           dst = Slice(Float64).new(n, 0.0)
-          R77Kernels.f64_arith_sugar(dst, x, y, 2.5, backend: backend)
+          SugarKernels.f64_arith_sugar(dst, x, y, 2.5, backend: backend)
           dst.size.times do |i|
             dst[i].unsafe_as(UInt64).should eq(exp_arith[i].unsafe_as(UInt64)), "f64_arith_sugar mismatch at i=#{i} n=#{n} backend=#{backend}"
           end
@@ -414,7 +414,7 @@ describe "expression sugar and the Hash-IR front end" do
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             dst512 = Slice(Float64).new(n, 0.0)
-            R77Kernels.f64_arith_sugar_avx512(dst512, x, y, 2.5)
+            SugarKernels.f64_arith_sugar_avx512(dst512, x, y, 2.5)
             dst512.size.times do |i|
               dst512[i].unsafe_as(UInt64).should eq(exp_arith[i].unsafe_as(UInt64)), "f64_arith_sugar_avx512 mismatch at i=#{i} n=#{n}"
             end
@@ -443,7 +443,7 @@ describe "expression sugar and the Hash-IR front end" do
           end
         end
       CR
-        status, stdout, stderr = R77Probe.run_crystal(["build", "--no-codegen"], code)
+        status, stdout, stderr = SugarProbe.run_crystal(["build", "--no-codegen"], code)
         status.should eq(0), "trace build failed: #{stderr}"
         stdout.should contain("bit_and_not")
         stdout.should contain("mask_and_not")
@@ -460,7 +460,7 @@ describe "expression sugar and the Hash-IR front end" do
           end
         end
       CR
-        status, _, stderr = R77Probe.run_crystal(["build", "--no-codegen"], int_and)
+        status, _, stderr = SugarProbe.run_crystal(["build", "--no-codegen"], int_and)
         status.should_not eq(0)
         stderr.should contain("use & or | for lane-wise mask logic instead of && or ||")
 
@@ -473,7 +473,7 @@ describe "expression sugar and the Hash-IR front end" do
           end
         end
       CR
-        status2, _, stderr2 = R77Probe.run_crystal(["build", "--no-codegen"], float_or)
+        status2, _, stderr2 = SugarProbe.run_crystal(["build", "--no-codegen"], float_or)
         status2.should_not eq(0)
         stderr2.should contain("use & or | for lane-wise mask logic instead of && or ||")
       end
@@ -489,7 +489,7 @@ describe "expression sugar and the Hash-IR front end" do
             end
           end
         CR
-          status, _, stderr = R77Probe.run_crystal(["build", "--no-codegen"], code)
+          status, _, stderr = SugarProbe.run_crystal(["build", "--no-codegen"], code)
           status.should_not eq(0), "expected #{expr} to fail compilation"
           stderr.should contain("integer graphs have no checked")
           stderr.should contain("help: use &")
@@ -507,7 +507,7 @@ describe "expression sugar and the Hash-IR front end" do
           end
         end
       CR
-        status, _, stderr = R77Probe.run_crystal(["build", "--no-codegen"], code)
+        status, _, stderr = SugarProbe.run_crystal(["build", "--no-codegen"], code)
         status.should_not eq(0)
         stderr.should contain("cannot mix vector and mask operands")
         stderr.should contain("parenthesize comparisons")
@@ -516,7 +516,7 @@ describe "expression sugar and the Hash-IR front end" do
       it "cross-compiles integer expression sugar to AArch64 NEON with bic and neg" do
         code = <<-CR
         require "simd/compiler"
-        module R77Neon
+        module SugarNeon
           SIMD::KernelCompiler.compile_family :neon_sugar,
             params: {dst: Bytes, input: Bytes, mask: UInt8} do
             x = load(:input)
@@ -527,14 +527,14 @@ describe "expression sugar and the Hash-IR front end" do
         end
         d = Bytes.new(32, 0_u8)
         a = Bytes.new(32, 48_u8)
-        R77Neon.neon_sugar(d, a, 0x0F_u8)
+        SugarNeon.neon_sugar(d, a, 0x0F_u8)
       CR
         tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
         Dir.mkdir_p(tmp_dir)
-        out_base = File.join(tmp_dir, "r77_neon_#{Random.rand(1_000_000_000)}")
+        out_base = File.join(tmp_dir, "sugar_neon_#{Random.rand(1_000_000_000)}")
         asm_path = "#{out_base}.s"
         begin
-          status, _, stderr = R77Probe.run_crystal(
+          status, _, stderr = SugarProbe.run_crystal(
             # -Dgc_none keeps the cross-compile from requiring gc/boehm, whose
             # compile-time pkg-config call fails on a Windows host; the emitted
             # kernels are the same.
@@ -568,7 +568,7 @@ describe "expression sugar and the Hash-IR front end" do
             end
           end
         CR
-          status, _, stderr = R77Probe.run_crystal(["build", "--no-codegen"], code)
+          status, _, stderr = SugarProbe.run_crystal(["build", "--no-codegen"], code)
           status.should_not eq(0), "expected #{expr} to fail compilation"
           stderr.should contain("mask_and_not expects :mask, got :vector")
         end
@@ -576,21 +576,21 @@ describe "expression sugar and the Hash-IR front end" do
     end
 
     it "supports multi-output stores and store + reduction with inline expressions" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         input = Bytes.new(n) { |i| ((i * 23 + 7) & 0xFF).to_u8 }
         exp_a = Bytes.new(n) { |i| input[i] &+ 1_u8 }
         exp_b = Bytes.new(n) { |i| input[i] &- 1_u8 }
         exp_sum = input.sum(0_u64) { |v| (v &+ 2_u8).to_u64 }
 
-        r77_active_backends.each do |backend|
+        sugar_active_backends.each do |backend|
           dst_a = Bytes.new(n, 0_u8)
           dst_b = Bytes.new(n, 0_u8)
-          R77Kernels.rt06_multi_store_sugar(dst_a, dst_b, input, backend: backend)
+          SugarKernels.rt06_multi_store_sugar(dst_a, dst_b, input, backend: backend)
           dst_a.should eq(exp_a)
           dst_b.should eq(exp_b)
 
           dst_s = Bytes.new(n, 0_u8)
-          got_sum = R77Kernels.rt06_store_and_sum_sugar(dst_s, input, backend: backend)
+          got_sum = SugarKernels.rt06_store_and_sum_sugar(dst_s, input, backend: backend)
           dst_s.should eq(exp_a)
           got_sum.should eq(exp_sum)
         end
@@ -599,12 +599,12 @@ describe "expression sugar and the Hash-IR front end" do
           if SIMD::CPU.avx512?
             dst_a = Bytes.new(n, 0_u8)
             dst_b = Bytes.new(n, 0_u8)
-            R77Kernels.rt06_multi_store_sugar_avx512(dst_a, dst_b, input)
+            SugarKernels.rt06_multi_store_sugar_avx512(dst_a, dst_b, input)
             dst_a.should eq(exp_a)
             dst_b.should eq(exp_b)
 
             dst_s = Bytes.new(n, 0_u8)
-            got_sum = R77Kernels.rt06_store_and_sum_sugar_avx512(dst_s, input)
+            got_sum = SugarKernels.rt06_store_and_sum_sugar_avx512(dst_s, input)
             dst_s.should eq(exp_a)
             got_sum.should eq(exp_sum)
           end
@@ -673,7 +673,7 @@ describe "expression sugar and the Hash-IR front end" do
         ]
 
         probes.each do |tag, code|
-          status, _, stderr = R77Probe.run_crystal(["build", "--no-codegen"], code)
+          status, _, stderr = SugarProbe.run_crystal(["build", "--no-codegen"], code)
           status.should_not eq(0), "expected #{tag} to fail compilation"
           stderr.should contain("invalid operation ordering"), "#{tag} got unexpected error: #{stderr}"
         end
@@ -691,7 +691,7 @@ describe "expression sugar and the Hash-IR front end" do
             end
           end
         CR
-          status, _, stderr = R77Probe.run_crystal(["build", "--no-codegen"], code)
+          status, _, stderr = SugarProbe.run_crystal(["build", "--no-codegen"], code)
           status.should_not eq(0)
           stderr.should contain("undefined virtual value bogus")
         end
@@ -706,19 +706,19 @@ describe "expression sugar and the Hash-IR front end" do
           end
         end
       CR
-        status, _, stderr = R77Probe.run_crystal(["build", "--no-codegen"], code)
+        status, _, stderr = SugarProbe.run_crystal(["build", "--no-codegen"], code)
         status.should_not eq(0)
         stderr.should contain("load expects 1 arguments")
       end
     end
 
     it "allows user variable named __simd_t_0 without temp collision" do
-      R77_LENGTHS.each do |n|
+      SUGAR_LENGTHS.each do |n|
         input = Bytes.new(n) { |i| (i & 0xFF).to_u8 }
         expected = Bytes.new(n) { |i| input[i] &+ 1_u8 }
-        r77_active_backends.each do |backend|
+        sugar_active_backends.each do |backend|
           dst = Bytes.new(n, 0_u8)
-          R77Kernels.rt09c_user_temp_name(dst, input, backend: backend)
+          SugarKernels.rt09c_user_temp_name(dst, input, backend: backend)
           dst.should eq(expected)
         end
       end
@@ -759,7 +759,7 @@ describe "expression sugar and the Hash-IR front end" do
         CR
         ]
         probes.each do |tag, code|
-          status, _, stderr = R77Probe.run_crystal(["build", "--no-codegen"], code)
+          status, _, stderr = SugarProbe.run_crystal(["build", "--no-codegen"], code)
           status.should_not eq(0), "expected #{tag} to fail compilation"
           stderr.should contain("reserved internal temporary name"), "#{tag} got unexpected error: #{stderr}"
         end

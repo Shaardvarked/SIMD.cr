@@ -1,5 +1,5 @@
 module SIMD::X86::SignedFamily
-  SIMD::KernelCompiler.compile_family :r13_signed_filter,
+  SIMD::KernelCompiler.compile_family :i16_signed_filter,
     params: {dst: Slice(Int16), input: Slice(Int16), low: Int16, high: Int16,
              yes: Slice(Int16), no: Slice(Int16)}, element_type: Int16 do
     values = load(:input)

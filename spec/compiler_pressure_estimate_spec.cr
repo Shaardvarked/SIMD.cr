@@ -16,7 +16,7 @@ module SIMD::X86::GeneratedFamily
     {% type = cfg[0] %}{% tag = cfg[1] %}
     {% for side in [{"fit", cfg[2], false}, {"edge", cfg[3], cfg[4]}] %}
       {% k = side[1] %}{% extra = side[2] %}
-      SIMD::KernelCompiler.compile_family :r40_{{side[0].id}}_sum_{{tag.id}},
+      SIMD::KernelCompiler.compile_family :pressure_{{side[0].id}}_sum_{{tag.id}},
         params: {input: Slice({{type}}), src_other: Slice({{type}})}, element_type: {{type}}, fold_linear: false do
         x = load(:input)
         y = load(:src_other)
@@ -37,7 +37,7 @@ module SIMD::X86::GeneratedFamily
   {% end %}
 
   {% for k in [12, 13] %}
-    SIMD::KernelCompiler.compile_family :r40_p{{k}}_dot_i16,
+    SIMD::KernelCompiler.compile_family :pressure_p{{k}}_dot_i16,
       params: {input: Slice(Int16), src_other: Slice(Int16)}, element_type: Int16, fold_linear: false do
       x = load(:input)
       y = load(:src_other)
@@ -52,14 +52,14 @@ module SIMD::X86::GeneratedFamily
   {% end %}
 end
 
-private R40_BACKENDS = {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}
-private R40_LENGTHS  = [0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 129, 255, 257, 1025, 4097, 65_537]
+private PRESSURE_BACKENDS = {SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto}
+private PRESSURE_LENGTHS  = [0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 129, 255, 257, 1025, 4097, 65_537]
 
-private def r40_backends
-  R40_BACKENDS.reject { |b| b != SIMD::Backend::Scalar && b != SIMD::Backend::Auto && !SIMD::CPU.supported?(b) }
+private def pressure_backends
+  PRESSURE_BACKENDS.reject { |b| b != SIMD::Backend::Scalar && b != SIMD::Backend::Auto && !SIMD::CPU.supported?(b) }
 end
 
-private def r40_value(type : T.class, i : Int32, salt : Int64) : T forall T
+private def pressure_value(type : T.class, i : Int32, salt : Int64) : T forall T
   bits = (i.to_i64 &* 0x9e3779b97f4a7c15_u64.to_i64! &+ salt) ^ (i.to_i64 << 29)
   {% begin %}
     {% if T == UInt16 %}bits.to_u16!
@@ -70,7 +70,7 @@ private def r40_value(type : T.class, i : Int32, salt : Int64) : T forall T
 end
 
 # Per-element {w_K, v_1} of the K-vector graph, in wrapping arithmetic.
-private def r40_graph(a : T, b : T, k : Int32) : {T, T} forall T
+private def pressure_graph(a : T, b : T, k : Int32) : {T, T} forall T
   v = [] of T
   (1..k).each do |i|
     previous = i == 1 ? a : v[-1]
@@ -82,7 +82,7 @@ private def r40_graph(a : T, b : T, k : Int32) : {T, T} forall T
   {w, v[0]}
 end
 
-private def r40_widen(values : Enumerable(T)) forall T
+private def pressure_widen(values : Enumerable(T)) forall T
   total = 0_i128
   values.each { |v| total += v.to_i128 }
   {% if T == Int16 || T == Int32 %}
@@ -92,9 +92,9 @@ private def r40_widen(values : Enumerable(T)) forall T
   {% end %}
 end
 
-private def r40_inputs(type : T.class, n : Int32) forall T
+private def pressure_inputs(type : T.class, n : Int32) forall T
   {
-    {Slice(T).new(n) { |i| r40_value(T, i, 0x4040_i64) }, Slice(T).new(n) { |i| r40_value(T, i, -0x1d_i64) }},
+    {Slice(T).new(n) { |i| pressure_value(T, i, 0x4040_i64) }, Slice(T).new(n) { |i| pressure_value(T, i, -0x1d_i64) }},
     {Slice(T).new(n, T::MAX), Slice(T).new(n, T::MIN)},
     {Slice(T).new(n, T::MIN), Slice(T).new(n) { |i| i.even? ? T::MAX : T::MIN }},
   }
@@ -104,13 +104,13 @@ end
   {% type = cfg[0] %}{% tag = cfg[1] %}
   describe "#{{{type.stringify}}} sum_widen on both sides of the vector-path boundary" do
     it "matches the oracle for the last graph that fits and the first that falls back" do
-      R40_LENGTHS.each do |n|
-        r40_inputs({{type}}, n).each do |x, y|
-          fit = r40_widen((0...n).map { |i| r40_graph(x[i], y[i], {{cfg[2]}})[0] })
-          edge = r40_widen((0...n).map { |i| w, v1 = r40_graph(x[i], y[i], {{cfg[3]}}); {{cfg[4]}} ? w &+ v1 : w })
-          r40_backends.each do |backend|
-            SIMD::X86::GeneratedFamily.r40_fit_sum_{{tag.id}}(x, y, backend: backend).should eq(fit)
-            SIMD::X86::GeneratedFamily.r40_edge_sum_{{tag.id}}(x, y, backend: backend).should eq(edge)
+      PRESSURE_LENGTHS.each do |n|
+        pressure_inputs({{type}}, n).each do |x, y|
+          fit = pressure_widen((0...n).map { |i| pressure_graph(x[i], y[i], {{cfg[2]}})[0] })
+          edge = pressure_widen((0...n).map { |i| w, v1 = pressure_graph(x[i], y[i], {{cfg[3]}}); {{cfg[4]}} ? w &+ v1 : w })
+          pressure_backends.each do |backend|
+            SIMD::X86::GeneratedFamily.pressure_fit_sum_{{tag.id}}(x, y, backend: backend).should eq(fit)
+            SIMD::X86::GeneratedFamily.pressure_edge_sum_{{tag.id}}(x, y, backend: backend).should eq(edge)
           end
         end
       end
@@ -120,16 +120,16 @@ end
 
 describe "Int16 dot_widen on both sides of the bias-path boundary" do
   it "matches the oracle with 12 (bias lowering) and 13 (sign-fix fallback) live vectors" do
-    R40_LENGTHS.each do |n|
-      r40_inputs(Int16, n).each do |x, y|
+    PRESSURE_LENGTHS.each do |n|
+      pressure_inputs(Int16, n).each do |x, y|
         {% for k in [12, 13] %}
           total = 0_i128
           n.times do |i|
-            w, v1 = r40_graph(x[i], y[i], {{k}})
+            w, v1 = pressure_graph(x[i], y[i], {{k}})
             total += w.to_i128 * v1.to_i128
           end
-          r40_backends.each do |backend|
-            SIMD::X86::GeneratedFamily.r40_p{{k}}_dot_i16(x, y, backend: backend).should eq(total.to_i64)
+          pressure_backends.each do |backend|
+            SIMD::X86::GeneratedFamily.pressure_p{{k}}_dot_i16(x, y, backend: backend).should eq(total.to_i64)
           end
         {% end %}
       end

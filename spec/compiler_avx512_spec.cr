@@ -12,7 +12,7 @@ require "./support/canary_buffers"
 # independent oracles. Auto runs the family's own AVX-512 kernel for store
 # graphs on AVX-512 hosts.
 module SIMD::X86::GeneratedFamily
-  macro r49_graph(name, params, element_type, &block)
+  macro avx512_graph(name, params, element_type, &block)
     SIMD::KernelCompiler.compile_family {{name}}, params: {{params}}, element_type: {{element_type}} do
       {{block.body}}
     end
@@ -26,7 +26,7 @@ module SIMD::X86::GeneratedFamily
   {% for t in %w(Float32 Float64) %}
     {% s = t == "Float32" ? "f32" : "f64" %}
     # Every arithmetic operation and a scalar parameter, operands crossed.
-    r49_graph :r49_arith_{{s.id}}, {dst: Slice({{t.id}}), input: Slice({{t.id}}), src_b: Slice({{t.id}}), k: {{t.id}}}, {{t.id}} do
+    avx512_graph :avx512_arith_{{s.id}}, {dst: Slice({{t.id}}), input: Slice({{t.id}}), src_b: Slice({{t.id}}), k: {{t.id}}}, {{t.id}} do
       a = load(:input)
       b = load(:src_b)
       sm = add_float(b, a)
@@ -44,7 +44,7 @@ module SIMD::X86::GeneratedFamily
 
     # All six comparisons, mask_and, mask_or, mask_not and choose; m1 is used
     # again after its first choose, so AVX-512 must copy it first.
-    r49_graph :r49_masks_{{s.id}}, {dst: Slice({{t.id}}), input: Slice({{t.id}}), src_b: Slice({{t.id}}), lo: {{t.id}}}, {{t.id}} do
+    avx512_graph :avx512_masks_{{s.id}}, {dst: Slice({{t.id}}), input: Slice({{t.id}}), src_b: Slice({{t.id}}), lo: {{t.id}}}, {{t.id}} do
       a = load(:input)
       b = load(:src_b)
       lt = cmp_lt_float(a, b)
@@ -64,7 +64,7 @@ module SIMD::X86::GeneratedFamily
       store(:dst, c4)
     end
 
-    r49_graph :r49_count_{{s.id}}, {input: Slice({{t.id}}), src_b: Slice({{t.id}}), lo: {{t.id}}, hi: {{t.id}}}, {{t.id}} do
+    avx512_graph :avx512_count_{{s.id}}, {input: Slice({{t.id}}), src_b: Slice({{t.id}}), lo: {{t.id}}, hi: {{t.id}}}, {{t.id}} do
       x = load(:input)
       y = load(:src_b)
       a = cmp_ge_float(x, :lo)
@@ -75,13 +75,13 @@ module SIMD::X86::GeneratedFamily
       count_match(o)
     end
 
-    r49_graph :r49_dot_{{s.id}}, {input: Slice({{t.id}}), src_b: Slice({{t.id}})}, {{t.id}} do
+    avx512_graph :avx512_dot_{{s.id}}, {input: Slice({{t.id}}), src_b: Slice({{t.id}})}, {{t.id}} do
       x = load(:input)
       y = load(:src_b)
       dot_float(x, y)
     end
 
-    r49_graph :r49_relu_{{s.id}}, {input: Slice({{t.id}}), z: {{t.id}}}, {{t.id}} do
+    avx512_graph :avx512_relu_{{s.id}}, {input: Slice({{t.id}}), z: {{t.id}}}, {{t.id}} do
       x = load(:input)
       a = abs_float(x)
       m = cmp_gt_float(x, :z)
@@ -91,7 +91,7 @@ module SIMD::X86::GeneratedFamily
 
     # Eight parameters: AVX2 keeps the accumulators in memory, AVX-512 in
     # registers.
-    r49_graph :r49_band_{{s.id}}, {input: Slice({{t.id}}), src_b: Slice({{t.id}}), p1: {{t.id}}, p2: {{t.id}}, p3: {{t.id}}, p4: {{t.id}}, p5: {{t.id}}, p6: {{t.id}}, p7: {{t.id}}, p8: {{t.id}}}, {{t.id}} do
+    avx512_graph :avx512_band_{{s.id}}, {input: Slice({{t.id}}), src_b: Slice({{t.id}}), p1: {{t.id}}, p2: {{t.id}}, p3: {{t.id}}, p4: {{t.id}}, p5: {{t.id}}, p6: {{t.id}}, p7: {{t.id}}, p8: {{t.id}}}, {{t.id}} do
       x = load(:input)
       y = load(:src_b)
       a1 = cmp_ge_float(x, :p1)
@@ -114,33 +114,33 @@ module SIMD::X86::GeneratedFamily
   {% end %}
 
   # Conversions.
-  r49_graph :r49_pixel, {dst: Bytes, input: Bytes, gain: Float32, bias: Float32}, Float32 do
+  avx512_graph :avx512_pixel, {dst: Bytes, input: Bytes, gain: Float32, bias: Float32}, Float32 do
     x = load(:input)
     y = mul_float(x, :gain)
     z = add_float(y, :bias)
     store_sat(:dst, z)
   end
 
-  r49_graph :r49_sat16, {dst: Slice(Int16), input: Slice(Float32), src_b: Slice(Float32)}, Float32 do
+  avx512_graph :avx512_sat16, {dst: Slice(Int16), input: Slice(Float32), src_b: Slice(Float32)}, Float32 do
     x = load(:input)
     y = load(:src_b)
     p = mul_float(x, y)
     store_sat(:dst, p)
   end
 
-  r49_graph :r49_trunc_f32, {dst: Slice(Int32), input: Slice(Float32)}, Float32 do
+  avx512_graph :avx512_trunc_f32, {dst: Slice(Int32), input: Slice(Float32)}, Float32 do
     x = load(:input)
     store_trunc(:dst, x)
   end
 
-  r49_graph :r49_round_f32, {dst: Slice(Int32), input: Slice(Float32), src_b: Slice(Float32)}, Float32 do
+  avx512_graph :avx512_round_f32, {dst: Slice(Int32), input: Slice(Float32), src_b: Slice(Float32)}, Float32 do
     x = load(:input)
     y = load(:src_b)
     s = add_float(x, y)
     store_round(:dst, s)
   end
 
-  r49_graph :r49_mixed, {dst: Slice(Float32), input: Slice(Int16), src_b: Slice(UInt16), src_c: Bytes, src_d: Slice(Int32)}, Float32 do
+  avx512_graph :avx512_mixed, {dst: Slice(Float32), input: Slice(Int16), src_b: Slice(UInt16), src_c: Bytes, src_d: Slice(Int32)}, Float32 do
     a = load(:input)
     b = load(:src_b)
     c = load(:src_c)
@@ -151,41 +151,41 @@ module SIMD::X86::GeneratedFamily
     store(:dst, u)
   end
 
-  r49_graph :r49_u8_count, {input: Bytes, lo: Float32}, Float32 do
+  avx512_graph :avx512_u8_count, {input: Bytes, lo: Float32}, Float32 do
     x = load(:input)
     m = cmp_ge_float(x, :lo)
     count_match(m)
   end
 
-  r49_graph :r49_param_store, {dst: Slice(Int32), input: Slice(Float32), k: Float32}, Float32 do
+  avx512_graph :avx512_param_store, {dst: Slice(Int32), input: Slice(Float32), k: Float32}, Float32 do
     x = load(:input)
     store_trunc(:dst, :k)
   end
 
-  r49_graph :r49_f32_sum64, {input: Slice(Float32)}, Float64 do
+  avx512_graph :avx512_f32_sum64, {input: Slice(Float32)}, Float64 do
     x = load(:input)
     sum_float(x)
   end
 
-  r49_graph :r49_i32_dot64, {input: Slice(Int32), src_b: Slice(Float64)}, Float64 do
+  avx512_graph :avx512_i32_dot64, {input: Slice(Int32), src_b: Slice(Float64)}, Float64 do
     x = load(:input)
     y = load(:src_b)
     dot_float(x, y)
   end
 
-  r49_graph :r49_to_f32, {dst: Slice(Float32), input: Slice(Float64), src_b: Slice(Float32)}, Float64 do
+  avx512_graph :avx512_to_f32, {dst: Slice(Float32), input: Slice(Float64), src_b: Slice(Float32)}, Float64 do
     x = load(:input)
     y = load(:src_b)
     s = add_float(x, y)
     store_round(:dst, s)
   end
 
-  r49_graph :r49_trunc_f64, {dst: Slice(Int32), input: Slice(Float64)}, Float64 do
+  avx512_graph :avx512_trunc_f64, {dst: Slice(Int32), input: Slice(Float64)}, Float64 do
     x = load(:input)
     store_trunc(:dst, x)
   end
 
-  r49_graph :r49_round_f64, {dst: Slice(Int32), input: Slice(Float64), src_b: Slice(Int32)}, Float64 do
+  avx512_graph :avx512_round_f64, {dst: Slice(Int32), input: Slice(Float64), src_b: Slice(Int32)}, Float64 do
     x = load(:input)
     y = load(:src_b)
     s = mul_float(x, y)
@@ -195,7 +195,7 @@ module SIMD::X86::GeneratedFamily
   {% if flag?(:x86_64) %}
     # Twenty live values: more than AVX2's 16 registers hold, so this graph
     # exists only as an AVX-512 kernel and a scalar projection.
-    SIMD::KernelCompiler.compile_float :r49_wide_x512, :avx512, params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32), src_d: Slice(Float32), src_e: Slice(Float32), src_f: Slice(Float32), src_g: Slice(Float32), src_h: Slice(Float32), src_i: Slice(Float32), src_j: Slice(Float32)}, element_type: Float32 do
+    SIMD::KernelCompiler.compile_float :avx512_wide_x512, :avx512, params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32), src_d: Slice(Float32), src_e: Slice(Float32), src_f: Slice(Float32), src_g: Slice(Float32), src_h: Slice(Float32), src_i: Slice(Float32), src_j: Slice(Float32)}, element_type: Float32 do
       a = load(:input)
       b = load(:src_b)
       c = load(:src_c)
@@ -238,7 +238,7 @@ module SIMD::X86::GeneratedFamily
       store(:dst, r)
     end
 
-    SIMD::KernelCompiler.compile_float :r49_wide_scalar, :sse2, scalar_only: true, params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32), src_d: Slice(Float32), src_e: Slice(Float32), src_f: Slice(Float32), src_g: Slice(Float32), src_h: Slice(Float32), src_i: Slice(Float32), src_j: Slice(Float32)}, element_type: Float32 do
+    SIMD::KernelCompiler.compile_float :avx512_wide_scalar, :sse2, scalar_only: true, params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32), src_d: Slice(Float32), src_e: Slice(Float32), src_f: Slice(Float32), src_g: Slice(Float32), src_h: Slice(Float32), src_i: Slice(Float32), src_j: Slice(Float32)}, element_type: Float32 do
       a = load(:input)
       b = load(:src_b)
       c = load(:src_c)
@@ -283,7 +283,7 @@ module SIMD::X86::GeneratedFamily
   {% end %}
 end
 
-module R49
+module AVX512Spec
   LENGTHS  = (0..70).to_a + [127, 128, 129, 255, 256, 257, 1023, 1025, 4097, 8193]
   BACKENDS = [SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::Auto]
 
@@ -352,32 +352,32 @@ describe "AVX-512 float kernels" do
     {% s = t == "Float32" ? "f32" : "f64" %}
     it "matches Scalar for every arithmetic, mask and choose operation ({{t.id}})" do
       g = SIMD::X86::GeneratedFamily
-      R49.each_case do |n, kind, rng|
-        a = R49.floats({{t.id}}, n, kind, rng)
-        b = R49.floats({{t.id}}, n, kind, rng)
-        k = R49.param({{t.id}}, kind, rng)
-        R49.check_store({{t.id}}, n) do |dst, how, be|
+      AVX512Spec.each_case do |n, kind, rng|
+        a = AVX512Spec.floats({{t.id}}, n, kind, rng)
+        b = AVX512Spec.floats({{t.id}}, n, kind, rng)
+        k = AVX512Spec.param({{t.id}}, kind, rng)
+        AVX512Spec.check_store({{t.id}}, n) do |dst, how, be|
           {% if flag?(:x86_64) %}
             if how == :x512
               SIMDTestSupport.poison_zmm
-              g.r49_arith_{{s.id}}_x512(dst, a, b, k)
+              g.avx512_arith_{{s.id}}_x512(dst, a, b, k)
             else
-              g.r49_arith_{{s.id}}(dst, a, b, k, backend: be)
+              g.avx512_arith_{{s.id}}(dst, a, b, k, backend: be)
             end
           {% else %}
-            g.r49_arith_{{s.id}}(dst, a, b, k, backend: be)
+            g.avx512_arith_{{s.id}}(dst, a, b, k, backend: be)
           {% end %}
         end
-        R49.check_store({{t.id}}, n) do |dst, how, be|
+        AVX512Spec.check_store({{t.id}}, n) do |dst, how, be|
           {% if flag?(:x86_64) %}
             if how == :x512
               SIMDTestSupport.poison_zmm
-              g.r49_masks_{{s.id}}_x512(dst, a, b, k)
+              g.avx512_masks_{{s.id}}_x512(dst, a, b, k)
             else
-              g.r49_masks_{{s.id}}(dst, a, b, k, backend: be)
+              g.avx512_masks_{{s.id}}(dst, a, b, k, backend: be)
             end
           {% else %}
-            g.r49_masks_{{s.id}}(dst, a, b, k, backend: be)
+            g.avx512_masks_{{s.id}}(dst, a, b, k, backend: be)
           {% end %}
         end
       end
@@ -385,31 +385,31 @@ describe "AVX-512 float kernels" do
 
     it "matches Scalar for counts, sums and dot products ({{t.id}})" do
       g = SIMD::X86::GeneratedFamily
-      R49.each_case do |n, kind, rng|
-        a = R49.floats({{t.id}}, n, kind, rng)
-        b = n.even? ? a.dup : R49.floats({{t.id}}, n, kind, rng)
-        p = Array({{t.id}}).new(8) { R49.param({{t.id}}, kind, rng) }
+      AVX512Spec.each_case do |n, kind, rng|
+        a = AVX512Spec.floats({{t.id}}, n, kind, rng)
+        b = n.even? ? a.dup : AVX512Spec.floats({{t.id}}, n, kind, rng)
+        p = Array({{t.id}}).new(8) { AVX512Spec.param({{t.id}}, kind, rng) }
         lo, hi = p[0] < p[1] ? {p[0], p[1]} : {p[1], p[0]}
-        want_count = g.r49_count_{{s.id}}(a, b, lo, hi, backend: SIMD::Backend::Scalar)
-        want_dot = g.r49_dot_{{s.id}}(a, b, backend: SIMD::Backend::Scalar)
-        want_relu = g.r49_relu_{{s.id}}(a, p[2], backend: SIMD::Backend::Scalar)
-        want_band = g.r49_band_{{s.id}}(a, b, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], backend: SIMD::Backend::Scalar)
-        R49.supported.each do |be|
-          g.r49_count_{{s.id}}(a, b, lo, hi, backend: be).should eq(want_count)
-          SIMDTestSupport.same_bits?(g.r49_dot_{{s.id}}(a, b, backend: be), want_dot).should be_true
-          SIMDTestSupport.same_bits?(g.r49_relu_{{s.id}}(a, p[2], backend: be), want_relu).should be_true
-          g.r49_band_{{s.id}}(a, b, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], backend: be).should eq(want_band)
+        want_count = g.avx512_count_{{s.id}}(a, b, lo, hi, backend: SIMD::Backend::Scalar)
+        want_dot = g.avx512_dot_{{s.id}}(a, b, backend: SIMD::Backend::Scalar)
+        want_relu = g.avx512_relu_{{s.id}}(a, p[2], backend: SIMD::Backend::Scalar)
+        want_band = g.avx512_band_{{s.id}}(a, b, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], backend: SIMD::Backend::Scalar)
+        AVX512Spec.supported.each do |be|
+          g.avx512_count_{{s.id}}(a, b, lo, hi, backend: be).should eq(want_count)
+          SIMDTestSupport.same_bits?(g.avx512_dot_{{s.id}}(a, b, backend: be), want_dot).should be_true
+          SIMDTestSupport.same_bits?(g.avx512_relu_{{s.id}}(a, p[2], backend: be), want_relu).should be_true
+          g.avx512_band_{{s.id}}(a, b, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], backend: be).should eq(want_band)
         end
         {% if flag?(:x86_64) %}
           if SIMD::CPU.avx512?
             SIMDTestSupport.poison_zmm
-            g.r49_count_{{s.id}}_x512(a, b, lo, hi).should eq(want_count)
+            g.avx512_count_{{s.id}}_x512(a, b, lo, hi).should eq(want_count)
             SIMDTestSupport.poison_zmm
-            SIMDTestSupport.same_bits?(g.r49_dot_{{s.id}}_x512(a, b), want_dot).should be_true
+            SIMDTestSupport.same_bits?(g.avx512_dot_{{s.id}}_x512(a, b), want_dot).should be_true
             SIMDTestSupport.poison_zmm
-            SIMDTestSupport.same_bits?(g.r49_relu_{{s.id}}_x512(a, p[2]), want_relu).should be_true
+            SIMDTestSupport.same_bits?(g.avx512_relu_{{s.id}}_x512(a, p[2]), want_relu).should be_true
             SIMDTestSupport.poison_zmm
-            g.r49_band_{{s.id}}_x512(a, b, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]).should eq(want_band)
+            g.avx512_band_{{s.id}}_x512(a, b, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]).should eq(want_band)
           end
         {% end %}
       end
@@ -418,95 +418,95 @@ describe "AVX-512 float kernels" do
 
   it "matches Scalar for converting loads and narrowing stores" do
     g = SIMD::X86::GeneratedFamily
-    R49.each_case do |n, kind, rng|
+    AVX512Spec.each_case do |n, kind, rng|
       bytes = Bytes.new(n) { rng.rand(256).to_u8 }
-      f = R49.floats(Float32, n, kind, rng)
-      f2 = R49.floats(Float32, n, kind, rng)
-      d = R49.floats(Float64, n, kind, rng)
-      i32 = R49.ints(n, kind, rng)
+      f = AVX512Spec.floats(Float32, n, kind, rng)
+      f2 = AVX512Spec.floats(Float32, n, kind, rng)
+      d = AVX512Spec.floats(Float64, n, kind, rng)
+      i32 = AVX512Spec.ints(n, kind, rng)
       i16 = Slice(Int16).new(n) { rng.rand(Int16::MIN..Int16::MAX) }
       u16 = Slice(UInt16).new(n) { rng.rand(UInt16::MIN..UInt16::MAX) }
-      gain = R49.param(Float32, kind, rng)
-      bias = R49.param(Float32, kind, rng)
-      R49.check_store(UInt8, n) do |dst, how, be|
+      gain = AVX512Spec.param(Float32, kind, rng)
+      bias = AVX512Spec.param(Float32, kind, rng)
+      AVX512Spec.check_store(UInt8, n) do |dst, how, be|
         {% if flag?(:x86_64) %}
-          how == :x512 ? (SIMDTestSupport.poison_zmm; g.r49_pixel_x512(dst, bytes, gain, bias)) : g.r49_pixel(dst, bytes, gain, bias, backend: be)
+          how == :x512 ? (SIMDTestSupport.poison_zmm; g.avx512_pixel_x512(dst, bytes, gain, bias)) : g.avx512_pixel(dst, bytes, gain, bias, backend: be)
         {% else %}
-          g.r49_pixel(dst, bytes, gain, bias, backend: be)
+          g.avx512_pixel(dst, bytes, gain, bias, backend: be)
         {% end %}
       end
-      R49.check_store(Int16, n) do |dst, how, be|
+      AVX512Spec.check_store(Int16, n) do |dst, how, be|
         {% if flag?(:x86_64) %}
-          how == :x512 ? (SIMDTestSupport.poison_zmm; g.r49_sat16_x512(dst, f, f2)) : g.r49_sat16(dst, f, f2, backend: be)
+          how == :x512 ? (SIMDTestSupport.poison_zmm; g.avx512_sat16_x512(dst, f, f2)) : g.avx512_sat16(dst, f, f2, backend: be)
         {% else %}
-          g.r49_sat16(dst, f, f2, backend: be)
+          g.avx512_sat16(dst, f, f2, backend: be)
         {% end %}
       end
-      R49.check_store(Int32, n) do |dst, how, be|
+      AVX512Spec.check_store(Int32, n) do |dst, how, be|
         {% if flag?(:x86_64) %}
-          how == :x512 ? (SIMDTestSupport.poison_zmm; g.r49_trunc_f32_x512(dst, f)) : g.r49_trunc_f32(dst, f, backend: be)
+          how == :x512 ? (SIMDTestSupport.poison_zmm; g.avx512_trunc_f32_x512(dst, f)) : g.avx512_trunc_f32(dst, f, backend: be)
         {% else %}
-          g.r49_trunc_f32(dst, f, backend: be)
+          g.avx512_trunc_f32(dst, f, backend: be)
         {% end %}
       end
-      R49.check_store(Int32, n) do |dst, how, be|
+      AVX512Spec.check_store(Int32, n) do |dst, how, be|
         {% if flag?(:x86_64) %}
-          how == :x512 ? (SIMDTestSupport.poison_zmm; g.r49_round_f32_x512(dst, f, f2)) : g.r49_round_f32(dst, f, f2, backend: be)
+          how == :x512 ? (SIMDTestSupport.poison_zmm; g.avx512_round_f32_x512(dst, f, f2)) : g.avx512_round_f32(dst, f, f2, backend: be)
         {% else %}
-          g.r49_round_f32(dst, f, f2, backend: be)
+          g.avx512_round_f32(dst, f, f2, backend: be)
         {% end %}
       end
-      R49.check_store(Float32, n) do |dst, how, be|
+      AVX512Spec.check_store(Float32, n) do |dst, how, be|
         {% if flag?(:x86_64) %}
-          how == :x512 ? (SIMDTestSupport.poison_zmm; g.r49_mixed_x512(dst, i16, u16, bytes, i32)) : g.r49_mixed(dst, i16, u16, bytes, i32, backend: be)
+          how == :x512 ? (SIMDTestSupport.poison_zmm; g.avx512_mixed_x512(dst, i16, u16, bytes, i32)) : g.avx512_mixed(dst, i16, u16, bytes, i32, backend: be)
         {% else %}
-          g.r49_mixed(dst, i16, u16, bytes, i32, backend: be)
+          g.avx512_mixed(dst, i16, u16, bytes, i32, backend: be)
         {% end %}
       end
-      R49.check_store(Int32, n) do |dst, how, be|
+      AVX512Spec.check_store(Int32, n) do |dst, how, be|
         {% if flag?(:x86_64) %}
-          how == :x512 ? (SIMDTestSupport.poison_zmm; g.r49_param_store_x512(dst, f, gain)) : g.r49_param_store(dst, f, gain, backend: be)
+          how == :x512 ? (SIMDTestSupport.poison_zmm; g.avx512_param_store_x512(dst, f, gain)) : g.avx512_param_store(dst, f, gain, backend: be)
         {% else %}
-          g.r49_param_store(dst, f, gain, backend: be)
+          g.avx512_param_store(dst, f, gain, backend: be)
         {% end %}
       end
-      R49.check_store(Float32, n) do |dst, how, be|
+      AVX512Spec.check_store(Float32, n) do |dst, how, be|
         {% if flag?(:x86_64) %}
-          how == :x512 ? (SIMDTestSupport.poison_zmm; g.r49_to_f32_x512(dst, d, f)) : g.r49_to_f32(dst, d, f, backend: be)
+          how == :x512 ? (SIMDTestSupport.poison_zmm; g.avx512_to_f32_x512(dst, d, f)) : g.avx512_to_f32(dst, d, f, backend: be)
         {% else %}
-          g.r49_to_f32(dst, d, f, backend: be)
+          g.avx512_to_f32(dst, d, f, backend: be)
         {% end %}
       end
-      R49.check_store(Int32, n) do |dst, how, be|
+      AVX512Spec.check_store(Int32, n) do |dst, how, be|
         {% if flag?(:x86_64) %}
-          how == :x512 ? (SIMDTestSupport.poison_zmm; g.r49_trunc_f64_x512(dst, d)) : g.r49_trunc_f64(dst, d, backend: be)
+          how == :x512 ? (SIMDTestSupport.poison_zmm; g.avx512_trunc_f64_x512(dst, d)) : g.avx512_trunc_f64(dst, d, backend: be)
         {% else %}
-          g.r49_trunc_f64(dst, d, backend: be)
+          g.avx512_trunc_f64(dst, d, backend: be)
         {% end %}
       end
-      R49.check_store(Int32, n) do |dst, how, be|
+      AVX512Spec.check_store(Int32, n) do |dst, how, be|
         {% if flag?(:x86_64) %}
-          how == :x512 ? (SIMDTestSupport.poison_zmm; g.r49_round_f64_x512(dst, d, i32)) : g.r49_round_f64(dst, d, i32, backend: be)
+          how == :x512 ? (SIMDTestSupport.poison_zmm; g.avx512_round_f64_x512(dst, d, i32)) : g.avx512_round_f64(dst, d, i32, backend: be)
         {% else %}
-          g.r49_round_f64(dst, d, i32, backend: be)
+          g.avx512_round_f64(dst, d, i32, backend: be)
         {% end %}
       end
-      want_count = g.r49_u8_count(bytes, gain, backend: SIMD::Backend::Scalar)
-      want_sum = g.r49_f32_sum64(f, backend: SIMD::Backend::Scalar)
-      want_dot = g.r49_i32_dot64(i32, d, backend: SIMD::Backend::Scalar)
-      R49.supported.each do |be|
-        g.r49_u8_count(bytes, gain, backend: be).should eq(want_count)
-        SIMDTestSupport.same_bits?(g.r49_f32_sum64(f, backend: be), want_sum).should be_true
-        SIMDTestSupport.same_bits?(g.r49_i32_dot64(i32, d, backend: be), want_dot).should be_true
+      want_count = g.avx512_u8_count(bytes, gain, backend: SIMD::Backend::Scalar)
+      want_sum = g.avx512_f32_sum64(f, backend: SIMD::Backend::Scalar)
+      want_dot = g.avx512_i32_dot64(i32, d, backend: SIMD::Backend::Scalar)
+      AVX512Spec.supported.each do |be|
+        g.avx512_u8_count(bytes, gain, backend: be).should eq(want_count)
+        SIMDTestSupport.same_bits?(g.avx512_f32_sum64(f, backend: be), want_sum).should be_true
+        SIMDTestSupport.same_bits?(g.avx512_i32_dot64(i32, d, backend: be), want_dot).should be_true
       end
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?
           SIMDTestSupport.poison_zmm
-          g.r49_u8_count_x512(bytes, gain).should eq(want_count)
+          g.avx512_u8_count_x512(bytes, gain).should eq(want_count)
           SIMDTestSupport.poison_zmm
-          SIMDTestSupport.same_bits?(g.r49_f32_sum64_x512(f), want_sum).should be_true
+          SIMDTestSupport.same_bits?(g.avx512_f32_sum64_x512(f), want_sum).should be_true
           SIMDTestSupport.poison_zmm
-          SIMDTestSupport.same_bits?(g.r49_i32_dot64_x512(i32, d), want_dot).should be_true
+          SIMDTestSupport.same_bits?(g.avx512_i32_dot64_x512(i32, d), want_dot).should be_true
         end
       {% end %}
     end
@@ -515,14 +515,14 @@ describe "AVX-512 float kernels" do
   {% if flag?(:x86_64) %}
     it "keeps twenty live values in zmm0-31" do
       g = SIMD::X86::GeneratedFamily
-      R49.each_case do |n, kind, rng|
-        s = Array(Slice(Float32)).new(10) { R49.floats(Float32, n, kind, rng) }
+      AVX512Spec.each_case do |n, kind, rng|
+        s = Array(Slice(Float32)).new(10) { AVX512Spec.floats(Float32, n, kind, rng) }
         want = Slice(Float32).new(n, 0_f32)
-        g.r49_wide_scalar(want, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9])
+        g.avx512_wide_scalar(want, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9])
         if SIMD::CPU.avx512?
           got = Slice(Float32).new(n, 0_f32)
           SIMDTestSupport.poison_zmm
-          g.r49_wide_x512(got, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9])
+          g.avx512_wide_x512(got, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9])
           SIMDTestSupport.same_bits?(got, want).should be_true
         end
       end
@@ -536,12 +536,12 @@ describe "AVX-512 float kernels" do
     rng = Random.new(4950)
     edge = SIMD::CPU.l1d_bytes // 12 # dst, input and src_b: 12 bytes per element
     [edge - 1, edge, edge + 1].each do |n|
-      a = R49.floats(Float32, n, 0, rng)
-      b = R49.floats(Float32, n, 2, rng)
+      a = AVX512Spec.floats(Float32, n, 0, rng)
+      b = AVX512Spec.floats(Float32, n, 2, rng)
       want = Slice(Float32).new(n, 0_f32)
       got = Slice(Float32).new(n, 0_f32)
-      g.r49_masks_f32(want, a, b, 0.5_f32, backend: SIMD::Backend::Scalar)
-      g.r49_masks_f32(got, a, b, 0.5_f32)
+      g.avx512_masks_f32(want, a, b, 0.5_f32, backend: SIMD::Backend::Scalar)
+      g.avx512_masks_f32(got, a, b, 0.5_f32)
       SIMDTestSupport.same_bits?(got, want).should be_true
     end
   end
@@ -552,14 +552,14 @@ describe "AVX-512 float kernels" do
     [64, 1000, 4097].each do |n|
       buf = Bytes.new(n) { rng.rand(256).to_u8 }
       want = Bytes.new(n, 0_u8)
-      g.r49_pixel(want, buf, 1.25_f32, -3.5_f32, backend: SIMD::Backend::Scalar)
+      g.avx512_pixel(want, buf, 1.25_f32, -3.5_f32, backend: SIMD::Backend::Scalar)
       copy = buf.dup
-      g.r49_pixel(copy, copy, 1.25_f32, -3.5_f32)
+      g.avx512_pixel(copy, copy, 1.25_f32, -3.5_f32)
       copy.should eq(want)
       {% if flag?(:x86_64) %}
         if SIMD::CPU.avx512?
           copy = buf.dup
-          g.r49_pixel_x512(copy, copy, 1.25_f32, -3.5_f32)
+          g.avx512_pixel_x512(copy, copy, 1.25_f32, -3.5_f32)
           copy.should eq(want)
         end
       {% end %}

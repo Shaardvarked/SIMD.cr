@@ -11,7 +11,7 @@ require "./support/compiler_fixtures/family_graphs"
 #   A. macro-generated `SIMD` op       (`define_numeric_operation`)
 #   B. hand-written `SIMD` op          (`abs_wrapping`)
 #   C. domain module                   (`FP16.to_f32`)
-#   D. generated `compile_family` dispatcher (`r10_byte_union`)
+#   D. generated `compile_family` dispatcher (`family_byte_union`)
 private module ValidationPrecedence
   # Some tier is always unsupported: the x86-64 tiers and the AArch64 tiers
   # (NEON, SVE) are mutually exclusive.
@@ -112,18 +112,18 @@ describe "validation precedence: unsupported backend before argument checks" do
     end
   end
 
-  describe "style D: generated compile_family dispatcher (r10_byte_union)" do
+  describe "style D: generated compile_family dispatcher (family_byte_union)" do
     it "reports the unsupported backend instead of the destination length mismatch" do
       input = Bytes.new(36, 0x41_u8)
       dst = Bytes.new(35, 0x77_u8)
       yes = Bytes.new(36, 0xee_u8)
       no = Bytes.new(36, 0x11_u8)
       expect_raises(ArgumentError, /unsupported SIMD backend/) do
-        SIMD::X86::GeneratedFamily.r10_byte_union(dst, input, 10_u8, 200_u8, yes, no, backend: unsupported)
+        SIMD::X86::GeneratedFamily.family_byte_union(dst, input, 10_u8, 200_u8, yes, no, backend: unsupported)
       end
       dst.all?(&.== 0x77_u8).should be_true
       expect_raises(ArgumentError, /destination length/) do
-        SIMD::X86::GeneratedFamily.r10_byte_union(dst, input, 10_u8, 200_u8, yes, no, backend: SIMD::Backend::Auto)
+        SIMD::X86::GeneratedFamily.family_byte_union(dst, input, 10_u8, 200_u8, yes, no, backend: SIMD::Backend::Auto)
       end
       dst.all?(&.== 0x77_u8).should be_true
     end
@@ -132,10 +132,10 @@ describe "validation precedence: unsupported backend before argument checks" do
       empty = Bytes.new(0)
       read_only = ValidationPrecedence.readonly_view(empty)
       expect_raises(ArgumentError, /unsupported SIMD backend/) do
-        SIMD::X86::GeneratedFamily.r10_byte_union(read_only, empty, 10_u8, 200_u8, empty, empty, backend: unsupported)
+        SIMD::X86::GeneratedFamily.family_byte_union(read_only, empty, 10_u8, 200_u8, empty, empty, backend: unsupported)
       end
       expect_raises(ArgumentError, /read-only/) do
-        SIMD::X86::GeneratedFamily.r10_byte_union(read_only, empty, 10_u8, 200_u8, empty, empty, backend: SIMD::Backend::Auto)
+        SIMD::X86::GeneratedFamily.family_byte_union(read_only, empty, 10_u8, 200_u8, empty, empty, backend: SIMD::Backend::Auto)
       end
     end
   end
@@ -259,8 +259,8 @@ private PRECEDENCE_ROWS = [
   # 352ec8d; only the read-only and overlap guards were jumped, so the row uses overlap.
   precedence_row("Base64.decode (decode_impl)", /destination must not overlap source/) { |b| buf = Bytes.new(8, 0x41_u8); SIMD::Base64.decode(buf, buf, backend: b) },
   # --- kernel_family/30_emit_dispatch.crfrag ---
-  precedence_row("r10_byte_union (generated dispatcher)", /destination length/) do |b|
-    SIMD::X86::GeneratedFamily.r10_byte_union(Bytes.new(35), Bytes.new(36), 10_u8, 200_u8, Bytes.new(36), Bytes.new(36), backend: b)
+  precedence_row("family_byte_union (generated dispatcher)", /destination length/) do |b|
+    SIMD::X86::GeneratedFamily.family_byte_union(Bytes.new(35), Bytes.new(36), 10_u8, 200_u8, Bytes.new(36), Bytes.new(36), backend: b)
   end,
   # --- controls: backend-first before 352ec8d, so they pass on pre-fix sources ---
   precedence_row("control: SIMD.add (Int32)", LENGTH) { |b| SIMD.add(Slice(Int32).new(4), Slice(Int32).new(4), Slice(Int32).new(3), backend: b) },

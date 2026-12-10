@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "file_utils"
 
-module Track2Wave3Probe
+module BitShiftProbe
   REPO_ROOT  = File.expand_path("..", __DIR__)
   SRC_PATH   = File.join(REPO_ROOT, "src")
   BASE_CPATH = `crystal env CRYSTAL_PATH`.strip
@@ -10,7 +10,7 @@ module Track2Wave3Probe
   def self.compile_fail(tag : String, body : String) : {Int32, String}
     tmp = ENV["TMPDIR"]? || Dir.tempdir
     FileUtils.mkdir_p(tmp)
-    path = File.join(tmp, "track2_w3_probe_#{tag}_#{Process.pid}_#{Random.rand(100_000)}.cr")
+    path = File.join(tmp, "bit_ops_w3_probe_#{tag}_#{Process.pid}_#{Random.rand(100_000)}.cr")
     out_bin = "#{path}.bin"
     File.write(path, "require \"simd/compiler\"\n#{body}\n")
     env = {
@@ -27,7 +27,7 @@ module Track2Wave3Probe
   end
 end
 
-module Track2Wave3Kernels
+module BitShiftKernels
   # ---- Variable shifts (16/32/64-bit) ----
   SIMD::KernelCompiler.compile_family :u16_shl_var,
     params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)},
@@ -511,17 +511,17 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       b16 = fill_u16_counts(n)
       ref_u16 = Slice(UInt16).new(n, 0_u16)
       got_u16 = Slice(UInt16).new(n, 0_u16)
-      Track2Wave3Kernels.u16_shl_var(ref_u16, a16, b16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u16_shl_var(ref_u16, a16, b16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u16.fill(0xdead_u16)
-        Track2Wave3Kernels.u16_shl_var(got_u16, a16, b16, backend: bk)
+        BitShiftKernels.u16_shl_var(got_u16, a16, b16, backend: bk)
         got_u16.should eq(ref_u16)
       end
 
-      Track2Wave3Kernels.u16_shr_var(ref_u16, a16, b16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u16_shr_var(ref_u16, a16, b16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u16.fill(0xdead_u16)
-        Track2Wave3Kernels.u16_shr_var(got_u16, a16, b16, backend: bk)
+        BitShiftKernels.u16_shr_var(got_u16, a16, b16, backend: bk)
         got_u16.should eq(ref_u16)
       end
 
@@ -529,17 +529,17 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       bi16 = fill_i16_counts(n)
       ref_i16 = Slice(Int16).new(n, 0_i16)
       got_i16 = Slice(Int16).new(n, 0_i16)
-      Track2Wave3Kernels.i16_shl_var(ref_i16, ai16, bi16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i16_shl_var(ref_i16, ai16, bi16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i16.fill(-1_i16)
-        Track2Wave3Kernels.i16_shl_var(got_i16, ai16, bi16, backend: bk)
+        BitShiftKernels.i16_shl_var(got_i16, ai16, bi16, backend: bk)
         got_i16.should eq(ref_i16)
       end
 
-      Track2Wave3Kernels.i16_sar_var(ref_i16, ai16, bi16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i16_sar_var(ref_i16, ai16, bi16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i16.fill(-1_i16)
-        Track2Wave3Kernels.i16_sar_var(got_i16, ai16, bi16, backend: bk)
+        BitShiftKernels.i16_sar_var(got_i16, ai16, bi16, backend: bk)
         got_i16.should eq(ref_i16)
       end
 
@@ -547,17 +547,17 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       b32 = fill_u32_counts(n)
       ref_u32 = Slice(UInt32).new(n, 0_u32)
       got_u32 = Slice(UInt32).new(n, 0_u32)
-      Track2Wave3Kernels.u32_shl_var(ref_u32, a32, b32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u32_shl_var(ref_u32, a32, b32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u32.fill(0xdead_beef_u32)
-        Track2Wave3Kernels.u32_shl_var(got_u32, a32, b32, backend: bk)
+        BitShiftKernels.u32_shl_var(got_u32, a32, b32, backend: bk)
         got_u32.should eq(ref_u32)
       end
 
-      Track2Wave3Kernels.u32_shr_var(ref_u32, a32, b32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u32_shr_var(ref_u32, a32, b32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u32.fill(0xdead_beef_u32)
-        Track2Wave3Kernels.u32_shr_var(got_u32, a32, b32, backend: bk)
+        BitShiftKernels.u32_shr_var(got_u32, a32, b32, backend: bk)
         got_u32.should eq(ref_u32)
       end
 
@@ -565,17 +565,17 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       bi32 = fill_i32_counts(n)
       ref_i32 = Slice(Int32).new(n, 0_i32)
       got_i32 = Slice(Int32).new(n, 0_i32)
-      Track2Wave3Kernels.i32_shl_var(ref_i32, ai32, bi32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i32_shl_var(ref_i32, ai32, bi32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i32.fill(-1_i32)
-        Track2Wave3Kernels.i32_shl_var(got_i32, ai32, bi32, backend: bk)
+        BitShiftKernels.i32_shl_var(got_i32, ai32, bi32, backend: bk)
         got_i32.should eq(ref_i32)
       end
 
-      Track2Wave3Kernels.i32_sar_var(ref_i32, ai32, bi32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i32_sar_var(ref_i32, ai32, bi32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i32.fill(-1_i32)
-        Track2Wave3Kernels.i32_sar_var(got_i32, ai32, bi32, backend: bk)
+        BitShiftKernels.i32_sar_var(got_i32, ai32, bi32, backend: bk)
         got_i32.should eq(ref_i32)
       end
 
@@ -583,17 +583,17 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       b64 = fill_u64_counts(n)
       ref_u64 = Slice(UInt64).new(n, 0_u64)
       got_u64 = Slice(UInt64).new(n, 0_u64)
-      Track2Wave3Kernels.u64_shl_var(ref_u64, a64, b64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u64_shl_var(ref_u64, a64, b64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u64.fill(0xdead_beef_cafe_babe_u64)
-        Track2Wave3Kernels.u64_shl_var(got_u64, a64, b64, backend: bk)
+        BitShiftKernels.u64_shl_var(got_u64, a64, b64, backend: bk)
         got_u64.should eq(ref_u64)
       end
 
-      Track2Wave3Kernels.u64_shr_var(ref_u64, a64, b64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u64_shr_var(ref_u64, a64, b64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u64.fill(0xdead_beef_cafe_babe_u64)
-        Track2Wave3Kernels.u64_shr_var(got_u64, a64, b64, backend: bk)
+        BitShiftKernels.u64_shr_var(got_u64, a64, b64, backend: bk)
         got_u64.should eq(ref_u64)
       end
 
@@ -601,24 +601,24 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       bi64 = fill_i64_counts(n)
       ref_i64 = Slice(Int64).new(n, 0_i64)
       got_i64 = Slice(Int64).new(n, 0_i64)
-      Track2Wave3Kernels.i64_shl_var(ref_i64, ai64, bi64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i64_shl_var(ref_i64, ai64, bi64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i64.fill(-1_i64)
-        Track2Wave3Kernels.i64_shl_var(got_i64, ai64, bi64, backend: bk)
+        BitShiftKernels.i64_shl_var(got_i64, ai64, bi64, backend: bk)
         got_i64.should eq(ref_i64)
       end
 
-      Track2Wave3Kernels.i64_sar_var(ref_i64, ai64, bi64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i64_sar_var(ref_i64, ai64, bi64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i64.fill(-1_i64)
-        Track2Wave3Kernels.i64_sar_var(got_i64, ai64, bi64, backend: bk)
+        BitShiftKernels.i64_sar_var(got_i64, ai64, bi64, backend: bk)
         got_i64.should eq(ref_i64)
       end
 
-      Track2Wave3Kernels.i64_sar_var_reuse(ref_i64, ai64, bi64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i64_sar_var_reuse(ref_i64, ai64, bi64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i64.fill(-1_i64)
-        Track2Wave3Kernels.i64_sar_var_reuse(got_i64, ai64, bi64, backend: bk)
+        BitShiftKernels.i64_sar_var_reuse(got_i64, ai64, bi64, backend: bk)
         got_i64.should eq(ref_i64)
       end
     end
@@ -631,24 +631,24 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       ref_u16 = Slice(UInt16).new(n, 0_u16)
       got_u16 = Slice(UInt16).new(n, 0_u16)
 
-      Track2Wave3Kernels.u16_rot_const(ref_u16, a16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u16_rot_const(ref_u16, a16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u16.fill(0_u16)
-        Track2Wave3Kernels.u16_rot_const(got_u16, a16, backend: bk)
+        BitShiftKernels.u16_rot_const(got_u16, a16, backend: bk)
         got_u16.should eq(ref_u16)
       end
 
-      Track2Wave3Kernels.u16_rotl_var(ref_u16, a16, b16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u16_rotl_var(ref_u16, a16, b16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u16.fill(0_u16)
-        Track2Wave3Kernels.u16_rotl_var(got_u16, a16, b16, backend: bk)
+        BitShiftKernels.u16_rotl_var(got_u16, a16, b16, backend: bk)
         got_u16.should eq(ref_u16)
       end
 
-      Track2Wave3Kernels.u16_rotr_var(ref_u16, a16, b16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u16_rotr_var(ref_u16, a16, b16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u16.fill(0_u16)
-        Track2Wave3Kernels.u16_rotr_var(got_u16, a16, b16, backend: bk)
+        BitShiftKernels.u16_rotr_var(got_u16, a16, b16, backend: bk)
         got_u16.should eq(ref_u16)
       end
 
@@ -656,17 +656,17 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       bi16 = fill_i16_counts(n)
       ref_i16 = Slice(Int16).new(n, 0_i16)
       got_i16 = Slice(Int16).new(n, 0_i16)
-      Track2Wave3Kernels.i16_rot_const(ref_i16, ai16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i16_rot_const(ref_i16, ai16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i16.fill(0_i16)
-        Track2Wave3Kernels.i16_rot_const(got_i16, ai16, backend: bk)
+        BitShiftKernels.i16_rot_const(got_i16, ai16, backend: bk)
         got_i16.should eq(ref_i16)
       end
 
-      Track2Wave3Kernels.i16_rot_var_reuse(ref_i16, ai16, bi16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i16_rot_var_reuse(ref_i16, ai16, bi16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i16.fill(0_i16)
-        Track2Wave3Kernels.i16_rot_var_reuse(got_i16, ai16, bi16, backend: bk)
+        BitShiftKernels.i16_rot_var_reuse(got_i16, ai16, bi16, backend: bk)
         got_i16.should eq(ref_i16)
       end
 
@@ -674,17 +674,17 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       b32 = fill_u32_counts(n)
       ref_u32 = Slice(UInt32).new(n, 0_u32)
       got_u32 = Slice(UInt32).new(n, 0_u32)
-      Track2Wave3Kernels.u32_rot_const(ref_u32, a32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u32_rot_const(ref_u32, a32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u32.fill(0_u32)
-        Track2Wave3Kernels.u32_rot_const(got_u32, a32, backend: bk)
+        BitShiftKernels.u32_rot_const(got_u32, a32, backend: bk)
         got_u32.should eq(ref_u32)
       end
 
-      Track2Wave3Kernels.u32_rotl_var(ref_u32, a32, b32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u32_rotl_var(ref_u32, a32, b32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u32.fill(0_u32)
-        Track2Wave3Kernels.u32_rotl_var(got_u32, a32, b32, backend: bk)
+        BitShiftKernels.u32_rotl_var(got_u32, a32, b32, backend: bk)
         got_u32.should eq(ref_u32)
       end
 
@@ -692,17 +692,17 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       bi32 = fill_i32_counts(n)
       ref_i32 = Slice(Int32).new(n, 0_i32)
       got_i32 = Slice(Int32).new(n, 0_i32)
-      Track2Wave3Kernels.i32_rot_const(ref_i32, ai32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i32_rot_const(ref_i32, ai32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i32.fill(0_i32)
-        Track2Wave3Kernels.i32_rot_const(got_i32, ai32, backend: bk)
+        BitShiftKernels.i32_rot_const(got_i32, ai32, backend: bk)
         got_i32.should eq(ref_i32)
       end
 
-      Track2Wave3Kernels.i32_rotr_var(ref_i32, ai32, bi32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i32_rotr_var(ref_i32, ai32, bi32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i32.fill(0_i32)
-        Track2Wave3Kernels.i32_rotr_var(got_i32, ai32, bi32, backend: bk)
+        BitShiftKernels.i32_rotr_var(got_i32, ai32, bi32, backend: bk)
         got_i32.should eq(ref_i32)
       end
 
@@ -710,17 +710,17 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       b64 = fill_u64_counts(n)
       ref_u64 = Slice(UInt64).new(n, 0_u64)
       got_u64 = Slice(UInt64).new(n, 0_u64)
-      Track2Wave3Kernels.u64_rot_const(ref_u64, a64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u64_rot_const(ref_u64, a64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u64.fill(0_u64)
-        Track2Wave3Kernels.u64_rot_const(got_u64, a64, backend: bk)
+        BitShiftKernels.u64_rot_const(got_u64, a64, backend: bk)
         got_u64.should eq(ref_u64)
       end
 
-      Track2Wave3Kernels.u64_rotl_var(ref_u64, a64, b64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u64_rotl_var(ref_u64, a64, b64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u64.fill(0_u64)
-        Track2Wave3Kernels.u64_rotl_var(got_u64, a64, b64, backend: bk)
+        BitShiftKernels.u64_rotl_var(got_u64, a64, b64, backend: bk)
         got_u64.should eq(ref_u64)
       end
 
@@ -728,17 +728,17 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       bi64 = fill_i64_counts(n)
       ref_i64 = Slice(Int64).new(n, 0_i64)
       got_i64 = Slice(Int64).new(n, 0_i64)
-      Track2Wave3Kernels.i64_rot_const(ref_i64, ai64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i64_rot_const(ref_i64, ai64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i64.fill(0_i64)
-        Track2Wave3Kernels.i64_rot_const(got_i64, ai64, backend: bk)
+        BitShiftKernels.i64_rot_const(got_i64, ai64, backend: bk)
         got_i64.should eq(ref_i64)
       end
 
-      Track2Wave3Kernels.i64_rotr_var(ref_i64, ai64, bi64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i64_rotr_var(ref_i64, ai64, bi64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i64.fill(0_i64)
-        Track2Wave3Kernels.i64_rotr_var(got_i64, ai64, bi64, backend: bk)
+        BitShiftKernels.i64_rotr_var(got_i64, ai64, bi64, backend: bk)
         got_i64.should eq(ref_i64)
       end
     end
@@ -749,64 +749,64 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       a8 = fill_u8(n)
       ref_u8 = Bytes.new(n, 0_u8)
       got_u8 = Bytes.new(n, 0_u8)
-      Track2Wave3Kernels.u8_lzcnt(ref_u8, a8, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u8_lzcnt(ref_u8, a8, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u8.fill(0xff_u8)
-        Track2Wave3Kernels.u8_lzcnt(got_u8, a8, backend: bk)
+        BitShiftKernels.u8_lzcnt(got_u8, a8, backend: bk)
         got_u8.should eq(ref_u8)
       end
-      Track2Wave3Kernels.u8_tzcnt(ref_u8, a8, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u8_tzcnt(ref_u8, a8, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u8.fill(0xff_u8)
-        Track2Wave3Kernels.u8_tzcnt(got_u8, a8, backend: bk)
+        BitShiftKernels.u8_tzcnt(got_u8, a8, backend: bk)
         got_u8.should eq(ref_u8)
       end
 
       ai8 = fill_i8(n)
       ref_i8 = Slice(Int8).new(n, 0_i8)
       got_i8 = Slice(Int8).new(n, 0_i8)
-      Track2Wave3Kernels.i8_lzcnt(ref_i8, ai8, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i8_lzcnt(ref_i8, ai8, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i8.fill(-1_i8)
-        Track2Wave3Kernels.i8_lzcnt(got_i8, ai8, backend: bk)
+        BitShiftKernels.i8_lzcnt(got_i8, ai8, backend: bk)
         got_i8.should eq(ref_i8)
       end
-      Track2Wave3Kernels.i8_tzcnt(ref_i8, ai8, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i8_tzcnt(ref_i8, ai8, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i8.fill(-1_i8)
-        Track2Wave3Kernels.i8_tzcnt(got_i8, ai8, backend: bk)
+        BitShiftKernels.i8_tzcnt(got_i8, ai8, backend: bk)
         got_i8.should eq(ref_i8)
       end
 
       a16 = fill_u16(n)
       ref_u16 = Slice(UInt16).new(n, 0_u16)
       got_u16 = Slice(UInt16).new(n, 0_u16)
-      Track2Wave3Kernels.u16_lzcnt(ref_u16, a16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u16_lzcnt(ref_u16, a16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u16.fill(0xffff_u16)
-        Track2Wave3Kernels.u16_lzcnt(got_u16, a16, backend: bk)
+        BitShiftKernels.u16_lzcnt(got_u16, a16, backend: bk)
         got_u16.should eq(ref_u16)
       end
-      Track2Wave3Kernels.u16_tzcnt(ref_u16, a16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u16_tzcnt(ref_u16, a16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u16.fill(0xffff_u16)
-        Track2Wave3Kernels.u16_tzcnt(got_u16, a16, backend: bk)
+        BitShiftKernels.u16_tzcnt(got_u16, a16, backend: bk)
         got_u16.should eq(ref_u16)
       end
 
       ai16 = fill_i16(n)
       ref_i16 = Slice(Int16).new(n, 0_i16)
       got_i16 = Slice(Int16).new(n, 0_i16)
-      Track2Wave3Kernels.i16_lzcnt(ref_i16, ai16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i16_lzcnt(ref_i16, ai16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i16.fill(-1_i16)
-        Track2Wave3Kernels.i16_lzcnt(got_i16, ai16, backend: bk)
+        BitShiftKernels.i16_lzcnt(got_i16, ai16, backend: bk)
         got_i16.should eq(ref_i16)
       end
-      Track2Wave3Kernels.i16_tzcnt(ref_i16, ai16, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i16_tzcnt(ref_i16, ai16, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i16.fill(-1_i16)
-        Track2Wave3Kernels.i16_tzcnt(got_i16, ai16, backend: bk)
+        BitShiftKernels.i16_tzcnt(got_i16, ai16, backend: bk)
         got_i16.should eq(ref_i16)
       end
 
@@ -814,70 +814,70 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       b32 = fill_u32_counts(n)
       ref_u32 = Slice(UInt32).new(n, 0_u32)
       got_u32 = Slice(UInt32).new(n, 0_u32)
-      Track2Wave3Kernels.u32_lzcnt(ref_u32, a32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u32_lzcnt(ref_u32, a32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u32.fill(0xffff_ffff_u32)
-        Track2Wave3Kernels.u32_lzcnt(got_u32, a32, backend: bk)
+        BitShiftKernels.u32_lzcnt(got_u32, a32, backend: bk)
         got_u32.should eq(ref_u32)
       end
-      Track2Wave3Kernels.u32_tzcnt(ref_u32, a32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u32_tzcnt(ref_u32, a32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u32.fill(0xffff_ffff_u32)
-        Track2Wave3Kernels.u32_tzcnt(got_u32, a32, backend: bk)
+        BitShiftKernels.u32_tzcnt(got_u32, a32, backend: bk)
         got_u32.should eq(ref_u32)
       end
-      Track2Wave3Kernels.u32_combo_r3(ref_u32, a32, b32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u32_combo_r3(ref_u32, a32, b32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u32.fill(0xffff_ffff_u32)
-        Track2Wave3Kernels.u32_combo_r3(got_u32, a32, b32, backend: bk)
+        BitShiftKernels.u32_combo_r3(got_u32, a32, b32, backend: bk)
         got_u32.should eq(ref_u32)
       end
 
       ai32 = fill_i32(n)
       ref_i32 = Slice(Int32).new(n, 0_i32)
       got_i32 = Slice(Int32).new(n, 0_i32)
-      Track2Wave3Kernels.i32_lzcnt(ref_i32, ai32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i32_lzcnt(ref_i32, ai32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i32.fill(-1_i32)
-        Track2Wave3Kernels.i32_lzcnt(got_i32, ai32, backend: bk)
+        BitShiftKernels.i32_lzcnt(got_i32, ai32, backend: bk)
         got_i32.should eq(ref_i32)
       end
-      Track2Wave3Kernels.i32_tzcnt(ref_i32, ai32, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i32_tzcnt(ref_i32, ai32, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i32.fill(-1_i32)
-        Track2Wave3Kernels.i32_tzcnt(got_i32, ai32, backend: bk)
+        BitShiftKernels.i32_tzcnt(got_i32, ai32, backend: bk)
         got_i32.should eq(ref_i32)
       end
 
       a64 = fill_u64(n)
       ref_u64 = Slice(UInt64).new(n, 0_u64)
       got_u64 = Slice(UInt64).new(n, 0_u64)
-      Track2Wave3Kernels.u64_lzcnt(ref_u64, a64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u64_lzcnt(ref_u64, a64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u64.fill(0xffff_ffff_ffff_ffff_u64)
-        Track2Wave3Kernels.u64_lzcnt(got_u64, a64, backend: bk)
+        BitShiftKernels.u64_lzcnt(got_u64, a64, backend: bk)
         got_u64.should eq(ref_u64)
       end
-      Track2Wave3Kernels.u64_tzcnt(ref_u64, a64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.u64_tzcnt(ref_u64, a64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_u64.fill(0xffff_ffff_ffff_ffff_u64)
-        Track2Wave3Kernels.u64_tzcnt(got_u64, a64, backend: bk)
+        BitShiftKernels.u64_tzcnt(got_u64, a64, backend: bk)
         got_u64.should eq(ref_u64)
       end
 
       ai64 = fill_i64(n)
       ref_i64 = Slice(Int64).new(n, 0_i64)
       got_i64 = Slice(Int64).new(n, 0_i64)
-      Track2Wave3Kernels.i64_lzcnt(ref_i64, ai64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i64_lzcnt(ref_i64, ai64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i64.fill(-1_i64)
-        Track2Wave3Kernels.i64_lzcnt(got_i64, ai64, backend: bk)
+        BitShiftKernels.i64_lzcnt(got_i64, ai64, backend: bk)
         got_i64.should eq(ref_i64)
       end
-      Track2Wave3Kernels.i64_tzcnt(ref_i64, ai64, backend: SIMD::Backend::Scalar)
+      BitShiftKernels.i64_tzcnt(ref_i64, ai64, backend: SIMD::Backend::Scalar)
       active_backends.each do |bk|
         got_i64.fill(-1_i64)
-        Track2Wave3Kernels.i64_tzcnt(got_i64, ai64, backend: bk)
+        BitShiftKernels.i64_tzcnt(got_i64, ai64, backend: bk)
         got_i64.should eq(ref_i64)
       end
     end
@@ -887,31 +887,31 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
     # lzcnt(0) == W, tzcnt(0) == W, MSB-set values
     u8_in = Bytes[0_u8, 1_u8, 0x80_u8, 0xff_u8]
     u8_out = Bytes.new(4, 0_u8)
-    Track2Wave3Kernels.u8_lzcnt(u8_out, u8_in)
+    BitShiftKernels.u8_lzcnt(u8_out, u8_in)
     u8_out.to_a.should eq([8_u8, 7_u8, 0_u8, 0_u8])
-    Track2Wave3Kernels.u8_tzcnt(u8_out, u8_in)
+    BitShiftKernels.u8_tzcnt(u8_out, u8_in)
     u8_out.to_a.should eq([8_u8, 0_u8, 7_u8, 0_u8])
 
     i64_in = Slice[0_i64, 1_i64, Int64::MIN, Int64::MAX, -1_i64]
     i64_out = Slice(Int64).new(5, 0_i64)
-    Track2Wave3Kernels.i64_lzcnt(i64_out, i64_in)
+    BitShiftKernels.i64_lzcnt(i64_out, i64_in)
     i64_out.to_a.should eq([64_i64, 63_i64, 0_i64, 1_i64, 0_i64])
-    Track2Wave3Kernels.i64_tzcnt(i64_out, i64_in)
+    BitShiftKernels.i64_tzcnt(i64_out, i64_in)
     i64_out.to_a.should eq([64_i64, 0_i64, 63_i64, 0_i64, 0_i64])
 
     # sar_var with negative counts and out-of-range counts saturates to sign bit
     sar_cnt = Slice[0_i64, 1_i64, 63_i64, 64_i64, -1_i64]
     sar_val = Slice[Int64::MIN, Int64::MIN, Int64::MIN, Int64::MIN, Int64::MIN]
-    Track2Wave3Kernels.i64_sar_var(i64_out, sar_val, sar_cnt)
+    BitShiftKernels.i64_sar_var(i64_out, sar_val, sar_cnt)
     i64_out.to_a.should eq([Int64::MIN, Int64::MIN >> 1, -1_i64, -1_i64, -1_i64])
 
     # rotl_var / rotr_var mask counts modulo width
     u16_in = Slice[0x1234_u16, 0x1234_u16, 0x1234_u16, 0x1234_u16]
     u16_cnt = Slice[0_u16, 4_u16, 16_u16, 20_u16]
     u16_out = Slice(UInt16).new(4, 0_u16)
-    Track2Wave3Kernels.u16_rotl_var(u16_out, u16_in, u16_cnt)
+    BitShiftKernels.u16_rotl_var(u16_out, u16_in, u16_cnt)
     u16_out.to_a.should eq([0x1234_u16, 0x2341_u16, 0x1234_u16, 0x2341_u16])
-    Track2Wave3Kernels.u16_rotr_var(u16_out, u16_in, u16_cnt)
+    BitShiftKernels.u16_rotr_var(u16_out, u16_in, u16_cnt)
     u16_out.to_a.should eq([0x1234_u16, 0x4123_u16, 0x1234_u16, 0x4123_u16])
   end
 
@@ -921,21 +921,21 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
         a32 = fill_u32(73)
         ref32 = Slice(UInt32).new(73, 0_u32)
         got32 = Slice(UInt32).new(73, 0_u32)
-        Track2Wave3Kernels.u32_lzcnt(ref32, a32, backend: SIMD::Backend::Scalar)
-        Track2Wave3Kernels.direct_avx512_u32_lzcnt_nocd(got32, a32)
+        BitShiftKernels.u32_lzcnt(ref32, a32, backend: SIMD::Backend::Scalar)
+        BitShiftKernels.direct_avx512_u32_lzcnt_nocd(got32, a32)
         got32.should eq(ref32)
         if SIMD::CPU.avx512_cd?
           got32.fill(0_u32)
-          Track2Wave3Kernels.direct_avx512_u32_lzcnt_cd(got32, a32)
+          BitShiftKernels.direct_avx512_u32_lzcnt_cd(got32, a32)
           got32.should eq(ref32)
         end
 
         a64 = fill_u64(73)
         ref64 = Slice(UInt64).new(73, 0_u64)
         got64 = Slice(UInt64).new(73, 0_u64)
-        Track2Wave3Kernels.u64_lzcnt(ref64, a64, backend: SIMD::Backend::Scalar)
+        BitShiftKernels.u64_lzcnt(ref64, a64, backend: SIMD::Backend::Scalar)
         if SIMD::CPU.avx512_cd?
-          Track2Wave3Kernels.direct_avx512_u64_lzcnt_cd(got64, a64)
+          BitShiftKernels.direct_avx512_u64_lzcnt_cd(got64, a64)
           got64.should eq(ref64)
         end
 
@@ -949,11 +949,11 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
           rotl ^ rotr
         end
         got16_no = Slice(UInt16).new(73, 0_u16)
-        Track2Wave3Kernels.direct_avx512_u16_rot_novbmi2(got16_no, a16, b16)
+        BitShiftKernels.direct_avx512_u16_rot_novbmi2(got16_no, a16, b16)
         got16_no.should eq(ref16)
         if SIMD::CPU.avx512_vbmi2?
           got16_yes = Slice(UInt16).new(73, 0_u16)
-          Track2Wave3Kernels.direct_avx512_u16_rot_vbmi2(got16_yes, a16, b16)
+          BitShiftKernels.direct_avx512_u16_rot_vbmi2(got16_yes, a16, b16)
           got16_yes.should eq(ref16)
         end
       end
@@ -962,24 +962,24 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
         a8 = fill_u8(67)
         ref8 = Bytes.new(67, 0_u8)
         got8 = Bytes.new(67, 0_u8)
-        Track2Wave3Kernels.u8_lzcnt(ref8, a8, backend: SIMD::Backend::Scalar)
-        Track2Wave3Kernels.direct_sse2_u8_lzcnt(got8, a8)
+        BitShiftKernels.u8_lzcnt(ref8, a8, backend: SIMD::Backend::Scalar)
+        BitShiftKernels.direct_sse2_u8_lzcnt(got8, a8)
         got8.should eq(ref8)
         if SIMD::CPU.sse41?
           got8.fill(0_u8)
-          Track2Wave3Kernels.direct_sse41_u8_lzcnt(got8, a8)
+          BitShiftKernels.direct_sse41_u8_lzcnt(got8, a8)
           got8.should eq(ref8)
         end
 
         a64 = fill_u64(37)
         ref64 = Slice(UInt64).new(37, 0_u64)
         got64 = Slice(UInt64).new(37, 0_u64)
-        Track2Wave3Kernels.u64_tzcnt(ref64, a64, backend: SIMD::Backend::Scalar)
-        Track2Wave3Kernels.direct_sse2_u64_tzcnt(got64, a64)
+        BitShiftKernels.u64_tzcnt(ref64, a64, backend: SIMD::Backend::Scalar)
+        BitShiftKernels.direct_sse2_u64_tzcnt(got64, a64)
         got64.should eq(ref64)
         if SIMD::CPU.sse41?
           got64.fill(0_u64)
-          Track2Wave3Kernels.direct_sse41_u64_tzcnt(got64, a64)
+          BitShiftKernels.direct_sse41_u64_tzcnt(got64, a64)
           got64.should eq(ref64)
         end
       end
@@ -990,7 +990,7 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
       isa_sym = {% if flag?(:aarch64) %} ":neon" {% else %} ":avx2" {% end %}
 
-      code, out = Track2Wave3Probe.compile_fail("u8_shl_var", <<-CR)
+      code, out = BitShiftProbe.compile_fail("u8_shl_var", <<-CR)
         module P
           SIMD::KernelCompiler.compile :k, #{isa_sym}, params: {dst: Bytes, input: Bytes, src_b: Bytes}, element_type: UInt8 do
             store(:dst, shl_var(load(:input), load(:src_b)))
@@ -1000,7 +1000,7 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       code.should_not eq(0)
       out.should contain("shl_var requires a 16-, 32- or 64-bit element_type")
 
-      code, out = Track2Wave3Probe.compile_fail("i32_shr_var", <<-CR)
+      code, out = BitShiftProbe.compile_fail("i32_shr_var", <<-CR)
         module P
           SIMD::KernelCompiler.compile :k, #{isa_sym}, params: {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32)}, element_type: Int32 do
             store(:dst, shr_var(load(:input), load(:src_b)))
@@ -1010,7 +1010,7 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       code.should_not eq(0)
       out.should contain("shr_var requires UInt16, UInt32 or UInt64 element_type")
 
-      code, out = Track2Wave3Probe.compile_fail("u32_sar_var", <<-CR)
+      code, out = BitShiftProbe.compile_fail("u32_sar_var", <<-CR)
         module P
           SIMD::KernelCompiler.compile :k, #{isa_sym}, params: {dst: Slice(UInt32), input: Slice(UInt32), src_b: Slice(UInt32)}, element_type: UInt32 do
             store(:dst, sar_var(load(:input), load(:src_b)))
@@ -1020,7 +1020,7 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       code.should_not eq(0)
       out.should contain("sar_var requires Int16, Int32 or Int64 element_type")
 
-      code, out = Track2Wave3Probe.compile_fail("u8_rotl_const", <<-CR)
+      code, out = BitShiftProbe.compile_fail("u8_rotl_const", <<-CR)
         module P
           SIMD::KernelCompiler.compile :k, #{isa_sym}, params: {dst: Bytes, input: Bytes}, element_type: UInt8 do
             store(:dst, rotl_const(load(:input), 3))
@@ -1031,7 +1031,7 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
       out.should contain("rotl_const requires a 16-, 32- or 64-bit element_type")
 
       {% if flag?(:x86_64) %}
-        code, out = Track2Wave3Probe.compile_fail("sse2_shl_var", <<-CR)
+        code, out = BitShiftProbe.compile_fail("sse2_shl_var", <<-CR)
           module P
             SIMD::KernelCompiler.compile :k, :sse2, params: {dst: Slice(UInt32), input: Slice(UInt32), src_b: Slice(UInt32)}, element_type: UInt32 do
               store(:dst, shl_var(load(:input), load(:src_b)))
@@ -1041,7 +1041,7 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
         code.should_not eq(0)
         out.should contain("shl_var requires :avx2, :avx512 or :neon")
 
-        code, out = Track2Wave3Probe.compile_fail("cd_16bit", <<-CR)
+        code, out = BitShiftProbe.compile_fail("cd_16bit", <<-CR)
           module P
             SIMD::KernelCompiler.compile :k, :avx512, params: {dst: Slice(UInt16), input: Slice(UInt16)}, element_type: UInt16, cd: true do
               store(:dst, lzcnt(load(:input)))
@@ -1051,7 +1051,7 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
         code.should_not eq(0)
         out.should contain("cd: true needs :avx512 and a 32- or 64-bit lzcnt graph")
 
-        code, out = Track2Wave3Probe.compile_fail("vbmi2_32bit", <<-CR)
+        code, out = BitShiftProbe.compile_fail("vbmi2_32bit", <<-CR)
           module P
             SIMD::KernelCompiler.compile :k, :avx512, params: {dst: Slice(UInt32), input: Slice(UInt32), src_b: Slice(UInt32)}, element_type: UInt32, vbmi2: true do
               store(:dst, rotl_var(load(:input), load(:src_b)))
@@ -1061,7 +1061,7 @@ describe "variable shifts, rotates, lzcnt, tzcnt" do
         code.should_not eq(0)
         out.should contain("vbmi2: true needs :avx512 and a 16-bit rotate graph")
 
-        code, out = Track2Wave3Probe.compile_fail("vpopcnt_no_pop", <<-CR)
+        code, out = BitShiftProbe.compile_fail("vpopcnt_no_pop", <<-CR)
           module P
             SIMD::KernelCompiler.compile :k, :avx512, params: {dst: Slice(UInt32), input: Slice(UInt32)}, element_type: UInt32, vpopcnt: true do
               store(:dst, add_wrap(load(:input), 1))

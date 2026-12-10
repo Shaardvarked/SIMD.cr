@@ -5,7 +5,7 @@ require "./spec_helper"
 # synthetic x86-64 and AArch64 feature masks on any host architecture.
 module SIMD::CPU
   # :nodoc:
-  def self._track4_spec_apply_disabled(detected : Feature, setting : String?) : Feature
+  def self._numeric_spec_apply_disabled(detected : Feature, setting : String?) : Feature
     apply_disabled(detected, setting)
   end
 end
@@ -200,14 +200,14 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
 
   it "handles F16C, FP16 and BF16 tokens and cascading rules in apply_disabled" do
     # Empty or nil setting leaves features unchanged.
-    SIMD::CPU._track4_spec_apply_disabled(all_x86, nil).should eq(all_x86)
-    SIMD::CPU._track4_spec_apply_disabled(all_x86, "").should eq(all_x86)
-    SIMD::CPU._track4_spec_apply_disabled(all_x86, " , ").should eq(all_x86)
-    SIMD::CPU._track4_spec_apply_disabled(all_arm64, nil).should eq(all_arm64)
+    SIMD::CPU._numeric_spec_apply_disabled(all_x86, nil).should eq(all_x86)
+    SIMD::CPU._numeric_spec_apply_disabled(all_x86, "").should eq(all_x86)
+    SIMD::CPU._numeric_spec_apply_disabled(all_x86, " , ").should eq(all_x86)
+    SIMD::CPU._numeric_spec_apply_disabled(all_arm64, nil).should eq(all_arm64)
 
     # Disabling f16c clears only F16C.
     {"f16c", " F16C "}.each do |token|
-      res = SIMD::CPU._track4_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._numeric_spec_apply_disabled(all_x86, token)
       res.f16c?.should be_false
       res.avx512_bf16?.should be_true
       res.avx512_fp16?.should be_true
@@ -218,7 +218,7 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
 
     # Disabling avx512bf16 / avx512_bf16 clears only AVX512BF16.
     {"avx512bf16", "avx512_bf16", " AVX512BF16 ", " Avx512_Bf16 "}.each do |token|
-      res = SIMD::CPU._track4_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._numeric_spec_apply_disabled(all_x86, token)
       res.avx512_bf16?.should be_false
       res.avx512_fp16?.should be_true
       res.f16c?.should be_true
@@ -228,7 +228,7 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
 
     # Disabling avx512fp16 / avx512_fp16 clears only AVX512FP16.
     {"avx512fp16", "avx512_fp16", " AVX512FP16 ", " Avx512_Fp16 "}.each do |token|
-      res = SIMD::CPU._track4_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._numeric_spec_apply_disabled(all_x86, token)
       res.avx512_fp16?.should be_false
       res.avx512_bf16?.should be_true
       res.f16c?.should be_true
@@ -238,34 +238,34 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
 
     # Disabling arm_fp16 clears only FP16 on ARM64 (and leaves AVX512FP16 untouched).
     {"arm_fp16", " ARM_FP16 "}.each do |token|
-      arm_res = SIMD::CPU._track4_spec_apply_disabled(all_arm64, token)
+      arm_res = SIMD::CPU._numeric_spec_apply_disabled(all_arm64, token)
       arm_res.fp16?.should be_false
       arm_res.bf16?.should be_true
       arm_res.neon?.should be_true
 
-      x86_res = SIMD::CPU._track4_spec_apply_disabled(all_x86, token)
+      x86_res = SIMD::CPU._numeric_spec_apply_disabled(all_x86, token)
       x86_res.avx512_fp16?.should be_true
     end
 
     # Disabling arm_bf16 clears only BF16 on ARM64 (and leaves AVX512BF16 untouched).
     {"arm_bf16", " ARM_BF16 "}.each do |token|
-      arm_res = SIMD::CPU._track4_spec_apply_disabled(all_arm64, token)
+      arm_res = SIMD::CPU._numeric_spec_apply_disabled(all_arm64, token)
       arm_res.bf16?.should be_false
       arm_res.fp16?.should be_true
       arm_res.neon?.should be_true
 
-      x86_res = SIMD::CPU._track4_spec_apply_disabled(all_x86, token)
+      x86_res = SIMD::CPU._numeric_spec_apply_disabled(all_x86, token)
       x86_res.avx512_bf16?.should be_true
     end
 
     # Cross-arch alias "fp16" clears both AVX512FP16 and FP16, preserving F16C and BF16.
     {"fp16", " FP16 "}.each do |token|
-      x86_res = SIMD::CPU._track4_spec_apply_disabled(all_x86, token)
+      x86_res = SIMD::CPU._numeric_spec_apply_disabled(all_x86, token)
       x86_res.avx512_fp16?.should be_false
       x86_res.avx512_bf16?.should be_true
       x86_res.f16c?.should be_true
 
-      arm_res = SIMD::CPU._track4_spec_apply_disabled(all_arm64, token)
+      arm_res = SIMD::CPU._numeric_spec_apply_disabled(all_arm64, token)
       arm_res.fp16?.should be_false
       arm_res.bf16?.should be_true
       arm_res.neon?.should be_true
@@ -273,12 +273,12 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
 
     # Cross-arch alias "bf16" clears both AVX512BF16 and BF16, preserving FP16 and F16C.
     {"bf16", " BF16 "}.each do |token|
-      x86_res = SIMD::CPU._track4_spec_apply_disabled(all_x86, token)
+      x86_res = SIMD::CPU._numeric_spec_apply_disabled(all_x86, token)
       x86_res.avx512_bf16?.should be_false
       x86_res.avx512_fp16?.should be_true
       x86_res.f16c?.should be_true
 
-      arm_res = SIMD::CPU._track4_spec_apply_disabled(all_arm64, token)
+      arm_res = SIMD::CPU._numeric_spec_apply_disabled(all_arm64, token)
       arm_res.bf16?.should be_false
       arm_res.fp16?.should be_true
       arm_res.neon?.should be_true
@@ -286,7 +286,7 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
 
     # Extended AVX512POPCNT aliases clear AVX512POPCNT without clearing AVX512 or the F16C, FP16 and BF16 flags.
     {"avx512vpopcntdq", "avx512_vpopcntdq", "avx512bitalg", "avx512_bitalg", " AVX512VPOPCNTDQ "}.each do |token|
-      res = SIMD::CPU._track4_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._numeric_spec_apply_disabled(all_x86, token)
       res.avx512_popcnt?.should be_false
       res.avx512?.should be_true
       res.avx512_bf16?.should be_true
@@ -296,7 +296,7 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
 
     # Disabling avx512 / avx512f cascades to AVX512BF16 and AVX512FP16, preserving F16C and AVX2.
     {"avx512", "avx512f"}.each do |token|
-      res = SIMD::CPU._track4_spec_apply_disabled(all_x86, token)
+      res = SIMD::CPU._numeric_spec_apply_disabled(all_x86, token)
       res.avx512?.should be_false
       res.avx512_bf16?.should be_false
       res.avx512_fp16?.should be_false
@@ -305,7 +305,7 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
     end
 
     # Disabling fma cascades to AVX512BF16 and AVX512FP16, preserving F16C and AVX2.
-    no_fma = SIMD::CPU._track4_spec_apply_disabled(all_x86, "fma")
+    no_fma = SIMD::CPU._numeric_spec_apply_disabled(all_x86, "fma")
     no_fma.fma?.should be_false
     no_fma.avx512?.should be_false
     no_fma.avx512_bf16?.should be_false
@@ -314,7 +314,7 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
     no_fma.f16c?.should be_true
 
     # Disabling avx2 cascades to AVX512BF16 and AVX512FP16, while preserving F16C (128-bit VEX F16C exists without AVX2).
-    no_avx2 = SIMD::CPU._track4_spec_apply_disabled(all_x86, "avx2")
+    no_avx2 = SIMD::CPU._numeric_spec_apply_disabled(all_x86, "avx2")
     no_avx2.avx2?.should be_false
     no_avx2.avx512?.should be_false
     no_avx2.avx512_bf16?.should be_false
@@ -323,7 +323,7 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
     no_avx2.sse2?.should be_true
 
     # Disabling sse2 cascades to F16C, AVX512BF16, and AVX512FP16, preserving POPCNT and BMI2.
-    no_sse2 = SIMD::CPU._track4_spec_apply_disabled(all_x86, "sse2")
+    no_sse2 = SIMD::CPU._numeric_spec_apply_disabled(all_x86, "sse2")
     no_sse2.sse2?.should be_false
     no_sse2.f16c?.should be_false
     no_sse2.avx512_bf16?.should be_false
@@ -332,7 +332,7 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
     no_sse2.bmi2?.should be_true
 
     # Disabling neon cascades to FP16 and BF16.
-    no_neon = SIMD::CPU._track4_spec_apply_disabled(all_arm64, "neon")
+    no_neon = SIMD::CPU._numeric_spec_apply_disabled(all_arm64, "neon")
     no_neon.neon?.should be_false
     no_neon.fp16?.should be_false
     no_neon.bf16?.should be_false
@@ -343,16 +343,16 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
     no_neon.sve2?.should be_false
 
     # "all" clears every bit on both architectures.
-    SIMD::CPU._track4_spec_apply_disabled(all_x86, "all").should eq(SIMD::CPU::Feature::None)
-    SIMD::CPU._track4_spec_apply_disabled(all_arm64, "all").should eq(SIMD::CPU::Feature::None)
+    SIMD::CPU._numeric_spec_apply_disabled(all_x86, "all").should eq(SIMD::CPU::Feature::None)
+    SIMD::CPU._numeric_spec_apply_disabled(all_arm64, "all").should eq(SIMD::CPU::Feature::None)
 
     # Disabling never enables undetected features.
     sse2_only = SIMD::CPU::Feature::SSE2
-    SIMD::CPU._track4_spec_apply_disabled(sse2_only, "f16c,avx512bf16,avx512fp16,arm_fp16,arm_bf16,fp16,bf16").should eq(SIMD::CPU::Feature::SSE2)
+    SIMD::CPU._numeric_spec_apply_disabled(sse2_only, "f16c,avx512bf16,avx512fp16,arm_fp16,arm_bf16,fp16,bf16").should eq(SIMD::CPU::Feature::SSE2)
 
     # Unknown tokens raise ArgumentError.
     expect_raises(ArgumentError, /unknown SIMD_DISABLE_FEATURES entry/) do
-      SIMD::CPU._track4_spec_apply_disabled(all_x86, "f16c_bogus")
+      SIMD::CPU._numeric_spec_apply_disabled(all_x86, "f16c_bogus")
     end
   end
 
@@ -361,8 +361,8 @@ describe "SIMD::CPU F16C, AVX512BF16, AVX512FP16, FP16 and BF16 features" do
       repo_root = File.expand_path("..", __DIR__)
       src_path = File.join(repo_root, "src")
       tmp_dir = ENV["TMPDIR"]? || Dir.tempdir
-      probe_src = File.join(tmp_dir, "track4_cpu_probe_#{Process.pid}.cr")
-      probe_bin = File.join(tmp_dir, "track4_cpu_probe_#{Process.pid}")
+      probe_src = File.join(tmp_dir, "numeric_cpu_probe_#{Process.pid}.cr")
+      probe_bin = File.join(tmp_dir, "numeric_cpu_probe_#{Process.pid}")
 
       cp_io = IO::Memory.new
       Process.run("crystal", ["env", "CRYSTAL_PATH"], output: cp_io)

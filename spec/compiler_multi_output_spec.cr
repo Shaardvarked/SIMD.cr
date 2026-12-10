@@ -12,7 +12,7 @@ require "./support/canary_buffers"
 # values, and must not write past any destination. zmm0-zmm31 and k1-k7
 # (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) are set to all-ones
 # before each AVX2 or AVX-512 call.
-module R65Kernels
+module MultiKernels
   macro g(name, params, element_type, sse2 = true, &block)
     {% for isa in (sse2 ? [:sse2, :sse41, :avx2, :avx512] : [:sse41, :avx2, :avx512]) %}
       SIMD::KernelCompiler.compile :{{name.id}}_{{isa.id}}, {{isa}}, params: {{params}}, element_type: {{element_type}} do
@@ -95,7 +95,7 @@ module R65Kernels
 end
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r65_sumdiff, params: {dst: Slice(UInt16), dst_diff: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16 do
+  SIMD::KernelCompiler.compile_family :multi_sumdiff, params: {dst: Slice(UInt16), dst_diff: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16 do
     a = load(:input)
     b = load(:src_b)
     s = add_wrap(a, b)
@@ -103,7 +103,7 @@ module SIMD::X86::GeneratedFamily
     store(:dst, s)
     store(:dst_diff, d)
   end
-  SIMD::KernelCompiler.compile_family :r65_split, params: {dst: Slice(UInt16), dst_lo: Bytes, input: Bytes, src_b: Bytes}, element_type: UInt16 do
+  SIMD::KernelCompiler.compile_family :multi_split, params: {dst: Slice(UInt16), dst_lo: Bytes, input: Bytes, src_b: Bytes}, element_type: UInt16 do
     a = load(:input)
     b = load(:src_b)
     c = mul_wrap(a, b)
@@ -111,7 +111,7 @@ module SIMD::X86::GeneratedFamily
     store(:dst, c)
     store_trunc(:dst_lo, d)
   end
-  SIMD::KernelCompiler.compile_family :r65_nsum, params: {dst: Slice(Int16), dst_b: Slice(Int8), input: Slice(Int32)}, element_type: Int32 do
+  SIMD::KernelCompiler.compile_family :multi_nsum, params: {dst: Slice(Int16), dst_b: Slice(Int8), input: Slice(Int32)}, element_type: Int32 do
     a = load(:input)
     store_sat(:dst, a)
     store_trunc(:dst_b, a)
@@ -119,7 +119,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-module R65
+module MultiSpec
   PAD     = 80
   LENGTHS = (0..300).to_a + [511, 512, 513, 1023, 4097]
 
@@ -160,28 +160,28 @@ end
 private macro multi(name, dests, sources, sse2 = true)
   it "{{name.id}} matches the scalar projection in every destination and writes nothing past them" do
     rng = Random.new(65)
-    R65::LENGTHS.each do |n|
+    MultiSpec::LENGTHS.each do |n|
       {0, 1, 3}.each do |off|
         (0..4).each do |kind|
           {% for t, i in sources %}
-            s{{i}} = R65.buf({{t}}, kind == 3 && {{i}} == 1 ? 0 : kind, n, off, rng, {{i}}.odd?)
+            s{{i}} = MultiSpec.buf({{t}}, kind == 3 && {{i}} == 1 ? 0 : kind, n, off, rng, {{i}}.odd?)
           {% end %}
           {% for t, i in dests %}
-            w{{i}} = R65.dest({{t}}, n, {{i * 13 + 5}})
+            w{{i}} = MultiSpec.dest({{t}}, n, {{i * 13 + 5}})
           {% end %}
-          want = R65Kernels.{{name.id}}_ref({% for t, i in dests %}w{{i}}[0, n], {% end %}{% for t, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
-          R65.isas({{sse2}}).each do |isa|
+          want = MultiKernels.{{name.id}}_ref({% for t, i in dests %}w{{i}}[0, n], {% end %}{% for t, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
+          MultiSpec.isas({{sse2}}).each do |isa|
             {% for t, i in dests %}
-              g{{i}} = R65.dest({{t}}, n, {{i * 13 + 5}})
+              g{{i}} = MultiSpec.dest({{t}}, n, {{i * 13 + 5}})
             {% end %}
             SIMDTestSupport.poison_for_cpu unless isa == "sse2"
             got = case isa
                   {% for isa in %w(sse2 sse41 avx2 avx512) %}
                     {% unless isa == "sse2" && !sse2 %}
-                      when {{isa}} then R65Kernels.{{name.id}}_{{isa.id}}({% for t, i in dests %}g{{i}}[0, n], {% end %}{% for t, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
+                      when {{isa}} then MultiKernels.{{name.id}}_{{isa.id}}({% for t, i in dests %}g{{i}}[0, n], {% end %}{% for t, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
                     {% end %}
                   {% end %}
-                  else R65Kernels.{{name.id}}_avx512m({% for t, i in dests %}g{{i}}[0, n], {% end %}{% for t, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
+                  else MultiKernels.{{name.id}}_avx512m({% for t, i in dests %}g{{i}}[0, n], {% end %}{% for t, i in sources %}{{",".id if i > 0}}s{{i}}{% end %})
                   end
             got.should eq(want), "{{name.id}} result #{isa} n=#{n} off=#{off} kind=#{kind}"
             {% for t, i in dests %}
@@ -209,7 +209,7 @@ end
       b = Slice[2_u16, 1_u16, 400_u16]
       s = Slice(UInt16).new(3)
       d = Slice(UInt16).new(3)
-      R65Kernels.two_sse2(s, d, a, b)
+      MultiKernels.two_sse2(s, d, a, b)
       s.should eq(Slice[3_u16, 0_u16, 700_u16])
       d.should eq(Slice[65535_u16, 65534_u16, 65436_u16])
     end
@@ -224,27 +224,27 @@ describe "multiple-output families" do
     backends << SIMD::Backend::AVX2 if SIMD::CPU.supported?(SIMD::Backend::AVX2)
     gen = SIMD::X86::GeneratedFamily
     ((0..200).to_a + [1000, 4097, 70000]).each do |n|
-      u16a = R65.buf(UInt16, n.odd? ? 3 : 0, n, 1, rng, true)
-      u16b = R65.buf(UInt16, 0, n, 0, rng, false)
-      u8a = R65.buf(UInt8, 0, n, 2, rng, true)
-      u8b = R65.buf(UInt8, n.even? ? 3 : 0, n, 0, rng, false)
-      i32 = R65.buf(Int32, n % 3 == 0 ? 3 : 0, n, 1, rng, true)
+      u16a = MultiSpec.buf(UInt16, n.odd? ? 3 : 0, n, 1, rng, true)
+      u16b = MultiSpec.buf(UInt16, 0, n, 0, rng, false)
+      u8a = MultiSpec.buf(UInt8, 0, n, 2, rng, true)
+      u8b = MultiSpec.buf(UInt8, n.even? ? 3 : 0, n, 0, rng, false)
+      i32 = MultiSpec.buf(Int32, n % 3 == 0 ? 3 : 0, n, 1, rng, true)
       ws = Slice(UInt16).new(n); wd = Slice(UInt16).new(n)
-      gen.r65_sumdiff(ws, wd, u16a, u16b, backend: SIMD::Backend::Scalar)
+      gen.multi_sumdiff(ws, wd, u16a, u16b, backend: SIMD::Backend::Scalar)
       ww = Slice(UInt16).new(n); wl = Bytes.new(n)
-      gen.r65_split(ww, wl, u8a, u8b, backend: SIMD::Backend::Scalar)
+      gen.multi_split(ww, wl, u8a, u8b, backend: SIMD::Backend::Scalar)
       wn = Slice(Int16).new(n); wb = Slice(Int8).new(n)
-      wsum = gen.r65_nsum(wn, wb, i32, backend: SIMD::Backend::Scalar)
+      wsum = gen.multi_nsum(wn, wb, i32, backend: SIMD::Backend::Scalar)
       backends.each do |be|
         SIMDTestSupport.poison_for_cpu
         gs = Slice(UInt16).new(n); gd = Slice(UInt16).new(n)
-        gen.r65_sumdiff(gs, gd, u16a, u16b, backend: be)
+        gen.multi_sumdiff(gs, gd, u16a, u16b, backend: be)
         {gs, gd}.should eq({ws, wd}), "sumdiff #{be} n=#{n}"
         gw = Slice(UInt16).new(n); gl = Bytes.new(n)
-        gen.r65_split(gw, gl, u8a, u8b, backend: be)
+        gen.multi_split(gw, gl, u8a, u8b, backend: be)
         {gw, gl}.should eq({ww, wl}), "split #{be} n=#{n}"
         gn = Slice(Int16).new(n); gb = Slice(Int8).new(n)
-        gen.r65_nsum(gn, gb, i32, backend: be).should eq(wsum), "nsum sum #{be} n=#{n}"
+        gen.multi_nsum(gn, gb, i32, backend: be).should eq(wsum), "nsum sum #{be} n=#{n}"
         {gn, gb}.should eq({wn, wb}), "nsum #{be} n=#{n}"
       end
     end
@@ -260,7 +260,7 @@ describe "multiple-output families" do
       want_d = Slice(UInt16).new(n) { |i| a[i] &- b[i] }
       [SIMD::Backend::Auto, SIMD::Backend::Scalar].each do |be|
         x = a.dup; y = b.dup
-        gen.r65_sumdiff(x, y, x, y, backend: be)
+        gen.multi_sumdiff(x, y, x, y, backend: be)
         {x, y}.should eq({want_s, want_d}), "in place #{be} n=#{n}"
       end
     end
@@ -271,15 +271,15 @@ describe "multiple-output families" do
     a = Slice(UInt16).new(16)
     b = Slice(UInt16).new(16)
     shared = Slice(UInt16).new(16)
-    expect_raises(ArgumentError, /destinations overlap/) { gen.r65_sumdiff(shared, shared, a, b) }
+    expect_raises(ArgumentError, /destinations overlap/) { gen.multi_sumdiff(shared, shared, a, b) }
     big = Slice(UInt16).new(24)
-    expect_raises(ArgumentError, /destinations overlap/) { gen.r65_sumdiff(big[0, 16], big[8, 16], a, b) }
-    expect_raises(ArgumentError, /partial overlap/) { gen.r65_sumdiff(big[0, 16], Slice(UInt16).new(16), big[4, 16], b) }
-    expect_raises(ArgumentError, /destination length mismatch/) { gen.r65_sumdiff(Slice(UInt16).new(16), Slice(UInt16).new(15), a, b) }
-    expect_raises(ArgumentError, /read-only/) { gen.r65_sumdiff(Slice(UInt16).new(16), Slice(UInt16).new(16, read_only: true), a, b) }
+    expect_raises(ArgumentError, /destinations overlap/) { gen.multi_sumdiff(big[0, 16], big[8, 16], a, b) }
+    expect_raises(ArgumentError, /partial overlap/) { gen.multi_sumdiff(big[0, 16], Slice(UInt16).new(16), big[4, 16], b) }
+    expect_raises(ArgumentError, /destination length mismatch/) { gen.multi_sumdiff(Slice(UInt16).new(16), Slice(UInt16).new(15), a, b) }
+    expect_raises(ArgumentError, /read-only/) { gen.multi_sumdiff(Slice(UInt16).new(16), Slice(UInt16).new(16, read_only: true), a, b) }
     wide = Slice(UInt16).new(16)
     expect_raises(ArgumentError, /another element size/) do
-      gen.r65_split(wide, Bytes.new(16), wide.to_unsafe_bytes[0, 16], Bytes.new(16))
+      gen.multi_split(wide, Bytes.new(16), wide.to_unsafe_bytes[0, 16], Bytes.new(16))
     end
   end
 end

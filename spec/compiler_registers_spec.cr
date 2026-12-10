@@ -11,7 +11,7 @@ require "./support/register_poison"
 # into buffers whose elements past the end would change the result, each
 # kernel run after zmm0-zmm31 and k1-k7 are set to all-ones. A store must
 # leave the bytes past the end of its destination untouched.
-module R53Kernels
+module RegsKernels
   macro g(name, type, terminal, tail = true)
     {% slice = type.stringify == "UInt8" ? "Bytes" : "Slice(#{type})" %}
     {% params = (terminal == :store ? "{dst: #{slice.id}, " : "{") + "input: #{slice.id}, src_b: #{slice.id}}" %}
@@ -51,15 +51,15 @@ module R53Kernels
                  {UInt32, "u32", [:widen, :wrap, :max, :count, :store]},
                  {Int32, "i32", [:widen, :wrap, :min, :count, :store]}] %}
     {% for term in t[2] %}
-      g :r53_{{term.id}}_{{t[1].id}}, {{t[0]}}, {{term}}
+      g :regs_{{term.id}}_{{t[1].id}}, {{t[0]}}, {{term}}
     {% end %}
-    g :r53_widen_{{t[1].id}}_n, {{t[0]}}, :widen, false
-      g :r53_store_{{t[1].id}}_n, {{t[0]}}, :store, false
+    g :regs_widen_{{t[1].id}}_n, {{t[0]}}, :widen, false
+      g :regs_store_{{t[1].id}}_n, {{t[0]}}, :store, false
     {% end %}
   {% end %}
 end
 
-module R53
+module RegsSpec
   PAD     = 40
   LENGTHS = (0..200).to_a + [255, 256, 257, 1023, 4097]
 
@@ -109,18 +109,18 @@ end
     it "matches the per-element oracle for every terminal, length and offset" do
       next unless SIMD::CPU.avx512?
       rng = Random.new(53)
-      R53::LENGTHS.each do |n|
+      RegsSpec::LENGTHS.each do |n|
         4.times do |kind|
           {0, 1}.each do |off|
-            a, b = R53.views({{type}}, n, kind, off, rng)
-            pairs = (0...n).map { |i| R53.values(a[i], b[i]) }
+            a, b = RegsSpec.views({{type}}, n, kind, off, rng)
+            pairs = (0...n).map { |i| RegsSpec.values(a[i], b[i]) }
             {% for term in t[3] %}
               {% if term == :store %}
                 {% for suffix in ["", "_n"] %}
-                  buffer = Slice({{type}}).new(n + R53::PAD) { |i| {{type}}.new!(i &* 37 &+ 11) }
+                  buffer = Slice({{type}}).new(n + RegsSpec::PAD) { |i| {{type}}.new!(i &* 37 &+ 11) }
                   before = buffer.dup
                   SIMDTestSupport.poison_zmm
-                  R53Kernels.r53_store_{{tag.id}}{{suffix.id}}(buffer[0, n], a, b)
+                  RegsKernels.regs_store_{{tag.id}}{{suffix.id}}(buffer[0, n], a, b)
                   n.times { |i| buffer[i].should eq(pairs[i][0]) }
                   (n...buffer.size).each { |i| buffer[i].should eq(before[i]) }
                 {% end %}
@@ -139,10 +139,10 @@ end
                   want = (0...n).count { |i| pairs[i][0] < a[i] }
                 {% end %}
                 SIMDTestSupport.poison_zmm
-                R53Kernels.r53_{{term.id}}_{{tag.id}}(a, b).should eq(want)
+                RegsKernels.regs_{{term.id}}_{{tag.id}}(a, b).should eq(want)
                 {% if term == :widen %}
                   SIMDTestSupport.poison_zmm
-                  R53Kernels.r53_widen_{{tag.id}}_n(a, b).should eq(want)
+                  RegsKernels.regs_widen_{{tag.id}}_n(a, b).should eq(want)
                 {% end %}
               {% end %}
             {% end %}

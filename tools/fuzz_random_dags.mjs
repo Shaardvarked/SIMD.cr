@@ -137,8 +137,8 @@ function formatNestedFma(r, a, b, c) {
   return `${r} = ${c} - (${a} * ${b})`;
 }
 
-let wave3Cycle = 0;
-const WAVE3_CYCLE_BUNDLES = [
+let bitShiftCycle = 0;
+const BIT_SHIFT_CYCLE_BUNDLES = [
   {signed: false, bits: 16, ops: ['shl_var', 'shr_var', 'rotl_var', 'rotr_var', 'rotl_const', 'rotr_const', 'lzcnt', 'tzcnt'], forceVbmi2: true},
   {signed: true, bits: 32, ops: ['sar_var', 'shl_var', 'rotl_var', 'rotr_var', 'rotl_const', 'rotr_const', 'lzcnt', 'tzcnt'], forceCd: true},
   {signed: true, bits: 64, ops: ['sar_var', 'rotl_var', 'rotr_var', 'rotl_const', 'rotr_const', 'lzcnt', 'tzcnt'], forceCd: true},
@@ -147,22 +147,22 @@ const WAVE3_CYCLE_BUNDLES = [
 
 function generateIntGraph(idx, opts = {}) {
   const name = `r${pad2(idx)}`;
-  let wave3Spec = null;
-  if (opts.forceWave3) {
-    wave3Spec = typeof opts.forceWave3 === 'object'
-      ? opts.forceWave3
-      : WAVE3_CYCLE_BUNDLES[wave3Cycle++ % WAVE3_CYCLE_BUNDLES.length];
+  let bitShiftSpec = null;
+  if (opts.forceBitShift) {
+    bitShiftSpec = typeof opts.forceBitShift === 'object'
+      ? opts.forceBitShift
+      : BIT_SHIFT_CYCLE_BUNDLES[bitShiftCycle++ % BIT_SHIFT_CYCLE_BUNDLES.length];
   }
   const t = (opts.forceLookup64Vbmi || opts.forceMinmaxBetween)
     ? INT_TYPES[0]
     : (opts.forceInt64
       ? rng.pick(INT_TYPES.filter((x) => x.bits === 64))
-      : (wave3Spec
+      : (bitShiftSpec
         ? rng.pick(INT_TYPES.filter((x) =>
-          (wave3Spec.bits !== undefined ? x.bits === wave3Spec.bits : x.bits >= 16) &&
-          (wave3Spec.signed !== undefined ? x.signed === wave3Spec.signed : true)))
+          (bitShiftSpec.bits !== undefined ? x.bits === bitShiftSpec.bits : x.bits >= 16) &&
+          (bitShiftSpec.signed !== undefined ? x.signed === bitShiftSpec.signed : true)))
         : rng.pick(INT_TYPES)));
-  const numSources = opts.forceLookup64Vbmi ? rng.int(1, 2) : (opts.forceWave3 ? Math.max(2, rng.int(2, 3)) : rng.int(1, 3));
+  const numSources = opts.forceLookup64Vbmi ? rng.int(1, 2) : (opts.forceBitShift ? Math.max(2, rng.int(2, 3)) : rng.int(1, 3));
   const maskedTail = rng.pick([false, 1, 2]);
   const foldLinear = rng.bool(0.5);
   const rangeLowering = opts.forceMinmaxBetween
@@ -181,7 +181,7 @@ function generateIntGraph(idx, opts = {}) {
       'count_match', 'any_match', 'all_match', 'first_match',
       'sum_wrap', 'sum_widen', 'dot_widen', 'min_reduce', 'max_reduce',
     ];
-  const terminal = (opts.forceLookup64Vbmi || opts.forceWave3)
+  const terminal = (opts.forceLookup64Vbmi || opts.forceBitShift)
     ? 'store'
     : rng.pick(terminalPool);
   const hasStore = terminal === 'store';
@@ -375,13 +375,13 @@ function generateIntGraph(idx, opts = {}) {
       pushVec(r);
     }
   }
-  // Emit the forced shift, rotate, lzcnt and tzcnt ops (WAVE3_OPS) after the numOps loop so
+  // Emit the forced shift, rotate, lzcnt and tzcnt ops (BIT_SHIFT_OPS) after the numOps loop so
   // every forced op feeds the terminal directly (0% DCE).
-  if (wave3Spec) {
+  if (bitShiftSpec) {
     const a = vecPool[vecPool.length - 1];
     const b = vecPool.length >= 2 ? vecPool[vecPool.length - 2] : a;
     const emitted = [];
-    for (const op of wave3Spec.ops) {
+    for (const op of bitShiftSpec.ops) {
       if (op === 'shr_var' && t.signed) continue;
       if (op === 'sar_var' && !t.signed) continue;
       const r = fresh();
@@ -452,8 +452,8 @@ function generateIntGraph(idx, opts = {}) {
   const avx512Vnni = terminal === 'dot_widen' && (t.name === 'UInt8' || t.name === 'Int8') && rng.bool(0.5);
   const avx512Vbmi = liveLookup64 && (opts.forceLookup64Vbmi ? true : rng.bool(0.5));
   const avx512Vpopcnt = livePopcount && rng.bool(0.5);
-  const avx512Cd = t.bits >= 32 && liveLzcnt && (wave3Spec?.forceCd ? true : rng.bool(0.5));
-  const avx512Vbmi2 = liveRot16 && (wave3Spec?.forceVbmi2 ? true : rng.bool(0.5));
+  const avx512Cd = t.bits >= 32 && liveLzcnt && (bitShiftSpec?.forceCd ? true : rng.bool(0.5));
+  const avx512Vbmi2 = liveRot16 && (bitShiftSpec?.forceVbmi2 ? true : rng.bool(0.5));
 
   // Runtime scalar values (lo <= hi; BigInt for 64-bit)
   let loVal = 0;
@@ -741,12 +741,12 @@ if (count >= 16) {
     return idx >= 0;
   };
 
-  const WAVE3_OPS = ['shl_var', 'shr_var', 'sar_var', 'rotl_var', 'rotr_var', 'rotl_const', 'rotr_const', 'lzcnt', 'tzcnt'];
-  const WAVE3_OP_RE = /^(?:shl_var|shr_var|sar_var|rotl_var|rotr_var|rotl_const|rotr_const|lzcnt|tzcnt)\(/;
+  const BIT_SHIFT_OPS = ['shl_var', 'shr_var', 'sar_var', 'rotl_var', 'rotr_var', 'rotl_const', 'rotr_const', 'lzcnt', 'tzcnt'];
+  const BIT_SHIFT_OP_RE = /^(?:shl_var|shr_var|sar_var|rotl_var|rotr_var|rotl_const|rotr_const|lzcnt|tzcnt)\(/;
   const isInt64Graph = (g) => g.family === 'int' && g.typeInfo.bits === 64;
-  const isWave3Graph = (g) =>
+  const isBitShiftGraph = (g) =>
     g.family === 'int' &&
-    hasLiveOp(g.lines, (_line, rhs) => WAVE3_OP_RE.test(rhs));
+    hasLiveOp(g.lines, (_line, rhs) => BIT_SHIFT_OP_RE.test(rhs));
   const hasLiveNamedOp = (g, op) =>
     g.family === 'int' && hasLiveOp(g.lines, (_line, rhs) => rhs.startsWith(`${op}(`));
   const isAvx512CdGraph = (g) => g.family === 'int' && g.avx512Cd;
@@ -756,12 +756,12 @@ if (count >= 16) {
   let hasMinmaxBetween = findProtected(isMinmaxBetween);
   let hasFuseFmaMul = findProtected(isFuseFmaMul);
   let hasInt64 = findProtected(isInt64Graph);
-  let hasWave3 = findProtected(isWave3Graph);
+  let hasBitShift = findProtected(isBitShiftGraph);
   let hasAvx512Cd = findProtected(isAvx512CdGraph);
   let hasAvx512Vbmi2 = findProtected(isAvx512Vbmi2Graph);
-  // Pin one witness per shift/rotate/lzcnt/tzcnt op (WAVE3_OPS) so allocSlot() never evicts a
+  // Pin one witness per shift/rotate/lzcnt/tzcnt op (BIT_SHIFT_OPS) so allocSlot() never evicts a
   // sole witness.
-  WAVE3_OPS.forEach((op) => findProtected((g) => hasLiveNamedOp(g, op)));
+  BIT_SHIFT_OPS.forEach((op) => findProtected((g) => hasLiveNamedOp(g, op)));
 
   const allocSlot = () => {
     for (let idx = count - 1; idx >= 0; idx--) {
@@ -789,35 +789,35 @@ if (count >= 16) {
     const slot = allocSlot();
     graphs[slot] = generateIntGraph(slot, {forceInt64: true});
   }
-  if (!hasWave3) {
+  if (!hasBitShift) {
     const slot = allocSlot();
-    graphs[slot] = generateIntGraph(slot, {forceWave3: true});
+    graphs[slot] = generateIntGraph(slot, {forceBitShift: true});
   }
 
-  // Ensure all 9 WAVE3_OPS + cd: true + vbmi2: true are live across the graph set.
-  const missingWave3Ops = () => WAVE3_OPS.filter((op) => !graphs.some((g) => hasLiveNamedOp(g, op)));
+  // Ensure all 9 BIT_SHIFT_OPS + cd: true + vbmi2: true are live across the graph set.
+  const missingBitShiftOps = () => BIT_SHIFT_OPS.filter((op) => !graphs.some((g) => hasLiveNamedOp(g, op)));
   const needUnsignedOrVbmi2 = !graphs.some(isAvx512Vbmi2Graph) ||
-    missingWave3Ops().some((op) => op !== 'sar_var');
+    missingBitShiftOps().some((op) => op !== 'sar_var');
   if (needUnsignedOrVbmi2) {
     const ops = Array.from(new Set([
-      ...missingWave3Ops().filter((op) => op !== 'sar_var'),
+      ...missingBitShiftOps().filter((op) => op !== 'sar_var'),
       'shl_var', 'shr_var', 'rotl_var', 'rotr_var', 'rotl_const', 'rotr_const', 'lzcnt', 'tzcnt',
     ]));
     const slot = allocSlot();
     graphs[slot] = generateIntGraph(slot, {
-      forceWave3: {signed: false, bits: 16, ops, forceVbmi2: true},
+      forceBitShift: {signed: false, bits: 16, ops, forceVbmi2: true},
     });
   }
   const needSignedOrCd = !graphs.some(isAvx512CdGraph) ||
-    missingWave3Ops().includes('sar_var');
+    missingBitShiftOps().includes('sar_var');
   if (needSignedOrCd) {
     const ops = Array.from(new Set([
-      ...missingWave3Ops().filter((op) => op !== 'shr_var'),
+      ...missingBitShiftOps().filter((op) => op !== 'shr_var'),
       'sar_var', 'lzcnt', 'tzcnt',
     ]));
     const slot = allocSlot();
     graphs[slot] = generateIntGraph(slot, {
-      forceWave3: {signed: true, bits: 32, ops, forceCd: true},
+      forceBitShift: {signed: true, bits: 32, ops, forceCd: true},
     });
   }
 }

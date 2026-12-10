@@ -4,7 +4,7 @@ require "../src/simd/compiler"
 {% if flag?(:x86_64) %}
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
-    SIMD::KernelCompiler.compile :r18_word_bits, {{isa}},
+    SIMD::KernelCompiler.compile :packed_out_word_bits, {{isa}},
       params: {dst: Bytes, input: Slice(UInt16), low: UInt16, high: UInt16},
       element_type: UInt16 do
       source = load(:input)
@@ -16,7 +16,7 @@ require "../src/simd/compiler"
 {% end %}
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r18_word_family_bits,
+  SIMD::KernelCompiler.compile_family :packed_out_word_family_bits,
     params: {dst: Bytes, input: Slice(UInt16), low: UInt16, high: UInt16},
     element_type: UInt16 do
     source = load(:input)
@@ -26,7 +26,7 @@ module SIMD::X86::GeneratedFamily
   end
 end
 
-module R18Scalar
+module PackedOutScalar
   SIMD::KernelCompiler.compile :word_bits, :sse2,
     params: {dst: Bytes, input: Slice(UInt16), low: UInt16, high: UInt16},
     element_type: UInt16, scalar_only: true do
@@ -59,15 +59,15 @@ describe "generated typed packed UInt16 output" do
               guarded = Bytes.new(expected.size + 13, 0xb6_u8)
               dst = guarded[7, expected.size]
               observed = case backend
-                         when .scalar? then R18Scalar.word_bits(dst, source, *bounds)
-                         when .sse2?   then SIMD::X86::SSE2.r18_word_bits(dst, source, *bounds)
-                         else               SIMD::X86::AVX2.r18_word_bits(dst, source, *bounds)
+                         when .scalar? then PackedOutScalar.word_bits(dst, source, *bounds)
+                         when .sse2?   then SIMD::X86::SSE2.packed_out_word_bits(dst, source, *bounds)
+                         else               SIMD::X86::AVX2.packed_out_word_bits(dst, source, *bounds)
                          end
               observed.should eq(first)
               dst.should eq(expected)
               family_guard = Bytes.new(expected.size + 9, 0x9b_u8)
               family_dst = family_guard[4, expected.size]
-              SIMD::X86::GeneratedFamily.r18_word_family_bits(family_dst, source, *bounds, backend: backend).should eq(first)
+              SIMD::X86::GeneratedFamily.packed_out_word_family_bits(family_dst, source, *bounds, backend: backend).should eq(first)
               family_dst.should eq(expected)
               family_guard[0, 4].all?(&.== 0x9b_u8).should be_true
               family_guard[4 + expected.size, 5].all?(&.== 0x9b_u8).should be_true
@@ -87,14 +87,14 @@ describe "generated typed packed UInt16 output" do
       # Scalar.
       backend = [SIMD::Backend::AVX2, SIMD::Backend::SSE2].find(SIMD::Backend::Scalar) { |b| SIMD::CPU.supported?(b) }
       call = ->(outbuf : Bytes, src : Slice(UInt16), lo : UInt16, hi : UInt16) do
-        SIMD::X86::GeneratedFamily.r18_word_family_bits(outbuf, src, lo, hi, backend: backend)
+        SIMD::X86::GeneratedFamily.packed_out_word_family_bits(outbuf, src, lo, hi, backend: backend)
       end
       expect_raises(ArgumentError, /packed destination length/) { call.call(Bytes.new(2), data, 0_u16, 100_u16) }
       expect_raises(ArgumentError, /invalid inclusive range/) { call.call(dst, data, 100_u16, 0_u16) }
       expect_raises(ArgumentError, /read-only/) { call.call(Bytes.new(dst.to_unsafe, 3, read_only: true), data, 0_u16, 100_u16) }
       expect_raises(ArgumentError, /overlaps source/) { call.call(Bytes.new(data.to_unsafe.as(UInt8*), 3), data, 0_u16, 100_u16) }
       expect_raises(ArgumentError, /unsupported/) do
-        SIMD::X86::GeneratedFamily.r18_word_family_bits(dst, data, 0_u16, 100_u16, backend: SIMD::Backend::NEON)
+        SIMD::X86::GeneratedFamily.packed_out_word_family_bits(dst, data, 0_u16, 100_u16, backend: SIMD::Backend::NEON)
       end
       dst.should eq(Bytes.new(3, 0x75_u8))
     end

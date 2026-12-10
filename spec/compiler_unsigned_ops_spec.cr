@@ -2,7 +2,7 @@ require "./spec_helper"
 require "../src/simd/compiler"
 require "./support/compiler_fixtures/unsigned_graphs"
 
-private def r11_oracle(dst : Slice(T), values : Slice(T), other : Slice(T), yes : Slice(T), no : Slice(T)) : Int32? forall T
+private def unsigned_oracle(dst : Slice(T), values : Slice(T), other : Slice(T), yes : Slice(T), no : Slice(T)) : Int32? forall T
   first = nil.as(Int32?)
   values.size.times do |i|
     diff = values[i] &- other[i]
@@ -15,12 +15,12 @@ private def r11_oracle(dst : Slice(T), values : Slice(T), other : Slice(T), yes 
   first
 end
 
-private def r11_call(target : T.class, dst : Bytes, a : Bytes, b : Bytes, yes : Bytes, no : Bytes) forall T
-  target.r11_byte_mixed(dst, a, b, yes, no)
+private def unsigned_call(target : T.class, dst : Bytes, a : Bytes, b : Bytes, yes : Bytes, no : Bytes) forall T
+  target.unsigned_byte_mixed(dst, a, b, yes, no)
 end
 
-private def r11_call(target : T.class, dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), yes : Slice(UInt16), no : Slice(UInt16)) forall T
-  target.r11_word_mixed(dst, a, b, yes, no)
+private def unsigned_call(target : T.class, dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), yes : Slice(UInt16), no : Slice(UInt16)) forall T
+  target.unsigned_word_mixed(dst, a, b, yes, no)
 end
 
 describe "generated unsigned graph operations" do
@@ -39,11 +39,11 @@ describe "generated unsigned graph operations" do
             yes = Bytes.new(n, 0xff_u8)
             no = Bytes.new(n, 0_u8)
             expected = Bytes.new(n)
-            first = r11_oracle(expected, values, typed, yes, no)
+            first = unsigned_oracle(expected, values, typed, yes, no)
             {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
               if SIMD::CPU.supported?(SIMD::Backend::{{isa.id.stringify.upcase.id}})
                 got = Bytes.new(n)
-                r11_call({{target}}, got, values, typed, yes, no).should eq(first)
+                unsigned_call({{target}}, got, values, typed, yes, no).should eq(first)
                 got.should eq(expected)
               end
             {% end %}
@@ -52,11 +52,11 @@ describe "generated unsigned graph operations" do
             yes = Slice(UInt16).new(n, 0xffff_u16)
             no = Slice(UInt16).new(n, 0_u16)
             expected = Slice(UInt16).new(n)
-            first = r11_oracle(expected, values, typed, yes, no)
+            first = unsigned_oracle(expected, values, typed, yes, no)
             {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
               if SIMD::CPU.supported?(SIMD::Backend::{{isa.id.stringify.upcase.id}})
                 got = Slice(UInt16).new(n)
-                r11_call({{target}}, got, values, typed, yes, no).should eq(first)
+                unsigned_call({{target}}, got, values, typed, yes, no).should eq(first)
                 got.should eq(expected)
               end
             {% end %}

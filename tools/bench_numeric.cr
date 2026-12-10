@@ -1,7 +1,7 @@
 require "option_parser"
 require "simd"
 
-module Track4Bench
+module NumericBench
   BATCHES = 5
 
   struct Config
@@ -426,5 +426,5 @@ module Track4Bench
   end
 end
 
-config = Track4Bench.parse_args(ARGV)
-Track4Bench.run(config)
+config = NumericBench.parse_args(ARGV)
+NumericBench.run(config)

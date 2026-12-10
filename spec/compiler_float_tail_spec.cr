@@ -13,7 +13,7 @@ require "./support/guard_page"
 # buffers whose elements past the end would change the result, with -0.0,
 # NaN, infinities and denormals in the data. A store must leave the elements
 # past the end of dst untouched.
-module R56Kernels
+module FloatTailKernels
   macro g(name, params, element_type = Float32, &block)
     SIMD::KernelCompiler.compile :{{name.id}}_x512, :avx512, masked_tail: 1, params: {{params}}, element_type: {{element_type}} do
       {{block.body}}
@@ -234,7 +234,7 @@ module R56Kernels
   end
 end
 
-module R56
+module FloatTailSpec
   PAD     = 70
   LENGTHS = (0..200).to_a + [255, 256, 257, 1023, 4097]
   SPECIAL = [-0.0, 0.0, Float64::NAN, Float64::INFINITY, -Float64::INFINITY, 1.0e-310, -1.5, 2.5, 3.0e9, -3.0e9, 65535.5, 300.0, -40000.0]
@@ -270,16 +270,16 @@ private macro reduction(name, args, slices)
   it "{{name.id}} matches the scalar projection" do
     next unless SIMD::CPU.avx512?
     rng = Random.new(56)
-    R56::LENGTHS.each do |n|
+    FloatTailSpec::LENGTHS.each do |n|
       {0, 1, 3}.each do |off|
         {% for s, i in slices %}
-          s{{i}} = R56.fill({{s}}, n, off, rng)
+          s{{i}} = FloatTailSpec.fill({{s}}, n, off, rng)
         {% end %}
-        want = R56Kernels.{{name.id}}_ref({{args.splat}})
+        want = FloatTailKernels.{{name.id}}_ref({{args.splat}})
         SIMDTestSupport.poison_zmm
-        got = R56Kernels.{{name.id}}_x512({{args.splat}})
+        got = FloatTailKernels.{{name.id}}_x512({{args.splat}})
         SIMDTestSupport.same_bits?(got, want).should be_true, "#{ {{name.stringify}} } n=#{n} off=#{off}: #{got} vs #{want}"
-        got = R56Kernels.{{name.id}}_dflt({{args.splat}})
+        got = FloatTailKernels.{{name.id}}_dflt({{args.splat}})
         SIMDTestSupport.same_bits?(got, want).should be_true, "#{ {{name.stringify}} } default n=#{n} off=#{off}: #{got} vs #{want}"
       end
     end
@@ -290,17 +290,17 @@ private macro storing(name, dst_type, args, slices)
   it "{{name.id}} matches the scalar projection and writes nothing past dst" do
     next unless SIMD::CPU.avx512?
     rng = Random.new(56)
-    R56::LENGTHS.each do |n|
+    FloatTailSpec::LENGTHS.each do |n|
       {0, 2}.each do |off|
         {% for s, i in slices %}
-          s{{i}} = R56.fill({{s}}, n, off, rng)
+          s{{i}} = FloatTailSpec.fill({{s}}, n, off, rng)
         {% end %}
-        want = SIMDTestSupport.dest_canary({{dst_type}}, n, R56::PAD)
-        R56Kernels.{{name.id}}_ref(want[0, n], {{args.splat}})
+        want = SIMDTestSupport.dest_canary({{dst_type}}, n, FloatTailSpec::PAD)
+        FloatTailKernels.{{name.id}}_ref(want[0, n], {{args.splat}})
         {% for kind in ["x512", "dflt"] %}
-          got = SIMDTestSupport.dest_canary({{dst_type}}, n, R56::PAD)
+          got = SIMDTestSupport.dest_canary({{dst_type}}, n, FloatTailSpec::PAD)
           SIMDTestSupport.poison_zmm
-          R56Kernels.{{name.id}}_{{kind.id}}(got[0, n], {{args.splat}})
+          FloatTailKernels.{{name.id}}_{{kind.id}}(got[0, n], {{args.splat}})
           (0...got.size).each do |i|
             SIMDTestSupport.same_bits?(got[i], want[i]).should be_true, "#{ {{name.stringify}} } {{kind.id}} n=#{n} off=#{off} i=#{i}: #{got[i]} vs #{want[i]}"
           end
@@ -334,64 +334,64 @@ end
 describe "float families with AVX-512 masked tails" do
   it "Auto matches the Scalar backend bit for bit at every short length" do
     rng = Random.new(5656)
-    R56::LENGTHS.each do |n|
-      a = R56.fill(Float32, n, 1, rng)
-      b = R56.fill(Float32, n, 1, rng)
-      c = R56.fill(Float64, n, 1, rng)
-      d = R56.fill(Float64, n, 1, rng)
-      u = R56.fill(UInt8, n, 1, rng)
-      SIMDTestSupport.same_bits?(R56Kernels.fam_sum32(a), R56Kernels.fam_sum32(a, backend: SIMD::Backend::Scalar)).should be_true
-      SIMDTestSupport.same_bits?(R56Kernels.fam_dot64(c, d), R56Kernels.fam_dot64(c, d, backend: SIMD::Backend::Scalar)).should be_true
-      R56Kernels.fam_count32(a, -50.0_f32, 50.0_f32).should eq(R56Kernels.fam_count32(a, -50.0_f32, 50.0_f32, backend: SIMD::Backend::Scalar))
+    FloatTailSpec::LENGTHS.each do |n|
+      a = FloatTailSpec.fill(Float32, n, 1, rng)
+      b = FloatTailSpec.fill(Float32, n, 1, rng)
+      c = FloatTailSpec.fill(Float64, n, 1, rng)
+      d = FloatTailSpec.fill(Float64, n, 1, rng)
+      u = FloatTailSpec.fill(UInt8, n, 1, rng)
+      SIMDTestSupport.same_bits?(FloatTailKernels.fam_sum32(a), FloatTailKernels.fam_sum32(a, backend: SIMD::Backend::Scalar)).should be_true
+      SIMDTestSupport.same_bits?(FloatTailKernels.fam_dot64(c, d), FloatTailKernels.fam_dot64(c, d, backend: SIMD::Backend::Scalar)).should be_true
+      FloatTailKernels.fam_count32(a, -50.0_f32, 50.0_f32).should eq(FloatTailKernels.fam_count32(a, -50.0_f32, 50.0_f32, backend: SIMD::Backend::Scalar))
       want = Slice(Float32).new(n + 8, 7.0_f32)
       got = Slice(Float32).new(n + 8, 7.0_f32)
-      R56Kernels.fam_axpy32(want[0, n], a, b, 1.5_f32, backend: SIMD::Backend::Scalar)
-      R56Kernels.fam_axpy32(got[0, n], a, b, 1.5_f32)
+      FloatTailKernels.fam_axpy32(want[0, n], a, b, 1.5_f32, backend: SIMD::Backend::Scalar)
+      FloatTailKernels.fam_axpy32(got[0, n], a, b, 1.5_f32)
       (0...got.size).each { |i| SIMDTestSupport.same_bits?(got[i], want[i]).should be_true }
       pw = Bytes.new(n + 70, 9_u8)
       pg = Bytes.new(n + 70, 9_u8)
-      R56Kernels.fam_pixel(pw[0, n], u, 1.5_f32, -20.0_f32, backend: SIMD::Backend::Scalar)
-      R56Kernels.fam_pixel(pg[0, n], u, 1.5_f32, -20.0_f32)
+      FloatTailKernels.fam_pixel(pw[0, n], u, 1.5_f32, -20.0_f32, backend: SIMD::Backend::Scalar)
+      FloatTailKernels.fam_pixel(pg[0, n], u, 1.5_f32, -20.0_f32)
       pg.should eq(pw)
     end
   end
 
   {% if flag?(:x86_64) %}
     it "has AVX-512 kernels for float sums, dots and stores but not counts" do
-      R56Kernels.responds_to?(:fam_sum32_avx512).should be_true
-      R56Kernels.responds_to?(:fam_dot64_avx512).should be_true
-      R56Kernels.responds_to?(:fam_axpy32_avx512).should be_true
-      R56Kernels.responds_to?(:fam_count32_avx512).should be_false
+      FloatTailKernels.responds_to?(:fam_sum32_avx512).should be_true
+      FloatTailKernels.responds_to?(:fam_dot64_avx512).should be_true
+      FloatTailKernels.responds_to?(:fam_axpy32_avx512).should be_true
+      FloatTailKernels.responds_to?(:fam_count32_avx512).should be_false
     end
 
     it "never faults on masked lanes beyond an inaccessible page" do
       next unless SIMD::CPU.avx512?
-      end_in = R56.guarded
-      end_out = R56.guarded
+      end_in = FloatTailSpec.guarded
+      end_out = FloatTailSpec.guarded
       rng = Random.new(565)
       (1..200).each do |n|
         f = Slice(Float32).new((end_in - 4 * n).as(Float32*), n)
         f.map! { (rng.rand - 0.5).to_f32 * 100 }
         g = Slice(Float64).new((end_in - 8 * n).as(Float64*), n)
-        SIMDTestSupport.same_bits?(R56Kernels.sum32_x512(f), R56Kernels.sum32_ref(f)).should be_true
-        SIMDTestSupport.same_bits?(R56Kernels.dot32_x512(f, f), R56Kernels.dot32_ref(f, f)).should be_true
-        SIMDTestSupport.same_bits?(R56Kernels.sum_abs64_x512(g), R56Kernels.sum_abs64_ref(g)).should be_true
-        R56Kernels.count32_x512(f, -10.0_f32, 10.0_f32).should eq(R56Kernels.count32_ref(f, -10.0_f32, 10.0_f32))
+        SIMDTestSupport.same_bits?(FloatTailKernels.sum32_x512(f), FloatTailKernels.sum32_ref(f)).should be_true
+        SIMDTestSupport.same_bits?(FloatTailKernels.dot32_x512(f, f), FloatTailKernels.dot32_ref(f, f)).should be_true
+        SIMDTestSupport.same_bits?(FloatTailKernels.sum_abs64_x512(g), FloatTailKernels.sum_abs64_ref(g)).should be_true
+        FloatTailKernels.count32_x512(f, -10.0_f32, 10.0_f32).should eq(FloatTailKernels.count32_ref(f, -10.0_f32, 10.0_f32))
         b = Bytes.new(end_in - n, n)
         o = Bytes.new(end_out - n, n)
-        R56Kernels.pixel_x512(o, b, 1.5_f32, 3.0_f32)
+        FloatTailKernels.pixel_x512(o, b, 1.5_f32, 3.0_f32)
         w = Bytes.new(n)
-        R56Kernels.pixel_ref(w, b, 1.5_f32, 3.0_f32)
+        FloatTailKernels.pixel_ref(w, b, 1.5_f32, 3.0_f32)
         o.should eq(w)
         r = Slice(Int32).new((end_out - 4 * n).as(Int32*), n)
-        R56Kernels.round32_x512(r, f)
+        FloatTailKernels.round32_x512(r, f)
         rw = Slice(Int32).new(n)
-        R56Kernels.round32_ref(rw, f)
+        FloatTailKernels.round32_ref(rw, f)
         r.should eq(rw)
         t = Slice(Float32).new((end_out - 4 * n).as(Float32*), n)
-        R56Kernels.to_f32_x512(t, g)
+        FloatTailKernels.to_f32_x512(t, g)
         tw = Slice(Float32).new(n)
-        R56Kernels.to_f32_ref(tw, g)
+        FloatTailKernels.to_f32_ref(tw, g)
         (0...n).each { |i| SIMDTestSupport.same_bits?(t[i], tw[i]).should be_true }
       end
     end

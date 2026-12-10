@@ -12,7 +12,7 @@ require "../../../src/simd"
 require "../../../src/simd/compiler"
 
 {% if flag?(:aarch64) %}
-  module Track1Arm64Families
+  module ByteSearchArm64Families
     # 1. Float32 and Float64 arithmetic, rounding, sqrt/rsqrt, FMA, and fuse_fma
     SIMD::KernelCompiler.compile_family :f32_arith,
       params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), scale: Float32},
@@ -244,13 +244,13 @@ require "../../../src/simd/compiler"
     end
   end
 
-  module Track1Check
+  module ByteSearchCheck
     SIZES    = (0..68).to_a + [127, 128, 129, 255, 256, 257, 511, 512, 513, 515]
     BACKENDS = [SIMD::Backend::NEON, SIMD::Backend::Auto]
     class_property checks = 0_i64
 
     def self.check(actual, expected, what : String) : Nil
-      raise "Track1 ARM64 #{what}: got #{actual.inspect}, want #{expected.inspect}" unless actual == expected
+      raise "Byte search ARM64 #{what}: got #{actual.inspect}, want #{expected.inspect}" unless actual == expected
       @@checks += 1
     end
 
@@ -261,7 +261,7 @@ require "../../../src/simd/compiler"
         @@checks += 1
         return
       end
-      raise "Track1 ARM64 #{what}: got #{actual} (0x#{a_bits.to_s(16)}), want #{expected} (0x#{e_bits.to_s(16)})" unless a_bits == e_bits
+      raise "Byte search ARM64 #{what}: got #{actual} (0x#{a_bits.to_s(16)}), want #{expected} (0x#{e_bits.to_s(16)})" unless a_bits == e_bits
       @@checks += 1
     end
 
@@ -272,21 +272,21 @@ require "../../../src/simd/compiler"
         @@checks += 1
         return
       end
-      raise "Track1 ARM64 #{what}: got #{actual} (0x#{a_bits.to_s(16)}), want #{expected} (0x#{e_bits.to_s(16)})" unless a_bits == e_bits
+      raise "Byte search ARM64 #{what}: got #{actual} (0x#{a_bits.to_s(16)}), want #{expected} (0x#{e_bits.to_s(16)})" unless a_bits == e_bits
       @@checks += 1
     end
 
     def self.check_f32_exact_bits(actual : Float32, expected : Float32, what : String) : Nil
       a_bits = actual.unsafe_as(UInt32)
       e_bits = expected.unsafe_as(UInt32)
-      raise "Track1 ARM64 #{what}: got 0x#{a_bits.to_s(16)}, want 0x#{e_bits.to_s(16)}" unless a_bits == e_bits
+      raise "Byte search ARM64 #{what}: got 0x#{a_bits.to_s(16)}, want 0x#{e_bits.to_s(16)}" unless a_bits == e_bits
       @@checks += 1
     end
 
     def self.check_f64_exact_bits(actual : Float64, expected : Float64, what : String) : Nil
       a_bits = actual.unsafe_as(UInt64)
       e_bits = expected.unsafe_as(UInt64)
-      raise "Track1 ARM64 #{what}: got 0x#{a_bits.to_s(16)}, want 0x#{e_bits.to_s(16)}" unless a_bits == e_bits
+      raise "Byte search ARM64 #{what}: got 0x#{a_bits.to_s(16)}, want 0x#{e_bits.to_s(16)}" unless a_bits == e_bits
       @@checks += 1
     end
 
@@ -307,7 +307,7 @@ require "../../../src/simd/compiler"
       rescue ArgumentError
         raised = true
       end
-      raise "Track1 ARM64 #{what}: expected ArgumentError" unless raised
+      raise "Byte search ARM64 #{what}: expected ArgumentError" unless raised
       @@checks += 1
     end
 
@@ -328,25 +328,25 @@ require "../../../src/simd/compiler"
 
         # Arithmetic and FMA
         want_a32 = Slice(Float32).new(n, 0.0_f32)
-        Track1Arm64Families.f32_arith(want_a32, a32, b32, 1.5_f32, backend: SIMD::Backend::Scalar)
+        ByteSearchArm64Families.f32_arith(want_a32, a32, b32, 1.5_f32, backend: SIMD::Backend::Scalar)
         want_a64 = Slice(Float64).new(n, 0.0)
-        Track1Arm64Families.f64_arith(want_a64, a64, b64, 1.5, backend: SIMD::Backend::Scalar)
+        ByteSearchArm64Families.f64_arith(want_a64, a64, b64, 1.5, backend: SIMD::Backend::Scalar)
         want_fma32 = Slice(Float32).new(n, 0.0_f32)
-        Track1Arm64Families.f32_fma(want_fma32, a32, b32, c32, backend: SIMD::Backend::Scalar)
+        ByteSearchArm64Families.f32_fma(want_fma32, a32, b32, c32, backend: SIMD::Backend::Scalar)
         want_fma64 = Slice(Float64).new(n, 0.0)
-        Track1Arm64Families.f64_fma(want_fma64, a64, b64, c64, backend: SIMD::Backend::Scalar)
+        ByteSearchArm64Families.f64_fma(want_fma64, a64, b64, c64, backend: SIMD::Backend::Scalar)
         want_sq32 = Slice(Float32).new(n, 0.0_f32)
-        Track1Arm64Families.f32_sqrt_rsqrt(want_sq32, pos32, pos32, backend: SIMD::Backend::Scalar)
+        ByteSearchArm64Families.f32_sqrt_rsqrt(want_sq32, pos32, pos32, backend: SIMD::Backend::Scalar)
 
         # Pairwise reductions (bit-exact against Scalar)
-        want_sum32 = Track1Arm64Families.f32_sum(a32, backend: SIMD::Backend::Scalar)
-        want_dot32 = Track1Arm64Families.f32_dot(a32, b32, backend: SIMD::Backend::Scalar)
-        want_sum64 = Track1Arm64Families.f64_sum(a64, backend: SIMD::Backend::Scalar)
-        want_dot64 = Track1Arm64Families.f64_dot(a64, b64, backend: SIMD::Backend::Scalar)
+        want_sum32 = ByteSearchArm64Families.f32_sum(a32, backend: SIMD::Backend::Scalar)
+        want_dot32 = ByteSearchArm64Families.f32_dot(a32, b32, backend: SIMD::Backend::Scalar)
+        want_sum64 = ByteSearchArm64Families.f64_sum(a64, backend: SIMD::Backend::Scalar)
+        want_dot64 = ByteSearchArm64Families.f64_dot(a64, b64, backend: SIMD::Backend::Scalar)
 
         # High-pressure >24 live regs (v8..v15 clobbers)
         want_hp = Slice(Float32).new(n, 0.0_f32)
-        Track1Arm64Families.high_pressure_f32(
+        ByteSearchArm64Families.high_pressure_f32(
           want_hp, a32, b32, c32,
           0.5_f32, 1.0_f32, 1.5_f32, 2.0_f32,
           2.5_f32, 3.0_f32, 3.5_f32, 4.0_f32,
@@ -358,36 +358,36 @@ require "../../../src/simd/compiler"
 
         active_backends.each do |backend|
           got_a32 = Slice(Float32).new(n, 0.0_f32)
-          Track1Arm64Families.f32_arith(got_a32, a32, b32, 1.5_f32, backend: backend)
+          ByteSearchArm64Families.f32_arith(got_a32, a32, b32, 1.5_f32, backend: backend)
           check_f32_slice(got_a32, want_a32, "f32_arith n=#{n} #{backend}")
 
           got_a64 = Slice(Float64).new(n, 0.0)
-          Track1Arm64Families.f64_arith(got_a64, a64, b64, 1.5, backend: backend)
+          ByteSearchArm64Families.f64_arith(got_a64, a64, b64, 1.5, backend: backend)
           check_f64_slice(got_a64, want_a64, "f64_arith n=#{n} #{backend}")
 
           got_fma32 = Slice(Float32).new(n, 0.0_f32)
-          Track1Arm64Families.f32_fma(got_fma32, a32, b32, c32, backend: backend)
+          ByteSearchArm64Families.f32_fma(got_fma32, a32, b32, c32, backend: backend)
           check_f32_slice(got_fma32, want_fma32, "f32_fma n=#{n} #{backend}")
 
           got_fma64 = Slice(Float64).new(n, 0.0)
-          Track1Arm64Families.f64_fma(got_fma64, a64, b64, c64, backend: backend)
+          ByteSearchArm64Families.f64_fma(got_fma64, a64, b64, c64, backend: backend)
           check_f64_slice(got_fma64, want_fma64, "f64_fma n=#{n} #{backend}")
 
           got_sq32 = Slice(Float32).new(n, 0.0_f32)
-          Track1Arm64Families.f32_sqrt_rsqrt(got_sq32, pos32, pos32, backend: backend)
+          ByteSearchArm64Families.f32_sqrt_rsqrt(got_sq32, pos32, pos32, backend: backend)
           n.times do |i|
             diff = (got_sq32[i] - want_sq32[i]).abs
-            raise "Track1 ARM64 f32_sqrt_rsqrt n=#{n} [#{i}] #{backend}: diff=#{diff}" unless diff <= 1e-3_f32
+            raise "Byte search ARM64 f32_sqrt_rsqrt n=#{n} [#{i}] #{backend}: diff=#{diff}" unless diff <= 1e-3_f32
             @@checks += 1
           end
 
-          check_f32_bits(Track1Arm64Families.f32_sum(a32, backend: backend), want_sum32, "f32_sum n=#{n} #{backend}")
-          check_f32_bits(Track1Arm64Families.f32_dot(a32, b32, backend: backend), want_dot32, "f32_dot n=#{n} #{backend}")
-          check_f64_bits(Track1Arm64Families.f64_sum(a64, backend: backend), want_sum64, "f64_sum n=#{n} #{backend}")
-          check_f64_bits(Track1Arm64Families.f64_dot(a64, b64, backend: backend), want_dot64, "f64_dot n=#{n} #{backend}")
+          check_f32_bits(ByteSearchArm64Families.f32_sum(a32, backend: backend), want_sum32, "f32_sum n=#{n} #{backend}")
+          check_f32_bits(ByteSearchArm64Families.f32_dot(a32, b32, backend: backend), want_dot32, "f32_dot n=#{n} #{backend}")
+          check_f64_bits(ByteSearchArm64Families.f64_sum(a64, backend: backend), want_sum64, "f64_sum n=#{n} #{backend}")
+          check_f64_bits(ByteSearchArm64Families.f64_dot(a64, b64, backend: backend), want_dot64, "f64_dot n=#{n} #{backend}")
 
           got_hp = Slice(Float32).new(n, 0.0_f32)
-          Track1Arm64Families.high_pressure_f32(
+          ByteSearchArm64Families.high_pressure_f32(
             got_hp, a32, b32, c32,
             0.5_f32, 1.0_f32, 1.5_f32, 2.0_f32,
             2.5_f32, 3.0_f32, 3.5_f32, 4.0_f32,
@@ -433,22 +433,22 @@ require "../../../src/simd/compiler"
       w_tr32 = Slice(Int32).new(n32, 0)
       w_rd32 = Slice(Int32).new(n32, 0)
       w_sat32 = Bytes.new(n32, 0_u8)
-      Track1Arm64Families.f32_min(w_min32, edge_f32_a, edge_f32_b, backend: SIMD::Backend::Scalar)
-      Track1Arm64Families.f32_max(w_max32, edge_f32_a, edge_f32_b, backend: SIMD::Backend::Scalar)
-      Track1Arm64Families.f32_to_i32_trunc(w_tr32, edge_f32_a, backend: SIMD::Backend::Scalar)
-      Track1Arm64Families.f32_to_i32_round(w_rd32, edge_f32_a, backend: SIMD::Backend::Scalar)
-      Track1Arm64Families.f32_to_u8_sat(w_sat32, edge_f32_a, backend: SIMD::Backend::Scalar)
+      ByteSearchArm64Families.f32_min(w_min32, edge_f32_a, edge_f32_b, backend: SIMD::Backend::Scalar)
+      ByteSearchArm64Families.f32_max(w_max32, edge_f32_a, edge_f32_b, backend: SIMD::Backend::Scalar)
+      ByteSearchArm64Families.f32_to_i32_trunc(w_tr32, edge_f32_a, backend: SIMD::Backend::Scalar)
+      ByteSearchArm64Families.f32_to_i32_round(w_rd32, edge_f32_a, backend: SIMD::Backend::Scalar)
+      ByteSearchArm64Families.f32_to_u8_sat(w_sat32, edge_f32_a, backend: SIMD::Backend::Scalar)
 
       w_min64 = Slice(Float64).new(n64, 0.0)
       w_max64 = Slice(Float64).new(n64, 0.0)
       w_tr64 = Slice(Int32).new(n64, 0)
       w_rd64 = Slice(Int32).new(n64, 0)
       w_sat16 = Slice(Int16).new(n32, 0_i16)
-      Track1Arm64Families.f64_min(w_min64, edge_f64_a, edge_f64_b, backend: SIMD::Backend::Scalar)
-      Track1Arm64Families.f64_max(w_max64, edge_f64_a, edge_f64_b, backend: SIMD::Backend::Scalar)
-      Track1Arm64Families.f64_to_i32_trunc(w_tr64, edge_f64_a, backend: SIMD::Backend::Scalar)
-      Track1Arm64Families.f64_to_i32_round(w_rd64, edge_f64_a, backend: SIMD::Backend::Scalar)
-      Track1Arm64Families.f32_to_i16_sat(w_sat16, edge_f32_a, backend: SIMD::Backend::Scalar)
+      ByteSearchArm64Families.f64_min(w_min64, edge_f64_a, edge_f64_b, backend: SIMD::Backend::Scalar)
+      ByteSearchArm64Families.f64_max(w_max64, edge_f64_a, edge_f64_b, backend: SIMD::Backend::Scalar)
+      ByteSearchArm64Families.f64_to_i32_trunc(w_tr64, edge_f64_a, backend: SIMD::Backend::Scalar)
+      ByteSearchArm64Families.f64_to_i32_round(w_rd64, edge_f64_a, backend: SIMD::Backend::Scalar)
+      ByteSearchArm64Families.f32_to_i16_sat(w_sat16, edge_f32_a, backend: SIMD::Backend::Scalar)
 
       active_backends.each do |backend|
         g_min32 = Slice(Float32).new(n32, 0.0_f32)
@@ -456,11 +456,11 @@ require "../../../src/simd/compiler"
         g_tr32 = Slice(Int32).new(n32, 0)
         g_rd32 = Slice(Int32).new(n32, 0)
         g_sat32 = Bytes.new(n32, 0_u8)
-        Track1Arm64Families.f32_min(g_min32, edge_f32_a, edge_f32_b, backend: backend)
-        Track1Arm64Families.f32_max(g_max32, edge_f32_a, edge_f32_b, backend: backend)
-        Track1Arm64Families.f32_to_i32_trunc(g_tr32, edge_f32_a, backend: backend)
-        Track1Arm64Families.f32_to_i32_round(g_rd32, edge_f32_a, backend: backend)
-        Track1Arm64Families.f32_to_u8_sat(g_sat32, edge_f32_a, backend: backend)
+        ByteSearchArm64Families.f32_min(g_min32, edge_f32_a, edge_f32_b, backend: backend)
+        ByteSearchArm64Families.f32_max(g_max32, edge_f32_a, edge_f32_b, backend: backend)
+        ByteSearchArm64Families.f32_to_i32_trunc(g_tr32, edge_f32_a, backend: backend)
+        ByteSearchArm64Families.f32_to_i32_round(g_rd32, edge_f32_a, backend: backend)
+        ByteSearchArm64Families.f32_to_u8_sat(g_sat32, edge_f32_a, backend: backend)
         check_f32_slice(g_min32, w_min32, "f32_min edges #{backend}")
         check_f32_slice(g_max32, w_max32, "f32_max edges #{backend}")
         check(g_tr32, w_tr32, "f32_to_i32_trunc edges #{backend}")
@@ -472,11 +472,11 @@ require "../../../src/simd/compiler"
         g_tr64 = Slice(Int32).new(n64, 0)
         g_rd64 = Slice(Int32).new(n64, 0)
         g_sat16 = Slice(Int16).new(n32, 0_i16)
-        Track1Arm64Families.f64_min(g_min64, edge_f64_a, edge_f64_b, backend: backend)
-        Track1Arm64Families.f64_max(g_max64, edge_f64_a, edge_f64_b, backend: backend)
-        Track1Arm64Families.f64_to_i32_trunc(g_tr64, edge_f64_a, backend: backend)
-        Track1Arm64Families.f64_to_i32_round(g_rd64, edge_f64_a, backend: backend)
-        Track1Arm64Families.f32_to_i16_sat(g_sat16, edge_f32_a, backend: backend)
+        ByteSearchArm64Families.f64_min(g_min64, edge_f64_a, edge_f64_b, backend: backend)
+        ByteSearchArm64Families.f64_max(g_max64, edge_f64_a, edge_f64_b, backend: backend)
+        ByteSearchArm64Families.f64_to_i32_trunc(g_tr64, edge_f64_a, backend: backend)
+        ByteSearchArm64Families.f64_to_i32_round(g_rd64, edge_f64_a, backend: backend)
+        ByteSearchArm64Families.f32_to_i16_sat(g_sat16, edge_f32_a, backend: backend)
         check_f64_slice(g_min64, w_min64, "f64_min edges #{backend}")
         check_f64_slice(g_max64, w_max64, "f64_max edges #{backend}")
         check(g_tr64, w_tr64, "f64_to_i32_trunc edges #{backend}")
@@ -693,45 +693,45 @@ require "../../../src/simd/compiler"
         w_pu8 = Bytes.new(pbytes, 0_u8)
         w_pi8 = Bytes.new(pbytes, 0_u8)
         w_pu16 = Bytes.new(pbytes, 0_u8)
-        Track1Arm64Families.packed_u8(w_pu8, u8_a, 40_u8, 200_u8, backend: SIMD::Backend::Scalar)
-        Track1Arm64Families.packed_i8(w_pi8, i8_a, -50_i8, 60_i8, backend: SIMD::Backend::Scalar)
-        Track1Arm64Families.packed_u16(w_pu16, u16_a, 1000_u16, 40000_u16, backend: SIMD::Backend::Scalar)
+        ByteSearchArm64Families.packed_u8(w_pu8, u8_a, 40_u8, 200_u8, backend: SIMD::Backend::Scalar)
+        ByteSearchArm64Families.packed_i8(w_pi8, i8_a, -50_i8, 60_i8, backend: SIMD::Backend::Scalar)
+        ByteSearchArm64Families.packed_u16(w_pu16, u16_a, 1000_u16, 40000_u16, backend: SIMD::Backend::Scalar)
 
         w_pf_dst = Bytes.new(pbytes, 0_u8)
-        w_pf_idx = Track1Arm64Families.packed_first_u8(w_pf_dst, u8_a, 40_u8, 200_u8, backend: SIMD::Backend::Scalar)
+        w_pf_idx = ByteSearchArm64Families.packed_first_u8(w_pf_dst, u8_a, 40_u8, 200_u8, backend: SIMD::Backend::Scalar)
         w_pf_none_dst = Bytes.new(pbytes, 0_u8)
-        w_pf_none_idx = Track1Arm64Families.packed_first_u8(w_pf_none_dst, Bytes.new(n, 0_u8), 40_u8, 200_u8, backend: SIMD::Backend::Scalar)
+        w_pf_none_idx = ByteSearchArm64Families.packed_first_u8(w_pf_none_dst, Bytes.new(n, 0_u8), 40_u8, 200_u8, backend: SIMD::Backend::Scalar)
 
-        w_dot_u8 = Track1Arm64Families.dot_u8(u8_a, u8_b, backend: SIMD::Backend::Scalar)
-        w_dot_i8 = Track1Arm64Families.dot_i8(i8_a, i8_b, backend: SIMD::Backend::Scalar)
-        w_dot_mix = Track1Arm64Families.dot_u8_i8(u8_a, i8_b, backend: SIMD::Backend::Scalar)
-        w_dot_rev = Track1Arm64Families.dot_i8_u8_rev(u8_a, i8_b, backend: SIMD::Backend::Scalar)
+        w_dot_u8 = ByteSearchArm64Families.dot_u8(u8_a, u8_b, backend: SIMD::Backend::Scalar)
+        w_dot_i8 = ByteSearchArm64Families.dot_i8(i8_a, i8_b, backend: SIMD::Backend::Scalar)
+        w_dot_mix = ByteSearchArm64Families.dot_u8_i8(u8_a, i8_b, backend: SIMD::Backend::Scalar)
+        w_dot_rev = ByteSearchArm64Families.dot_i8_u8_rev(u8_a, i8_b, backend: SIMD::Backend::Scalar)
 
         active_backends.each do |backend|
           g_pu8 = Bytes.new(pbytes, 0_u8)
           g_pi8 = Bytes.new(pbytes, 0_u8)
           g_pu16 = Bytes.new(pbytes, 0_u8)
-          Track1Arm64Families.packed_u8(g_pu8, u8_a, 40_u8, 200_u8, backend: backend)
-          Track1Arm64Families.packed_i8(g_pi8, i8_a, -50_i8, 60_i8, backend: backend)
-          Track1Arm64Families.packed_u16(g_pu16, u16_a, 1000_u16, 40000_u16, backend: backend)
+          ByteSearchArm64Families.packed_u8(g_pu8, u8_a, 40_u8, 200_u8, backend: backend)
+          ByteSearchArm64Families.packed_i8(g_pi8, i8_a, -50_i8, 60_i8, backend: backend)
+          ByteSearchArm64Families.packed_u16(g_pu16, u16_a, 1000_u16, 40000_u16, backend: backend)
           check(g_pu8, w_pu8, "packed_u8 n=#{n} #{backend}")
           check(g_pi8, w_pi8, "packed_i8 n=#{n} #{backend}")
           check(g_pu16, w_pu16, "packed_u16 n=#{n} #{backend}")
 
           g_pf_dst = Bytes.new(pbytes, 0_u8)
-          g_pf_idx = Track1Arm64Families.packed_first_u8(g_pf_dst, u8_a, 40_u8, 200_u8, backend: backend)
+          g_pf_idx = ByteSearchArm64Families.packed_first_u8(g_pf_dst, u8_a, 40_u8, 200_u8, backend: backend)
           check(g_pf_idx, w_pf_idx, "packed_first_u8 idx n=#{n} #{backend}")
           check(g_pf_dst, w_pf_dst, "packed_first_u8 bits n=#{n} #{backend}")
 
           g_pf_none_dst = Bytes.new(pbytes, 0_u8)
-          g_pf_none_idx = Track1Arm64Families.packed_first_u8(g_pf_none_dst, Bytes.new(n, 0_u8), 40_u8, 200_u8, backend: backend)
+          g_pf_none_idx = ByteSearchArm64Families.packed_first_u8(g_pf_none_dst, Bytes.new(n, 0_u8), 40_u8, 200_u8, backend: backend)
           check(g_pf_none_idx, w_pf_none_idx, "packed_first_u8 none idx n=#{n} #{backend}")
           check(g_pf_none_dst, w_pf_none_dst, "packed_first_u8 none bits n=#{n} #{backend}")
 
-          check(Track1Arm64Families.dot_u8(u8_a, u8_b, backend: backend), w_dot_u8, "dot_u8 n=#{n} #{backend}")
-          check(Track1Arm64Families.dot_i8(i8_a, i8_b, backend: backend), w_dot_i8, "dot_i8 n=#{n} #{backend}")
-          check(Track1Arm64Families.dot_u8_i8(u8_a, i8_b, backend: backend), w_dot_mix, "dot_u8_i8 n=#{n} #{backend}")
-          check(Track1Arm64Families.dot_i8_u8_rev(u8_a, i8_b, backend: backend), w_dot_rev, "dot_i8_u8_rev n=#{n} #{backend}")
+          check(ByteSearchArm64Families.dot_u8(u8_a, u8_b, backend: backend), w_dot_u8, "dot_u8 n=#{n} #{backend}")
+          check(ByteSearchArm64Families.dot_i8(i8_a, i8_b, backend: backend), w_dot_i8, "dot_i8 n=#{n} #{backend}")
+          check(ByteSearchArm64Families.dot_u8_i8(u8_a, i8_b, backend: backend), w_dot_mix, "dot_u8_i8 n=#{n} #{backend}")
+          check(ByteSearchArm64Families.dot_i8_u8_rev(u8_a, i8_b, backend: backend), w_dot_rev, "dot_i8_u8_rev n=#{n} #{backend}")
         end
       end
 
@@ -740,23 +740,23 @@ require "../../../src/simd/compiler"
         u8_max = Bytes.new(n, 255_u8)
         i8_min = Slice(Int8).new(n, -128_i8)
 
-        w_dot_u8 = Track1Arm64Families.dot_u8(u8_max, u8_max, backend: SIMD::Backend::Scalar)
-        w_dot_i8 = Track1Arm64Families.dot_i8(i8_min, i8_min, backend: SIMD::Backend::Scalar)
-        w_dot_mix = Track1Arm64Families.dot_u8_i8(u8_max, i8_min, backend: SIMD::Backend::Scalar)
-        w_dot_rev = Track1Arm64Families.dot_i8_u8_rev(u8_max, i8_min, backend: SIMD::Backend::Scalar)
+        w_dot_u8 = ByteSearchArm64Families.dot_u8(u8_max, u8_max, backend: SIMD::Backend::Scalar)
+        w_dot_i8 = ByteSearchArm64Families.dot_i8(i8_min, i8_min, backend: SIMD::Backend::Scalar)
+        w_dot_mix = ByteSearchArm64Families.dot_u8_i8(u8_max, i8_min, backend: SIMD::Backend::Scalar)
+        w_dot_rev = ByteSearchArm64Families.dot_i8_u8_rev(u8_max, i8_min, backend: SIMD::Backend::Scalar)
 
         active_backends.each do |backend|
-          check(Track1Arm64Families.dot_u8(u8_max, u8_max, backend: backend), w_dot_u8, "dot_u8 strip-mine n=#{n} #{backend}")
-          check(Track1Arm64Families.dot_i8(i8_min, i8_min, backend: backend), w_dot_i8, "dot_i8 strip-mine n=#{n} #{backend}")
-          check(Track1Arm64Families.dot_u8_i8(u8_max, i8_min, backend: backend), w_dot_mix, "dot_u8_i8 strip-mine n=#{n} #{backend}")
-          check(Track1Arm64Families.dot_i8_u8_rev(u8_max, i8_min, backend: backend), w_dot_rev, "dot_i8_u8_rev strip-mine n=#{n} #{backend}")
+          check(ByteSearchArm64Families.dot_u8(u8_max, u8_max, backend: backend), w_dot_u8, "dot_u8 strip-mine n=#{n} #{backend}")
+          check(ByteSearchArm64Families.dot_i8(i8_min, i8_min, backend: backend), w_dot_i8, "dot_i8 strip-mine n=#{n} #{backend}")
+          check(ByteSearchArm64Families.dot_u8_i8(u8_max, i8_min, backend: backend), w_dot_mix, "dot_u8_i8 strip-mine n=#{n} #{backend}")
+          check(ByteSearchArm64Families.dot_i8_u8_rev(u8_max, i8_min, backend: backend), w_dot_rev, "dot_i8_u8_rev strip-mine n=#{n} #{backend}")
         end
       end
     end
   end
 
-  Track1Check.run_float_families
-  Track1Check.run_public_neon
-  Track1Check.run_store_packed_and_dot_widen
-  puts "BYTE SEARCH ARM64 NATIVE CONFORMANCE PASS: #{Track1Check.checks} checks; neon=#{SIMD::CPU.features.neon?} dotprod=#{SIMD::CPU.dotprod?} i8mm=#{SIMD::CPU.i8mm?}"
+  ByteSearchCheck.run_float_families
+  ByteSearchCheck.run_public_neon
+  ByteSearchCheck.run_store_packed_and_dot_widen
+  puts "BYTE SEARCH ARM64 NATIVE CONFORMANCE PASS: #{ByteSearchCheck.checks} checks; neon=#{SIMD::CPU.features.neon?} dotprod=#{SIMD::CPU.dotprod?} i8mm=#{SIMD::CPU.i8mm?}"
 {% end %}

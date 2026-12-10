@@ -4,7 +4,7 @@ require "../src/simd/compiler"
 {% if flag?(:x86_64) %}
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
-    SIMD::KernelCompiler.compile :r21_i32_graph, {{isa}},
+    SIMD::KernelCompiler.compile :i32_graph, {{isa}},
       params: {dst: Slice(Int32), input: Slice(Int32), low: Int32, high: Int32,
                yes: Slice(Int32), no: Slice(Int32), src_aux: Slice(Int32)},
       element_type: Int32 do
@@ -31,7 +31,7 @@ require "../src/simd/compiler"
 {% end %}
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r21_i32_family,
+  SIMD::KernelCompiler.compile_family :i32_family,
     params: {dst: Slice(Int32), input: Slice(Int32), low: Int32, high: Int32,
              yes: Slice(Int32), no: Slice(Int32), src_aux: Slice(Int32)},
     element_type: Int32 do
@@ -82,7 +82,7 @@ describe "signed 32-bit macro graph compiler" do
             next unless SIMD::CPU.supported?(backend)
             padded = Slice(Int32).new(n + 4, 0x3d5f2341_i32)
             target = padded[1, n]
-            SIMD::X86::GeneratedFamily.r21_i32_family(target, input, low, high, yes, no, aux, backend: backend).should eq(first)
+            SIMD::X86::GeneratedFamily.i32_family(target, input, low, high, yes, no, aux, backend: backend).should eq(first)
             target.should eq(expected)
             padded[0].should eq(0x3d5f2341_i32)
             padded[n + 1, 3].all?(&.== 0x3d5f2341_i32).should be_true
@@ -99,7 +99,7 @@ describe "signed 32-bit macro graph compiler" do
     aux = Slice(Int32).new(37, 17)
     dst = Slice(Int32).new(37, 123)
     expect_raises(ArgumentError, /invalid inclusive range/) do
-      SIMD::X86::GeneratedFamily.r21_i32_family(dst, input, 1, -1, yes, no, aux)
+      SIMD::X86::GeneratedFamily.i32_family(dst, input, 1, -1, yes, no, aux)
     end
     dst.all?(&.== 123).should be_true
   end

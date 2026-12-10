@@ -4,7 +4,7 @@ require "../src/simd/compiler"
 {% if flag?(:x86_64) %}
 {% for isa, target in {:sse2 => SIMD::X86::SSE2, :avx2 => SIMD::X86::AVX2} %}
   module {{target}}
-    SIMD::KernelCompiler.compile :r23_commutative_graph, {{isa}}, trace: true,
+    SIMD::KernelCompiler.compile :cse_commutative_graph, {{isa}}, trace: true,
       params: {dst: Slice(UInt32), input: Slice(UInt32), yes: Slice(UInt32), no: Slice(UInt32), src_aux: Slice(UInt32)},
       element_type: UInt32 do
       x = load(:input)
@@ -47,7 +47,7 @@ describe "commutative graph value numbering" do
       [SIMD::Backend::SSE2, SIMD::Backend::AVX2].each do |backend|
         next unless SIMD::CPU.supported?(backend)
         dst = Slice(UInt32).new(n)
-        result = backend.sse2? ? SIMD::X86::SSE2.r23_commutative_graph(dst, input, yes, no, aux) : SIMD::X86::AVX2.r23_commutative_graph(dst, input, yes, no, aux)
+        result = backend.sse2? ? SIMD::X86::SSE2.cse_commutative_graph(dst, input, yes, no, aux) : SIMD::X86::AVX2.cse_commutative_graph(dst, input, yes, no, aux)
         result.should eq(first)
         dst.should eq(expected)
       end

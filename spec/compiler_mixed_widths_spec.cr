@@ -15,7 +15,7 @@ require "./support/register_poison"
 # and k1-k7 (ymm0-ymm15 with AVX2 only, xmm0-xmm15 below that) are set to
 # all-ones before each AVX2 or AVX-512 call, and a store must not write past
 # dst.
-module R61Kernels
+module MixedKernels
   macro g(name, params, element_type, sse2 = true, &block)
     {% for isa in (sse2 ? [:sse2, :sse41, :avx2, :avx512] : [:sse41, :avx2, :avx512]) %}
       SIMD::KernelCompiler.compile :{{name.id}}_{{isa.id}}, {{isa}}, params: {{params}}, element_type: {{element_type}} do
@@ -168,32 +168,32 @@ module R61Kernels
 end
 
 module SIMD::X86::GeneratedFamily
-  SIMD::KernelCompiler.compile_family :r61_widen, params: {dst: Slice(Int32), input: Slice(Int16), src_b: Bytes}, element_type: Int32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :mixed_widen, params: {dst: Slice(Int32), input: Slice(Int16), src_b: Bytes}, element_type: Int32, private_kernels: false do
     a = load(:input)
     b = load(:src_b)
     c = add_wrap(a, b)
     store(:dst, c)
   end
-  SIMD::KernelCompiler.compile_family :r61_scale8, params: {dst: Bytes, input: Bytes, src_b: Bytes}, element_type: UInt16, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :mixed_scale8, params: {dst: Bytes, input: Bytes, src_b: Bytes}, element_type: UInt16, private_kernels: false do
     a = load(:input)
     b = load(:src_b)
     c = mul_wrap(a, b)
     d = shr_const(c, 7)
     store_sat(:dst, d)
   end
-  SIMD::KernelCompiler.compile_family :r61_narrow, params: {dst: Slice(Int16), input: Slice(UInt32), src_b: Slice(UInt32)}, element_type: UInt32, private_kernels: false do
+  SIMD::KernelCompiler.compile_family :mixed_narrow, params: {dst: Slice(Int16), input: Slice(UInt32), src_b: Slice(UInt32)}, element_type: UInt32, private_kernels: false do
     a = load(:input)
     b = load(:src_b)
     c = add_wrap(a, b)
     store_sat(:dst, c)
   end
-  SIMD::KernelCompiler.compile_family :r61_sum, params: {input: Bytes}, element_type: UInt16 do
+  SIMD::KernelCompiler.compile_family :mixed_sum, params: {input: Bytes}, element_type: UInt16 do
     a = load(:input)
     sum_widen(a)
   end
 end
 
-module R61
+module MixedSpec
   PAD     = 80
   LENGTHS = (0..300).to_a + [511, 512, 513, 1023, 4097]
 
@@ -232,21 +232,21 @@ end
 private macro storing(name, types, sse2 = true)
   it "{{name.id}} matches the scalar projection and writes nothing past dst" do
     rng = Random.new(61)
-    R61::LENGTHS.each do |n|
+    MixedSpec::LENGTHS.each do |n|
       {0, 1, 3}.each do |off|
         (0..4).each do |kind|
           {% for t, i in types %}{% if i > 0 %}
-            s{{i}} = R61.buf({{t}}, kind == 3 && {{i}} == 2 ? 0 : kind, n, off, rng, {{i}}.odd?)
+            s{{i}} = MixedSpec.buf({{t}}, kind == 3 && {{i}} == 2 ? 0 : kind, n, off, rng, {{i}}.odd?)
           {% end %}{% end %}
-          want = Slice({{types[0]}}).new(n + R61::PAD) { |i| {{types[0]}}.new!(i &* 37 &+ 11) }
-          R61Kernels.{{name.id}}_ref(want[0, n]{% for t, i in types %}{% if i > 0 %}, s{{i}}{% end %}{% end %})
-          R61.isas({{sse2}}).each do |isa|
-            got = Slice({{types[0]}}).new(n + R61::PAD) { |i| {{types[0]}}.new!(i &* 37 &+ 11) }
+          want = Slice({{types[0]}}).new(n + MixedSpec::PAD) { |i| {{types[0]}}.new!(i &* 37 &+ 11) }
+          MixedKernels.{{name.id}}_ref(want[0, n]{% for t, i in types %}{% if i > 0 %}, s{{i}}{% end %}{% end %})
+          MixedSpec.isas({{sse2}}).each do |isa|
+            got = Slice({{types[0]}}).new(n + MixedSpec::PAD) { |i| {{types[0]}}.new!(i &* 37 &+ 11) }
             SIMDTestSupport.poison_for_cpu unless isa == "sse2"
             case isa
             {% for isa in %w(sse2 sse41 avx2 avx512 avx512m) %}
               {% unless isa == "sse2" && !sse2 %}
-                when {{isa}} then R61Kernels.{{name.id}}_{{isa.id}}(got[0, n]{% for t, i in types %}{% if i > 0 %}, s{{i}}{% end %}{% end %})
+                when {{isa}} then MixedKernels.{{name.id}}_{{isa.id}}(got[0, n]{% for t, i in types %}{% if i > 0 %}, s{{i}}{% end %}{% end %})
               {% end %}
             {% end %}
             end
@@ -261,20 +261,20 @@ end
 private macro reduction(name, types)
   it "{{name.id}} matches the scalar projection on every backend" do
     rng = Random.new(61)
-    R61::LENGTHS.each do |n|
+    MixedSpec::LENGTHS.each do |n|
       {0, 1, 3}.each do |off|
         (0..4).each do |kind|
           {% for t, i in types %}
-            s{{i}} = R61.buf({{t}}, kind == 3 && {{i}} == 1 ? 0 : kind, n, off, rng, {{i}}.even?)
+            s{{i}} = MixedSpec.buf({{t}}, kind == 3 && {{i}} == 1 ? 0 : kind, n, off, rng, {{i}}.even?)
           {% end %}
-          want = R61Kernels.{{name.id}}_ref({% for t, i in types %}{{",".id if i > 0}}s{{i}}{% end %})
-          R61.isas(true).each do |isa|
+          want = MixedKernels.{{name.id}}_ref({% for t, i in types %}{{",".id if i > 0}}s{{i}}{% end %})
+          MixedSpec.isas(true).each do |isa|
             SIMDTestSupport.poison_for_cpu unless isa == "sse2"
             got = case isa
                   {% for isa in %w(sse2 sse41 avx2 avx512) %}
-                    when {{isa}} then R61Kernels.{{name.id}}_{{isa.id}}({% for t, i in types %}{{",".id if i > 0}}s{{i}}{% end %})
+                    when {{isa}} then MixedKernels.{{name.id}}_{{isa.id}}({% for t, i in types %}{{",".id if i > 0}}s{{i}}{% end %})
                   {% end %}
-                  else R61Kernels.{{name.id}}_avx512m({% for t, i in types %}{{",".id if i > 0}}s{{i}}{% end %})
+                  else MixedKernels.{{name.id}}_avx512m({% for t, i in types %}{{",".id if i > 0}}s{{i}}{% end %})
                   end
             got.should eq(want), "{{name.id}} #{isa} n=#{n} off=#{off} kind=#{kind}"
           end
@@ -319,14 +319,14 @@ describe "mixed-width kernels" do
     a = Slice(Int32).new(4) { |i| {-70000, -129, 255, 70000}[i] }
     z = Slice(Int32).new(4, 0)
     u8 = Bytes.new(4)
-    R61Kernels.sat_int32_u8_ref(u8, a, z)
+    MixedKernels.sat_int32_u8_ref(u8, a, z)
     u8.should eq(Bytes[0, 0, 255, 255])
     i16 = Slice(Int16).new(4)
-    R61Kernels.sat_int32_i16_ref(i16, a, z)
+    MixedKernels.sat_int32_i16_ref(i16, a, z)
     i16.to_a.should eq([-32768, -129, 255, 32767])
-    R61Kernels.tr_int32_i8_ref(Slice(Int8).new(4), a, z)
+    MixedKernels.tr_int32_i8_ref(Slice(Int8).new(4), a, z)
     t = Slice(Int8).new(4)
-    R61Kernels.tr_int32_i8_ref(t, a, z)
+    MixedKernels.tr_int32_i8_ref(t, a, z)
     t.to_a.should eq([a[0].to_i8!, a[1].to_i8!, a[2].to_i8!, a[3].to_i8!])
   end
 end
@@ -337,33 +337,33 @@ describe "mixed-width families" do
     rng = Random.new(610)
     backends = [SIMD::Backend::Auto]
     backends << SIMD::Backend::SSE2 if SIMD::CPU.supported?(SIMD::Backend::SSE2)
-    backends << SIMD::Backend::AVX2 if R61.avx2?
+    backends << SIMD::Backend::AVX2 if MixedSpec.avx2?
     ((0..200).to_a + [1000, 4097, 70000]).each do |n|
-      i16 = R61.buf(Int16, n.odd? ? 3 : 0, n, 1, rng, true)
-      u8a = R61.buf(UInt8, 0, n, 0, rng, false)
-      u8b = R61.buf(UInt8, n.even? ? 3 : 0, n, 2, rng, true)
-      u32a = R61.buf(UInt32, n % 3 == 0 ? 3 : 0, n, 0, rng, true)
-      u32b = R61.buf(UInt32, 4, n, 1, rng, false)
+      i16 = MixedSpec.buf(Int16, n.odd? ? 3 : 0, n, 1, rng, true)
+      u8a = MixedSpec.buf(UInt8, 0, n, 0, rng, false)
+      u8b = MixedSpec.buf(UInt8, n.even? ? 3 : 0, n, 2, rng, true)
+      u32a = MixedSpec.buf(UInt32, n % 3 == 0 ? 3 : 0, n, 0, rng, true)
+      u32b = MixedSpec.buf(UInt32, 4, n, 1, rng, false)
       gen = SIMD::X86::GeneratedFamily
       w32 = Slice(Int32).new(n)
-      gen.r61_widen(w32, i16, u8a, backend: SIMD::Backend::Scalar)
+      gen.mixed_widen(w32, i16, u8a, backend: SIMD::Backend::Scalar)
       w8 = Bytes.new(n)
-      gen.r61_scale8(w8, u8a, u8b, backend: SIMD::Backend::Scalar)
+      gen.mixed_scale8(w8, u8a, u8b, backend: SIMD::Backend::Scalar)
       w16 = Slice(Int16).new(n)
-      gen.r61_narrow(w16, u32a, u32b, backend: SIMD::Backend::Scalar)
-      ws = gen.r61_sum(u8b, backend: SIMD::Backend::Scalar)
+      gen.mixed_narrow(w16, u32a, u32b, backend: SIMD::Backend::Scalar)
+      ws = gen.mixed_sum(u8b, backend: SIMD::Backend::Scalar)
       backends.each do |be|
         SIMDTestSupport.poison_for_cpu
         g32 = Slice(Int32).new(n)
-        gen.r61_widen(g32, i16, u8a, backend: be)
+        gen.mixed_widen(g32, i16, u8a, backend: be)
         g32.should eq(w32), "widen #{be} n=#{n}"
         g8 = Bytes.new(n)
-        gen.r61_scale8(g8, u8a, u8b, backend: be)
+        gen.mixed_scale8(g8, u8a, u8b, backend: be)
         g8.should eq(w8), "scale8 #{be} n=#{n}"
         g16 = Slice(Int16).new(n)
-        gen.r61_narrow(g16, u32a, u32b, backend: be)
+        gen.mixed_narrow(g16, u32a, u32b, backend: be)
         g16.should eq(w16), "narrow #{be} n=#{n}"
-        gen.r61_sum(u8b, backend: be).should eq(ws), "sum #{be} n=#{n}"
+        gen.mixed_sum(u8b, backend: be).should eq(ws), "sum #{be} n=#{n}"
       end
     end
   end
@@ -371,19 +371,19 @@ describe "mixed-width families" do
   {% if flag?(:x86_64) %}
     it "has SSE4.1 kernels for mixed-width graphs and an AVX-512 kernel for the widening graph" do
       gen = SIMD::X86::GeneratedFamily
-      gen.responds_to?(:r61_widen_sse41).should be_true
-      gen.responds_to?(:r61_scale8_sse41).should be_true
-      gen.responds_to?(:r61_narrow_sse41).should be_true
-      gen.responds_to?(:r61_widen_avx512).should be_true
+      gen.responds_to?(:mixed_widen_sse41).should be_true
+      gen.responds_to?(:mixed_scale8_sse41).should be_true
+      gen.responds_to?(:mixed_narrow_sse41).should be_true
+      gen.responds_to?(:mixed_widen_avx512).should be_true
     end
   {% end %}
 
   it "rejects mismatched lengths" do
     expect_raises(ArgumentError, /length mismatch/) do
-      SIMD::X86::GeneratedFamily.r61_widen(Slice(Int32).new(4), Slice(Int16).new(4), Bytes.new(3))
+      SIMD::X86::GeneratedFamily.mixed_widen(Slice(Int32).new(4), Slice(Int16).new(4), Bytes.new(3))
     end
     expect_raises(ArgumentError, /length mismatch/) do
-      SIMD::X86::GeneratedFamily.r61_scale8(Bytes.new(5), Bytes.new(4), Bytes.new(4))
+      SIMD::X86::GeneratedFamily.mixed_scale8(Bytes.new(5), Bytes.new(4), Bytes.new(4))
     end
   end
 end
