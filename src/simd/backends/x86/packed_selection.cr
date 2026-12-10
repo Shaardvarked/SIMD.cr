@@ -3,7 +3,7 @@
 # load/store is a complete 16/32-byte block; scalar tails never read padding.
 # The low-order packed bit selects the low-order byte in each 8-lane group.
 module SIMD::X86::SSE2
-  private WEIGHTS_R05B = 0x8040201008040201_u64
+  private PACKED_BIT_WEIGHTS = 0x8040201008040201_u64
 
   def self.unpack_mask(dst : Bytes, packed : Bytes) : Nil
     mask = packed.to_unsafe
@@ -31,7 +31,7 @@ module SIMD::X86::SSE2
            cmpq $6, $0
            jb 1b"
               : "=&r"(offset), "=&r"(mask_offset), "=&r"(bits)
-              : "r"(mask), "r"(out), "r"(WEIGHTS_R05B), "r"(limit)
+              : "r"(mask), "r"(out), "r"(PACKED_BIT_WEIGHTS), "r"(limit)
               : "xmm0", "xmm6", "cc", "memory" : "volatile")
     end
     i = offset.to_i
@@ -74,7 +74,7 @@ module SIMD::X86::SSE2
            cmpq $8, $0
            jb 1b"
               : "=&r"(offset), "=&r"(mask_offset), "=&r"(bits)
-              : "r"(mask), "r"(out), "r"(positive), "r"(negative), "r"(WEIGHTS_R05B), "r"(limit)
+              : "r"(mask), "r"(out), "r"(positive), "r"(negative), "r"(PACKED_BIT_WEIGHTS), "r"(limit)
               : "xmm0", "xmm1", "xmm2", "xmm6", "cc", "memory" : "volatile")
     end
     i = offset.to_i
@@ -86,7 +86,7 @@ module SIMD::X86::SSE2
 end
 
 module SIMD::X86::AVX2
-  private WEIGHTS_R05B = 0x8040201008040201_u64
+  private PACKED_BIT_WEIGHTS = 0x8040201008040201_u64
 
   @[TargetFeature("+avx2")]
   def self.unpack_mask(dst : Bytes, packed : Bytes) : Nil
@@ -117,7 +117,7 @@ module SIMD::X86::AVX2
            cmpq $6, $0
            jb 1b"
               : "=&r"(offset), "=&r"(mask_offset), "=&r"(bits)
-              : "r"(mask), "r"(out), "r"(WEIGHTS_R05B), "r"(limit)
+              : "r"(mask), "r"(out), "r"(PACKED_BIT_WEIGHTS), "r"(limit)
               : "ymm0", "ymm1", "ymm2", "ymm6", "cc", "memory" : "volatile")
       asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
     end
@@ -164,7 +164,7 @@ module SIMD::X86::AVX2
            cmpq $8, $0
            jb 1b"
               : "=&r"(offset), "=&r"(mask_offset), "=&r"(bits)
-              : "r"(mask), "r"(out), "r"(positive), "r"(negative), "r"(WEIGHTS_R05B), "r"(limit)
+              : "r"(mask), "r"(out), "r"(positive), "r"(negative), "r"(PACKED_BIT_WEIGHTS), "r"(limit)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm6", "cc", "memory" : "volatile")
       asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
     end

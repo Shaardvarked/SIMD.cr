@@ -185,67 +185,67 @@
       {% grouped = false %}
       {% if !pair && isa == :avx2 && !avx512 && vector_bytes == 32 && stored_roles.size > 1 && !packed && terminal == "" && !tail_mode && noff_shifts.empty? && store_lane_roles.empty? %}
         {% first = clean_insns %}
-        {% r65_computes = [] of StringLiteral %}{% r65_stores = [] of StringLiteral %}{% r65_sources = [] of NumberLiteral %}
+        {% multi_computes = [] of StringLiteral %}{% multi_stores = [] of StringLiteral %}{% multi_sources = [] of NumberLiteral %}
         {% grouped = true %}
         {% for line in instructions %}
           {% if line =~ /^vmovdqu %ymm\d+, @DISP@\(@dst(?:_[a-z0-9_]+)?@,@offset@\)$/ %}
-            {% r65_stores << line %}
+            {% multi_stores << line %}
             {% r = line.split(",")[0].split("%ymm")[1].to_i %}
-            {% r65_sources << r unless r65_sources.includes?(r) %}
-          {% elsif r65_stores.empty? %}
-            {% r65_computes << line %}
+            {% multi_sources << r unless multi_sources.includes?(r) %}
+          {% elsif multi_stores.empty? %}
+            {% multi_computes << line %}
           {% elsif line.starts_with?("# ") %}
             # a comment between stores is dropped
           {% else %}
             {% grouped = false %}
           {% end %}
         {% end %}
-        {% r65_computes = r65_computes[0..-2] if !r65_computes.empty? && r65_computes[-1].starts_with?("# ") %}
-        {% grouped = false if r65_stores.size != stored_roles.size || first.includes?("\n1:") || first.includes?("f\n") %}
-        {% r65_raw = r65_computes.join("\n") %}
-        {% r65_computes_first = r65_raw.split("@DISP@").join("").split("@DISP1@").join("").split("@DISP2@").join("").split("@DISP3@").join("").split("@DISPK2@").join("").split("@DISPK4@").join("") %}
-        {% r65_second = r65_raw.split("@DISP@").join("#{stride}").split("@DISP1@").join("#{stride // 2}").split("@DISP2@").join("#{stride // 4}").split("@DISP3@").join("#{3 * stride}+").split("@DISPK2@").join("#{stride}*2+").split("@DISPK4@").join("#{stride}*4+") %}
-        {% for raw_line in r65_raw.split("\n") %}
+        {% multi_computes = multi_computes[0..-2] if !multi_computes.empty? && multi_computes[-1].starts_with?("# ") %}
+        {% grouped = false if multi_stores.size != stored_roles.size || first.includes?("\n1:") || first.includes?("f\n") %}
+        {% multi_raw = multi_computes.join("\n") %}
+        {% multi_computes_first = multi_raw.split("@DISP@").join("").split("@DISP1@").join("").split("@DISP2@").join("").split("@DISP3@").join("").split("@DISPK2@").join("").split("@DISPK4@").join("") %}
+        {% multi_second = multi_raw.split("@DISP@").join("#{stride}").split("@DISP1@").join("#{stride // 2}").split("@DISP2@").join("#{stride // 4}").split("@DISP3@").join("#{3 * stride}+").split("@DISPK2@").join("#{stride}*2+").split("@DISPK4@").join("#{stride}*4+") %}
+        {% for raw_line in multi_raw.split("\n") %}
           {% if (raw_line.includes?("@offset@") || raw_line.includes?("@ioff3@")) && !raw_line.includes?("@DISP") %}
             {% grouped = false %}
           {% end %}
         {% end %}
         # Each stored register must be written, not read, where the block
         # first names it, and a register the block never names takes it.
-        {% r65_spare = [] of NumberLiteral %}
+        {% multi_spare = [] of NumberLiteral %}
         {% for r in (0..15) %}
-          {% r65_named = false %}
+          {% multi_named = false %}
           {% for form in ["%ymm#{r},", "%ymm#{r}\n", "%ymm#{r})", "%xmm#{r},", "%xmm#{r}\n", "%xmm#{r})"] %}
-            {% r65_named = true if (first + "\n").includes?(form) %}
+            {% multi_named = true if (first + "\n").includes?(form) %}
           {% end %}
-          {% r65_spare << r unless r65_named %}
+          {% multi_spare << r unless multi_named %}
         {% end %}
-        {% grouped = false if r65_spare.size < r65_sources.size %}
-        {% for r in r65_sources %}
-          {% r65_firsts = r65_computes.select { |line| (line + "\n").includes?("mm#{r},") || (line + "\n").includes?("mm#{r}\n") || (line + "\n").includes?("mm#{r})") } %}
-          {% if r65_firsts.empty? || !(r65_firsts[0] + "\n").ends_with?("%ymm#{r}\n") || (r65_firsts[0] + "\n").split("mm#{r},").size > 1 || (r65_firsts[0] + "\n").split("mm#{r})").size > 1 %}
+        {% grouped = false if multi_spare.size < multi_sources.size %}
+        {% for r in multi_sources %}
+          {% multi_firsts = multi_computes.select { |line| (line + "\n").includes?("mm#{r},") || (line + "\n").includes?("mm#{r}\n") || (line + "\n").includes?("mm#{r})") } %}
+          {% if multi_firsts.empty? || !(multi_firsts[0] + "\n").ends_with?("%ymm#{r}\n") || (multi_firsts[0] + "\n").split("mm#{r},").size > 1 || (multi_firsts[0] + "\n").split("mm#{r})").size > 1 %}
             {% grouped = false %}
           {% end %}
         {% end %}
       {% end %}
       {% if grouped %}
-        {% r65_renamed = r65_second + "\n" %}
-        {% r65_held = r65_stores.join("\n").split("@DISP@").join("#{stride}") + "\n" %}
-        {% for r, i in r65_sources %}
+        {% multi_renamed = multi_second + "\n" %}
+        {% multi_held = multi_stores.join("\n").split("@DISP@").join("#{stride}") + "\n" %}
+        {% for r, i in multi_sources %}
           {% for tail in [",", "\n", ")"] %}
-            {% r65_renamed = r65_renamed.split("%ymm#{r}#{tail.id}").join("%ymm#R#{i}##{tail.id}").split("%xmm#{r}#{tail.id}").join("%xmm#R#{i}##{tail.id}") %}
-            {% r65_held = r65_held.split("%ymm#{r}#{tail.id}").join("%ymm#R#{i}##{tail.id}") %}
+            {% multi_renamed = multi_renamed.split("%ymm#{r}#{tail.id}").join("%ymm#R#{i}##{tail.id}").split("%xmm#{r}#{tail.id}").join("%xmm#R#{i}##{tail.id}") %}
+            {% multi_held = multi_held.split("%ymm#{r}#{tail.id}").join("%ymm#R#{i}##{tail.id}") %}
           {% end %}
         {% end %}
-        {% for r, i in r65_sources %}
-          {% r65_renamed = r65_renamed.split("#R#{i}#").join("#{r65_spare[i]}") %}
-          {% r65_held = r65_held.split("#R#{i}#").join("#{r65_spare[i]}") %}
+        {% for r, i in multi_sources %}
+          {% multi_renamed = multi_renamed.split("#R#{i}#").join("#{multi_spare[i]}") %}
+          {% multi_held = multi_held.split("#R#{i}#").join("#{multi_spare[i]}") %}
         {% end %}
-        {% r65_held = r65_held.split("\n") %}
-        {% r65_ordered = [] of StringLiteral %}
-        {% for line, i in r65_stores %}{% r65_ordered << line.split("@DISP@").join("") %}{% r65_ordered << r65_held[i] %}{% end %}
+        {% multi_held = multi_held.split("\n") %}
+        {% multi_ordered = [] of StringLiteral %}
+        {% for line, i in multi_stores %}{% multi_ordered << line.split("@DISP@").join("") %}{% multi_ordered << multi_held[i] %}{% end %}
         {% if trace %}{% allocation << "store loop two blocks per iteration, stores grouped by destination" %}{% end %}
-        {% body = prologue.join("\n") + "\n" + init + "\ntestq $$#{stride}, @limit@\njz 2f\n" + first + "\n" + increment + "addq " + "$" + "$" + "#{stride}, @offset@\n2:\ncmpq @limit@, @offset@\njae 3f\n.p2align 4\n1:\n" + r65_computes_first + "\n" + r65_renamed.strip + "\n" + r65_ordered.join("\n") + "\n" + increment2 + "addq " + "$" + "$" + "#{2 * stride}, @offset@\ncmpq @limit@, @offset@\njb 1b\n3:" %}
+        {% body = prologue.join("\n") + "\n" + init + "\ntestq $$#{stride}, @limit@\njz 2f\n" + first + "\n" + increment + "addq " + "$" + "$" + "#{stride}, @offset@\n2:\ncmpq @limit@, @offset@\njae 3f\n.p2align 4\n1:\n" + multi_computes_first + "\n" + multi_renamed.strip + "\n" + multi_ordered.join("\n") + "\n" + increment2 + "addq " + "$" + "$" + "#{2 * stride}, @offset@\ncmpq @limit@, @offset@\njb 1b\n3:" %}
       {% elsif pair %}
         {% if trace %}{% allocation << "store loop two blocks per iteration" %}{% end %}
         {% body = prologue.join("\n") + "\n" + init + "\ntestq $$#{stride}, @limit@\njz 2f\n" + first + "\n" + increment + "addq " + "$" + "$" + "#{stride}, @offset@\n2:\ncmpq @limit@, @offset@\njae 3f\n.p2align 4\n1:\n" + first + "\n" + second + "\n" + increment2 + "addq " + "$" + "$" + "#{2 * stride}, @offset@\ncmpq @limit@, @offset@\njb 1b\n3:" %}

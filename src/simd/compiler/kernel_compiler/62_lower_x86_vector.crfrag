@@ -14,56 +14,56 @@
           # Masks come from the kernel's constant table (@ltab<k>@), mask
           # (lane, chunk) at (lane * k + chunk) * vector_bytes.
           {% if lane_leader == id %}
-            {% r66_role = node[:params][0] %}{% r66_count = node[:params][2] %}
-            {% r66_segs = vector_bytes // 16 %}
-            {% r66_ws = lane_scratch[0...r66_count] %}{% r66_t = "#{prefix.id}#{lane_scratch[r66_count]}" %}
-            {% for r66_j in 0...r66_count %}
-              {% for r66_s in 0...r66_segs %}
-                {% r66_disp = (r66_s * r66_count + r66_j) * 16 %}
-                {% r66_mem = r66_count == 3 ? "@DISP3@#{r66_disp}(@#{r66_role.id}@,@ioff3@)" : "@DISPK#{r66_count}@#{r66_disp}(@#{r66_role.id}@,@offset@,#{r66_count})" %}
-                {% if r66_s == 0 %}
-                  {% instructions << "#{mov_u.id} #{r66_mem.id}, %xmm#{r66_ws[r66_j]}" %}
+            {% lane_in_role = node[:params][0] %}{% lane_in_count = node[:params][2] %}
+            {% lane_in_segs = vector_bytes // 16 %}
+            {% lane_in_ws = lane_scratch[0...lane_in_count] %}{% lane_in_t = "#{prefix.id}#{lane_scratch[lane_in_count]}" %}
+            {% for lane_in_j in 0...lane_in_count %}
+              {% for lane_in_s in 0...lane_in_segs %}
+                {% lane_in_disp = (lane_in_s * lane_in_count + lane_in_j) * 16 %}
+                {% lane_in_mem = lane_in_count == 3 ? "@DISP3@#{lane_in_disp}(@#{lane_in_role.id}@,@ioff3@)" : "@DISPK#{lane_in_count}@#{lane_in_disp}(@#{lane_in_role.id}@,@offset@,#{lane_in_count})" %}
+                {% if lane_in_s == 0 %}
+                  {% instructions << "#{mov_u.id} #{lane_in_mem.id}, %xmm#{lane_in_ws[lane_in_j]}" %}
                 {% elsif avx512 %}
-                  {% instructions << "vinserti32x4 $$#{r66_s}, #{r66_mem.id}, %zmm#{r66_ws[r66_j]}, %zmm#{r66_ws[r66_j]}" %}
+                  {% instructions << "vinserti32x4 $$#{lane_in_s}, #{lane_in_mem.id}, %zmm#{lane_in_ws[lane_in_j]}, %zmm#{lane_in_ws[lane_in_j]}" %}
                 {% else %}
-                  {% instructions << "vinserti128 $$1, #{r66_mem.id}, %ymm#{r66_ws[r66_j]}, %ymm#{r66_ws[r66_j]}" %}
+                  {% instructions << "vinserti128 $$1, #{lane_in_mem.id}, %ymm#{lane_in_ws[lane_in_j]}, %ymm#{lane_in_ws[lane_in_j]}" %}
                 {% end %}
               {% end %}
             {% end %}
-            {% r66_live_lanes = [] of Nil %}
-            {% for r66_i in 0...r66_count %}
-              {% r66_ln = nodes.find { |n| n[:live] && n[:op] == "load_lane" && n[:params][0] == r66_role && n[:params][1] == r66_i } %}
-              {% r66_live_lanes << r66_ln if r66_ln %}
+            {% lane_in_live_lanes = [] of Nil %}
+            {% for lane_in_i in 0...lane_in_count %}
+              {% lane_in_ln = nodes.find { |n| n[:live] && n[:op] == "load_lane" && n[:params][0] == lane_in_role && n[:params][1] == lane_in_i } %}
+              {% lane_in_live_lanes << lane_in_ln if lane_in_ln %}
             {% end %}
-            {% r66_chunk_uses = {} of Nil => Nil %}
-            {% r66_lane_chunks = {} of Nil => Nil %}
-            {% for r66_ln in r66_live_lanes %}
-              {% r66_l = r66_ln[:params][1] %}{% r66_js = [] of Nil %}
-              {% for r66_q in lane_bytes[r66_count][r66_l] %}
-                {% r66_j = r66_q // 16 %}
-                {% r66_js << r66_j unless r66_js.includes?(r66_j) %}
+            {% lane_in_chunk_uses = {} of Nil => Nil %}
+            {% lane_in_lane_chunks = {} of Nil => Nil %}
+            {% for lane_in_ln in lane_in_live_lanes %}
+              {% lane_in_l = lane_in_ln[:params][1] %}{% lane_in_js = [] of Nil %}
+              {% for lane_in_q in lane_bytes[lane_in_count][lane_in_l] %}
+                {% lane_in_j = lane_in_q // 16 %}
+                {% lane_in_js << lane_in_j unless lane_in_js.includes?(lane_in_j) %}
               {% end %}
-              {% r66_js = r66_js.sort %}{% r66_lane_chunks[r66_l] = r66_js %}
-              {% for r66_j in r66_js %}{% r66_chunk_uses[r66_j] = r66_l %}{% end %}
+              {% lane_in_js = lane_in_js.sort %}{% lane_in_lane_chunks[lane_in_l] = lane_in_js %}
+              {% for lane_in_j in lane_in_js %}{% lane_in_chunk_uses[lane_in_j] = lane_in_l %}{% end %}
             {% end %}
-            {% for r66_ln in r66_live_lanes %}
-              {% r66_l = r66_ln[:params][1] %}{% r66_out = "#{prefix.id}#{r66_ln[:reg]}" %}
-              {% for r66_j, r66_ji in r66_lane_chunks[r66_l] %}
-                {% r66_m = "#{(r66_l * r66_count + r66_j) * vector_bytes}(@ltab#{r66_count}@)" %}
-                {% r66_w = "#{prefix.id}#{r66_ws[r66_j]}" %}
+            {% for lane_in_ln in lane_in_live_lanes %}
+              {% lane_in_l = lane_in_ln[:params][1] %}{% lane_in_out = "#{prefix.id}#{lane_in_ln[:reg]}" %}
+              {% for lane_in_j, lane_in_ji in lane_in_lane_chunks[lane_in_l] %}
+                {% lane_in_m = "#{(lane_in_l * lane_in_count + lane_in_j) * vector_bytes}(@ltab#{lane_in_count}@)" %}
+                {% lane_in_w = "#{prefix.id}#{lane_in_ws[lane_in_j]}" %}
                 {% if isa == :avx2 %}
-                  {% if r66_ji == 0 %}
-                    {% instructions << "vpshufb #{r66_m.id}, #{r66_w.id}, #{r66_out.id}" %}
+                  {% if lane_in_ji == 0 %}
+                    {% instructions << "vpshufb #{lane_in_m.id}, #{lane_in_w.id}, #{lane_in_out.id}" %}
                   {% else %}
-                    {% instructions << "vpshufb #{r66_m.id}, #{r66_w.id}, #{r66_t.id}\n#{por_op.id} #{r66_t.id}, #{r66_out.id}, #{r66_out.id}" %}
+                    {% instructions << "vpshufb #{lane_in_m.id}, #{lane_in_w.id}, #{lane_in_t.id}\n#{por_op.id} #{lane_in_t.id}, #{lane_in_out.id}, #{lane_in_out.id}" %}
                   {% end %}
-                {% elsif r66_ji == 0 %}
-                  {% instructions << "movdqa #{r66_w.id}, #{r66_out.id}\npshufb #{r66_m.id}, #{r66_out.id}" %}
-                {% elsif r66_chunk_uses[r66_j] == r66_l %}
+                {% elsif lane_in_ji == 0 %}
+                  {% instructions << "movdqa #{lane_in_w.id}, #{lane_in_out.id}\npshufb #{lane_in_m.id}, #{lane_in_out.id}" %}
+                {% elsif lane_in_chunk_uses[lane_in_j] == lane_in_l %}
                   # The chunk's last reader shuffles it in place.
-                  {% instructions << "pshufb #{r66_m.id}, #{r66_w.id}\npor #{r66_w.id}, #{r66_out.id}" %}
+                  {% instructions << "pshufb #{lane_in_m.id}, #{lane_in_w.id}\npor #{lane_in_w.id}, #{lane_in_out.id}" %}
                 {% else %}
-                  {% instructions << "movdqa #{r66_w.id}, #{r66_t.id}\npshufb #{r66_m.id}, #{r66_t.id}\npor #{r66_t.id}, #{r66_out.id}" %}
+                  {% instructions << "movdqa #{lane_in_w.id}, #{lane_in_t.id}\npshufb #{lane_in_m.id}, #{lane_in_t.id}\npor #{lane_in_t.id}, #{lane_in_out.id}" %}
                 {% end %}
               {% end %}
             {% end %}

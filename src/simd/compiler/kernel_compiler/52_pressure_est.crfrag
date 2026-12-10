@@ -43,8 +43,8 @@
               {% op_scratch = node[:params][2] + 1 %}
             {% end %}
           {% elsif node[:op] == "store_lanes" %}
-            {% r68_k = node[:params][1] %}
-            {% op_scratch = r68_k == 3 ? 2 : (isa != :avx2 ? (r68_k == 4 ? 3 : 1) : (r68_k == 2 ? 3 : (avx512 ? 6 : 4))) %}
+            {% lane_out_k = node[:params][1] %}
+            {% op_scratch = lane_out_k == 3 ? 2 : (isa != :avx2 ? (lane_out_k == 4 ? 3 : 1) : (lane_out_k == 2 ? 3 : (avx512 ? 6 : 4))) %}
           {% end %}
           {% here = extra_res + op_scratch %}
           {% for other in nodes %}
@@ -105,8 +105,8 @@
               {% op_scratch = node[:params][2] + 1 %}
             {% end %}
           {% elsif node[:op] == "store_lanes" %}
-            {% r68_k = node[:params][1] %}
-            {% op_scratch = r68_k == 3 ? 2 : (isa != :avx2 ? (r68_k == 4 ? 3 : 1) : (r68_k == 2 ? 3 : (avx512 ? 6 : 4))) %}
+            {% lane_out_k = node[:params][1] %}
+            {% op_scratch = lane_out_k == 3 ? 2 : (isa != :avx2 ? (lane_out_k == 4 ? 3 : 1) : (lane_out_k == 2 ? 3 : (avx512 ? 6 : 4))) %}
           {% end %}
           {% here = extra_res + op_scratch %}
           {% for other in nodes %}

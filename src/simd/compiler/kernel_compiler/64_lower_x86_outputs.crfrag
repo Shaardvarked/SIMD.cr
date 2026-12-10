@@ -18,89 +18,89 @@
           # four planes' results with vperm2i128 and AVX-512 transposes them
           # with vshufi64x2, so every store is a full vector; three planes
           # store each segment (vextracti128 / vextracti32x4).
-          {% r68_role = node[:params][0] %}{% r68_k = node[:params][1] %}
-          {% r68_ps = args.map { |x| "#{prefix.id}#{nodes[x][:reg]}" } %}
-          {% r68_s = store_scratch.map { |r| "#{prefix.id}#{r}" } %}
-          {% r68_segs = vector_bytes // 16 %}
-          {% r68_vex = isa == :avx2 %}
-          {% r68_mov = mov_u %}
-          {% r68_u1 = element_bytes == 1 ? "bw" : (element_bytes == 2 ? "wd" : "dq") %}
-          {% r68_u2 = element_bytes == 1 ? "wd" : (element_bytes == 2 ? "dq" : "qdq") %}
+          {% lane_out_role = node[:params][0] %}{% lane_out_k = node[:params][1] %}
+          {% lane_out_ps = args.map { |x| "#{prefix.id}#{nodes[x][:reg]}" } %}
+          {% lane_out_s = store_scratch.map { |r| "#{prefix.id}#{r}" } %}
+          {% lane_out_segs = vector_bytes // 16 %}
+          {% lane_out_vex = isa == :avx2 %}
+          {% lane_out_mov = mov_u %}
+          {% lane_out_u1 = element_bytes == 1 ? "bw" : (element_bytes == 2 ? "wd" : "dq") %}
+          {% lane_out_u2 = element_bytes == 1 ? "wd" : (element_bytes == 2 ? "dq" : "qdq") %}
           # Full-vector stores of two or four planes address chunks from
           # here; three planes store each segment at @ioff3@ below.
-          {% r68_full = "@offset@,#{r68_k}" %}
-          {% if r68_k == 3 %}
-            {% r68_c = r68_s[0] %}{% r68_t = r68_s[1] %}{% r68_cn = store_scratch[0] %}
-            {% for r68_j in 0...3 %}
-              {% for r68_p in 0...3 %}
-                {% r68_m = "#{(r68_p * 3 + r68_j) * vector_bytes}(@stab3@)" %}
-                {% r68_dst = r68_p == 0 ? r68_c : r68_t %}
-                {% if r68_vex %}
-                  {% instructions << "vpshufb #{r68_m.id}, #{r68_ps[r68_p].id}, #{r68_dst.id}" %}
-                  {% instructions << "#{por_op.id} #{r68_t.id}, #{r68_c.id}, #{r68_c.id}" if r68_p > 0 %}
+          {% lane_out_full = "@offset@,#{lane_out_k}" %}
+          {% if lane_out_k == 3 %}
+            {% lane_out_c = lane_out_s[0] %}{% lane_out_t = lane_out_s[1] %}{% lane_out_cn = store_scratch[0] %}
+            {% for lane_out_j in 0...3 %}
+              {% for lane_out_p in 0...3 %}
+                {% lane_out_m = "#{(lane_out_p * 3 + lane_out_j) * vector_bytes}(@stab3@)" %}
+                {% lane_out_dst = lane_out_p == 0 ? lane_out_c : lane_out_t %}
+                {% if lane_out_vex %}
+                  {% instructions << "vpshufb #{lane_out_m.id}, #{lane_out_ps[lane_out_p].id}, #{lane_out_dst.id}" %}
+                  {% instructions << "#{por_op.id} #{lane_out_t.id}, #{lane_out_c.id}, #{lane_out_c.id}" if lane_out_p > 0 %}
                 {% else %}
-                  {% instructions << "movdqa #{r68_ps[r68_p].id}, #{r68_dst.id}\npshufb #{r68_m.id}, #{r68_dst.id}" %}
-                  {% instructions << "por #{r68_t.id}, #{r68_c.id}" if r68_p > 0 %}
+                  {% instructions << "movdqa #{lane_out_ps[lane_out_p].id}, #{lane_out_dst.id}\npshufb #{lane_out_m.id}, #{lane_out_dst.id}" %}
+                  {% instructions << "por #{lane_out_t.id}, #{lane_out_c.id}" if lane_out_p > 0 %}
                 {% end %}
               {% end %}
-              {% for r68_seg in 0...r68_segs %}
-                {% r68_mem = "@DISP3@#{(r68_seg * 3 + r68_j) * 16}(@#{r68_role.id}@,@ioff3@)" %}
-                {% if r68_seg == 0 %}
-                  {% instructions << "#{r68_mov.id} %xmm#{r68_cn.id}, #{r68_mem.id}" %}
+              {% for lane_out_seg in 0...lane_out_segs %}
+                {% lane_out_mem = "@DISP3@#{(lane_out_seg * 3 + lane_out_j) * 16}(@#{lane_out_role.id}@,@ioff3@)" %}
+                {% if lane_out_seg == 0 %}
+                  {% instructions << "#{lane_out_mov.id} %xmm#{lane_out_cn.id}, #{lane_out_mem.id}" %}
                 {% elsif avx512 %}
-                  {% instructions << "vextracti32x4 $$#{r68_seg}, %zmm#{r68_cn.id}, #{r68_mem.id}" %}
+                  {% instructions << "vextracti32x4 $$#{lane_out_seg}, %zmm#{lane_out_cn.id}, #{lane_out_mem.id}" %}
                 {% else %}
-                  {% instructions << "vextracti128 $$1, %ymm#{r68_cn.id}, #{r68_mem.id}" %}
+                  {% instructions << "vextracti128 $$1, %ymm#{lane_out_cn.id}, #{lane_out_mem.id}" %}
                 {% end %}
               {% end %}
             {% end %}
-          {% elsif !r68_vex %}
+          {% elsif !lane_out_vex %}
             # SSE: each result is the output chunk itself.
-            {% if r68_k == 2 %}
-              {% r68_c = r68_s[0] %}
-              {% for r68_h, r68_j in ["l", "h"] %}
-                {% instructions << "movdqa #{r68_ps[0].id}, #{r68_c.id}\npunpck#{r68_h.id}#{r68_u1.id} #{r68_ps[1].id}, #{r68_c.id}\nmovdqu #{r68_c.id}, @DISPK2@#{r68_j * 16}(@#{r68_role.id}@,#{r68_full.id})" %}
+            {% if lane_out_k == 2 %}
+              {% lane_out_c = lane_out_s[0] %}
+              {% for lane_out_h, lane_out_j in ["l", "h"] %}
+                {% instructions << "movdqa #{lane_out_ps[0].id}, #{lane_out_c.id}\npunpck#{lane_out_h.id}#{lane_out_u1.id} #{lane_out_ps[1].id}, #{lane_out_c.id}\nmovdqu #{lane_out_c.id}, @DISPK2@#{lane_out_j * 16}(@#{lane_out_role.id}@,#{lane_out_full.id})" %}
               {% end %}
             {% else %}
-              {% r68_t0 = r68_s[0] %}{% r68_t1 = r68_s[1] %}{% r68_c = r68_s[2] %}
-              {% for r68_h, r68_half in ["l", "h"] %}
-                {% instructions << "movdqa #{r68_ps[0].id}, #{r68_t0.id}\npunpck#{r68_h.id}#{r68_u1.id} #{r68_ps[1].id}, #{r68_t0.id}\nmovdqa #{r68_ps[2].id}, #{r68_t1.id}\npunpck#{r68_h.id}#{r68_u1.id} #{r68_ps[3].id}, #{r68_t1.id}" %}
-                {% instructions << "movdqa #{r68_t0.id}, #{r68_c.id}\npunpckl#{r68_u2.id} #{r68_t1.id}, #{r68_c.id}\nmovdqu #{r68_c.id}, @DISPK4@#{r68_half * 32}(@#{r68_role.id}@,#{r68_full.id})" %}
-                {% instructions << "punpckh#{r68_u2.id} #{r68_t1.id}, #{r68_t0.id}\nmovdqu #{r68_t0.id}, @DISPK4@#{r68_half * 32 + 16}(@#{r68_role.id}@,#{r68_full.id})" %}
+              {% lane_out_t0 = lane_out_s[0] %}{% lane_out_t1 = lane_out_s[1] %}{% lane_out_c = lane_out_s[2] %}
+              {% for lane_out_h, lane_out_half in ["l", "h"] %}
+                {% instructions << "movdqa #{lane_out_ps[0].id}, #{lane_out_t0.id}\npunpck#{lane_out_h.id}#{lane_out_u1.id} #{lane_out_ps[1].id}, #{lane_out_t0.id}\nmovdqa #{lane_out_ps[2].id}, #{lane_out_t1.id}\npunpck#{lane_out_h.id}#{lane_out_u1.id} #{lane_out_ps[3].id}, #{lane_out_t1.id}" %}
+                {% instructions << "movdqa #{lane_out_t0.id}, #{lane_out_c.id}\npunpckl#{lane_out_u2.id} #{lane_out_t1.id}, #{lane_out_c.id}\nmovdqu #{lane_out_c.id}, @DISPK4@#{lane_out_half * 32}(@#{lane_out_role.id}@,#{lane_out_full.id})" %}
+                {% instructions << "punpckh#{lane_out_u2.id} #{lane_out_t1.id}, #{lane_out_t0.id}\nmovdqu #{lane_out_t0.id}, @DISPK4@#{lane_out_half * 32 + 16}(@#{lane_out_role.id}@,#{lane_out_full.id})" %}
               {% end %}
             {% end %}
-          {% elsif r68_k == 2 %}
-            {% r68_c0 = r68_s[0] %}{% r68_c1 = r68_s[1] %}{% r68_o = r68_s[2] %}
-            {% instructions << "vpunpckl#{r68_u1.id} #{r68_ps[1].id}, #{r68_ps[0].id}, #{r68_c0.id}\nvpunpckh#{r68_u1.id} #{r68_ps[1].id}, #{r68_ps[0].id}, #{r68_c1.id}" %}
+          {% elsif lane_out_k == 2 %}
+            {% lane_out_c0 = lane_out_s[0] %}{% lane_out_c1 = lane_out_s[1] %}{% lane_out_o = lane_out_s[2] %}
+            {% instructions << "vpunpckl#{lane_out_u1.id} #{lane_out_ps[1].id}, #{lane_out_ps[0].id}, #{lane_out_c0.id}\nvpunpckh#{lane_out_u1.id} #{lane_out_ps[1].id}, #{lane_out_ps[0].id}, #{lane_out_c1.id}" %}
             {% if avx512 %}
               # Block b (64 bytes) is segment 2b and 2b+1 of c0 and c1:
               # [c0.s, c1.s, c0.s+1, c1.s+1].
-              {% for r68_b in 0...2 %}
-                {% instructions << "vshufi64x2 $$#{r68_b == 0 ? 0x44 : 0xee}, #{r68_c1.id}, #{r68_c0.id}, #{r68_o.id}\nvshufi64x2 $$0xd8, #{r68_o.id}, #{r68_o.id}, #{r68_o.id}\n#{mov_u.id} #{r68_o.id}, @DISPK2@#{r68_b * 64}(@#{r68_role.id}@,#{r68_full.id})" %}
+              {% for lane_out_b in 0...2 %}
+                {% instructions << "vshufi64x2 $$#{lane_out_b == 0 ? 0x44 : 0xee}, #{lane_out_c1.id}, #{lane_out_c0.id}, #{lane_out_o.id}\nvshufi64x2 $$0xd8, #{lane_out_o.id}, #{lane_out_o.id}, #{lane_out_o.id}\n#{mov_u.id} #{lane_out_o.id}, @DISPK2@#{lane_out_b * 64}(@#{lane_out_role.id}@,#{lane_out_full.id})" %}
               {% end %}
             {% else %}
-              {% instructions << "vperm2i128 $$0x20, #{r68_c1.id}, #{r68_c0.id}, #{r68_o.id}\n#{mov_u.id} #{r68_o.id}, @DISPK2@0(@#{r68_role.id}@,#{r68_full.id})\nvperm2i128 $$0x31, #{r68_c1.id}, #{r68_c0.id}, #{r68_o.id}\n#{mov_u.id} #{r68_o.id}, @DISPK2@32(@#{r68_role.id}@,#{r68_full.id})" %}
+              {% instructions << "vperm2i128 $$0x20, #{lane_out_c1.id}, #{lane_out_c0.id}, #{lane_out_o.id}\n#{mov_u.id} #{lane_out_o.id}, @DISPK2@0(@#{lane_out_role.id}@,#{lane_out_full.id})\nvperm2i128 $$0x31, #{lane_out_c1.id}, #{lane_out_c0.id}, #{lane_out_o.id}\n#{mov_u.id} #{lane_out_o.id}, @DISPK2@32(@#{lane_out_role.id}@,#{lane_out_full.id})" %}
             {% end %}
           {% elsif avx512 %}
             # Four planes on zmm: c0..c3, then a 4x4 transpose of their
             # 128-bit segments; block b is [c0.sb, c1.sb, c2.sb, c3.sb].
-            {% r68_t0 = r68_s[0] %}{% r68_t1 = r68_s[1] %}{% r68_cs = r68_s[2..5] %}
-            {% for r68_h, r68_half in ["l", "h"] %}
-              {% instructions << "vpunpck#{r68_h.id}#{r68_u1.id} #{r68_ps[1].id}, #{r68_ps[0].id}, #{r68_t0.id}\nvpunpck#{r68_h.id}#{r68_u1.id} #{r68_ps[3].id}, #{r68_ps[2].id}, #{r68_t1.id}" %}
-              {% instructions << "vpunpckl#{r68_u2.id} #{r68_t1.id}, #{r68_t0.id}, #{r68_cs[2 * r68_half].id}\nvpunpckh#{r68_u2.id} #{r68_t1.id}, #{r68_t0.id}, #{r68_cs[2 * r68_half + 1].id}" %}
+            {% lane_out_t0 = lane_out_s[0] %}{% lane_out_t1 = lane_out_s[1] %}{% lane_out_cs = lane_out_s[2..5] %}
+            {% for lane_out_h, lane_out_half in ["l", "h"] %}
+              {% instructions << "vpunpck#{lane_out_h.id}#{lane_out_u1.id} #{lane_out_ps[1].id}, #{lane_out_ps[0].id}, #{lane_out_t0.id}\nvpunpck#{lane_out_h.id}#{lane_out_u1.id} #{lane_out_ps[3].id}, #{lane_out_ps[2].id}, #{lane_out_t1.id}" %}
+              {% instructions << "vpunpckl#{lane_out_u2.id} #{lane_out_t1.id}, #{lane_out_t0.id}, #{lane_out_cs[2 * lane_out_half].id}\nvpunpckh#{lane_out_u2.id} #{lane_out_t1.id}, #{lane_out_t0.id}, #{lane_out_cs[2 * lane_out_half + 1].id}" %}
             {% end %}
-            {% instructions << "vshufi64x2 $$0x88, #{r68_cs[1].id}, #{r68_cs[0].id}, #{r68_t0.id}\nvshufi64x2 $$0xdd, #{r68_cs[1].id}, #{r68_cs[0].id}, #{r68_t1.id}" %}
-            {% instructions << "vshufi64x2 $$0x88, #{r68_cs[3].id}, #{r68_cs[2].id}, #{r68_cs[0].id}\nvshufi64x2 $$0xdd, #{r68_cs[3].id}, #{r68_cs[2].id}, #{r68_cs[1].id}" %}
-            {% instructions << "vshufi64x2 $$0x88, #{r68_cs[0].id}, #{r68_t0.id}, #{r68_cs[2].id}\n#{mov_u.id} #{r68_cs[2].id}, @DISPK4@0(@#{r68_role.id}@,#{r68_full.id})\nvshufi64x2 $$0xdd, #{r68_cs[0].id}, #{r68_t0.id}, #{r68_cs[2].id}\n#{mov_u.id} #{r68_cs[2].id}, @DISPK4@128(@#{r68_role.id}@,#{r68_full.id})" %}
-            {% instructions << "vshufi64x2 $$0x88, #{r68_cs[1].id}, #{r68_t1.id}, #{r68_cs[3].id}\n#{mov_u.id} #{r68_cs[3].id}, @DISPK4@64(@#{r68_role.id}@,#{r68_full.id})\nvshufi64x2 $$0xdd, #{r68_cs[1].id}, #{r68_t1.id}, #{r68_cs[3].id}\n#{mov_u.id} #{r68_cs[3].id}, @DISPK4@192(@#{r68_role.id}@,#{r68_full.id})" %}
+            {% instructions << "vshufi64x2 $$0x88, #{lane_out_cs[1].id}, #{lane_out_cs[0].id}, #{lane_out_t0.id}\nvshufi64x2 $$0xdd, #{lane_out_cs[1].id}, #{lane_out_cs[0].id}, #{lane_out_t1.id}" %}
+            {% instructions << "vshufi64x2 $$0x88, #{lane_out_cs[3].id}, #{lane_out_cs[2].id}, #{lane_out_cs[0].id}\nvshufi64x2 $$0xdd, #{lane_out_cs[3].id}, #{lane_out_cs[2].id}, #{lane_out_cs[1].id}" %}
+            {% instructions << "vshufi64x2 $$0x88, #{lane_out_cs[0].id}, #{lane_out_t0.id}, #{lane_out_cs[2].id}\n#{mov_u.id} #{lane_out_cs[2].id}, @DISPK4@0(@#{lane_out_role.id}@,#{lane_out_full.id})\nvshufi64x2 $$0xdd, #{lane_out_cs[0].id}, #{lane_out_t0.id}, #{lane_out_cs[2].id}\n#{mov_u.id} #{lane_out_cs[2].id}, @DISPK4@128(@#{lane_out_role.id}@,#{lane_out_full.id})" %}
+            {% instructions << "vshufi64x2 $$0x88, #{lane_out_cs[1].id}, #{lane_out_t1.id}, #{lane_out_cs[3].id}\n#{mov_u.id} #{lane_out_cs[3].id}, @DISPK4@64(@#{lane_out_role.id}@,#{lane_out_full.id})\nvshufi64x2 $$0xdd, #{lane_out_cs[1].id}, #{lane_out_t1.id}, #{lane_out_cs[3].id}\n#{mov_u.id} #{lane_out_cs[3].id}, @DISPK4@192(@#{lane_out_role.id}@,#{lane_out_full.id})" %}
           {% else %}
             # Four planes on ymm: per half, c_2h and c_2h+1, then their low
             # segments are chunks 2h, 2h+1 and their high ones 4+2h, 5+2h.
-            {% r68_t0 = r68_s[0] %}{% r68_t1 = r68_s[1] %}{% r68_ca = r68_s[2] %}{% r68_cb = r68_s[3] %}
-            {% for r68_h, r68_half in ["l", "h"] %}
-              {% instructions << "vpunpck#{r68_h.id}#{r68_u1.id} #{r68_ps[1].id}, #{r68_ps[0].id}, #{r68_t0.id}\nvpunpck#{r68_h.id}#{r68_u1.id} #{r68_ps[3].id}, #{r68_ps[2].id}, #{r68_t1.id}" %}
-              {% instructions << "vpunpckl#{r68_u2.id} #{r68_t1.id}, #{r68_t0.id}, #{r68_ca.id}\nvpunpckh#{r68_u2.id} #{r68_t1.id}, #{r68_t0.id}, #{r68_cb.id}" %}
-              {% instructions << "vperm2i128 $$0x20, #{r68_cb.id}, #{r68_ca.id}, #{r68_t0.id}\n#{mov_u.id} #{r68_t0.id}, @DISPK4@#{r68_half * 32}(@#{r68_role.id}@,#{r68_full.id})\nvperm2i128 $$0x31, #{r68_cb.id}, #{r68_ca.id}, #{r68_t0.id}\n#{mov_u.id} #{r68_t0.id}, @DISPK4@#{64 + r68_half * 32}(@#{r68_role.id}@,#{r68_full.id})" %}
+            {% lane_out_t0 = lane_out_s[0] %}{% lane_out_t1 = lane_out_s[1] %}{% lane_out_ca = lane_out_s[2] %}{% lane_out_cb = lane_out_s[3] %}
+            {% for lane_out_h, lane_out_half in ["l", "h"] %}
+              {% instructions << "vpunpck#{lane_out_h.id}#{lane_out_u1.id} #{lane_out_ps[1].id}, #{lane_out_ps[0].id}, #{lane_out_t0.id}\nvpunpck#{lane_out_h.id}#{lane_out_u1.id} #{lane_out_ps[3].id}, #{lane_out_ps[2].id}, #{lane_out_t1.id}" %}
+              {% instructions << "vpunpckl#{lane_out_u2.id} #{lane_out_t1.id}, #{lane_out_t0.id}, #{lane_out_ca.id}\nvpunpckh#{lane_out_u2.id} #{lane_out_t1.id}, #{lane_out_t0.id}, #{lane_out_cb.id}" %}
+              {% instructions << "vperm2i128 $$0x20, #{lane_out_cb.id}, #{lane_out_ca.id}, #{lane_out_t0.id}\n#{mov_u.id} #{lane_out_t0.id}, @DISPK4@#{lane_out_half * 32}(@#{lane_out_role.id}@,#{lane_out_full.id})\nvperm2i128 $$0x31, #{lane_out_cb.id}, #{lane_out_ca.id}, #{lane_out_t0.id}\n#{mov_u.id} #{lane_out_t0.id}, @DISPK4@#{64 + lane_out_half * 32}(@#{lane_out_role.id}@,#{lane_out_full.id})" %}
             {% end %}
           {% end %}
         {% elsif op == "store_trunc" || op == "store_sat" %}

@@ -24,9 +24,9 @@
             # One ld2/ld3/ld4 into the group's consecutive registers,
             # through the source's own pointer (post-incremented).
             {% if lane_leader == id %}
-              {% r66_count = node[:params][2] %}
-              {% r66_regs = (0...r66_count).map { |r66_i| "v#{lane_base + r66_i}.#{neon_lanes.id}" } %}
-              {% instructions << "ld#{r66_count} {#{r66_regs.join(", ").id}}, [@lp_#{node[:params][0].id}@], ##{r66_count * 16}" %}
+              {% lane_in_count = node[:params][2] %}
+              {% lane_in_regs = (0...lane_in_count).map { |lane_in_i| "v#{lane_base + lane_in_i}.#{neon_lanes.id}" } %}
+              {% instructions << "ld#{lane_in_count} {#{lane_in_regs.join(", ").id}}, [@lp_#{node[:params][0].id}@], ##{lane_in_count * 16}" %}
             {% end %}
           {% elsif op == "between" %}
             {% lo = "v#{bound_regs[node[:params][0]]}" %}{% hi = "v#{bound_regs[node[:params][1]]}" %}
@@ -252,11 +252,11 @@
           {% elsif op == "store_lanes" %}
             # The planes moved into k consecutive registers, then one
             # st2/st3/st4 through the destination's post-incremented pointer.
-            {% r68_k = node[:params][1] %}
-            {% for r68_x, r68_i in args %}
-              {% instructions << "mov v#{store_base + r68_i}.16b, v#{nodes[r68_x][:reg]}.16b" %}
+            {% lane_out_k = node[:params][1] %}
+            {% for lane_out_x, lane_out_i in args %}
+              {% instructions << "mov v#{store_base + lane_out_i}.16b, v#{nodes[lane_out_x][:reg]}.16b" %}
             {% end %}
-            {% instructions << "st#{r68_k} {#{(0...r68_k).map { |r68_i| "v#{store_base + r68_i}.#{neon_lanes.id}" }.join(", ").id}}, [@lp_#{node[:params][0].id}@], ##{r68_k * 16}" %}
+            {% instructions << "st#{lane_out_k} {#{(0...lane_out_k).map { |lane_out_i| "v#{store_base + lane_out_i}.#{neon_lanes.id}" }.join(", ").id}}, [@lp_#{node[:params][0].id}@], ##{lane_out_k * 16}" %}
           {% elsif op == "store_trunc" || op == "store_sat" %}
             # Narrow (xtn) or saturate (sq/uq xtn, sqxtun) each step;
             # an unsigned-to-signed saturation first takes umin with the

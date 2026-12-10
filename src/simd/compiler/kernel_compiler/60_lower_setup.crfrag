@@ -42,32 +42,32 @@
             # ld2/ld3/ld4 write `lanes` consecutive registers: the live lanes
             # take theirs, a dead lane's is scratch for the one instruction.
             {% lane_base = -1 %}
-            {% for r66_bank in neon_banks %}
-              {% for r66_b in r66_bank[0]..(r66_bank[1] - lane_count + 1) %}
-                {% if lane_base == -1 && owners[r66_b..(r66_b + lane_count - 1)].all? { |r66_o| r66_o == -1 } %}{% lane_base = r66_b %}{% end %}
+            {% for lane_in_bank in neon_banks %}
+              {% for lane_in_b in lane_in_bank[0]..(lane_in_bank[1] - lane_count + 1) %}
+                {% if lane_base == -1 && owners[lane_in_b..(lane_in_b + lane_count - 1)].all? { |lane_in_o| lane_in_o == -1 } %}{% lane_base = lane_in_b %}{% end %}
               {% end %}
             {% end %}
             {% if lane_base < 0 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} load_lane: no #{lane_count} consecutive free SIMD registers" %}{% end %}
-            {% for r66_i in 0...lane_count %}
-              {% r = lane_base + r66_i %}
-              {% r66_lane_node = lane_group.find { |n| n[:params][1] == r66_i } %}
-              {% if r66_lane_node %}
-                {% owners[r] = r66_lane_node[:id] %}{% r66_lane_node[:reg] = r %}
+            {% for lane_in_i in 0...lane_count %}
+              {% r = lane_base + lane_in_i %}
+              {% lane_in_lane_node = lane_group.find { |n| n[:params][1] == lane_in_i } %}
+              {% if lane_in_lane_node %}
+                {% owners[r] = lane_in_lane_node[:id] %}{% lane_in_lane_node[:reg] = r %}
               {% else %}
                 {% owners[r] = -3 %}{% lane_scratch << r %}
               {% end %}
               {% used << r unless used.includes?(r) %}
             {% end %}
           {% else %}
-            {% for r66_lane_node in lane_group %}
+            {% for lane_in_lane_node in lane_group %}
               {% r = -1 %}
               {% for owner, q in owners %}{% if r == -1 && owner == -1 %}{% r = q %}{% end %}{% end %}
-              {% if r == -1 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{r66_lane_node[:id]} load_lane: no free SIMD register" %}{% end %}
-              {% owners[r] = r66_lane_node[:id] %}{% r66_lane_node[:reg] = r %}{% used << r unless used.includes?(r) %}
+              {% if r == -1 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{lane_in_lane_node[:id]} load_lane: no free SIMD register" %}{% end %}
+              {% owners[r] = lane_in_lane_node[:id] %}{% lane_in_lane_node[:reg] = r %}{% used << r unless used.includes?(r) %}
             {% end %}
             # One register per 16-byte chunk of a lane tuple group, and one
             # for the shuffled chunk being merged.
-            {% for r66_i in 0..lane_count %}
+            {% for lane_in_i in 0..lane_count %}
               {% r = -1 %}
               {% for owner, q in owners %}{% if r == -1 && owner == -1 %}{% r = q %}{% end %}{% end %}
               {% if r == -1 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} load_lane: no scratch SIMD register" %}{% end %}
@@ -77,28 +77,28 @@
           {% if trace %}{% allocation << "lanes #{node[:params][0].id} x#{lane_count}: #{lane_group.map { |n| "v#{n[:id]}=#{prefix.id}#{n[:reg]}" }.join(" ").id} scratch #{lane_scratch.map { |r| "#{prefix.id}#{r}" }.join(",").id}" %}{% end %}
         {% end %}
         {% if op == "store_lanes" %}
-          {% r68_k = node[:params][1] %}{% store_scratch = [] of Nil %}{% store_base = -1 %}
+          {% lane_out_k = node[:params][1] %}{% store_scratch = [] of Nil %}{% store_base = -1 %}
           {% if isa == :neon %}
-            {% for r68_bank in neon_banks %}
-              {% for r68_b in r68_bank[0]..(r68_bank[1] - r68_k + 1) %}
-                {% if store_base == -1 && owners[r68_b..(r68_b + r68_k - 1)].all? { |r68_o| r68_o == -1 } %}{% store_base = r68_b %}{% end %}
+            {% for lane_out_bank in neon_banks %}
+              {% for lane_out_b in lane_out_bank[0]..(lane_out_bank[1] - lane_out_k + 1) %}
+                {% if store_base == -1 && owners[lane_out_b..(lane_out_b + lane_out_k - 1)].all? { |lane_out_o| lane_out_o == -1 } %}{% store_base = lane_out_b %}{% end %}
               {% end %}
             {% end %}
-            {% if store_base < 0 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} store_lanes: no #{r68_k} consecutive free SIMD registers" %}{% end %}
-            {% for r68_i in 0...r68_k %}{% store_scratch << store_base + r68_i %}{% end %}
+            {% if store_base < 0 %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} store_lanes: no #{lane_out_k} consecutive free SIMD registers" %}{% end %}
+            {% for lane_out_i in 0...lane_out_k %}{% store_scratch << store_base + lane_out_i %}{% end %}
           {% else %}
             # SSE: two planes need one register (each unpack result is stored
             # at once), three two (shuffled chunk and its merge), four three
             # (two first-level unpacks and one result). AVX2 and AVX-512 add
             # the registers that pair or transpose segments before storing.
-            {% r68_need = r68_k == 3 ? 2 : (isa != :avx2 ? (r68_k == 4 ? 3 : 1) : (r68_k == 2 ? 3 : (avx512 ? 6 : 4))) %}
+            {% lane_out_need = lane_out_k == 3 ? 2 : (isa != :avx2 ? (lane_out_k == 4 ? 3 : 1) : (lane_out_k == 2 ? 3 : (avx512 ? 6 : 4))) %}
             {% for owner, r in owners %}
-              {% if store_scratch.size < r68_need && owner == -1 %}{% store_scratch << r %}{% end %}
+              {% if store_scratch.size < lane_out_need && owner == -1 %}{% store_scratch << r %}{% end %}
             {% end %}
-            {% if store_scratch.size < r68_need %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} store_lanes: no scratch SIMD register" %}{% end %}
+            {% if store_scratch.size < lane_out_need %}{% node[:source].raise "SIMD kernel: unsupported register pressure at v#{id} store_lanes: no scratch SIMD register" %}{% end %}
           {% end %}
           {% for r in store_scratch %}{% owners[r] = -3 %}{% used << r unless used.includes?(r) %}{% end %}
-          {% if trace %}{% allocation << "store lanes #{node[:params][0].id} x#{r68_k}: #{args.map { |x| "v#{x}" }.join(" ").id} scratch #{store_scratch.map { |r| "#{prefix.id}#{r}" }.join(",").id}" %}{% end %}
+          {% if trace %}{% allocation << "store lanes #{node[:params][0].id} x#{lane_out_k}: #{args.map { |x| "v#{x}" }.join(" ").id} scratch #{store_scratch.map { |r| "#{prefix.id}#{r}" }.join(",").id}" %}{% end %}
         {% end %}
         {% if op == "param" || op == "const_lit" %}
           {% result = node[:reg] %}

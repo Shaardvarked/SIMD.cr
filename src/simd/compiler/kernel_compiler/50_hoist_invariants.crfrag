@@ -31,7 +31,10 @@
     # SIMD_TEST_AVX512_REGISTERS=16 at compile time restores the 16-register
     # allocator for matched A/B measurements (development only).
     {% nregs = (avx512 && env("SIMD_TEST_AVX512_REGISTERS") != "16") || isa == :neon ? 32 : 16 %}
-    {% spare_limit = isa == :neon || env("SIMD_TEST_R53_SPARE") == "32" ? 32 : 16 %}
+    # An unrolled loop takes its extra accumulators below spare_limit;
+    # SIMD_TEST_SPARE_REGISTERS=32 at compile time lets an AVX-512 kernel take
+    # them from zmm16-zmm31 too (development only).
+    {% spare_limit = isa == :neon || env("SIMD_TEST_SPARE_REGISTERS") == "32" ? 32 : 16 %}
     {% owners = [] of Nil %}
     {% for r in 0...nregs %}{% owners << -1 %}{% end %}
     # AAPCS64: v0..v7 and v16..v31 are caller-saved; v8..v15 are callee-saved.

@@ -354,9 +354,9 @@
             {% elsif node[:op] == "store" %}
               {{(node[:params][0] == "dst" ? "_simd_dest" : "_simd_#{node[:params][0].id}").id}}[_simd_i] = {{a}}
             {% elsif node[:op] == "store_lanes" %}
-              {% r68_dest = (node[:params][0] == "dst" ? "_simd_dest" : "_simd_#{node[:params][0].id}").id %}
-              {% for r68_in, r68_l in args %}
-              {{r68_dest}}[_simd_i &* {{args.size}} &+ {{r68_l}}] = {{"_simd_v_#{r68_in}".id}}
+              {% lane_out_dest = (node[:params][0] == "dst" ? "_simd_dest" : "_simd_#{node[:params][0].id}").id %}
+              {% for lane_out_in, lane_out_l in args %}
+              {{lane_out_dest}}[_simd_i &* {{args.size}} &+ {{lane_out_l}}] = {{"_simd_v_#{lane_out_in}".id}}
               {% end %}
             {% elsif node[:op] == "store_trunc" %}
               {{(node[:params][0] == "dst" ? "_simd_dest" : "_simd_#{node[:params][0].id}").id}}[_simd_i] = {{a}}.to_{{int_suffix[role_storage[node[:params][0]][:scalar]].id}}!

@@ -178,7 +178,7 @@
       {% arg_shapes = meta[:args] %}
       {% if op == "store_lanes" %}
         {% arg_shapes = [:destination] %}
-        {% for _r68 in 1...ir_args.size %}{% arg_shapes << :vector %}{% end %}
+        {% for _extra_arg in 1...ir_args.size %}{% arg_shapes << :vector %}{% end %}
       {% end %}
       {% unless ir_args.size == arg_shapes.size %}
         {% call.raise "SIMD kernel: #{error.id}: #{op.id} expects #{meta[:args].size} arguments" %}
