@@ -1,6 +1,13 @@
 # x86-64 distances kernels for the sse2 tier, moved unchanged from
 # backends/x86/distances.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
+#
+# From 1 KiB of each input the float dot and L2 kernels (`dot_f32`,
+# `dot_f64`, `l2_squared_f32`, `l2_squared_f64`) read four vectors of each
+# input a step into four accumulators, add them into two, and finish with
+# the two-accumulator loop, where each add waits for the one before it into
+# the same register. Below 1 KiB the four measured up to 18% slower on CI's
+# runners (docs/BENCHMARKS.md, "x86-64 float dot and L2: more accumulators").
 module SIMD::X86::Distances
   @[TargetFeature("+popcnt")]
   def self.popcnt64_hw(x : UInt64) : UInt64
@@ -246,12 +253,40 @@ module SIMD::X86::Distances
     acc = 0.0_f32
     if vec_limit > 0
       main_limit = (len & ~7).to_i64
+      big_limit = len >= 256 ? (len & ~15).to_i64 : 0_i64
       vec_limit_i64 = vec_limit.to_i64
       bits = 0_u32
       idx = 0_i64
       asm("xorps %xmm0, %xmm0
            xorps %xmm1, %xmm1
            xorq $1, $1
+           testq $6, $6
+           jz 5f
+           xorps %xmm4, %xmm4
+           xorps %xmm5, %xmm5
+           4:
+           movups ($2, $1, 4), %xmm2
+           movups ($3, $1, 4), %xmm3
+           mulps %xmm3, %xmm2
+           addps %xmm2, %xmm0
+           movups 16($2, $1, 4), %xmm2
+           movups 16($3, $1, 4), %xmm3
+           mulps %xmm3, %xmm2
+           addps %xmm2, %xmm1
+           movups 32($2, $1, 4), %xmm2
+           movups 32($3, $1, 4), %xmm3
+           mulps %xmm3, %xmm2
+           addps %xmm2, %xmm4
+           movups 48($2, $1, 4), %xmm2
+           movups 48($3, $1, 4), %xmm3
+           mulps %xmm3, %xmm2
+           addps %xmm2, %xmm5
+           addq $$16, $1
+           cmpq $6, $1
+           jb 4b
+           addps %xmm4, %xmm0
+           addps %xmm5, %xmm1
+           5:
            cmpq $4, $1
            jae 2f
            1:
@@ -282,7 +317,7 @@ module SIMD::X86::Distances
            addss %xmm2, %xmm0
            movd %xmm0, $0"
               : "=&r"(bits), "=&r"(idx)
-              : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64)
+              : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64), "r"(big_limit)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "cc", "memory" : "volatile")
       acc = bits.unsafe_as(Float32)
     end
@@ -299,12 +334,40 @@ module SIMD::X86::Distances
     acc = 0.0_f64
     if vec_limit > 0
       main_limit = (len & ~3).to_i64
+      big_limit = len >= 128 ? (len & ~7).to_i64 : 0_i64
       vec_limit_i64 = vec_limit.to_i64
       bits = 0_u64
       idx = 0_i64
       asm("xorpd %xmm0, %xmm0
            xorpd %xmm1, %xmm1
            xorq $1, $1
+           testq $6, $6
+           jz 5f
+           xorps %xmm4, %xmm4
+           xorps %xmm5, %xmm5
+           4:
+           movupd ($2, $1, 8), %xmm2
+           movupd ($3, $1, 8), %xmm3
+           mulpd %xmm3, %xmm2
+           addpd %xmm2, %xmm0
+           movupd 16($2, $1, 8), %xmm2
+           movupd 16($3, $1, 8), %xmm3
+           mulpd %xmm3, %xmm2
+           addpd %xmm2, %xmm1
+           movupd 32($2, $1, 8), %xmm2
+           movupd 32($3, $1, 8), %xmm3
+           mulpd %xmm3, %xmm2
+           addpd %xmm2, %xmm4
+           movupd 48($2, $1, 8), %xmm2
+           movupd 48($3, $1, 8), %xmm3
+           mulpd %xmm3, %xmm2
+           addpd %xmm2, %xmm5
+           addq $$8, $1
+           cmpq $6, $1
+           jb 4b
+           addpd %xmm4, %xmm0
+           addpd %xmm5, %xmm1
+           5:
            cmpq $4, $1
            jae 2f
            1:
@@ -333,7 +396,7 @@ module SIMD::X86::Distances
            addsd %xmm2, %xmm0
            movq %xmm0, $0"
               : "=&r"(bits), "=&r"(idx)
-              : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64)
+              : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64), "r"(big_limit)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "cc", "memory" : "volatile")
       acc = bits.unsafe_as(Float64)
     end
@@ -350,12 +413,44 @@ module SIMD::X86::Distances
     acc = 0.0_f32
     if vec_limit > 0
       main_limit = (len & ~7).to_i64
+      big_limit = len >= 256 ? (len & ~15).to_i64 : 0_i64
       vec_limit_i64 = vec_limit.to_i64
       bits = 0_u32
       idx = 0_i64
       asm("xorps %xmm0, %xmm0
            xorps %xmm1, %xmm1
            xorq $1, $1
+           testq $6, $6
+           jz 5f
+           xorps %xmm4, %xmm4
+           xorps %xmm5, %xmm5
+           4:
+           movups ($2, $1, 4), %xmm2
+           movups ($3, $1, 4), %xmm3
+           subps %xmm3, %xmm2
+           mulps %xmm2, %xmm2
+           addps %xmm2, %xmm0
+           movups 16($2, $1, 4), %xmm2
+           movups 16($3, $1, 4), %xmm3
+           subps %xmm3, %xmm2
+           mulps %xmm2, %xmm2
+           addps %xmm2, %xmm1
+           movups 32($2, $1, 4), %xmm2
+           movups 32($3, $1, 4), %xmm3
+           subps %xmm3, %xmm2
+           mulps %xmm2, %xmm2
+           addps %xmm2, %xmm4
+           movups 48($2, $1, 4), %xmm2
+           movups 48($3, $1, 4), %xmm3
+           subps %xmm3, %xmm2
+           mulps %xmm2, %xmm2
+           addps %xmm2, %xmm5
+           addq $$16, $1
+           cmpq $6, $1
+           jb 4b
+           addps %xmm4, %xmm0
+           addps %xmm5, %xmm1
+           5:
            cmpq $4, $1
            jae 2f
            1:
@@ -389,7 +484,7 @@ module SIMD::X86::Distances
            addss %xmm2, %xmm0
            movd %xmm0, $0"
               : "=&r"(bits), "=&r"(idx)
-              : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64)
+              : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64), "r"(big_limit)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "cc", "memory" : "volatile")
       acc = bits.unsafe_as(Float32)
     end
@@ -407,12 +502,44 @@ module SIMD::X86::Distances
     acc = 0.0_f64
     if vec_limit > 0
       main_limit = (len & ~3).to_i64
+      big_limit = len >= 128 ? (len & ~7).to_i64 : 0_i64
       vec_limit_i64 = vec_limit.to_i64
       bits = 0_u64
       idx = 0_i64
       asm("xorpd %xmm0, %xmm0
            xorpd %xmm1, %xmm1
            xorq $1, $1
+           testq $6, $6
+           jz 5f
+           xorps %xmm4, %xmm4
+           xorps %xmm5, %xmm5
+           4:
+           movupd ($2, $1, 8), %xmm2
+           movupd ($3, $1, 8), %xmm3
+           subpd %xmm3, %xmm2
+           mulpd %xmm2, %xmm2
+           addpd %xmm2, %xmm0
+           movupd 16($2, $1, 8), %xmm2
+           movupd 16($3, $1, 8), %xmm3
+           subpd %xmm3, %xmm2
+           mulpd %xmm2, %xmm2
+           addpd %xmm2, %xmm1
+           movupd 32($2, $1, 8), %xmm2
+           movupd 32($3, $1, 8), %xmm3
+           subpd %xmm3, %xmm2
+           mulpd %xmm2, %xmm2
+           addpd %xmm2, %xmm4
+           movupd 48($2, $1, 8), %xmm2
+           movupd 48($3, $1, 8), %xmm3
+           subpd %xmm3, %xmm2
+           mulpd %xmm2, %xmm2
+           addpd %xmm2, %xmm5
+           addq $$8, $1
+           cmpq $6, $1
+           jb 4b
+           addpd %xmm4, %xmm0
+           addpd %xmm5, %xmm1
+           5:
            cmpq $4, $1
            jae 2f
            1:
@@ -444,7 +571,7 @@ module SIMD::X86::Distances
            addsd %xmm2, %xmm0
            movq %xmm0, $0"
               : "=&r"(bits), "=&r"(idx)
-              : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64)
+              : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64), "r"(big_limit)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "cc", "memory" : "volatile")
       acc = bits.unsafe_as(Float64)
     end

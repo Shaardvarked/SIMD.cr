@@ -2251,6 +2251,75 @@ of five samples, so above 1 is faster. Lengths are bytes of each input:
   below 64 KiB, matched it from 256 KiB to 1 MiB (0.96-1.07x as fast) and
   gained 1.18-1.24x only from 4 MiB, in two runs.
 
+## x86-64 float dot and L2: more accumulators
+
+The x86-64 `dot_f32`, `dot_f64`, `l2_squared_f32` and `l2_squared_f64`
+kernels (SSE2, AVX2 with and without FMA, AVX-512 with FMA) read two vectors
+of each input a step into two accumulators, so each add waited for the one
+before it into the same register, as NEON's did. From 1 KiB of each input
+they now read eight vectors a step into eight accumulators with AVX2 and
+FMA, and four into four on the other tiers, add them into two, and finish
+with the old loop. Below 1 KiB the new loops measured up to 18% slower
+(SSE2 on Ice Lake at 8 `Float64` elements), so the old loop runs there.
+With AVX2 and FMA, eight ran 1.02-1.15x as fast as four on Emerald Rapids
+and Granite Rapids from 256 to 4,096 elements (geometric means per length)
+and 0.98-1.06x on AMD; with AVX-512 and plain AVX2 they were never more than
+4% faster than four, and often slower.
+
+One job per runner timed the library's two-accumulator kernels against the
+new ones in one process, alternating, best of five samples each (a scratch
+tool on `bench/x86-float-acc`; runs 48648911187, three attempts, and
+48650905303). A cell is the old time over the new, the lowest and highest
+across the four operations and that CPU's jobs, at lengths in elements of
+1 KiB or more. `Auto` runs `avx512_fma` on the AVX-512 CPUs here and
+`avx2_fma` on Zen 3 and Coffee Lake; the other tiers run under explicit
+backends.
+
+| CPU (jobs) | tier | 128 | 256 | 512 | 1,024 | 4,096 | 16,384 | 65,536 | 262,144 | 1,048,576 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zen 3 (EPYC 7763) (5) | avx2_fma | 1.12-1.28 | 1.21-1.27 | 1.18-1.57 | 1.47-1.76 | 1.00-1.85 | 0.98-1.00 | 0.97-1.02 | 0.85-1.33 | 0.98-1.03 |
+| Zen 3 (EPYC 7763) (5) | avx2 | 1.05-1.13 | 1.01-1.14 | 1.03-1.27 | 1.17-1.38 | 1.00-1.44 | 0.99-1.00 | 0.91-1.04 | 0.99-1.02 | 0.99-1.02 |
+| Zen 3 (EPYC 7763) (5) | sse2 | 1.09-1.17 | 1.06-1.31 | 1.21-1.38 | 1.32-1.43 | 1.21-1.47 | 1.20-1.35 | 0.99-1.28 | 0.99-1.19 | 0.97-1.20 |
+| Zen 4 (EPYC 9V74) (9) | avx512_fma | 0.99-1.01 | 0.98-1.22 | 0.99-1.07 | 0.99-1.03 | 0.99-1.03 | 1.00-1.00 | 1.00-1.01 | 0.99-1.01 | 0.98-1.02 |
+| Zen 4 (EPYC 9V74) (9) | avx2_fma | 1.09-1.27 | 1.14-1.37 | 1.18-1.54 | 1.45-1.74 | 1.00-1.78 | 1.00-1.01 | 0.96-1.00 | 0.95-0.99 | 0.93-1.00 |
+| Zen 4 (EPYC 9V74) (9) | avx2 | 1.03-1.08 | 1.01-1.16 | 0.99-1.25 | 1.14-1.36 | 1.00-1.42 | 0.99-1.01 | 0.96-1.04 | 0.98-1.03 | 0.97-1.04 |
+| Zen 4 (EPYC 9V74) (9) | sse2 | 1.07-1.18 | 1.05-1.28 | 1.08-1.36 | 1.30-1.43 | 1.27-1.44 | 1.25-1.37 | 1.10-1.37 | 1.17-1.31 | 1.17-1.31 |
+| Zen 5 (EPYC 9V45) (2) | avx512_fma | 1.00-1.02 | 0.99-1.05 | 1.00-1.11 | 1.05-1.37 | 0.98-1.55 | 0.97-1.01 | 0.97-1.16 | 0.95-1.01 | 0.92-1.01 |
+| Zen 5 (EPYC 9V45) (2) | avx2_fma | 1.01-1.11 | 1.00-1.18 | 1.01-1.44 | 1.19-1.74 | 1.68-1.93 | 1.43-1.97 | 1.20-1.93 | 0.99-1.07 | 0.97-1.10 |
+| Zen 5 (EPYC 9V45) (2) | avx2 | 1.02-1.08 | 0.98-1.15 | 0.99-1.20 | 1.00-1.22 | 1.00-1.14 | 0.98-1.14 | 0.96-1.01 | 0.97-1.01 | 0.94-1.03 |
+| Zen 5 (EPYC 9V45) (2) | sse2 | 1.00-1.02 | 1.00-1.03 | 1.00-1.12 | 1.00-1.03 | 0.99-1.02 | 1.00-1.01 | 1.00-1.01 | 1.00-1.00 | 1.00-1.07 |
+| Ice Lake (Xeon 8370C) (1) | avx512_fma | 1.01-1.02 | 0.97-1.01 | 0.94-1.04 | 1.01-1.05 | 0.91-1.09 | 0.95-1.00 | 1.00-1.01 | 0.98-1.00 | 1.00-1.00 |
+| Ice Lake (Xeon 8370C) (1) | avx2_fma | 1.09-1.15 | 1.03-1.29 | 1.10-1.42 | 1.34-1.64 | 0.90-1.80 | 0.94-0.96 | 0.95-0.96 | 1.01-1.01 | 1.01-1.01 |
+| Ice Lake (Xeon 8370C) (1) | avx2 | 1.04-1.14 | 1.03-1.23 | 1.06-1.41 | 1.17-1.62 | 0.95-1.75 | 0.97-0.99 | 0.96-0.99 | 1.01-1.01 | 1.01-1.01 |
+| Ice Lake (Xeon 8370C) (1) | sse2 | 1.11-1.33 | 1.06-1.49 | 1.18-1.73 | 1.26-1.87 | 0.97-1.89 | 0.97-0.98 | 0.96-0.97 | 0.99-1.00 | 1.00-1.00 |
+| Emerald Rapids (Xeon 8573C) (1) | avx512_fma | 1.04-1.04 | 1.02-1.16 | 1.09-1.25 | 1.20-1.41 | 1.00-1.66 | 0.99-1.02 | 1.00-1.01 | 0.99-1.01 | 1.00-1.00 |
+| Emerald Rapids (Xeon 8573C) (1) | avx2_fma | 1.07-1.18 | 1.16-1.36 | 1.41-1.73 | 1.54-2.02 | 1.23-2.29 | 1.25-1.49 | 1.28-1.54 | 1.00-1.08 | 1.00-1.01 |
+| Emerald Rapids (Xeon 8573C) (1) | avx2 | 0.98-0.98 | 0.98-1.03 | 0.99-1.00 | 0.98-1.03 | 0.99-1.06 | 0.99-1.00 | 0.99-1.00 | 1.00-1.01 | 1.00-1.00 |
+| Emerald Rapids (Xeon 8573C) (1) | sse2 | 1.06-1.16 | 0.99-1.19 | 0.99-1.18 | 1.01-1.21 | 0.99-1.22 | 0.99-1.03 | 0.99-1.03 | 1.00-1.01 | 0.99-1.01 |
+| Granite Rapids (Xeon 6975P-C) (2) | avx512_fma | 1.02-1.08 | 1.00-1.15 | 1.09-1.24 | 1.12-1.40 | 0.99-1.61 | 0.99-1.01 | 0.98-1.01 | 0.99-1.02 | 1.00-1.00 |
+| Granite Rapids (Xeon 6975P-C) (2) | avx2_fma | 1.17-1.29 | 1.15-1.67 | 1.44-1.87 | 1.71-2.12 | 1.24-2.36 | 1.26-1.60 | 1.28-1.61 | 1.00-1.50 | 1.00-1.00 |
+| Granite Rapids (Xeon 6975P-C) (2) | avx2 | 0.98-0.99 | 0.98-1.07 | 0.98-1.30 | 0.98-1.14 | 0.98-1.04 | 1.00-1.03 | 1.00-1.02 | 1.00-1.02 | 1.00-1.00 |
+| Granite Rapids (Xeon 6975P-C) (2) | sse2 | 1.05-1.28 | 0.97-1.57 | 1.06-1.37 | 1.03-1.23 | 0.99-1.28 | 0.99-1.03 | 0.99-1.03 | 1.00-1.01 | 1.00-1.00 |
+| Coffee Lake (Core i7-8700B) (2) | avx2_fma | 1.21-1.31 | 1.09-1.25 | 0.96-1.51 | 1.25-1.78 | 1.00-1.71 | 0.85-1.06 | 0.99-1.14 | 1.03-1.56 | 0.96-1.13 |
+| Coffee Lake (Core i7-8700B) (2) | avx2 | 1.03-1.37 | 0.78-1.15 | 0.88-1.38 | 1.10-1.67 | 0.95-1.80 | 0.95-1.30 | 0.97-1.20 | 0.70-1.20 | 0.93-1.18 |
+| Coffee Lake (Core i7-8700B) (2) | sse2 | 1.07-1.44 | 1.08-1.73 | 1.12-1.85 | 1.01-2.63 | 0.90-1.80 | 0.38-3.92 | 0.82-1.17 | 0.91-1.16 | 0.93-1.08 |
+
+- **Where `Auto` gains.** With AVX2 and FMA, Zen 3 ran 1.18-1.76x as fast
+  from 256 to 1,024 elements, up to 1.85x at 4,096, and Coffee Lake
+  1.25-1.78x at 1,024. With AVX-512, Zen 5, Emerald Rapids and Granite
+  Rapids ran 1.05-1.41x as fast at 1,024 elements and up to 1.55-1.66x at
+  4,096 (`Float32`).
+- **Where it does not.** AVX-512 on Zen 4 read 0.98-1.22 and on Ice Lake
+  0.91-1.09, its one job's lowest cells at 4,096 `Float64` elements.
+- **Past the L1 data cache.** From 16,384 elements the AVX-512 cells read
+  0.92-1.16. AVX2 with FMA kept gaining to 65,536 on Zen 5, Emerald Rapids
+  and Granite Rapids (1.20-1.97) and read 0.93-1.07 elsewhere, apart from
+  two outliers on Zen 3 at 262,144 (0.85 and 1.33; its other 18 cells
+  there read 0.98-1.07).
+- **Coffee Lake** is a `macos-15-intel` VM and its cells are noisy: at
+  lengths where both kernels run the same loop, the comparison read
+  0.60-1.35.
+
 ## x86-64 `Auto` routing: byte dots and sparse-lane graphs (`tools/bench_auto_routing.cr`)
 
 Measured on GitHub's `ubuntu-latest` runners through `.github/workflows/bench.yml`

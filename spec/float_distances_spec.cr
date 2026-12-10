@@ -360,10 +360,12 @@ describe "Float32 and Float64 distances" do
   # step is four streaming vectors and a round eight steps: 16 and 128
   # Float32 elements at a 128-bit streaming vector length, 256 and 2,048 at
   # 2,048 bits. These lengths cross rounds at every length CI runs, and both
-  # floors. Every product is a multiple of 1/128 and every partial sum stays
-  # under 2^17, so each sum is exact in Float32 whatever its order, and a
-  # missed or repeated element cannot hide in rounding.
-  describe "dot products across SME2's steps, rounds and Auto floors" do
+  # floors, and the 1 KiB at which the x86 kernels start their four- and
+  # eight-accumulator loops (256 and 128 elements). Every product is
+  # a multiple of 1/128 and every squared difference of 1/256, and every
+  # partial sum stays under 2^16, so each sum is exact in Float32 whatever
+  # its order, and a missed or repeated element cannot hide in rounding.
+  describe "dot products and L2 across the kernels' steps, rounds and floors" do
     lengths = [127, 128, 129, 255, 256, 257, 511, 512, 513, 1023, 1024, 1025, 1791, 1792, 1793,
                2047, 2048, 2049, 3583, 3584, 3585, 4095, 4096, 4097, 16_385]
     fill_a = ->(i : Int32) { ((i % 7) - 3) * 0.125 + 0.0625 }
@@ -376,9 +378,12 @@ describe "Float32 and Float64 distances" do
         a64 = Slice(Float64).new(n) { |i| fill_a.call(i) }
         b64 = Slice(Float64).new(n) { |i| fill_b.call(i) }
         exact = ref_dot_f64(a64, b64)
+        exact_l2 = ref_l2_sq_f64(a64, b64)
         active_float_distance_backends.each do |bk|
           SIMD.dot_f32(a32, b32, backend: bk).should eq(exact.to_f32)
           SIMD.dot_f64(a64, b64, backend: bk).should eq(exact)
+          SIMD.l2_squared_f32(a32, b32, backend: bk).should eq(exact_l2.to_f32)
+          SIMD.l2_squared_f64(a64, b64, backend: bk).should eq(exact_l2)
         end
       end
     end
@@ -396,8 +401,10 @@ describe "Float32 and Float64 distances" do
                   b[i] = {{t.id}}.new(fill_b.call(i))
                 end
                 exact = ref_dot_f64(a, b)
+                exact_l2 = ref_l2_sq_f64(a, b)
                 active_float_distance_backends.each do |bk|
                   SIMD.{{t == "Float32" ? "dot_f32".id : "dot_f64".id}}(a, b, backend: bk).should eq({{t.id}}.new(exact))
+                  SIMD.{{t == "Float32" ? "l2_squared_f32".id : "l2_squared_f64".id}}(a, b, backend: bk).should eq({{t.id}}.new(exact_l2))
                 end
               end
             {% end %}
