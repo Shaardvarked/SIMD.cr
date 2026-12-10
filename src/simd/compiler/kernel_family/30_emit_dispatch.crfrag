@@ -142,8 +142,8 @@
       _simd_{{name.id}}_by_tier({{call_args.id}}, backend) { }
     end
 
-    # The scalar projection, out of line, for Auto's sparse-lane route from
-    # 32 elements, which can run it at any size. Inlined into the dispatcher, LLVM no longer
+    # The scalar projection, out of line, for Auto's sparse-lane route, which
+    # runs it at every size. Inlined into the dispatcher, LLVM no longer
     # vectorised its strided loop: one UInt32 of two took 983 ns at 4,096
     # elements against 286 ns for this call (x86-64 under Rosetta; 3-4x for
     # one UInt16 of two on GitHub's runners).
@@ -210,21 +210,17 @@
         # Short inputs go to the AVX-512 kernel through the AVX2 branch.
         _simd_selected = backend.auto? && SIMD::CPU.avx512? && {{n_expr.id}} >= {{float_early}} ? SIMD::Backend::AVX2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% elsif flag?(:x86_64) && sparse_lanes %}
-        # From 32 elements: the AVX2 kernel (not AVX-512's, even on an
-        # AVX-512 host) where sparse_avx2 holds and the CPU has AVX2, and
-        # the projection called out of line otherwise (see
-        # _simd_<family>_projection). Below 32 the projection inlined: the
-        # call costs 1-2 ns there and the loop is too short to lose anything.
-        if backend.auto? && {{n_expr.id}} >= 32
-          {% if sparse_avx2 %}
-            if SIMD::CPU.features.avx2?
-              yield "avx2"
-              return {{avx_call}}({{call_args.id}})
-            end
-          {% end %}
-          return _simd_{{name.id}}_projection({{call_args.id}})
-        end
-        _simd_selected = backend.auto? ? SIMD::Backend::Scalar : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+        {% if sparse_avx2 %}
+          # The AVX2 kernel, not AVX-512's, even on an AVX-512 host.
+          if backend.auto? && {{n_expr.id}} >= 32 && SIMD::CPU.features.avx2?
+            yield "avx2"
+            return {{avx_call}}({{call_args.id}})
+          end
+        {% end %}
+        # Below that, and for the other sparse-lane graphs, the projection,
+        # called out of line (see _simd_<family>_projection).
+        return _simd_{{name.id}}_projection({{call_args.id}}) if backend.auto?
+        _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% else %}
         _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% end %}
