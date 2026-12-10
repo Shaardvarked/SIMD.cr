@@ -93,6 +93,12 @@ wherever a pass fits (`docs/BENCHMARKS.md`). CI runs it in the `sve` job under Q
 10.2 (FEAT_SME2 needs 10.1; Ubuntu 24.04 has 8.2) at streaming vector
 lengths of 128 to 2,048 bits.
 
+**`Quant.dot_u8_i8` and `dot_i8_i8` on SME2: built (2026-12-10).** The same
+streaming loads with `usdot`/`sdot` into eight ZA vector groups in turn
+(`SIMD::ARM::SMEQuant`), summed once at the end. On the M5 Pro they matched
+NEON at 6 KiB and ran 1.2-1.3x as fast at 8 KiB, where `Auto` starts them,
+and 6.2-7.8x from 256 KiB to 1 MiB (`docs/BENCHMARKS.md`).
+
 ## P3 — Trigger-based, do not start early
 
 - **Generate per-tier kernels from one op spec** instead of hand-writing each

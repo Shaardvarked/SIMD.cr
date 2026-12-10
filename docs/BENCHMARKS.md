@@ -2112,6 +2112,56 @@ kernel's, best of five samples, so above 1 is faster:
   16 x 1,024 1.62-1.87. `Auto` keeps SME2 at 64 x 512, which ran 0.56, 0.56
   and 1.06 in these three runs.
 
+## SME2 dot products (`dot_u8_i8`, `dot_i8_i8`, `tools/bench_dot_sme2.cr`)
+
+`SIMD::ARM::SMEQuant.dot_u8_i8` and `dot_i8_i8` load four vectors of each
+input a step and accumulate `usdot` or `sdot` into one ZA vector group,
+rotating over eight groups. Past the last whole round of eight steps they
+run one predicated step at a time, then sum the groups and reduce once.
+
+A scratch spike, one run on the M5 Pro, compared group counts against NEON.
+From 16 KiB to 4 MiB, one group ran 1.6-4.2x as fast as NEON and two to
+eight groups 2.0-7.3x. Eight was fastest at 4 MiB: 4.19x, against
+2.73-3.69x with fewer groups.
+
+The library's kernels, measured on the M5 Pro in three runs at a load
+average of about 6 (Homebrew Crystal 1.22.1, LLVM 23.1.4, `--release`).
+`neon` is the library with `SIMD::Backend::NEON` while SME2 is masked: I8MM's
+`usdot` for `dot_u8_i8` and DotProd's `sdot` for `dot_i8_i8`, in ns per call.
+`SME2` is NEON's time over the SME2 kernel's, best of five samples, so above
+1 is faster:
+
+| n | KiB | `dot_u8_i8` neon, ns | SME2 | `dot_i8_i8` neon, ns | SME2 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,024 | 1 | 13 | 0.20-0.21 | 13 | 0.21 |
+| 2,048 | 2 | 25 | 0.41 | 24-25 | 0.41-0.42 |
+| 3,072 | 3 | 39-40 | 0.58-0.59 | 40 | 0.57-0.60 |
+| 4,096 | 4 | 50 | 0.76-0.86 | 50 | 0.76-0.82 |
+| 6,144 | 6 | 71-73 | 1.01-1.04 | 70-71 | 0.99-1.01 |
+| 8,192 | 8 | 90-92 | 1.20-1.27 | 92-93 | 1.23-1.27 |
+| 12,288 | 12 | 134 | 1.61-1.66 | 132-133 | 1.57-1.63 |
+| 16,384 | 16 | 178-179 | 1.89-1.98 | 178-179 | 1.88-1.99 |
+| 24,576 | 24 | 265-267 | 2.38-2.50 | 266 | 2.35-2.48 |
+| 32,768 | 32 | 351-353 | 2.68-2.86 | 351-354 | 2.73-2.83 |
+| 65,536 | 64 | 709-721 | 3.67-3.75 | 710-713 | 3.63-3.75 |
+| 262,144 | 256 | 3,758-3,795 | 6.24-6.45 | 3,771-3,788 | 6.19-6.46 |
+| 1,048,576 | 1,024 | 16,664-16,863 | 7.13-7.49 | 16,578-16,818 | 6.98-7.42 |
+| 4,194,304 | 4,096 | 74,630-79,176 | 3.21-5.36 | 75,151-78,008 | 3.51-5.65 |
+| 16,777,216 | 16,384 | 300,043-328,803 | 1.36-1.53 | 303,330-328,299 | 1.30-1.44 |
+| 67,108,864 | 65,536 | 1,239,308-1,338,067 | 1.32-1.49 | 1,247,508-1,331,992 | 1.28-1.43 |
+| 10,000 | 9 | 112-114 | 1.32-1.33 | 113-114 | 1.32-1.34 |
+| 100,003 | 97 | 1,340-1,403 | 4.92-5.27 | 1,276-1,315 | 4.72-4.90 |
+| 1,000,001 | 976 | 15,872-15,965 | 6.63-7.79 | 15,795-16,322 | 6.91-7.73 |
+
+- **Floor:** SME2 matched NEON at 6 KiB (0.99-1.04) and ran 1.2-1.3x as fast
+  at 8 KiB, so `Auto` takes it from 8,192 bytes (`DOT_SME2_MIN`). Below
+  that, the call's fixed cost outweighs the faster loads: at 1 KiB the SME2
+  kernel took about 62 ns, five times NEON's 13. Explicit `NEON` still runs
+  it at every length.
+- **Gains:** 1.9-2.0x at 16 KiB, 3.6-3.8x at 64 KiB, and 6.2-7.8x from
+  256 KiB to 1 MiB. At 4 MiB the gain was 3.2-5.7x, and at 16 and 64 MiB
+  1.3-1.5x.
+
 ## x86-64 `Auto` routing: byte dots and sparse-lane graphs (`tools/bench_auto_routing.cr`)
 
 Measured on GitHub's `ubuntu-latest` runners through `.github/workflows/bench.yml`

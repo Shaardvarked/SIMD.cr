@@ -1,14 +1,16 @@
-# AArch64 SME2 kernels for `SIMD::Quant.gemv_u8_i8_i32` (docs/TRIAGE.md
-# P2-B2): an extension of NEON's tier, as DotProd and I8MM are
-# (docs/PLAN.md D4), selected by `SIMD::CPU.sme2?`.
+# AArch64 SME2 kernels for `SIMD::Quant.gemv_u8_i8_i32`, `dot_u8_i8` and
+# `dot_i8_i8` (docs/TRIAGE.md P2-B2): an extension of NEON's tier, as
+# DotProd and I8MM are (docs/PLAN.md D4), selected by `SIMD::CPU.sme2?`.
+# Streaming-mode loads, which the SME unit issues, read several times as
+# fast as NEON's on the M5 Pro, and these kernels do little but load.
 #
-# Each kernel runs whole passes of rows inside one `smstart`/`smstop`, with
-# every partial sum kept in ZA: SME2's `usdot` into ZA vector groups
+# Each gemv kernel runs whole passes of rows inside one `smstart`/`smstop`,
+# with every partial sum kept in ZA: SME2's `usdot` into ZA vector groups
 # accumulates 32-bit lanes of row x column dot products, and at the end of a
 # pass the sums of each 32-bit tile's vertical slices give the rows' totals,
 # so nothing moves out of the SME unit row by row. Each `mova` moves four
-# vertical slices into registers that two accumulators then add up: on the
-# M5 Pro the whole gemv ran 1.2-1.8x as fast that way as with one `mova` per
+# vertical slices into registers that two accumulators then add up: on the M5
+# Pro the whole gemv ran 1.2-1.8x as fast that way as with one `mova` per
 # slice and pairwise adds into the moved registers.
 #
 # L is the streaming vector length in 32-bit lanes (16 on the M5 Pro): ZA has
@@ -329,5 +331,254 @@ module SIMD::ARM::SMEQuant
               "z0", "z1", "z2", "z3", "z4", "z5", "z6", "z7", "z8", "z9", "z10", "z11", "z12", "z13", "z14", "z15", "z16", "z17", "z18", "z19", "z20", "z21", "z22", "z23", "z24", "z25", "z26", "z27", "z28", "z29", "z30", "z31",
               "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11", "p12", "p13", "p14", "p15",
               "za", "cc", "memory" : "volatile")
+  end
+
+  # The dot products: four vectors of `a` and of `b` a step (`usdot` for
+  # UInt8 x Int8, `sdot` for Int8 x Int8) into one of eight ZA vector
+  # groups in turn, so consecutive steps do not wait on the same
+  # accumulators, then one predicated step at a time for the rest. The end
+  # sums the groups' vectors (at a 128-bit streaming vector length groups
+  # 4 to 7 are groups 0 to 3 again, so only those are read) and reduces
+  # them to one 64-bit sum, whose low 32 bits are the wrapping result.
+  @[TargetFeature("+sme2")]
+  def self.dot_u8_i8(a : Pointer(UInt8), b : Pointer(Int8), len : Int64) : Int32
+    sum = 0_i64
+    asm("smstart
+         ptrue pn8.b
+         zero {za}
+         mov x9, #0
+         mov w8, #0
+         rdsvl x11, #4
+         lsl x12, x11, #3
+         cntw x13
+         10:
+         add x10, x9, x12
+         cmp x10, $3
+         b.gt 20f
+         ld1b {z0.b - z3.b}, pn8/z, [$1, x9]
+         ld1b {z4.b - z7.b}, pn8/z, [$2, x9]
+         usdot za.s[w8, 0, vgx4], {z0.b - z3.b}, {z4.b - z7.b}
+         add x9, x9, x11
+         ld1b {z8.b - z11.b}, pn8/z, [$1, x9]
+         ld1b {z12.b - z15.b}, pn8/z, [$2, x9]
+         usdot za.s[w8, 1, vgx4], {z8.b - z11.b}, {z12.b - z15.b}
+         add x9, x9, x11
+         ld1b {z0.b - z3.b}, pn8/z, [$1, x9]
+         ld1b {z4.b - z7.b}, pn8/z, [$2, x9]
+         usdot za.s[w8, 2, vgx4], {z0.b - z3.b}, {z4.b - z7.b}
+         add x9, x9, x11
+         ld1b {z8.b - z11.b}, pn8/z, [$1, x9]
+         ld1b {z12.b - z15.b}, pn8/z, [$2, x9]
+         usdot za.s[w8, 3, vgx4], {z8.b - z11.b}, {z12.b - z15.b}
+         add x9, x9, x11
+         ld1b {z0.b - z3.b}, pn8/z, [$1, x9]
+         ld1b {z4.b - z7.b}, pn8/z, [$2, x9]
+         usdot za.s[w8, 4, vgx4], {z0.b - z3.b}, {z4.b - z7.b}
+         add x9, x9, x11
+         ld1b {z8.b - z11.b}, pn8/z, [$1, x9]
+         ld1b {z12.b - z15.b}, pn8/z, [$2, x9]
+         usdot za.s[w8, 5, vgx4], {z8.b - z11.b}, {z12.b - z15.b}
+         add x9, x9, x11
+         ld1b {z0.b - z3.b}, pn8/z, [$1, x9]
+         ld1b {z4.b - z7.b}, pn8/z, [$2, x9]
+         usdot za.s[w8, 6, vgx4], {z0.b - z3.b}, {z4.b - z7.b}
+         add x9, x9, x11
+         ld1b {z8.b - z11.b}, pn8/z, [$1, x9]
+         ld1b {z12.b - z15.b}, pn8/z, [$2, x9]
+         usdot za.s[w8, 7, vgx4], {z8.b - z11.b}, {z12.b - z15.b}
+         add x9, x9, x11
+         b 10b
+         20:
+         cmp x9, $3
+         b.ge 40f
+         whilelt pn9.b, x9, $3, vlx4
+         ld1b {z0.b - z3.b}, pn9/z, [$1, x9]
+         ld1b {z4.b - z7.b}, pn9/z, [$2, x9]
+         usdot za.s[w8, 0, vgx4], {z0.b - z3.b}, {z4.b - z7.b}
+         add x9, x9, x11
+         b 20b
+         40:
+         mov z24.s, #0
+         mov z25.s, #0
+         mov z26.s, #0
+         mov z27.s, #0
+         mova {z0.d - z3.d}, za.d[w8, 0, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 1, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 2, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 3, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         cmp x13, #8
+         b.lt 50f
+         mova {z0.d - z3.d}, za.d[w8, 4, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 5, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 6, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 7, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         50:
+         add z24.s, z24.s, z25.s
+         add z26.s, z26.s, z27.s
+         add z24.s, z24.s, z26.s
+         ptrue p1.s
+         saddv d0, p1, z24.s
+         fmov $0, d0
+         smstop"
+            : "=r"(sum)
+            : "r"(a), "r"(b), "r"(len)
+            : "x8", "x9", "x10", "x11", "x12", "x13",
+              "z0", "z1", "z2", "z3", "z4", "z5", "z6", "z7", "z8", "z9", "z10", "z11", "z12", "z13", "z14", "z15", "z16", "z17", "z18", "z19", "z20", "z21", "z22", "z23", "z24", "z25", "z26", "z27", "z28", "z29", "z30", "z31",
+              "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11", "p12", "p13", "p14", "p15",
+              "za", "cc", "memory" : "volatile")
+    sum.to_i32!
+  end
+
+  @[TargetFeature("+sme2")]
+  def self.dot_i8_i8(a : Pointer(Int8), b : Pointer(Int8), len : Int64) : Int32
+    sum = 0_i64
+    asm("smstart
+         ptrue pn8.b
+         zero {za}
+         mov x9, #0
+         mov w8, #0
+         rdsvl x11, #4
+         lsl x12, x11, #3
+         cntw x13
+         10:
+         add x10, x9, x12
+         cmp x10, $3
+         b.gt 20f
+         ld1b {z0.b - z3.b}, pn8/z, [$1, x9]
+         ld1b {z4.b - z7.b}, pn8/z, [$2, x9]
+         sdot za.s[w8, 0, vgx4], {z0.b - z3.b}, {z4.b - z7.b}
+         add x9, x9, x11
+         ld1b {z8.b - z11.b}, pn8/z, [$1, x9]
+         ld1b {z12.b - z15.b}, pn8/z, [$2, x9]
+         sdot za.s[w8, 1, vgx4], {z8.b - z11.b}, {z12.b - z15.b}
+         add x9, x9, x11
+         ld1b {z0.b - z3.b}, pn8/z, [$1, x9]
+         ld1b {z4.b - z7.b}, pn8/z, [$2, x9]
+         sdot za.s[w8, 2, vgx4], {z0.b - z3.b}, {z4.b - z7.b}
+         add x9, x9, x11
+         ld1b {z8.b - z11.b}, pn8/z, [$1, x9]
+         ld1b {z12.b - z15.b}, pn8/z, [$2, x9]
+         sdot za.s[w8, 3, vgx4], {z8.b - z11.b}, {z12.b - z15.b}
+         add x9, x9, x11
+         ld1b {z0.b - z3.b}, pn8/z, [$1, x9]
+         ld1b {z4.b - z7.b}, pn8/z, [$2, x9]
+         sdot za.s[w8, 4, vgx4], {z0.b - z3.b}, {z4.b - z7.b}
+         add x9, x9, x11
+         ld1b {z8.b - z11.b}, pn8/z, [$1, x9]
+         ld1b {z12.b - z15.b}, pn8/z, [$2, x9]
+         sdot za.s[w8, 5, vgx4], {z8.b - z11.b}, {z12.b - z15.b}
+         add x9, x9, x11
+         ld1b {z0.b - z3.b}, pn8/z, [$1, x9]
+         ld1b {z4.b - z7.b}, pn8/z, [$2, x9]
+         sdot za.s[w8, 6, vgx4], {z0.b - z3.b}, {z4.b - z7.b}
+         add x9, x9, x11
+         ld1b {z8.b - z11.b}, pn8/z, [$1, x9]
+         ld1b {z12.b - z15.b}, pn8/z, [$2, x9]
+         sdot za.s[w8, 7, vgx4], {z8.b - z11.b}, {z12.b - z15.b}
+         add x9, x9, x11
+         b 10b
+         20:
+         cmp x9, $3
+         b.ge 40f
+         whilelt pn9.b, x9, $3, vlx4
+         ld1b {z0.b - z3.b}, pn9/z, [$1, x9]
+         ld1b {z4.b - z7.b}, pn9/z, [$2, x9]
+         sdot za.s[w8, 0, vgx4], {z0.b - z3.b}, {z4.b - z7.b}
+         add x9, x9, x11
+         b 20b
+         40:
+         mov z24.s, #0
+         mov z25.s, #0
+         mov z26.s, #0
+         mov z27.s, #0
+         mova {z0.d - z3.d}, za.d[w8, 0, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 1, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 2, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 3, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         cmp x13, #8
+         b.lt 50f
+         mova {z0.d - z3.d}, za.d[w8, 4, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 5, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 6, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         mova {z0.d - z3.d}, za.d[w8, 7, vgx4]
+         add z24.s, z24.s, z0.s
+         add z25.s, z25.s, z1.s
+         add z26.s, z26.s, z2.s
+         add z27.s, z27.s, z3.s
+         50:
+         add z24.s, z24.s, z25.s
+         add z26.s, z26.s, z27.s
+         add z24.s, z24.s, z26.s
+         ptrue p1.s
+         saddv d0, p1, z24.s
+         fmov $0, d0
+         smstop"
+            : "=r"(sum)
+            : "r"(a), "r"(b), "r"(len)
+            : "x8", "x9", "x10", "x11", "x12", "x13",
+              "z0", "z1", "z2", "z3", "z4", "z5", "z6", "z7", "z8", "z9", "z10", "z11", "z12", "z13", "z14", "z15", "z16", "z17", "z18", "z19", "z20", "z21", "z22", "z23", "z24", "z25", "z26", "z27", "z28", "z29", "z30", "z31",
+              "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11", "p12", "p13", "p14", "p15",
+              "za", "cc", "memory" : "volatile")
+    sum.to_i32!
   end
 end

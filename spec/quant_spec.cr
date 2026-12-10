@@ -45,10 +45,14 @@ end
 # Lengths below, at and around every block size the NEON kernels use: the
 # 16-byte vector, the DotProd/I8MM 64-byte main loop and its 16-byte remainder
 # blocks, `Auto`'s 32-byte floor for those kernels, and the I8MM gemv 32-column
-# loop, each with a tail.
+# loop, each with a tail. Then the SME2 dot products' eight-step main loop
+# (512 bytes at a 128-bit streaming vector length, 2,048 at 512 bits, 8,192
+# at 2,048 bits) and `Auto`'s 8,192-byte floor for them.
 private QUANT_DOT_LENGTHS = [
   0, 1, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 79, 80, 81,
-  95, 96, 97, 111, 112, 113, 127, 128, 129, 191, 192, 193, 255, 256, 257, 513,
+  95, 96, 97, 111, 112, 113, 127, 128, 129, 191, 192, 193, 255, 256, 257, 511,
+  512, 513, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097, 8191, 8192,
+  8193, 10_001,
 ]
 
 # Lengths with a non-empty scalar tail or a partial 64-byte block, for the
@@ -75,6 +79,11 @@ end
 # Guard-page lengths (docs/PLAN.md D7): every tail of every vector width, and
 # both sides of the 64- and 128-element blocks.
 private QUANT_GUARD_LENGTHS = (0..68).to_a + [127, 128, 129, 257]
+
+# The dot products' guard lengths add the SME2 kernels' eight-step main loop
+# at 128- and 512-bit streaming vector lengths, with a predicated step
+# after it; one-byte elements, so each fits the guarded region on any OS.
+private QUANT_DOT_GUARD_LENGTHS = QUANT_GUARD_LENGTHS + [511, 512, 513, 2047, 2048, 2049, 4097]
 
 # A slice of `n` elements against a PROT_NONE page: starting at `start`, the
 # first byte after the page before it, or ending at `finish`, the first byte
@@ -640,7 +649,7 @@ describe SIMD::Quant do
         SIMDTestSupport.with_guarded_end do |a_end|
           SIMDTestSupport.with_guarded_start do |b_start|
             SIMDTestSupport.with_guarded_end do |b_end|
-              QUANT_GUARD_LENGTHS.each do |n|
+              QUANT_DOT_GUARD_LENGTHS.each do |n|
                 u8 = make_u8_data(n, 0x0D07_0001_u32 &+ n.to_u32)
                 i8 = make_i8_data(n, 0x0D07_0002_u32 &+ n.to_u32)
                 rhs = make_i8_data(n, 0x0D07_0003_u32 &+ n.to_u32)

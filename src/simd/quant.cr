@@ -1,8 +1,8 @@
 # Vectorized quantization (`SIMD::Quant`).
 #
 # Quantized INT8/U8xI8 primitives:
-# - `dot_u8_i8`: wrapping `Int32` dot product of `UInt8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON I8MM / NEON DotProd / NEON)
-# - `dot_i8_i8`: wrapping `Int32` dot product of `Int8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON DotProd / NEON)
+# - `dot_u8_i8`: wrapping `Int32` dot product of `UInt8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / SME2 / NEON I8MM / NEON DotProd / NEON)
+# - `dot_i8_i8`: wrapping `Int32` dot product of `Int8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / SME2 / NEON DotProd / NEON)
 # - `quantize_sym_f32_to_i8`: symmetric per-tensor absmax quantization (`Float32 -> Int8`)
 # - `dequantize_sym_i8_to_f32`: symmetric dequantization (`Int8 -> Float32`)
 # - `gemv_u8_i8_i32`: quantized row-major `y = A * x` with 4-row micro-kernel (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / SME2 / NEON I8MM / NEON DotProd / NEON)
@@ -101,6 +101,13 @@ module SIMD::Quant
   # from runs slowed by other load (docs/BENCHMARKS.md).
   # :nodoc:
   private GEMV_SME2_FOUR_VECTORS_K = 512
+
+  # The shortest input `Auto` runs the dot products on SME2 for
+  # (`SIMD::ARM::SMEQuant`). On the M5 Pro they took about NEON's time at
+  # 6 KiB and ran 1.2-1.3x as fast at 8 KiB, 1.9-2.0x at 16 KiB and
+  # 6.2-7.8x from 256 KiB to 1 MiB (docs/BENCHMARKS.md).
+  # :nodoc:
+  private DOT_SME2_MIN = 8192
 
   # Selects the 8-bit dot-product kernel set by CPU alone: the best at or
   # below `backend`'s tier whose features hold (docs/PLAN.md D4).
@@ -225,6 +232,9 @@ module SIMD::Quant
   private def self.dot_select_traced(op : String, len : Int32, backend : SIMD::Backend, neon_ext : Int32, ext_min : Int32, avx512_min : Int32, vnni_step_down : Bool) : Int32
     ran = "scalar"
     tier = dot_select(len, backend, neon_ext, ext_min, avx512_min, vnni_step_down) { |kernel| ran = kernel }
+    {% if flag?(:aarch64) %}
+      ran = "neon_sme2" if tier >= TIER_NEON && dot_sme2?(len, backend)
+    {% end %}
     SIMD::CPU.trace_dispatch(op, len, backend, ran)
     tier
   end
@@ -243,6 +253,13 @@ module SIMD::Quant
   end
 
   {% if flag?(:aarch64) %}
+    # Whether a dot product runs SME2: `Auto` from `DOT_SME2_MIN` bytes,
+    # explicit `NEON` and `SVE` at every length.
+    @[AlwaysInline]
+    private def self.dot_sme2?(len : Int32, backend : SIMD::Backend) : Bool
+      (!backend.auto? || len >= DOT_SME2_MIN) && SIMD::CPU.sme2?
+    end
+
     # The SME2 layout for an m x k gemv, or 0 when it runs none: none where
     # m is under one pass. `Auto` takes SME2 where it measured faster than
     # NEON's kernels on the M5 Pro (docs/BENCHMARKS.md); explicit `NEON` at
@@ -382,6 +399,7 @@ module SIMD::Quant
         acc, done = SIMD::X86::Quant.dot_u8_i8_sse2(a_ptr, b_ptr, len) if exact || len >= 8
       end
     {% elsif flag?(:aarch64) %}
+      return SIMD::ARM::SMEQuant.dot_u8_i8(a_ptr, b_ptr, len.to_i64) if tier >= TIER_NEON && dot_sme2?(len, backend)
       case tier
       when TIER_NEON_I8MM
         return dot_u8_i8_neon_i8mm(a_ptr, b_ptr, len)
@@ -446,6 +464,7 @@ module SIMD::Quant
         acc, done = SIMD::X86::Quant.dot_i8_i8_sse2(a_ptr, b_ptr, len) if exact || len >= 8
       end
     {% elsif flag?(:aarch64) %}
+      return SIMD::ARM::SMEQuant.dot_i8_i8(a_ptr, b_ptr, len.to_i64) if tier >= TIER_NEON && dot_sme2?(len, backend)
       case tier
       when TIER_NEON_DOTPROD
         return dot_i8_i8_neon_dotprod(a_ptr, b_ptr, len)

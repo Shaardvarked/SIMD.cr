@@ -1152,12 +1152,15 @@ private def quant_rows : Array(ExplicitTier::OpRow)
   i8mm = -> { SIMD::CPU.i8mm? }
   dotprod = -> { SIMD::CPU.dotprod? }
   u8i8 = [{"neon_i8mm", i8mm}, {"neon_dotprod", dotprod}]
+  sme2_dot = ExplicitTier::Rung.new("neon_sme2", 1, -> { SIMD::CPU.sme2? }, 64, auto_min: 8192)
   [
-    ExplicitTier::OpRow.new("Quant.dot_u8_i8", quant_dot_rungs(u8i8, 64, 32, 16), ->(n : Int32, backend : SIMD::Backend) {
+    # SME2 runs the dot products under Auto from 8,192 bytes, explicit NEON
+    # at every length.
+    ExplicitTier::OpRow.new("Quant.dot_u8_i8", [sme2_dot] + quant_dot_rungs(u8i8, 64, 32, 16), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.dot_u8_i8(quant_u8(n), quant_i8(n), backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
-    ExplicitTier::OpRow.new("Quant.dot_i8_i8", quant_dot_rungs([{"neon_dotprod", dotprod}], 64, 32, 16), ->(n : Int32, backend : SIMD::Backend) {
+    ExplicitTier::OpRow.new("Quant.dot_i8_i8", [sme2_dot] + quant_dot_rungs([{"neon_dotprod", dotprod}], 64, 32, 16), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.dot_i8_i8(quant_i8(n), quant_i8(n, 59), backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
