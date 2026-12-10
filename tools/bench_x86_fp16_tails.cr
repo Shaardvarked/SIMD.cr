@@ -8,19 +8,18 @@ require "../src/simd/half_float"
 module SIMD::HalfFloatDetail
   @[AlwaysInline]
   def self.f16c_to_scratch(h : UInt16) : Float32
-    bits = 0_u32
-    asm("vmovd ${1:k}, %xmm15
-         vcvtph2ps %xmm15, %xmm15
-         vmovd %xmm15, ${0:k}" : "=r"(bits) : "r"(h.to_u32) : "xmm15")
-    bits.unsafe_as(Float32)
+    f = 0.0_f32
+    asm("vmovd ${1:k}, $0
+         vcvtph2ps $0, $0" : "=&x"(f) : "r"(h.to_u32))
+    f
   end
 
   @[AlwaysInline]
   def self.f16c_from_scratch(v : Float32) : UInt16
     bits = 0_u32
-    asm("vmovd ${1:k}, %xmm15
-         vcvtps2ph $$0, %xmm15, %xmm15
-         vmovd %xmm15, ${0:k}" : "=r"(bits) : "r"(v.unsafe_as(UInt32)) : "xmm15")
+    tmp = 0.0_f32
+    asm("vcvtps2ph $$0, $2, $1
+         vmovd $1, ${0:k}" : "=r"(bits), "=&x"(tmp) : "x"(v))
     bits.to_u16!
   end
 
