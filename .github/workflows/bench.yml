@@ -41,7 +41,7 @@ jobs:
       - name: Run the benchmarks
         run: |
           node tools/remote_check.mjs --out "$RUNNER_TEMP/bench" --timeout-min 20 \
-            bench:tools/bench_x86_half_acc.cr
+            bench:tools/bench_x86_fp16_tails.cr
       - name: Put the report in the run summary
         if: always()
         run: |
