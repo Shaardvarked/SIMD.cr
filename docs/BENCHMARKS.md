@@ -2467,6 +2467,54 @@ with `Auto`, best of seven samples; `x` is the old time over the new:
   was not found; a build of the parent that only moved code read 1.00-1.01
   there.
 
+## x86-64 half-float dot products and squared L2: four accumulators
+
+The x86 kernels of `FP16.dot_f32`, `FP16.l2_squared_f32`, `BF16.dot_f32` and
+`BF16.l2_squared_f32` kept one accumulator, so each FMA, `vdpbf16ps` or add
+waited for the one before it. From a floor per kernel they now also run a
+loop over four blocks a step (64 to 256 bytes of each input) into four
+accumulators, added into the kernel's own before its loop finishes the rest.
+The loop sits inside each kernel's asm behind a flag the kernel sets from
+the floor, so shorter inputs run the old loop after one test.
+
+Measured with a scratch tool on a `bench/` branch, which timed each kernel
+against a copy with the loop added in one process, after checking both
+agree; the copies ran the loop from four blocks. Eight runners took part:
+Zen 4 (EPYC 9V74) and Zen 5 (EPYC 9V45) twice each, Zen 3 (EPYC 7763) and
+Granite Rapids (Xeon 6975P-C) once each, and Coffee Lake (Core i7-8700B,
+`macos-15-intel`) twice. Each cell is the old time over the new, lowest to
+highest over the lengths from the floor (32 to 65,536 elements were timed)
+and the CPU's runs; blank where the CPU lacks the kernel's features:
+
+| kernel | floor | Zen 3 | Zen 4 | Zen 5 | Granite Rapids | Coffee Lake |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FP16 dot, AVX-512 | 512 |  | 1.01-1.24 | 1.36-2.52 | 1.13-1.69 |  |
+| FP16 L2, AVX-512 | 512 |  | 0.99-1.02 | 1.24-2.17 | 1.05-1.34 |  |
+| FP16 dot, AVX2+F16C+FMA | 64 | 1.14-3.55 | 0.99-3.67 | 1.00-3.97 | 1.10-3.31 | 1.06-2.44 |
+| FP16 L2, AVX2+F16C+FMA | 64 | 1.16-2.66 | 1.00-2.65 | 1.00-2.77 | 1.11-3.18 | 1.05-1.92 |
+| FP16 dot, AVX2+F16C | 512 | 1.26-2.00 | 1.35-2.00 | 1.24-1.73 | 1.21-1.31 | 1.29-1.86 |
+| FP16 L2, AVX2+F16C | 512 | 1.29-1.50 | 1.20-1.50 | 1.07-1.24 | 1.10-1.17 | 1.40-2.35 |
+| BF16 dot, AVX-512 BF16 | 512 |  | 1.23-1.98 | 1.68-3.20 | 1.48-2.86 |  |
+| BF16 L2, AVX-512 | 512 |  | 1.00-1.02 | 1.26-2.15 | 1.06-1.37 |  |
+| BF16 dot, AVX2+FMA | 512 | 1.09-1.18 | 1.13-1.22 | 1.09-1.29 | 1.17-1.27 | 1.02-1.23 |
+| BF16 L2, AVX2+FMA | 128 | 1.02-1.80 | 1.08-1.89 | 1.09-2.17 | 1.20-2.20 | 1.11-1.84 |
+| BF16 L2, SSE2 | 256 | 1.25-1.51 | 1.24-1.55 | 1.13-1.18 | 0.98-1.15 | 1.12-1.84 |
+| BF16 dot, AVX2 (unchanged) | - | 0.90-1.04 | 0.91-1.00 | 0.96-1.01 | 0.94-1.02 | 0.81-1.28 |
+| BF16 L2, AVX2 (unchanged) | - | 0.93-1.16 | 0.95-1.10 | 0.90-1.09 | 0.92-1.06 | 0.95-1.50 |
+| BF16 dot, SSE2 (unchanged) | - | 0.92-1.04 | 0.91-1.11 | 0.99-1.02 | 0.95-1.06 | 0.85-1.32 |
+
+- **Below the floors** the copies read 0.85-1.35 on the server CPUs, and
+  lost most in AVX-512's squared L2s on Zen 4 (0.85-0.98); there the old
+  loop runs after one test. Zen 4 also gained little from the floors up in
+  AVX-512's FP16 kernels and squared L2s (0.99-1.24).
+- **Kept as they were:** the AVX2 BF16 kernels without FMA and the SSE2 BF16
+  dot, which read 0.81-1.50 with four accumulators (the rows marked
+  unchanged cover every length).
+- **Eight accumulators** ran more than 5% faster than four mainly on the two
+  Coffee Lake runners, whose timings varied the most. Elsewhere that held
+  in 13 cells from 64 elements, one of them in a changed kernel at or above
+  its floor (`vdpbf16ps` on Zen 5 at 4,096).
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2

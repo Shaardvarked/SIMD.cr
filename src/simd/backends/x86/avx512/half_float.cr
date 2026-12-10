@@ -78,10 +78,40 @@ module SIMD::HalfFloatDetail
   def self.fp16_dot_f32_avx512(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
     blocks = (n // 16).to_u64
     bits = 0_u32
+    wide = n >= HALF_WIDE_MIN ? 1_u64 : 0_u64
     pa = a
     pb = b
     c = blocks
     asm("vxorps %xmm2, %xmm2, %xmm2
+         testq $3, $3
+         jz 2f
+         testq $7, $7
+         jz 3f
+         vxorps %xmm8, %xmm8, %xmm8
+         vxorps %xmm9, %xmm9, %xmm9
+         vxorps %xmm10, %xmm10, %xmm10
+         4:
+         vcvtph2ps ($1), %zmm0
+         vcvtph2ps ($2), %zmm1
+         vfmadd231ps %zmm1, %zmm0, %zmm2
+         vcvtph2ps 32($1), %zmm0
+         vcvtph2ps 32($2), %zmm1
+         vfmadd231ps %zmm1, %zmm0, %zmm8
+         vcvtph2ps 64($1), %zmm0
+         vcvtph2ps 64($2), %zmm1
+         vfmadd231ps %zmm1, %zmm0, %zmm9
+         vcvtph2ps 96($1), %zmm0
+         vcvtph2ps 96($2), %zmm1
+         vfmadd231ps %zmm1, %zmm0, %zmm10
+         addq $$128, $1
+         addq $$128, $2
+         subq $$4, $3
+         cmpq $$4, $3
+         jae 4b
+         vaddps %zmm9, %zmm2, %zmm2
+         vaddps %zmm10, %zmm8, %zmm8
+         vaddps %zmm8, %zmm2, %zmm2
+         3:
          testq $3, $3
          jz 2f
          1:
@@ -104,7 +134,7 @@ module SIMD::HalfFloatDetail
          vmovd %xmm2, $0
          vzeroupper"
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
-            : "1"(a), "2"(b), "3"(blocks)
+            : "1"(a), "2"(b), "3"(blocks), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 16
@@ -119,10 +149,44 @@ module SIMD::HalfFloatDetail
   def self.fp16_l2_squared_f32_avx512(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
     blocks = (n // 16).to_u64
     bits = 0_u32
+    wide = n >= HALF_WIDE_MIN ? 1_u64 : 0_u64
     pa = a
     pb = b
     c = blocks
     asm("vxorps %xmm2, %xmm2, %xmm2
+         testq $3, $3
+         jz 2f
+         testq $7, $7
+         jz 3f
+         vxorps %xmm8, %xmm8, %xmm8
+         vxorps %xmm9, %xmm9, %xmm9
+         vxorps %xmm10, %xmm10, %xmm10
+         4:
+         vcvtph2ps ($1), %zmm0
+         vcvtph2ps ($2), %zmm1
+         vsubps %zmm1, %zmm0, %zmm0
+         vfmadd231ps %zmm0, %zmm0, %zmm2
+         vcvtph2ps 32($1), %zmm0
+         vcvtph2ps 32($2), %zmm1
+         vsubps %zmm1, %zmm0, %zmm0
+         vfmadd231ps %zmm0, %zmm0, %zmm8
+         vcvtph2ps 64($1), %zmm0
+         vcvtph2ps 64($2), %zmm1
+         vsubps %zmm1, %zmm0, %zmm0
+         vfmadd231ps %zmm0, %zmm0, %zmm9
+         vcvtph2ps 96($1), %zmm0
+         vcvtph2ps 96($2), %zmm1
+         vsubps %zmm1, %zmm0, %zmm0
+         vfmadd231ps %zmm0, %zmm0, %zmm10
+         addq $$128, $1
+         addq $$128, $2
+         subq $$4, $3
+         cmpq $$4, $3
+         jae 4b
+         vaddps %zmm9, %zmm2, %zmm2
+         vaddps %zmm10, %zmm8, %zmm8
+         vaddps %zmm8, %zmm2, %zmm2
+         3:
          testq $3, $3
          jz 2f
          1:
@@ -146,7 +210,7 @@ module SIMD::HalfFloatDetail
          vmovd %xmm2, $0
          vzeroupper"
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
-            : "1"(a), "2"(b), "3"(blocks)
+            : "1"(a), "2"(b), "3"(blocks), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 16
@@ -228,10 +292,40 @@ module SIMD::HalfFloatDetail
   def self.bf16_dot_f32_avx512bf16(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
     blocks = (n // 32).to_u64
     bits = 0_u32
+    wide = n >= HALF_WIDE_MIN ? 1_u64 : 0_u64
     pa = a
     pb = b
     c = blocks
     asm("vxorps %xmm2, %xmm2, %xmm2
+         testq $3, $3
+         jz 2f
+         testq $7, $7
+         jz 3f
+         vxorps %xmm8, %xmm8, %xmm8
+         vxorps %xmm9, %xmm9, %xmm9
+         vxorps %xmm10, %xmm10, %xmm10
+         4:
+         vmovdqu16 ($1), %zmm0
+         vmovdqu16 ($2), %zmm1
+         vdpbf16ps %zmm1, %zmm0, %zmm2
+         vmovdqu16 64($1), %zmm0
+         vmovdqu16 64($2), %zmm1
+         vdpbf16ps %zmm1, %zmm0, %zmm8
+         vmovdqu16 128($1), %zmm0
+         vmovdqu16 128($2), %zmm1
+         vdpbf16ps %zmm1, %zmm0, %zmm9
+         vmovdqu16 192($1), %zmm0
+         vmovdqu16 192($2), %zmm1
+         vdpbf16ps %zmm1, %zmm0, %zmm10
+         addq $$256, $1
+         addq $$256, $2
+         subq $$4, $3
+         cmpq $$4, $3
+         jae 4b
+         vaddps %zmm9, %zmm2, %zmm2
+         vaddps %zmm10, %zmm8, %zmm8
+         vaddps %zmm8, %zmm2, %zmm2
+         3:
          testq $3, $3
          jz 2f
          1:
@@ -254,7 +348,7 @@ module SIMD::HalfFloatDetail
          vmovd %xmm2, $0
          vzeroupper"
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
-            : "1"(a), "2"(b), "3"(blocks)
+            : "1"(a), "2"(b), "3"(blocks), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 32
@@ -269,10 +363,52 @@ module SIMD::HalfFloatDetail
   def self.bf16_l2_squared_f32_avx512(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
     blocks = (n // 16).to_u64
     bits = 0_u32
+    wide = n >= HALF_WIDE_MIN ? 1_u64 : 0_u64
     pa = a
     pb = b
     c = blocks
     asm("vxorps %xmm2, %xmm2, %xmm2
+         testq $3, $3
+         jz 2f
+         testq $7, $7
+         jz 3f
+         vxorps %xmm8, %xmm8, %xmm8
+         vxorps %xmm9, %xmm9, %xmm9
+         vxorps %xmm10, %xmm10, %xmm10
+         4:
+         vpmovzxwd ($1), %zmm0
+         vpslld $$16, %zmm0, %zmm0
+         vpmovzxwd ($2), %zmm1
+         vpslld $$16, %zmm1, %zmm1
+         vsubps %zmm1, %zmm0, %zmm0
+         vfmadd231ps %zmm0, %zmm0, %zmm2
+         vpmovzxwd 32($1), %zmm0
+         vpslld $$16, %zmm0, %zmm0
+         vpmovzxwd 32($2), %zmm1
+         vpslld $$16, %zmm1, %zmm1
+         vsubps %zmm1, %zmm0, %zmm0
+         vfmadd231ps %zmm0, %zmm0, %zmm8
+         vpmovzxwd 64($1), %zmm0
+         vpslld $$16, %zmm0, %zmm0
+         vpmovzxwd 64($2), %zmm1
+         vpslld $$16, %zmm1, %zmm1
+         vsubps %zmm1, %zmm0, %zmm0
+         vfmadd231ps %zmm0, %zmm0, %zmm9
+         vpmovzxwd 96($1), %zmm0
+         vpslld $$16, %zmm0, %zmm0
+         vpmovzxwd 96($2), %zmm1
+         vpslld $$16, %zmm1, %zmm1
+         vsubps %zmm1, %zmm0, %zmm0
+         vfmadd231ps %zmm0, %zmm0, %zmm10
+         addq $$128, $1
+         addq $$128, $2
+         subq $$4, $3
+         cmpq $$4, $3
+         jae 4b
+         vaddps %zmm9, %zmm2, %zmm2
+         vaddps %zmm10, %zmm8, %zmm8
+         vaddps %zmm8, %zmm2, %zmm2
+         3:
          testq $3, $3
          jz 2f
          1:
@@ -298,7 +434,7 @@ module SIMD::HalfFloatDetail
          vmovd %xmm2, $0
          vzeroupper"
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
-            : "1"(a), "2"(b), "3"(blocks)
+            : "1"(a), "2"(b), "3"(blocks), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 16

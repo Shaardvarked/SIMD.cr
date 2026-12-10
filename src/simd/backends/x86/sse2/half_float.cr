@@ -145,6 +145,7 @@ module SIMD::HalfFloatDetail
   def self.bf16_l2_squared_f32_sse2(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
     blocks = (n // 4).to_u64
     bits = 0_u32
+    wide = n >= BF16_L2_SSE2_WIDE_MIN ? 1_u64 : 0_u64
     pa = a
     pb = b
     c = blocks
@@ -152,6 +153,59 @@ module SIMD::HalfFloatDetail
          testq $3, $3
          jz 2f
          pxor %xmm4, %xmm4
+         testq $7, $7
+         jz 3f
+         xorps %xmm8, %xmm8
+         xorps %xmm9, %xmm9
+         xorps %xmm10, %xmm10
+         4:
+         movq ($1), %xmm3
+         movdqa %xmm4, %xmm0
+         punpcklwd %xmm3, %xmm0
+         movq ($2), %xmm3
+         movdqa %xmm4, %xmm1
+         punpcklwd %xmm3, %xmm1
+         subps %xmm1, %xmm0
+         mulps %xmm0, %xmm0
+         addps %xmm0, %xmm2
+         movq 8($1), %xmm3
+         movdqa %xmm4, %xmm0
+         punpcklwd %xmm3, %xmm0
+         movq 8($2), %xmm3
+         movdqa %xmm4, %xmm1
+         punpcklwd %xmm3, %xmm1
+         subps %xmm1, %xmm0
+         mulps %xmm0, %xmm0
+         addps %xmm0, %xmm8
+         movq 16($1), %xmm3
+         movdqa %xmm4, %xmm0
+         punpcklwd %xmm3, %xmm0
+         movq 16($2), %xmm3
+         movdqa %xmm4, %xmm1
+         punpcklwd %xmm3, %xmm1
+         subps %xmm1, %xmm0
+         mulps %xmm0, %xmm0
+         addps %xmm0, %xmm9
+         movq 24($1), %xmm3
+         movdqa %xmm4, %xmm0
+         punpcklwd %xmm3, %xmm0
+         movq 24($2), %xmm3
+         movdqa %xmm4, %xmm1
+         punpcklwd %xmm3, %xmm1
+         subps %xmm1, %xmm0
+         mulps %xmm0, %xmm0
+         addps %xmm0, %xmm10
+         addq $$32, $1
+         addq $$32, $2
+         subq $$4, $3
+         cmpq $$4, $3
+         jae 4b
+         addps %xmm9, %xmm2
+         addps %xmm10, %xmm8
+         addps %xmm8, %xmm2
+         3:
+         testq $3, $3
+         jz 2f
          1:
          movq ($1), %xmm3
          movdqa %xmm4, %xmm0
@@ -173,8 +227,8 @@ module SIMD::HalfFloatDetail
          addss %xmm0, %xmm2
          movd %xmm2, $0"
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
-            : "1"(a), "2"(b), "3"(blocks)
-            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "cc", "memory" : "volatile")
+            : "1"(a), "2"(b), "3"(blocks), "r"(wide)
+            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm8", "xmm9", "xmm10", "cc", "memory" : "volatile")
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 4
     while i < n

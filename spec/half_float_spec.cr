@@ -143,9 +143,9 @@ describe SIMD::FP16 do
     end
   end
 
-  it "matches scalar at sizes 0..68, 127..129, 143, 257 and 300 for to_f32, from_f32, dot_f32, and l2_squared_f32" do
-    lengths = (0..68).to_a + [127, 128, 129, 143, 257, 300]
-    max_n = 300
+  it "matches scalar at sizes 0..68, 127..129, 143, 257, 300, 600 and 1,100 for to_f32, from_f32, dot_f32, and l2_squared_f32" do
+    lengths = (0..68).to_a + [127, 128, 129, 143, 257, 300, 600, 1100]
+    max_n = 1100
     f_a = Slice(Float32).new(max_n) { |i| (((i * 37 + 11) % 211) - 105).to_f32 / 16.0_f32 }
     f_b = Slice(Float32).new(max_n) { |i| (((i * 53 + 7) % 199) - 99).to_f32 / 16.0_f32 }
     h_a = Slice(UInt16).new(max_n, 0_u16)
@@ -214,17 +214,20 @@ describe SIMD::FP16 do
   end
 
   it "propagates NaN from each accumulator of the long dot_f32 and l2_squared_f32 loops" do
-    # At 300 elements the multi-accumulator loops cover the first 288, a
-    # 16-byte loop the next 8 and the scalar tail the last 4; positions 0 to
-    # 28 in steps of 4 land in every accumulator of those loops.
-    n = 300
-    ones = Slice(UInt16).new(n, 0x3C00_u16)
-    [0, 4, 8, 12, 16, 20, 24, 28, 100, 290, 298].each do |pos|
-      a = Slice(UInt16).new(n, 0x3C00_u16)
-      a[pos] = 0x7E00_u16
-      active_half_float_backends.each do |backend|
-        SIMD::FP16.dot_f32(a, ones, backend: backend).nan?.should be_true, "FP16.dot_f32 NaN at #{pos} backend=#{backend}"
-        SIMD::FP16.l2_squared_f32(a, ones, backend: backend).nan?.should be_true, "FP16.l2_squared_f32 NaN at #{pos} backend=#{backend}"
+    # At 300 elements NEON's multi-accumulator loops cover the first 288, a
+    # 16-byte loop the next 8 and the scalar tail the last 4; at 1,100 the
+    # x86 kernels' four-block loops run too. Positions 0 to 28 in steps of 4
+    # and 32 to 96 land in every accumulator of those loops, n - 10 in the
+    # kernels' last blocks and n - 2 in the scalar tail.
+    {300, 1100}.each do |n|
+      ones = Slice(UInt16).new(n, 0x3C00_u16)
+      [0, 4, 8, 12, 16, 20, 24, 28, 32, 48, 64, 96, n - 10, n - 2].each do |pos|
+        a = Slice(UInt16).new(n, 0x3C00_u16)
+        a[pos] = 0x7E00_u16
+        active_half_float_backends.each do |backend|
+          SIMD::FP16.dot_f32(a, ones, backend: backend).nan?.should be_true, "FP16.dot_f32 n=#{n} NaN at #{pos} backend=#{backend}"
+          SIMD::FP16.l2_squared_f32(a, ones, backend: backend).nan?.should be_true, "FP16.l2_squared_f32 n=#{n} NaN at #{pos} backend=#{backend}"
+        end
       end
     end
   end
@@ -370,9 +373,9 @@ describe SIMD::BF16 do
     end
   end
 
-  it "matches scalar at sizes 0..68, 127..129, 143, 257 and 300 for to_f32, from_f32, dot_f32, and l2_squared_f32" do
-    lengths = (0..68).to_a + [127, 128, 129, 143, 257, 300]
-    max_n = 300
+  it "matches scalar at sizes 0..68, 127..129, 143, 257, 300, 600 and 1,100 for to_f32, from_f32, dot_f32, and l2_squared_f32" do
+    lengths = (0..68).to_a + [127, 128, 129, 143, 257, 300, 600, 1100]
+    max_n = 1100
     f_a = Slice(Float32).new(max_n) { |i| (((i * 29 + 5) % 193) - 96).to_f32 / 8.0_f32 }
     f_b = Slice(Float32).new(max_n) { |i| (((i * 41 + 13) % 181) - 90).to_f32 / 8.0_f32 }
     b_a = Slice(UInt16).new(max_n, 0_u16)
@@ -433,17 +436,18 @@ describe SIMD::BF16 do
   end
 
   it "propagates NaN from each accumulator of the long dot_f32 and l2_squared_f32 loops" do
-    # As for FP16: at 300 elements positions 0 to 28 in steps of 4 land in
-    # every accumulator of the multi-accumulator loops, 290 in the 16-byte
-    # loop and 298 in the scalar tail.
-    n = 300
-    ones = Slice(UInt16).new(n, 0x3F80_u16)
-    [0, 4, 8, 12, 16, 20, 24, 28, 100, 290, 298].each do |pos|
-      a = Slice(UInt16).new(n, 0x3F80_u16)
-      a[pos] = 0x7FC0_u16
-      active_half_float_backends.each do |backend|
-        SIMD::BF16.dot_f32(a, ones, backend: backend).nan?.should be_true, "BF16.dot_f32 NaN at #{pos} backend=#{backend}"
-        SIMD::BF16.l2_squared_f32(a, ones, backend: backend).nan?.should be_true, "BF16.l2_squared_f32 NaN at #{pos} backend=#{backend}"
+    # As for FP16: at 300 and 1,100 elements positions 0 to 28 in steps of 4
+    # and 32 to 96 land in every accumulator of the multi-accumulator loops,
+    # n - 10 in the kernels' last blocks and n - 2 in the scalar tail.
+    {300, 1100}.each do |n|
+      ones = Slice(UInt16).new(n, 0x3F80_u16)
+      [0, 4, 8, 12, 16, 20, 24, 28, 32, 48, 64, 96, n - 10, n - 2].each do |pos|
+        a = Slice(UInt16).new(n, 0x3F80_u16)
+        a[pos] = 0x7FC0_u16
+        active_half_float_backends.each do |backend|
+          SIMD::BF16.dot_f32(a, ones, backend: backend).nan?.should be_true, "BF16.dot_f32 n=#{n} NaN at #{pos} backend=#{backend}"
+          SIMD::BF16.l2_squared_f32(a, ones, backend: backend).nan?.should be_true, "BF16.l2_squared_f32 n=#{n} NaN at #{pos} backend=#{backend}"
+        end
       end
     end
   end
@@ -451,17 +455,18 @@ describe SIMD::BF16 do
   it "flushes BF16 subnormal inputs in each accumulator of the long dot_f32 loops" do
     # Each subnormal is paired with +2^127, so a lane that kept it would add
     # 1.984375 rather than 0.0 (see the 35-element case above).
-    n = 300
-    a = Slice(UInt16).new(n, 0x3F80_u16)
-    b = Slice(UInt16).new(n, 0x3F80_u16)
-    positions = [0, 4, 8, 12, 16, 20, 24, 28, 290, 298]
-    positions.each do |pos|
-      a[pos] = 0x007F_u16
-      b[pos] = 0x7F00_u16
-    end
-    expected = (n - positions.size).to_f32
-    active_half_float_backends.each do |backend|
-      SIMD::BF16.dot_f32(a, b, backend: backend).should eq(expected), "BF16.dot_f32 DAZ n=300 backend=#{backend}"
+    {300, 1100}.each do |n|
+      a = Slice(UInt16).new(n, 0x3F80_u16)
+      b = Slice(UInt16).new(n, 0x3F80_u16)
+      positions = [0, 4, 8, 12, 16, 20, 24, 28, 32, 48, 64, 96, n - 10, n - 2]
+      positions.each do |pos|
+        a[pos] = 0x007F_u16
+        b[pos] = 0x7F00_u16
+      end
+      expected = (n - positions.size).to_f32
+      active_half_float_backends.each do |backend|
+        SIMD::BF16.dot_f32(a, b, backend: backend).should eq(expected), "BF16.dot_f32 DAZ n=#{n} backend=#{backend}"
+      end
     end
   end
 
@@ -613,7 +618,7 @@ end
 # fp16_arith_spec.cr and bf16_arith_spec.cr.
 describe "FP16 and BF16 conversions and reductions beside guard pages" do
   it "never read or write past either end of their slices at any backend" do
-    lengths = (0..68).to_a + [127, 128, 129, 143, 257, 300]
+    lengths = (0..68).to_a + [127, 128, 129, 143, 257, 300, 600, 1100]
     with_half_guards do |p1, p2, p3, at_end|
       lengths.each do |n|
         f_src = half_guard_slice(p1, n, at_end, Float32)
