@@ -2515,6 +2515,54 @@ and the CPU's runs; blank where the CPU lacks the kernel's features:
   in 13 cells from 64 elements, one of them in a changed kernel at or above
   its floor (`vdpbf16ps` on Zen 5 at 4,096).
 
+## x86-64 FP16 dot products and squared L2: the last elements with F16C (`tools/bench_half_float.cr`)
+
+The x86 FP16 dot and squared-L2 kernels (AVX-512, and AVX2 with F16C, with
+or without FMA) handle the up to 15 or 7 elements after their last whole
+vector one at a time. They converted each with `SIMD::FP16.to_f32_scalar`,
+which branches on the exponent, and now with F16C's `vcvtph2ps`
+(`HalfFloatDetail.fp16_to_f32_f16c_one`), which gives the same values:
+`spec/half_float_spec.cr` checks all 65,536 inputs, and the scratch runs
+compared them on each runner.
+
+Measured end to end on eight runners, each running the tool built at the
+parent commit and at this one in turn five times: Granite Rapids (Xeon
+6975P-C) three times, Zen 3, Zen 4 and Zen 5 once each, and Coffee Lake
+twice. `ns` is the parent's best-of-seven time per call, lowest to highest
+over the runners; `x` is the median over the five runs of the old time over
+the new, lowest to highest over the runners:
+
+| n | `FP16.dot_f32` ns | x | `FP16.l2_squared_f32` ns | x |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 3.62-7.47 | 1.00-1.04 | 3.63-6.98 | 0.82-1.01 |
+| 9 | 4.22-9.49 | 0.99-1.41 | 4.35-10.5 | 0.98-1.20 |
+| 15 | 13.0-26.4 | 1.78-2.41 | 13.0-27.3 | 1.50-2.27 |
+| 16 | 3.88-8.11 | 0.99-1.12 | 3.85-7.75 | 0.90-1.07 |
+| 31 | 23.8-36.0 | 1.57-2.64 | 24.4-36.5 | 1.65-2.52 |
+| 63 | 26.5-37.3 | 1.53-2.43 | 27.1-39.5 | 1.59-2.32 |
+| 64 | 4.60-8.88 | 0.98-1.01 | 4.91-9.76 | 0.93-1.01 |
+| 100 | 10.1-21.9 | 1.12-1.53 | 10.5-23.9 | 1.06-1.53 |
+| 135 | 16.0-34.9 | 1.31-1.83 | 16.1-37.1 | 1.17-1.74 |
+| 1,001 | 44.3-77.2 | 1.00-1.60 | 49.5-91.2 | 1.01-1.44 |
+| 1,024 | 24.7-59.6 | 0.98-1.17 | 29.8-74.7 | 0.96-1.00 |
+
+- **Gains:** with two to seven elements after the last vector, medians of
+  1.12-2.64x for the dot product and 1.06-2.52x for the squared L2. At
+  1,001 elements, nine after AVX-512's last vector and one after AVX2's,
+  1.00-1.60x.
+- **Multiples of 16:** the server CPUs read 0.98-1.01, the Coffee Lake
+  runners 0.82-1.17.
+- **The conversions and arithmetic keep the oracles.** With F16C in their
+  tails too (`to_f32`, `from_f32`, `add`, `sub`, `mul`, `div`), a first
+  end-to-end run read 1.06-2.46x where they converted elements one at a
+  time, but 0.81-0.97 for `to_f32`
+  at 64 and 1,024 elements and as low as 0.74 for `add` at 1,024 on
+  Emerald Rapids and Granite Rapids, lengths where no tail runs. In the run
+  above, with their code unchanged, the same operations read 0.86-1.24
+  (`to_f32`) and 0.66-1.19 (`add`), Granite Rapids's `add` 0.66-0.78 at
+  1,001 and 1,024: where the code lands moves them that much, so whether
+  F16C would cost them anything is open.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2

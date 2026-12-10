@@ -690,6 +690,21 @@ describe "FP16 conversions of the elements after the last whole vector" do
     end
   {% end %}
 
+  {% if flag?(:x86_64) %}
+    it "converts every binary16 as the scalar oracle does with the x86 kernels' F16C helper" do
+      if SIMD::CPU.f16c?
+        bad = [] of String
+        65536.times do |i|
+          h = i.to_u16
+          got = SIMD::HalfFloatDetail.fp16_to_f32_f16c_one(h).unsafe_as(UInt32)
+          want = SIMD::FP16.to_f32_scalar(h).unsafe_as(UInt32)
+          bad << "to_f32 0x#{i.to_s(16)}: 0x#{got.to_s(16)}, want 0x#{want.to_s(16)}" if got != want
+        end
+        bad.first(5).should eq([] of String)
+      end
+    end
+  {% end %}
+
   it "matches the scalar oracle bit for bit at every backend when all of a call's elements are in its tail" do
     # Seven elements a call: no kernel's vector loop runs, so explicit
     # backends convert every element in their scalar tails.

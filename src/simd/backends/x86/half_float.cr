@@ -35,6 +35,20 @@ module SIMD::HalfFloatDetail
     0x0000_0000_2000_0000_u64, 0x0000_0000_2000_0000_u64,
   ]
 
+  # One binary16 to Float32 with F16C's `vcvtph2ps`, for the last elements of
+  # the FP16 dot and squared-L2 kernels in `avx2/` and `avx512/`, which run
+  # only where the CPU has F16C: the value `SIMD::FP16.to_f32_scalar` gives
+  # (checked on all 65,536 inputs) without its branches on the exponent.
+  @[AlwaysInline]
+  def self.fp16_to_f32_f16c_one(h : UInt16) : Float32
+    f = 0.0_f32
+    asm("vmovd ${1:k}, $0
+         vcvtph2ps $0, $0"
+            : "=&x"(f)
+            : "r"(h.to_u32))
+    f
+  end
+
   # From these lengths the dot and squared-L2 kernels also run a loop over
   # four blocks a step into four accumulators, added into the kernel's own
   # before its loop finishes the rest; each kernel kept one, so each FMA or
