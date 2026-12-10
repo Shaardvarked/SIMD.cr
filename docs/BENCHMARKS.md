@@ -2204,6 +2204,56 @@ over the new, so above 1 is faster:
   elements, three steps of the new loop for Float32 and six for Float64,
   0.99-1.20.
 
+## NEON cosine: twelve accumulators (`tools/bench_float_distances.cr`)
+
+NEON's cosine kernels, behind `cosine_similarity_*` and `cosine_distance_*`,
+sum `a·b`, `a·a` and `b·b` in Float64 with two `fmla` accumulators each, so
+every step waited one `fmla` latency for the step before. From 128 elements
+they now read 32 bytes (Float32) or 64 bytes (Float64) of each input a step
+into twelve accumulators, add them into six and finish with the old loop.
+
+The kernels are also `@[NoInline]` now. Inline, their longer asm stopped LLVM
+from inlining `cosine_similarity_f32` and `_f64` into the benchmark's loop,
+which cost 0.1-0.7 ns per call from 8 to 100 elements; the out-of-line call
+costs 0.1-0.3 ns at 8 and nothing measurable from 31. Moving only the new loop
+out of line cost more (2.8 ns at 8 elements, against 2.6), because LLVM still
+did not inline `cosine_similarity_*`.
+
+Measured on the M5 Pro in four runs at a load average of about 8 (Homebrew
+Crystal 1.22.1, LLVM 23.1.4, `--release`). Each run ran the tool built at the
+parent commit and at this one in turn. `ns` is the old kernel's time per call
+with `Auto`, best of five samples; `x` is the old time over the new, so above
+1 is faster:
+
+| n | `cosine_similarity_f32` ns | x | `cosine_similarity_f64` ns | x |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 2.5 | 0.89-0.96 | 2.3 | 0.83-0.90 |
+| 31 | 7.2-7.5 | 0.96-1.03 | 5.8-6.1 | 0.96-1.04 |
+| 32 | 6.6-7.1 | 0.96-1.05 | 5.8-5.9 | 0.96-1.01 |
+| 100 | 18.5-19.4 | 0.97-1.03 | 16.8-17.4 | 0.98-1.03 |
+| 256 | 49.0-50.2 | 1.09-1.15 | 45.4-46.9 | 1.21-1.29 |
+| 1,024 | 221-229 | 1.34-1.43 | 213-219 | 1.71-1.80 |
+| 4,096 | 917-951 | 1.43-1.54 | 890-921 | 1.79-1.96 |
+| 16,384 | 3,670-3,762 | 1.43-1.52 | 3,629-3,809 | 1.83-1.95 |
+| 65,536 | 14,555-15,109 | 1.45-1.52 | 13,820-14,983 | 1.78-1.89 |
+| 262,144 | 59,272-62,886 | 1.47-1.57 | 58,604-61,869 | 1.53-1.65 |
+| 1,048,576 | 237,647-253,986 | 1.46-1.55 | 236,410-250,887 | 1.42-1.54 |
+| 4,194,304 | 944,530-984,951 | 1.38-1.52 | 950,564-1,042,773 | 1.34-1.59 |
+
+- **Gains:** Float32 1.09-1.15x at 256 elements, 1.34-1.43x at 1,024 and
+  1.38-1.57x from 4,096 to 4 Mi. Float64 1.21-1.29x at 256, 1.71-1.96x from
+  1,024 to 65,536 and 1.34-1.65x beyond. Float32 gains less: each of its
+  steps also runs eight `fcvtl` conversions beside the twelve `fmla`s.
+- **Short inputs:** 0.96-1.05 from 31 to 100 elements, and 0.83-0.96 at 8,
+  the out-of-line call's cost. In the same runs the unchanged dot and L2
+  columns read 0.79-1.15 up to 16,384 elements and 0.59-1.54 beyond.
+- **The floor:** in a scratch build that timed both kernels side by side,
+  twelve accumulators gained at most 1.09x below 128 elements (Float64 at
+  80-96) and lost up to 17% (both types at 8). Eighteen Float64 accumulators
+  in 96-byte steps were another 1.1-1.2x faster from 1,024 to 16,384
+  elements but slower below 768, and needed a step that is not a power of
+  two.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2

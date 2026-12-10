@@ -162,7 +162,7 @@ describe "Float32 and Float64 distances" do
 
   describe "NaN propagation" do
     it "propagates NaN in vector body, tail, and even when paired with a zero vector" do
-      [1, 5, 17, 35].each do |n|
+      [1, 5, 17, 35, 141].each do |n|
         [0, n // 2, n - 1].uniq.each do |pos|
           a32 = Slice(Float32).new(n) { |i| (i + 1).to_f32 }
           b32 = Slice(Float32).new(n) { |i| (i + 2).to_f32 }
@@ -360,12 +360,13 @@ describe "Float32 and Float64 distances" do
   # step is four streaming vectors and a round eight steps: 16 and 128
   # Float32 elements at a 128-bit streaming vector length, 256 and 2,048 at
   # 2,048 bits. These lengths cross rounds at every length CI runs, and both
-  # floors, and the 1 KiB at which the x86 kernels start their four- and
-  # eight-accumulator loops (256 and 128 elements). Every product is
-  # a multiple of 1/128 and every squared difference of 1/256, and every
+  # floors, the 1 KiB at which the x86 kernels start their four- and
+  # eight-accumulator loops (256 and 128 elements), and the 128 elements at
+  # which NEON's cosine kernels start twelve. Every product and square is
+  # a multiple of 1/256 and every squared difference too, and every
   # partial sum stays under 2^16, so each sum is exact in Float32 whatever
   # its order, and a missed or repeated element cannot hide in rounding.
-  describe "dot products and L2 across the kernels' steps, rounds and floors" do
+  describe "dot products, L2 and cosine across the kernels' steps, rounds and floors" do
     lengths = [127, 128, 129, 255, 256, 257, 511, 512, 513, 1023, 1024, 1025, 1791, 1792, 1793,
                2047, 2048, 2049, 3583, 3584, 3585, 4095, 4096, 4097, 16_385]
     fill_a = ->(i : Int32) { ((i % 7) - 3) * 0.125 + 0.0625 }
@@ -379,11 +380,14 @@ describe "Float32 and Float64 distances" do
         b64 = Slice(Float64).new(n) { |i| fill_b.call(i) }
         exact = ref_dot_f64(a64, b64)
         exact_l2 = ref_l2_sq_f64(a64, b64)
+        exact_cos = ref_cosine_f64(a64, b64)
         active_float_distance_backends.each do |bk|
           SIMD.dot_f32(a32, b32, backend: bk).should eq(exact.to_f32)
           SIMD.dot_f64(a64, b64, backend: bk).should eq(exact)
           SIMD.l2_squared_f32(a32, b32, backend: bk).should eq(exact_l2.to_f32)
           SIMD.l2_squared_f64(a64, b64, backend: bk).should eq(exact_l2)
+          SIMD.cosine_similarity_f32(a32, b32, backend: bk).should eq(exact_cos)
+          SIMD.cosine_similarity_f64(a64, b64, backend: bk).should eq(exact_cos)
         end
       end
     end
@@ -402,9 +406,11 @@ describe "Float32 and Float64 distances" do
                 end
                 exact = ref_dot_f64(a, b)
                 exact_l2 = ref_l2_sq_f64(a, b)
+                exact_cos = ref_cosine_f64(a, b)
                 active_float_distance_backends.each do |bk|
                   SIMD.{{t == "Float32" ? "dot_f32".id : "dot_f64".id}}(a, b, backend: bk).should eq({{t.id}}.new(exact))
                   SIMD.{{t == "Float32" ? "l2_squared_f32".id : "l2_squared_f64".id}}(a, b, backend: bk).should eq({{t.id}}.new(exact_l2))
+                  SIMD.{{t == "Float32" ? "cosine_similarity_f32".id : "cosine_similarity_f64".id}}(a, b, backend: bk).should eq(exact_cos)
                 end
               end
             {% end %}

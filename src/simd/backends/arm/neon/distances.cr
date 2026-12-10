@@ -120,7 +120,19 @@ end
 # the eight ran 1.2-1.7x as fast at 256 elements, 1.8-2.6x from 1,024 to
 # 16,384 and 1.35-1.9x on longer inputs (`docs/BENCHMARKS.md`). Inputs under
 # 128 bytes skip the loop with one `cbz`.
+#
+# The cosine kernels sum `a·b`, `a·a` and `b·b` in Float64, two accumulators
+# each. From `COSINE_WIDE_MIN` elements they read 32 bytes (Float32) or 64
+# bytes (Float64) of each input a step into twelve, add them into six and
+# finish with the six-accumulator loop. On the M5 Pro that ran 1.1-1.3x as
+# fast at 256 elements and 1.3-2.0x from 1,024; below 128, twelve gained at
+# most 1.09x and lost up to 17%. The kernels are `@[NoInline]`: inline, their
+# asm grew past the size at which LLVM inlined `cosine_similarity_*` into the
+# caller, and that cost more than the call does.
 module SIMD::ARM::NEONDistances
+  # The cosine kernels' twelve-accumulator loop starts at this many elements.
+  private COSINE_WIDE_MIN = 128
+
   def self.dot_f32_neon(a : Pointer(Float32), b : Pointer(Float32), len : Int32) : Float32
     vec_limit = len & ~3
     acc = 0.0_f32
@@ -479,6 +491,7 @@ module SIMD::ARM::NEONDistances
     acc
   end
 
+  @[NoInline]
   def self.cosine_parts_f32_neon(a : Pointer(Float32), b : Pointer(Float32), len : Int32) : {Float64, Float64, Float64}
     vec_limit = len & ~3
     dot = 0.0_f64
@@ -486,6 +499,7 @@ module SIMD::ARM::NEONDistances
     nb = 0.0_f64
     if vec_limit > 0
       vec_bytes = vec_limit.to_u64 << 2
+      big_bytes = len >= COSINE_WIDE_MIN ? (len & ~7).to_u64 << 2 : 0_u64
       dot_bits = 0_u64
       na_bits = 0_u64
       nb_bits = 0_u64
@@ -497,6 +511,49 @@ module SIMD::ARM::NEONDistances
            movi v4.2d, #0
            movi v5.2d, #0
            mov $3, #0
+           cbz $7, 1f
+           movi v20.2d, #0
+           movi v21.2d, #0
+           movi v22.2d, #0
+           movi v23.2d, #0
+           movi v24.2d, #0
+           movi v25.2d, #0
+           4:
+           add x9, $4, $3
+           add x10, $5, $3
+           ldp q6, q7, [x9]
+           ldp q16, q17, [x10]
+           fcvtl2 v18.2d, v6.4s
+           fcvtl v6.2d, v6.2s
+           fcvtl2 v19.2d, v7.4s
+           fcvtl v7.2d, v7.2s
+           fcvtl2 v26.2d, v16.4s
+           fcvtl v16.2d, v16.2s
+           fcvtl2 v27.2d, v17.4s
+           fcvtl v17.2d, v17.2s
+           fmla v0.2d, v6.2d, v16.2d
+           fmla v2.2d, v6.2d, v6.2d
+           fmla v4.2d, v16.2d, v16.2d
+           fmla v1.2d, v18.2d, v26.2d
+           fmla v3.2d, v18.2d, v18.2d
+           fmla v5.2d, v26.2d, v26.2d
+           fmla v20.2d, v7.2d, v17.2d
+           fmla v22.2d, v7.2d, v7.2d
+           fmla v24.2d, v17.2d, v17.2d
+           fmla v21.2d, v19.2d, v27.2d
+           fmla v23.2d, v19.2d, v19.2d
+           fmla v25.2d, v27.2d, v27.2d
+           add $3, $3, #32
+           cmp $3, $7
+           b.lo 4b
+           fadd v0.2d, v0.2d, v20.2d
+           fadd v1.2d, v1.2d, v21.2d
+           fadd v2.2d, v2.2d, v22.2d
+           fadd v3.2d, v3.2d, v23.2d
+           fadd v4.2d, v4.2d, v24.2d
+           fadd v5.2d, v5.2d, v25.2d
+           cmp $3, $6
+           b.hs 2f
            1:
            add x9, $4, $3
            add x10, $5, $3
@@ -515,6 +572,7 @@ module SIMD::ARM::NEONDistances
            add $3, $3, #16
            cmp $3, $6
            b.lo 1b
+           2:
            fadd v0.2d, v0.2d, v1.2d
            fadd v2.2d, v2.2d, v3.2d
            fadd v4.2d, v4.2d, v5.2d
@@ -525,8 +583,8 @@ module SIMD::ARM::NEONDistances
            faddp d4, v4.2d
            fmov $2, d4"
               : "=&r"(dot_bits), "=&r"(na_bits), "=&r"(nb_bits), "=&r"(off)
-              : "r"(a), "r"(b), "r"(vec_bytes)
-              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "cc", "memory" : "volatile")
+              : "r"(a), "r"(b), "r"(vec_bytes), "r"(big_bytes)
+              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "cc", "memory" : "volatile")
       dot = dot_bits.unsafe_as(Float64)
       na = na_bits.unsafe_as(Float64)
       nb = nb_bits.unsafe_as(Float64)
@@ -543,6 +601,7 @@ module SIMD::ARM::NEONDistances
     {dot, na, nb}
   end
 
+  @[NoInline]
   def self.cosine_parts_f64_neon(a : Pointer(Float64), b : Pointer(Float64), len : Int32) : {Float64, Float64, Float64}
     vec_limit = len & ~1
     dot = 0.0_f64
@@ -551,6 +610,7 @@ module SIMD::ARM::NEONDistances
     if vec_limit > 0
       main_bytes = (len & ~3).to_u64 << 3
       vec_bytes = vec_limit.to_u64 << 3
+      big_bytes = len >= COSINE_WIDE_MIN ? (len & ~7).to_u64 << 3 : 0_u64
       dot_bits = 0_u64
       na_bits = 0_u64
       nb_bits = 0_u64
@@ -562,6 +622,42 @@ module SIMD::ARM::NEONDistances
            movi v4.2d, #0
            movi v5.2d, #0
            mov $3, #0
+           cbz $8, 5f
+           movi v20.2d, #0
+           movi v21.2d, #0
+           movi v22.2d, #0
+           movi v23.2d, #0
+           movi v24.2d, #0
+           movi v25.2d, #0
+           4:
+           add x9, $4, $3
+           add x10, $5, $3
+           ldp q6, q7, [x9]
+           ldp q16, q17, [x10]
+           fmla v0.2d, v6.2d, v16.2d
+           fmla v2.2d, v6.2d, v6.2d
+           fmla v4.2d, v16.2d, v16.2d
+           fmla v1.2d, v7.2d, v17.2d
+           fmla v3.2d, v7.2d, v7.2d
+           fmla v5.2d, v17.2d, v17.2d
+           ldp q18, q19, [x9, #32]
+           ldp q6, q7, [x10, #32]
+           fmla v20.2d, v18.2d, v6.2d
+           fmla v22.2d, v18.2d, v18.2d
+           fmla v24.2d, v6.2d, v6.2d
+           fmla v21.2d, v19.2d, v7.2d
+           fmla v23.2d, v19.2d, v19.2d
+           fmla v25.2d, v7.2d, v7.2d
+           add $3, $3, #64
+           cmp $3, $8
+           b.lo 4b
+           fadd v0.2d, v0.2d, v20.2d
+           fadd v1.2d, v1.2d, v21.2d
+           fadd v2.2d, v2.2d, v22.2d
+           fadd v3.2d, v3.2d, v23.2d
+           fadd v4.2d, v4.2d, v24.2d
+           fadd v5.2d, v5.2d, v25.2d
+           5:
            cmp $3, $6
            b.hs 2f
            1:
@@ -597,8 +693,8 @@ module SIMD::ARM::NEONDistances
            faddp d4, v4.2d
            fmov $2, d4"
               : "=&r"(dot_bits), "=&r"(na_bits), "=&r"(nb_bits), "=&r"(off)
-              : "r"(a), "r"(b), "r"(main_bytes), "r"(vec_bytes)
-              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "cc", "memory" : "volatile")
+              : "r"(a), "r"(b), "r"(main_bytes), "r"(vec_bytes), "r"(big_bytes)
+              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "cc", "memory" : "volatile")
       dot = dot_bits.unsafe_as(Float64)
       na = na_bits.unsafe_as(Float64)
       nb = nb_bits.unsafe_as(Float64)
