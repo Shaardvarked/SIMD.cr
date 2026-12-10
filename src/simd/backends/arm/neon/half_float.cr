@@ -44,6 +44,35 @@ module SIMD::HalfFloatDetail
   # AArch64 NEON FP16 kernels (baseline NEON, no @[TargetFeature])
   # -------------------------------------------------------------------------
 
+  # One binary16 to Float32 with the scalar `fcvt`, for the kernels' last
+  # elements: the value `SIMD::FP16.to_f32_scalar` gives (checked on all
+  # 65,536 inputs) without its branches on the exponent.
+  @[AlwaysInline]
+  def self.fp16_to_f32_fcvt(h : UInt16) : Float32
+    f = 0.0_f32
+    asm("fmov ${0:s}, ${1:w}
+         fcvt ${0:s}, ${0:h}"
+            : "=w"(f)
+            : "r"(h.to_u32))
+    f
+  end
+
+  # One Float32 to binary16 with the scalar `fcvt` (round to nearest even, as
+  # FPCR's default mode), as `SIMD::FP16.from_f32_scalar` rounds. Writing the
+  # half register clears the rest of it, so the single-precision `fmov`
+  # reads the 16 bits zero-extended; `fmov` from a half register would need
+  # FEAT_FP16.
+  @[AlwaysInline]
+  def self.fp16_from_f32_fcvt(v : Float32) : UInt16
+    bits = 0_u32
+    tmp = 0.0_f32
+    asm("fcvt ${1:h}, ${2:s}
+         fmov ${0:w}, ${1:s}"
+            : "=r"(bits), "=&w"(tmp)
+            : "w"(v))
+    bits.to_u16!
+  end
+
   def self.fp16_to_f32_neon(dst : Pointer(Float32), src : Pointer(UInt16), n : Int32) : Nil
     blocks = (n // 8).to_u64
     d = dst
@@ -65,7 +94,7 @@ module SIMD::HalfFloatDetail
             : "v0", "v1", "v2", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 8
     while i < n
-      dst[i] = SIMD::FP16.to_f32_scalar(src[i])
+      dst[i] = fp16_to_f32_fcvt(src[i])
       i += 1
     end
   end
@@ -89,6 +118,9 @@ module SIMD::HalfFloatDetail
             : "=r"(d), "=r"(s), "=r"(c)
             : "0"(dst), "1"(src), "2"(blocks)
             : "v0", "v1", "v2", "cc", "memory" : "volatile")
+    # The last elements keep the scalar oracle: with `fp16_from_f32_fcvt`
+    # here, `FP16.from_f32` read 0.65-0.67 of its old time at 8 elements,
+    # where this loop does not run (docs/BENCHMARKS.md).
     i = (blocks.to_i32) * 8
     while i < n
       dst[i] = SIMD::FP16.from_f32_scalar(src[i])
@@ -130,7 +162,7 @@ module SIMD::HalfFloatDetail
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
     while i < n
-      acc += SIMD::FP16.to_f32_scalar(a[i]) * SIMD::FP16.to_f32_scalar(b[i])
+      acc += fp16_to_f32_fcvt(a[i]) * fp16_to_f32_fcvt(b[i])
       i += 1
     end
     acc
@@ -218,7 +250,7 @@ module SIMD::HalfFloatDetail
     acc = bits.unsafe_as(Float32)
     i = n & ~7
     while i < n
-      acc += SIMD::FP16.to_f32_scalar(a[i]) * SIMD::FP16.to_f32_scalar(b[i])
+      acc += fp16_to_f32_fcvt(a[i]) * fp16_to_f32_fcvt(b[i])
       i += 1
     end
     acc
@@ -260,7 +292,7 @@ module SIMD::HalfFloatDetail
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
     while i < n
-      diff = SIMD::FP16.to_f32_scalar(a[i]) - SIMD::FP16.to_f32_scalar(b[i])
+      diff = fp16_to_f32_fcvt(a[i]) - fp16_to_f32_fcvt(b[i])
       acc += diff * diff
       i += 1
     end
@@ -333,7 +365,7 @@ module SIMD::HalfFloatDetail
     acc = bits.unsafe_as(Float32)
     i = n & ~7
     while i < n
-      diff = SIMD::FP16.to_f32_scalar(a[i]) - SIMD::FP16.to_f32_scalar(b[i])
+      diff = fp16_to_f32_fcvt(a[i]) - fp16_to_f32_fcvt(b[i])
       acc += diff * diff
       i += 1
     end
@@ -758,7 +790,7 @@ module SIMD::HalfFloatDetail
             : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 8
     while i < n
-      dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) + SIMD::FP16.to_f32_scalar(b[i]))
+      dst[i] = fp16_from_f32_fcvt(fp16_to_f32_fcvt(a[i]) + fp16_to_f32_fcvt(b[i]))
       i += 1
     end
   end
@@ -793,7 +825,7 @@ module SIMD::HalfFloatDetail
             : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 8
     while i < n
-      dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) - SIMD::FP16.to_f32_scalar(b[i]))
+      dst[i] = fp16_from_f32_fcvt(fp16_to_f32_fcvt(a[i]) - fp16_to_f32_fcvt(b[i]))
       i += 1
     end
   end
@@ -828,7 +860,7 @@ module SIMD::HalfFloatDetail
             : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 8
     while i < n
-      dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) * SIMD::FP16.to_f32_scalar(b[i]))
+      dst[i] = fp16_from_f32_fcvt(fp16_to_f32_fcvt(a[i]) * fp16_to_f32_fcvt(b[i]))
       i += 1
     end
   end
@@ -863,7 +895,7 @@ module SIMD::HalfFloatDetail
             : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 8
     while i < n
-      dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) / SIMD::FP16.to_f32_scalar(b[i]))
+      dst[i] = fp16_from_f32_fcvt(fp16_to_f32_fcvt(a[i]) / fp16_to_f32_fcvt(b[i]))
       i += 1
     end
   end

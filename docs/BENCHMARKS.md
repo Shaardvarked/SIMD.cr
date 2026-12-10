@@ -2414,6 +2414,59 @@ with `Auto`, best of seven samples; `x` is the old time over the new:
   medians of 0.77-0.94 from 64 to 160 elements and 1.01-1.03 at 176 and
   192, which set its floor at 256 (1.06-1.09 there).
 
+## NEON FP16 kernels: the last elements with the scalar `fcvt` (`tools/bench_half_float.cr`)
+
+NEON's FP16 kernels handle the elements after their last whole vector (up
+to seven) one at a time. They converted each through
+`SIMD::FP16.to_f32_scalar` and `from_f32_scalar`, the scalar oracles, which
+branch on the exponent: `FP16.dot_f32` took 11-12 ns from 15 to 63
+elements and 3.3 ns at 64. The kernels now convert those elements with the
+scalar `fcvt` (`HalfFloatDetail.fp16_to_f32_fcvt` and
+`fp16_from_f32_fcvt`), which gives the oracles' results bit for bit:
+`spec/half_float_spec.cr` checks all 65,536 binary16 inputs and Float32
+inputs around each binary16's image and across the bit patterns, and a
+scratch run compared 615 million Float32 patterns. `dot_f32`,
+`l2_squared_f32`, `to_f32`, `add`, `sub`, `mul` and `div` use them;
+`from_f32` keeps the oracle (below).
+
+Measured on the M5 Pro in five runs at a load average of about 7 (Homebrew
+Crystal 1.22.1, LLVM 23.1.4, `--release`), each running the tool built at
+the parent commit and at this one in turn. `ns` is the old time per call
+with `Auto`, best of seven samples; `x` is the old time over the new:
+
+| n | `FP16.dot_f32` ns | x | `FP16.l2_squared_f32` ns | x | `FP16.to_f32` ns | x | `FP16.add` ns | x |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 1.19-1.20 | 0.89-1.00 | 1.21-1.23 | 0.98-1.02 | 1.98-2.02 | 0.99-1.02 | 2.58-2.71 | 1.09-1.14 |
+| 9 | 2.34-2.36 | 1.56-1.57 | 2.47-2.49 | 1.57-1.59 | 2.57-2.59 | 1.18-1.21 | 4.54-4.64 | 1.72-1.75 |
+| 15 | 11.1-11.7 | 3.52-3.70 | 11.2-11.8 | 3.42-3.62 | 5.37-5.93 | 1.75-2.10 | 14.1-14.3 | 3.05-3.21 |
+| 16 | 1.42-1.44 | 0.99-1.01 | 1.52 | 0.99-1.00 | 2.10-2.13 | 0.97-1.00 | 2.81-3.09 | 1.06-1.18 |
+| 31 | 11.0-11.7 | 2.95-3.31 | 11.1-11.6 | 2.86-3.01 | 5.94-6.56 | 1.59-1.84 | 14.8-15.4 | 2.84-2.97 |
+| 63 | 11.6-12.1 | 2.52-2.61 | 11.9-12.2 | 2.11-2.17 | 7.01-7.96 | 1.42-1.62 | 15.3-16.8 | 2.23-2.43 |
+| 64 | 3.30-3.97 | 0.99-1.20 | 4.05-4.07 | 0.99-1.00 | 3.55-4.20 | 0.85-1.13 | 5.38-5.62 | 0.99-1.09 |
+| 100 | 8.96-9.02 | 1.37-1.40 | 9.59-9.62 | 1.30-1.32 | 6.32-7.95 | 1.13-1.46 | 12.9-14.3 | 1.52-1.69 |
+| 135 | 10.1-11.0 | 1.24-1.34 | 11.3-11.7 | 1.11-1.16 | 9.53-10.1 | 1.23-1.41 | 18.9-20.6 | 1.71-1.87 |
+| 1,001 | 44.6-44.7 | 1.00-1.00 | 59.0-59.2 | 1.00-1.00 | 35.5-36.1 | 0.96-1.02 | 65.6-66.5 | 0.80-1.04 |
+| 1,024 | 45.5-45.6 | 0.74-1.00 | 60.2-63.7 | 0.68-1.06 | 35.6-37.0 | 0.91-1.02 | 66.0-67.6 | 1.00-1.02 |
+
+- **Gains:** with two to seven elements after the last vector, medians of
+  1.31-3.64x for the dot product, 1.15-3.49x for the squared L2,
+  1.20-1.95x for `to_f32` and 1.57-3.17x for `add`; `sub`, `mul` and
+  `div` run the same code after their vectors and were not timed. One
+  element after (1,001) read medians of 1.00-1.03.
+- **Multiples of 8:** medians of 1.00-1.01 for the dot product and squared
+  L2, 1.01-1.10 for `add`, whose kernel LLVM now inlines into `FP16.add`,
+  and 0.90-1.01 for `to_f32`; at 64, where `to_f32` read 0.90, nine more
+  runs read a median of 1.00. The 1,024 row's lows come from one run in
+  which the new build's dot product and squared L2 took 61 and 88 ns
+  rather than 45 and 60. A build of the parent that only moved code read
+  medians of 0.96-1.11 in the same runs.
+- **`from_f32` keeps the oracle:** with `fcvt` in its kernel's tail,
+  `FP16.from_f32` read medians of 0.65-0.67 at 8 elements, where no tail
+  runs, in four builds (the tail inline or out of line, the output read
+  back or not), and 0.81-0.85 with the kernel kept out of line. The cause
+  was not found; a build of the parent that only moved code read 1.00-1.01
+  there.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2

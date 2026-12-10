@@ -645,3 +645,68 @@ describe "FP16 and BF16 conversions and reductions beside guard pages" do
     end
   end
 end
+
+# Float32 inputs around each binary16's Float32 image: the image, one Float32
+# ulp either side, the rounding ties of a normal half (0x1000 ulps) and their
+# neighbours, and a whole half ulp of a normal either side.
+private def fp16_rounding_inputs : Array(Float32)
+  inputs = [] of Float32
+  65536.times do |i|
+    image = SIMD::FP16.to_f32_scalar(i.to_u16).unsafe_as(UInt32).to_i64
+    {0, 1, -1, 0xFFF, -0xFFF, 0x1000, -0x1000, 0x1001, -0x1001, 0x2000, -0x2000}.each do |d|
+      inputs << ((image + d) & 0xFFFF_FFFF).to_u32.unsafe_as(Float32)
+    end
+  end
+  inputs
+end
+
+describe "FP16 conversions of the elements after the last whole vector" do
+  {% if flag?(:aarch64) %}
+    it "converts as the scalar oracles do with the NEON kernels' scalar fcvt" do
+      bad = [] of String
+      65536.times do |i|
+        h = i.to_u16
+        got = SIMD::HalfFloatDetail.fp16_to_f32_fcvt(h).unsafe_as(UInt32)
+        want = SIMD::FP16.to_f32_scalar(h).unsafe_as(UInt32)
+        bad << "to_f32 0x#{i.to_s(16)}: 0x#{got.to_s(16)}, want 0x#{want.to_s(16)}" if got != want
+      end
+      inputs = fp16_rounding_inputs
+      u = 0_u64
+      while u < 0x1_0000_0000_u64
+        inputs << u.to_u32.unsafe_as(Float32)
+        u += 65_521
+      end
+      inputs.each do |v|
+        got = SIMD::HalfFloatDetail.fp16_from_f32_fcvt(v)
+        want = SIMD::FP16.from_f32_scalar(v)
+        bad << "from_f32 0x#{v.unsafe_as(UInt32).to_s(16)}: 0x#{got.to_s(16)}, want 0x#{want.to_s(16)}" if got != want
+      end
+      bad.first(5).should eq([] of String)
+    end
+  {% end %}
+
+  it "matches the scalar oracle bit for bit at every backend when all of a call's elements are in its tail" do
+    # Seven elements a call: no kernel's vector loop runs, so explicit
+    # backends convert every element in their scalar tails.
+    halves = Slice(UInt16).new(65536) { |i| i.to_u16 }
+    singles = fp16_rounding_inputs
+    active_half_float_backends.each do |backend|
+      (0...halves.size).step(7) do |i|
+        n = Math.min(7, halves.size - i)
+        src = halves[i, n]
+        want = Slice(Float32).new(n) { |k| SIMD::FP16.to_f32_scalar(src[k]) }
+        got = Slice(Float32).new(n, 0.0_f32)
+        SIMD::FP16.to_f32(got, src, backend: backend)
+        got.to_unsafe_bytes.should eq(want.to_unsafe_bytes), "FP16.to_f32 backend=#{backend} from 0x#{i.to_s(16)}"
+      end
+      (0...singles.size).step(7) do |i|
+        n = Math.min(7, singles.size - i)
+        src = Slice(Float32).new(n) { |k| singles[i + k] }
+        want = Slice(UInt16).new(n) { |k| SIMD::FP16.from_f32_scalar(src[k]) }
+        got = Slice(UInt16).new(n, 0_u16)
+        SIMD::FP16.from_f32(got, src, backend: backend)
+        got.should eq(want), "FP16.from_f32 backend=#{backend} at input #{i}"
+      end
+    end
+  end
+end
