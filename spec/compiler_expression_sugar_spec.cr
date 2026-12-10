@@ -514,6 +514,7 @@ describe "expression sugar and the Hash-IR front end" do
       end
 
       it "cross-compiles integer expression sugar to AArch64 NEON with bic and neg" do
+        pending!("targeting AArch64 needs LLVM 16") unless CompileProbe::AARCH64_TARGET
         code = <<-CR
         require "simd/compiler"
         module SugarNeon

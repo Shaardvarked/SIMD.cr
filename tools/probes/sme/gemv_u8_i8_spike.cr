@@ -30,9 +30,6 @@
 # The SME2 kernels assume a 64-byte streaming vector length (the M5 Pro's).
 # `smstart` and `smstop` zero every Z and P register, so each block clobbers
 # all of them (see gemm_f32_spike.cr).
-{% if compare_versions(Crystal::LLVM_VERSION, "16.0.0") < 0 %}
-  {% raise "gemv_u8_i8_spike.cr assembles SME2, which needs LLVM 16 or later (this Crystal uses LLVM #{Crystal::LLVM_VERSION})" %}
-{% end %}
 require "../../../src/simd/quant"
 
 lib LibC

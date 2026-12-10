@@ -146,12 +146,7 @@ module SIMD::ARM::SMELinAlg
               "za", "cc", "memory" : "volatile")
   end
 
-  # FEAT_SME_F64F64's LLVM feature was `sme-f64` before LLVM 16.
-  {% if compare_versions(Crystal::LLVM_VERSION, "16.0.0") >= 0 %}
-    @[TargetFeature("+sme,+sme-f64f64")]
-  {% else %}
-    @[TargetFeature("+sme,+sme-f64")]
-  {% end %}
+  @[TargetFeature("+sme,+sme-f64f64")]
   def self.gemm_panel_f64_sme(params : Pointer(UInt64), ab_ptr : Pointer(Float64)) : Nil
     asm("smstart
          ldr x0, [$0]

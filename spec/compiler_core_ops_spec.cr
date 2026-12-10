@@ -731,6 +731,7 @@ describe "bit_and_not, neg_wrap, abs_wrap and float mask_xor" do
   describe "AArch64 NEON cross-compile for bit_and_not, neg_wrap, abs_wrap" do
     if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
       it "emits legal NEON bic, neg, and abs instructions" do
+        pending!("targeting AArch64 needs LLVM 16") unless CompileProbe::AARCH64_TARGET
         dir = CoreProbe.tmp_dir
         src = File.join(dir, "core_neon_cross.cr")
         out_obj = File.join(dir, "core_neon_cross")

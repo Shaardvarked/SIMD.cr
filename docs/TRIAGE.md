@@ -66,9 +66,9 @@ reads the streaming vector length, `SIMD_DISABLE_FEATURES` masks them with
 NEON's kernels on the M5 Pro, explicit `NEON` at every shape. On the M5 Pro
 it took 0.12-0.27 of NEON's time for f32 from 64 x 64 x 64 and 0.19-0.43
 for f64 (`docs/BENCHMARKS.md`). The kernels are vector-length agnostic and
-predicated at every edge; the spike's SME instructions all assemble on LLVM
-15, and only f64's target feature changed its name in LLVM 16
-(`sme-f64` to `sme-f64f64`), which the kernel file selects by version.
+predicated at every edge. AArch64 builds need LLVM 16 or later
+(`src/simd/core.cr`), so the kernels use f64's LLVM 16 feature name,
+`sme-f64f64`.
 
 **Verification.** No GitHub-hosted runner has SME. The suite runs the
 kernels on the M5 Pro (explicit `NEON` at every gemm shape, guard pages
@@ -84,8 +84,6 @@ vector groups, with the row sums reduced inside ZA, ran 1.6-3.2x as fast as
 NEON for k >= 1,024 from 256 rows and 1.1-1.6x at k = 256-512, from about 64 KiB of A
 (`tools/probes/sme/gemv_u8_i8_spike.cr`, `docs/BENCHMARKS.md`). A library
 kernel needs: FEAT_SME2 detection (`SIMD::CPU` reads only FEAT_SME today);
-the asm behind `compare_versions(Crystal::LLVM_VERSION, "16.0.0") >= 0`, so
-the official macOS Crystal (LLVM 15) builds without it until its LLVM moves;
 the slice layout generalized from a 64-byte streaming vector length; edges
 (k by a predicate-as-counter tail, the last m % 16 rows by NEON); an `Auto`
 policy choosing between the two layouts by k, NEON below about 64 KiB or 64

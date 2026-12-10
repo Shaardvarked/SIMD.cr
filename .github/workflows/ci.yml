@@ -21,14 +21,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
-        crystal: [1.20.0, latest]
+        # The official macOS Crystal bundles LLVM 15, and AArch64 builds need
+        # LLVM 16 (src/simd/core.cr), so Apple silicon runs Homebrew's
+        # (current Crystal and LLVM) and the 1.20.0 floor runs on Linux.
+        include:
+          - os: ubuntu-latest
+            crystal: 1.20.0
+          - os: ubuntu-latest
+            crystal: latest
+          - os: macos-15
+            crystal: homebrew
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
+        if: matrix.crystal != 'homebrew'
         with:
           crystal: ${{ matrix.crystal }}
+      - name: Install Homebrew's Crystal
+        if: matrix.crystal == 'homebrew'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          brew install crystal
+          crystal --version
       # Which tiers this runner executes natively (the rest only skip or
       # compile-check): hosted runners change hardware without notice.
       - name: Record CPU feature set
@@ -374,14 +392,25 @@ jobs:
             crystal: 1.20.0
           - os: ubuntu-24.04-arm
             crystal: latest
+          # Homebrew's Crystal: see the verify job.
           - os: macos-15
-            crystal: latest
+            crystal: homebrew
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
+        if: matrix.crystal != 'homebrew'
         with:
           crystal: ${{ matrix.crystal }}
+      - name: Install Homebrew's Crystal
+        if: matrix.crystal == 'homebrew'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          brew install crystal
+          crystal --version
       - name: Verify real ARM64 runner
         run: |
           case "$(uname -m)" in
@@ -555,7 +584,10 @@ jobs:
     # Runs the sysctl AVX-512 path on a real Intel Mac. The specs skip
     # their AVX-512 kernels when the runner's CPU has none. Its compile probes
     # are the only ones on x86-64 macOS (14 allocatable GPRs), so they stay;
-    # the spec list is split across two runners instead.
+    # the spec list is split across two runners instead. It keeps the official
+    # Crystal, on LLVM 15: x86-64 has no LLVM floor (src/simd/core.cr) and
+    # Homebrew has no Intel-macOS bottle; the specs that cross-compile to
+    # AArch64 report pending here.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false

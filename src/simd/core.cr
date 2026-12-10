@@ -1,6 +1,14 @@
 # Core SIMD definitions, CPU feature detection, and buffer validation helpers.
 # Required by `simd` and every standalone domain entrypoint (`simd/utf8`,
 # `simd/json`, `simd/compress`, `simd/math`, `simd/compiler`, etc.).
+
+# AArch64 code may use anything LLVM 16 assembles, SME2 included. x86-64 has
+# no LLVM floor: the official macOS Crystal, which bundles LLVM 15, still
+# builds for Intel Macs.
+{% if flag?(:aarch64) && compare_versions(Crystal::LLVM_VERSION, "16.0.0") < 0 %}
+  {% raise "SIMD.cr needs LLVM 16 or later to build for AArch64; this Crystal uses LLVM #{Crystal::LLVM_VERSION.id}. The official macOS Crystal bundles LLVM 15; on Apple silicon use one built on a newer LLVM, such as Homebrew's `crystal`." %}
+{% end %}
+
 module SIMD
   VERSION = "0.2.0"
 

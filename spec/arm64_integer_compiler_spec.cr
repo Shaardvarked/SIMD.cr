@@ -295,7 +295,13 @@ describe "ARM64 integer kernel compiler (NEON store_packed, DotProd, I8MM)" do
         end
       end
     CR
+  end
 
+  it "rejects invalid dotprod and i8mm graphs that reach AArch64 codegen" do
+    # Off AArch64 these cross-compile, which needs LLVM 16 (src/simd/core.cr).
+    {% unless flag?(:aarch64) || compare_versions(Crystal::LLVM_VERSION, "16.0.0") >= 0 %}
+      pending!("targeting AArch64 needs LLVM 16")
+    {% end %}
     arm_target = {% if flag?(:aarch64) %} nil {% else %} "aarch64-unknown-linux-gnu" {% end %}
 
     Arm64IntegerRejectProbe.expect_rejected(<<-CR, "dotprod and i8mm cannot both be true", target: arm_target)

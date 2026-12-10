@@ -1,10 +1,10 @@
 # Spike (docs/TRIAGE.md P2-B2): one SME `fmopa` f32 gemm kernel, measured against the
 # library's NEON gemm (`SIMD::LinAlg.gemm_f32`, `Auto`) and `Scalar`.
 #
-# Not part of the library. It needs a CPU with FEAT_SME. It uses only SME and
-# streaming SVE instructions, so it builds with the official macOS Crystal
-# (checked on 1.22.2, LLVM 15.0.7) as well as Homebrew's (1.22.1, LLVM 23.1.4,
-# which needs MACOSX_DEPLOYMENT_TARGET=26.0 to link):
+# Not part of the library. It needs a CPU with FEAT_SME and, like the library
+# on AArch64, a Crystal built on LLVM 16 or later (src/simd/core.cr); on macOS
+# that is Homebrew's (1.22.1, LLVM 23.1.4, which needs
+# MACOSX_DEPLOYMENT_TARGET=26.0 to link on this Mac):
 #
 #   SIMD_DISABLE_FEATURES=sme crystal run --release tools/probes/sme/gemm_f32_spike.cr
 #

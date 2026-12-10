@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Breaking Changes
+- **Building for AArch64 needs LLVM 16 or later** (`src/simd/core.cr` stops the build with a message saying so). AArch64 kernels may now use anything LLVM 16 assembles, SME2 included, and the LLVM 15 gate on the SME f64 gemm's target feature is gone. The official macOS Crystal bundles LLVM 15, so Apple silicon needs a Crystal built on a newer LLVM, such as Homebrew's; CI's `verify` and `native-arm64` jobs on `macos-15` now install Homebrew's Crystal, and Crystal 1.20.0 is tested on Linux only. x86-64 has no LLVM floor: Intel Macs keep the official build, and CI's `native-macos-x64` job still runs it, reporting its AArch64 cross-compile specs as pending.
+
 ### Added
 - **Benchmarks on x86-64 runners (`.github/workflows/bench.yml`):** runs `tools/bench_auto_routing.cr` and `tools/bench_vs_autovec.cr` through `remote_check.mjs` on four `ubuntu-latest` runners (real hardware whose CPU varies; some have AVX-512) and puts each report in the run summary. Start it by hand (`gh workflow run bench.yml`) or by pushing a `bench/**` branch; `ci.yml` no longer runs on those branches.
 - **`tools/bench_auto_routing.cr` and `remote_check.mjs bench:FILE`:** the benchmark times Auto and every kernel of five `compile_family` graphs (UInt8 and Int8 dots at 16-256 elements; count and search graphs that read one lane of a 2- or 4-lane source at 4-4,096) after checking each against the scalar projection, to settle two routing questions on an AVX-512 host: whether a one-type byte dot should run AVX512-VNNI from 28 elements (Auto runs SSE2 below 32, so the 28 in `vnni_zmm_min` never applies), and whether the AVX-512 early route for match graphs should skip sparse-lane graphs, which Auto otherwise sends to the scalar projection. `node tools/remote_check.mjs bench:tools/bench_auto_routing.cr` runs it and puts its tables in the report.

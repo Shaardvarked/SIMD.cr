@@ -8,6 +8,11 @@ require "../src/simd"
 module CompileProbe
   X86_TARGET = ["--target", "x86_64-unknown-linux-gnu"]
 
+  # Whether a nested build may target AArch64, which needs LLVM 16
+  # (src/simd/core.cr). CI's Intel Mac runs the official macOS Crystal, on
+  # LLVM 15, so its AArch64 cross-compiles are left to the other jobs.
+  AARCH64_TARGET = {{ compare_versions(Crystal::LLVM_VERSION, "16.0.0") >= 0 }}
+
   def self.args(args : Array(String)) : Array(String)
     {% if flag?(:x86_64) %}
       args

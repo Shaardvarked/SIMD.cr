@@ -7,7 +7,7 @@ Pure Crystal SIMD kernels written directly with inline assembly: **zero C, zero 
 1. **Ready-made operations (`require "simd"` or granular domain imports):** Checked, allocation-free operations on caller-owned `Slice`s and UTF-8 `String`s—byte search, multi-needle scanning, numeric arithmetic, packed masks, masked `compress`/`expand`, carry-less/GF(2)/CRC32C, `SIMD::UTF8`, `SIMD::Base64`, `SIMD::JSON`, `SIMD::FP16`/`SIMD::BF16`, `SIMD::Math`, bit/byte distances, and `SIMD::Complex`—with runtime CPU dispatch across Scalar, SSE2, SSSE3/SSE4.1, AVX2, AVX-512, and AArch64 NEON.
 2. **Compile-time macro kernel compiler (`require "simd/compiler"`):** Write a fused multi-op graph using explicit ops or Crystal expression sugar inside `SIMD::KernelCompiler.compile_family`, and the macro emits one specialized inline-assembly kernel per supported ISA tier plus a checked runtime dispatcher. Supports 8-, 16-, 32-, and 64-bit signed/unsigned integers (`UInt8`–`Int64`) as well as `Float32` and `Float64`.
 
-Requires **Crystal `>= 1.20.0`** (for `@[TargetFeature]`). Current release: **v0.2.0** ([CHANGELOG.md](CHANGELOG.md)).
+Requires **Crystal `>= 1.20.0`** (for `@[TargetFeature]`), and to build for AArch64 a Crystal on **LLVM 16 or later**. The official macOS Crystal bundles LLVM 15, so on Apple silicon use one built on a newer LLVM, such as Homebrew's `crystal`; on Intel Macs the official build works. Current release: **v0.2.0** ([CHANGELOG.md](CHANGELOG.md)).
 
 ---
 
