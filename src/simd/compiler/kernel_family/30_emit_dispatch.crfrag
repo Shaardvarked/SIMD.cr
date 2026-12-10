@@ -142,6 +142,18 @@
       _simd_{{name.id}}_by_tier({{call_args.id}}, backend) { }
     end
 
+    # The scalar projection, out of line, for Auto's sparse-lane route, which
+    # runs it at every size. Inlined into the dispatcher, LLVM no longer
+    # vectorised its strided loop: one UInt32 of two took 983 ns at 4,096
+    # elements against 286 ns for this call (x86-64 under Rosetta; 3-4x for
+    # one UInt16 of two on GitHub's runners).
+    {% if flag?(:x86_64) && sparse_lanes %}
+      @[NoInline]
+      private def self._simd_{{name.id}}_projection({% for param, type in params %}{{param.id}} : {{type}}, {% end %}) : {{ret_type.id}}
+        {{scalar_call}}({{call_args.id}})
+      end
+    {% end %}
+
     # The dispatcher while a dispatch sink is installed: runs the ladder,
     # then reports the kernel it ran, once, after that kernel returns. The
     # `_simd_` prefix keeps this name and the ladder's apart from every
@@ -205,7 +217,10 @@
             return {{avx_call}}({{call_args.id}})
           end
         {% end %}
-        _simd_selected = backend.auto? ? SIMD::Backend::Scalar : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+        # Below that, and for the other sparse-lane graphs, the projection,
+        # called out of line (see _simd_<family>_projection).
+        return _simd_{{name.id}}_projection({{call_args.id}}) if backend.auto?
+        _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% else %}
         _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% end %}
