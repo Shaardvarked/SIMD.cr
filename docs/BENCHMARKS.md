@@ -1989,6 +1989,129 @@ streaming mode. The spike's kernels assume a 64-byte streaming vector length
 and need m and k multiples of 16 or 64 and 256 or 64; `docs/TRIAGE.md`
 P2-B2 lists what a library kernel needs beyond that.
 
+## SME2 gemv in the library (`gemv_u8_i8_i32`, `tools/bench_gemv_sme2.cr`)
+
+`src/simd/backends/arm/sme/quant.cr` has two vector-length-agnostic SME2
+kernels for `Quant.gemv_u8_i8_i32`, built from the spike above: `rows`
+(`gemv_four_rows`, the spike's `za64`: 64 rows a pass at the M5 Pro's
+512-bit streaming vector length, one 64-byte vector of four rows per
+`usdot`) and `vectors` (`gemv_four_vectors`, the spike's `za16x4`: 16 rows a
+pass, four vectors of one row per `usdot`). Both take any k, with a
+predicated last step, and leave the rows past their last whole pass to the
+NEON kernels.
+
+At the end of each pass the kernels sum ZA's vertical slices. The spike
+moved them one `mova` at a time into one accumulator. The library moves
+four slices per `mova` into two accumulators. In one process (Homebrew
+Crystal 1.22.1, LLVM 23.1.4, `--release`, three runs, load average about
+12), `vectors` took 0.66-0.72 of `za16x4`'s time at k = 1,024 (1,024 and
+4,096 rows), 0.81-0.90 at 1,024 x 2,048 and 256 x 4,096, and 0.55-0.69 at
+k = 256 and at 16,384 x 512. `rows` took 0.78-0.83 of `za64`'s time at
+k = 256 and 0.91-1.02 at the other shapes. The k loop does not explain the
+difference: `za16x4` given the library's `whilelt` k loop ran at its own
+speed. The library kernel with one `mova` per slice and pairwise adds into
+the moved registers was slower than `za16x4`.
+
+The table below compares each kernel with NEON. Measured on the M5 Pro,
+three runs while other processes kept the load average at 11-14. `neon`
+is the library with `SIMD::Backend::NEON` while SME2 is masked, in ns per
+call; that is I8MM's kernels. The other columns are NEON's time over the
+kernel's, best of five samples, so above 1 is faster:
+
+- `rows` and `vectors` call the kernels directly, on the rows their whole
+  passes cover, with `neon` scaled to those rows.
+- `auto` is the library under `Auto`: SME2's passes plus NEON's rows after
+  them where the rule below takes SME2, NEON alone elsewhere.
+
+| m | k | A, KiB | neon, ns | `rows` | `vectors` | `auto` |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 32 | 0 | 13-13 | - | 0.07-0.09 | 0.93-1.03 |
+| 16 | 64 | 1 | 14-15 | - | 0.10-0.17 | 0.98-1.00 |
+| 16 | 128 | 2 | 19-19 | - | 0.15-0.19 | 1.00-1.01 |
+| 16 | 256 | 4 | 37-39 | - | 0.13-0.33 | 1.01-1.05 |
+| 16 | 512 | 8 | 67-70 | - | 1.38-1.44 | 1.02-1.08 |
+| 16 | 1,024 | 16 | 115-119 | - | 0.73-1.86 | 1.11-1.82 |
+| 16 | 2,048 | 32 | 234-242 | - | 1.89-2.24 | 2.10-2.30 |
+| 16 | 4,096 | 64 | 454-466 | - | 2.48-2.61 | 2.56-2.65 |
+| 32 | 32 | 1 | 20-21 | - | 0.03-0.12 | 0.96-1.00 |
+| 32 | 64 | 2 | 24-24 | - | 0.05-0.19 | 0.94-1.01 |
+| 32 | 128 | 4 | 35-36 | - | 0.10-0.25 | 0.99-1.02 |
+| 32 | 256 | 8 | 71-73 | - | 0.37-0.70 | 0.70-1.06 |
+| 32 | 512 | 16 | 133-144 | - | 0.34-1.34 | 0.75-1.01 |
+| 32 | 1,024 | 32 | 238-241 | - | 1.67-2.00 | 1.37-1.98 |
+| 32 | 2,048 | 64 | 457-465 | - | 1.60-2.32 | 1.41-2.17 |
+| 32 | 4,096 | 128 | 974-990 | - | 2.78-2.87 | 2.86-2.99 |
+| 64 | 32 | 2 | 35-36 | 0.17-0.36 | 0.04-0.10 | 0.97-1.00 |
+| 64 | 64 | 4 | 42-43 | 0.30-0.99 | 0.06-0.17 | 0.98-1.00 |
+| 64 | 128 | 8 | 67-68 | 0.78-1.31 | 0.11-0.42 | 0.99-1.01 |
+| 64 | 256 | 16 | 145-148 | 1.75-1.89 | 0.25-0.97 | 1.75-1.88 |
+| 64 | 512 | 32 | 269-280 | 0.93-1.02 | 0.33-1.43 | 0.56-1.06 |
+| 64 | 1,024 | 64 | 462-475 | 0.92-0.95 | 1.84-1.86 | 1.21-1.89 |
+| 64 | 2,048 | 128 | 968-976 | 0.87-0.92 | 2.22-2.31 | 2.22-2.39 |
+| 64 | 4,096 | 256 | 2,360-2,506 | 1.07-1.25 | 3.05-3.46 | 3.27-3.56 |
+| 128 | 32 | 4 | 71-72 | 0.63-0.90 | 0.09-0.11 | 0.99-1.02 |
+| 128 | 64 | 8 | 85-86 | 0.87-1.23 | 0.11-0.20 | 0.98-1.00 |
+| 128 | 128 | 16 | 141-143 | 1.43-1.45 | 0.36-0.47 | 1.42-1.44 |
+| 128 | 256 | 32 | 280-289 | 1.77-1.83 | 0.38-0.96 | 1.79-1.90 |
+| 128 | 512 | 64 | 530-539 | 0.98-1.04 | 0.62-1.41 | 1.18-1.44 |
+| 128 | 1,024 | 128 | 983-1,023 | 0.94-1.00 | 1.53-2.02 | 1.98-2.06 |
+| 128 | 2,048 | 256 | 2,384-2,452 | 1.13-1.24 | 2.72-2.89 | 2.42-2.94 |
+| 128 | 4,096 | 512 | 4,717-4,884 | 1.14-1.22 | 3.35-3.54 | 3.39-3.50 |
+| 256 | 32 | 8 | 130-134 | 0.99-1.02 | 0.15 | 1.00-1.03 |
+| 256 | 64 | 16 | 160-163 | 1.16-1.18 | 0.19-0.22 | 1.15-1.20 |
+| 256 | 128 | 32 | 274-291 | 1.38-1.49 | 0.36-0.42 | 1.38-1.47 |
+| 256 | 256 | 64 | 554-582 | 1.73-1.86 | 0.64-0.69 | 1.78-1.89 |
+| 256 | 512 | 128 | 1,155-1,185 | 1.07-1.14 | 1.34-1.51 | 1.42-1.59 |
+| 256 | 1,024 | 256 | 2,321-2,377 | 1.13-1.20 | 2.23-2.34 | 2.20-2.37 |
+| 256 | 2,048 | 512 | 4,795-4,945 | 1.16-1.19 | 2.69-2.86 | 2.58-2.86 |
+| 256 | 4,096 | 1,024 | 9,504-10,018 | 1.14-1.21 | 2.99-3.51 | 3.30-3.51 |
+| 1,024 | 32 | 32 | 497-507 | 0.96-0.99 | 0.19 | 1.00-1.02 |
+| 1,024 | 64 | 64 | 607-615 | 1.10-1.11 | 0.24-0.25 | 1.09-1.11 |
+| 1,024 | 128 | 128 | 1,205-1,352 | 1.53-1.72 | 0.48-0.50 | 1.55-1.73 |
+| 1,024 | 256 | 256 | 2,486-2,642 | 2.04-2.10 | 1.07-1.11 | 2.08-2.11 |
+| 1,024 | 512 | 512 | 4,914-4,974 | 1.16-1.20 | 1.60-1.64 | 1.58-1.65 |
+| 1,024 | 1,024 | 1,024 | 9,206-9,505 | 1.14-1.18 | 2.34-2.36 | 2.27-2.35 |
+| 1,024 | 2,048 | 2,048 | 21,533-21,864 | 1.25-1.33 | 3.09-3.31 | 2.98-3.24 |
+| 1,024 | 4,096 | 4,096 | 44,112-47,202 | 1.23-1.39 | 3.32-3.88 | 3.22-4.09 |
+| 4,096 | 32 | 128 | 1,946-2,014 | 0.92-0.97 | 0.18-0.20 | 0.96-1.03 |
+| 4,096 | 64 | 256 | 2,505-2,516 | 1.10-1.16 | 0.22-0.25 | 1.07-1.15 |
+| 4,096 | 128 | 512 | 4,813-4,924 | 1.42-1.55 | 0.45-0.50 | 1.50-1.56 |
+| 4,096 | 256 | 1,024 | 10,924-11,098 | 2.13-2.24 | 1.05-1.16 | 2.20-2.24 |
+| 4,096 | 512 | 2,048 | 20,529-21,462 | 1.20-1.30 | 1.57-1.77 | 1.48-1.78 |
+| 4,096 | 1,024 | 4,096 | 47,409-48,840 | 1.43-1.53 | 2.34-2.86 | 2.68-2.74 |
+| 4,096 | 2,048 | 8,192 | 96,933-103,601 | 1.28-1.34 | 2.67-2.81 | 2.73 |
+| 4,096 | 4,096 | 16,384 | 204,034-239,314 | 1.03-1.16 | 1.62-2.12 | 1.61-2.03 |
+| 16,384 | 1,024 | 16,384 | 209,811-269,095 | 0.95-1.50 | 1.36-1.88 | 1.23-1.93 |
+| 65,536 | 256 | 16,384 | 196,867-281,205 | 1.38-2.35 | 0.90-1.44 | 1.43-2.35 |
+| 48 | 1,024 | 48 | 349-501 | - | 1.83-2.58 | 1.81-2.66 |
+| 96 | 512 | 48 | 395-511 | 0.98-1.30 | 1.38-1.76 | 1.34-1.78 |
+| 100 | 1,000 | 97 | 710-777 | 1.97-2.20 | 1.51-1.95 | 1.01-1.61 |
+| 300 | 300 | 87 | 693-720 | 1.70-1.77 | 0.78-0.82 | 1.36-1.54 |
+| 1,000 | 1,500 | 1,464 | 16,048-16,735 | 2.99-3.12 | 2.83-3.14 | 2.79-3.17 |
+| 200 | 3,000 | 585 | 5,546-5,607 | 2.87-3.01 | 3.49-3.63 | 2.46-2.56 |
+
+- **Layout:** `rows` ran 1.4-2.4x as fast as NEON at k = 128 from 128 rows
+  and at k = 256 from 64 rows. At k = 512, 1,024 and 2,048 it ran 0.9-1.5x,
+  but 1.7-3.1x at k = 300, 1,000, 1,500 and 3,000. `vectors` ran 1.3-1.8x at
+  k = 512 at 96 rows and from 256, but 0.33-1.43 at 64 rows and 0.62-1.41 at
+  128 (see the last point). From k = 1,024 it ran 1.4-3.9x, except one run
+  at 16 x 1,024 (0.73). So the library uses `vectors` from k = 512
+  (`GEMV_SME2_FOUR_VECTORS_K`) and `rows` below.
+- **`Auto` takes SME2** (`gemv_sme2_auto?`) from k = 1,024 at any m with a
+  pass (2.1-2.7x at 16 rows from k = 2,048). Below that it needs 64 rows,
+  64 columns and 16 KiB of A. At 64 x 128 (8 KiB) `rows` ran 0.8-1.3x, and
+  at 128 x 64 0.9-1.2x.
+- **Ranges:** the wide ranges (16 x 1,024, 64 x 512, 128 x 512) came from
+  stretches of a run in which every SME2 call was slower, not from the
+  inputs. In a separate test that placed A and x at offsets 0, 16, 32, 64
+  and 128 from a 256-byte boundary, the same call took 183-197 ns at 64 x 512
+  in two runs and up to 698 ns in a third, at offsets that were fast in the
+  other runs. NEON's times at 16 x 1,024 and 64 x 512 moved by 4% or less.
+  In five earlier runs of the same kernels under a lower load (about 8),
+  `vectors` at 64 x 512 ran 0.69, 1.38, 1.43, 1.45 and 1.47, and at
+  16 x 1,024 1.62-1.87. `Auto` keeps SME2 at 64 x 512, which ran 0.56, 0.56
+  and 1.06 in these three runs.
+
 ## x86-64 `Auto` routing: byte dots and sparse-lane graphs (`tools/bench_auto_routing.cr`)
 
 Measured on GitHub's `ubuntu-latest` runners through `.github/workflows/bench.yml`

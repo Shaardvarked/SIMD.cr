@@ -53,7 +53,7 @@ No P2 items are open.
 
 ## P2-B — AArch64 extensions the hardware has but the library does not use
 
-### P2-B2. SME for matrix-shaped operations: gemm done
+### P2-B2. SME for matrix-shaped operations: gemm and gemv_u8_i8_i32 done
 
 **Built (2026-12-09).** `gemm_f32` and `gemm_f64` run SME `fmopa` panels
 (`src/simd/backends/arm/sme/linalg.cr`) as an extension of NEON's tier, as
@@ -77,17 +77,21 @@ and which the job now requires; elsewhere CI only compiles them. Under QEMU
 the linalg and tier specs also passed at streaming vector lengths of 128,
 256, 512 and 2,048 bits.
 
-**`Quant.gemv_u8_i8_i32` on SME2: measured, worth building (2026-12-10).**
-Outer products waste a gemv (one useful column of each tile), and streaming
-SVE `sdot` ran at 0.07-0.58 of NEON. SME2's multi-vector `usdot` into ZA
-vector groups, with the row sums reduced inside ZA, ran 1.6-3.2x as fast as
-NEON for k >= 1,024 from 256 rows and 1.1-1.6x at k = 256-512, from about 64 KiB of A
-(`tools/probes/sme/gemv_u8_i8_spike.cr`, `docs/BENCHMARKS.md`). A library
-kernel needs: FEAT_SME2 detection (`SIMD::CPU` reads only FEAT_SME today);
-the slice layout generalized from a 64-byte streaming vector length; edges
-(k by a predicate-as-counter tail, the last m % 16 rows by NEON); an `Auto`
-policy choosing between the two layouts by k, NEON below about 64 KiB or 64
-rows; and the QEMU `sve` job, whose `-cpu max` has SME2, to run it.
+**`Quant.gemv_u8_i8_i32` on SME2: built (2026-12-10).** Outer products waste
+a gemv (one useful column of each tile), and streaming SVE `sdot` ran at
+0.07-0.58 of NEON in the spike (`tools/probes/sme/gemv_u8_i8_spike.cr`).
+SME2's multi-vector `usdot` into ZA vector groups, with the row sums reduced
+inside ZA, is what the library runs (`src/simd/backends/arm/sme/quant.cr`):
+two vector-length-agnostic layouts with a predicated last step of k, the
+rows past the last whole pass on NEON, `SIMD::CPU.sme2?` on Linux (HWCAP2),
+macOS (`hw.optional.arm.FEAT_SME2`) and Windows (`PF_ARM_SME2_*`), and the
+`sme2` mask. On the M5 Pro `Auto` runs it from k = 1,024 at any m with a
+pass, and otherwise from 64 rows, 64 columns and 16 KiB of A. At the shapes
+it takes, `Auto` ran 1.0-4.1x as fast as NEON's I8MM kernels, except at
+64 x 512 in runs slowed by other load (0.56). Explicit `NEON` runs it
+wherever a pass fits (`docs/BENCHMARKS.md`). CI runs it in the `sve` job under QEMU
+10.2 (FEAT_SME2 needs 10.1; Ubuntu 24.04 has 8.2) at streaming vector
+lengths of 128 to 2,048 bits.
 
 ## P3 — Trigger-based, do not start early
 

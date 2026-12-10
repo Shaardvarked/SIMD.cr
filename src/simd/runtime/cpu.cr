@@ -33,6 +33,7 @@ module SIMD::CPU
     BF16
     SME
     SME_F64F64
+    SME2
 
     # Crystal underscores `I8MM` to `i8_mm?` and `F16C` to `f16_c?`; these
     # aliases use the standard feature names.
@@ -95,6 +96,8 @@ module SIMD::CPU
     private HWCAP2_SME = 1_u64 << 23 # FEAT_SME (streaming SVE, ZA, fmopa)
     # :nodoc:
     private HWCAP2_SME_F64F64 = 1_u64 << 25 # FEAT_SME_F64F64 (fmopa on doubles)
+    # :nodoc:
+    private HWCAP2_SME2 = 1_u64 << 37 # FEAT_SME2 (multi-vector ZA instructions)
   {% end %}
 
   {% if flag?(:aarch64) && flag?(:win32) %}
@@ -124,6 +127,8 @@ module SIMD::CPU
     private PF_ARM_V86_BF16_INSTRUCTIONS_AVAILABLE = 68_u32 # FEAT_BF16 (bfcvtn/bfdot/bfmmla)
     # :nodoc:
     private PF_ARM_SME_INSTRUCTIONS_AVAILABLE = 70_u32 # FEAT_SME
+    # :nodoc:
+    private PF_ARM_SME2_INSTRUCTIONS_AVAILABLE = 71_u32 # FEAT_SME2
     # :nodoc:
     private PF_ARM_SME_F64F64_INSTRUCTIONS_AVAILABLE = 85_u32 # FEAT_SME_F64F64
 
@@ -314,6 +319,7 @@ module SIMD::CPU
         result |= Feature::BF16 if (hwcap2 & HWCAP2_BF16) != 0_u64
         result |= Feature::SME if (hwcap2 & HWCAP2_SME) != 0_u64
         result |= Feature::SME_F64F64 if result.sme? && (hwcap2 & HWCAP2_SME_F64F64) != 0_u64
+        result |= Feature::SME2 if result.sme? && (hwcap2 & HWCAP2_SME2) != 0_u64
       {% elsif flag?(:darwin) %}
         # macOS reports ARMv8.2+ optional features via sysctlbyname.
         # darwin_sysctl returns 0 when a key is absent or the call fails.
@@ -324,6 +330,7 @@ module SIMD::CPU
         result |= Feature::BF16 if darwin_sysctl("hw.optional.arm.FEAT_BF16") == 1_i64
         result |= Feature::SME if darwin_sysctl("hw.optional.arm.FEAT_SME") == 1_i64
         result |= Feature::SME_F64F64 if result.sme? && darwin_sysctl("hw.optional.arm.FEAT_SME_F64F64") == 1_i64
+        result |= Feature::SME2 if result.sme? && darwin_sysctl("hw.optional.arm.FEAT_SME2") == 1_i64
         # Apple Silicon does not implement SVE/SVE2; leave SVE/SVE2 unset.
       {% elsif flag?(:win32) %}
         # Windows reports each feature through IsProcessorFeaturePresent.
@@ -338,6 +345,7 @@ module SIMD::CPU
         result |= Feature::BF16 if win32_feature?(PF_ARM_V86_BF16_INSTRUCTIONS_AVAILABLE)
         result |= Feature::SME if win32_feature?(PF_ARM_SME_INSTRUCTIONS_AVAILABLE)
         result |= Feature::SME_F64F64 if result.sme? && win32_feature?(PF_ARM_SME_F64F64_INSTRUCTIONS_AVAILABLE)
+        result |= Feature::SME2 if result.sme? && win32_feature?(PF_ARM_SME2_INSTRUCTIONS_AVAILABLE)
       {% end %}
       # BSD and other AArch64 OSes keep baseline NEON only.
     {% end %}
@@ -384,13 +392,14 @@ module SIMD::CPU
       when "sse41", "sse4.1", "sse4_1" then result &= ~Feature::SSE41
         # By design "sse2" keeps POPCNT and BMI2, which are independent scalar GPR features (use "all" or explicit tokens to clear them too).
       when "sse2"               then result &= ~(Feature::SSE2 | Feature::SSSE3 | Feature::SSE41 | Feature::AVX2 | Feature::AVX512 | Feature::AVX512VNNI | Feature::AVXVNNI | Feature::FMA | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::PCLMULQDQ | Feature::VPCLMULQDQ | Feature::GFNI | Feature::F16C | Feature::AVX512BF16 | Feature::AVX512FP16)
-      when "neon"               then result &= ~(Feature::NEON | Feature::DOTPROD | Feature::I8MM | Feature::SVE | Feature::SVE2 | Feature::PMULL | Feature::FP16 | Feature::BF16 | Feature::SME | Feature::SME_F64F64)
+      when "neon"               then result &= ~(Feature::NEON | Feature::DOTPROD | Feature::I8MM | Feature::SVE | Feature::SVE2 | Feature::PMULL | Feature::FP16 | Feature::BF16 | Feature::SME | Feature::SME_F64F64 | Feature::SME2)
       when "dotprod", "asimddp" then result &= ~Feature::DOTPROD
       when "i8mm"               then result &= ~Feature::I8MM
       when "sve"                then result &= ~(Feature::SVE | Feature::SVE2)
       when "sve2"               then result &= ~Feature::SVE2
-      when "sme"                then result &= ~(Feature::SME | Feature::SME_F64F64)
+      when "sme"                then result &= ~(Feature::SME | Feature::SME_F64F64 | Feature::SME2)
       when "sme_f64f64"         then result &= ~Feature::SME_F64F64
+      when "sme2"               then result &= ~Feature::SME2
       else
         raise ArgumentError.new("unknown SIMD_DISABLE_FEATURES entry: #{name}")
       end
@@ -587,6 +596,12 @@ module SIMD::CPU
   # FEAT_SME_F64F64: SME `fmopa` on doubles, for `gemm_f64`.
   def self.sme_f64f64? : Bool
     FEATURES.sme_f64f64? && sme?
+  end
+
+  # FEAT_SME2: multi-vector instructions on ZA vector groups, for
+  # `Quant.gemv_u8_i8_i32`.
+  def self.sme2? : Bool
+    FEATURES.sme2? && sme?
   end
 
   {% if flag?(:aarch64) %}

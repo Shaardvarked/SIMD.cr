@@ -49,6 +49,7 @@ module ExplicitTier
     "neon_dotprod"  => 1,
     "neon_i8mm"     => 1,
     "neon_sme"      => 1, # FEAT_SME extends NEON's tier for gemm (D4)
+    "neon_sme2"     => 1, # and FEAT_SME2 for gemv_u8_i8_i32
     "pmull"         => 1, # AArch64 FEAT_PMULL (pmull, pmull2)
     "bf16"          => 1, # AArch64 FEAT_BF16 (bfcvtn, bfdot)
     "sve"           => 2,
@@ -1160,9 +1161,18 @@ private def quant_rows : Array(ExplicitTier::OpRow)
       SIMD::Quant.dot_i8_i8(quant_i8(n), quant_i8(n, 59), backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
-    # Five rows, so the 4-row kernel and the one-row kernel both run.
-    ExplicitTier::OpRow.new("Quant.gemv_u8_i8_i32", quant_dot_rungs(u8i8, 32, 24, 16, vnni_step_down: true), ->(n : Int32, backend : SIMD::Backend) {
+    # Five rows, so the 4-row kernel and the one-row kernel both run. At a
+    # 128-bit streaming vector length a pass of SME2's `gemv_four_vectors`
+    # is 4 rows, so explicit NEON runs SME2 there, and Auto from k = 1,024.
+    ExplicitTier::OpRow.new("Quant.gemv_u8_i8_i32", [ExplicitTier::Rung.new("neon_sme2", 1, -> { SIMD::CPU.sme2? && SIMD::CPU.sme_vector_bytes // 4 <= 5 }, 16, auto_min: 1024)] + quant_dot_rungs(u8i8, 32, 24, 16, vnni_step_down: true), ->(n : Int32, backend : SIMD::Backend) {
       SIMD::Quant.gemv_u8_i8_i32(Slice(Int32).new(5, 0), quant_u8(5 * n), quant_i8(n), 5, n, backend: backend)
+      nil
+    }, shape: quant_dot_shape, selects_empty: false),
+    # 256 rows, a whole pass of either SME2 layout at every streaming vector
+    # length to 2,048 bits: Auto takes SME2 from k = 64 (16 KiB of A),
+    # explicit NEON at every k.
+    ExplicitTier::OpRow.new("Quant.gemv_u8_i8_i32", [ExplicitTier::Rung.new("neon_sme2", 1, -> { SIMD::CPU.sme2? }, 16, auto_min: 64)] + quant_dot_rungs(u8i8, 32, 24, 16, vnni_step_down: true), ->(n : Int32, backend : SIMD::Backend) {
+      SIMD::Quant.gemv_u8_i8_i32(Slice(Int32).new(256, 0), quant_u8(256 * n), quant_i8(n), 256, n, backend: backend)
       nil
     }, shape: quant_dot_shape, selects_empty: false),
     ExplicitTier::OpRow.new("Quant.quantize_sym_f32_to_i8/max_abs", quant_f32_rungs(8, 4, 4), ->(n : Int32, backend : SIMD::Backend) {

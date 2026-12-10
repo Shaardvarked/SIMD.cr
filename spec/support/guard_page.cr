@@ -6,6 +6,17 @@
 {% end %}
 
 module SIMDTestSupport
+  # The bytes before the guard page that `guarded_end` and `guarded_start`
+  # can hand out: two OS pages (8 KiB on Windows and most Linux, 32 KiB on
+  # macOS on Apple silicon).
+  def self.guarded_bytes : Int32
+    {% if flag?(:win32) %}
+      2 * 4096
+    {% else %}
+      2 * LibC.sysconf(LibC::SC_PAGESIZE).to_i32
+    {% end %}
+  end
+
   # Allocates two readable/writable OS pages immediately followed by one
   # inaccessible guard page, returning a pointer to the first byte of the
   # inaccessible page (the end of the second writable page).

@@ -12,7 +12,9 @@
 #
 # Environment:
 #   SIMD_SVE_VL            vector lengths in bits, multiples of 128 up to 2048
-#                          (default "128 256 512 2048")
+#                          (default "128 256 512 2048"); SME's streaming
+#                          vector length is the largest power of two at or
+#                          below each
 #   SIMD_SVE_RELEASE=1     build the specs with --release
 #   SIMD_SVE_BASE_IMAGE    the Crystal image the runner image is built from
 #                          (default crystallang/crystal:1.22.3)
@@ -65,6 +67,13 @@ docker run --rm --platform linux/arm64 \
   -e SVE_LENGTHS="$lengths" -e SVE_SERIAL="${SIMD_SVE_SERIAL:-}" "$image" bash -c '
     set -uo pipefail
     inputs=()
+    # qemu-aarch64 -cpu options for a length in bits: SVE at it, SME at the
+    # largest power of two at or below it.
+    cpu() {
+      local sme=16
+      while ((sme * 2 <= $1 / 8)); do sme=$((sme * 2)); done
+      echo "max,sve-default-vector-length=$(($1 / 8)),sme-default-vector-length=$sme"
+    }
     for f in "$@"; do
       [[ $f == -- ]] && { shift; break; }
       if [[ -d $f ]]; then inputs+=("$f"/*_spec.cr); else inputs+=("$f"); fi
@@ -75,7 +84,7 @@ docker run --rm --platform linux/arm64 \
     if [[ $SVE_SERIAL == 1 ]]; then
       for vl in $SVE_LENGTHS; do
         echo "== SVE vector length $vl bits"
-        qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)) /tmp/sve_specs --no-color "$@" || status=1
+        qemu-aarch64 -cpu "$(cpu "$vl")" /tmp/sve_specs --no-color "$@" || status=1
       done
       exit $status
     fi
@@ -84,7 +93,7 @@ docker run --rm --platform linux/arm64 \
     # changed directories in its cache, so runs sharing one can remove a
     # directory that another run is about to write its object into.
     for vl in $SVE_LENGTHS; do
-      ( CRYSTAL_CACHE_DIR=/tmp/cache-vl$vl qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)) /tmp/sve_specs --no-color "$@" >/tmp/vl$vl.log 2>&1
+      ( CRYSTAL_CACHE_DIR=/tmp/cache-vl$vl qemu-aarch64 -cpu "$(cpu "$vl")" /tmp/sve_specs --no-color "$@" >/tmp/vl$vl.log 2>&1
         echo $? >/tmp/vl$vl.status ) &
     done
     wait

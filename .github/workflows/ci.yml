@@ -833,18 +833,24 @@ jobs:
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
+      # QEMU emulates FEAT_SME2 from 10.1 and Ubuntu 24.04 has 8.2, so this
+      # takes Ubuntu 26.04's qemu-aarch64, which is statically linked, out of
+      # a container.
       - name: Install QEMU user-mode emulation
         run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user >/dev/null
-          qemu-aarch64 --version | head -1
+          mkdir -p "$RUNNER_TEMP/qemu"
+          docker run --rm -v "$RUNNER_TEMP/qemu:/out" ubuntu:26.04 bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qemu-user >/dev/null && cp /usr/bin/qemu-aarch64 /out/'
+          echo "$RUNNER_TEMP/qemu" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/qemu/qemu-aarch64" --version | head -1
       # Sets SVE_RUNS for the steps below: `native` when the runner has SVE,
-      # else 128, then 256, 512 and 2048 (bits, run under QEMU). It fails
-      # unless SIMD::CPU detects SVE, SVE2, SME and SME_F64F64 under QEMU, so
-      # a change in QEMU cannot leave the SVE paths, or gemm's SME kernels
-      # (which explicit NEON runs at every shape), unrun while every spec
-      # still passes. No GitHub-hosted runner has SME; QEMU is its only CI.
-      - name: Choose the runs; check QEMU exposes SVE, SVE2 and SME
+      # else 128, then 256, 512 and 2048 (bits, run under QEMU, which also
+      # sets SME's streaming vector length to each). It fails unless
+      # SIMD::CPU detects SVE, SVE2, SME, SME_F64F64 and SME2 under QEMU, so a
+      # change in QEMU cannot leave the SVE paths, or gemm's SME and gemv's
+      # SME2 kernels (which explicit NEON runs wherever they fit), unrun while
+      # every spec still passes. No GitHub-hosted runner has SME; QEMU is its
+      # only CI.
+      - name: Choose the runs; check QEMU exposes SVE, SVE2, SME and SME2
         run: |
           printf 'require "./src/simd/core"\nputs SIMD::CPU.features\n' > sve_features.cr
           crystal build -o "$RUNNER_TEMP/features" sve_features.cr
@@ -853,7 +859,7 @@ jobs:
           echo "host: $host"
           emulated=$(qemu-aarch64 -cpu max,sve-default-vector-length=32 "$RUNNER_TEMP/features")
           echo "under QEMU: $emulated"
-          for f in SVE SVE2 SME SME_F64F64; do has "$emulated" $f || { echo "QEMU does not expose $f"; exit 1; }; done
+          for f in SVE SVE2 SME SME_F64F64 SME2; do has "$emulated" $f || { echo "QEMU does not expose $f"; exit 1; }; done
           if has "$host" SVE; then runs=native; else runs=128; echo "This runner has no SVE: 128 bits run under QEMU."; fi
           echo "SVE_RUNS=$runs 256 512 2048" >> "$GITHUB_ENV"
       - name: Build the spec suite
@@ -873,7 +879,7 @@ jobs:
           [ "$PART" = debug ] && runs=2048
           status=0
           for vl in $runs; do
-            run=; [ "$vl" = native ] || run="qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8))"
+            run=; [ "$vl" = native ] || run="qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)),sme-default-vector-length=$((vl / 8))"
             echo "::group::SVE vector length: $vl"
             $run "$RUNNER_TEMP/specs" --no-color || status=1
             echo "::endgroup::"
@@ -897,7 +903,7 @@ jobs:
           for vl in $SVE_RUNS; do
             [ "$vl" = native ] && continue  # native-arm64 runs them natively
             echo "::group::SVE vector length: $vl bits"
-            export SIMD_GUARD_EXEC="qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8))"
+            export SIMD_GUARD_EXEC="qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)),sme-default-vector-length=$((vl / 8))"
             SIMD_NEON_GUARDS_OUT="$RUNNER_TEMP/neon-$vl" node tools/run_neon_guards.mjs || status=1
             NUMERIC_GUARDS_OUT="$RUNNER_TEMP/numeric-$vl" node tools/run_numeric_guards.mjs --release || status=1
             echo "::endgroup::"

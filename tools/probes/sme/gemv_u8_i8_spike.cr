@@ -5,7 +5,14 @@
 # Not part of the library. It needs FEAT_SME2 and LLVM 16 or later to assemble
 # SME2; on this Mac that is Homebrew's Crystal (LLVM 23):
 #
-#   MACOSX_DEPLOYMENT_TARGET=26.0 /opt/homebrew/bin/crystal run --release tools/probes/sme/gemv_u8_i8_spike.cr
+#   SIMD_DISABLE_FEATURES=sme2 MACOSX_DEPLOYMENT_TARGET=26.0 /opt/homebrew/bin/crystal run --release tools/probes/sme/gemv_u8_i8_spike.cr
+#
+# The library now runs gemv on SME2 itself
+# (`src/simd/backends/arm/sme/quant.cr`, timed by
+# `tools/bench_gemv_sme2.cr`), so `Auto` takes SME2 at most of these shapes:
+# mask it, as above, to compare the spike's kernels with NEON's. The
+# library's kernels sum ZA's slices four at a time and ran faster than `za64`
+# and `za16x4` (docs/BENCHMARKS.md).
 #
 # gemv reads each byte of A once, so its speed is bounded by how fast A can be
 # loaded. NEON's kernel already reads A as fast as `SIMD.count_byte` scans it;

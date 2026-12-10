@@ -549,6 +549,44 @@ describe SIMD::Quant do
       end
     end
 
+    # SME2 (`SIMD::ARM::SMEQuant`): explicit NEON takes it wherever one pass
+    # fits (at a 64-byte streaming vector length, 16 rows with k from 512, 64
+    # below) and `Auto` at the shapes it measured faster; the rows past the
+    # last pass run the NEON set. Rows around a pass and k around a step and
+    # the layout switch; on other CPUs the same shapes run the other kernels.
+    it "matches row-wise dot_u8_i8 around SME2's passes, steps and layout switch" do
+      canary = 0x2468_1357_i32
+      [15, 16, 17, 63, 64, 65, 128, 257].each do |m|
+        [1, 63, 64, 65, 255, 256, 257, 511, 512, 513, 1023, 1024, 1025, 2049].each do |k|
+          a = make_u8_data(m * k, 0x53E2_0001_u32 &+ (m * 4099 + k).to_u32)
+          x = make_i8_data(k, 0x53E2_0002_u32 &+ k.to_u32)
+          expected = Array(Int32).new(m) { |r| ref_dot_u8_i8(a[r * k, k], x) }
+          quant_active_backends.each do |backend|
+            buf = Slice(Int32).new(m + 1, canary)
+            y = buf[0, m]
+            SIMD::Quant.gemv_u8_i8_i32(y, a, x, m, k, backend: backend)
+            buf[m].should eq(canary)
+            y.to_a.should eq(expected), "m=#{m} k=#{k} #{backend}"
+          end
+        end
+      end
+    end
+
+    it "wraps the sums of SME2's passes and the NEON rows after them" do
+      # 65 rows: whole passes at every streaming vector length to 2,048 bits
+      # and at least one row after them; each row's total passes -2^31.
+      m = 65
+      k = 70_001
+      a = Slice(UInt8).new(m * k, 255_u8)
+      x = Slice(Int8).new(k, -128_i8)
+      expected = (k.to_i64 * 255_i64 * -128_i64).to_i32!
+      quant_active_backends.each do |backend|
+        y = Slice(Int32).new(m, 0_i32)
+        SIMD::Quant.gemv_u8_i8_i32(y, a, x, m, k, backend: backend)
+        m.times { |r| y[r].should eq(expected) }
+      end
+    end
+
     it "wraps inside every 32-bit accumulator lane of the micro-kernel and tail row" do
       # k = 2^20 + 15: each of a row's 8 usdot lanes collects k / 8 products
       # of 255 * -128, past -2^31. Row 4 takes the single-row tail path.
@@ -658,6 +696,44 @@ describe SIMD::Quant do
                     SIMD::Quant.dequantize_sym_i8_to_f32(gf, gq, scale, backend: backend)
                     n.times do |i|
                       gf[i].unsafe_as(UInt32).should eq((ref_q[i].to_f32 * scale).unsafe_as(UInt32))
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    # SME2's passes, with the rows after them and the last step of k, against
+    # both edges of each buffer: the shapes whose A fits before the guard page.
+    it "keeps SME2's gemv_u8_i8_i32 inside y, A and x" do
+      limit = SIMDTestSupport.guarded_bytes
+      SIMDTestSupport.with_guarded_start do |y_start|
+        SIMDTestSupport.with_guarded_end do |y_end|
+          SIMDTestSupport.with_guarded_start do |a_start|
+            SIMDTestSupport.with_guarded_end do |a_end|
+              SIMDTestSupport.with_guarded_start do |x_start|
+                SIMDTestSupport.with_guarded_end do |x_end|
+                  [16, 17, 64, 65].each do |m|
+                    [1, 15, 16, 17, 63, 64, 65, 127, 128, 129, 255, 256, 257, 511, 512, 513].each do |k|
+                      next if m * k > limit
+                      a = make_u8_data(m * k, 0x53E2_0E01_u32 &+ (m * 4099 + k).to_u32)
+                      x = make_i8_data(k, 0x53E2_0E02_u32 &+ k.to_u32)
+                      expected = Array(Int32).new(m) { |r| ref_dot_u8_i8(a[r * k, k], x) }
+                      [:start, :end].each do |edge|
+                        gy = quant_guarded(edge, y_start, y_end, m, Int32)
+                        ga = quant_guarded(edge, a_start, a_end, m * k, UInt8)
+                        gx = quant_guarded(edge, x_start, x_end, k, Int8)
+                        a.copy_to(ga)
+                        x.copy_to(gx)
+                        quant_active_backends.each do |backend|
+                          gy.fill(0x1357_2468_i32)
+                          SIMD::Quant.gemv_u8_i8_i32(gy, ga, gx, m, k, backend: backend)
+                          gy.to_a.should eq(expected)
+                        end
+                      end
                     end
                   end
                 end

@@ -5,7 +5,7 @@
 # - `dot_i8_i8`: wrapping `Int32` dot product of `Int8` and `Int8` slices (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON DotProd / NEON)
 # - `quantize_sym_f32_to_i8`: symmetric per-tensor absmax quantization (`Float32 -> Int8`)
 # - `dequantize_sym_i8_to_f32`: symmetric dequantization (`Int8 -> Float32`)
-# - `gemv_u8_i8_i32`: quantized row-major `y = A * x` with 4-row micro-kernel (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / NEON I8MM / NEON DotProd / NEON)
+# - `gemv_u8_i8_i32`: quantized row-major `y = A * x` with 4-row micro-kernel (AVX-512 VNNI / AVX-VNNI / AVX2 / SSE2 / SME2 / NEON I8MM / NEON DotProd / NEON)
 #
 # Each call selects its kernels by CPU once, the best at or below the
 # backend's tier (docs/PLAN.md D4). `Auto` then runs them only from the
@@ -21,6 +21,7 @@ require "./core"
   require "./backends/x86/avx512/quant"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/quant"
+  require "./backends/arm/sme/quant"
 {% end %}
 
 module SIMD::Quant
@@ -84,6 +85,22 @@ module SIMD::Quant
   # follows the dot products.
   # :nodoc:
   private GEMV_MASKED_MIN = 2
+
+  # gemv's two SME2 layouts (`SIMD::ARM::SMEQuant`), 0 for none.
+  # :nodoc:
+  private GEMV_SME2_FOUR_ROWS = 1
+  # :nodoc:
+  private GEMV_SME2_FOUR_VECTORS = 2
+
+  # From this k, `gemv_u8_i8_i32` on SME2 loads four vectors of each row a
+  # step (`gemv_four_vectors`, L rows a pass); below it, one vector of four
+  # rows (`gemv_four_rows`, 4L rows a pass). On the M5 Pro `gemv_four_rows`
+  # ran 1.8-2.0x as fast as NEON at k = 256 but about 1.0x at k = 512 and
+  # 1,024, where its 64 rows a step sit k bytes apart (at k = 768 and 1,000
+  # it ran 1.9x), while `gemv_four_vectors` ran 1.3-1.5x at 512 and 1.6-2.0x
+  # from 1,024 (docs/BENCHMARKS.md).
+  # :nodoc:
+  private GEMV_SME2_FOUR_VECTORS_K = 512
 
   # Selects the 8-bit dot-product kernel set by CPU alone: the best at or
   # below `backend`'s tier whose features hold (docs/PLAN.md D4).
@@ -211,6 +228,70 @@ module SIMD::Quant
     SIMD::CPU.trace_dispatch(op, len, backend, ran)
     tier
   end
+
+  # gemv's `dot_select_traced`: the event names `neon_sme2` where SME2 takes
+  # rows, though the rows past its last pass run the NEON set returned.
+  @[NoInline]
+  private def self.gemv_select_traced(m : Int32, k : Int32, backend : SIMD::Backend) : Int32
+    ran = "scalar"
+    tier = dot_select(k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN, DOT_MASKED_MIN, true) { |kernel| ran = kernel }
+    {% if flag?(:aarch64) %}
+      ran = "neon_sme2" if tier >= TIER_NEON && gemv_sme2_layout(m, k, backend) != 0
+    {% end %}
+    SIMD::CPU.trace_dispatch("Quant.gemv_u8_i8_i32", k, backend, ran)
+    tier
+  end
+
+  {% if flag?(:aarch64) %}
+    # The SME2 layout for an m x k gemv, or 0 when it runs none: none where
+    # m is under one pass. `Auto` takes SME2 where it measured faster than
+    # NEON's kernels on the M5 Pro (docs/BENCHMARKS.md); explicit `NEON` at
+    # every shape, with `gemv_four_vectors` also below
+    # `GEMV_SME2_FOUR_VECTORS_K` when m is under a pass of `gemv_four_rows`.
+    private def self.gemv_sme2_layout(m : Int32, k : Int32, backend : SIMD::Backend) : Int32
+      return 0 unless SIMD::CPU.sme2?
+      vl = SIMD::CPU.sme_vector_bytes
+      if backend.auto?
+        return 0 unless gemv_sme2_auto?(m, k)
+        layout = k >= GEMV_SME2_FOUR_VECTORS_K ? GEMV_SME2_FOUR_VECTORS : GEMV_SME2_FOUR_ROWS
+      else
+        layout = k >= GEMV_SME2_FOUR_VECTORS_K || m < vl ? GEMV_SME2_FOUR_VECTORS : GEMV_SME2_FOUR_ROWS
+      end
+      m >= (layout == GEMV_SME2_FOUR_VECTORS ? vl // 4 : vl) ? layout : 0
+    end
+
+    # `Auto`'s rule for SME2, from the M5 Pro (docs/BENCHMARKS.md): from
+    # k = 1,024 at any m with a pass (16 rows there, 1.6-2.0x as fast as
+    # NEON); otherwise from 64 rows, 64 columns and 16 KiB of A, as below it
+    # entering and leaving streaming mode cost more than the kernels saved
+    # (64 x 128 ran 0.6-1.35x, 128 x 64 0.5-1.2x).
+    private def self.gemv_sme2_auto?(m : Int32, k : Int32) : Bool
+      return true if k >= 1024
+      m >= 64 && k >= 64 && m.to_i64 * k >= 16384
+    end
+
+    # Runs the whole passes of `layout` and returns the rows they cover.
+    private def self.gemv_u8_i8_i32_sme2(y_ptr : Pointer(Int32), a_ptr : Pointer(UInt8), x_ptr : Pointer(Int8), m : Int32, k : Int32, layout : Int32) : Int32
+      vl = SIMD::CPU.sme_vector_bytes
+      four_vectors = layout == GEMV_SME2_FOUR_VECTORS
+      rows = four_vectors ? vl // 4 : vl
+      step = four_vectors ? vl * 4 : vl
+      passes = m // rows
+      params = uninitialized StaticArray(UInt64, 6)
+      params[0] = y_ptr.address
+      params[1] = a_ptr.address
+      params[2] = x_ptr.address
+      params[3] = passes.to_u64
+      params[4] = k.to_u64
+      params[5] = ((k.to_i64 + step - 1) // step).to_u64
+      if four_vectors
+        SIMD::ARM::SMEQuant.gemv_four_vectors(params.to_unsafe)
+      else
+        SIMD::ARM::SMEQuant.gemv_four_rows(params.to_unsafe)
+      end
+      passes * rows
+    end
+  {% end %}
 
   # ---------------------------------------------------------------------------
   # Validation helpers
@@ -628,8 +709,17 @@ module SIMD::Quant
     x_ptr = x.to_unsafe
     k64 = k.to_i64
     # One event per call, with `n = k`, not one per row (docs/PLAN.md D8).
-    tier = SIMD::CPU.trace? ? dot_select_traced("Quant.gemv_u8_i8_i32", k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN, DOT_MASKED_MIN, true) : dot_select(k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN, DOT_MASKED_MIN, true) { }
+    tier = SIMD::CPU.trace? ? gemv_select_traced(m, k, backend) : dot_select(k, backend, TIER_NEON_I8MM, NEON_GEMV_EXT_MIN, DOT_MASKED_MIN, true) { }
     {% if flag?(:aarch64) %}
+      # SME2 takes the rows its whole passes cover; the NEON set chosen
+      # above runs the rest.
+      if tier >= TIER_NEON && (layout = gemv_sme2_layout(m, k, backend)) != 0
+        rows = gemv_u8_i8_i32_sme2(y_ptr, a_ptr, x_ptr, m, k, layout)
+        return if rows == m
+        y_ptr += rows
+        a_ptr += rows.to_i64 * k64
+        m -= rows
+      end
       # A masked block finishes the last `k % 16` columns from
       # `GEMV_MASKED_MIN` of them, in separate functions picked here.
       masked = k >= 16 && (k & 15) >= GEMV_MASKED_MIN
