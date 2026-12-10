@@ -95,10 +95,10 @@ module SIMD::Quant
   # From this k, `gemv_u8_i8_i32` on SME2 loads four vectors of each row a
   # step (`gemv_four_vectors`, L rows a pass); below it, one vector of four
   # rows (`gemv_four_rows`, 4L rows a pass). On the M5 Pro `gemv_four_rows`
-  # ran 1.8-2.0x as fast as NEON at k = 256 but about 1.0x at k = 512 and
-  # 1,024, where its 64 rows a step sit k bytes apart (at k = 768 and 1,000
-  # it ran 1.9x), while `gemv_four_vectors` ran 1.3-1.5x at 512 and 1.6-2.0x
-  # from 1,024 (docs/BENCHMARKS.md).
+  # ran 1.4-2.4x as fast as NEON at k = 128 and 256 but 0.9-1.5x at k = 512,
+  # 1,024 and 2,048 (1.7-3.1x at k = 300, 1,000, 1,500 and 3,000), while
+  # `gemv_four_vectors` ran 1.3-1.8x at 512 and 1.4-3.9x from 1,024, apart
+  # from runs slowed by other load (docs/BENCHMARKS.md).
   # :nodoc:
   private GEMV_SME2_FOUR_VECTORS_K = 512
 
@@ -261,10 +261,10 @@ module SIMD::Quant
     end
 
     # `Auto`'s rule for SME2, from the M5 Pro (docs/BENCHMARKS.md): from
-    # k = 1,024 at any m with a pass (16 rows there, 1.6-2.0x as fast as
-    # NEON); otherwise from 64 rows, 64 columns and 16 KiB of A, as below it
-    # entering and leaving streaming mode cost more than the kernels saved
-    # (64 x 128 ran 0.6-1.35x, 128 x 64 0.5-1.2x).
+    # k = 1,024 at any m with a pass (16 rows there; 2.1-2.7x as fast as
+    # NEON at 16 rows from k = 2,048); otherwise from 64 rows, 64 columns
+    # and 16 KiB of A. Below that the kernels gained little or lost: 64 x 128
+    # ran 0.8-1.3x, 128 x 64 0.9-1.2x.
     private def self.gemv_sme2_auto?(m : Int32, k : Int32) : Bool
       return true if k >= 1024
       m >= 64 && k >= 64 && m.to_i64 * k >= 16384
