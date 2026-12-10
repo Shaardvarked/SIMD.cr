@@ -8,6 +8,10 @@
 require "./core"
 
 {% if flag?(:x86_64) %}
+  require "./backends/x86/distances"
+  require "./backends/x86/sse2/distances"
+  require "./backends/x86/avx2/distances"
+  require "./backends/x86/avx512/distances"
   require "./backends/x86/linalg"
   require "./backends/x86/sse2/linalg"
   require "./backends/x86/avx2/linalg"
@@ -36,6 +40,14 @@ module SIMD::LinAlg
   # NEON's tier with SME for gemm (docs/PLAN.md D4, docs/TRIAGE.md P2-B2).
   # :nodoc:
   private TIER_NEON_SME = 6
+
+  # On x86, from this many columns gemv runs the distances' dot kernels (four
+  # or eight accumulators from 1 KiB) over the rows after the last four,
+  # where its own one-row kernels keep one accumulator. On CI's runners they
+  # ran 1.00-2.11x as fast at 128 columns, 1.14-4.48x from 256 to 4,096,
+  # 1.00-3.29x from 16 Ki to 64 Ki and 0.95-1.87x from 256 Ki; below 64 some
+  # read 0.6-0.95 (`docs/BENCHMARKS.md`).
+  private GEMV_X86_DOT_MIN = 128
 
   # Selects, once per call and by CPU alone, the kernel set an operation runs:
   # the best at or below `backend`'s tier whose features hold (docs/PLAN.md
@@ -324,6 +336,10 @@ module SIMD::LinAlg
       if tier == TIER_NEON && vec_k * 4 >= SIMD::ARM::NEONLinAlg::GEMV_WIDE_MIN_BYTES
         return gemv_f32_rows_wide(y_ptr, a_ptr, x_ptr, m, k, alpha, beta, tier, vec_k)
       end
+    {% elsif flag?(:x86_64) %}
+      if tier != TIER_SCALAR && (m & 3) != 0 && vec_k >= GEMV_X86_DOT_MIN
+        return gemv_f32_rows_wide(y_ptr, a_ptr, x_ptr, m, k, alpha, beta, tier, vec_k)
+      end
     {% end %}
     gemv_f32_rows(y_ptr, a_ptr, x_ptr, m, k, alpha, beta, tier, vec_k, false)
   end
@@ -362,11 +378,12 @@ module SIMD::LinAlg
   # gemv's rows: four at a time with the set's 4-row kernel, then one at a
   # time with its dot kernel, each over the first `vec_k` columns; scalar code
   # does the rest. A kernel given `vec_k == 0` (an explicit backend with `k`
-  # below one vector) returns at once and leaves `out4` zero. `wide` (NEON,
-  # from `GEMV_WIDE_MIN_BYTES` per row) takes the two-accumulator 4-row kernel
-  # and the distances' dot. It is positional: called with a named argument,
-  # this def compiled to a separate function that LLVM did not inline, so
-  # `wide` was no longer a constant in either copy.
+  # below one vector) returns at once and leaves `out4` zero. `wide` takes
+  # the distances' dot for the rows after the last four, and on NEON (from
+  # `GEMV_WIDE_MIN_BYTES` per row) the two-accumulator 4-row kernel. It is
+  # positional: called with a named argument, this def compiled to a separate
+  # function that LLVM did not inline, so `wide` was no longer a constant in
+  # either copy.
   @[AlwaysInline]
   private def self.gemv_f32_rows(y_ptr : Pointer(Float32), a_ptr : Pointer(Float32), x_ptr : Pointer(Float32), m : Int32, k : Int32, alpha : Float32, beta : Float32, tier : Int32, vec_k : Int64, wide : Bool) : Nil
     k_i64 = k.to_i64
@@ -439,12 +456,23 @@ module SIMD::LinAlg
       sum = 0.0_f32
       if tier != TIER_SCALAR
         {% if flag?(:x86_64) %}
-          sum = case tier
-                when TIER_AVX512_FMA then SIMD::X86::LinAlg.dot_f32_avx512_fma(ai, x_ptr, vec_k)
-                when TIER_AVX2_FMA   then SIMD::X86::LinAlg.dot_f32_avx2_fma(ai, x_ptr, vec_k)
-                when TIER_AVX2       then SIMD::X86::LinAlg.dot_f32_avx2(ai, x_ptr, vec_k)
-                when TIER_SSE2       then SIMD::X86::LinAlg.dot_f32_sse2(ai, x_ptr, vec_k)
-                else                      0.0_f32
+          sum = if wide
+                  n = vec_k.to_i32
+                  case tier
+                  when TIER_AVX512_FMA then SIMD::X86::Distances.dot_f32_avx512_fma(ai, x_ptr, n)
+                  when TIER_AVX2_FMA   then SIMD::X86::Distances.dot_f32_avx2_fma(ai, x_ptr, n)
+                  when TIER_AVX2       then SIMD::X86::Distances.dot_f32_avx2(ai, x_ptr, n)
+                  when TIER_SSE2       then SIMD::X86::Distances.dot_f32_sse2(ai, x_ptr, n)
+                  else                      0.0_f32
+                  end
+                else
+                  case tier
+                  when TIER_AVX512_FMA then SIMD::X86::LinAlg.dot_f32_avx512_fma(ai, x_ptr, vec_k)
+                  when TIER_AVX2_FMA   then SIMD::X86::LinAlg.dot_f32_avx2_fma(ai, x_ptr, vec_k)
+                  when TIER_AVX2       then SIMD::X86::LinAlg.dot_f32_avx2(ai, x_ptr, vec_k)
+                  when TIER_SSE2       then SIMD::X86::LinAlg.dot_f32_sse2(ai, x_ptr, vec_k)
+                  else                      0.0_f32
+                  end
                 end
         {% elsif flag?(:aarch64) %}
           if tier == TIER_NEON
@@ -462,8 +490,8 @@ module SIMD::LinAlg
     end
   end
 
-  # gemv's rows with NEON's two-accumulator 4-row kernel, out of line so that
-  # the inlined rows of shorter inputs keep the one-accumulator kernel's code.
+  # gemv's rows with `wide` set, out of line so that the inlined rows of
+  # other inputs keep the old kernels' code.
   @[NoInline]
   private def self.gemv_f32_rows_wide(y_ptr : Pointer(Float32), a_ptr : Pointer(Float32), x_ptr : Pointer(Float32), m : Int32, k : Int32, alpha : Float32, beta : Float32, tier : Int32, vec_k : Int64) : Nil
     gemv_f32_rows(y_ptr, a_ptr, x_ptr, m, k, alpha, beta, tier, vec_k, true)
@@ -501,6 +529,10 @@ module SIMD::LinAlg
     tier, vec_k = SIMD::CPU.trace? ? gemv_f64_select_traced(k, backend) : gemv_f64_select(k, backend) { }
     {% if flag?(:aarch64) %}
       if tier == TIER_NEON && vec_k * 8 >= SIMD::ARM::NEONLinAlg::GEMV_WIDE_MIN_BYTES
+        return gemv_f64_rows_wide(y_ptr, a_ptr, x_ptr, m, k, alpha, beta, tier, vec_k)
+      end
+    {% elsif flag?(:x86_64) %}
+      if tier != TIER_SCALAR && (m & 3) != 0 && vec_k >= GEMV_X86_DOT_MIN
         return gemv_f64_rows_wide(y_ptr, a_ptr, x_ptr, m, k, alpha, beta, tier, vec_k)
       end
     {% end %}
@@ -541,11 +573,12 @@ module SIMD::LinAlg
   # gemv's rows: four at a time with the set's 4-row kernel, then one at a
   # time with its dot kernel, each over the first `vec_k` columns; scalar code
   # does the rest. A kernel given `vec_k == 0` (an explicit backend with `k`
-  # below one vector) returns at once and leaves `out4` zero. `wide` (NEON,
-  # from `GEMV_WIDE_MIN_BYTES` per row) takes the two-accumulator 4-row kernel
-  # and the distances' dot. It is positional: called with a named argument,
-  # this def compiled to a separate function that LLVM did not inline, so
-  # `wide` was no longer a constant in either copy.
+  # below one vector) returns at once and leaves `out4` zero. `wide` takes
+  # the distances' dot for the rows after the last four, and on NEON (from
+  # `GEMV_WIDE_MIN_BYTES` per row) the two-accumulator 4-row kernel. It is
+  # positional: called with a named argument, this def compiled to a separate
+  # function that LLVM did not inline, so `wide` was no longer a constant in
+  # either copy.
   @[AlwaysInline]
   private def self.gemv_f64_rows(y_ptr : Pointer(Float64), a_ptr : Pointer(Float64), x_ptr : Pointer(Float64), m : Int32, k : Int32, alpha : Float64, beta : Float64, tier : Int32, vec_k : Int64, wide : Bool) : Nil
     k_i64 = k.to_i64
@@ -618,12 +651,23 @@ module SIMD::LinAlg
       sum = 0.0_f64
       if tier != TIER_SCALAR
         {% if flag?(:x86_64) %}
-          sum = case tier
-                when TIER_AVX512_FMA then SIMD::X86::LinAlg.dot_f64_avx512_fma(ai, x_ptr, vec_k)
-                when TIER_AVX2_FMA   then SIMD::X86::LinAlg.dot_f64_avx2_fma(ai, x_ptr, vec_k)
-                when TIER_AVX2       then SIMD::X86::LinAlg.dot_f64_avx2(ai, x_ptr, vec_k)
-                when TIER_SSE2       then SIMD::X86::LinAlg.dot_f64_sse2(ai, x_ptr, vec_k)
-                else                      0.0_f64
+          sum = if wide
+                  n = vec_k.to_i32
+                  case tier
+                  when TIER_AVX512_FMA then SIMD::X86::Distances.dot_f64_avx512_fma(ai, x_ptr, n)
+                  when TIER_AVX2_FMA   then SIMD::X86::Distances.dot_f64_avx2_fma(ai, x_ptr, n)
+                  when TIER_AVX2       then SIMD::X86::Distances.dot_f64_avx2(ai, x_ptr, n)
+                  when TIER_SSE2       then SIMD::X86::Distances.dot_f64_sse2(ai, x_ptr, n)
+                  else                      0.0_f64
+                  end
+                else
+                  case tier
+                  when TIER_AVX512_FMA then SIMD::X86::LinAlg.dot_f64_avx512_fma(ai, x_ptr, vec_k)
+                  when TIER_AVX2_FMA   then SIMD::X86::LinAlg.dot_f64_avx2_fma(ai, x_ptr, vec_k)
+                  when TIER_AVX2       then SIMD::X86::LinAlg.dot_f64_avx2(ai, x_ptr, vec_k)
+                  when TIER_SSE2       then SIMD::X86::LinAlg.dot_f64_sse2(ai, x_ptr, vec_k)
+                  else                      0.0_f64
+                  end
                 end
         {% elsif flag?(:aarch64) %}
           if tier == TIER_NEON
@@ -641,8 +685,8 @@ module SIMD::LinAlg
     end
   end
 
-  # gemv's rows with NEON's two-accumulator 4-row kernel, out of line so that
-  # the inlined rows of shorter inputs keep the one-accumulator kernel's code.
+  # gemv's rows with `wide` set, out of line so that the inlined rows of
+  # other inputs keep the old kernels' code.
   @[NoInline]
   private def self.gemv_f64_rows_wide(y_ptr : Pointer(Float64), a_ptr : Pointer(Float64), x_ptr : Pointer(Float64), m : Int32, k : Int32, alpha : Float64, beta : Float64, tier : Int32, vec_k : Int64) : Nil
     gemv_f64_rows(y_ptr, a_ptr, x_ptr, m, k, alpha, beta, tier, vec_k, true)

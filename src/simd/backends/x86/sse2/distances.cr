@@ -590,6 +590,7 @@ module SIMD::X86::Distances
     na = 0.0_f64
     nb = 0.0_f64
     if vec_limit > 0
+      big = len >= COSINE_WIDE_MIN ? (len & ~7).to_i64 : 0_i64
       vec_limit_i64 = vec_limit.to_i64
       dot_bits = 0_u64
       na_bits = 0_u64
@@ -599,6 +600,69 @@ module SIMD::X86::Distances
            xorpd %xmm1, %xmm1
            xorpd %xmm2, %xmm2
            xorq $3, $3
+           testq $7, $7
+           jz 5f
+           xorpd %xmm3, %xmm3
+           xorpd %xmm4, %xmm4
+           xorpd %xmm5, %xmm5
+           xorpd %xmm6, %xmm6
+           xorpd %xmm7, %xmm7
+           xorpd %xmm8, %xmm8
+           xorpd %xmm9, %xmm9
+           xorpd %xmm10, %xmm10
+           xorpd %xmm11, %xmm11
+           4:
+           cvtps2pd ($4, $3, 4), %xmm12
+           cvtps2pd ($5, $3, 4), %xmm13
+           movapd %xmm12, %xmm14
+           mulpd %xmm13, %xmm14
+           addpd %xmm14, %xmm0
+           mulpd %xmm12, %xmm12
+           addpd %xmm12, %xmm1
+           mulpd %xmm13, %xmm13
+           addpd %xmm13, %xmm2
+           cvtps2pd 8($4, $3, 4), %xmm12
+           cvtps2pd 8($5, $3, 4), %xmm13
+           movapd %xmm12, %xmm14
+           mulpd %xmm13, %xmm14
+           addpd %xmm14, %xmm3
+           mulpd %xmm12, %xmm12
+           addpd %xmm12, %xmm4
+           mulpd %xmm13, %xmm13
+           addpd %xmm13, %xmm5
+           cvtps2pd 16($4, $3, 4), %xmm12
+           cvtps2pd 16($5, $3, 4), %xmm13
+           movapd %xmm12, %xmm14
+           mulpd %xmm13, %xmm14
+           addpd %xmm14, %xmm6
+           mulpd %xmm12, %xmm12
+           addpd %xmm12, %xmm7
+           mulpd %xmm13, %xmm13
+           addpd %xmm13, %xmm8
+           cvtps2pd 24($4, $3, 4), %xmm12
+           cvtps2pd 24($5, $3, 4), %xmm13
+           movapd %xmm12, %xmm14
+           mulpd %xmm13, %xmm14
+           addpd %xmm14, %xmm9
+           mulpd %xmm12, %xmm12
+           addpd %xmm12, %xmm10
+           mulpd %xmm13, %xmm13
+           addpd %xmm13, %xmm11
+           addq $$8, $3
+           cmpq $7, $3
+           jb 4b
+           addpd %xmm3, %xmm0
+           addpd %xmm4, %xmm1
+           addpd %xmm5, %xmm2
+           addpd %xmm6, %xmm0
+           addpd %xmm7, %xmm1
+           addpd %xmm8, %xmm2
+           addpd %xmm9, %xmm0
+           addpd %xmm10, %xmm1
+           addpd %xmm11, %xmm2
+           5:
+           cmpq $6, $3
+           jae 2f
            1:
            movsd ($4, $3, 4), %xmm3
            cvtps2pd %xmm3, %xmm3
@@ -614,6 +678,7 @@ module SIMD::X86::Distances
            addq $$2, $3
            cmpq $6, $3
            jb 1b
+           2:
            movapd %xmm0, %xmm5
            unpckhpd %xmm5, %xmm5
            addsd %xmm5, %xmm0
@@ -627,8 +692,8 @@ module SIMD::X86::Distances
            addsd %xmm5, %xmm2
            movq %xmm2, $2"
               : "=&r"(dot_bits), "=&r"(na_bits), "=&r"(nb_bits), "=&r"(idx)
-              : "r"(a), "r"(b), "r"(vec_limit_i64)
-              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "cc", "memory" : "volatile")
+              : "r"(a), "r"(b), "r"(vec_limit_i64), "r"(big)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "cc", "memory" : "volatile")
       dot = dot_bits.unsafe_as(Float64)
       na = na_bits.unsafe_as(Float64)
       nb = nb_bits.unsafe_as(Float64)
@@ -651,6 +716,7 @@ module SIMD::X86::Distances
     na = 0.0_f64
     nb = 0.0_f64
     if vec_limit > 0
+      big = len >= COSINE_WIDE_MIN ? (len & ~7).to_i64 : 0_i64
       vec_limit_i64 = vec_limit.to_i64
       dot_bits = 0_u64
       na_bits = 0_u64
@@ -660,6 +726,69 @@ module SIMD::X86::Distances
            xorpd %xmm1, %xmm1
            xorpd %xmm2, %xmm2
            xorq $3, $3
+           testq $7, $7
+           jz 5f
+           xorpd %xmm3, %xmm3
+           xorpd %xmm4, %xmm4
+           xorpd %xmm5, %xmm5
+           xorpd %xmm6, %xmm6
+           xorpd %xmm7, %xmm7
+           xorpd %xmm8, %xmm8
+           xorpd %xmm9, %xmm9
+           xorpd %xmm10, %xmm10
+           xorpd %xmm11, %xmm11
+           4:
+           movupd ($4, $3, 8), %xmm12
+           movupd ($5, $3, 8), %xmm13
+           movapd %xmm12, %xmm14
+           mulpd %xmm13, %xmm14
+           addpd %xmm14, %xmm0
+           mulpd %xmm12, %xmm12
+           addpd %xmm12, %xmm1
+           mulpd %xmm13, %xmm13
+           addpd %xmm13, %xmm2
+           movupd 16($4, $3, 8), %xmm12
+           movupd 16($5, $3, 8), %xmm13
+           movapd %xmm12, %xmm14
+           mulpd %xmm13, %xmm14
+           addpd %xmm14, %xmm3
+           mulpd %xmm12, %xmm12
+           addpd %xmm12, %xmm4
+           mulpd %xmm13, %xmm13
+           addpd %xmm13, %xmm5
+           movupd 32($4, $3, 8), %xmm12
+           movupd 32($5, $3, 8), %xmm13
+           movapd %xmm12, %xmm14
+           mulpd %xmm13, %xmm14
+           addpd %xmm14, %xmm6
+           mulpd %xmm12, %xmm12
+           addpd %xmm12, %xmm7
+           mulpd %xmm13, %xmm13
+           addpd %xmm13, %xmm8
+           movupd 48($4, $3, 8), %xmm12
+           movupd 48($5, $3, 8), %xmm13
+           movapd %xmm12, %xmm14
+           mulpd %xmm13, %xmm14
+           addpd %xmm14, %xmm9
+           mulpd %xmm12, %xmm12
+           addpd %xmm12, %xmm10
+           mulpd %xmm13, %xmm13
+           addpd %xmm13, %xmm11
+           addq $$8, $3
+           cmpq $7, $3
+           jb 4b
+           addpd %xmm3, %xmm0
+           addpd %xmm4, %xmm1
+           addpd %xmm5, %xmm2
+           addpd %xmm6, %xmm0
+           addpd %xmm7, %xmm1
+           addpd %xmm8, %xmm2
+           addpd %xmm9, %xmm0
+           addpd %xmm10, %xmm1
+           addpd %xmm11, %xmm2
+           5:
+           cmpq $6, $3
+           jae 2f
            1:
            movupd ($4, $3, 8), %xmm3
            movupd ($5, $3, 8), %xmm4
@@ -673,6 +802,7 @@ module SIMD::X86::Distances
            addq $$2, $3
            cmpq $6, $3
            jb 1b
+           2:
            movapd %xmm0, %xmm5
            unpckhpd %xmm5, %xmm5
            addsd %xmm5, %xmm0
@@ -686,8 +816,8 @@ module SIMD::X86::Distances
            addsd %xmm5, %xmm2
            movq %xmm2, $2"
               : "=&r"(dot_bits), "=&r"(na_bits), "=&r"(nb_bits), "=&r"(idx)
-              : "r"(a), "r"(b), "r"(vec_limit_i64)
-              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "cc", "memory" : "volatile")
+              : "r"(a), "r"(b), "r"(vec_limit_i64), "r"(big)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "cc", "memory" : "volatile")
       dot = dot_bits.unsafe_as(Float64)
       na = na_bits.unsafe_as(Float64)
       nb = nb_bits.unsafe_as(Float64)

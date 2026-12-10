@@ -2429,6 +2429,87 @@ backends.
   lengths where both kernels run the same loop, the comparison read
   0.60-1.35.
 
+## x86-64 cosine: twelve accumulators, and gemv's last rows
+
+The SSE2 cosine kernels kept one accumulator for each of the three sums
+(`a·b`, `a·a`, `b·b`) and the AVX2 kernels, with and without FMA, two, so
+each add waited for the one before it, as NEON's did. From 128
+elements they now read four vectors of each input a step into twelve
+accumulators, add them into the kernel's own and finish with the old loop.
+gemv's one-row kernels, which run the rows after the last four (every row
+when m is below four), kept one accumulator; from 128 columns those rows
+now run the distances' dot kernels instead (four or eight accumulators from
+1 KiB, from the x86 dot and L2 section above).
+
+One job per runner timed the library kernels against the new ones in one
+process, alternating, best of five samples each (a scratch tool on
+`bench/x86-gemv-cos`, run 48661379678, eight jobs). A cell is the old time
+over the new, the lowest and highest across `Float32`, `Float64` and that
+CPU's jobs. `Auto` runs `avx512_fma` on the AVX-512 CPUs here and `avx2_fma`
+on Zen 3 and Coffee Lake; the other tiers run under explicit backends.
+
+Cosine, by length in elements:
+
+| CPU (jobs) | tier | 128 | 256 | 512 | 1,024 | 4,096 | 16,384 | 65,536 | 262,144 | 1,048,576 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zen 3 (EPYC 7763) (1) | avx2_fma | 0.99-1.61 | 1.12-1.83 | 1.19-1.97 | 1.27-2.08 | 1.02-2.14 | 1.02-2.17 | 1.01-2.16 | 0.99-1.99 | 1.00-1.93 |
+| Zen 3 (EPYC 7763) (1) | avx2 | 1.00-1.27 | 1.05-1.29 | 1.22-1.31 | 1.31-1.32 | 1.01-1.32 | 1.01-1.32 | 1.00-1.32 | 1.00-1.31 | 1.00-1.31 |
+| Zen 3 (EPYC 7763) (1) | sse2 | 1.10-1.38 | 1.14-1.61 | 1.17-1.72 | 1.18-1.77 | 1.19-1.78 | 1.19-1.83 | 1.19-1.71 | 1.19-1.72 | 1.19-1.71 |
+| Zen 5 (EPYC 9V45) (2) | avx2_fma | 1.21-1.43 | 1.27-1.44 | 1.30-1.41 | 1.33-1.41 | 1.32-1.40 | 1.34-1.39 | 1.14-1.39 | 1.01-1.38 | 1.05-1.36 |
+| Zen 5 (EPYC 9V45) (2) | avx2 | 0.99-1.10 | 0.99-1.12 | 1.00-1.14 | 1.00-1.15 | 1.03-1.16 | 1.00-1.16 | 1.01-1.17 | 1.00-1.39 | 1.00-1.17 |
+| Zen 5 (EPYC 9V45) (2) | sse2 | 1.03-1.14 | 1.06-1.18 | 1.08-1.21 | 1.09-1.19 | 1.09-1.24 | 1.10-1.24 | 1.11-1.28 | 1.10-1.24 | 1.10-1.22 |
+| Granite Rapids (Xeon 6975P-C) (2) | avx2_fma | 1.06-1.15 | 1.09-1.21 | 1.05-1.33 | 1.02-1.34 | 1.01-1.27 | 1.00-1.27 | 1.00-1.29 | 1.00-1.03 | 1.00-1.02 |
+| Granite Rapids (Xeon 6975P-C) (2) | avx2 | 0.97-1.18 | 1.04-1.22 | 1.01-1.20 | 1.01-1.22 | 1.03-1.22 | 1.10-1.22 | 1.10-1.22 | 1.00-1.15 | 1.00-1.08 |
+| Granite Rapids (Xeon 6975P-C) (2) | sse2 | 1.11-1.26 | 1.08-1.24 | 1.09-1.24 | 1.11-1.24 | 1.12-1.24 | 1.12-1.24 | 1.12-1.24 | 1.00-1.22 | 1.00-1.14 |
+| Ice Lake (Xeon 8370C) (1) | avx2_fma | 1.05-1.10 | 1.08-1.19 | 1.04-1.25 | 1.02-1.31 | 1.00-1.01 | 1.00-1.01 | 0.99-1.00 | 1.01-1.02 | 1.00-1.02 |
+| Ice Lake (Xeon 8370C) (1) | avx2 | 0.97-1.01 | 0.99-1.01 | 0.99-1.01 | 0.99-1.00 | 1.00-1.00 | 1.00-1.01 | 1.00-1.00 | 1.00-1.01 | 1.00-1.01 |
+| Ice Lake (Xeon 8370C) (1) | sse2 | 0.99-1.11 | 0.99-1.22 | 1.01-1.29 | 1.00-1.31 | 1.00-1.33 | 1.00-1.33 | 1.00-1.34 | 1.01-1.10 | 1.01-1.12 |
+| Coffee Lake (i7-8700B) (2) | avx2_fma | 1.06-1.39 | 1.06-1.20 | 0.98-2.82 | 1.02-1.41 | 0.94-1.08 | 1.01-1.33 | 1.00-1.09 | 1.03-1.23 | 0.89-1.13 |
+| Coffee Lake (i7-8700B) (2) | avx2 | 0.91-1.16 | 0.98-1.05 | 0.99-1.09 | 1.00-1.06 | 0.91-1.09 | 0.99-1.10 | 0.75-1.05 | 0.97-1.12 | 1.01-1.67 |
+| Coffee Lake (i7-8700B) (2) | sse2 | 1.04-1.20 | 1.03-1.50 | 1.03-1.31 | 1.03-1.30 | 1.02-1.29 | 1.00-1.23 | 1.09-1.18 | 1.05-1.23 | 1.01-1.26 |
+
+gemv's rows after the last four, by columns (the distances' dot against
+gemv's one-row dot):
+
+| CPU (jobs) | tier | 128 | 256 | 512 | 1,024 | 4,096 | 16,384 | 65,536 | 262,144 | 1,048,576 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zen 3 (EPYC 7763) (1) | avx2_fma | 1.59-1.94 | 1.95-2.15 | 2.13-2.50 | 2.85-3.36 | 1.93-3.67 | 1.98-1.99 | 1.19-1.95 | 1.18-1.20 | 1.19-1.19 |
+| Zen 3 (EPYC 7763) (1) | avx2 | 1.09-1.57 | 1.50-1.59 | 1.52-2.18 | 2.09-2.55 | 1.47-2.73 | 1.49-1.49 | 1.00-1.36 | 1.00-1.00 | 1.00-1.00 |
+| Zen 3 (EPYC 7763) (1) | sse2 | 1.40-1.58 | 1.47-2.09 | 2.05-2.50 | 2.47-2.75 | 2.63-2.82 | 2.67-2.68 | 1.73-2.51 | 1.72-1.77 | 1.67-1.77 |
+| Zen 5 (EPYC 9V45) (2) | avx512_fma | 1.00-1.04 | 1.21-1.46 | 1.59-1.87 | 2.20-2.35 | 1.37-3.23 | 1.42-1.47 | 1.15-1.92 | 0.96-1.03 | 0.99-1.08 |
+| Zen 5 (EPYC 9V45) (2) | avx2_fma | 1.34-1.52 | 1.70-2.27 | 2.29-2.52 | 2.65-2.97 | 3.58-3.67 | 2.92-2.95 | 2.26-3.29 | 1.55-1.87 | 1.53-1.74 |
+| Zen 5 (EPYC 9V45) (2) | avx2 | 1.02-1.06 | 1.14-1.21 | 1.24-1.39 | 1.39-1.57 | 1.67-1.80 | 1.66-1.72 | 1.10-1.76 | 0.99-1.01 | 1.01-1.05 |
+| Zen 5 (EPYC 9V45) (2) | sse2 | 1.17-1.26 | 1.31-1.40 | 1.43-1.63 | 1.64-1.82 | 1.88-1.93 | 1.95-1.98 | 1.86-1.99 | 1.63-1.64 | 1.50-1.58 |
+| Granite Rapids (Xeon 6975P-C) (2) | avx512_fma | 1.28-1.30 | 1.38-1.58 | 1.55-2.13 | 2.00-2.28 | 1.42-2.86 | 1.50-1.53 | 1.54-1.55 | 1.00-1.03 | 1.00-1.00 |
+| Granite Rapids (Xeon 6975P-C) (2) | avx2_fma | 1.69-1.79 | 2.06-2.43 | 2.36-3.22 | 3.26-3.88 | 2.43-4.48 | 2.48-2.54 | 2.55-2.56 | 1.00-1.40 | 1.00-1.00 |
+| Granite Rapids (Xeon 6975P-C) (2) | avx2 | 1.05-1.17 | 1.14-1.51 | 1.29-1.48 | 1.47-1.66 | 1.26-1.78 | 1.27-1.29 | 1.27-1.29 | 1.00-1.17 | 1.00-1.00 |
+| Granite Rapids (Xeon 6975P-C) (2) | sse2 | 1.15-1.81 | 1.61-1.92 | 1.77-2.11 | 2.11-2.32 | 1.60-2.49 | 1.43-1.44 | 1.44-1.45 | 1.00-1.41 | 1.00-1.00 |
+| Ice Lake (Xeon 8370C) (1) | avx512_fma | 1.07-1.07 | 1.21-1.26 | 1.30-1.42 | 1.31-1.43 | 1.37-1.72 | 1.40-1.41 | 1.08-1.43 | 1.00-1.00 | 1.00-1.00 |
+| Ice Lake (Xeon 8370C) (1) | avx2_fma | 1.34-1.62 | 1.56-2.08 | 2.00-2.45 | 2.39-3.15 | 1.75-3.46 | 1.79-1.81 | 1.55-1.82 | 0.99-1.00 | 1.00-1.00 |
+| Ice Lake (Xeon 8370C) (1) | avx2 | 1.18-1.53 | 1.58-1.84 | 1.72-2.36 | 2.28-3.00 | 1.85-3.29 | 1.88-1.88 | 1.88-1.88 | 1.00-1.00 | 0.99-1.00 |
+| Ice Lake (Xeon 8370C) (1) | sse2 | 1.39-2.11 | 1.94-2.57 | 2.45-3.27 | 3.17-3.58 | 1.93-3.71 | 1.94-1.95 | 1.93-1.93 | 1.14-1.15 | 1.14-1.15 |
+| Coffee Lake (i7-8700B) (2) | avx2_fma | 1.04-1.63 | 1.41-1.89 | 1.73-2.63 | 2.54-3.26 | 1.68-3.18 | 1.26-1.67 | 1.03-1.16 | 1.01-1.19 | 0.96-1.12 |
+| Coffee Lake (i7-8700B) (2) | avx2 | 1.15-1.69 | 1.27-1.90 | 1.64-2.43 | 2.18-2.79 | 1.61-2.97 | 1.26-1.59 | 1.07-1.25 | 0.95-1.18 | 0.99-1.15 |
+| Coffee Lake (i7-8700B) (2) | sse2 | 1.66-2.06 | 1.85-2.68 | 2.09-3.00 | 2.11-3.21 | 1.58-3.26 | 1.55-1.86 | 1.35-1.65 | 1.26-1.52 | 1.07-1.29 |
+
+- **Cosine below 128 elements:** the twelve-accumulator loops lost up to
+  33% at 8 to 100 elements (SSE2 `Float64` at 8 on Coffee Lake read 0.67),
+  so the old loops run there.
+- **AVX-512 cosine keeps its loop:** twelve accumulators read 0.92-1.03
+  for `Float32` and 0.83-1.31 for `Float64` from 128 elements, and 24 read
+  0.82-1.29; both lost up to 24% from 32 to 256 elements.
+- **gemv's 4-row kernels are unchanged on x86:** two accumulators per row
+  ran 1.13-1.58x as fast with AVX2 and FMA (0.79-1.48x on Coffee Lake),
+  and 1.00-1.49x with AVX-512, at 4 x 256 to 4 x 1,024, where A stays in
+  L1; from 64 x 256 they read 0.86-1.16 on every tier (0.79-1.52 on Coffee
+  Lake). On the M5 Pro the same
+  change still gained 1.3-1.5x at 256 x 1,024.
+- **gemv's last rows below 128 columns:** old over new was 0.60-2.03 from
+  8 to 100 columns, lowest with AVX2 on Coffee Lake at 8 and 16 (0.60-0.69),
+  so the one-row kernels run there.
+- **Coffee Lake:** its two jobs varied most, as before: for AVX2 and FMA
+  `Float32` cosine at 512 elements one read 0.98 and the other 2.82.
+
 ## x86-64 `Auto` routing: byte dots and sparse-lane graphs (`tools/bench_auto_routing.cr`)
 
 Measured on GitHub's `ubuntu-latest` runners through `.github/workflows/bench.yml`

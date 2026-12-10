@@ -539,10 +539,10 @@ describe SIMD::LinAlg do
 
                     # GEMV f32 and f64 at start and end boundaries; k = 3 is
                     # below one Float32 vector, where explicit backends call
-                    # their kernels with no full vector, and k = 103 runs
-                    # NEON's two-accumulator 4-row loop, its 16-byte step and
-                    # the eight-accumulator dot on the fifth row.
-                    [{5, 3}, {5, 17}, {7, 33}, {5, 103}].each do |m, k|
+                    # their kernels with no full vector, and k = 135 runs
+                    # NEON's two-accumulator 4-row loop and its 16-byte step,
+                    # and on every set the distances' dot on the fifth row.
+                    [{5, 3}, {5, 17}, {7, 33}, {5, 135}].each do |m, k|
                       # f32
                       y_s = Slice(Float32).new(y_start.as(Float32*), m)
                       a_s = Slice(Float32).new(a_start.as(Float32*), m * k)
