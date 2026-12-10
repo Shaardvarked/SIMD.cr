@@ -59,6 +59,16 @@ module SIMD::ARM::NEONLinAlg
   # GEMV: 4-row-at-a-time micro-kernels (reuses loaded x across 4 rows of A)
   # =========================================================================
 
+  # gemv runs the two-accumulator 4-row kernels from this many bytes of each
+  # row (`SIMD::LinAlg.gemv_f32` and `gemv_f64`), and the rows after the last
+  # four on `NEONDistances`' eight-accumulator dot kernels. With one
+  # accumulator per row each `fmla` waited for the one before it into the
+  # same register. On the M5 Pro gemv ran 1.0-2.0x as fast from 384 bytes per
+  # row with up to 8 MiB of A, 0.9-1.3x on larger A, and 1.6-4.6x with fewer
+  # than four rows; at 256 bytes per row or less two accumulators per row
+  # gained nothing (`docs/BENCHMARKS.md`).
+  GEMV_WIDE_MIN_BYTES = 384
+
   def self.gemv4_f32_neon(
     a0 : Pointer(Float32),
     a1 : Pointer(Float32),
@@ -106,6 +116,85 @@ module SIMD::ARM::NEONLinAlg
             : "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory" : "volatile")
   end
 
+  # `gemv4_f32_neon` with 32 bytes of each row a step into two accumulators
+  # per row, then at most one 16-byte step. `vec_limit_elems` must be a
+  # multiple of 4.
+  def self.gemv4_f32_neon_wide(
+    a0 : Pointer(Float32),
+    a1 : Pointer(Float32),
+    a2 : Pointer(Float32),
+    a3 : Pointer(Float32),
+    x : Pointer(Float32),
+    vec_limit_elems : Int64,
+    out_ptr : Pointer(Float32),
+  ) : Nil
+    vec_limit = vec_limit_elems * 4_i64
+    big = vec_limit & ~31_i64
+    off = 0_i64
+    asm("mov $0, #0
+         movi v0.4s, #0
+         movi v1.4s, #0
+         movi v2.4s, #0
+         movi v3.4s, #0
+         movi v16.4s, #0
+         movi v17.4s, #0
+         movi v18.4s, #0
+         movi v19.4s, #0
+         1:
+         add x9, $5, $0
+         ldp q4, q5, [x9]
+         add x10, $1, $0
+         ldp q28, q29, [x10]
+         fmla v0.4s, v28.4s, v4.4s
+         fmla v16.4s, v29.4s, v5.4s
+         add x10, $2, $0
+         ldp q28, q29, [x10]
+         fmla v1.4s, v28.4s, v4.4s
+         fmla v17.4s, v29.4s, v5.4s
+         add x10, $3, $0
+         ldp q28, q29, [x10]
+         fmla v2.4s, v28.4s, v4.4s
+         fmla v18.4s, v29.4s, v5.4s
+         add x10, $4, $0
+         ldp q28, q29, [x10]
+         fmla v3.4s, v28.4s, v4.4s
+         fmla v19.4s, v29.4s, v5.4s
+         add $0, $0, #32
+         cmp $0, $8
+         b.lo 1b
+         fadd v0.4s, v0.4s, v16.4s
+         fadd v1.4s, v1.4s, v17.4s
+         fadd v2.4s, v2.4s, v18.4s
+         fadd v3.4s, v3.4s, v19.4s
+         cmp $0, $6
+         b.hs 2f
+         ldr q4, [$5, $0]
+         ldr q5, [$1, $0]
+         fmla v0.4s, v5.4s, v4.4s
+         ldr q5, [$2, $0]
+         fmla v1.4s, v5.4s, v4.4s
+         ldr q5, [$3, $0]
+         fmla v2.4s, v5.4s, v4.4s
+         ldr q5, [$4, $0]
+         fmla v3.4s, v5.4s, v4.4s
+         2:
+         faddp v0.4s, v0.4s, v0.4s
+         faddp s0, v0.2s
+         str s0, [$7, #0]
+         faddp v1.4s, v1.4s, v1.4s
+         faddp s1, v1.2s
+         str s1, [$7, #4]
+         faddp v2.4s, v2.4s, v2.4s
+         faddp s2, v2.2s
+         str s2, [$7, #8]
+         faddp v3.4s, v3.4s, v3.4s
+         faddp s3, v3.2s
+         str s3, [$7, #12]"
+            : "=&r"(off)
+            : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr), "r"(big)
+            : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v16", "v17", "v18", "v19", "v28", "v29", "cc", "memory" : "volatile")
+  end
+
   def self.gemv4_f64_neon(
     a0 : Pointer(Float64),
     a1 : Pointer(Float64),
@@ -147,6 +236,81 @@ module SIMD::ARM::NEONLinAlg
             : "=&r"(off)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory" : "volatile")
+  end
+
+  # `gemv4_f64_neon` with 32 bytes of each row a step into two accumulators
+  # per row, then at most one 16-byte step. `vec_limit_elems` must be a
+  # multiple of 2.
+  def self.gemv4_f64_neon_wide(
+    a0 : Pointer(Float64),
+    a1 : Pointer(Float64),
+    a2 : Pointer(Float64),
+    a3 : Pointer(Float64),
+    x : Pointer(Float64),
+    vec_limit_elems : Int64,
+    out_ptr : Pointer(Float64),
+  ) : Nil
+    vec_limit = vec_limit_elems * 8_i64
+    big = vec_limit & ~31_i64
+    off = 0_i64
+    asm("mov $0, #0
+         movi v0.2d, #0
+         movi v1.2d, #0
+         movi v2.2d, #0
+         movi v3.2d, #0
+         movi v16.2d, #0
+         movi v17.2d, #0
+         movi v18.2d, #0
+         movi v19.2d, #0
+         1:
+         add x9, $5, $0
+         ldp q4, q5, [x9]
+         add x10, $1, $0
+         ldp q28, q29, [x10]
+         fmla v0.2d, v28.2d, v4.2d
+         fmla v16.2d, v29.2d, v5.2d
+         add x10, $2, $0
+         ldp q28, q29, [x10]
+         fmla v1.2d, v28.2d, v4.2d
+         fmla v17.2d, v29.2d, v5.2d
+         add x10, $3, $0
+         ldp q28, q29, [x10]
+         fmla v2.2d, v28.2d, v4.2d
+         fmla v18.2d, v29.2d, v5.2d
+         add x10, $4, $0
+         ldp q28, q29, [x10]
+         fmla v3.2d, v28.2d, v4.2d
+         fmla v19.2d, v29.2d, v5.2d
+         add $0, $0, #32
+         cmp $0, $8
+         b.lo 1b
+         fadd v0.2d, v0.2d, v16.2d
+         fadd v1.2d, v1.2d, v17.2d
+         fadd v2.2d, v2.2d, v18.2d
+         fadd v3.2d, v3.2d, v19.2d
+         cmp $0, $6
+         b.hs 2f
+         ldr q4, [$5, $0]
+         ldr q5, [$1, $0]
+         fmla v0.2d, v5.2d, v4.2d
+         ldr q5, [$2, $0]
+         fmla v1.2d, v5.2d, v4.2d
+         ldr q5, [$3, $0]
+         fmla v2.2d, v5.2d, v4.2d
+         ldr q5, [$4, $0]
+         fmla v3.2d, v5.2d, v4.2d
+         2:
+         faddp d0, v0.2d
+         str d0, [$7, #0]
+         faddp d1, v1.2d
+         str d1, [$7, #8]
+         faddp d2, v2.2d
+         str d2, [$7, #16]
+         faddp d3, v3.2d
+         str d3, [$7, #24]"
+            : "=&r"(off)
+            : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr), "r"(big)
+            : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v16", "v17", "v18", "v19", "v28", "v29", "cc", "memory" : "volatile")
   end
 
   # =========================================================================

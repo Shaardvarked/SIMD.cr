@@ -2254,6 +2254,65 @@ with `Auto`, best of five samples; `x` is the old time over the new, so above
   elements but slower below 768, and needed a step that is not a power of
   two.
 
+## NEON gemv: two accumulators per row (`tools/bench_gemv_float.cr`)
+
+`LinAlg.gemv_f32` and `gemv_f64` run a 4-row kernel over each group of four
+rows and a one-row dot kernel over the rest. On NEON both kept one `fmla`
+accumulator per row, 16 bytes a step, so each `fmla` waited for the one
+before it into the same register. From 384 bytes per row (96 Float32 or 48
+Float64 columns) gemv now runs a 4-row kernel that reads 32 bytes of each row
+a step into two accumulators per row, and the rows after the last four run
+`NEONDistances`' eight-accumulator dot kernels. Below 384 bytes it runs the
+old kernels.
+
+Measured on the M5 Pro in four runs at a load average of about 8 (Homebrew
+Crystal 1.22.1, LLVM 23.1.4, `--release`). Each run ran the tool built at the
+parent commit and at this one in turn. `ns` is the old time per call with
+`Auto`, best of five samples; `x` is the old time over the new, so above 1 is
+faster:
+
+| m x k | `gemv_f32` ns | x | `gemv_f64` ns | x |
+| --- | ---: | ---: | ---: | ---: |
+| 1 x 16 | 4.6-4.8 | 0.92-0.99 | 5.3-5.4 | 0.89-0.97 |
+| 1 x 1,024 | 140-149 | 3.17-3.42 | 351-405 | 4.10-4.37 |
+| 3 x 96 | 24.2-28.1 | 1.56-1.81 | 45.5-52.5 | 1.74-1.97 |
+| 3 x 4,096 | 2,293-2,410 | 4.52-4.62 | 4,842-5,010 | 4.31-4.60 |
+| 4 x 16 | 5.2-5.4 | 0.92-0.99 | 6.1-6.8 | 0.93-1.05 |
+| 4 x 64 | 9.8-9.9 | 0.99-1.02 | 18.4-19.2 | 1.12-1.18 |
+| 4 x 96 | 15.0-15.2 | 1.11-1.14 | 31.8-32.9 | 1.30-1.32 |
+| 4 x 256 | 42.3-44.0 | 1.35-1.41 | 89.4-95.8 | 1.50-1.62 |
+| 4 x 1,024 | 203-227 | 1.78-1.96 | 429-437 | 1.86-1.94 |
+| 16 x 16 | 10.7-11.2 | 0.93-1.00 | 16.5-17.0 | 0.99-1.01 |
+| 64 x 64 | 127-131 | 0.98-1.02 | 267-277 | 1.20-1.25 |
+| 64 x 128 | 268-271 | 1.18-1.21 | 625-662 | 1.41-1.51 |
+| 64 x 512 | 1,402-1,491 | 1.50-1.61 | 3,264-3,404 | 1.32-1.41 |
+| 256 x 256 | 2,580-2,648 | 1.10-1.15 | 6,026-6,568 | 1.21-1.36 |
+| 256 x 1,024 | 13,429-14,689 | 1.31-1.48 | 28,455-31,796 | 1.31-1.53 |
+| 1,024 x 1,024 | 55,963-66,835 | 1.17-1.36 | 127,717-139,818 | 1.01-1.27 |
+| 1,024 x 4,096 | 285,932-344,742 | 0.97-1.27 | 556,814-667,375 | 0.93-1.18 |
+| 4,096 x 4,096 | 1,489,292-1,620,320 | 1.02-1.27 | 2,482,903-2,716,375 | 1.04-1.19 |
+
+- **Gains:** with fewer than four rows, 1.6-2.0x at 96 columns and
+  3.2-4.6x at 1,024 and 4,096, where the old dot kernel ran one
+  accumulator. From four rows and 384 bytes per row, 1.0-2.0x while A is
+  at most 8 MiB, and 0.9-1.3x on the 16 to 128 MiB matrices, which stream
+  from memory and varied most between runs.
+- **Below 384 bytes per row:** the kernels are the parent's, and the calls
+  read 0.89-1.05. A build of the parent that only moved code (it also
+  called `axpy_f32` once) read medians of 0.95-1.08 against the parent on
+  short shapes in the same session.
+- **The floor:** with the new kernels from 256 bytes per row, 4 x 64
+  Float32 and 4 x 32 Float64 read 0.93-0.97, so the floor is 384 bytes.
+- **Keeping the short path's code:** with the choice made inside the 4-row
+  kernel (a `cbz` past the new loop) or in the row loop, shapes that never
+  ran the new loop got slower: 16 x 16 Float32 read 0.71-0.86. With the new
+  kernel called out of line from the row loop, the disassembly showed the
+  loop's values kept on the stack. `gemv_*` now picks a copy of the row
+  loop once per call, and the new copy is out of line. Passing that choice
+  as a named argument also cost: Crystal compiled the `@[AlwaysInline]` row
+  loop with a named argument as a separate function, which LLVM did not
+  inline.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2
