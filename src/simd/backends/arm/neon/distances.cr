@@ -112,6 +112,14 @@ end
 # AArch64 NEON Float32 and Float64 distance kernels.
 #
 # Only AAPCS64 caller-saved v0-v7 and v16-v31 are used, never v8-v15.
+#
+# The dot and L2 kernels read 128 bytes of each input a step into eight
+# accumulators while that many remain, add the eight into two, and finish
+# with the 32-byte two-accumulator loop. With two accumulators alone, each
+# `fmla` waits for the one before it into the same register: on the M5 Pro
+# the eight ran 1.2-1.7x as fast at 256 elements, 1.8-2.6x from 1,024 to
+# 16,384 and 1.35-1.9x on longer inputs (`docs/BENCHMARKS.md`). Inputs under
+# 128 bytes skip the loop with one `cbz`.
 module SIMD::ARM::NEONDistances
   def self.dot_f32_neon(a : Pointer(Float32), b : Pointer(Float32), len : Int32) : Float32
     vec_limit = len & ~3
@@ -119,11 +127,48 @@ module SIMD::ARM::NEONDistances
     if vec_limit > 0
       main_bytes = (len & ~7).to_u64 << 2
       vec_bytes = vec_limit.to_u64 << 2
+      big_bytes = (len & ~31).to_u64 << 2
       bits = 0_u32
       off = 0_u64
       asm("movi v0.4s, #0
            movi v1.4s, #0
            mov $1, #0
+           cbz $6, 5f
+           movi v16.4s, #0
+           movi v17.4s, #0
+           movi v24.4s, #0
+           movi v25.4s, #0
+           movi v26.4s, #0
+           movi v27.4s, #0
+           4:
+           add x9, $2, $1
+           add x10, $3, $1
+           ldp q2, q3, [x9]
+           ldp q18, q19, [x9, #32]
+           ldp q4, q5, [x10]
+           ldp q20, q21, [x10, #32]
+           fmla v0.4s, v2.4s, v4.4s
+           fmla v1.4s, v3.4s, v5.4s
+           fmla v16.4s, v18.4s, v20.4s
+           fmla v17.4s, v19.4s, v21.4s
+           ldp q2, q3, [x9, #64]
+           ldp q18, q19, [x9, #96]
+           ldp q4, q5, [x10, #64]
+           ldp q20, q21, [x10, #96]
+           fmla v24.4s, v2.4s, v4.4s
+           fmla v25.4s, v3.4s, v5.4s
+           fmla v26.4s, v18.4s, v20.4s
+           fmla v27.4s, v19.4s, v21.4s
+           add $1, $1, #128
+           cmp $1, $6
+           b.lo 4b
+           fadd v0.4s, v0.4s, v16.4s
+           fadd v1.4s, v1.4s, v17.4s
+           fadd v24.4s, v24.4s, v26.4s
+           fadd v25.4s, v25.4s, v27.4s
+           fadd v0.4s, v0.4s, v24.4s
+           fadd v1.4s, v1.4s, v25.4s
+           5:
            cmp $1, $4
            b.hs 2f
            1:
@@ -148,8 +193,8 @@ module SIMD::ARM::NEONDistances
            faddp s0, v0.2s
            fmov ${0:w}, s0"
               : "=&r"(bits), "=&r"(off)
-              : "r"(a), "r"(b), "r"(main_bytes), "r"(vec_bytes)
-              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory" : "volatile")
+              : "r"(a), "r"(b), "r"(main_bytes), "r"(vec_bytes), "r"(big_bytes)
+              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v16", "v17", "v18", "v19", "v20", "v21", "v24", "v25", "v26", "v27", "cc", "memory" : "volatile")
       acc = bits.unsafe_as(Float32)
     end
     i = vec_limit
@@ -166,11 +211,48 @@ module SIMD::ARM::NEONDistances
     if vec_limit > 0
       main_bytes = (len & ~3).to_u64 << 3
       vec_bytes = vec_limit.to_u64 << 3
+      big_bytes = (len & ~15).to_u64 << 3
       bits = 0_u64
       off = 0_u64
       asm("movi v0.2d, #0
            movi v1.2d, #0
            mov $1, #0
+           cbz $6, 5f
+           movi v16.2d, #0
+           movi v17.2d, #0
+           movi v24.2d, #0
+           movi v25.2d, #0
+           movi v26.2d, #0
+           movi v27.2d, #0
+           4:
+           add x9, $2, $1
+           add x10, $3, $1
+           ldp q2, q3, [x9]
+           ldp q18, q19, [x9, #32]
+           ldp q4, q5, [x10]
+           ldp q20, q21, [x10, #32]
+           fmla v0.2d, v2.2d, v4.2d
+           fmla v1.2d, v3.2d, v5.2d
+           fmla v16.2d, v18.2d, v20.2d
+           fmla v17.2d, v19.2d, v21.2d
+           ldp q2, q3, [x9, #64]
+           ldp q18, q19, [x9, #96]
+           ldp q4, q5, [x10, #64]
+           ldp q20, q21, [x10, #96]
+           fmla v24.2d, v2.2d, v4.2d
+           fmla v25.2d, v3.2d, v5.2d
+           fmla v26.2d, v18.2d, v20.2d
+           fmla v27.2d, v19.2d, v21.2d
+           add $1, $1, #128
+           cmp $1, $6
+           b.lo 4b
+           fadd v0.2d, v0.2d, v16.2d
+           fadd v1.2d, v1.2d, v17.2d
+           fadd v24.2d, v24.2d, v26.2d
+           fadd v25.2d, v25.2d, v27.2d
+           fadd v0.2d, v0.2d, v24.2d
+           fadd v1.2d, v1.2d, v25.2d
+           5:
            cmp $1, $4
            b.hs 2f
            1:
@@ -194,8 +276,8 @@ module SIMD::ARM::NEONDistances
            faddp d0, v0.2d
            fmov $0, d0"
               : "=&r"(bits), "=&r"(off)
-              : "r"(a), "r"(b), "r"(main_bytes), "r"(vec_bytes)
-              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory" : "volatile")
+              : "r"(a), "r"(b), "r"(main_bytes), "r"(vec_bytes), "r"(big_bytes)
+              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v16", "v17", "v18", "v19", "v20", "v21", "v24", "v25", "v26", "v27", "cc", "memory" : "volatile")
       acc = bits.unsafe_as(Float64)
     end
     i = vec_limit
@@ -212,11 +294,56 @@ module SIMD::ARM::NEONDistances
     if vec_limit > 0
       main_bytes = (len & ~7).to_u64 << 2
       vec_bytes = vec_limit.to_u64 << 2
+      big_bytes = (len & ~31).to_u64 << 2
       bits = 0_u32
       off = 0_u64
       asm("movi v0.4s, #0
            movi v1.4s, #0
            mov $1, #0
+           cbz $6, 5f
+           movi v16.4s, #0
+           movi v17.4s, #0
+           movi v24.4s, #0
+           movi v25.4s, #0
+           movi v26.4s, #0
+           movi v27.4s, #0
+           4:
+           add x9, $2, $1
+           add x10, $3, $1
+           ldp q2, q3, [x9]
+           ldp q18, q19, [x9, #32]
+           ldp q4, q5, [x10]
+           ldp q20, q21, [x10, #32]
+           fsub v2.4s, v2.4s, v4.4s
+           fsub v3.4s, v3.4s, v5.4s
+           fsub v18.4s, v18.4s, v20.4s
+           fsub v19.4s, v19.4s, v21.4s
+           fmla v0.4s, v2.4s, v2.4s
+           fmla v1.4s, v3.4s, v3.4s
+           fmla v16.4s, v18.4s, v18.4s
+           fmla v17.4s, v19.4s, v19.4s
+           ldp q2, q3, [x9, #64]
+           ldp q18, q19, [x9, #96]
+           ldp q4, q5, [x10, #64]
+           ldp q20, q21, [x10, #96]
+           fsub v2.4s, v2.4s, v4.4s
+           fsub v3.4s, v3.4s, v5.4s
+           fsub v18.4s, v18.4s, v20.4s
+           fsub v19.4s, v19.4s, v21.4s
+           fmla v24.4s, v2.4s, v2.4s
+           fmla v25.4s, v3.4s, v3.4s
+           fmla v26.4s, v18.4s, v18.4s
+           fmla v27.4s, v19.4s, v19.4s
+           add $1, $1, #128
+           cmp $1, $6
+           b.lo 4b
+           fadd v0.4s, v0.4s, v16.4s
+           fadd v1.4s, v1.4s, v17.4s
+           fadd v24.4s, v24.4s, v26.4s
+           fadd v25.4s, v25.4s, v27.4s
+           fadd v0.4s, v0.4s, v24.4s
+           fadd v1.4s, v1.4s, v25.4s
+           5:
            cmp $1, $4
            b.hs 2f
            1:
@@ -244,8 +371,8 @@ module SIMD::ARM::NEONDistances
            faddp s0, v0.2s
            fmov ${0:w}, s0"
               : "=&r"(bits), "=&r"(off)
-              : "r"(a), "r"(b), "r"(main_bytes), "r"(vec_bytes)
-              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory" : "volatile")
+              : "r"(a), "r"(b), "r"(main_bytes), "r"(vec_bytes), "r"(big_bytes)
+              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v16", "v17", "v18", "v19", "v20", "v21", "v24", "v25", "v26", "v27", "cc", "memory" : "volatile")
       acc = bits.unsafe_as(Float32)
     end
     i = vec_limit
@@ -263,11 +390,56 @@ module SIMD::ARM::NEONDistances
     if vec_limit > 0
       main_bytes = (len & ~3).to_u64 << 3
       vec_bytes = vec_limit.to_u64 << 3
+      big_bytes = (len & ~15).to_u64 << 3
       bits = 0_u64
       off = 0_u64
       asm("movi v0.2d, #0
            movi v1.2d, #0
            mov $1, #0
+           cbz $6, 5f
+           movi v16.2d, #0
+           movi v17.2d, #0
+           movi v24.2d, #0
+           movi v25.2d, #0
+           movi v26.2d, #0
+           movi v27.2d, #0
+           4:
+           add x9, $2, $1
+           add x10, $3, $1
+           ldp q2, q3, [x9]
+           ldp q18, q19, [x9, #32]
+           ldp q4, q5, [x10]
+           ldp q20, q21, [x10, #32]
+           fsub v2.2d, v2.2d, v4.2d
+           fsub v3.2d, v3.2d, v5.2d
+           fsub v18.2d, v18.2d, v20.2d
+           fsub v19.2d, v19.2d, v21.2d
+           fmla v0.2d, v2.2d, v2.2d
+           fmla v1.2d, v3.2d, v3.2d
+           fmla v16.2d, v18.2d, v18.2d
+           fmla v17.2d, v19.2d, v19.2d
+           ldp q2, q3, [x9, #64]
+           ldp q18, q19, [x9, #96]
+           ldp q4, q5, [x10, #64]
+           ldp q20, q21, [x10, #96]
+           fsub v2.2d, v2.2d, v4.2d
+           fsub v3.2d, v3.2d, v5.2d
+           fsub v18.2d, v18.2d, v20.2d
+           fsub v19.2d, v19.2d, v21.2d
+           fmla v24.2d, v2.2d, v2.2d
+           fmla v25.2d, v3.2d, v3.2d
+           fmla v26.2d, v18.2d, v18.2d
+           fmla v27.2d, v19.2d, v19.2d
+           add $1, $1, #128
+           cmp $1, $6
+           b.lo 4b
+           fadd v0.2d, v0.2d, v16.2d
+           fadd v1.2d, v1.2d, v17.2d
+           fadd v24.2d, v24.2d, v26.2d
+           fadd v25.2d, v25.2d, v27.2d
+           fadd v0.2d, v0.2d, v24.2d
+           fadd v1.2d, v1.2d, v25.2d
+           5:
            cmp $1, $4
            b.hs 2f
            1:
@@ -294,8 +466,8 @@ module SIMD::ARM::NEONDistances
            faddp d0, v0.2d
            fmov $0, d0"
               : "=&r"(bits), "=&r"(off)
-              : "r"(a), "r"(b), "r"(main_bytes), "r"(vec_bytes)
-              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory" : "volatile")
+              : "r"(a), "r"(b), "r"(main_bytes), "r"(vec_bytes), "r"(big_bytes)
+              : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v16", "v17", "v18", "v19", "v20", "v21", "v24", "v25", "v26", "v27", "cc", "memory" : "volatile")
       acc = bits.unsafe_as(Float64)
     end
     i = vec_limit

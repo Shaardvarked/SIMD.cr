@@ -351,16 +351,20 @@ The N2 ranges span its five jobs.
 The baseline is a plain `while` loop over the same buffers, written so LLVM is
 free to vectorize it (no virtual dispatch, no bounds checks). `add_u8` writes a
 `Bytes` destination; `count_byte` returns a count; `dot_f32` accumulates into a
-`Float64`. Lower is better, ns per element.
+`Float64`. Lower is better, ns per element. The medians of three runs,
+measured again with Homebrew Crystal 1.22.1 (LLVM 23.1.4) after NEON's
+`count_byte` took 64 bytes a step and its `dot_f32` eight accumulators; with
+Crystal 1.22.2 and LLVM 15.0.7, before both, the ratios were 6.0x and 6.8x
+for `count_byte` and 5.5x and 5.2x for `dot_f32`.
 
 | Buffer | Workload | Auto-vec | SIMD | Ratio |
 | --- | --- | ---: | ---: | ---: |
-| 4 Ki elements | `count_byte` | 0.12 | 0.02 | 6.0x |
-| 4 Ki elements | `add_u8` | 0.05 | 0.02 | 2.7x |
-| 4 Ki elements | `dot_f32` | 0.55 | 0.10 | 5.5x |
-| 1 Mi elements | `count_byte` | 0.12 | 0.02 | 6.8x |
-| 1 Mi elements | `add_u8` | 0.05 | 0.02 | 2.6x |
-| 1 Mi elements | `dot_f32` | 0.59 | 0.11 | 5.2x |
+| 4 Ki elements | `count_byte` | 0.12 | 0.01 | 13.7x |
+| 4 Ki elements | `add_u8` | 0.05 | 0.02 | 2.5x |
+| 4 Ki elements | `dot_f32` | 0.56 | 0.04 | 13.5x |
+| 1 Mi elements | `count_byte` | 0.12 | 0.01 | 14.7x |
+| 1 Mi elements | `add_u8` | 0.05 | 0.02 | 2.7x |
+| 1 Mi elements | `dot_f32` | 0.57 | 0.12 | 4.6x |
 
 Read these ratios with the caveat that they are **not** equally hard baselines:
 
@@ -2161,6 +2165,44 @@ average of about 6 (Homebrew Crystal 1.22.1, LLVM 23.1.4, `--release`).
 - **Gains:** 1.9-2.0x at 16 KiB, 3.6-3.8x at 64 KiB, and 6.2-7.8x from
   256 KiB to 1 MiB. At 4 MiB the gain was 3.2-5.7x, and at 16 and 64 MiB
   1.3-1.5x.
+
+## NEON float dot and L2: eight accumulators (`tools/bench_float_distances.cr`)
+
+NEON's `dot_f32`, `l2_squared_f32`, `dot_f64` and `l2_squared_f64` kernels
+read 32 bytes of each input a step into two `fmla` accumulators, so each
+`fmla` waited for the one before it into the same register. They now read
+128 bytes a step into eight accumulators while 128 bytes remain, add the
+eight into two, and finish with the old loop. Inputs under 128 bytes skip
+the new loop with one `cbz`.
+
+Measured on the M5 Pro in three runs, at a load average of about 7 (Homebrew
+Crystal 1.22.1, LLVM 23.1.4, `--release`). Each run built the tool at the
+parent commit and at this one and ran the two in turn. `ns` is the old
+kernel's time per call with `Auto`, best of five samples; `x` is the old time
+over the new, so above 1 is faster:
+
+| n | `dot_f32` ns | x | `l2_squared_f32` ns | x | `dot_f64` ns | x | `l2_squared_f64` ns | x |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 1.2 | 0.94-0.97 | 1.2-1.3 | 0.84-1.00 | 1.5-1.6 | 0.94-1.02 | 1.5 | 0.96-0.97 |
+| 31 | 2.7-3.0 | 0.96-1.07 | 2.6-2.7 | 0.99-1.01 | 3.5-3.6 | 0.98 | 3.6 | 0.94 |
+| 32 | 2.1-2.3 | 0.96-1.06 | 2.1 | 0.96-0.97 | 3.4-3.6 | 0.98-1.01 | 3.5-3.6 | 0.97-1.02 |
+| 100 | 4.9 | 0.99-1.00 | 5.7-5.8 | 1.03-1.13 | 9.8-10.0 | 1.09-1.11 | 12.0-12.3 | 1.19-1.20 |
+| 256 | 13.3-13.5 | 1.19-1.21 | 16.7-17.0 | 1.28-1.33 | 32.5-33.2 | 1.50-1.52 | 38.5-39.0 | 1.64-1.68 |
+| 1,024 | 74.1-74.3 | 1.76-1.77 | 82.7-84.3 | 1.80-1.82 | 180-182 | 2.13-2.16 | 195-196 | 2.21-2.24 |
+| 4,096 | 402-409 | 2.44-2.48 | 419-420 | 2.43-2.45 | 849-850 | 2.54-2.60 | 865-871 | 2.55-2.57 |
+| 16,384 | 1,718-1,737 | 2.49-2.63 | 1,764-1,766 | 2.58-2.59 | 3,422-3,542 | 1.78-1.91 | 3,563-3,597 | 1.87-1.93 |
+| 65,536 | 7,017-7,154 | 1.85-1.88 | 7,148-7,194 | 1.88-1.89 | 13,675-14,324 | 1.79-1.88 | 14,304-14,450 | 1.85-1.89 |
+| 262,144 | 27,133-27,341 | 1.63-1.64 | 28,747-29,234 | 1.71-1.75 | 54,057-56,189 | 1.53-1.60 | 57,764-58,321 | 1.62-1.66 |
+| 1,048,576 | 109,209-114,042 | 1.47-1.55 | 115,653-118,268 | 1.56-1.61 | 217,644-220,589 | 1.42-1.46 | 230,433-232,559 | 1.49 |
+| 4,194,304 | 432,943-444,951 | 1.40-1.44 | 463,091-464,508 | 1.45-1.52 | 875,314-888,595 | 1.38-1.42 | 923,807-932,125 | 1.35-1.50 |
+
+- **Gains:** 1.2-1.7x at 256 elements, 1.8-2.2x at 1,024 and 2.4-2.6x at
+  4,096. At 16,384 Float32 still gained 2.5-2.6x and Float64 1.8-1.9x;
+  from 65,536 to 4 Mi elements both gained 1.35-1.9x.
+- **Short inputs:** from 8 to 32 elements the calls took 1.2 to 3.8 ns, and
+  the new kernels 0.84-1.07 of the old time: at most 0.25 ns slower. At 100
+  elements, three steps of the new loop for Float32 and six for Float64,
+  0.99-1.20.
 
 ## x86-64 `Auto` routing: byte dots and sparse-lane graphs (`tools/bench_auto_routing.cr`)
 
