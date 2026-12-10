@@ -24,14 +24,16 @@ module SIMD
       raise ArgumentError.new("slice length must be non-negative") if left.size < 0 || right.size < 0
       return false if left.empty? || right.empty?
       a, b = left.to_unsafe.address.to_u64, right.to_unsafe.address.to_u64
-      a <= b ? b - a < bytesize_u64(left) : a - b < bytesize_u64(right)
+      # The comparison orders the subtraction, so it cannot wrap; a checked
+      # `-` left an overflow branch in every validator.
+      a <= b ? b &- a < bytesize_u64(left) : a &- b < bytesize_u64(right)
     end
 
     def self.regions_overlap?(left : Slice, right : Slice) : Bool
       raise ArgumentError.new("slice length must be non-negative") if left.size < 0 || right.size < 0
       return false if left.empty? || right.empty?
       a, b = left.to_unsafe.address.to_u64, right.to_unsafe.address.to_u64
-      a <= b ? b - a < bytesize_u64(left) : a - b < bytesize_u64(right)
+      a <= b ? b &- a < bytesize_u64(left) : a &- b < bytesize_u64(right)
     end
 
     # Raw SIMD stores bypass Slice#[]=, so enforce its write-permission boundary
