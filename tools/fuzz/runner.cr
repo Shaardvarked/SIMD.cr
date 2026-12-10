@@ -774,71 +774,71 @@ module FuzzMacroGraphs
         end
 
         # g62 (UInt8 runtime scalars + inline integer/char literals)
-        k.g62_u8_r75_scalars_lits(ref_u8, u8a, 13_u8, 0xA5_u8, backend: sc)
-        @backends.each { |bk| with_sentinel(UInt8, n, 0xA5_u8) { |d| k.g62_u8_r75_scalars_lits(d, u8a, 13_u8, 0xA5_u8, backend: bk); assert_eq(d == ref_u8, "g62 n=#{n} bk=#{bk}") } }
+        k.g62_u8_scalars_lits(ref_u8, u8a, 13_u8, 0xA5_u8, backend: sc)
+        @backends.each { |bk| with_sentinel(UInt8, n, 0xA5_u8) { |d| k.g62_u8_scalars_lits(d, u8a, 13_u8, 0xA5_u8, backend: bk); assert_eq(d == ref_u8, "g62 n=#{n} bk=#{bk}") } }
         if @has_sse41
-          with_sentinel(UInt8, n, 0xA5_u8) { |d| k.g62_u8_r75_scalars_lits_direct_sse41(d, u8a, 13_u8, 0xA5_u8); assert_eq(d == ref_u8, "g62 n=#{n} sse41") }
+          with_sentinel(UInt8, n, 0xA5_u8) { |d| k.g62_u8_scalars_lits_direct_sse41(d, u8a, 13_u8, 0xA5_u8); assert_eq(d == ref_u8, "g62 n=#{n} sse41") }
         end
         if @has_avx512
-          with_sentinel(UInt8, n, 0xA5_u8) { |d| k.g62_u8_r75_scalars_lits_direct_avx512(d, u8a, 13_u8, 0xA5_u8); assert_eq(d == ref_u8, "g62 n=#{n} avx512") }
+          with_sentinel(UInt8, n, 0xA5_u8) { |d| k.g62_u8_scalars_lits_direct_avx512(d, u8a, 13_u8, 0xA5_u8); assert_eq(d == ref_u8, "g62 n=#{n} avx512") }
         end
 
         # g63 (Int16 signed runtime scalars + negative inline literals + sum_widen)
-        r63 = k.g63_i16_r75_signed_lits(i16a, -4000_i16, 4000_i16, backend: sc)
-        @backends.each { |bk| assert_eq(k.g63_i16_r75_signed_lits(i16a, -4000_i16, 4000_i16, backend: bk) == r63, "g63 n=#{n} bk=#{bk}") }
-        assert_eq(k.g63_i16_r75_signed_lits_direct_sse41(i16a, -4000_i16, 4000_i16) == r63, "g63 n=#{n} sse41") if @has_sse41
-        assert_eq(k.g63_i16_r75_signed_lits_direct_avx512(i16a, -4000_i16, 4000_i16) == r63, "g63 n=#{n} avx512") if @has_avx512
+        r63 = k.g63_i16_signed_lits(i16a, -4000_i16, 4000_i16, backend: sc)
+        @backends.each { |bk| assert_eq(k.g63_i16_signed_lits(i16a, -4000_i16, 4000_i16, backend: bk) == r63, "g63 n=#{n} bk=#{bk}") }
+        assert_eq(k.g63_i16_signed_lits_direct_sse41(i16a, -4000_i16, 4000_i16) == r63, "g63 n=#{n} sse41") if @has_sse41
+        assert_eq(k.g63_i16_signed_lits_direct_avx512(i16a, -4000_i16, 4000_i16) == r63, "g63 n=#{n} avx512") if @has_avx512
 
         # g64 (Float32 inline float literals including -0.0_f32 + runtime scalar)
-        k.g64_f32_r75_lits_neg_zero(ref_f32, f32a, 1.25_f32, backend: sc)
-        @backends.each { |bk| with_sentinel_f32(n) { |d| k.g64_f32_r75_lits_neg_zero(d, f32a, 1.25_f32, backend: bk); assert_eq(same_slice?(d, ref_f32), "g64 n=#{n} bk=#{bk}") } }
+        k.g64_f32_lits_neg_zero(ref_f32, f32a, 1.25_f32, backend: sc)
+        @backends.each { |bk| with_sentinel_f32(n) { |d| k.g64_f32_lits_neg_zero(d, f32a, 1.25_f32, backend: bk); assert_eq(same_slice?(d, ref_f32), "g64 n=#{n} bk=#{bk}") } }
         if @has_sse41
-          with_sentinel_f32(n) { |d| k.g64_f32_r75_lits_neg_zero_direct_sse41(d, f32a, 1.25_f32); assert_eq(same_slice?(d, ref_f32), "g64 n=#{n} sse41") }
+          with_sentinel_f32(n) { |d| k.g64_f32_lits_neg_zero_direct_sse41(d, f32a, 1.25_f32); assert_eq(same_slice?(d, ref_f32), "g64 n=#{n} sse41") }
         end
         if @has_avx512
-          with_sentinel_f32(n) { |d| k.g64_f32_r75_lits_neg_zero_direct_avx512(d, f32a, 1.25_f32); assert_eq(same_slice?(d, ref_f32), "g64 n=#{n} avx512") }
+          with_sentinel_f32(n) { |d| k.g64_f32_lits_neg_zero_direct_avx512(d, f32a, 1.25_f32); assert_eq(same_slice?(d, ref_f32), "g64 n=#{n} avx512") }
         end
 
         # g65 (UInt32 bit_and_not + neg_wrap + clamp)
         ref_u32_65 = Slice(UInt32).new(n)
-        k.g65_u32_r76_andnot_neg(ref_u32_65, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32, backend: sc)
-        @backends.each { |bk| with_sentinel(UInt32, n, 0xDEAD_BEEF_u32) { |d| k.g65_u32_r76_andnot_neg(d, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32, backend: bk); assert_eq(d == ref_u32_65, "g65 n=#{n} bk=#{bk}") } }
+        k.g65_u32_andnot_neg(ref_u32_65, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32, backend: sc)
+        @backends.each { |bk| with_sentinel(UInt32, n, 0xDEAD_BEEF_u32) { |d| k.g65_u32_andnot_neg(d, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32, backend: bk); assert_eq(d == ref_u32_65, "g65 n=#{n} bk=#{bk}") } }
         if @has_sse41
-          with_sentinel(UInt32, n, 0xDEAD_BEEF_u32) { |d| k.g65_u32_r76_andnot_neg_direct_sse41(d, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32); assert_eq(d == ref_u32_65, "g65 n=#{n} sse41") }
+          with_sentinel(UInt32, n, 0xDEAD_BEEF_u32) { |d| k.g65_u32_andnot_neg_direct_sse41(d, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32); assert_eq(d == ref_u32_65, "g65 n=#{n} sse41") }
         end
         if @has_avx512
-          with_sentinel(UInt32, n, 0xDEAD_BEEF_u32) { |d| k.g65_u32_r76_andnot_neg_direct_avx512(d, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32); assert_eq(d == ref_u32_65, "g65 n=#{n} avx512") }
+          with_sentinel(UInt32, n, 0xDEAD_BEEF_u32) { |d| k.g65_u32_andnot_neg_direct_avx512(d, u32a, u32b, 1000_u32, 0x7FFF_FFFF_u32); assert_eq(d == ref_u32_65, "g65 n=#{n} avx512") }
         end
 
         # g66 (Int32 abs_wrap + neg_wrap + bit_and_not)
         ref_i32_66 = Slice(Int32).new(n)
-        k.g66_i32_r76_abs_neg_andnot(ref_i32_66, i32a, i32b, backend: sc)
-        @backends.each { |bk| with_sentinel(Int32, n, -987654321) { |d| k.g66_i32_r76_abs_neg_andnot(d, i32a, i32b, backend: bk); assert_eq(d == ref_i32_66, "g66 n=#{n} bk=#{bk}") } }
+        k.g66_i32_abs_neg_andnot(ref_i32_66, i32a, i32b, backend: sc)
+        @backends.each { |bk| with_sentinel(Int32, n, -987654321) { |d| k.g66_i32_abs_neg_andnot(d, i32a, i32b, backend: bk); assert_eq(d == ref_i32_66, "g66 n=#{n} bk=#{bk}") } }
         if @has_sse41
-          with_sentinel(Int32, n, -987654321) { |d| k.g66_i32_r76_abs_neg_andnot_direct_sse41(d, i32a, i32b); assert_eq(d == ref_i32_66, "g66 n=#{n} sse41") }
+          with_sentinel(Int32, n, -987654321) { |d| k.g66_i32_abs_neg_andnot_direct_sse41(d, i32a, i32b); assert_eq(d == ref_i32_66, "g66 n=#{n} sse41") }
         end
         if @has_avx512
-          with_sentinel(Int32, n, -987654321) { |d| k.g66_i32_r76_abs_neg_andnot_direct_avx512(d, i32a, i32b); assert_eq(d == ref_i32_66, "g66 n=#{n} avx512") }
+          with_sentinel(Int32, n, -987654321) { |d| k.g66_i32_abs_neg_andnot_direct_avx512(d, i32a, i32b); assert_eq(d == ref_i32_66, "g66 n=#{n} avx512") }
         end
 
         # g67 (Float64 float mask_xor + choose)
-        k.g67_f64_r76_mask_xor(ref_f64, f64a, f64b, backend: sc)
-        @backends.each { |bk| with_sentinel_f64(n) { |d| k.g67_f64_r76_mask_xor(d, f64a, f64b, backend: bk); assert_eq(same_slice?(d, ref_f64), "g67 n=#{n} bk=#{bk}") } }
+        k.g67_f64_mask_xor(ref_f64, f64a, f64b, backend: sc)
+        @backends.each { |bk| with_sentinel_f64(n) { |d| k.g67_f64_mask_xor(d, f64a, f64b, backend: bk); assert_eq(same_slice?(d, ref_f64), "g67 n=#{n} bk=#{bk}") } }
         if @has_sse41
-          with_sentinel_f64(n) { |d| k.g67_f64_r76_mask_xor_direct_sse41(d, f64a, f64b); assert_eq(same_slice?(d, ref_f64), "g67 n=#{n} sse41") }
+          with_sentinel_f64(n) { |d| k.g67_f64_mask_xor_direct_sse41(d, f64a, f64b); assert_eq(same_slice?(d, ref_f64), "g67 n=#{n} sse41") }
         end
         if @has_avx512
-          with_sentinel_f64(n) { |d| k.g67_f64_r76_mask_xor_direct_avx512(d, f64a, f64b); assert_eq(same_slice?(d, ref_f64), "g67 n=#{n} avx512") }
+          with_sentinel_f64(n) { |d| k.g67_f64_mask_xor_direct_avx512(d, f64a, f64b); assert_eq(same_slice?(d, ref_f64), "g67 n=#{n} avx512") }
         end
 
         # g68 (UInt16 expression sugar + a & ~b auto-fusion + multi-output + count_match)
         ref_u16_68a = Slice(UInt16).new(n)
         ref_u16_68b = Slice(UInt16).new(n)
-        r68 = k.g68_u16_r77_sugar_multi_out(ref_u16_68a, ref_u16_68b, u16a, u16b, backend: sc)
+        r68 = k.g68_u16_sugar_multi_out(ref_u16_68a, ref_u16_68b, u16a, u16b, backend: sc)
         @backends.each do |bk|
           with_sentinel(UInt16, n, 0xBEEF_u16) do |d0|
             with_sentinel(UInt16, n, 0xCAFE_u16) do |d1|
-              got = k.g68_u16_r77_sugar_multi_out(d0, d1, u16a, u16b, backend: bk)
+              got = k.g68_u16_sugar_multi_out(d0, d1, u16a, u16b, backend: bk)
               assert_eq(got == r68 && d0 == ref_u16_68a && d1 == ref_u16_68b, "g68 n=#{n} bk=#{bk}")
             end
           end
@@ -846,7 +846,7 @@ module FuzzMacroGraphs
         if @has_sse41
           with_sentinel(UInt16, n, 0xBEEF_u16) do |d0|
             with_sentinel(UInt16, n, 0xCAFE_u16) do |d1|
-              got = k.g68_u16_r77_sugar_multi_out_direct_sse41(d0, d1, u16a, u16b)
+              got = k.g68_u16_sugar_multi_out_direct_sse41(d0, d1, u16a, u16b)
               assert_eq(got == r68 && d0 == ref_u16_68a && d1 == ref_u16_68b, "g68 n=#{n} sse41")
             end
           end
@@ -854,35 +854,35 @@ module FuzzMacroGraphs
         if @has_avx512
           with_sentinel(UInt16, n, 0xBEEF_u16) do |d0|
             with_sentinel(UInt16, n, 0xCAFE_u16) do |d1|
-              got = k.g68_u16_r77_sugar_multi_out_direct_avx512(d0, d1, u16a, u16b)
+              got = k.g68_u16_sugar_multi_out_direct_avx512(d0, d1, u16a, u16b)
               assert_eq(got == r68 && d0 == ref_u16_68a && d1 == ref_u16_68b, "g68 n=#{n} avx512")
             end
           end
         end
 
         # g69 (Float32 first_match)
-        r69 = k.g69_f32_r78_first_match(f32a, f32b, 25.0_f32, backend: sc)
-        @backends.each { |bk| assert_eq(k.g69_f32_r78_first_match(f32a, f32b, 25.0_f32, backend: bk) == r69, "g69 n=#{n} bk=#{bk}") }
-        assert_eq(k.g69_f32_r78_first_match_direct_sse41(f32a, f32b, 25.0_f32) == r69, "g69 n=#{n} sse41") if @has_sse41
-        assert_eq(k.g69_f32_r78_first_match_direct_avx512(f32a, f32b, 25.0_f32) == r69, "g69 n=#{n} avx512") if @has_avx512
+        r69 = k.g69_f32_first_match(f32a, f32b, 25.0_f32, backend: sc)
+        @backends.each { |bk| assert_eq(k.g69_f32_first_match(f32a, f32b, 25.0_f32, backend: bk) == r69, "g69 n=#{n} bk=#{bk}") }
+        assert_eq(k.g69_f32_first_match_direct_sse41(f32a, f32b, 25.0_f32) == r69, "g69 n=#{n} sse41") if @has_sse41
+        assert_eq(k.g69_f32_first_match_direct_avx512(f32a, f32b, 25.0_f32) == r69, "g69 n=#{n} avx512") if @has_avx512
 
         # g70 (Float64 all_match)
-        r70 = k.g70_f64_r78_all_match(f64a, f64b, backend: sc)
-        @backends.each { |bk| assert_eq(k.g70_f64_r78_all_match(f64a, f64b, backend: bk) == r70, "g70 n=#{n} bk=#{bk}") }
-        assert_eq(k.g70_f64_r78_all_match_direct_sse41(f64a, f64b) == r70, "g70 n=#{n} sse41") if @has_sse41
-        assert_eq(k.g70_f64_r78_all_match_direct_avx512(f64a, f64b) == r70, "g70 n=#{n} avx512") if @has_avx512
+        r70 = k.g70_f64_all_match(f64a, f64b, backend: sc)
+        @backends.each { |bk| assert_eq(k.g70_f64_all_match(f64a, f64b, backend: bk) == r70, "g70 n=#{n} bk=#{bk}") }
+        assert_eq(k.g70_f64_all_match_direct_sse41(f64a, f64b) == r70, "g70 n=#{n} sse41") if @has_sse41
+        assert_eq(k.g70_f64_all_match_direct_avx512(f64a, f64b) == r70, "g70 n=#{n} avx512") if @has_avx512
 
         # g71 (Float32 clamp + any_match)
-        r71 = k.g71_f32_r78_clamp_any(f32a, 0.25_f32, 1.5_f32, backend: sc)
-        @backends.each { |bk| assert_eq(k.g71_f32_r78_clamp_any(f32a, 0.25_f32, 1.5_f32, backend: bk) == r71, "g71 n=#{n} bk=#{bk}") }
-        assert_eq(k.g71_f32_r78_clamp_any_direct_sse41(f32a, 0.25_f32, 1.5_f32) == r71, "g71 n=#{n} sse41") if @has_sse41
-        assert_eq(k.g71_f32_r78_clamp_any_direct_avx512(f32a, 0.25_f32, 1.5_f32) == r71, "g71 n=#{n} avx512") if @has_avx512
+        r71 = k.g71_f32_clamp_any(f32a, 0.25_f32, 1.5_f32, backend: sc)
+        @backends.each { |bk| assert_eq(k.g71_f32_clamp_any(f32a, 0.25_f32, 1.5_f32, backend: bk) == r71, "g71 n=#{n} bk=#{bk}") }
+        assert_eq(k.g71_f32_clamp_any_direct_sse41(f32a, 0.25_f32, 1.5_f32) == r71, "g71 n=#{n} sse41") if @has_sse41
+        assert_eq(k.g71_f32_clamp_any_direct_avx512(f32a, 0.25_f32, 1.5_f32) == r71, "g71 n=#{n} avx512") if @has_avx512
 
         # g72 (Float32 opt-in fuse_fma: true + clamp + store; gate direct :avx512 on @has_avx512 && @has_fma)
-        k.g72_f32_r78_fuse_fma(ref_f32, f32a, f32b, f32c, backend: sc)
-        @backends.each { |bk| with_sentinel_f32(n) { |d| k.g72_f32_r78_fuse_fma(d, f32a, f32b, f32c, backend: bk); assert_eq(same_slice?(d, ref_f32), "g72 n=#{n} bk=#{bk}") } }
+        k.g72_f32_fuse_fma(ref_f32, f32a, f32b, f32c, backend: sc)
+        @backends.each { |bk| with_sentinel_f32(n) { |d| k.g72_f32_fuse_fma(d, f32a, f32b, f32c, backend: bk); assert_eq(same_slice?(d, ref_f32), "g72 n=#{n} bk=#{bk}") } }
         if @has_avx512 && @has_fma
-          with_sentinel_f32(n) { |d| k.g72_f32_r78_fuse_fma_direct_avx512(d, f32a, f32b, f32c); assert_eq(same_slice?(d, ref_f32), "g72 n=#{n} avx512") }
+          with_sentinel_f32(n) { |d| k.g72_f32_fuse_fma_direct_avx512(d, f32a, f32b, f32c); assert_eq(same_slice?(d, ref_f32), "g72 n=#{n} avx512") }
         end
 
         # g73 (Int8 cmp_ne + mask_xor + store_packed)
