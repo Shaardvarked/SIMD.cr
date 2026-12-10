@@ -2358,6 +2358,62 @@ best of five samples; `x` is the old time over the new:
   `sum_centered_sq_f32` with eight read 0.82-0.95 at 16 to 64 elements,
   which set the Float32 floor at 128.
 
+## NEON half-float dot products and squared L2: more accumulators (`tools/bench_half_float.cr`)
+
+`FP16.dot_f32`, `FP16.l2_squared_f32`, `BF16.dot_f32` and
+`BF16.l2_squared_f32` widen 16-bit inputs to Float32 and accumulate. NEON's
+kernels kept two accumulators, one per widened half (the native BF16 dot
+one `bfdot` chain), and read 16 bytes of each input a step, so each `fmla`
+or `bfdot` waited for the one before it. From 128 elements (256 for
+`bfdot`) they now run out-of-line versions: the FP16 dot reads 64 bytes of
+each input a step into eight accumulators, `bfdot` 64 bytes into four and
+the squared L2s 32 bytes into four. The kernels of shorter inputs keep
+their code. The length test is marked unlikely (`SIMD::LibExpect`), so
+short inputs fall through it.
+
+Measured on the M5 Pro in five runs at a load average of 5 to 8 (Homebrew
+Crystal 1.22.1, LLVM 23.1.4, `--release`), each running the tool built at
+the parent commit and at this one in turn. `ns` is the old time per call
+with `Auto`, best of seven samples; `x` is the old time over the new:
+
+| n | `FP16.dot_f32` ns | x | `FP16.l2_squared_f32` ns | x | `BF16.dot_f32` ns | x | `BF16.l2_squared_f32` ns | x |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 1.12-1.15 | 0.93-0.96 | 1.19-1.20 | 0.98-0.98 | 1.40-1.60 | 0.91-1.04 | 1.17-1.19 | 0.99-1.01 |
+| 16 | 1.40-1.42 | 0.98-0.99 | 1.49-1.52 | 0.97-0.99 | 1.63-1.66 | 0.99-1.01 | 1.43-1.66 | 0.97-1.11 |
+| 31 | 11.0-11.7 | 0.97-1.03 | 11.1-11.6 | 0.93-1.02 | 4.44-4.49 | 0.96-1.01 | 3.38-3.74 | 0.95-1.10 |
+| 64 | 3.32-3.36 | 0.99-1.01 | 4.06-4.12 | 0.99-1.01 | 3.04-3.07 | 0.97-1.01 | 4.05-4.12 | 0.99-1.01 |
+| 96 | 5.11-5.18 | 1.00-1.01 | 6.09-6.19 | 0.98-1.00 | 4.22-4.51 | 0.93-1.01 | 6.06-6.17 | 1.00-1.01 |
+| 128 | 7.05-7.16 | 1.08-1.14 | 8.32-8.37 | 0.73-1.06 | 5.51-5.56 | 0.68-1.01 | 8.28-8.58 | 0.94-1.06 |
+| 192 | 11.5-11.9 | 1.12-1.29 | 13.2-13.5 | 1.10-1.15 | 8.75-8.88 | 0.99-1.00 | 13.2-13.3 | 1.13-1.14 |
+| 256 | 16.4-16.7 | 1.38-1.40 | 18.0-18.2 | 1.16-1.18 | 11.7-11.9 | 1.04-1.07 | 17.9-18.2 | 1.16-1.18 |
+| 512 | 39.0-39.3 | 1.69-1.71 | 41.0-41.6 | 1.35-1.37 | 27.2-27.8 | 1.33-1.37 | 40.9-41.6 | 1.35-1.37 |
+| 1,024 | 84.1-85.9 | 1.85-1.88 | 89.7-91.3 | 1.49-1.52 | 58.8-59.6 | 1.51-1.52 | 89.6-96.0 | 1.48-1.58 |
+| 4,096 | 426-462 | 2.36-2.55 | 430-456 | 1.79-1.88 | 302-309 | 1.94-2.00 | 431-437 | 1.79-1.80 |
+| 16,384 | 1,793-1,812 | 2.48-2.51 | 1,793-1,801 | 1.85-1.88 | 1,279-1,287 | 2.10-2.13 | 1,797-1,825 | 1.88-1.91 |
+| 65,536 | 7,261-7,370 | 2.51-2.56 | 7,240-7,390 | 1.88-1.92 | 5,226-5,272 | 1.82-2.19 | 7,253-7,315 | 1.89-1.91 |
+
+- **Gains:** from the floors, medians of 1.13-2.54x for the FP16 dot,
+  1.05-1.89x for the FP16 squared L2, 1.07-2.17x for the BF16 dot and
+  1.05-1.90x for the BF16 squared L2. The 128 row's lows (0.68-0.94) come
+  from one run in which the new build slowed for three operations, the
+  BF16 dot among them, which runs its old kernel at 128; the other four
+  runs read 0.98-1.14 there.
+- **Below the floors:** medians 0.94-1.01 per cell; the FP16 dot at 8
+  elements (0.07 ns) and the BF16 dot at 96 (0.27 ns) lost most. A build of
+  the parent that only moved code read medians of 0.97-1.03 in the same
+  runs. Without the `LibExpect` hint, short inputs took the branch, and the
+  FP16 dot read medians of 0.95-0.96 at 64 elements in three sets of five
+  runs, where it now reads 1.00. Aligning the old loops to 16 bytes instead
+  did not help in five runs, and testing the length in the dispatchers
+  slowed the BF16 dot to medians of 0.68-0.90 from 8 to 96 elements.
+- **The kernels alone** (a scratch build timing both in one process): with
+  eight accumulators the FP16 dot ran 2.38-2.50x as fast as the old kernel
+  from 4,096 elements, with four 1.85-1.94x. The squared-L2 loops issue
+  more instructions per element and ran 1.79-1.91x with four or eight, and
+  `bfdot` 1.96-2.20x. With every floor at 64, the `bfdot` version read
+  medians of 0.77-0.94 from 64 to 160 elements and 1.01-1.03 at 176 and
+  192, which set its floor at 256 (1.06-1.09 there).
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2

@@ -65,6 +65,13 @@ module SIMD
   # :nodoc:
   module ARM
   end
+
+  # :nodoc: LLVM's `llvm.expect.i1`: `LibExpect.i1(test, false)` has LLVM
+  # lay out the path where `test` is false as the one that falls through,
+  # as for a kernel's test for the lengths that run its wide version.
+  lib LibExpect
+    fun i1 = "llvm.expect.i1"(value : Bool, expected : Bool) : Bool
+  end
 end
 
 require "./runtime/cpu"

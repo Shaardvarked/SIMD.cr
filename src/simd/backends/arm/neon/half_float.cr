@@ -28,6 +28,18 @@ module SIMD::HalfFloatDetail
     0x0000_0000_2000_0000_u64, 0x0000_0000_2000_0000_u64,
   ]
 
+  # From these lengths the dot and squared-L2 kernels run out-of-line
+  # versions (`*_wide`) with more accumulators: eight for the FP16 dot, four
+  # for the others, whose loops ran no faster with eight. The kernels below
+  # keep two (one `bfdot` chain), so each `fmla` or `bfdot` waited for the
+  # one before it. On the M5 Pro the four reductions ran 1.05-2.54x as fast
+  # from their floors and 0.94-1.01 below them (medians of five runs); the
+  # `bfdot` version's medians read 0.77-1.03 up to 192 elements
+  # (`docs/BENCHMARKS.md`).
+  private FP16_DOT_WIDE_MIN = 128
+  private BF16_DOT_WIDE_MIN = 256
+  private HALF_L2_WIDE_MIN  = 128
+
   # -------------------------------------------------------------------------
   # AArch64 NEON FP16 kernels (baseline NEON, no @[TargetFeature])
   # -------------------------------------------------------------------------
@@ -85,6 +97,7 @@ module SIMD::HalfFloatDetail
   end
 
   def self.fp16_dot_f32_neon(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
+    return fp16_dot_f32_neon_wide(a, b, n) if SIMD::LibExpect.i1(n >= FP16_DOT_WIDE_MIN, false)
     blocks = (n // 8).to_u64
     bits = 0_u32
     pa = a
@@ -123,7 +136,96 @@ module SIMD::HalfFloatDetail
     acc
   end
 
+  @[NoInline]
+  def self.fp16_dot_f32_neon_wide(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
+    vec_bytes = (n & ~7).to_i64 * 2
+    big = vec_bytes & ~63_i64
+    bits = 0_u32
+    off = 0_i64
+    asm("mov $1, #0
+         movi v16.4s, #0
+         movi v17.4s, #0
+         movi v18.4s, #0
+         movi v19.4s, #0
+         movi v20.4s, #0
+         movi v21.4s, #0
+         movi v22.4s, #0
+         movi v23.4s, #0
+         cbz $5, 2f
+         1:
+         add x9, $2, $1
+         add x10, $3, $1
+         ldp q0, q1, [x9]
+         ldp q2, q3, [x9, #32]
+         ldp q4, q5, [x10]
+         ldp q6, q7, [x10, #32]
+         fcvtl v24.4s, v0.4h
+         fcvtl v25.4s, v4.4h
+         fmla v16.4s, v24.4s, v25.4s
+         fcvtl2 v26.4s, v0.8h
+         fcvtl2 v27.4s, v4.8h
+         fmla v17.4s, v26.4s, v27.4s
+         fcvtl v28.4s, v1.4h
+         fcvtl v29.4s, v5.4h
+         fmla v18.4s, v28.4s, v29.4s
+         fcvtl2 v30.4s, v1.8h
+         fcvtl2 v31.4s, v5.8h
+         fmla v19.4s, v30.4s, v31.4s
+         fcvtl v24.4s, v2.4h
+         fcvtl v25.4s, v6.4h
+         fmla v20.4s, v24.4s, v25.4s
+         fcvtl2 v26.4s, v2.8h
+         fcvtl2 v27.4s, v6.8h
+         fmla v21.4s, v26.4s, v27.4s
+         fcvtl v28.4s, v3.4h
+         fcvtl v29.4s, v7.4h
+         fmla v22.4s, v28.4s, v29.4s
+         fcvtl2 v30.4s, v3.8h
+         fcvtl2 v31.4s, v7.8h
+         fmla v23.4s, v30.4s, v31.4s
+         add $1, $1, #64
+         cmp $1, $5
+         b.lo 1b
+         fadd v16.4s, v16.4s, v20.4s
+         fadd v17.4s, v17.4s, v21.4s
+         fadd v18.4s, v18.4s, v22.4s
+         fadd v19.4s, v19.4s, v23.4s
+         fadd v16.4s, v16.4s, v18.4s
+         fadd v17.4s, v17.4s, v19.4s
+         2:
+         cmp $1, $4
+         b.hs 4f
+         3:
+         ldr q0, [$2, $1]
+         ldr q4, [$3, $1]
+         fcvtl v24.4s, v0.4h
+         fcvtl v25.4s, v4.4h
+         fmla v16.4s, v24.4s, v25.4s
+         fcvtl2 v26.4s, v0.8h
+         fcvtl2 v27.4s, v4.8h
+         fmla v17.4s, v26.4s, v27.4s
+         add $1, $1, #16
+         cmp $1, $4
+         b.lo 3b
+         4:
+         fadd v16.4s, v16.4s, v17.4s
+         faddp v16.4s, v16.4s, v16.4s
+         faddp s16, v16.2s
+         fmov ${0:w}, s16"
+            : "=&r"(bits), "=&r"(off)
+            : "r"(a), "r"(b), "r"(vec_bytes), "r"(big)
+            : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory" : "volatile")
+    acc = bits.unsafe_as(Float32)
+    i = n & ~7
+    while i < n
+      acc += SIMD::FP16.to_f32_scalar(a[i]) * SIMD::FP16.to_f32_scalar(b[i])
+      i += 1
+    end
+    acc
+  end
+
   def self.fp16_l2_squared_f32_neon(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
+    return fp16_l2_squared_f32_neon_wide(a, b, n) if SIMD::LibExpect.i1(n >= HALF_L2_WIDE_MIN, false)
     blocks = (n // 8).to_u64
     bits = 0_u32
     pa = a
@@ -157,6 +259,79 @@ module SIMD::HalfFloatDetail
             : "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory" : "volatile")
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
+    while i < n
+      diff = SIMD::FP16.to_f32_scalar(a[i]) - SIMD::FP16.to_f32_scalar(b[i])
+      acc += diff * diff
+      i += 1
+    end
+    acc
+  end
+
+  @[NoInline]
+  def self.fp16_l2_squared_f32_neon_wide(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
+    vec_bytes = (n & ~7).to_i64 * 2
+    big = vec_bytes & ~31_i64
+    bits = 0_u32
+    off = 0_i64
+    asm("mov $1, #0
+         movi v16.4s, #0
+         movi v17.4s, #0
+         movi v18.4s, #0
+         movi v19.4s, #0
+         cbz $5, 2f
+         1:
+         add x9, $2, $1
+         add x10, $3, $1
+         ldp q0, q1, [x9]
+         ldp q4, q5, [x10]
+         fcvtl v24.4s, v0.4h
+         fcvtl v25.4s, v4.4h
+         fsub v24.4s, v24.4s, v25.4s
+         fmla v16.4s, v24.4s, v24.4s
+         fcvtl2 v26.4s, v0.8h
+         fcvtl2 v27.4s, v4.8h
+         fsub v26.4s, v26.4s, v27.4s
+         fmla v17.4s, v26.4s, v26.4s
+         fcvtl v28.4s, v1.4h
+         fcvtl v29.4s, v5.4h
+         fsub v28.4s, v28.4s, v29.4s
+         fmla v18.4s, v28.4s, v28.4s
+         fcvtl2 v30.4s, v1.8h
+         fcvtl2 v31.4s, v5.8h
+         fsub v30.4s, v30.4s, v31.4s
+         fmla v19.4s, v30.4s, v30.4s
+         add $1, $1, #32
+         cmp $1, $5
+         b.lo 1b
+         fadd v16.4s, v16.4s, v18.4s
+         fadd v17.4s, v17.4s, v19.4s
+         2:
+         cmp $1, $4
+         b.hs 4f
+         3:
+         ldr q0, [$2, $1]
+         ldr q4, [$3, $1]
+         fcvtl v24.4s, v0.4h
+         fcvtl v25.4s, v4.4h
+         fsub v24.4s, v24.4s, v25.4s
+         fmla v16.4s, v24.4s, v24.4s
+         fcvtl2 v26.4s, v0.8h
+         fcvtl2 v27.4s, v4.8h
+         fsub v26.4s, v26.4s, v27.4s
+         fmla v17.4s, v26.4s, v26.4s
+         add $1, $1, #16
+         cmp $1, $4
+         b.lo 3b
+         4:
+         fadd v16.4s, v16.4s, v17.4s
+         faddp v16.4s, v16.4s, v16.4s
+         faddp s16, v16.2s
+         fmov ${0:w}, s16"
+            : "=&r"(bits), "=&r"(off)
+            : "r"(a), "r"(b), "r"(vec_bytes), "r"(big)
+            : "x9", "x10", "v0", "v1", "v4", "v5", "v16", "v17", "v18", "v19", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory" : "volatile")
+    acc = bits.unsafe_as(Float32)
+    i = n & ~7
     while i < n
       diff = SIMD::FP16.to_f32_scalar(a[i]) - SIMD::FP16.to_f32_scalar(b[i])
       acc += diff * diff
@@ -292,6 +467,7 @@ module SIMD::HalfFloatDetail
 
   @[TargetFeature("+bf16")]
   def self.bf16_dot_f32_bf16(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
+    return bf16_dot_f32_bf16_wide(a, b, n) if SIMD::LibExpect.i1(n >= BF16_DOT_WIDE_MIN, false)
     blocks = (n // 8).to_u64
     bits = 0_u32
     pa = a
@@ -316,6 +492,62 @@ module SIMD::HalfFloatDetail
             : "v0", "v1", "v2", "cc", "memory" : "volatile")
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
+    while i < n
+      acc += SIMD::BF16.to_f32_daz_scalar(a[i]) * SIMD::BF16.to_f32_daz_scalar(b[i])
+      i += 1
+    end
+    acc
+  end
+
+  @[TargetFeature("+bf16")]
+  @[NoInline]
+  def self.bf16_dot_f32_bf16_wide(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
+    vec_bytes = (n & ~7).to_i64 * 2
+    big = vec_bytes & ~63_i64
+    bits = 0_u32
+    off = 0_i64
+    asm("mov $1, #0
+         movi v16.4s, #0
+         movi v17.4s, #0
+         movi v18.4s, #0
+         movi v19.4s, #0
+         cbz $5, 2f
+         1:
+         add x9, $2, $1
+         add x10, $3, $1
+         ldp q0, q1, [x9]
+         ldp q2, q3, [x9, #32]
+         ldp q4, q5, [x10]
+         ldp q6, q7, [x10, #32]
+         bfdot v16.4s, v0.8h, v4.8h
+         bfdot v17.4s, v1.8h, v5.8h
+         bfdot v18.4s, v2.8h, v6.8h
+         bfdot v19.4s, v3.8h, v7.8h
+         add $1, $1, #64
+         cmp $1, $5
+         b.lo 1b
+         fadd v16.4s, v16.4s, v18.4s
+         fadd v17.4s, v17.4s, v19.4s
+         fadd v16.4s, v16.4s, v17.4s
+         2:
+         cmp $1, $4
+         b.hs 4f
+         3:
+         ldr q0, [$2, $1]
+         ldr q4, [$3, $1]
+         bfdot v16.4s, v0.8h, v4.8h
+         add $1, $1, #16
+         cmp $1, $4
+         b.lo 3b
+         4:
+         faddp v16.4s, v16.4s, v16.4s
+         faddp s16, v16.2s
+         fmov ${0:w}, s16"
+            : "=&r"(bits), "=&r"(off)
+            : "r"(a), "r"(b), "r"(vec_bytes), "r"(big)
+            : "x9", "x10", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "cc", "memory" : "volatile")
+    acc = bits.unsafe_as(Float32)
+    i = n & ~7
     while i < n
       acc += SIMD::BF16.to_f32_daz_scalar(a[i]) * SIMD::BF16.to_f32_daz_scalar(b[i])
       i += 1
@@ -377,6 +609,7 @@ module SIMD::HalfFloatDetail
   end
 
   def self.bf16_l2_squared_f32_neon(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
+    return bf16_l2_squared_f32_neon_wide(a, b, n) if SIMD::LibExpect.i1(n >= HALF_L2_WIDE_MIN, false)
     blocks = (n // 8).to_u64
     bits = 0_u32
     pa = a
@@ -410,6 +643,79 @@ module SIMD::HalfFloatDetail
             : "v0", "v1", "v2", "v3", "v4", "v5", "cc", "memory" : "volatile")
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
+    while i < n
+      diff = SIMD::BF16.to_f32_scalar(a[i]) - SIMD::BF16.to_f32_scalar(b[i])
+      acc += diff * diff
+      i += 1
+    end
+    acc
+  end
+
+  @[NoInline]
+  def self.bf16_l2_squared_f32_neon_wide(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
+    vec_bytes = (n & ~7).to_i64 * 2
+    big = vec_bytes & ~31_i64
+    bits = 0_u32
+    off = 0_i64
+    asm("mov $1, #0
+         movi v16.4s, #0
+         movi v17.4s, #0
+         movi v18.4s, #0
+         movi v19.4s, #0
+         cbz $5, 2f
+         1:
+         add x9, $2, $1
+         add x10, $3, $1
+         ldp q0, q1, [x9]
+         ldp q4, q5, [x10]
+         shll v24.4s, v0.4h, #16
+         shll v25.4s, v4.4h, #16
+         fsub v24.4s, v24.4s, v25.4s
+         fmla v16.4s, v24.4s, v24.4s
+         shll2 v26.4s, v0.8h, #16
+         shll2 v27.4s, v4.8h, #16
+         fsub v26.4s, v26.4s, v27.4s
+         fmla v17.4s, v26.4s, v26.4s
+         shll v28.4s, v1.4h, #16
+         shll v29.4s, v5.4h, #16
+         fsub v28.4s, v28.4s, v29.4s
+         fmla v18.4s, v28.4s, v28.4s
+         shll2 v30.4s, v1.8h, #16
+         shll2 v31.4s, v5.8h, #16
+         fsub v30.4s, v30.4s, v31.4s
+         fmla v19.4s, v30.4s, v30.4s
+         add $1, $1, #32
+         cmp $1, $5
+         b.lo 1b
+         fadd v16.4s, v16.4s, v18.4s
+         fadd v17.4s, v17.4s, v19.4s
+         2:
+         cmp $1, $4
+         b.hs 4f
+         3:
+         ldr q0, [$2, $1]
+         ldr q4, [$3, $1]
+         shll v24.4s, v0.4h, #16
+         shll v25.4s, v4.4h, #16
+         fsub v24.4s, v24.4s, v25.4s
+         fmla v16.4s, v24.4s, v24.4s
+         shll2 v26.4s, v0.8h, #16
+         shll2 v27.4s, v4.8h, #16
+         fsub v26.4s, v26.4s, v27.4s
+         fmla v17.4s, v26.4s, v26.4s
+         add $1, $1, #16
+         cmp $1, $4
+         b.lo 3b
+         4:
+         fadd v16.4s, v16.4s, v17.4s
+         faddp v16.4s, v16.4s, v16.4s
+         faddp s16, v16.2s
+         fmov ${0:w}, s16"
+            : "=&r"(bits), "=&r"(off)
+            : "r"(a), "r"(b), "r"(vec_bytes), "r"(big)
+            : "x9", "x10", "v0", "v1", "v4", "v5", "v16", "v17", "v18", "v19", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory" : "volatile")
+    acc = bits.unsafe_as(Float32)
+    i = n & ~7
     while i < n
       diff = SIMD::BF16.to_f32_scalar(a[i]) - SIMD::BF16.to_f32_scalar(b[i])
       acc += diff * diff
