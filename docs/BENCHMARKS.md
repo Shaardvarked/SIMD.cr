@@ -2313,6 +2313,51 @@ faster:
   loop with a named argument as a separate function, which LLVM did not
   inline.
 
+## NEON `rmsnorm` and `layernorm`: eight-accumulator reductions (`tools/bench_norm.cr`)
+
+`rmsnorm` sums the squares of its input, and `layernorm` sums its input and
+then the squares of its centered input, before a pass that writes the
+output. NEON's reduction kernels kept two accumulators for Float32 (one per
+half widened to Float64) and one for Float64, 16 bytes a step, so each
+`fadd` or `fmla` waited for the one before it. From 128 Float32 or 16
+Float64 elements they now run out-of-line versions that read 64 (Float32)
+or 128 (Float64) bytes a step into eight accumulators. The kernels of
+shorter inputs keep their code; only a length test is added.
+
+Measured on the M5 Pro in four runs at a load average of about 6 (Homebrew
+Crystal 1.22.1, LLVM 23.1.4, `--release`), each running the tool built at
+the parent commit and at this one in turn; the 262,144 row comes from four
+more runs. `ns` is the old time per call with `Auto`, no weight or bias,
+best of five samples; `x` is the old time over the new:
+
+| n | `rmsnorm_f32` ns | x | `rmsnorm_f64` ns | x | `layernorm_f32` ns | x | `layernorm_f64` ns | x |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 2.7-2.8 | 0.92-1.02 | 3.1-3.3 | 0.85-0.92 | 6.1-6.3 | 0.88-0.97 | 6.5-6.6 | 0.88-0.94 |
+| 16 | 3.9-4.0 | 0.94-0.97 | 5.2-5.5 | 1.02-1.25 | 8.3-8.4 | 0.83-0.96 | 9.7-10.1 | 1.04-1.18 |
+| 31 | 8.8-8.9 | 0.90-1.02 | 9.5-9.8 | 0.98-1.09 | 17.6-18.2 | 0.92-1.00 | 19.2-19.6 | 1.10-1.24 |
+| 64 | 16.0-16.4 | 1.03-1.08 | 23.3-23.9 | 1.70-1.85 | 32.0-33.5 | 0.90-1.01 | 41.5-43.7 | 1.78-1.93 |
+| 128 | 33.2-34.8 | 1.31-1.41 | 71.9-74.8 | 2.47-2.65 | 65.4-67.3 | 1.39-1.45 | 123-128 | 2.56-2.67 |
+| 256 | 86.4-88.4 | 1.78-1.89 | 149-154 | 2.74-2.84 | 147-152 | 1.66-1.86 | 234-235 | 2.75-2.91 |
+| 512 | 165-167 | 1.88-1.96 | 291-296 | 2.61-2.78 | 276-281 | 1.71-1.89 | 447-454 | 3.00-3.20 |
+| 1,024 | 316-319 | 1.91-1.99 | 558-561 | 2.76-2.91 | 527-530 | 1.82-1.85 | 866-891 | 3.38-3.44 |
+| 4,096 | 1,224-1,247 | 1.95-2.03 | 2,161-2,200 | 2.90-2.98 | 2,038-2,072 | 1.80-1.88 | 3,360-3,500 | 2.66-3.75 |
+| 16,384 | 4,840-4,986 | 1.94-2.07 | 8,511-8,747 | 2.85-3.04 | 8,032-8,338 | 1.36-1.90 | 13,377-13,850 | 3.35-3.82 |
+| 65,536 | 19,328-19,756 | 1.93-2.05 | 33,876-34,800 | 2.78-3.01 | 32,330-33,245 | 1.78-1.91 | 53,649-60,967 | 3.25-3.89 |
+| 262,144 | 77,076-77,225 | 1.98-2.00 | 137,757-141,611 | 2.66-2.74 | 128,459-131,562 | 1.85-1.89 | 217,414-221,018 | 3.16-3.19 |
+
+- **Gains:** from 128 elements, 1.31-2.07x for Float32 and 2.47-3.89x for
+  Float64; Float64 also gained from 16 elements (0.98-1.93x at 16-64).
+- **Below the floors:** 0.83-1.08 across runs, medians 0.89-1.07 per cell;
+  `layernorm_f32`, which runs two reductions, lost most, a median 1.6 ns at
+  64 elements (32 ns calls). A build of the parent that only moved code
+  read medians of 0.95-1.03 against it in the same runs.
+- **The kernels alone** (a scratch build timing both in one process): 64
+  Float32 bytes a step into eight accumulators ran 2.0-3.5x as fast as the
+  old kernels from 1,024 elements, 32 bytes into four 1.6-2.0x; 128 Float64
+  bytes into eight 3.7-7.1x from 256 elements, 64 into four 3.1-4.1x.
+  `sum_centered_sq_f32` with eight read 0.82-0.95 at 16 to 64 elements,
+  which set the Float32 floor at 128.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2

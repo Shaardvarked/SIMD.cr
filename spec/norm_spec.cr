@@ -178,7 +178,7 @@ describe SIMD::Math do
       expect_raises(ArgumentError) { SIMD::Math.rmsnorm_f32(a, b) }
       expect_raises(ArgumentError) { SIMD::Math.rmsnorm_f32(a, c, b) }
 
-      sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 33]
+      sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 33, 143]
       SIMDTestSupport.with_guarded_start do |src_start|
         SIMDTestSupport.with_guarded_start do |dst_start|
           SIMDTestSupport.with_guarded_start do |w_start|
@@ -315,7 +315,7 @@ describe SIMD::Math do
       expect_raises(ArgumentError) { SIMD::Math.rmsnorm_f64(a, b) }
       expect_raises(ArgumentError) { SIMD::Math.rmsnorm_f64(a, c, b) }
 
-      sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 33]
+      sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 33, 143]
       SIMDTestSupport.with_guarded_start do |src_start|
         SIMDTestSupport.with_guarded_start do |dst_start|
           SIMDTestSupport.with_guarded_start do |w_start|
@@ -493,7 +493,7 @@ describe SIMD::Math do
       expect_raises(ArgumentError) { SIMD::Math.layernorm_f32(a, c, b, nil) }
       expect_raises(ArgumentError) { SIMD::Math.layernorm_f32(a, c, nil, b) }
 
-      sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 33]
+      sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 33, 143]
       SIMDTestSupport.with_guarded_start do |src_start|
         SIMDTestSupport.with_guarded_start do |dst_start|
           SIMDTestSupport.with_guarded_start do |w_start|
@@ -655,7 +655,7 @@ describe SIMD::Math do
       expect_raises(ArgumentError) { SIMD::Math.layernorm_f64(a, c, b, nil) }
       expect_raises(ArgumentError) { SIMD::Math.layernorm_f64(a, c, nil, b) }
 
-      sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 33]
+      sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 33, 143]
       SIMDTestSupport.with_guarded_start do |src_start|
         SIMDTestSupport.with_guarded_start do |dst_start|
           SIMDTestSupport.with_guarded_start do |w_start|
@@ -706,6 +706,31 @@ describe SIMD::Math do
               end
             end
           end
+        end
+      end
+    end
+  end
+
+  # NEON's reductions run eight accumulators from 128 Float32 or 16 Float64
+  # elements; 141 puts a NaN in that loop, in its 16-byte steps and in the
+  # scalar tail.
+  describe "NaN inside the long reduction loops" do
+    it "makes every rmsnorm and layernorm output NaN" do
+      n = 141
+      [0, 70, 139, 140].each do |pos|
+        s32 = Slice(Float32).new(n) { |i| i == pos ? Float32::NAN : 0.5_f32 + (i % 5).to_f32 }
+        s64 = Slice(Float64).new(n) { |i| i == pos ? Float64::NAN : 0.5_f64 + (i % 5).to_f64 }
+        d32 = Slice(Float32).new(n, 0.0_f32)
+        d64 = Slice(Float64).new(n, 0.0_f64)
+        norm_active_backends.each do |backend|
+          SIMD::Math.rmsnorm_f32(d32, s32, backend: backend)
+          d32.all?(&.nan?).should be_true
+          SIMD::Math.layernorm_f32(d32, s32, backend: backend)
+          d32.all?(&.nan?).should be_true
+          SIMD::Math.rmsnorm_f64(d64, s64, backend: backend)
+          d64.all?(&.nan?).should be_true
+          SIMD::Math.layernorm_f64(d64, s64, backend: backend)
+          d64.all?(&.nan?).should be_true
         end
       end
     end
