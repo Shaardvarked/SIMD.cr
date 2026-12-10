@@ -77,9 +77,19 @@ and which the job now requires; elsewhere CI only compiles them. Under QEMU
 the linalg and tier specs also passed at streaming vector lengths of 128,
 256, 512 and 2,048 bits.
 
-**Remaining candidates.** `Quant.gemv_u8_i8_i32` (8-bit outer products,
-`smopa`/`usmopa`) and SME2's multi-vector loads (LLVM 16 or later), each
-worth a measurement first.
+**`Quant.gemv_u8_i8_i32` on SME2: measured, worth building (2026-12-10).**
+Outer products waste a gemv (one useful column of each tile), and streaming
+SVE `sdot` ran at 0.07-0.58 of NEON. SME2's multi-vector `usdot` into ZA
+vector groups, with the row sums reduced inside ZA, ran 1.6-3.2x as fast as
+NEON for k >= 1,024 from 256 rows and 1.1-1.6x at k = 256-512, from about 64 KiB of A
+(`tools/probes/sme/gemv_u8_i8_spike.cr`, `docs/BENCHMARKS.md`). A library
+kernel needs: FEAT_SME2 detection (`SIMD::CPU` reads only FEAT_SME today);
+the asm behind `compare_versions(Crystal::LLVM_VERSION, "16.0.0") >= 0`, so
+the official macOS Crystal (LLVM 15) builds without it until its LLVM moves;
+the slice layout generalized from a 64-byte streaming vector length; edges
+(k by a predicate-as-counter tail, the last m % 16 rows by NEON); an `Auto`
+policy choosing between the two layouts by k, NEON below about 64 KiB or 64
+rows; and the QEMU `sve` job, whose `-cpu max` has SME2, to run it.
 
 ## P3 — Trigger-based, do not start early
 

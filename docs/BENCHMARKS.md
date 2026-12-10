@@ -1933,6 +1933,62 @@ with SME over time without:
   against 112-126 ns for NEON. `smstart`, `smstop` and the transpose are
   why small shapes stay on NEON.
 
+## SME2 gemv spike on the M5 Pro (TRIAGE P2-B2, `gemv_u8_i8_i32`)
+
+`tools/probes/sme/gemv_u8_i8_spike.cr` is a standalone program, not part of
+the library. It times three streaming kernels for `Quant.gemv_u8_i8_i32`
+against the library's NEON kernel (`Auto`, I8MM `usdot` on the M5 Pro), each
+checked against the library's result first, at u8 255 and i8 -128 included.
+SME2 needs LLVM 16 or later to assemble, so it was built with Homebrew's
+Crystal 1.22.1 (LLVM 23.1.4); on the official LLVM 15 build it stops at
+compile time and says so.
+
+gemv reads each byte of A once, so it is bounded by how fast A loads. NEON's
+kernel already loads A as fast as `SIMD.count_byte` scans it (a separate run
+of both over the same buffers, k = 1,024): 141 GB/s against 129 GB/s at
+16-64 KiB, 0.85-0.97 of the scan's rate from 256 KiB to 64 MiB. Streaming `ld1b`, which the SME unit issues, read 450-541 GB/s up to
+8 MiB and 155-272 GB/s at 16-64 MiB (the `read` column). The kernels:
+
+- `ssve`: streaming SVE `sdot`, four rows at a time, each UInt8 biased by
+  `^ 0x80`. Streaming vector arithmetic and moving the four row sums out of
+  the SME unit made it 0.07-0.58 of NEON.
+- `za64`: SME2 `usdot za.s[w, i, vgx4]`, four rows against one 64-byte chunk
+  of x per instruction, 64 rows a pass. Row 16t + s accumulates in slice s
+  of 32-bit tile t, so the sum of tile t's 16 vertical slices is 16
+  consecutive outputs, stored at once.
+- `za16x4`: SME2 four-vector loads (256 contiguous bytes of a row) and
+  `usdot` with four vectors of x, 16 rows a pass.
+
+A first `za` kernel that spilled the accumulators and summed them on the
+core spent about 9 ns a row on the sums, which is why both keep the
+reduction in ZA. Three runs, load average 4-6; each cell is NEON's time
+over the kernel's (above 1 is faster than NEON), best of five samples:
+
+| m | k | A, KiB | NEON, GB/s | `read`, GB/s | `ssve` | `za64` | `za16x4` |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1,024 | 16 | 140-143 | 450-454 | 0.17 | - | 0.67-0.77 |
+| 64 | 1,024 | 64 | 144-145 | 513-515 | 0.17 | 0.82-0.83 | 1.11-1.12 |
+| 256 | 256 | 64 | 124-127 | 514-515 | 0.07 | 1.12-1.23 | 0.28-0.42 |
+| 1,024 | 256 | 256 | 107-108 | 529-535 | 0.08 | 1.58-1.60 | 0.57-0.60 |
+| 256 | 1,024 | 256 | 114-117 | 534-535 | 0.21-0.22 | 1.06-1.13 | 1.05-1.56 |
+| 1,024 | 1,024 | 1,024 | 113-115 | 539-540 | 0.22 | 1.15-1.21 | 1.63-1.65 |
+| 4,096 | 1,024 | 4,096 | 94-95 | 489-500 | 0.26-0.30 | 1.43-1.46 | 1.97-2.01 |
+| 16,384 | 512 | 8,192 | 94-96 | 498-501 | 0.14-0.16 | 1.29-1.36 | 1.18-1.23 |
+| 1,024 | 2,048 | 2,048 | 98-99 | 534-541 | 0.37 | 1.34-1.40 | 2.66-2.69 |
+| 256 | 4,096 | 1,024 | 110-111 | 534-539 | 0.42-0.43 | 1.24-1.27 | 3.21-3.24 |
+| 16,384 | 1,024 | 16,384 | 81-84 | 210-234 | 0.28-0.29 | 1.25-1.30 | 1.56-1.68 |
+| 4,096 | 4,096 | 16,384 | 81-84 | 220-272 | 0.54-0.58 | 1.16-1.26 | 1.79-2.43 |
+| 65,536 | 1,024 | 65,536 | 78-79 | 155-161 | 0.20-0.24 | 0.93-0.96 | 1.57-1.67 |
+
+So SME2 pays from about 64 KiB of A: `za16x4` from k = 1,024 (1.6-3.2x from
+256 rows, with one sample of 1.05 at 256 x 1,024; 1.1x at 64), `za64` below
+it (1.1-1.6x at k = 256 and 512). Under 64 rows NEON stays ahead: the
+16 x 1,024 call took 150-175 ns against NEON's 115-117, where streaming
+loads read its 16 KiB in about 36 ns, so most of it is entering and leaving
+streaming mode. The spike's kernels assume a 64-byte streaming vector length
+and need m and k multiples of 16 or 64 and 256 or 64; `docs/TRIAGE.md`
+P2-B2 lists what a library kernel needs beyond that.
+
 ## x86-64 `Auto` routing: byte dots and sparse-lane graphs (`tools/bench_auto_routing.cr`)
 
 Measured on GitHub's `ubuntu-latest` runners through `.github/workflows/bench.yml`
