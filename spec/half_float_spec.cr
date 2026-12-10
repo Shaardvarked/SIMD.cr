@@ -691,7 +691,7 @@ describe "FP16 conversions of the elements after the last whole vector" do
   {% end %}
 
   {% if flag?(:x86_64) %}
-    it "converts as the scalar oracles do with the x86 kernels' F16C helpers" do
+    it "converts every binary16 as the scalar oracle does with the x86 kernels' F16C helper" do
       if SIMD::CPU.f16c?
         bad = [] of String
         65536.times do |i|
@@ -699,17 +699,6 @@ describe "FP16 conversions of the elements after the last whole vector" do
           got = SIMD::HalfFloatDetail.fp16_to_f32_f16c_one(h).unsafe_as(UInt32)
           want = SIMD::FP16.to_f32_scalar(h).unsafe_as(UInt32)
           bad << "to_f32 0x#{i.to_s(16)}: 0x#{got.to_s(16)}, want 0x#{want.to_s(16)}" if got != want
-        end
-        inputs = fp16_rounding_inputs
-        u = 0_u64
-        while u < 0x1_0000_0000_u64
-          inputs << u.to_u32.unsafe_as(Float32)
-          u += 65_521
-        end
-        inputs.each do |v|
-          got = SIMD::HalfFloatDetail.fp16_from_f32_f16c_one(v)
-          want = SIMD::FP16.from_f32_scalar(v)
-          bad << "from_f32 0x#{v.unsafe_as(UInt32).to_s(16)}: 0x#{got.to_s(16)}, want 0x#{want.to_s(16)}" if got != want
         end
         bad.first(5).should eq([] of String)
       end

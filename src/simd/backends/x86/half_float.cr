@@ -36,9 +36,9 @@ module SIMD::HalfFloatDetail
   ]
 
   # One binary16 to Float32 with F16C's `vcvtph2ps`, for the last elements of
-  # the FP16 kernels in `avx2/` and `avx512/`, which run only where the CPU
-  # has F16C: the value `SIMD::FP16.to_f32_scalar` gives (checked on all
-  # 65,536 inputs) without its branches on the exponent.
+  # the FP16 dot and squared-L2 kernels in `avx2/` and `avx512/`, which run
+  # only where the CPU has F16C: the value `SIMD::FP16.to_f32_scalar` gives
+  # (checked on all 65,536 inputs) without its branches on the exponent.
   @[AlwaysInline]
   def self.fp16_to_f32_f16c_one(h : UInt16) : Float32
     f = 0.0_f32
@@ -47,20 +47,6 @@ module SIMD::HalfFloatDetail
             : "=&x"(f)
             : "r"(h.to_u32))
     f
-  end
-
-  # One Float32 to binary16 with `vcvtps2ph`, rounding to nearest even as the
-  # vector kernels do (immediate 0, whatever MXCSR holds), as
-  # `SIMD::FP16.from_f32_scalar` rounds.
-  @[AlwaysInline]
-  def self.fp16_from_f32_f16c_one(v : Float32) : UInt16
-    bits = 0_u32
-    tmp = 0.0_f32
-    asm("vcvtps2ph $$0, $2, $1
-         vmovd $1, ${0:k}"
-            : "=r"(bits), "=&x"(tmp)
-            : "x"(v))
-    bits.to_u16!
   end
 
   # From these lengths the dot and squared-L2 kernels also run a loop over

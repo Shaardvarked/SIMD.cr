@@ -25,7 +25,7 @@ module SIMD::HalfFloatDetail
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 8
     while i < n
-      dst[i] = fp16_to_f32_f16c_one(src[i])
+      dst[i] = SIMD::FP16.to_f32_scalar(src[i])
       i += 1
     end
   end
@@ -53,7 +53,7 @@ module SIMD::HalfFloatDetail
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 8
     while i < n
-      dst[i] = fp16_from_f32_f16c_one(src[i])
+      dst[i] = SIMD::FP16.from_f32_scalar(src[i])
       i += 1
     end
   end
@@ -81,7 +81,7 @@ module SIMD::HalfFloatDetail
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 4
     while i < n
-      dst[i] = fp16_to_f32_f16c_one(src[i])
+      dst[i] = SIMD::FP16.to_f32_scalar(src[i])
       i += 1
     end
   end
@@ -109,7 +109,7 @@ module SIMD::HalfFloatDetail
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 4
     while i < n
-      dst[i] = fp16_from_f32_f16c_one(src[i])
+      dst[i] = SIMD::FP16.from_f32_scalar(src[i])
       i += 1
     end
   end
@@ -813,7 +813,7 @@ module SIMD::HalfFloatDetail
     else
       i = done
       while i < n
-        dst[i] = fp16_from_f32_f16c_one(fp16_to_f32_f16c_one(a[i]) + fp16_to_f32_f16c_one(b[i]))
+        dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) + SIMD::FP16.to_f32_scalar(b[i]))
         i += 1
       end
     end
@@ -848,7 +848,7 @@ module SIMD::HalfFloatDetail
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 4
     while i < n
-      dst[i] = fp16_from_f32_f16c_one(fp16_to_f32_f16c_one(a[i]) + fp16_to_f32_f16c_one(b[i]))
+      dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) + SIMD::FP16.to_f32_scalar(b[i]))
       i += 1
     end
   end
@@ -885,7 +885,7 @@ module SIMD::HalfFloatDetail
     else
       i = done
       while i < n
-        dst[i] = fp16_from_f32_f16c_one(fp16_to_f32_f16c_one(a[i]) - fp16_to_f32_f16c_one(b[i]))
+        dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) - SIMD::FP16.to_f32_scalar(b[i]))
         i += 1
       end
     end
@@ -920,7 +920,7 @@ module SIMD::HalfFloatDetail
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 4
     while i < n
-      dst[i] = fp16_from_f32_f16c_one(fp16_to_f32_f16c_one(a[i]) - fp16_to_f32_f16c_one(b[i]))
+      dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) - SIMD::FP16.to_f32_scalar(b[i]))
       i += 1
     end
   end
@@ -957,7 +957,7 @@ module SIMD::HalfFloatDetail
     else
       i = done
       while i < n
-        dst[i] = fp16_from_f32_f16c_one(fp16_to_f32_f16c_one(a[i]) * fp16_to_f32_f16c_one(b[i]))
+        dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) * SIMD::FP16.to_f32_scalar(b[i]))
         i += 1
       end
     end
@@ -992,7 +992,7 @@ module SIMD::HalfFloatDetail
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 4
     while i < n
-      dst[i] = fp16_from_f32_f16c_one(fp16_to_f32_f16c_one(a[i]) * fp16_to_f32_f16c_one(b[i]))
+      dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) * SIMD::FP16.to_f32_scalar(b[i]))
       i += 1
     end
   end
@@ -1029,7 +1029,7 @@ module SIMD::HalfFloatDetail
     else
       i = done
       while i < n
-        dst[i] = fp16_from_f32_f16c_one(fp16_to_f32_f16c_one(a[i]) / fp16_to_f32_f16c_one(b[i]))
+        dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) / SIMD::FP16.to_f32_scalar(b[i]))
         i += 1
       end
     end
@@ -1064,7 +1064,7 @@ module SIMD::HalfFloatDetail
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     i = (blocks.to_i32) * 4
     while i < n
-      dst[i] = fp16_from_f32_f16c_one(fp16_to_f32_f16c_one(a[i]) / fp16_to_f32_f16c_one(b[i]))
+      dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) / SIMD::FP16.to_f32_scalar(b[i]))
       i += 1
     end
   end
