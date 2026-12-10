@@ -355,6 +355,68 @@ describe "Float32 and Float64 distances" do
     end
   end
 
+  # With FEAT_SME2, explicit NEON runs dot_f32 and dot_f64 on SME2 at every
+  # length and Auto from 14 KiB of each input (3,584 and 1,792 elements). A
+  # step is four streaming vectors and a round eight steps: 16 and 128
+  # Float32 elements at a 128-bit streaming vector length, 256 and 2,048 at
+  # 2,048 bits. These lengths cross rounds at every length CI runs, and both
+  # floors. Every product is a multiple of 1/128 and every partial sum stays
+  # under 2^17, so each sum is exact in Float32 whatever its order, and a
+  # missed or repeated element cannot hide in rounding.
+  describe "dot products across SME2's steps, rounds and Auto floors" do
+    lengths = [127, 128, 129, 255, 256, 257, 511, 512, 513, 1023, 1024, 1025, 1791, 1792, 1793,
+               2047, 2048, 2049, 3583, 3584, 3585, 4095, 4096, 4097, 16_385]
+    fill_a = ->(i : Int32) { ((i % 7) - 3) * 0.125 + 0.0625 }
+    fill_b = ->(i : Int32) { ((i % 5) - 2) * 0.25 + 0.125 }
+
+    it "matches the exact sum on every backend" do
+      lengths.each do |n|
+        a32 = Slice(Float32).new(n) { |i| fill_a.call(i).to_f32 }
+        b32 = Slice(Float32).new(n) { |i| fill_b.call(i).to_f32 }
+        a64 = Slice(Float64).new(n) { |i| fill_a.call(i) }
+        b64 = Slice(Float64).new(n) { |i| fill_b.call(i) }
+        exact = ref_dot_f64(a64, b64)
+        active_float_distance_backends.each do |bk|
+          SIMD.dot_f32(a32, b32, backend: bk).should eq(exact.to_f32)
+          SIMD.dot_f64(a64, b64, backend: bk).should eq(exact)
+        end
+      end
+    end
+
+    it "never reads past either end of the inputs" do
+      [false, true].each do |at_end|
+        run_pair = ->(p1 : UInt8*, p2 : UInt8*) do
+          lengths.each do |n|
+            {% for t in %w(Float32 Float64) %}
+              if n * sizeof({{t.id}}) <= SIMDTestSupport.guarded_bytes
+                a = guard_slice(p1, n, at_end, {{t.id}})
+                b = guard_slice(p2, n, at_end, {{t.id}})
+                n.times do |i|
+                  a[i] = {{t.id}}.new(fill_a.call(i))
+                  b[i] = {{t.id}}.new(fill_b.call(i))
+                end
+                exact = ref_dot_f64(a, b)
+                active_float_distance_backends.each do |bk|
+                  SIMD.{{t == "Float32" ? "dot_f32".id : "dot_f64".id}}(a, b, backend: bk).should eq({{t.id}}.new(exact))
+                end
+              end
+            {% end %}
+          end
+        end
+
+        if at_end
+          SIMDTestSupport.with_guarded_end do |p1|
+            SIMDTestSupport.with_guarded_end { |p2| run_pair.call(p1, p2) }
+          end
+        else
+          SIMDTestSupport.with_guarded_start do |p1|
+            SIMDTestSupport.with_guarded_start { |p2| run_pair.call(p1, p2) }
+          end
+        end
+      end
+    end
+  end
+
   describe "Float64 widening accumulation in cosine_parts_f32 (extreme magnitude regression)" do
     it "avoids Float32 overflow to NaN on 1.0e20_f32 vectors across all backends" do
       a = Slice(Float32).new(16, 1.0e20_f32)

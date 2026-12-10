@@ -188,7 +188,7 @@ What `SIMD::CPU.supported?(backend)` checks (`src/simd/runtime/cpu.cr`):
 | `SSE41` | `sse41?` = SSE4.1 + SSSE3 + SSE2 | SSE4.2, POPCNT, PCLMULQDQ |
 | `AVX2` | `FEATURES.avx2?` | FMA, F16C, BMI1/2, LZCNT |
 | `AVX512` | `avx512?` = AVX-512 F/BW/DQ/VL with OS state, + AVX2 | CD, VNNI, VBMI, VBMI2, VPOPCNTDQ, BF16, FP16, VPCLMULQDQ, GFNI; each has its own predicate |
-| `NEON` | `FEATURES.neon?` | DotProd, I8MM, FP16, BF16, PMULL, SME (gemm; SME_F64F64 for f64), SME2 (gemv_u8_i8_i32 and the 8-bit dot products) |
+| `NEON` | `FEATURES.neon?` | DotProd, I8MM, FP16, BF16, PMULL, SME (gemm; SME_F64F64 for f64 there and in dot_f64), SME2 (gemv_u8_i8_i32 and the 8-bit and float dot products) |
 
 `SIMD_DISABLE_FEATURES` removes features after detection. The `avx2` token
 clears AVX2, FMA and every AVX-512 feature, but leaves F16C, BMI2, POPCNT,
@@ -623,7 +623,7 @@ optional extensions; placing those by encoding is this project's choice.
 | `SSE41` | 2 | SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT; legacy-encoded PCLMULQDQ and GFNI | SSE2, SSSE3, SSE4.1 |
 | `AVX2` | 3 | AVX, AVX2, FMA, F16C, BMI1, BMI2, LZCNT; AVX-VNNI; VEX-encoded VPCLMULQDQ and GFNI | AVX2 |
 | `AVX512` | 4 | AVX-512 F/BW/DQ/VL/CD and every EVEX extension (VNNI, VBMI, VBMI2, VPOPCNTDQ/BITALG, BF16, FP16, VPCLMULQDQ, GFNI) | AVX-512 F/BW/DQ/VL, AVX2 |
-| `NEON` | 1 (AArch64's only tier) | NEON, DotProd, I8MM, FP16, BF16, PMULL; SME and SME_F64F64 in gemm, SME2 in gemv_u8_i8_i32 and the 8-bit dot products | NEON |
+| `NEON` | 1 (AArch64's only tier) | NEON, DotProd, I8MM, FP16, BF16, PMULL; SME and SME_F64F64 in gemm, SME2 in gemv_u8_i8_i32 and the 8-bit and float dot products (with SME_F64F64 for dot_f64) | NEON |
 
 `Auto` is the highest tier of the architecture (4 on x86-64, 1 on AArch64).
 

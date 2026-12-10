@@ -19,8 +19,9 @@
 #   Win64 `xmm6`–`xmm15` clobbers; the LUTs are `StaticArray`s and allocate nothing.
 #
 # Every operation here runs per-call tiers (docs/PLAN.md D4): `Auto` takes the
-# first kernel of its ladder whose CPU requirement holds, at every length, and
-# an explicit backend the first one at or below its tier.
+# first kernel of its ladder whose CPU requirement holds, at every length
+# except `dot_f32` and `dot_f64` on SME2, and an explicit backend the first
+# one at or below its tier.
 
 require "./core"
 
@@ -31,6 +32,7 @@ require "./core"
   require "./backends/x86/avx512/distances"
 {% elsif flag?(:aarch64) %}
   require "./backends/arm/neon/distances"
+  require "./backends/arm/sme/distances"
 {% end %}
 
 module SIMD::Scalar::Distances
@@ -420,13 +422,21 @@ end
 module SIMD
   # The float distances run AVX-512 with FMA, AVX2 with FMA, AVX2 or SSE2 on
   # x86-64 and NEON on AArch64: the first kernel whose CPU requirement holds,
-  # at every length. `Auto` has no length policy here, so an explicit backend
-  # differs from it only by its tier ceiling (docs/PLAN.md D4): explicit
-  # `AVX512` runs the AVX-512 kernels, and `SSE41` and `SVE` run `SSE2`'s and
-  # `NEON`'s. Each ladder yields the suffix of the kernel it is about to call
+  # at every length. `Auto` has no length policy here but one, so an explicit
+  # backend differs from it only by its tier ceiling (docs/PLAN.md D4):
+  # explicit `AVX512` runs the AVX-512 kernels, and `SSE41` and `SVE` run
+  # `SSE2`'s and `NEON`'s. The one: with FEAT_SME2, `dot_f32` and `dot_f64`
+  # run SME2 (and FEAT_SME_F64F64 for `dot_f64`), `Auto` from 14 KiB of each
+  # input and explicit `NEON` and `SVE` at every length. Each ladder yields the suffix of the kernel it is about to call
   # (docs/PLAN.md D8); the kernels return a sum, so no event carries `done`. `l2_f32` and
   # `l2_f64` run `l2_squared_*`'s selection point and `cosine_distance_*` runs
   # `cosine_similarity_*`'s, so they report under those names.
+  # On the M5 Pro SME2 ran 1.12-1.14x as fast as NEON's eight-accumulator
+  # kernels at 12 KiB of each input, 1.24-1.28x at 14 KiB, 1.36-1.42x at
+  # 16 KiB and 6.9-7.8x at 1 MiB (`tools/bench_float_dot_sme2.cr`).
+  private DOT_F32_SME2_MIN = 3584
+  private DOT_F64_SME2_MIN = 1792
+
   private def self.dot_f32_by_tier(a : Pointer(Float32), b : Pointer(Float32), len : Int32, backend : Backend, &) : Float32
     t = CPU.tier(backend)
     {% if flag?(:x86_64) %}
@@ -449,8 +459,13 @@ module SIMD
       end
     {% elsif flag?(:aarch64) %}
       if t >= 1 && CPU.supported?(Backend::NEON)
-        yield "neon"
-        ARM::NEONDistances.dot_f32_neon(a, b, len)
+        if (!backend.auto? || len >= DOT_F32_SME2_MIN) && CPU.sme2?
+          yield "neon_sme2"
+          ARM::SMEDistances.dot_f32(a, b, len.to_i64)
+        else
+          yield "neon"
+          ARM::NEONDistances.dot_f32_neon(a, b, len)
+        end
       else
         Scalar::Distances.dot_f32_scalar(a, b, len)
       end
@@ -490,8 +505,13 @@ module SIMD
       end
     {% elsif flag?(:aarch64) %}
       if t >= 1 && CPU.supported?(Backend::NEON)
-        yield "neon"
-        ARM::NEONDistances.dot_f64_neon(a, b, len)
+        if (!backend.auto? || len >= DOT_F64_SME2_MIN) && CPU.sme2? && CPU.sme_f64f64?
+          yield "neon_sme2"
+          ARM::SMEDistances.dot_f64(a, b, len.to_i64)
+        else
+          yield "neon"
+          ARM::NEONDistances.dot_f64_neon(a, b, len)
+        end
       else
         Scalar::Distances.dot_f64_scalar(a, b, len)
       end

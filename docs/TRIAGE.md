@@ -99,6 +99,16 @@ streaming loads with `usdot`/`sdot` into eight ZA vector groups in turn
 NEON at 6 KiB and ran 1.2-1.3x as fast at 8 KiB, where `Auto` starts them,
 and 6.2-7.8x from 256 KiB to 1 MiB (`docs/BENCHMARKS.md`).
 
+**`SIMD.dot_f32` and `dot_f64` on SME2: built (2026-12-10).** The same loop
+with `fmla` into the ZA groups (`SIMD::ARM::SMEDistances`; FEAT_SME_F64F64
+for Float64). Against NEON's eight-accumulator kernels on the M5 Pro they
+ran 1.12-1.14x as fast at 12 KiB of each input and 1.24-1.28x at 14 KiB,
+where `Auto` starts them, and 6.9-7.8x at 1 MiB (`docs/BENCHMARKS.md`).
+`l2_squared` stays on NEON: in a scratch spike that subtracts in streaming
+mode before each `fmla`, SME2 took 1.5-3.2x NEON's time below 64 KiB,
+matched it from 256 KiB to 1 MiB (0.96-1.07x as fast) and gained 1.18-1.24x
+only from 4 MiB.
+
 ## P3 — Trigger-based, do not start early
 
 - **Generate per-tier kernels from one op spec** instead of hand-writing each

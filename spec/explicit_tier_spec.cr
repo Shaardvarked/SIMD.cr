@@ -49,7 +49,7 @@ module ExplicitTier
     "neon_dotprod"  => 1,
     "neon_i8mm"     => 1,
     "neon_sme"      => 1, # FEAT_SME extends NEON's tier for gemm (D4)
-    "neon_sme2"     => 1, # and FEAT_SME2 for gemv_u8_i8_i32
+    "neon_sme2"     => 1, # and FEAT_SME2 for Quant's dots and gemv and the float dots
     "pmull"         => 1, # AArch64 FEAT_PMULL (pmull, pmull2)
     "bf16"          => 1, # AArch64 FEAT_BF16 (bfcvtn, bfdot)
     "sve"           => 2,
@@ -861,14 +861,18 @@ private def distance_rows : Array(ExplicitTier::OpRow)
   {% for bits in [32, 64] %}
     {% t = "Float#{bits}".id %}
     input{{bits}} = ->(n : Int32, seed : Int32) { Slice({{t}}).new(n) { |i| {{t}}.new((i * seed) % 17 - 8) * {{t}}.new(0.25) } }
+    # SME2 runs the dot products under Auto from 14 KiB of each input,
+    # explicit NEON at every length.
     {% if bits == 32 %}
       flat{{bits}} = float_distance_rungs(16, 8, 4, 4)
       cosine{{bits}} = float_distance_rungs(8, 4, 2, 4)
+      sme2_dot{{bits}} = ExplicitTier::Rung.new("neon_sme2", 1, -> { SIMD::CPU.sme2? }, 16, auto_min: 3584)
     {% else %}
       flat{{bits}} = float_distance_rungs(8, 4, 2, 2)
       cosine{{bits}} = float_distance_rungs(8, 4, 2, 2)
+      sme2_dot{{bits}} = ExplicitTier::Rung.new("neon_sme2", 1, -> { SIMD::CPU.sme2? && SIMD::CPU.sme_f64f64? }, 8, auto_min: 1792)
     {% end %}
-    rows << ExplicitTier::OpRow.new("SIMD.dot_f{{bits}}", flat{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
+    rows << ExplicitTier::OpRow.new("SIMD.dot_f{{bits}}", [sme2_dot{{bits}}] + flat{{bits}}, ->(n : Int32, backend : SIMD::Backend) {
       SIMD.dot_f{{bits}}(input{{bits}}.call(n, 3), input{{bits}}.call(n, 5), backend: backend)
       nil
     }, selects_empty: false)

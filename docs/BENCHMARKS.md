@@ -2204,6 +2204,53 @@ over the new, so above 1 is faster:
   elements, three steps of the new loop for Float32 and six for Float64,
   0.99-1.20.
 
+## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
+
+`SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2
+loop with `fmla`: four vectors of each input a step into one of eight ZA
+vector groups in turn, then one predicated step at a time, then one
+reduction.
+
+Measured on the M5 Pro in three runs at a load average of about 5 (Homebrew
+Crystal 1.22.1, LLVM 23.1.4, `--release`). `neon` is the library with
+`SIMD::Backend::NEON` while SME2 is masked, so NEON's eight-accumulator
+kernels, in ns per call; `SME2` is NEON's time over the SME2 kernel's, best
+of five samples, so above 1 is faster. Lengths are bytes of each input:
+
+| KiB | `dot_f32` neon, ns | SME2 | `dot_f64` neon, ns | SME2 |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 42 | 0.45 | 41-42 | 0.44-0.45 |
+| 8 | 83-84 | 0.80-0.81 | 82-83 | 0.81-0.82 |
+| 10 | 103-104 | 0.97-0.98 | 104-105 | 0.99 |
+| 12 | 125-126 | 1.12-1.13 | 124-125 | 1.13-1.14 |
+| 13 | 135-136 | 1.14-1.17 | 135 | 1.14-1.19 |
+| 14 | 145-146 | 1.24-1.26 | 145-146 | 1.26-1.28 |
+| 15 | 156-157 | 1.26-1.30 | 156 | 1.28-1.32 |
+| 16 | 164 | 1.36-1.38 | 166-168 | 1.39-1.42 |
+| 24 | 245-246 | 1.76-1.78 | 250 | 1.82-1.87 |
+| 32 | 326-329 | 2.12-2.18 | 332 | 2.12-2.23 |
+| 64 | 655-660 | 2.91-2.99 | 668-669 | 2.89-3.10 |
+| 256 | 3,820-3,853 | 5.99-6.26 | 3,803-3,833 | 6.05-6.10 |
+| 1,024 | 16,620-16,776 | 7.25-7.81 | 16,536-16,621 | 6.93-7.53 |
+| 2,048 | 35,321-35,559 | 5.56-7.68 | 34,892-35,656 | 5.65-7.84 |
+| 4,096 | 74,762-76,007 | 5.64-7.10 | 73,713-75,363 | 4.89-5.84 |
+| 16,384 | 315,848-323,852 | 1.25-1.40 | 310,947-319,178 | 1.32-1.41 |
+| 39.1 | 399-402 | 2.26-2.35 | 405 | 2.28-2.40 |
+| 390.6 | 5,808-5,825 | 5.98-6.27 | 5,799-5,822 | 6.10-6.57 |
+
+- **Floor:** SME2 matched NEON at 10 KiB (0.97-0.99), ran 1.12-1.14x as
+  fast at 12 KiB and 1.24-1.28x at 14 KiB. `Auto` takes it from 14 KiB of
+  each input (`DOT_F32_SME2_MIN`, 3,584 elements, and `DOT_F64_SME2_MIN`,
+  1,792), the first length measured where it gained 1.2x, the gain at
+  which the 8-bit dots' floor was set. At 4 KiB the SME2 kernel took about
+  93 ns, NEON 42. Explicit `NEON` still runs it at every length.
+- **Gains:** 2.1-2.2x at 32 KiB, 2.9-3.1x at 64 KiB, 5.6-7.8x from 256 KiB
+  to 2 MiB, 4.9-7.1x at 4 MiB and 1.25-1.41x at 16 MiB.
+- **`l2_squared` stays on NEON.** A scratch spike that subtracts the
+  inputs in streaming mode before each `fmla` took 1.5-3.2x NEON's time
+  below 64 KiB, matched it from 256 KiB to 1 MiB (0.96-1.07x as fast) and
+  gained 1.18-1.24x only from 4 MiB, in two runs.
+
 ## x86-64 `Auto` routing: byte dots and sparse-lane graphs (`tools/bench_auto_routing.cr`)
 
 Measured on GitHub's `ubuntu-latest` runners through `.github/workflows/bench.yml`
