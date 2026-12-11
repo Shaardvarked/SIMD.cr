@@ -1,6 +1,6 @@
 name: Benchmarks on x86-64 runners
-# Scratch (bench/ branch only): tools/fold.cr, stream_loops against folded
-# loads built at b316deb (main) and at 1cf4518, run in turn five times.
+# Scratch (bench/ branch only): tools/bench_elementwise.cr at b316deb and
+# c9c8951, GROUP=more at destination offsets 0 and 8, and GROUP=core, in turn five times.
 on:
   push:
     branches: ['bench/**']
@@ -24,13 +24,24 @@ jobs:
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
-      - name: Build and run
+      - name: Build both
+        run: |
+          git worktree add "$RUNNER_TEMP/base" b316deb
+          git worktree add "$RUNNER_TEMP/new" c9c8951aa16d29deaed24177f0ce7347f95fb65b
+          (cd "$RUNNER_TEMP/new" && crystal build --release tools/bench_elementwise.cr -o "$RUNNER_TEMP/b-new")
+          cp "$RUNNER_TEMP/new/tools/bench_elementwise.cr" "$RUNNER_TEMP/base/tools/"
+          (cd "$RUNNER_TEMP/base" && crystal build --release tools/bench_elementwise.cr -o "$RUNNER_TEMP/b-base")
+      - name: Run in turn
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //' > "$out/cpu.txt"
-          crystal build --release tools/fold.cr -o "$RUNNER_TEMP/f"
           for r in 1 2 3 4 5; do
-            "$RUNNER_TEMP/f" > "$out/fold_$r.txt"
+            for o in 0 8; do
+              OFFSET=$o GROUP=more "$RUNNER_TEMP/b-base" > "$out/base_more_o${o}_$r.txt"
+              OFFSET=$o GROUP=more "$RUNNER_TEMP/b-new" > "$out/new_more_o${o}_$r.txt"
+            done
+            "$RUNNER_TEMP/b-base" > "$out/base_core_$r.txt"
+            "$RUNNER_TEMP/b-new" > "$out/new_core_$r.txt"
           done
       - uses: actions/upload-artifact@v7
         if: always()
