@@ -15,6 +15,7 @@ require "./simd/backends/scalar/byte_search"
   require "./simd/backends/x86/avx2/byte_search"
   require "./simd/backends/x86/avx2/short_byte_search"
   require "./simd/backends/x86/avx512/byte_search"
+  require "./simd/backends/x86/avx512/numeric"
   require "./simd/backends/x86/shift_reduce"
   require "./simd/backends/x86/extended_integer"
 {% elsif flag?(:aarch64) %}
@@ -75,6 +76,17 @@ module SIMD
   # 6975P-C and 8370C, Zen 4, Zen 5); from 256 to 511 one Zen 4 run measured
   # up to 1.20 (docs/BENCHMARKS.md).
   AVX512_SCAN_MIN = 512
+
+  # :nodoc: The input length in bytes from which `Auto` runs the AVX-512
+  # elementwise kernels (`X86::AVX512`, src/simd/backends/x86/avx512/numeric.cr)
+  # on a CPU with AVX-512: 256 where the CPU also has AVX-VNNI, else never.
+  # Against the AVX2 kernels on CI's runners, from 256 bytes, the CPUs with
+  # AVX-VNNI (Zen 5, Emerald Rapids, Granite Rapids) ran them a median 1.36x
+  # as fast (0.93-2.08, 1.05-2.08 at 1-16 KiB). Zen 4 read 0.96-1.16. Ice Lake
+  # (Xeon 8370C) read a median 0.84 from 384 elements (0.62-1.26). Neither has
+  # AVX-VNNI (docs/BENCHMARKS.md). Explicit `AVX512` runs them at every length
+  # on every CPU with AVX-512.
+  ELEMENTWISE_AVX512_MIN = CPU.avx_vnni? ? 256 : Int32::MAX
 
   # :nodoc: `trace_resolve` for an operation that selects with
   # `CPU.resolve_wide`, which can return `AVX512`.
@@ -336,11 +348,17 @@ module SIMD
   end
 
   def self.add(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32), *, backend : Backend = Backend::Auto) : Nil
-    selected = CPU.resolve(backend, dst.size, 4)
+    selected = CPU.resolve_wide(backend, dst.size, 4, ELEMENTWISE_AVX512_MIN // 4)
     validate_floats!(dst, a, b)
-    trace_resolve("SIMD.add", dst.size, backend, 4) if CPU.trace?
+    trace_resolve_wide("SIMD.add", dst.size, backend, 4, ELEMENTWISE_AVX512_MIN // 4) if CPU.trace?
     case selected
     when .scalar? then Scalar.add(dst, a, b)
+    when .avx512?
+      {% if flag?(:x86_64) %}
+        X86::AVX512.add(dst, a, b)
+      {% else %}
+        raise ArgumentError.new("AVX512 is not available on this architecture")
+      {% end %}
     when .sse2?
       {% if flag?(:x86_64) %}
         X86::SSE2.add(dst, a, b)
@@ -365,11 +383,17 @@ module SIMD
   end
 
   def self.mul(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32), *, backend : Backend = Backend::Auto) : Nil
-    selected = CPU.resolve(backend, dst.size, 4)
+    selected = CPU.resolve_wide(backend, dst.size, 4, ELEMENTWISE_AVX512_MIN // 4)
     validate_floats!(dst, a, b)
-    trace_resolve("SIMD.mul", dst.size, backend, 4) if CPU.trace?
+    trace_resolve_wide("SIMD.mul", dst.size, backend, 4, ELEMENTWISE_AVX512_MIN // 4) if CPU.trace?
     case selected
     when .scalar? then Scalar.mul(dst, a, b)
+    when .avx512?
+      {% if flag?(:x86_64) %}
+        X86::AVX512.mul(dst, a, b)
+      {% else %}
+        raise ArgumentError.new("AVX512 is not available on this architecture")
+      {% end %}
     when .sse2?
       {% if flag?(:x86_64) %}
         X86::SSE2.mul(dst, a, b)

@@ -1395,12 +1395,14 @@ private TRACK1_BYTES = Bytes.new(8192) { |i| (i &* 37 &+ 11).to_u8! }
 # takes the kernel at every length either way. `avx512` is the length from
 # which Auto takes the AVX-512 kernel; explicit AVX512 takes it at every
 # length.
-private def byte_search_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = true, tier2 : {String, Proc(Bool)}? = nil, auto_floor : Int32 = 0, sve2 : {Int32, Int32}? = nil, avx512 : Int32? = nil) : Array(ExplicitTier::Rung)
+private def byte_search_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = true, tier2 : {String, Proc(Bool)}? = nil, auto_floor : Int32 = 0, sve2 : {Int32, Int32}? = nil, avx512 : Int32? = nil, avx512_auto : Bool = true) : Array(ExplicitTier::Rung)
   sse_min = Math.max(min, auto_floor)
   sse_max = SIMD::CPU.features.avx2? ? 2 * min - 1 : nil
   rungs = [] of ExplicitTier::Rung
   if low = avx512
-    rungs << ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.bmi2? && SIMD::CPU.popcnt? }, 64, auto_min: low)
+    # `avx512_auto` false: a rung Auto never takes on this CPU (explicit only).
+    rungs << ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.bmi2? && SIMD::CPU.popcnt? }, 4 * min,
+      auto_min: avx512_auto ? low : nil, explicit_only: !avx512_auto)
   end
   if windows = sve2
     low, high = windows
@@ -1502,7 +1504,10 @@ private def byte_search_element_rows : Array(ExplicitTier::OpRow)
                     {"max_num", [Float32, Float64]},
                   ] %}
     {% for t in entry[1] %}
-      rows << byte_search_row("SIMD.{{entry[0].id}}", byte_search_rungs(16 // sizeof({{t}}))) do |n, backend|
+      # The operations with an AVX-512 kernel (src/simd/backends/x86/avx512/numeric.cr),
+      # which Auto runs from 256 bytes on a CPU with AVX-VNNI and never elsewhere.
+      {% wide = %w(add sub bit_and bit_or bit_xor min max mul div).includes?(entry[0]) || (%w(add_saturating sub_saturating).includes?(entry[0]) && !%w(Int32 UInt32).includes?(t.stringify)) %}
+      rows << byte_search_row("SIMD.{{entry[0].id}}", byte_search_rungs(16 // sizeof({{t}}){% if wide %}, avx512: 256 // sizeof({{t}}), avx512_auto: SIMD::CPU.avx_vnni?{% end %})) do |n, backend|
         SIMD.{{entry[0].id}}(Slice({{t}}).new(n), byte_search_values({{t}}, n, 3), byte_search_values({{t}}, n, 7), backend: backend)
         nil
       end
