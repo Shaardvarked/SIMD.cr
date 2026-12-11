@@ -387,6 +387,8 @@ All methods require equal-length slices and raise `ArgumentError` on length mism
 
 On a CPU with FEAT_SME2 (Apple M4 and M5), `dot_f32` and `dot_f64` run on SME2: `fmla` into ZA vector groups, with FEAT_SME_F64F64 for `dot_f64`. `NEON` and `SVE` run them there at every length, and `Auto` from 14 KiB of each input (3,584 `Float32` or 1,792 `Float64` elements). Their sums add in another order than NEON's, so the last bits can differ. The `sme2` mask, or `sme_f64f64` for `dot_f64`, turns this off.
 
+The float distances (`dot_f32`, `dot_f64` and the `l2_` and `cosine_` functions) add their terms in an order set by the kernel: its vector width, how many partial sums it keeps, and whether it fuses each multiply with its add. So their last bits can differ between backends, and under `Auto` between CPUs. For a float sum with the same bits on every backend and CPU, use `SIMD.sum`, or the kernel compiler's `dot_float` for a dot product.
+
 Under `SIMD_TRACE_DISPATCH=1`, `l2_*` reports as `SIMD.l2_squared_*` and `cosine_distance_*` as `SIMD.cosine_similarity_*`, the selection points they run.
 
 | Signature                                                                                                                                                                                                                | Semantics & Empty / Zero-Union Edge Cases                                                                                                                       | Accelerated ISA Tiers                                                          |
