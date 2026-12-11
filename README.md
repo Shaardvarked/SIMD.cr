@@ -188,6 +188,8 @@ All ready-made operations are buffer-oriented and allocation-free (`dst` is call
 | `Float32`, `Float64`                                                     | `add`, `sub`, `mul`, `div`, IEEE 754 `min_num`/`max_num`, bit-exact `abs_bits`/`negate_bits`/`copy_sign_bits`, `sqrt`                             |
 | **Packed Boolean Masks** (`Bytes`, bit `i & 7` in byte `i >> 3`)         | `range_mask_packed`, `pack_mask`, `pack_mask_u16`, `unpack_mask`, `select_mask_packed`, `select_mask_packed_u16`, plus bytewise packed mask logic |
 
+On x86-64, wrapping `add` and `sub`, `bit_and`, `bit_or`, `bit_xor`, the 8- and 16-bit saturating `add`/`sub` and `min`/`max`, 16-bit `mul`, and float `add`, `sub`, `mul` and `div` also have AVX-512 kernels. Explicit `AVX512` runs them at every length; `Auto` runs them from 256 bytes on CPUs that also have AVX-VNNI or AVX512-FP16 (Zen 5, Sapphire Rapids and later), and AVX2 elsewhere.
+
 ### Track 2: Masked Stream Compaction & Expansion (`require "simd/compress"`)
 
 - **`SIMD.compress(dst, src, mask, *, backend: ...)` / `SIMD.compress_copy(src, mask, ...)`:** Compacts lanes from `src` where the corresponding bit in packed `mask : Bytes` is `1` into `dst`, returning the element count written. Supports `UInt8`, `Int8`, `UInt16`, `Int16`, `UInt32`, `Int32`, `UInt64`, `Int64`, `Float32`, and `Float64` across Scalar, SSE2/SSSE3, AVX2/BMI2, AVX-512 (register-destination `vpcompress`/`vcompress` + store for Zen 4 safety, AVX-512VBMI2 for 8/16-bit), and NEON.

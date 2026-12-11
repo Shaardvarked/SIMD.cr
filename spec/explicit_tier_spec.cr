@@ -1395,12 +1395,14 @@ private TRACK1_BYTES = Bytes.new(8192) { |i| (i &* 37 &+ 11).to_u8! }
 # takes the kernel at every length either way. `avx512` is the length from
 # which Auto takes the AVX-512 kernel; explicit AVX512 takes it at every
 # length.
-private def byte_search_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = true, tier2 : {String, Proc(Bool)}? = nil, auto_floor : Int32 = 0, sve2 : {Int32, Int32}? = nil, avx512 : Int32? = nil) : Array(ExplicitTier::Rung)
+private def byte_search_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = true, tier2 : {String, Proc(Bool)}? = nil, auto_floor : Int32 = 0, sve2 : {Int32, Int32}? = nil, avx512 : Int32? = nil, avx512_auto : Bool = true) : Array(ExplicitTier::Rung)
   sse_min = Math.max(min, auto_floor)
   sse_max = SIMD::CPU.features.avx2? ? 2 * min - 1 : nil
   rungs = [] of ExplicitTier::Rung
   if low = avx512
-    rungs << ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.bmi2? && SIMD::CPU.popcnt? }, 64, auto_min: low)
+    # `avx512_auto` false: a rung Auto never takes on this CPU (explicit only).
+    rungs << ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.bmi2? && SIMD::CPU.popcnt? }, 4 * min,
+      auto_min: avx512_auto ? low : nil, explicit_only: !avx512_auto)
   end
   if windows = sve2
     low, high = windows
@@ -1502,7 +1504,10 @@ private def byte_search_element_rows : Array(ExplicitTier::OpRow)
                     {"max_num", [Float32, Float64]},
                   ] %}
     {% for t in entry[1] %}
-      rows << byte_search_row("SIMD.{{entry[0].id}}", byte_search_rungs(16 // sizeof({{t}}))) do |n, backend|
+      # The operations with an AVX-512 kernel (src/simd/backends/x86/avx512/numeric.cr),
+      # which Auto runs from 256 bytes on a CPU with AVX-VNNI or AVX512-FP16 and never elsewhere.
+      {% wide = %w(add sub bit_and bit_or bit_xor min max mul div).includes?(entry[0]) || (%w(add_saturating sub_saturating).includes?(entry[0]) && !%w(Int32 UInt32).includes?(t.stringify)) %}
+      rows << byte_search_row("SIMD.{{entry[0].id}}", byte_search_rungs(16 // sizeof({{t}}){% if wide %}, avx512: 256 // sizeof({{t}}), avx512_auto: SIMD::CPU.avx_vnni? || SIMD::CPU.avx512_fp16?{% end %})) do |n, backend|
         SIMD.{{entry[0].id}}(Slice({{t}}).new(n), byte_search_values({{t}}, n, 3), byte_search_values({{t}}, n, 7), backend: backend)
         nil
       end
@@ -1602,8 +1607,10 @@ private def byte_search_packed_rows : Array(ExplicitTier::OpRow)
     end,
     byte_search_row("SIMD.bit_not", bytes) { |n, backend| SIMD.mask_not_packed(Bytes.new(n), TRACK1_BYTES[0, n], 8 * n, backend: backend); nil },
   ]
+  # The packed masks run the UInt8 bitwise operations, so and, or and xor
+  # take their AVX-512 rung (src/simd/backends/x86/avx512/numeric.cr).
   {% for pair in [{"mask_and_packed", "bit_and"}, {"mask_or_packed", "bit_or"}, {"mask_xor_packed", "bit_xor"}, {"mask_andnot_packed", "bit_andnot"}] %}
-    rows << byte_search_row("SIMD.{{pair[1].id}}", bytes) do |n, backend|
+    rows << byte_search_row("SIMD.{{pair[1].id}}", {% if pair[1] == "bit_andnot" %}bytes{% else %}byte_search_rungs(16, avx512: 256, avx512_auto: SIMD::CPU.avx_vnni? || SIMD::CPU.avx512_fp16?){% end %}) do |n, backend|
       SIMD.{{pair[0].id}}(Bytes.new(n), TRACK1_BYTES[0, n], TRACK1_BYTES[1024, n], 8 * n, backend: backend)
       nil
     end

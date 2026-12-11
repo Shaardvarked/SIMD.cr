@@ -2816,6 +2816,76 @@ Zen 5 twice, Granite Rapids (Xeon 6975P-C) and Emerald Rapids.
 - **M5 Pro, seven rounds:** 0.97-1.35x up to 64 elements and 1.00-1.26x from
   128.
 
+## x86-64 elementwise operations on AVX-512 (`tools/bench_elementwise.cr`)
+
+These elementwise operations now have AVX-512 kernels
+(`src/simd/backends/x86/avx512/numeric.cr`):
+- wrapping `add` and `sub` of every integer type;
+- `bit_and`, `bit_or` and `bit_xor`;
+- the 8- and 16-bit `add_saturating`, `sub_saturating`, `min` and `max`;
+- 16-bit `mul`;
+- Float32 and Float64 `add`, `sub`, `mul` and `div`.
+
+Like the AVX2 kernels above, each runs its loops in one asm statement: four
+64-byte vectors a step, then one. The last 1 to 63 bytes are loaded and
+stored under a mask of their length, so no element runs scalar code.
+Explicit `AVX512` runs them at every length on a CPU with AVX-512, BMI2 and
+POPCNT, as for the byte scans.
+
+**The kernels against AVX2.** `tools/bench_elementwise.cr` ran under
+`BACKEND=AVX2` and under `BACKEND=AVX512`, in turn, five times, in one build
+on each CI runner with AVX-512. Each cell is the AVX2 time over the AVX-512
+time, lowest to highest over ten operations and the CPU's runs, with the
+median in parentheses. "Below 256 bytes" starts at 16 elements:
+
+| CPU | runners | below 256 bytes | from 256 bytes | 1-16 KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Zen 5 (EPYC 9V45) | 2 | 0.95-1.21 (1.06) | 0.99-2.08 (1.60) | 1.57-2.08 (1.74) |
+| Emerald Rapids (Xeon Platinum 8573C) | 1 | 0.87-1.19 (1.04) | 0.94-1.76 (1.25) | 1.05-1.76 (1.46) |
+| Granite Rapids (Xeon 6975P-C) | 1 | 0.87-1.11 (1.01) | 0.93-1.80 (1.25) | 1.14-1.80 (1.38) |
+| Zen 4 (EPYC 9V74) | 2 | 0.96-1.11 (1.04) | 0.96-1.16 (1.01) | 0.96-1.06 (1.00) |
+| Ice Lake (Xeon Platinum 8370C) | 2 | 0.97-1.15 (1.03) | 0.62-1.26 (0.91) | 0.62-1.09 (0.84) |
+
+So `Auto` takes them from 256 bytes (`SIMD::ELEMENTWISE_AVX512_MIN`), and
+only on a CPU with AVX-VNNI or AVX512-FP16:
+- **Which CPUs.** Of these CPUs, Zen 5, Emerald Rapids and Granite Rapids
+  have AVX-VNNI, and the Intel ones AVX512-FP16. Zen 4 and Ice Lake have
+  neither.
+- **Why AVX512-FP16 too.** Two Emerald Rapids runners in a later run reported
+  no AVX-VNNI. That feature is in CPUID leaf 7, subleaf 1; AVX512-FP16 is in
+  subleaf 0. Without that second feature, `Auto` ran AVX2 on those two
+  runners.
+
+**End to end.** The tool was built at the parent commit and at this one, and
+each runner ran the two in turn five times under `Auto`. The twelve runners
+were Zen 3 four times, Zen 4 three times, Zen 5 three times, and Emerald
+Rapids and Granite Rapids once each. Each cell is the lowest to the highest
+median of the old time per call over the new, over the ten operations, with
+the median of those in parentheses:
+
+| n | Zen 5 | Emerald Rapids | Granite Rapids |
+| ---: | ---: | ---: | ---: |
+| 64 | 0.90-1.54 (1.22) | 1.01-1.33 (1.15) | 1.01-1.38 (1.19) |
+| 128 | 0.94-1.90 (1.52) | 0.99-1.49 (1.32) | 0.99-1.50 (1.33) |
+| 256 | 1.19-1.86 (1.74) | 1.18-1.71 (1.48) | 1.14-1.56 (1.43) |
+| 1,024 | 1.75-1.99 (1.89) | 1.49-1.78 (1.72) | 1.38-1.85 (1.55) |
+| 4,096 | 0.95-2.07 (1.88) | 0.89-1.76 (1.24) | 0.93-1.64 (1.32) |
+| 16,384 | 0.97-2.01 (1.01) | 0.99-1.27 (1.00) | 0.91-1.36 (0.96) |
+
+- **From 256 bytes** on those three CPUs, the medians were 1.33-1.74x.
+- **Below 256 bytes** they were 1.03-1.08x. These dispatchers now resolve
+  with `CPU.resolve_wide_inline`, inlined where it is called. The run before
+  that change, with `CPU.resolve_wide` as a call, read 0.96-0.97.
+- **Zen 3 and Zen 4,** which run AVX2 as before: Zen 3 read 1.00-1.17 below
+  256 bytes and 0.98-1.09 from it; Zen 4 read 0.96-1.19 at both.
+- **Cells below 0.95:** 17 of 1,200. They are UInt8 `add` at 8 to 128 bytes
+  on Zen 5, Granite Rapids and Emerald Rapids (0.88-0.95, 1 ns or less), and
+  on the two Intel CPUs Float32, Float64 and Int64 operations of 16 KiB or
+  more per operand (0.89-0.94).
+- **Code placement.** UInt16 `greater_mask`, whose kernel did not change,
+  read a median 1.08-1.14 per CPU, so differences of about 10% here include
+  code placement.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2
