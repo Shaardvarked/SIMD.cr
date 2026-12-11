@@ -40,35 +40,41 @@ module SIMD::X86::SSE2
 end
 
 module SIMD::X86::AVX2
-  {% for entry in [{Float32, 8, "ps"}, {Float64, 4, "pd"}] %}
+  # Each kernel is a slice method, inlined where it is called, around one that
+  # takes the pointers and the length (`stream_loops`, avx2/numeric.cr). A
+  # vector needs six registers, so a step runs two.
+  {% for entry in [{Float32, 4, "ps"}, {Float64, 2, "pd"}] %}
     {% type = entry[0] %}
     {% lanes = entry[1] %}
     {% suffix = entry[2] %}
     {% for op in [:min_num, :max_num] %}
-      @[TargetFeature("+avx2")]
+      {% native = op == :min_num ? "vmin" : "vmax" %}
+      {% tie = op == :min_num ? "vor" : "vand" %}
+      @[AlwaysInline]
       def self.{{op.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-        d, l, r = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-        i = 0
-        while i <= dst.size - {{lanes}}
-          asm("vmovupd ($1), %ymm0
-               vmovupd ($2), %ymm1
-               {% if op == :min_num %}vmin{{suffix.id}}{% else %}vmax{{suffix.id}}{% end %} %ymm1, %ymm0, %ymm2
-               vcmp{{suffix.id}} $$0, %ymm1, %ymm0, %ymm3
-               {% if op == :min_num %}vor{{suffix.id}}{% else %}vand{{suffix.id}}{% end %} %ymm1, %ymm0, %ymm4
-               vand{{suffix.id}} %ymm4, %ymm3, %ymm4
-               vandn{{suffix.id}} %ymm2, %ymm3, %ymm3
-               vor{{suffix.id}} %ymm4, %ymm3, %ymm3
-               vcmp{{suffix.id}} $$3, %ymm1, %ymm1, %ymm4
-               vand{{suffix.id}} %ymm4, %ymm0, %ymm5
-               vandn{{suffix.id}} %ymm3, %ymm4, %ymm4
-               vor{{suffix.id}} %ymm5, %ymm4, %ymm4
-               vmovupd %ymm4, ($0)"
-               :: "r"(d + i), "r"(l + i), "r"(r + i)
-               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "memory" : "volatile")
-          i += {{lanes}}
+        {{op.id}}_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+      end
+
+      # The native result, `a | b` (`a & b` for max) where `a == b`, then `a`
+      # where `b` is NaN.
+      @[TargetFeature("+avx2")]
+      def self.{{op.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+        i = 0_i64
+        stream_loops {{type}}, {{lanes}}, 2, "{{native.id}}{{suffix.id}} %B, %A, %T0
+                                               vcmp{{suffix.id}} $$0, %B, %A, %T1
+                                               {{tie.id}}{{suffix.id}} %B, %A, %T2
+                                               vand{{suffix.id}} %T2, %T1, %T2
+                                               vandn{{suffix.id}} %T0, %T1, %T1
+                                               vor{{suffix.id}} %T2, %T1, %T1
+                                               vcmp{{suffix.id}} $$3, %B, %B, %T2
+                                               vand{{suffix.id}} %T2, %A, %T3
+                                               vandn{{suffix.id}} %T1, %T2, %T2
+                                               vor{{suffix.id}} %T3, %T2, %A",
+          unroll: 2, temps: 4
+        if i < n
+          rest = (n - i).to_i32
+          Scalar.{{op.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
         end
-        asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-        Scalar.{{op.id}}(dst[i, dst.size - i], a[i, a.size - i], b[i, b.size - i]) if i < dst.size
       end
     {% end %}
   {% end %}

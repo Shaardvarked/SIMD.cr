@@ -32,33 +32,28 @@ module SIMD::X86::SSE2
 end
 
 module SIMD::X86::AVX2
-  {% for entry in [{Int8, 32, "sb"}, {UInt8, 32, "ub"}, {Int16, 16, "sw"}, {UInt16, 16, "uw"}, {Int32, 8, "sd"}, {UInt32, 8, "ud"}] %}
+  # Each kernel is a slice method, inlined where it is called, around one that
+  # takes the pointers and the length (`stream_loops`, avx2/numeric.cr):
+  # `max(values, low)`, then its `min` with `high`.
+  {% for entry in [{Int8, 16, "sb"}, {UInt8, 16, "ub"}, {Int16, 8, "sw"}, {UInt16, 8, "uw"}, {Int32, 4, "sd"}, {UInt32, 4, "ud"}] %}
     {% type = entry[0] %}
+    {% lanes = entry[1] %}
     {% suffix = entry[2] %}
-    @[TargetFeature("+avx2")]
+    @[AlwaysInline]
     def self.clamp(dst : Slice({{type}}), values : Slice({{type}}), low : Slice({{type}}), high : Slice({{type}})) : Nil
-      d, v, l, h = dst.to_unsafe, values.to_unsafe, low.to_unsafe, high.to_unsafe
-      bytes = dst.size.to_i64 * sizeof({{type}})
-      stop = bytes & ~31_i64
-      done = 0_i64
-      if stop > 0
-        asm("xorq $0, $0
-             1:
-             vmovdqu ($2,$0), %ymm0
-             vmovdqu ($3,$0), %ymm1
-             vmovdqu ($4,$0), %ymm2
-             vpmax{{suffix.id}} %ymm1, %ymm0, %ymm0
-             vpmin{{suffix.id}} %ymm2, %ymm0, %ymm0
-             vmovdqu %ymm0, ($1,$0)
-             addq $$32, $0
-             cmpq $5, $0
-             jb 1b
-             vzeroupper"
-             : "=&r"(done) : "r"(d), "r"(v), "r"(l), "r"(h), "r"(stop)
-             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      clamp_avx2(dst.to_unsafe, values.to_unsafe, low.to_unsafe, high.to_unsafe, dst.size)
+    end
+
+    @[TargetFeature("+avx2")]
+    def self.clamp_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), third : Pointer({{type}}), n : Int32) : Nil
+      i = 0_i64
+      stream_loops {{type}}, {{lanes}}, 3, "vpmax{{suffix.id}} %B, %A, %A
+                                             vpmin{{suffix.id}} %C, %A, %A",
+        third: third
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.clamp(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest), Slice.new(third + i, rest))
       end
-      i = (done // sizeof({{type}})).to_i
-      Scalar.clamp(dst[i, dst.size - i], values[i, values.size - i], low[i, low.size - i], high[i, high.size - i]) if i < dst.size
     end
   {% end %}
 end
@@ -121,77 +116,64 @@ end
 # AVX2 saturating 32-bit arithmetic. Signed overflow is detected via
 # sign changes in (a ^ result) & (+/-)(a ^ b); unsigned carry/borrow uses
 # sign-biased comparisons. No widened temporary buffers or runtime C.
+#
+# Each kernel is a slice method, inlined where it is called, around one that
+# takes the pointers and the length (`stream_loops`, avx2/numeric.cr). `%K0`
+# holds `Int32::MAX` (Int32) or the sign bit, the compare's bias (UInt32). An
+# Int32 vector needs six registers, so a step runs two; a UInt32 vector
+# reuses its input registers once read, needs three, and a step runs four.
 module SIMD::X86::AVX2
   {% for type in [Int32, UInt32] %}
     {% for op in [:add_saturating, :sub_saturating] %}
-      @[TargetFeature("+avx2")]
+      {% wrap = op == :add_saturating ? "vpaddd" : "vpsubd" %}
+      @[AlwaysInline]
       def self.{{op.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-        d, l, r = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-        stop = dst.size.to_i64 & ~7_i64
-        done = 0_i64
-        if stop > 0
-          asm("xorq $0, $0
-               vpcmpeqd %ymm7, %ymm7, %ymm7
-               {% if type == Int32 %}
-                 vpsrld $$1, %ymm7, %ymm7
-               {% else %}
-                 vpslld $$31, %ymm7, %ymm7
-               {% end %}
-               1:
-               vmovdqu ($2,$0,4), %ymm0
-               vmovdqu ($3,$0,4), %ymm1
-               {% if op == :add_saturating %}
-                 vpaddd %ymm1, %ymm0, %ymm2
-               {% else %}
-                 vpsubd %ymm1, %ymm0, %ymm2
-               {% end %}
-               {% if type == Int32 %}
-                 vpxor %ymm1, %ymm0, %ymm3
-                 vpxor %ymm2, %ymm0, %ymm4
-                 {% if op == :add_saturating %}
-                   vpandn %ymm4, %ymm3, %ymm4
-                 {% else %}
-                   vpand %ymm3, %ymm4, %ymm4
-                 {% end %}
-                 vpsrad $$31, %ymm4, %ymm4
-                 vpsrad $$31, %ymm0, %ymm5
-                 vpxor %ymm7, %ymm5, %ymm5
-                 vpxor %ymm2, %ymm5, %ymm5
-                 vpand %ymm4, %ymm5, %ymm5
-                 vpxor %ymm5, %ymm2, %ymm2
-               {% else %}
-                 vpxor %ymm7, %ymm0, %ymm3
-                 {% if op == :add_saturating %}
-                   vpxor %ymm7, %ymm2, %ymm4
-                   vpcmpgtd %ymm4, %ymm3, %ymm5
-                   vpor %ymm5, %ymm2, %ymm2
-                 {% else %}
-                   vpxor %ymm7, %ymm1, %ymm4
-                   vpcmpgtd %ymm3, %ymm4, %ymm5
-                   vpandn %ymm2, %ymm5, %ymm2
-                 {% end %}
-               {% end %}
-               vmovdqu %ymm2, ($1,$0,4)
-               addq $$8, $0
-               cmpq $4, $0
-               jb 1b
-               vzeroupper"
-               : "=&r"(done) : "r"(d), "r"(l), "r"(r), "r"(stop)
-               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
-        end
-        i = done.to_i
-        while i < dst.size
-          {% if op == :add_saturating %}
-            wide = l[i].to_i64 + r[i].to_i64
-          {% else %}
-            wide = l[i].to_i64 - r[i].to_i64
-          {% end %}
-          {% if type == Int32 %}
-            d[i] = wide.clamp(Int32::MIN.to_i64, Int32::MAX.to_i64).to_i32
-          {% else %}
-            d[i] = wide.clamp(0_i64, UInt32::MAX.to_i64).to_u32
-          {% end %}
-          i += 1
+        {{op.id}}_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+      end
+
+      @[TargetFeature("+avx2")]
+      def self.{{op.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+        i = 0_i64
+        {% if type == Int32 %}
+          # Where `(a ^ r) & ~(a ^ b)` (add; `& (a ^ b)` for sub) is
+          # negative, `r` becomes `(a >> 31) ^ Int32::MAX`.
+          stream_loops {{type}}, 4, 2, "{{wrap.id}} %B, %A, %T0
+                                        vpxor %B, %A, %T1
+                                        vpxor %T0, %A, %T2
+                                        {% if op == :add_saturating %}vpandn %T2, %T1, %T2{% else %}vpand %T1, %T2, %T2{% end %}
+                                        vpsrad $$31, %T2, %T2
+                                        vpsrad $$31, %A, %T3
+                                        vpxor %K0, %T3, %T3
+                                        vpxor %T0, %T3, %T3
+                                        vpand %T2, %T3, %T3
+                                        vpxor %T3, %T0, %A",
+            setup: "vpcmpeqd %K0, %K0, %K0
+                    vpsrld $$1, %K0, %K0",
+            unroll: 2, temps: 4
+        {% elsif op == :add_saturating %}
+          # A carry (`a > r`, unsigned) sets every bit of `r`.
+          stream_loops {{type}}, 4, 2, "vpaddd %B, %A, %T0
+                                        vpxor %K0, %A, %A
+                                        vpxor %K0, %T0, %B
+                                        vpcmpgtd %B, %A, %A
+                                        vpor %A, %T0, %A",
+            setup: "vpcmpeqd %K0, %K0, %K0
+                    vpslld $$31, %K0, %K0",
+            temps: 1
+        {% else %}
+          # A borrow (`b > a`, unsigned) clears every bit of `r`.
+          stream_loops {{type}}, 4, 2, "vpsubd %B, %A, %T0
+                                        vpxor %K0, %A, %A
+                                        vpxor %K0, %B, %B
+                                        vpcmpgtd %A, %B, %B
+                                        vpandn %T0, %B, %A",
+            setup: "vpcmpeqd %K0, %K0, %K0
+                    vpslld $$31, %K0, %K0",
+            temps: 1
+        {% end %}
+        if i < n
+          rest = (n - i).to_i32
+          Scalar.{{op.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
         end
       end
     {% end %}

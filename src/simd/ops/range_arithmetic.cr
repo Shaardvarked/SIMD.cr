@@ -35,14 +35,13 @@ end
 module SIMD
   {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32] %}
     def self.clamp(dst : Slice({{type}}), values : Slice({{type}}), low : Slice({{type}}), high : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-      CPU.validate!(backend)
+      selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
       raise ArgumentError.new("length mismatch") unless dst.size == values.size && dst.size == low.size && dst.size == high.size
       validate_numeric_alias!(dst, values)
       validate_numeric_alias!(dst, low)
       validate_numeric_alias!(dst, high)
       # The selected family's kernel checks the bounds first, then clamps.
-      trace_resolve("SIMD.clamp", dst.size, backend, 16 // sizeof({{type}}), {{type == UInt8 || type == Int16 ? "sse2" : "scalar"}}, "avx2", "neon") if CPU.trace?
-      selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
+      trace_resolved("SIMD.clamp", dst.size, backend, selected, {{type == UInt8 || type == Int16 ? "sse2" : "scalar"}}, "avx2", "neon") if CPU.trace?
       {% if flag?(:x86_64) %}
         if selected.avx2?
           invalid = X86::AVX2.first_invalid_clamp_bound(low, high)
@@ -89,10 +88,9 @@ module SIMD
   {% for type in [Int32, UInt32] %}
     {% for name in [:add_saturating, :sub_saturating] %}
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-        CPU.validate!(backend)
-        validate_numeric!(dst, a, b)
-        trace_resolve("SIMD.{{name.id}}", dst.size, backend, 4) if CPU.trace?
         selected = CPU.resolve(backend, dst.size, 4)
+        validate_numeric!(dst, a, b)
+        trace_resolved("SIMD.{{name.id}}", dst.size, backend, selected) if CPU.trace?
         {% if flag?(:x86_64) %}
           return X86::AVX2.{{name.id}}(dst, a, b) if selected.avx2?
           return X86::SSE2.{{name.id}}(dst, a, b) if selected.sse2?
