@@ -1,68 +1,27 @@
 # AVX2 YMM arithmetic plus VEX-encoded XMM remainder blocks. No FMA3,
 # AVX-512, or other CPU features beyond AVX2 are assumed.
 module SIMD::X86::AVX2
-  # The vector loops of one elementwise kernel, in one asm statement: four
-  # vectors a step, then one, then a half (an XMM register) if that many
-  # elements remain. Leaves `i` at the first element they did not cover. Each
-  # step loads its `a` vectors and applies `b` from memory before it stores,
-  # so `dst` may be `a` or `b` itself.
+  # The vector loops of one elementwise kernel: `stream_loops` with a body of
+  # one instruction that reads `right` from memory. `load` and `store` name
+  # the same move (`movdqu`, `movups` or `movupd`).
   macro elementwise_loops(type, lanes, load, opcode, store)
-    {% t = type.stringify %}
-    {% size = (t == "Int8" || t == "UInt8") ? 1 : ((t == "Int16" || t == "UInt16") ? 2 : ((t == "Int32" || t == "UInt32" || t == "Float32") ? 4 : 8)) %}
-    lim4 = (n & ~{{lanes * 8 - 1}}).to_i64
-    lim1 = (n & ~{{lanes * 2 - 1}}).to_i64
-    limx = (n & ~{{lanes - 1}}).to_i64
-    asm("xorq $0, $0
-         cmpq $4, $0
-         jge 2f
-         1:
-         v{{load.id}} ($2, $0, {{size}}), %ymm0
-         v{{load.id}} 32($2, $0, {{size}}), %ymm1
-         v{{load.id}} 64($2, $0, {{size}}), %ymm2
-         v{{load.id}} 96($2, $0, {{size}}), %ymm3
-         v{{opcode.id}} ($3, $0, {{size}}), %ymm0, %ymm0
-         v{{opcode.id}} 32($3, $0, {{size}}), %ymm1, %ymm1
-         v{{opcode.id}} 64($3, $0, {{size}}), %ymm2, %ymm2
-         v{{opcode.id}} 96($3, $0, {{size}}), %ymm3, %ymm3
-         v{{store.id}} %ymm0, ($1, $0, {{size}})
-         v{{store.id}} %ymm1, 32($1, $0, {{size}})
-         v{{store.id}} %ymm2, 64($1, $0, {{size}})
-         v{{store.id}} %ymm3, 96($1, $0, {{size}})
-         addq $${{lanes * 8}}, $0
-         cmpq $4, $0
-         jl 1b
-         2:
-         cmpq $5, $0
-         jge 3f
-         4:
-         v{{load.id}} ($2, $0, {{size}}), %ymm0
-         v{{opcode.id}} ($3, $0, {{size}}), %ymm0, %ymm0
-         v{{store.id}} %ymm0, ($1, $0, {{size}})
-         addq $${{lanes * 2}}, $0
-         cmpq $5, $0
-         jl 4b
-         3:
-         cmpq $6, $0
-         jge 5f
-         v{{load.id}} ($2, $0, {{size}}), %xmm0
-         v{{opcode.id}} ($3, $0, {{size}}), %xmm0, %xmm0
-         v{{store.id}} %xmm0, ($1, $0, {{size}})
-         addq $${{lanes}}, $0
-         5:
-         vzeroupper"
-            : "=&r"(i)
-            : "r"(dest), "r"(left), "r"(right), "r"(lim4), "r"(lim1), "r"(limx)
-            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
-            : "volatile")
+    {% if load != store %}
+      {% raise "elementwise_loops: load and store must be the same move" %}
+    {% end %}
+    stream_loops {{type}}, {{lanes}}, 2, "v{{opcode.id}} %M, %A, %A", mov: "v{{load.id}}"
   end
 
-  # The loops of an elementwise kernel whose step is longer than one
-  # instruction, in one asm statement, shaped like `elementwise_loops`:
-  # `unroll` vectors a step (1, 2 or 4), then one, then a half (an XMM
-  # register) if that many elements remain, leaving `i` at the first element
-  # they did not cover. The caller defines `i`, `n`, `dest`, `left` and
-  # `right` (`left` again for one input); `third` is the third input's
-  # pointer and `extra` a 64-bit value for `setup` (a shift count, say).
+  # The loops of an elementwise kernel, in one asm statement. From 32 bytes
+  # they run `unroll` vectors a step (1, 2 or 4), then the steps' remainder
+  # as one block of two vectors and one of one, and end with one vector that
+  # ends at element `n`, overlapping the ones before it. That last vector is
+  # computed first, before anything is stored, and kept in a register until
+  # the end, so `dest` may be `left` or `right` itself. From 16 to 31 bytes
+  # two XMM vectors, at 0 and ending at `n`, cover everything the same way.
+  # They leave `i` at `n`, or at 0 below 16 bytes, where the caller's scalar
+  # code runs. The caller defines `i`, `n`, `dest`, `left` and `right`
+  # (`left` again for one input); `third` is the third input's pointer and
+  # `extra` a 64-bit value for `setup` (a shift count, say).
   #
   # `body` works on one vector, with these names for its registers: `%A`
   # holds `left`'s vector and, at the end, the result; `%B` holds `right`'s
@@ -75,85 +34,128 @@ module SIMD::X86::AVX2
   # and bit_andnot at 256 to 4,096 elements that ran 0.98-1.30x as fast as a
   # separate load on Zen 3, 4 and 5, and 0.93-1.09x on Ice Lake.
   # Each vector of a step gets its own registers, so the vectors' bodies are
-  # independent. Every step loads its inputs before it stores, so `dest` may
-  # be `left` or `right` itself.
-  macro stream_loops(type, lanes, inputs, body, setup = "", unroll = 4, temps = 0, third = left, extra = 0_i64)
+  # independent; one more holds the last vector. `mov` is the load and store.
+  macro stream_loops(type, lanes, inputs, body, setup = "", unroll = 4, temps = 0, third = left, extra = 0_i64, mov = "vmovdqu")
     {% t = type.stringify %}
-    {% size = (t == "Int8" || t == "UInt8") ? 1 : ((t == "Int16" || t == "UInt16") ? 2 : ((t == "Int32" || t == "UInt32" || t == "Float32") ? 4 : 8)) %}
+    {% size = ((t == "Int8" || t == "UInt8") ? 1 : ((t == "Int16" || t == "UInt16") ? 2 : ((t == "Int32" || t == "UInt32" || t == "Float32") ? 4 : 8))).stringify %}
     {% per = inputs + temps %}
     {% fold_b = body.includes?("%M") %}
     {% fold_c = body.includes?("%N") %}
-    {% if unroll * per > 14 %}
-      {% raise "stream_loops: #{unroll} vectors of #{per} registers do not fit beside two constants" %}
+    {% keep = unroll * per %}
+    {% if keep > 13 %}
+      {% raise "stream_loops: #{unroll} vectors of #{per} registers and the last vector do not fit beside two constants" %}
     {% end %}
     {% unless unroll == 1 || unroll == 2 || unroll == 4 %}
       {% raise "stream_loops: unroll must be 1, 2 or 4" %}
     {% end %}
-    {% steps = [] of StringLiteral %}
-    {% for width in ["ymm", "xmm"] %}
-      {% for s in 0...unroll %}
-        {% base = s * per %}
-        {% text = body.gsub(/%A/, "%" + width + base.stringify) %}
-        {% text = text.gsub(/%B/, "%" + width + (base + 1).stringify) %}
-        {% text = text.gsub(/%C/, "%" + width + (base + 2).stringify) %}
-        {% text = text.gsub(/%T0/, "%" + width + (base + inputs).stringify) %}
-        {% text = text.gsub(/%T1/, "%" + width + (base + inputs + 1).stringify) %}
-        {% text = text.gsub(/%T2/, "%" + width + (base + inputs + 2).stringify) %}
-        {% text = text.gsub(/%T3/, "%" + width + (base + inputs + 3).stringify) %}
-        {% text = text.gsub(/%K0/, "%" + width + "15").gsub(/%K1/, "%" + width + "14") %}
-        {% text = text.gsub(/%M/, (s * 32).stringify + "($3, $0, " + size.stringify + ")") %}
-        {% text = text.gsub(/%N/, (s * 32).stringify + "($7, $0, " + size.stringify + ")") %}
-        {% steps << text %}
-      {% end %}
+    {% y = lanes * 2 %}
+    {% copy = mov.gsub(/u/, "a") %}
+    # One vector's loads and body for each place it runs: the steps' YMM
+    # vectors at `i` ($0), the last YMM and XMM vectors at `j` ($1), and the
+    # first XMM vector at `i`.
+    {% places = [] of ArrayLiteral %}
+    {% for s in 0...unroll %}
+      {% places << ["ymm", s, "$0"] %}
     {% end %}
-    {% prologue = setup.gsub(/%K0/, "%ymm15").gsub(/%K1/, "%ymm14").gsub(/%E/, "$8") %}
-    lim4 = (n & ~{{lanes * 2 * unroll - 1}}).to_i64
-    lim1 = (n & ~{{lanes * 2 - 1}}).to_i64
-    limx = (n & ~{{lanes - 1}}).to_i64
+    {% places << ["ymm", 0, "$1"] %}
+    {% places << ["xmm", 0, "$1"] %}
+    {% places << ["xmm", 0, "$0"] %}
+    {% loads = [] of StringLiteral %}
+    {% ops = [] of StringLiteral %}
+    {% for place in places %}
+      {% width = place[0] %}
+      {% base = place[1] * per %}
+      {% at = (place[1] * 32).stringify + "(%P, " + place[2] + ", " + size + ")" %}
+      {% text = body.gsub(/%A/, "%" + width + base.stringify) %}
+      {% text = text.gsub(/%B/, "%" + width + (base + 1).stringify) %}
+      {% text = text.gsub(/%C/, "%" + width + (base + 2).stringify) %}
+      {% text = text.gsub(/%T0/, "%" + width + (base + inputs).stringify) %}
+      {% text = text.gsub(/%T1/, "%" + width + (base + inputs + 1).stringify) %}
+      {% text = text.gsub(/%T2/, "%" + width + (base + inputs + 2).stringify) %}
+      {% text = text.gsub(/%T3/, "%" + width + (base + inputs + 3).stringify) %}
+      {% text = text.gsub(/%K0/, "%" + width + "15").gsub(/%K1/, "%" + width + "14") %}
+      {% text = text.gsub(/%M/, at.gsub(/%P/, "$4")).gsub(/%N/, at.gsub(/%P/, "$8")) %}
+      {% load = mov + " " + at.gsub(/%P/, "$3") + ", %" + width + base.stringify %}
+      {% if inputs >= 2 && !fold_b %}
+        {% load = load + "\n" + mov + " " + at.gsub(/%P/, "$4") + ", %" + width + (base + 1).stringify %}
+      {% end %}
+      {% if inputs == 3 && !fold_c %}
+        {% load = load + "\n" + mov + " " + at.gsub(/%P/, "$8") + ", %" + width + (base + 2).stringify %}
+      {% end %}
+      {% loads << load %}
+      {% ops << text %}
+    {% end %}
+    {% prologue = setup.gsub(/%K0/, "%ymm15").gsub(/%K1/, "%ymm14").gsub(/%E/, "$9") %}
+    %n = n.to_i64
+    # The steps cover [0, %lim), at least up to the last vector's start;
+    # whole steps cover [0, %steps).
+    %lim = (%n &- 1) & ~{{y - 1}}_i64
+    %steps = %lim & ~{{y * unroll - 1}}_i64
+    %j = 0_i64
     asm("xorq $0, $0
+         cmpq $${{lanes}}, $5
+         jl 9f
          {{prologue.id}}
-         cmpq $4, $0
+         cmpq $${{y}}, $5
+         jl 7f
+         leaq -{{y}}($5), $1
+         {{loads[unroll].id}}
+         {{ops[unroll].id}}
+         {{copy.id}} %ymm0, %ymm{{keep}}
+         cmpq $7, $0
          jge 2f
          1:
          {% for s in 0...unroll %}
-           vmovdqu {{s * 32}}($2, $0, {{size}}), %ymm{{s * per}}
-           {% if inputs >= 2 && !fold_b %}vmovdqu {{s * 32}}($3, $0, {{size}}), %ymm{{s * per + 1}}{% end %}
-           {% if inputs == 3 && !fold_c %}vmovdqu {{s * 32}}($7, $0, {{size}}), %ymm{{s * per + 2}}{% end %}
+           {{loads[s].id}}
          {% end %}
          {% for s in 0...unroll %}
-           {{steps[s].id}}
+           {{ops[s].id}}
          {% end %}
          {% for s in 0...unroll %}
-           vmovdqu %ymm{{s * per}}, {{s * 32}}($1, $0, {{size}})
+           {{mov.id}} %ymm{{s * per}}, {{s * 32}}($2, $0, {{size.id}})
          {% end %}
-         addq $${{lanes * 2 * unroll}}, $0
-         cmpq $4, $0
+         addq $${{y * unroll}}, $0
+         cmpq $7, $0
          jl 1b
          2:
-         cmpq $5, $0
-         jge 3f
-         4:
-         vmovdqu ($2, $0, {{size}}), %ymm0
-         {% if inputs >= 2 && !fold_b %}vmovdqu ($3, $0, {{size}}), %ymm1{% end %}
-         {% if inputs == 3 && !fold_c %}vmovdqu ($7, $0, {{size}}), %ymm2{% end %}
-         {{steps[0].id}}
-         vmovdqu %ymm0, ($1, $0, {{size}})
-         addq $${{lanes * 2}}, $0
-         cmpq $5, $0
-         jl 4b
-         3:
-         cmpq $6, $0
-         jge 5f
-         vmovdqu ($2, $0, {{size}}), %xmm0
-         {% if inputs >= 2 && !fold_b %}vmovdqu ($3, $0, {{size}}), %xmm1{% end %}
-         {% if inputs == 3 && !fold_c %}vmovdqu ($7, $0, {{size}}), %xmm2{% end %}
-         {{steps[unroll].id}}
-         vmovdqu %xmm0, ($1, $0, {{size}})
-         addq $${{lanes}}, $0
-         5:
-         vzeroupper"
-            : "=&r"(i)
-            : "r"(dest), "r"(left), "r"(right), "r"(lim4), "r"(lim1), "r"(limx), "r"({{third}}), "r"({{extra}})
+         {% if unroll == 4 %}
+           testq $${{y * 2}}, $6
+           jz 3f
+           {{loads[0].id}}
+           {{loads[1].id}}
+           {{ops[0].id}}
+           {{ops[1].id}}
+           {{mov.id}} %ymm0, ($2, $0, {{size.id}})
+           {{mov.id}} %ymm{{per}}, 32($2, $0, {{size.id}})
+           addq $${{y * 2}}, $0
+           3:
+         {% end %}
+         {% if unroll >= 2 %}
+           testq $${{y}}, $6
+           jz 4f
+           {{loads[0].id}}
+           {{ops[0].id}}
+           {{mov.id}} %ymm0, ($2, $0, {{size.id}})
+           4:
+         {% end %}
+         {{mov.id}} %ymm{{keep}}, ($2, $1, {{size.id}})
+         movq $5, $0
+         jmp 8f
+         7:
+         leaq -{{lanes}}($5), $1
+         {{loads[unroll + 1].id}}
+         {{ops[unroll + 1].id}}
+         {{copy.id}} %xmm0, %xmm{{keep}}
+         {{loads[unroll + 2].id}}
+         {{ops[unroll + 2].id}}
+         {{mov.id}} %xmm0, ($2, $0, {{size.id}})
+         {{mov.id}} %xmm{{keep}}, ($2, $1, {{size.id}})
+         movq $5, $0
+         8:
+         vzeroupper
+         9:"
+            : "=&r"(i), "=&r"(%j)
+            : "r"(dest), "r"(left), "r"(right), "r"(%n), "r"(%lim), "r"(%steps), "r"({{third}}), "r"({{extra}})
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
   end
