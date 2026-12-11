@@ -83,17 +83,10 @@ module SIMD
     backend.auto? && n < 64 ? Backend::Scalar : CPU.resolve(backend, n, 4)
   end
 
-  # :nodoc: `trace_resolve` for the constant shifts, through `shift_resolve`.
-  @[NoInline]
-  private def self.trace_shift(op : String, n : Int32, backend : Backend) : Nil
-    trace_resolved(op, n, backend, shift_resolve(backend, n), "sse2", "avx2", "scalar")
-  end
-
   # :nodoc:
   macro shift_public(operation, element_type = UInt32)
     def self.{{operation.id}}(dst : Slice({{element_type}}), input : Slice({{element_type}}), count : UInt32, *, backend : Backend = Backend::Auto) : Nil
-      # Length and backend checks here, as before; the selection follows the trace.
-      shift_resolve(backend, dst.size)
+      selected = shift_resolve(backend, dst.size)
       validate_shift!(dst, input)
       return if dst.empty?
       {% if operation.stringify != "rotate_left" && operation.stringify != "rotate_right" && operation.stringify != "shift_right_arithmetic" %}
@@ -113,8 +106,7 @@ module SIMD
           return
         end
       {% end %}
-      trace_shift("SIMD.{{operation.id}}", dst.size, backend) if CPU.trace?
-      selected = shift_resolve(backend, dst.size)
+      trace_resolved("SIMD.{{operation.id}}", dst.size, backend, selected, "sse2", "avx2", "scalar") if CPU.trace?
       case selected
       when .sse2?
         {% if flag?(:x86_64) %}

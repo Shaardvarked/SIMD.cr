@@ -1,40 +1,20 @@
 module SIMD::X86::AVX2
+  # Each kernel is a slice method, inlined where it is called, around one that
+  # takes the pointers and the length (`stream_loops`, avx2/numeric.cr). The
+  # counts are the second input, so `dest` may be `counts` itself.
   macro variable_shift(name, type, opcode)
-    @[TargetFeature("+avx2")]
+    @[AlwaysInline]
     def self.{{name.id}}(dst : Slice({{type}}), input : Slice({{type}}), counts : Slice(UInt32)) : Nil
-      dest = dst.to_unsafe
-      source = input.to_unsafe
-      shifts = counts.to_unsafe
-      # The ASM offset is bytes. Consuming its early-clobber output also ties
-      # the scalar remainder to the exact number of blocks actually processed.
-      stop = (dst.size.to_i64 & ~7_i64) * 4
-      done = 0_i64
-      asm("xorq $0, $0
-           testq $4, $4
-           jz 2f
-           1:
-           vmovdqu ($2,$0), %ymm0
-           vmovdqu ($3,$0), %ymm1
-           {{opcode.id}} %ymm1, %ymm0, %ymm0
-           vmovdqu %ymm0, ($1,$0)
-           addq $$32, $0
-           cmpq $4, $0
-           jb 1b
-           2:
-           vzeroupper"
-          : "=&r"(done) : "r"(dest), "r"(source), "r"(shifts), "r"(stop)
-          : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
-      i = done // 4
-      while i < dst.size
-        count = shifts[i]
-        {% if name.stringify == "shift_right_arithmetic" %}
-          dest[i] = source[i] >> (count >= 32 ? 31_u32 : count)
-        {% elsif name.stringify == "shift_left" %}
-          dest[i] = count >= 32 ? 0_u32 : source[i] << count
-        {% else %}
-          dest[i] = count >= 32 ? 0_u32 : source[i] >> count
-        {% end %}
-        i += 1
+      {{name.id}}_avx2(dst.to_unsafe, input.to_unsafe, counts.to_unsafe, dst.size)
+    end
+
+    @[TargetFeature("+avx2")]
+    def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer(UInt32), n : Int32) : Nil
+      i = 0_i64
+      stream_loops {{type}}, 4, 2, "{{opcode.id}} %B, %A, %A"
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.{{name.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
       end
     end
   end

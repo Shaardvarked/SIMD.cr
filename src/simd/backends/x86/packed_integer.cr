@@ -132,58 +132,38 @@ module SIMD::X86::SSE41
 end
 
 module SIMD::X86::AVX2
+  # Each kernel is a slice method, inlined where it is called, around one that
+  # takes the pointers and the length (`stream_loops`, avx2/numeric.cr).
   {% for type in [Int32, UInt32] %}
-    @[TargetFeature("+avx2")]
+    @[AlwaysInline]
     def self.mul(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dest, left, right = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-      i = 0
-      while i <= dst.size - 8
-        asm("vmovdqu ($1), %ymm0
-             vmovdqu ($2), %ymm1
-             vpmulld %ymm1, %ymm0, %ymm0
-             vmovdqu %ymm0, ($0)"
-            :: "r"(dest + i), "r"(left + i), "r"(right + i)
-            : "ymm0", "ymm1", "memory" : "volatile")
-        i += 8
-      end
-      asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      while i < dst.size
-        dest[i] = left[i] &* right[i]
-        i += 1
+      mul_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+    end
+
+    @[TargetFeature("+avx2")]
+    def self.mul_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+      i = 0_i64
+      stream_loops {{type}}, 4, 2, "vpmulld %B, %A, %A"
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.mul(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
       end
     end
   {% end %}
 
   {% for type, wide in {Int16 => Int32, UInt16 => UInt32} %}
-    @[TargetFeature("+avx2")]
+    @[AlwaysInline]
     def self.mul_high(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dest, left, right = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-      i = 0
-      # Four blocks per ASM boundary; retain 16-element remainder path.
-      while i <= dst.size - 64
-        asm("{% for block in 0...4 %}
-               vmovdqu {{block * 32}}($1), %ymm0
-               vmovdqu {{block * 32}}($2), %ymm1
-               {% if type == Int16 %}vpmulhw{% else %}vpmulhuw{% end %} %ymm1, %ymm0, %ymm0
-               vmovdqu %ymm0, {{block * 32}}($0)
-             {% end %}"
-            :: "r"(dest + i), "r"(left + i), "r"(right + i)
-            : "ymm0", "ymm1", "memory" : "volatile")
-        i += 64
-      end
-      while i <= dst.size - 16
-        asm("vmovdqu ($1), %ymm0
-             vmovdqu ($2), %ymm1
-             {% if type == Int16 %}vpmulhw{% else %}vpmulhuw{% end %} %ymm1, %ymm0, %ymm0
-             vmovdqu %ymm0, ($0)"
-            :: "r"(dest + i), "r"(left + i), "r"(right + i)
-            : "ymm0", "ymm1", "memory" : "volatile")
-        i += 16
-      end
-      asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      while i < dst.size
-        dest[i] = {{type}}.new!(({{wide}}.new(left[i]) * {{wide}}.new(right[i])) >> 16)
-        i += 1
+      mul_high_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+    end
+
+    @[TargetFeature("+avx2")]
+    def self.mul_high_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+      i = 0_i64
+      stream_loops {{type}}, 8, 2, "{% if type.stringify == "Int16" %}vpmulhw{% else %}vpmulhuw{% end %} %B, %A, %A"
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.mul_high(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
       end
     end
 

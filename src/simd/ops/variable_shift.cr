@@ -18,14 +18,13 @@ module SIMD
     # Exact alias with either same-width source is valid, including a counts
     # buffer with a signed view. Partial overlaps are rejected before writes.
     def self.{{name.id}}(dst : Slice({{type}}), input : Slice({{type}}), counts : Slice(UInt32), *, backend : Backend = Backend::Auto) : Nil
-      CPU.validate!(backend)
+      selected = CPU.resolve(backend, dst.size, 4)
       raise ArgumentError.new("length mismatch") unless dst.size == input.size && dst.size == counts.size
       validate_numeric_alias!(dst, input)
       if regions_overlap?(dst, counts) && dst.to_unsafe.address != counts.to_unsafe.address
         raise ArgumentError.new("partial overlap with counts is not supported")
       end
-      trace_resolve("SIMD.{{name.id}}", dst.size, backend, 4, "scalar", "avx2", "scalar") if CPU.trace?
-      selected = CPU.resolve(backend, dst.size, 4)
+      trace_resolved("SIMD.{{name.id}}", dst.size, backend, selected, "scalar", "avx2", "scalar") if CPU.trace?
       {% if flag?(:x86_64) %}
         return X86::AVX2.{{name.id}}(dst, input, counts) if selected.avx2?
       {% end %}
