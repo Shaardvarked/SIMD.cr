@@ -221,12 +221,14 @@ module SIMD::X86::SSE2
   numeric_kernel mul, Float64, 2, movupd, mulpd, movupd
   numeric_kernel div, Float64, 2, movupd, divpd, movupd
 
-  # `SIMD.sum`'s 128-byte blocks (src/simd/ops/float_sum.cr): eight
-  # accumulators hold a block's partial sums, element `j` of every block going
-  # to partial `j`. Adds the first `limit` elements, a whole number of blocks
-  # and at least one, and stores the partials to `partials`.
+  # `SIMD.sum` (src/simd/ops/float_sum.cr): adds the first `limit` elements, a
+  # whole number of 128-byte blocks, into eight accumulators that hold a
+  # block's partial sums, element `j` of every block going to partial `j`;
+  # then the block at `tail` unless it is null (the rest of the input, padded
+  # with +0.0); then folds the partials pairwise in registers and stores the
+  # sum to `total`.
   {% for entry in [{Float32, "ps", 32}, {Float64, "pd", 16}] %}
-    def self.sum_blocks_sse2(src : Pointer({{entry[0]}}), limit : Int64, partials : Pointer({{entry[0]}})) : Nil
+    def self.sum_sse2(src : Pointer({{entry[0]}}), limit : Int64, tail : Pointer({{entry[0]}}), total : Pointer({{entry[0]}})) : Nil
       i = 0_i64
       asm("xorq $0, $0
            xorps %xmm0, %xmm0
@@ -237,6 +239,8 @@ module SIMD::X86::SSE2
            xorps %xmm5, %xmm5
            xorps %xmm6, %xmm6
            xorps %xmm7, %xmm7
+           cmpq $2, $0
+           jge 2f
            1:
            movups ($1, $0, {{128 // entry[2]}}), %xmm8
            movups 16($1, $0, {{128 // entry[2]}}), %xmm9
@@ -257,16 +261,47 @@ module SIMD::X86::SSE2
            addq $${{entry[2]}}, $0
            cmpq $2, $0
            jl 1b
-           movups %xmm0, ($3)
-           movups %xmm1, 16($3)
-           movups %xmm2, 32($3)
-           movups %xmm3, 48($3)
-           movups %xmm4, 64($3)
-           movups %xmm5, 80($3)
-           movups %xmm6, 96($3)
-           movups %xmm7, 112($3)"
+           2:
+           testq $3, $3
+           jz 3f
+           movups ($3), %xmm8
+           movups 16($3), %xmm9
+           movups 32($3), %xmm10
+           movups 48($3), %xmm11
+           movups 64($3), %xmm12
+           movups 80($3), %xmm13
+           movups 96($3), %xmm14
+           movups 112($3), %xmm15
+           add{{entry[1].id}} %xmm8, %xmm0
+           add{{entry[1].id}} %xmm9, %xmm1
+           add{{entry[1].id}} %xmm10, %xmm2
+           add{{entry[1].id}} %xmm11, %xmm3
+           add{{entry[1].id}} %xmm12, %xmm4
+           add{{entry[1].id}} %xmm13, %xmm5
+           add{{entry[1].id}} %xmm14, %xmm6
+           add{{entry[1].id}} %xmm15, %xmm7
+           3:
+           add{{entry[1].id}} %xmm4, %xmm0
+           add{{entry[1].id}} %xmm5, %xmm1
+           add{{entry[1].id}} %xmm6, %xmm2
+           add{{entry[1].id}} %xmm7, %xmm3
+           add{{entry[1].id}} %xmm2, %xmm0
+           add{{entry[1].id}} %xmm3, %xmm1
+           add{{entry[1].id}} %xmm1, %xmm0
+           {% if entry[0].stringify == "Float32" %}
+             movhlps %xmm0, %xmm1
+             addps %xmm1, %xmm0
+             pshufd $$0x55, %xmm0, %xmm1
+             addss %xmm1, %xmm0
+             movss %xmm0, ($4)
+           {% else %}
+             movapd %xmm0, %xmm1
+             unpckhpd %xmm1, %xmm1
+             addsd %xmm1, %xmm0
+             movsd %xmm0, ($4)
+           {% end %}"
               : "=&r"(i)
-              : "r"(src), "r"(limit), "r"(partials)
+              : "r"(src), "r"(limit), "r"(tail), "r"(total)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory"
               : "volatile")
     end

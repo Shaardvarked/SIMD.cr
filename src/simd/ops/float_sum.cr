@@ -6,56 +6,24 @@
 # backend and CPU, NaN payloads aside, and equals the compiler's `sum_float`
 # (docs/OPS.md). It is not the left-to-right sum.
 #
-# The vector kernels add whole blocks with the partials in registers and
-# store them; the elements after the last block and the fold are this file's
-# Crystal, shared by every backend.
-
-# :nodoc:
-module SIMD::FloatSum
-  {% for type, lanes in {Float32 => 32, Float64 => 16} %}
-    # Adds one block, `src[0, {{lanes}}]`, to the partials.
-    @[AlwaysInline]
-    def self.add_block(partials : Pointer({{type}}), src : Pointer({{type}})) : Nil
-      {% for k in 0...lanes %}
-        partials[{{k}}] = partials[{{k}}] + src[{{k}}]
-      {% end %}
-    end
-
-    # Adds `src[done...n]`, fewer than one block, to the partials, then folds
-    # them. `done` is a whole number of blocks, so element `done + k` goes to
-    # partial `k`.
-    def self.finish(src : Pointer({{type}}), n : Int32, done : Int32, partials : Pointer({{type}})) : {{type}}
-      tail = src + done
-      k = 0
-      while k < n - done
-        partials[k] = partials[k] + tail[k]
-        k += 1
-      end
-      {% h = lanes // 2 %}
-      {% for level in 0...6 %}
-        {% if h > 0 %}
-          {% for j in 0...h %}
-            partials[{{j}}] = partials[{{j}}] + partials[{{j + h}}]
-          {% end %}
-          {% h = h // 2 %}
-        {% end %}
-      {% end %}
-      partials[0]
-    end
-  {% end %}
-end
+# Each vector kernel keeps the partials in registers, adds the elements after
+# the last whole block as one more block padded with +0.0 (AVX2 with masked
+# loads; SSE2 and NEON from a copy), and folds in registers. Padding is exact:
+# a partial starts at +0.0 and so can never be -0.0 (a sum rounds to -0.0
+# only from two -0.0, or when rounding toward negative infinity, where adding
+# +0.0 keeps -0.0), and adding +0.0 to anything else returns it unchanged.
 
 module SIMD::Scalar
   {% for type, lanes in {Float32 => 32, Float64 => 16} %}
     def self.sum(input : Slice({{type}})) : {{type}}
       partials = StaticArray({{type}}, {{lanes}}).new({{type}}.zero)
-      src = input.to_unsafe
-      done = 0
-      while done <= input.size - {{lanes}}
-        FloatSum.add_block(partials.to_unsafe, src + done)
-        done += {{lanes}}
+      input.each_with_index { |v, i| partials[i & {{lanes - 1}}] = partials[i & {{lanes - 1}}] + v }
+      h = {{lanes // 2}}
+      while h > 0
+        h.times { |j| partials[j] = partials[j] + partials[j + h] }
+        h >>= 1
       end
-      FloatSum.finish(src, input.size, done, partials.to_unsafe)
+      partials[0]
     end
   {% end %}
 end
@@ -67,33 +35,42 @@ module SIMD
     # The order is fixed: element `i` goes to partial sum `i % {{lanes}}`
     # (128 bytes of elements), and the partials are folded pairwise. Every
     # backend and CPU returns the same bits, NaN payloads aside, the same as
-    # the compiler's `sum_float`; the result can differ from a left-to-right
-    # sum, and is usually closer to the exact one.
+    # the compiler's `sum_float`. The result can differ from the
+    # left-to-right sum, and is usually closer to the exact one.
     #
-    # `Auto` runs Scalar below {{lanes // 2}} elements, AVX2 from {{lanes}},
-    # and otherwise SSE2 or NEON. `AVX512` runs AVX2's kernel: each partial
-    # is one chain of additions, so wider registers would not help.
+    # `Auto` runs AVX2 from two elements, and otherwise SSE2 or NEON, from
+    # one. `AVX512` runs AVX2's kernel: each partial is one chain of
+    # additions, so wider registers would not make it faster.
     def self.sum(input : Slice({{type}}), *, backend : Backend = Backend::Auto) : {{type}}
-      selected = CPU.resolve(backend, input.size, {{lanes // 2}})
+      selected = CPU.resolve(backend, input.size, 1)
       trace_resolved("SIMD.sum", input.size, backend, selected) if CPU.trace?
-      return Scalar.sum(input) if selected.scalar?
-      partials = StaticArray({{type}}, {{lanes}}).new({{type}}.zero)
       src = input.to_unsafe
       limit = (input.size & ~{{lanes - 1}}).to_i64
-      if limit > 0
+      rest = input.size.to_i64 - limit
+      result = {{type}}.zero
+      {% if flag?(:x86_64) %}
+        if selected.avx2?
+          X86::AVX2.sum_avx2(src, limit, rest, pointerof(result))
+          return result
+        end
+      {% end %}
+      return Scalar.sum(input) if selected.scalar?
+      {% if flag?(:x86_64) || flag?(:aarch64) %}
+        block = StaticArray({{type}}, {{lanes}}).new({{type}}.zero)
+        tail = Pointer({{type}}).null
+        if rest > 0
+          block.to_unsafe.copy_from(src + limit, rest)
+          tail = block.to_unsafe
+        end
         {% if flag?(:x86_64) %}
-          if selected.avx2?
-            X86::AVX2.sum_blocks_avx2(src, limit, partials.to_unsafe)
-          else
-            X86::SSE2.sum_blocks_sse2(src, limit, partials.to_unsafe)
-          end
-        {% elsif flag?(:aarch64) %}
-          ARM::NEON.sum_blocks_neon(src, limit, partials.to_unsafe)
+          X86::SSE2.sum_sse2(src, limit, tail, pointerof(result))
         {% else %}
-          return Scalar.sum(input)
+          ARM::NEON.sum_neon(src, limit, tail, pointerof(result))
         {% end %}
-      end
-      FloatSum.finish(src, input.size, limit.to_i32, partials.to_unsafe)
+        result
+      {% else %}
+        Scalar.sum(input)
+      {% end %}
     end
   {% end %}
 end
