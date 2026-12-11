@@ -1400,7 +1400,7 @@ private def byte_search_rungs(min : Int32, *, sse2 : Bool = true, neon : Bool = 
   sse_max = SIMD::CPU.features.avx2? ? 2 * min - 1 : nil
   rungs = [] of ExplicitTier::Rung
   if low = avx512
-    rungs << ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.bmi2? && SIMD::CPU.popcnt? }, 64, auto_min: low)
+    rungs << ExplicitTier::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? && SIMD::CPU.bmi2? && SIMD::CPU.popcnt? }, 4 * min, auto_min: low)
   end
   if windows = sve2
     low, high = windows
@@ -1502,7 +1502,9 @@ private def byte_search_element_rows : Array(ExplicitTier::OpRow)
                     {"max_num", [Float32, Float64]},
                   ] %}
     {% for t in entry[1] %}
-      rows << byte_search_row("SIMD.{{entry[0].id}}", byte_search_rungs(16 // sizeof({{t}}))) do |n, backend|
+      # The operations with an AVX-512 kernel (src/simd/backends/x86/avx512/numeric.cr).
+      {% wide = %w(add sub bit_and bit_or bit_xor min max mul div).includes?(entry[0]) || (%w(add_saturating sub_saturating).includes?(entry[0]) && !%w(Int32 UInt32).includes?(t.stringify)) %}
+      rows << byte_search_row("SIMD.{{entry[0].id}}", byte_search_rungs(16 // sizeof({{t}}){% if wide %}, avx512: SIMD::ELEMENTWISE_AVX512_MIN // sizeof({{t}}){% end %})) do |n, backend|
         SIMD.{{entry[0].id}}(Slice({{t}}).new(n), byte_search_values({{t}}, n, 3), byte_search_values({{t}}, n, 7), backend: backend)
         nil
       end
