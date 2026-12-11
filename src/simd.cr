@@ -323,6 +323,7 @@ module SIMD
     end
   end
 
+  @[AlwaysInline]
   private def self.validate_floats!(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
     raise ArgumentError.new("length mismatch") unless dst.size == a.size && a.size == b.size
     validate_writable!(dst)
