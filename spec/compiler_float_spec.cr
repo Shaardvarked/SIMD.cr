@@ -200,6 +200,15 @@ macro float_checks(t, suffix)
       end
     end
 
+    it "returns the bits SIMD.sum returns" do
+      FloatSpec::LENGTHS.each do |n|
+        6.times do |kind|
+          a = FloatSpec.inputs({{t}}, n, kind, rng)
+          SIMDTestSupport.same_bits?(g.float_sum_{{suffix.id}}(a), SIMD.sum(a)).should be_true, "n=#{n} kind=#{kind}"
+        end
+      end
+    end
+
     it "sums empty input to positive zero and rejects mismatched buffers" do
       empty = Slice({{t}}).new(0)
       FloatSpec.supported(FloatSpec::BACKENDS).each do |backend|

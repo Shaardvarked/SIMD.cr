@@ -224,4 +224,80 @@ module SIMD::X86::AVX2
   numeric_kernel sub, Float64, 2, movupd, subpd, movupd
   numeric_kernel mul, Float64, 2, movupd, mulpd, movupd
   numeric_kernel div, Float64, 2, movupd, divpd, movupd
+
+  # :nodoc: Lane numbers for the masks of `sum_avx2`'s last, partial block.
+  SUM_LANES_32 = StaticArray(Int32, 32).new { |i| i }
+  # :nodoc: As `SUM_LANES_32`, for Float64's 16 lanes.
+  SUM_LANES_16 = StaticArray(Int64, 16).new { |i| i.to_i64 }
+
+  # `SIMD.sum` (src/simd/ops/float_sum.cr): adds the first `limit` elements, a
+  # whole number of 128-byte blocks, into four accumulators that hold a
+  # block's partial sums, element `j` of every block going to partial `j`;
+  # then the `rest` elements after them, fewer than a block, with masked loads
+  # that read nothing past them (a masked-off lane adds +0.0, which leaves a
+  # partial unchanged); then folds the partials pairwise in registers and
+  # stores the sum to `total`. Each partial is one chain of additions, so the
+  # loop runs at one block per addition latency: more registers, or AVX-512's,
+  # would not make it faster.
+  {% for entry in [{Float32, "ps", 32, "d", "SUM_LANES_32"}, {Float64, "pd", 16, "q", "SUM_LANES_16"}] %}
+    @[TargetFeature("+avx2")]
+    def self.sum_avx2(src : Pointer({{entry[0]}}), limit : Int64, rest : Int64, total : Pointer({{entry[0]}})) : Nil
+      lanes = {{entry[4].id}}.to_unsafe
+      i = 0_i64
+      asm("xorq $0, $0
+           vxorps %ymm0, %ymm0, %ymm0
+           vxorps %ymm1, %ymm1, %ymm1
+           vxorps %ymm2, %ymm2, %ymm2
+           vxorps %ymm3, %ymm3, %ymm3
+           cmpq $2, $0
+           jge 2f
+           1:
+           vadd{{entry[1].id}} ($1, $0, {{128 // entry[2]}}), %ymm0, %ymm0
+           vadd{{entry[1].id}} 32($1, $0, {{128 // entry[2]}}), %ymm1, %ymm1
+           vadd{{entry[1].id}} 64($1, $0, {{128 // entry[2]}}), %ymm2, %ymm2
+           vadd{{entry[1].id}} 96($1, $0, {{128 // entry[2]}}), %ymm3, %ymm3
+           addq $${{entry[2]}}, $0
+           cmpq $2, $0
+           jl 1b
+           2:
+           testq $3, $3
+           jz 3f
+           vmovq $3, %xmm4
+           vpbroadcast{{entry[3].id}} %xmm4, %ymm4
+           vpcmpgt{{entry[3].id}} ($4), %ymm4, %ymm5
+           vmaskmov{{entry[1].id}} ($1, $0, {{128 // entry[2]}}), %ymm5, %ymm6
+           vadd{{entry[1].id}} %ymm6, %ymm0, %ymm0
+           vpcmpgt{{entry[3].id}} 32($4), %ymm4, %ymm5
+           vmaskmov{{entry[1].id}} 32($1, $0, {{128 // entry[2]}}), %ymm5, %ymm6
+           vadd{{entry[1].id}} %ymm6, %ymm1, %ymm1
+           vpcmpgt{{entry[3].id}} 64($4), %ymm4, %ymm5
+           vmaskmov{{entry[1].id}} 64($1, $0, {{128 // entry[2]}}), %ymm5, %ymm6
+           vadd{{entry[1].id}} %ymm6, %ymm2, %ymm2
+           vpcmpgt{{entry[3].id}} 96($4), %ymm4, %ymm5
+           vmaskmov{{entry[1].id}} 96($1, $0, {{128 // entry[2]}}), %ymm5, %ymm6
+           vadd{{entry[1].id}} %ymm6, %ymm3, %ymm3
+           3:
+           vadd{{entry[1].id}} %ymm2, %ymm0, %ymm0
+           vadd{{entry[1].id}} %ymm3, %ymm1, %ymm1
+           vadd{{entry[1].id}} %ymm1, %ymm0, %ymm0
+           vextractf128 $$1, %ymm0, %xmm1
+           vadd{{entry[1].id}} %xmm1, %xmm0, %xmm0
+           {% if entry[0].stringify == "Float32" %}
+             vmovhlps %xmm0, %xmm0, %xmm1
+             vaddps %xmm1, %xmm0, %xmm0
+             vmovshdup %xmm0, %xmm1
+             vaddss %xmm1, %xmm0, %xmm0
+             vmovss %xmm0, ($5)
+           {% else %}
+             vunpckhpd %xmm0, %xmm0, %xmm1
+             vaddsd %xmm1, %xmm0, %xmm0
+             vmovsd %xmm0, ($5)
+           {% end %}
+           vzeroupper"
+              : "=&r"(i)
+              : "r"(src), "r"(limit), "r"(rest), "r"(lanes), "r"(total)
+              : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+              : "volatile")
+    end
+  {% end %}
 end

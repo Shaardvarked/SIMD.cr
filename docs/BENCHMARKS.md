@@ -2886,6 +2886,76 @@ the median of those in parentheses:
   read a median 1.08-1.14 per CPU, so differences of about 10% here include
   code placement.
 
+## `SIMD.sum`: a fixed-order float sum (`tools/bench_float_sum.cr`)
+
+`SIMD.sum(input)` sums a `Float32` or `Float64` slice in the order the
+compiler's `sum_float` fixes. Element `i` goes to partial sum `p[i % B]`,
+where `B` is 128 bytes of elements, and the partials are then folded
+pairwise. Every backend therefore returns the same bits.
+
+Each kernel works in three steps:
+- **Whole blocks.** It keeps the 128 bytes of partials in registers: four YMM
+  on AVX2, eight XMM or NEON registers otherwise.
+- **The tail.** It adds the elements after the last whole block as one more
+  block padded with +0.0. AVX2 reads them with masked loads; SSE2 and NEON
+  read them from a copy.
+- **The fold.** It folds the partials in registers.
+
+Each partial is one chain of additions, so the loop runs at one block per
+addition latency, whatever the register width. That is why AVX-512 has no
+kernel here: two ZMM chains per block run no faster than four YMM ones.
+
+**Against `Slice#sum`.** `tools/bench_float_sum.cr` timed two things on each
+of ten CI runners, three times:
+- Crystal's `Slice#sum`, which adds left to right and so waits for each
+  addition before the next;
+- `SIMD.sum` under each backend and under `Auto`.
+
+Each cell below is `Slice#sum`'s time over `Auto`'s. A runner's value is the
+median of its three runs, and the range is over the CPU's runners. The Apple
+M5 Pro row is the local machine, NEON, the median of two runs.
+
+Float32:
+
+| CPU | runners | 8 | 16 | 64 | 256 | 1,024 | 16,384 | 262,144 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zen 3 (EPYC 7763) | 2 | 0.5 | 1.1 | 7.6 | 21.5-22.3 | 31.2 | 23.9-24.0 | 17.9-18.3 |
+| Zen 4 (EPYC 9V74) | 3 | 0.7 | 1.2 | 8.6 | 24.0-24.7 | 33.3-33.5 | 23.9-24.0 | 19.8-21.2 |
+| Zen 5 (EPYC 9V45) | 3 | 0.4-0.5 | 0.9-1.3 | 4.9-5.0 | 17.2-17.5 | 26.7-27.2 | 23.6 | 19.1-20.2 |
+| Emerald Rapids (Xeon Platinum 8573C) | 1 | 0.9 | 1.4 | 4.7 | 15.9 | 22.3 | 20.6 | 20.6 |
+| Granite Rapids (Xeon 6975P-C) | 1 | 0.5 | 1.2 | 6.2 | 16.5 | 17.7 | 20.6 | 20.6 |
+| Apple M5 Pro | 1 | 0.2 | 0.5 | 3.1 | 8.3 | 18.1 | 22.8 | 17.1 |
+
+Float64:
+
+| CPU | runners | 8 | 16 | 64 | 256 | 1,024 | 16,384 | 262,144 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zen 3 (EPYC 7763) | 2 | 0.6 | 1.4 | 7.2-7.3 | 14.1 | 15.9-16.0 | 12.0 | 9.0-9.2 |
+| Zen 4 (EPYC 9V74) | 3 | 0.7 | 1.3 | 7.2-7.3 | 14.9-15.1 | 16.6 | 12.0 | 10.1-10.2 |
+| Zen 5 (EPYC 9V45) | 3 | 0.6-0.7 | 0.8-1.3 | 4.8-4.9 | 10.5-10.6 | 13.9-14.2 | 11.8-12.1 | 6.9-7.1 |
+| Emerald Rapids (Xeon Platinum 8573C) | 1 | 0.8 | 1.7 | 4.0 | 9.9 | 11.0 | 10.4 | 5.0 |
+| Granite Rapids (Xeon 6975P-C) | 1 | 0.8 | 1.5 | 4.5 | 9.8 | 11.0 | 10.4 | 5.1 |
+| Apple M5 Pro | 1 | 0.2 | 0.8 | 2.2 | 5.2 | 9.3 | 11.7 | 7.5 |
+
+- **From 64 elements, `SIMD.sum` is the faster one everywhere.** At 1,024
+  elements it is 17.7-33.5x as fast for Float32 and 9.3-16.6x for Float64.
+- **At 8 elements, `Slice#sum` is faster.** `Auto` takes 2.9-5.1 ns there on
+  x86 and 3.3-3.8 ns on the M5. Even with no other work, the fold is five
+  dependent additions (four for Float64).
+- **On the M5, inputs under one block cost more.** At 8 and 16 Float32
+  elements `Auto` takes 3.8 ns, against 1.9 ns at 32. Under one block, the
+  tail is first copied into the padded block; at 32 there is no tail.
+
+**AVX2 against SSE2.** For each CPU, the AVX2 kernel's advantage over the
+SSE2 kernel (SSE2's time over AVX2's) was:
+- at 256 and 1,024 elements, 1.4-1.9x for Float32 and 1.5-2.0x for Float64;
+- beyond that, where the input no longer fits in L1, 1.0-1.9x.
+
+Both kernels have the same chain bound, one block per addition latency.
+SSE2, though, issues eight loads and eight additions per block, against
+AVX2's four additions with their loads folded in, so it reaches the issue
+limit first.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2

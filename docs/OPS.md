@@ -239,6 +239,8 @@ To guarantee bit-identical results across Scalar, SSE2, AVX2, AVX-512, and NEON 
 
 Because of the fixed `B`-way lane striping and pairwise fold, the output is deterministic across all backends and input alignments, though it is **not** identical to a left-to-right scalar loop.
 
+The ready-made `SIMD.sum` (`require "simd"`) sums a `Float32` or `Float64` slice in this order too, so it returns the same bits as a `sum_float` graph that loads the slice.
+
 ## Expression Sugar & Auto-Fusion Reference
 
 `src/simd/compiler/kernel_compiler/15_desugar.crfrag` is shared verbatim by `compile`, `compile_float`, and `compile_family`. Flat SSA statements with plain operands bypass the desugar worklist (zero compile-time overhead).

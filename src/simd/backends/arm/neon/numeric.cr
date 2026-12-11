@@ -500,4 +500,79 @@ module SIMD::ARM::NEON
       i += 1
     end
   end
+
+  # `SIMD.sum` (src/simd/ops/float_sum.cr): adds the first `limit` elements, a
+  # whole number of 128-byte blocks, into eight accumulators that hold a
+  # block's partial sums, element `j` of every block going to partial `j`;
+  # then the block at `tail` unless it is null (the rest of the input, padded
+  # with +0.0); then folds the partials pairwise in registers and stores the
+  # sum to `total`.
+  {% for entry in [{Float32, "4s", 32}, {Float64, "2d", 16}] %}
+    def self.sum_neon(src : Pointer({{entry[0]}}), limit : Int64, tail : Pointer({{entry[0]}}), total : Pointer({{entry[0]}})) : Nil
+      bytes = limit &* {{128 // entry[2]}}
+      off = 0_i64
+      asm("mov $0, #0
+           movi v16.2d, #0
+           movi v17.2d, #0
+           movi v18.2d, #0
+           movi v19.2d, #0
+           movi v20.2d, #0
+           movi v21.2d, #0
+           movi v22.2d, #0
+           movi v23.2d, #0
+           cbz $2, 2f
+           1:
+           add x9, $1, $0
+           ldp q24, q25, [x9]
+           ldp q26, q27, [x9, #32]
+           ldp q28, q29, [x9, #64]
+           ldp q30, q31, [x9, #96]
+           fadd v16.{{entry[1].id}}, v16.{{entry[1].id}}, v24.{{entry[1].id}}
+           fadd v17.{{entry[1].id}}, v17.{{entry[1].id}}, v25.{{entry[1].id}}
+           fadd v18.{{entry[1].id}}, v18.{{entry[1].id}}, v26.{{entry[1].id}}
+           fadd v19.{{entry[1].id}}, v19.{{entry[1].id}}, v27.{{entry[1].id}}
+           fadd v20.{{entry[1].id}}, v20.{{entry[1].id}}, v28.{{entry[1].id}}
+           fadd v21.{{entry[1].id}}, v21.{{entry[1].id}}, v29.{{entry[1].id}}
+           fadd v22.{{entry[1].id}}, v22.{{entry[1].id}}, v30.{{entry[1].id}}
+           fadd v23.{{entry[1].id}}, v23.{{entry[1].id}}, v31.{{entry[1].id}}
+           add $0, $0, #128
+           cmp $0, $2
+           b.lo 1b
+           2:
+           cbz $3, 3f
+           ldp q24, q25, [$3]
+           ldp q26, q27, [$3, #32]
+           ldp q28, q29, [$3, #64]
+           ldp q30, q31, [$3, #96]
+           fadd v16.{{entry[1].id}}, v16.{{entry[1].id}}, v24.{{entry[1].id}}
+           fadd v17.{{entry[1].id}}, v17.{{entry[1].id}}, v25.{{entry[1].id}}
+           fadd v18.{{entry[1].id}}, v18.{{entry[1].id}}, v26.{{entry[1].id}}
+           fadd v19.{{entry[1].id}}, v19.{{entry[1].id}}, v27.{{entry[1].id}}
+           fadd v20.{{entry[1].id}}, v20.{{entry[1].id}}, v28.{{entry[1].id}}
+           fadd v21.{{entry[1].id}}, v21.{{entry[1].id}}, v29.{{entry[1].id}}
+           fadd v22.{{entry[1].id}}, v22.{{entry[1].id}}, v30.{{entry[1].id}}
+           fadd v23.{{entry[1].id}}, v23.{{entry[1].id}}, v31.{{entry[1].id}}
+           3:
+           fadd v16.{{entry[1].id}}, v16.{{entry[1].id}}, v20.{{entry[1].id}}
+           fadd v17.{{entry[1].id}}, v17.{{entry[1].id}}, v21.{{entry[1].id}}
+           fadd v18.{{entry[1].id}}, v18.{{entry[1].id}}, v22.{{entry[1].id}}
+           fadd v19.{{entry[1].id}}, v19.{{entry[1].id}}, v23.{{entry[1].id}}
+           fadd v16.{{entry[1].id}}, v16.{{entry[1].id}}, v18.{{entry[1].id}}
+           fadd v17.{{entry[1].id}}, v17.{{entry[1].id}}, v19.{{entry[1].id}}
+           fadd v16.{{entry[1].id}}, v16.{{entry[1].id}}, v17.{{entry[1].id}}
+           {% if entry[0].stringify == "Float32" %}
+             ext v24.16b, v16.16b, v16.16b, #8
+             fadd v16.2s, v16.2s, v24.2s
+             faddp s24, v16.2s
+             str s24, [$4]
+           {% else %}
+             faddp d24, v16.2d
+             str d24, [$4]
+           {% end %}"
+              : "=&r"(off)
+              : "r"(src), "r"(bytes), "r"(tail), "r"(total)
+              : "x9", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory"
+              : "volatile")
+    end
+  {% end %}
 end
