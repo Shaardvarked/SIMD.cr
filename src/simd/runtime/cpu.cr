@@ -688,6 +688,7 @@ module SIMD::CPU
   # `resolve`'s with that one line added; keep the two in step. The kernels
   # also use BMI2 and POPCNT, so a CPU (or `SIMD_DISABLE_FEATURES` mask)
   # without either runs the AVX2 family instead, explicit `AVX512` included.
+  @[AlwaysInline]
   def self.resolve_wide(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32) : SIMD::Backend
     raise ArgumentError.new("SIMD length must be non-negative (got #{length})") if length < 0
     raise ArgumentError.new("SIMD minimum must be non-negative (got #{minimum})") if minimum < 0

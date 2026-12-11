@@ -79,14 +79,17 @@ module SIMD
 
   # :nodoc: The input length in bytes from which `Auto` runs the AVX-512
   # elementwise kernels (`X86::AVX512`, src/simd/backends/x86/avx512/numeric.cr)
-  # on a CPU with AVX-512: 256 where the CPU also has AVX-VNNI, else never.
-  # Against the AVX2 kernels on CI's runners, from 256 bytes, the CPUs with
-  # AVX-VNNI (Zen 5, Emerald Rapids, Granite Rapids) ran them a median 1.36x
-  # as fast (0.93-2.08, 1.05-2.08 at 1-16 KiB). Zen 4 read 0.96-1.16. Ice Lake
-  # (Xeon 8370C) read a median 0.84 from 384 elements (0.62-1.26). Neither has
-  # AVX-VNNI (docs/BENCHMARKS.md). Explicit `AVX512` runs them at every length
-  # on every CPU with AVX-512.
-  ELEMENTWISE_AVX512_MIN = CPU.avx_vnni? ? 256 : Int32::MAX
+  # on a CPU with AVX-512: 256 where the CPU also has AVX-VNNI or AVX512-FP16,
+  # else never. Against the AVX2 kernels on CI's runners, from 256 bytes:
+  # - Zen 5, Emerald Rapids and Granite Rapids, which have AVX-VNNI (the
+  #   Intel ones also AVX512-FP16), ran them a median 1.36x as fast
+  #   (0.93-2.08, 1.05-2.08 at 1-16 KiB).
+  # - Zen 4 read 0.96-1.16.
+  # - Ice Lake (Xeon 8370C) read a median 0.84 from 384 elements (0.62-1.26).
+  # Neither of the last two has either feature. Some Emerald Rapids runners
+  # report no AVX-VNNI; AVX512-FP16 covers them (docs/BENCHMARKS.md). Explicit
+  # `AVX512` runs these kernels at every length on every CPU with AVX-512.
+  ELEMENTWISE_AVX512_MIN = (CPU.avx_vnni? || CPU.avx512_fp16?) ? 256 : Int32::MAX
 
   # :nodoc: `trace_resolve` for an operation that selects with
   # `CPU.resolve_wide`, which can return `AVX512`.

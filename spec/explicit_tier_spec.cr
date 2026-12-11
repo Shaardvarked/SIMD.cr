@@ -1505,9 +1505,9 @@ private def byte_search_element_rows : Array(ExplicitTier::OpRow)
                   ] %}
     {% for t in entry[1] %}
       # The operations with an AVX-512 kernel (src/simd/backends/x86/avx512/numeric.cr),
-      # which Auto runs from 256 bytes on a CPU with AVX-VNNI and never elsewhere.
+      # which Auto runs from 256 bytes on a CPU with AVX-VNNI or AVX512-FP16 and never elsewhere.
       {% wide = %w(add sub bit_and bit_or bit_xor min max mul div).includes?(entry[0]) || (%w(add_saturating sub_saturating).includes?(entry[0]) && !%w(Int32 UInt32).includes?(t.stringify)) %}
-      rows << byte_search_row("SIMD.{{entry[0].id}}", byte_search_rungs(16 // sizeof({{t}}){% if wide %}, avx512: 256 // sizeof({{t}}), avx512_auto: SIMD::CPU.avx_vnni?{% end %})) do |n, backend|
+      rows << byte_search_row("SIMD.{{entry[0].id}}", byte_search_rungs(16 // sizeof({{t}}){% if wide %}, avx512: 256 // sizeof({{t}}), avx512_auto: SIMD::CPU.avx_vnni? || SIMD::CPU.avx512_fp16?{% end %})) do |n, backend|
         SIMD.{{entry[0].id}}(Slice({{t}}).new(n), byte_search_values({{t}}, n, 3), byte_search_values({{t}}, n, 7), backend: backend)
         nil
       end
@@ -1610,7 +1610,7 @@ private def byte_search_packed_rows : Array(ExplicitTier::OpRow)
   # The packed masks run the UInt8 bitwise operations, so and, or and xor
   # take their AVX-512 rung (src/simd/backends/x86/avx512/numeric.cr).
   {% for pair in [{"mask_and_packed", "bit_and"}, {"mask_or_packed", "bit_or"}, {"mask_xor_packed", "bit_xor"}, {"mask_andnot_packed", "bit_andnot"}] %}
-    rows << byte_search_row("SIMD.{{pair[1].id}}", {% if pair[1] == "bit_andnot" %}bytes{% else %}byte_search_rungs(16, avx512: 256, avx512_auto: SIMD::CPU.avx_vnni?){% end %}) do |n, backend|
+    rows << byte_search_row("SIMD.{{pair[1].id}}", {% if pair[1] == "bit_andnot" %}bytes{% else %}byte_search_rungs(16, avx512: 256, avx512_auto: SIMD::CPU.avx_vnni? || SIMD::CPU.avx512_fp16?){% end %}) do |n, backend|
       SIMD.{{pair[0].id}}(Bytes.new(n), TRACK1_BYTES[0, n], TRACK1_BYTES[1024, n], 8 * n, backend: backend)
       nil
     end
