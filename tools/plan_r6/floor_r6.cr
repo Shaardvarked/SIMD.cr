@@ -1,11 +1,16 @@
-# C16 re-measured for r3 (findings X18 on top of F2, F3, X3, X4).
+# C16 re-measured for r6 (finding X4.1, on top of F2, F3, X3, X4 and X18).
 # - Auto also checks the feature mask (SIMD_DISABLE_FEATURES): without NEON
 #   it runs the baseline loop, traced as loop_baseline (D2's tier 0).
-# - Every column is called through an identical @[NoInline] wrapper, so no
-#   loop-invariant check can be hoisted out of the timed loop.
 # - The prototype keeps the whole contract: backend validated first, a cold
 #   ArgumentError for a negative size (no to_u64 overflow), explicit Scalar
 #   runs the reference.
+# - Floor2 is the prototype with its traced path in one cold helper, reached
+#   by `return traced(...) if CPU.trace?`.
+# - The last table is C16's: each column is one direct call from the timing
+#   loop (SIMD.add, Floor.add, Floor2.add, and the NEON kernel in its own
+#   @[NoInline] function `kern`). The w_* wrappers are r3's harness and
+#   are no longer called; X4.1 showed they weren't equal (w_kernel inlines
+#   the kernel, the others branch on to a dispatcher).
 # ns per call, median of 5 interleaved rounds.
 require "../../src/simd"
 
