@@ -48,6 +48,7 @@ integer-helpers spec/integer_helpers_spec.cr
 float-extensions spec/float_extensions_spec.cr
 
 float-sum spec/float_sum_spec.cr
+elementwise-overlap spec/elementwise_overlap_spec.cr
 
 ordered-extrema spec/ordered_extrema_spec.cr
 

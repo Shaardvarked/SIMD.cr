@@ -2992,6 +2992,106 @@ medians:
   - single cells for `negate_bits` (Float64) and `abs_wrapping` at 16,384
     on Zen 5, and the uniform `shift_left` (UInt32) at 4,096 on Zen 4.
 
+## NEON elementwise kernels on `neon_loops` (`tools/bench_elementwise.cr`)
+
+NEON's elementwise kernels had the shape the x86 ones had before the two
+sections above:
+- they took slices;
+- they ran one vector a step;
+- they finished the last 1 to 15 bytes through `Scalar` or a Crystal loop.
+
+**What changed.** They now run on one macro, `neon_loops`
+(`backends/arm/neon.cr`), the counterpart of x86's `stream_loops`:
+- **Over 64 bytes:** four vectors a step (`ldp`/`stp`), then two and one by
+  the bits of what is left. The last 16 bytes are loaded before anything is
+  stored, and stored last, over the end of what came before.
+- **16 to 64 bytes:** two vectors up to 32 bytes, else four, one of them at
+  the last 16 bytes. All are loaded before any is stored, with no branch
+  between them.
+- **Below 16 bytes:** `Scalar`, as before. `Auto` runs `Scalar` there.
+
+Every element is computed from the inputs as they were before the call. An
+element written twice gets the same value both times, and `dst` may still be
+`a` or `b`. From 16 bytes nothing runs after the asm statement.
+
+The operations converted:
+- `add` and `sub`, the float and 16-bit `mul`, and `div`;
+- the bitwise operations, `bit_not` and `bit_andnot`;
+- saturating `add` and `sub`, and the 8- to 32-bit `min` and `max`;
+- the comparison masks, the fused `not_equal_mask` and `less_equal_mask`
+  included;
+- `average_ceil`, `average_floor` and `abs_diff`;
+- `abs_wrapping` and `negate_wrapping`;
+- `clamp`, `min_num`, `max_num`, `select_bits`, `lookup16_zero` and `xor!`.
+
+**Two shapes measured and dropped.**
+- **Post-indexed loads and stores**, each pointer advanced by its `ldp` or
+  `stp`. Called directly in one binary on Neoverse V3, from 256 bytes:
+  - two-input kernels ran 0.81-0.84 of the old loop;
+  - three-input kernels ran 0.75-0.90;
+  - loads at offsets, with one `add` per pointer, ran 1.00-1.08 and
+    0.98-1.01.
+
+  On N2, two-input kernels gained 1.01-1.06 with writeback and 1.04-1.14
+  without. The four-register `ld1`/`st1` lost on the M1: 0.93-1.11 for two
+  inputs, against 1.24-1.44.
+- **A loop, then bit tests for what was left, then a scalar tail.** On one
+  V3 runner, Float32 `add` at 16 bytes, called directly, took 1.81 ns,
+  against the old loop's 0.94 ns: the cost was the taken branches. Two
+  vectors with no branch between them took 1.25 ns.
+
+**End to end.** The tool was built at the parent commit and at this one, and
+the two builds were run in turn:
+- five times on ten of CI's arm64 runners: Neoverse N2 six times, Neoverse V3
+  twice, Apple M1 (virtual) twice;
+- seven times on the M5 Pro (Crystal 1.22.1, LLVM 23.1.4).
+
+Each run timed `GROUP=core`, `GROUP=more`, and the eleven `core` operations
+at odd lengths. Each cell is the median, over the rounds, of each round's
+old time per call over the new. The table gives the median over the
+operations converted and, for N2 and V3, the lowest. The seven operations
+that run `Scalar` on AArch64 are the control (`mul_high`, 32-bit `mul`, the
+two shifts, `abs_bits`, `negate_bits` and `sqrt`):
+
+| n | N2 | lowest | V3 | lowest | M1 | M5 Pro |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 1.04 | 0.92 | 1.06 | 0.92 | 1.02 | 1.03 |
+| 8 | 1.05 | 0.98 | 1.04 | 0.92 | 1.03 | 1.04 |
+| 16 | 1.11 | 0.94 | 1.14 | 0.92 | 1.10 | 1.08 |
+| 32 | 1.12 | 0.99 | 1.21 | 0.99 | 1.08 | 1.12 |
+| 64 | 1.13 | 0.99 | 1.30 | 1.00 | 1.14 | 1.33 |
+| 128 | 1.14 | 1.02 | 1.30 | 0.99 | 1.16 | 1.35 |
+| 256 | 1.16 | 1.02 | 1.20 | 1.00 | 1.20 | 1.38 |
+| 1,024 | 1.13 | 0.98 | 1.06 | 1.00 | 1.42 | 1.45 |
+| 4,096 | 1.12 | 0.98 | 1.03 | 1.00 | 1.39 | 1.38 |
+| 16,384 | 1.04 | 0.98 | 1.02 | 1.00 | 1.26 | 1.33 |
+
+- **Odd lengths**, where the old kernels ran a scalar tail. Medians of the
+  eleven operations at 5, 7, 15, 25, 100 and 1,000 elements:
+  - N2: 1.22, 1.41, 2.10, 2.19, 1.32 and 1.15;
+  - V3: 1.17, 1.41, 1.95, 2.19, 1.41 and 1.07;
+  - M5 Pro: 1.17, 1.34, 2.07, 2.11, 1.47 and 1.54.
+- **The most:** `abs_wrapping` and `negate_wrapping`, from 256 to 4,096
+  elements: 2.06x and 2.01x on the M5 Pro, 1.45x and 1.39x on V3, 1.30x and
+  1.36x on N2.
+- **The least:**
+  - `min_num` and `max_num`, twelve instructions a vector, so loads are not
+    their limit: 1.04 on N2 and V3, 0.99 on the M5 Pro;
+  - the three-input `clamp` and `select_bits`: 1.00 and 1.08 on N2, 1.01
+    and 1.01 on V3, 1.03 and 1.12 on the M5 Pro.
+- **Below 0.95:** 30 of N2's 1,440 cells (none of its 420 control cells),
+  and 20 of V3's 480 (11 of its 140 control cells). None was below 0.90.
+  The lowest, at 0.92, were:
+  - on V3, `bit_andnot` at 16 bytes and Float32 `mul` at 4 elements;
+  - on N2, `min_num` at 4 elements.
+- **The M1 runners are virtual and noisy.** Their control cells read
+  0.71-2.76, so their column gives medians only.
+- **The M5 Pro** ran `clamp` at 4,096 elements at one of two speeds from
+  round to round: 153-170 ns or 252-266 ns. At the same speed the new build
+  was faster (153 against 166-170 ns, 252-255 against 264-266), but four of
+  the seven rounds paired a fast old run with a slow new one, so the cell
+  reads 0.67. Every other cell read 0.91 or more.
+
 ## `SIMD.sum`: a fixed-order float sum (`tools/bench_float_sum.cr`)
 
 `SIMD.sum(input)` sums a `Float32` or `Float64` slice in the order the
