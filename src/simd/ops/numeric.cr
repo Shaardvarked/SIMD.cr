@@ -1,6 +1,7 @@
 # Typed, allocation-free SIMD arithmetic over contiguous slices. Numeric
 # operations share one alias contract; the scalar implementation is the oracle.
 module SIMD
+  @[AlwaysInline]
   private def self.validate_numeric!(dst : Slice(T), a : Slice(T), b : Slice(T)) : Nil forall T
     raise ArgumentError.new("length mismatch") unless dst.size == a.size && a.size == b.size
     validate_writable!(dst)
@@ -10,6 +11,7 @@ module SIMD
     end
   end
 
+  @[AlwaysInline]
   private def self.validate_numeric_alias!(dst : Slice(T), src : Slice(T)) : Nil forall T
     validate_writable!(dst)
     return if dst.to_unsafe == src.to_unsafe
@@ -19,13 +21,29 @@ module SIMD
   # The minimum count is specified in *elements*. On AArch64, `.neon?`
   # dispatches to `ARM::NEON`.
 
-  # :nodoc:
-  macro define_numeric_operation(name, type, lanes)
+  # :nodoc: A `wide` operation has an AVX-512 kernel (`X86::AVX512`), which
+  # `CPU.resolve_wide` selects: explicit `AVX512` at every length, `Auto` from
+  # `ELEMENTWISE_AVX512_MIN` bytes.
+  macro define_numeric_operation(name, type, lanes, wide = false)
     def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-      selected = CPU.resolve(backend, dst.size, {{lanes}})
-      validate_numeric!(dst, a, b)
-      trace_resolve("SIMD.{{name.id}}", dst.size, backend, {{lanes}}) if CPU.trace?
+      {% if wide %}
+        selected = CPU.resolve_wide_inline(backend, dst.size, {{lanes}}, ELEMENTWISE_AVX512_MIN // sizeof({{type}}))
+        validate_numeric!(dst, a, b)
+        trace_resolve_wide("SIMD.{{name.id}}", dst.size, backend, {{lanes}}, ELEMENTWISE_AVX512_MIN // sizeof({{type}})) if CPU.trace?
+      {% else %}
+        selected = CPU.resolve(backend, dst.size, {{lanes}})
+        validate_numeric!(dst, a, b)
+        trace_resolve("SIMD.{{name.id}}", dst.size, backend, {{lanes}}) if CPU.trace?
+      {% end %}
       case selected
+      {% if wide %}
+        when .avx512?
+          {% if flag?(:x86_64) %}
+            X86::AVX512.{{name.id}}(dst, a, b)
+          {% else %}
+            Scalar.{{name.id}}(dst, a, b)
+          {% end %}
+      {% end %}
       when .sse2?
         {% if flag?(:x86_64) %}
           X86::SSE2.{{name.id}}(dst, a, b)
@@ -51,27 +69,27 @@ module SIMD
   end
 
   {% for type, lanes in {Int8 => 16, UInt8 => 16, Int16 => 8, UInt16 => 8, Int32 => 4, UInt32 => 4, Int64 => 2, UInt64 => 2} %}
-    define_numeric_operation add, {{type}}, {{lanes}}
-    define_numeric_operation sub, {{type}}, {{lanes}}
+    define_numeric_operation add, {{type}}, {{lanes}}, wide: true
+    define_numeric_operation sub, {{type}}, {{lanes}}, wide: true
   {% end %}
 
   {% for type, lanes in {Int8 => 16, UInt8 => 16, Int16 => 8, UInt16 => 8} %}
-    define_numeric_operation add_saturating, {{type}}, {{lanes}}
-    define_numeric_operation sub_saturating, {{type}}, {{lanes}}
+    define_numeric_operation add_saturating, {{type}}, {{lanes}}, wide: true
+    define_numeric_operation sub_saturating, {{type}}, {{lanes}}, wide: true
   {% end %}
 
   {% for type, lanes in {Int8 => 16, UInt8 => 16, Int16 => 8, UInt16 => 8, Int32 => 4, UInt32 => 4, Int64 => 2, UInt64 => 2} %}
-    define_numeric_operation bit_and, {{type}}, {{lanes}}
-    define_numeric_operation bit_or, {{type}}, {{lanes}}
-    define_numeric_operation bit_xor, {{type}}, {{lanes}}
+    define_numeric_operation bit_and, {{type}}, {{lanes}}, wide: true
+    define_numeric_operation bit_or, {{type}}, {{lanes}}, wide: true
+    define_numeric_operation bit_xor, {{type}}, {{lanes}}, wide: true
   {% end %}
 
   # Min/max and full-lane masks. UInt8/Int16 use direct SSE2 min/max;
   # Int8/UInt16 synthesize them at SSE2 and use direct AVX2 operations.
   # A true predicate lane is all bits one, not the numeric value 1.
   {% for type, lanes in {Int8 => 16, UInt8 => 16, Int16 => 8, UInt16 => 8} %}
-    define_numeric_operation min, {{type}}, {{lanes}}
-    define_numeric_operation max, {{type}}, {{lanes}}
+    define_numeric_operation min, {{type}}, {{lanes}}, wide: true
+    define_numeric_operation max, {{type}}, {{lanes}}, wide: true
     define_numeric_operation equal_mask, {{type}}, {{lanes}}
   {% end %}
   define_numeric_operation greater_mask, Int8, 16
@@ -166,13 +184,13 @@ module SIMD
   extended_minmax_public UInt32
 
   # SSE2 has packed 16-bit multiplication; AVX2 supports the same opcode.
-  define_numeric_operation mul, Int16, 8
-  define_numeric_operation mul, UInt16, 8
+  define_numeric_operation mul, Int16, 8, wide: true
+  define_numeric_operation mul, UInt16, 8, wide: true
 
-  define_numeric_operation sub, Float32, 4
-  define_numeric_operation div, Float32, 4
-  define_numeric_operation add, Float64, 2
-  define_numeric_operation sub, Float64, 2
-  define_numeric_operation mul, Float64, 2
-  define_numeric_operation div, Float64, 2
+  define_numeric_operation sub, Float32, 4, wide: true
+  define_numeric_operation div, Float32, 4, wide: true
+  define_numeric_operation add, Float64, 2, wide: true
+  define_numeric_operation sub, Float64, 2, wide: true
+  define_numeric_operation mul, Float64, 2, wide: true
+  define_numeric_operation div, Float64, 2, wide: true
 end

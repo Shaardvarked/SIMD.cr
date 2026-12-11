@@ -680,7 +680,8 @@ module SIMD::CPU
 
   # :nodoc: `resolve` for an operation whose AVX2 family has an AVX-512 kernel
   # above it (`find_byte`, `count_byte`, `first_non_ascii` and
-  # `first_mismatch`): `AVX512` where that kernel runs, for `Auto` from
+  # `first_mismatch`; the elementwise operations call `resolve_wide_inline`,
+  # below): `AVX512` where that kernel runs, for `Auto` from
   # `wide_min` elements on a CPU with AVX-512 and for an explicit `AVX512` at
   # every length, else what `resolve` returns. The test sits in this
   # out-of-line call, not in the dispatcher's AVX2 branch, so a dispatcher's
@@ -689,6 +690,20 @@ module SIMD::CPU
   # also use BMI2 and POPCNT, so a CPU (or `SIMD_DISABLE_FEATURES` mask)
   # without either runs the AVX2 family instead, explicit `AVX512` included.
   def self.resolve_wide(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32) : SIMD::Backend
+    resolve_wide_body(requested, length, minimum, wide_min)
+  end
+
+  # :nodoc: `resolve_wide`, inlined into its caller: the elementwise
+  # operations' dispatchers (`SIMD.add` and the others with an AVX-512
+  # kernel), whose calls are short enough that the out-of-line call cost
+  # 3-4% below 256 bytes on CI's runners (docs/BENCHMARKS.md).
+  @[AlwaysInline]
+  def self.resolve_wide_inline(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32) : SIMD::Backend
+    resolve_wide_body(requested, length, minimum, wide_min)
+  end
+
+  @[AlwaysInline]
+  private def self.resolve_wide_body(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32) : SIMD::Backend
     raise ArgumentError.new("SIMD length must be non-negative (got #{length})") if length < 0
     raise ArgumentError.new("SIMD minimum must be non-negative (got #{minimum})") if minimum < 0
     if requested.auto?

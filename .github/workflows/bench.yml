@@ -23,6 +23,8 @@ jobs:
           - {os: ubuntu-latest, sample: 6}
           - {os: ubuntu-latest, sample: 7}
           - {os: ubuntu-latest, sample: 8}
+          - {os: ubuntu-latest, sample: 9}
+          - {os: ubuntu-latest, sample: 10}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
