@@ -126,172 +126,47 @@ module SIMD::X86::SSE2
 end
 
 module SIMD::X86::AVX2
-  # Same count-hoisting as SSE2, with eight UInt32 lanes per block.
-  macro vector_shift(name, opcode, element_type = UInt32)
-    @[TargetFeature("+avx2")]
+  # Each kernel is a slice method, inlined where it is called, around one that
+  # takes the pointers, the length and the count (`stream_loops`,
+  # avx2/numeric.cr). The count goes into `%xmm15` once, before the loops; a
+  # rotation's two counts, `count & 31` and 32 minus that, into `%xmm15` and
+  # `%xmm14`, from one 64-bit operand.
+  macro vector_shift(name, opcode, element_type = UInt32, inverse = nil)
+    @[AlwaysInline]
     def self.{{name.id}}(dst : Slice({{element_type}}), input : Slice({{element_type}}), count : UInt32) : Nil
-      limit = (dst.size & ~7).to_u64
-      offset = 0_u64
-      if limit > 0_u64
-        dest, source = dst.to_unsafe, input.to_unsafe
-        {% if name.stringify == "rotate_left" || name.stringify == "rotate_right" %}
-          amount = (count & 31_u32).to_u64
-          inverse = (32_u32 - (count & 31_u32)).to_u64
-          asm("vmovq $3, %xmm2
-               vmovq $4, %xmm3
-               xorq $0, $0
-             1:
-               vmovdqu ($2,$0,4), %ymm0
-               v{% if name.stringify == "rotate_right" %}psrld{% else %}pslld{% end %} %xmm2, %ymm0, %ymm1
-               v{% if name.stringify == "rotate_right" %}pslld{% else %}psrld{% end %} %xmm3, %ymm0, %ymm0
-               vpor %ymm1, %ymm0, %ymm0
-               vmovdqu %ymm0, ($1,$0,4)
-               addq $$8, $0
-               cmpq $5, $0
-               jb 1b"
-               : "=&r"(offset)
-               : "r"(dest), "r"(source), "r"(amount), "r"(inverse), "r"(limit)
-               : "ymm0", "ymm1", "ymm2", "ymm3", "cc", "memory" : "volatile")
-        {% else %}
-          asm("vmovq $3, %xmm2
-               xorq $0, $0
-             1:
-               vmovdqu ($2,$0,4), %ymm0
-               v{{opcode.id}} %xmm2, %ymm0, %ymm0
-               vmovdqu %ymm0, ($1,$0,4)
-               addq $$8, $0
-               cmpq $4, $0
-               jb 1b"
-               : "=&r"(offset)
-               : "r"(dest), "r"(source), "r"(count.to_u64), "r"(limit)
-               : "ymm0", "ymm2", "cc", "memory" : "volatile")
-        {% end %}
-      end
-      asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      i = offset.to_i
-      if dst.size - i >= 4
-        SSE2.{{name.id}}(dst[i, 4], input[i, 4], count)
-        i += 4
-      end
-      if i < dst.size
-        Scalar.{{name.id}}(dst[i, dst.size - i], input[i, dst.size - i], count)
-      end
+      {{name.id}}_avx2(dst.to_unsafe, input.to_unsafe, dst.size, count)
     end
-  end
 
-  # A 128-bit VEX tail shares the hoisted shift count with the AVX2 loop,
-  # avoiding a second SSE2 call on 4-lane remainders.
-  @[TargetFeature("+avx2")]
-  def self.shift_right_arithmetic(dst : Slice(Int32), input : Slice(Int32), count : UInt32) : Nil
-    vector_limit = (dst.size & ~7).to_u64
-    narrow_limit = (dst.size & ~3).to_u64
-    offset = 0_u64
-    if narrow_limit > 0_u64
-      dest, source = dst.to_unsafe, input.to_unsafe
-      asm("vmovq $3, %xmm2
-           xorq $0, $0
-           cmpq $4, $0
-           jae 2f
-         1:
-           vmovdqu ($2,$0,4), %ymm0
-           vpsrad %xmm2, %ymm0, %ymm0
-           vmovdqu %ymm0, ($1,$0,4)
-           addq $$8, $0
-           cmpq $4, $0
-           jb 1b
-         2:
-           cmpq $5, $0
-           jae 3f
-           vmovdqu ($2,$0,4), %xmm0
-           vpsrad %xmm2, %xmm0, %xmm0
-           vmovdqu %xmm0, ($1,$0,4)
-           addq $$4, $0
-         3:"
-              : "=&r"(offset)
-              : "r"(dest), "r"(source), "r"(count.to_u64), "r"(vector_limit), "r"(narrow_limit)
-              : "ymm0", "ymm2", "cc", "memory" : "volatile")
-    end
-    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-    # At most three elements remain.  Avoid constructing two Slice views
-    # and invoking a second scalar function for this tiny tail.
-    i = offset.to_i
-    if i < dst.size
-      dest, source = dst.to_unsafe, input.to_unsafe
-      if count >= 32_u32
-        while i < dst.size
-          dest[i] = source[i] < 0 ? -1_i32 : 0_i32
-          i += 1
-        end
-      else
-        while i < dst.size
-          dest[i] = source[i] >> count
-          i += 1
-        end
-      end
-    end
-  end
-
-  @[TargetFeature("+avx2")]
-  def self.rotate_right(dst : Slice(UInt32), input : Slice(UInt32), count : UInt32) : Nil
-    vector_limit = (dst.size & ~7).to_u64
-    narrow_limit = (dst.size & ~3).to_u64
-    offset = 0_u64
-    if narrow_limit > 0_u64
-      dest, source = dst.to_unsafe, input.to_unsafe
-      amount = (count & 31_u32).to_u64
-      inverse = (32_u32 - (count & 31_u32)).to_u64
-      asm("vmovq $3, %xmm2
-           vmovq $4, %xmm3
-           xorq $0, $0
-           cmpq $5, $0
-           jae 2f
-         1:
-           vmovdqu ($2,$0,4), %ymm0
-           vpsrld %xmm2, %ymm0, %ymm1
-           vpslld %xmm3, %ymm0, %ymm0
-           vpor %ymm1, %ymm0, %ymm0
-           vmovdqu %ymm0, ($1,$0,4)
-           addq $$8, $0
-           cmpq $5, $0
-           jb 1b
-         2:
-           cmpq $6, $0
-           jae 3f
-           vmovdqu ($2,$0,4), %xmm0
-           vpsrld %xmm2, %xmm0, %xmm1
-           vpslld %xmm3, %xmm0, %xmm0
-           vpor %xmm1, %xmm0, %xmm0
-           vmovdqu %xmm0, ($1,$0,4)
-           addq $$4, $0
-         3:"
-              : "=&r"(offset)
-              : "r"(dest), "r"(source), "r"(amount), "r"(inverse), "r"(vector_limit), "r"(narrow_limit)
-              : "ymm0", "ymm1", "ymm2", "ymm3", "cc", "memory" : "volatile")
-    end
-    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-    i = offset.to_i
-    if i < dst.size
-      dest, source = dst.to_unsafe, input.to_unsafe
-      amount = count & 31_u32
-      if amount == 0_u32
-        while i < dst.size
-          dest[i] = source[i]
-          i += 1
-        end
-      else
-        inverse = 32_u32 - amount
-        while i < dst.size
-          value = source[i]
-          dest[i] = (value >> amount) | (value << inverse)
-          i += 1
-        end
+    @[TargetFeature("+avx2")]
+    def self.{{name.id}}_avx2(dest : Pointer({{element_type}}), left : Pointer({{element_type}}), n : Int32, count : UInt32) : Nil
+      i = 0_i64
+      right = left
+      {% if inverse %}
+        amount = (count & 31_u32).to_u64
+        counts = amount | ((32_u64 - amount) << 32)
+        stream_loops {{element_type}}, 4, 1, "v{{opcode.id}} %xmm15, %A, %T0
+                                             v{{inverse.id}} %xmm14, %A, %A
+                                             vpor %T0, %A, %A",
+          temps: 1, extra: counts,
+          setup: "vmovq %E, %xmm15
+                  vpsrlq $$32, %xmm15, %xmm14
+                  vpmovzxdq %xmm15, %xmm15"
+      {% else %}
+        stream_loops {{element_type}}, 4, 1, "v{{opcode.id}} %xmm15, %A, %A",
+          extra: count.to_u64, setup: "vmovq %E, %xmm15"
+      {% end %}
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.{{name.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), count)
       end
     end
   end
 
   vector_shift shift_left, pslld
   vector_shift shift_right, psrld
-  vector_shift rotate_left, pslld
+  vector_shift rotate_left, pslld, inverse: psrld
+  vector_shift shift_right_arithmetic, psrad, Int32
+  vector_shift rotate_right, psrld, inverse: pslld
 
   @[TargetFeature("+avx2")]
   def self.sum_widened(input : Bytes) : UInt64

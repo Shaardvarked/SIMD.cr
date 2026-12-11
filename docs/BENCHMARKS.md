@@ -2886,6 +2886,112 @@ the median of those in parentheses:
   read a median 1.08-1.14 per CPU, so differences of about 10% here include
   code placement.
 
+## x86-64 Track 1's other elementwise kernels on `stream_loops` (`tools/bench_elementwise.cr`)
+
+The one-resolve change above left most of Track 1's other AVX2 kernels in
+the old shape:
+- they took slices;
+- they ran one vector per asm statement in a Crystal loop, and some rebuilt a
+  constant for every vector;
+- they finished through sub-slices.
+
+`abs_bits` on Float32, one AND per vector, took 1.4-2.5x as long as `add`
+at 256 elements on the runners below.
+
+**What changed.** These kernels now run on one macro, `stream_loops`
+(`avx2/numeric.cr`):
+- **The loop shape:** each kernel takes the pointers and the length behind an
+  inlined slice wrapper, and runs its loops in one asm statement: four
+  vectors a step, then one, then half of one.
+- **The body:** the kernel's own instructions, as a template whose registers
+  the macro assigns, so each vector of a step has its own.
+- **Constants:** built once, before the loops.
+
+The operations converted:
+- Float: `abs_bits`, `negate_bits`, `copy_sign_bits`, `sqrt`, `min_num` and
+  `max_num`.
+- Integer arithmetic: the 32-bit `min`, `max` and `mul`, 16-bit `mul_high`,
+  `abs_wrapping`, `negate_wrapping`, `average_ceil`, `average_floor` and
+  `abs_diff`.
+- Bitwise: `bit_not`, `bit_andnot` and `select_bits`.
+- Range: `clamp`, and the 32-bit `add_saturating` and `sub_saturating`.
+- Shifts: the uniform and per-lane shifts and the rotations.
+- Masks: the 32-bit `equal_mask` and `greater_mask`, UInt8 `greater_mask`,
+  and the fused `not_equal_mask` and `less_equal_mask` of 8- to 32-bit
+  lanes.
+
+`mul_widened`, `narrow_saturating` and `sum_widened` keep their kernels:
+their inputs and outputs differ in width, or they reduce. The SSE2 kernels
+are unchanged. The dispatchers now resolve once, as the ones above do.
+
+**Folded loads.** A body that reads its second or third input once takes that
+input as the instruction's memory operand (`%M`, `%N`) instead of loading it
+first. Both shapes of `mul_high` and `bit_andnot` were built into one binary
+and called directly under `AVX2` on twelve runners: Zen 3 and Zen 5 four
+times each, Zen 4 three times, Ice Lake once. From 256 to 4,096 elements the
+folded shape ran:
+- 0.98-1.30x as fast on Zen 3, 4 and 5;
+- 0.93-1.09x as fast on Ice Lake.
+
+In a first end-to-end run without folding, those two operations read
+0.79-1.03 against the parent at 1,024 and 4,096 elements on Zen, with 27 of
+36 cells below 0.95. Folded, they read 0.86-1.06, with 10 of 32 below 0.95.
+
+**End to end.** The tool's `GROUP=more` set times twenty of these operations.
+It was built at the parent commit and at this one, and each of twelve
+runners ran the two builds in turn five times under `Auto`:
+- Zen 3 three times;
+- Granite Rapids three times;
+- Zen 5 three times;
+- Zen 4 twice;
+- Emerald Rapids once.
+
+The runs placed the destinations two ways: as allocated, and moved 8
+elements (`OFFSET=8`). `GROUP=core`'s eleven operations were timed in the
+same jobs. Their code did not change, so they are the control.
+
+Each cell is the lowest to the highest median, over the operations and
+runners, of the old time per call over the new, with the median of those
+medians:
+
+| n | converted | median | moved 8, median | unchanged (control) | median |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 0.88-1.39 | 1.09 | 1.08 | 0.92-1.23 | 1.00 |
+| 8 | 0.89-1.52 | 1.13 | 1.14 | 0.94-1.32 | 1.00 |
+| 16 | 0.95-1.52 | 1.18 | 1.18 | 0.95-1.08 | 1.00 |
+| 32 | 0.95-1.70 | 1.20 | 1.21 | 0.95-1.14 | 1.00 |
+| 64 | 0.98-1.93 | 1.21 | 1.22 | 0.95-1.11 | 1.00 |
+| 128 | 0.97-2.26 | 1.25 | 1.26 | 0.91-1.11 | 1.00 |
+| 256 | 0.94-2.63 | 1.26 | 1.26 | 0.96-1.07 | 1.00 |
+| 1,024 | 0.88-2.59 | 1.26 | 1.28 | 0.94-1.07 | 1.00 |
+| 4,096 | 0.86-2.59 | 1.09 | 1.11 | 0.89-1.11 | 1.00 |
+| 16,384 | 0.89-1.88 | 1.01 | 1.02 | 0.85-1.17 | 1.00 |
+
+- **The largest gains** came where the old kernel rebuilt a constant for
+  every vector, or where the body is one instruction. From 256 to 4,096
+  elements, the median over the runners was:
+  - 2.00x for `abs_wrapping` (up to 2.59x);
+  - 1.89x for `abs_bits` (up to 2.55x);
+  - 1.73x for `average_ceil`;
+  - 1.71x for `negate_bits`;
+  - 1.49x for `negate_wrapping`;
+  - 1.41x for 32-bit `min` and `mul`.
+- **`sqrt`** reads 0.97-1.02 from 64 elements, where the square-root unit
+  bounds it.
+- **Below 0.95:** 57 of the 2,400 converted cells (46 with the destinations
+  moved), against 20 of the 1,320 control cells.
+- **Below 0.90:** 13 converted cells at either placement, all on Zen,
+  against 2 control cells. As allocated, they were:
+  - `mul_high` at 4,096 elements on the three Zen 3 runners (0.86-0.87);
+  - `not_equal_mask` (UInt32) at 1,024 on the three Zen 5 runners
+    (0.88-0.89);
+  - per-lane `shift_left` (UInt32) at 4 elements on the three Zen 3 runners
+    (0.88), and `abs_diff` (UInt8) at 8 on one Zen 5 runner (0.89; 0.87-0.89
+    on three with the destinations moved). At those lengths `Auto` runs
+    Scalar code, so only the dispatcher changed;
+  - single cells for `negate_bits` (Float64) and `abs_wrapping` at 16,384
+    on Zen 5, and the uniform `shift_left` (UInt32) at 4,096 on Zen 4.
+
 ## `SIMD.sum`: a fixed-order float sum (`tools/bench_float_sum.cr`)
 
 `SIMD.sum(input)` sums a `Float32` or `Float64` slice in the order the

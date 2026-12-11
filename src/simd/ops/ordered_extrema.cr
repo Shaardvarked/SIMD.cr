@@ -40,10 +40,9 @@ module SIMD
   {% for type, lanes in {Float32 => 4, Float64 => 2} %}
     {% for name in [:min_num, :max_num] %}
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-        CPU.validate!(backend)
-        validate_numeric!(dst, a, b)
-        trace_resolve("SIMD.{{name.id}}", dst.size, backend, {{lanes}}) if CPU.trace?
         selected = CPU.resolve(backend, dst.size, {{lanes}})
+        validate_numeric!(dst, a, b)
+        trace_resolved("SIMD.{{name.id}}", dst.size, backend, selected) if CPU.trace?
         {% if flag?(:x86_64) %}
           return X86::AVX2.{{name.id}}(dst, a, b) if selected.avx2?
           return X86::SSE2.{{name.id}}(dst, a, b) if selected.sse2?

@@ -99,102 +99,81 @@ module SIMD::X86::SSE2
 end
 
 module SIMD::X86::AVX2
-  {% for type in [UInt8, UInt16] %}
+  # Each kernel is a slice method, inlined where it is called, around one that
+  # takes the pointers and the length (`stream_loops`, avx2/numeric.cr).
+  # average_floor is the rounded-up average less `(a ^ b) & 1`, with the ones
+  # in `%K0`; abs_diff is `(a - b) | (b - a)`, both saturating at zero.
+  {% for type, lanes in {UInt8 => 16, UInt16 => 8} %}
+    {% s = type.stringify == "UInt8" ? "b" : "w" %}
     {% for name in [:average_ceil, :average_floor, :abs_diff] %}
-      @[TargetFeature("+avx2")]
+      @[AlwaysInline]
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-        d, l, r = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-        i = 0
-        while i <= dst.size - {{type == UInt8 ? 32 : type == UInt16 ? 16 : type == Int8 ? 32 : type == Int16 ? 16 : type == Int32 ? 8 : 4}}
-          {% if name == :average_floor %}
-            pattern = {% if type == UInt8 %}0x0101010101010101_u64{% else %}0x0001000100010001_u64{% end %}
-            asm("vmovdqu ($1), %ymm0
-                 vmovdqu ($2), %ymm1
-                 vpxor %ymm1, %ymm0, %ymm2
-                 vmovq $3, %xmm3
-                 vpbroadcastq %xmm3, %ymm3
-                 vpand %ymm3, %ymm2, %ymm2
-                 {% if type == UInt8 %}vpavgb{% else %}vpavgw{% end %} %ymm1, %ymm0, %ymm0
-                 {% if type == UInt8 %}vpsubb{% else %}vpsubw{% end %} %ymm2, %ymm0, %ymm0
-                 vmovdqu %ymm0, ($0)"
-              :: "r"(d + i), "r"(l + i), "r"(r + i), "r"(pattern)
-              : "ymm0", "ymm1", "ymm2", "ymm3", "memory" : "volatile")
-          {% elsif name == :average_ceil %}
-            asm("vmovdqu ($1), %ymm0
-                 vmovdqu ($2), %ymm1
-                 {% if type == UInt8 %}vpavgb{% else %}vpavgw{% end %} %ymm1, %ymm0, %ymm0
-                 vmovdqu %ymm0, ($0)"
-              :: "r"(d + i), "r"(l + i), "r"(r + i)
-              : "ymm0", "ymm1", "memory" : "volatile")
-          {% else %}
-            asm("vmovdqu ($1), %ymm0
-                 vmovdqu ($2), %ymm1
-                 {% if type == UInt8 %}vpsubusb{% else %}vpsubusw{% end %} %ymm1, %ymm0, %ymm2
-                 {% if type == UInt8 %}vpsubusb{% else %}vpsubusw{% end %} %ymm0, %ymm1, %ymm3
-                 vpor %ymm3, %ymm2, %ymm2
-                 vmovdqu %ymm2, ($0)"
-              :: "r"(d + i), "r"(l + i), "r"(r + i)
-              : "ymm0", "ymm1", "ymm2", "ymm3", "memory" : "volatile")
-          {% end %}
-          i += {{type == UInt8 ? 32 : type == UInt16 ? 16 : type == Int8 ? 32 : type == Int16 ? 16 : type == Int32 ? 8 : 4}}
-        end
-        asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-        while i < dst.size
-          x, y = l[i], r[i]
-          {% if name == :average_ceil %}
-            d[i] = {{type}}.new((x.to_u32 + y.to_u32 + 1_u32) // 2_u32)
-          {% elsif name == :average_floor %}
-            d[i] = {{type}}.new((x.to_u32 + y.to_u32) // 2_u32)
-          {% else %}
-            d[i] = x >= y ? x - y : y - x
-          {% end %}
-          i += 1
+        {{name.id}}_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+      end
+
+      @[TargetFeature("+avx2")]
+      def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+        i = 0_i64
+        {% if name == :average_ceil %}
+          stream_loops {{type}}, {{lanes}}, 2, "vpavg{{s.id}} %M, %A, %A"
+        {% elsif name == :average_floor %}
+          stream_loops {{type}}, {{lanes}}, 2, "vpxor %B, %A, %T0
+                                                vpand %K0, %T0, %T0
+                                                vpavg{{s.id}} %B, %A, %A
+                                                vpsub{{s.id}} %T0, %A, %A",
+            temps: 1,
+            setup: "vpcmpeqd %K0, %K0, %K0
+                    vpabs{{s.id}} %K0, %K0"
+        {% else %}
+          stream_loops {{type}}, {{lanes}}, 2, "vpsubus{{s.id}} %B, %A, %T0
+                                                vpsubus{{s.id}} %A, %B, %B
+                                                vpor %B, %T0, %A",
+            temps: 1
+        {% end %}
+        if i < n
+          rest = (n - i).to_i32
+          Scalar.{{name.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
         end
       end
     {% end %}
   {% end %}
 
-  {% for type, suffix in {Int8 => "b", Int16 => "w", Int32 => "d", Int64 => "q"} %}
-    @[TargetFeature("+avx2")]
+  {% for type, entry in {Int8 => {16, "b"}, Int16 => {8, "w"}, Int32 => {4, "d"}, Int64 => {2, "q"}} %}
+    @[AlwaysInline]
     def self.negate_wrapping(dst : Slice({{type}}), src : Slice({{type}})) : Nil
-      d, s = dst.to_unsafe, src.to_unsafe
-      i = 0
-      while i <= dst.size - {{type == UInt8 ? 32 : type == UInt16 ? 16 : type == Int8 ? 32 : type == Int16 ? 16 : type == Int32 ? 8 : 4}}
-        asm("vmovdqu ($1), %ymm0
-             vpxor %ymm1, %ymm1, %ymm1
-             vpsub{{suffix.id}} %ymm0, %ymm1, %ymm1
-             vmovdqu %ymm1, ($0)"
-          :: "r"(d + i), "r"(s + i)
-          : "ymm0", "ymm1", "memory" : "volatile")
-        i += {{type == UInt8 ? 32 : type == UInt16 ? 16 : type == Int8 ? 32 : type == Int16 ? 16 : type == Int32 ? 8 : 4}}
-      end
-      asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      while i < dst.size
-        d[i] = {{type}}.zero &- s[i]
-        i += 1
-      end
+      negate_wrapping_avx2(dst.to_unsafe, src.to_unsafe, dst.size)
+    end
+
+    # `0 - x`, with the zero in `%K0`.
+    @[TargetFeature("+avx2")]
+    def self.negate_wrapping_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), n : Int32) : Nil
+      i = 0_i64
+      right = left
+      stream_loops {{type}}, {{entry[0]}}, 1, "vpsub{{entry[1].id}} %A, %K0, %A",
+        setup: "vpxor %K0, %K0, %K0"
+      Scalar.negate_wrapping(Slice.new(dest + i, (n - i).to_i32), Slice.new(left + i, (n - i).to_i32)) if i < n
     end
   {% end %}
 
-  @[TargetFeature("+avx2")]
+  # Same arguments as SSE2's, for any element type: `dst`, `mask`, `a` and `b`
+  # as bytes.
+  @[AlwaysInline]
   def self.select_bits_bytes(dst : Pointer(UInt8), mask : Pointer(UInt8), a : Pointer(UInt8), b : Pointer(UInt8), bytes : Int64) : Nil
+    select_bits_bytes_avx2(dst, a, b, mask, bytes)
+  end
+
+  # `b ^ ((a ^ b) & mask)`, with `a` in `left`, `b` in `right` and the mask
+  # in `third`.
+  @[TargetFeature("+avx2")]
+  def self.select_bits_bytes_avx2(dest : Pointer(UInt8), left : Pointer(UInt8), right : Pointer(UInt8), third : Pointer(UInt8), n : Int64) : Nil
     i = 0_i64
-    while i <= bytes - 32
-      asm("vmovdqu ($1), %ymm0
-           vmovdqu ($2), %ymm1
-           vmovdqu ($3), %ymm2
-           vpxor %ymm1, %ymm0, %ymm0
-           vpand %ymm2, %ymm0, %ymm0
-           vpxor %ymm1, %ymm0, %ymm0
-           vmovdqu %ymm0, ($0)"
-              :: "r"(dst + i), "r"(a + i), "r"(b + i), "r"(mask + i)
-              : "ymm0", "ymm1", "ymm2", "memory" : "volatile")
-      i += 32
-    end
-    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-    while i < bytes
-      dst[i] = (mask[i] & a[i]) | (~mask[i] & b[i])
-      i += 1
+    stream_loops UInt8, 16, 3, "vpxor %B, %A, %A
+                                vpand %N, %A, %A
+                                vpxor %B, %A, %A",
+      third: third
+    if i < n
+      rest = (n - i).to_i32
+      Scalar.select_bits(Slice.new(dest + i, rest), Slice.new(third + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
     end
   end
 end

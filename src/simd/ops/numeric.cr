@@ -101,11 +101,10 @@ module SIMD
   # SSE2 family Auto and explicit SSE41 run them where the CPU has them, and
   # explicit SSE2 runs the SSE2-only reference path.
   def self.abs_wrapping(dst : Slice(Int16), src : Slice(Int16), *, backend : Backend = Backend::Auto) : Nil
-    CPU.validate!(backend)
+    selected = CPU.resolve(backend, dst.size, 8)
     raise ArgumentError.new("length mismatch") unless dst.size == src.size
     validate_numeric_alias!(dst, src)
-    trace_resolve_ssse3("SIMD.abs_wrapping", dst.size, backend, 8, "sse2") if CPU.trace?
-    selected = CPU.resolve(backend, dst.size, 8)
+    trace_resolved("SIMD.abs_wrapping", dst.size, backend, selected, ssse3_rung?(selected, backend) ? "ssse3" : "sse2", "avx2", "neon") if CPU.trace?
     {% if flag?(:x86_64) %}
       # PABSW is SSSE3.
       ssse3 = ssse3_rung?(selected, backend)
@@ -142,10 +141,9 @@ module SIMD
   macro extended_minmax_public(type)
     {% for name in [:min, :max] %}
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-        CPU.validate!(backend)
-        validate_numeric!(dst, a, b)
-        trace_resolve_sse41("SIMD.{{name.id}}", dst.size, backend, 4, "neon") if CPU.trace?
         selected = CPU.resolve(backend, dst.size, 4)
+        validate_numeric!(dst, a, b)
+        trace_resolved("SIMD.{{name.id}}", dst.size, backend, selected, sse41_rung?(selected, backend) ? "sse41" : "sse2", "avx2", "neon") if CPU.trace?
         {% if flag?(:x86_64) %}
           # PMINSD, PMAXSD, PMINUD and PMAXUD are SSE4.1, SSE41's tier (docs/PLAN.md D4).
           sse41 = sse41_rung?(selected, backend)

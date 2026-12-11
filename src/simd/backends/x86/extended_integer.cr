@@ -119,54 +119,35 @@ module SIMD::X86::SSE41
 end
 
 module SIMD::X86::AVX2
-  @[TargetFeature("+avx2")]
+  # Each kernel is a slice method, inlined where it is called, around one that
+  # takes the pointers and the length (`stream_loops`, avx2/numeric.cr).
+  @[AlwaysInline]
   def self.abs_wrapping(dst : Slice(Int16), src : Slice(Int16)) : Nil
-    i = 0
-    while i <= dst.size - 16
-      asm("vmovdqu ($1), %ymm0
-           vpabsw %ymm0, %ymm0
-           vmovdqu %ymm0, ($0)"
-              :: "r"(dst.to_unsafe + i), "r"(src.to_unsafe + i)
-              : "ymm0", "memory" : "volatile")
-      i += 16
-    end
-    if dst.size - i >= 8
-      asm("vmovdqu ($1), %xmm0
-           vpabsw %xmm0, %xmm0
-           vmovdqu %xmm0, ($0)"
-              :: "r"(dst.to_unsafe + i), "r"(src.to_unsafe + i)
-              : "xmm0", "memory" : "volatile")
-      i += 8
-    end
-    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-    if i < dst.size
-      Scalar.abs_wrapping(dst[i, dst.size - i], src[i, dst.size - i])
-    end
+    abs_wrapping_avx2(dst.to_unsafe, src.to_unsafe, dst.size)
+  end
+
+  # VPABSW leaves INT16_MIN as INT16_MIN, as `Scalar.abs_wrapping` does.
+  @[TargetFeature("+avx2")]
+  def self.abs_wrapping_avx2(dest : Pointer(Int16), left : Pointer(Int16), n : Int32) : Nil
+    i = 0_i64
+    right = left
+    stream_loops Int16, 8, 1, "vpabsw %A, %A"
+    Scalar.abs_wrapping(Slice.new(dest + i, (n - i).to_i32), Slice.new(left + i, (n - i).to_i32)) if i < n
   end
 
   macro extended_minmax(name, type, opcode)
-    @[TargetFeature("+avx2")]
+    @[AlwaysInline]
     def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      i = 0
-      while i <= dst.size - 8
-        asm("vmovdqu ($1), %ymm0
-             {{opcode.id}} ($2), %ymm0, %ymm0
-             vmovdqu %ymm0, ($0)"
-            :: "r"(dst.to_unsafe + i), "r"(a.to_unsafe + i), "r"(b.to_unsafe + i)
-            : "ymm0", "memory" : "volatile")
-        i += 8
-      end
-      if dst.size - i >= 4
-        asm("vmovdqu ($1), %xmm0
-             {{opcode.id}} ($2), %xmm0, %xmm0
-             vmovdqu %xmm0, ($0)"
-            :: "r"(dst.to_unsafe + i), "r"(a.to_unsafe + i), "r"(b.to_unsafe + i)
-            : "xmm0", "memory" : "volatile")
-        i += 4
-      end
-      asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      if i < dst.size
-        Scalar.{{name.id}}(dst[i, dst.size - i], a[i, dst.size - i], b[i, dst.size - i])
+      {{name.id}}_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+    end
+
+    @[TargetFeature("+avx2")]
+    def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+      i = 0_i64
+      stream_loops {{type}}, 4, 2, "{{opcode.id}} %M, %A, %A"
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.{{name.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
       end
     end
   end
