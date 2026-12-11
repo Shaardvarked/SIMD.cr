@@ -22,8 +22,16 @@ jobs:
       fail-fast: false
       matrix:
         # Several jobs, because each lands on whatever CPU the pool hands out.
-        sample: [1, 2, 3, 4]
-    runs-on: ubuntu-latest
+        include:
+          - {os: ubuntu-latest, sample: 1}
+          - {os: ubuntu-latest, sample: 2}
+          - {os: ubuntu-latest, sample: 3}
+          - {os: ubuntu-latest, sample: 4}
+          - {os: ubuntu-latest, sample: 5}
+          - {os: ubuntu-latest, sample: 6}
+          - {os: macos-15-intel, sample: 7}
+          - {os: macos-15-intel, sample: 8}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -33,7 +41,7 @@ jobs:
       - name: Run the benchmarks
         run: |
           node tools/remote_check.mjs --out "$RUNNER_TEMP/bench" --timeout-min 20 \
-            bench:tools/bench_auto_routing.cr bench:tools/bench_vs_autovec.cr
+            bench:tools/bench_x86_vnni_acc.cr
       - name: Put the report in the run summary
         if: always()
         run: |
