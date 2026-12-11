@@ -9,6 +9,129 @@ end
 module SIMD::ARM::NEON
   WIDTH = 16
 
+  # :nodoc:
+  # The loops of an elementwise kernel in one asm statement: `unroll` vectors
+  # a step (1, 2 or 4; `ldp`/`stp` for two), then what is left by its bits,
+  # without a loop: two vectors if 32 bytes remain, one if 16, then a half (a
+  # D register) if 8 do and the lanes are narrower than 64 bits or the body
+  # works on bytes. Each pointer advances as it is read
+  # (post-increment), so the caller's `dest`, `left`, `right` and `third` are
+  # copied first. The caller defines `i`, which the macro sets to the first
+  # element it did not cover, and `dest`, `left`, `right` (`left` again for one
+  # input) and `n`; `third` is the third input and `extra` a 64-bit value for
+  # `setup`.
+  #
+  # `body` works on one vector with these names: `%A` holds `left`'s vector
+  # and, at the end, the result; `%B` `right`'s (`inputs` 2 or 3); `%C`
+  # `third`'s (`inputs` 3); `%T0` to `%T4` are scratch (`temps` of them);
+  # `%K0` and `%K1` are constants `setup` puts in place before the loops.
+  # `%S` is the lane arrangement (`shape`, or its half in the half step) and
+  # `%SB` the same width as bytes (`16b` or `8b`). In `setup`, `%E` is
+  # `extra` and `%EW` its low 32 bits. Every vector of a step has its own
+  # registers, so the vectors' bodies are independent; every step loads its
+  # inputs before it stores, so `dest` may be `left` or `right` itself.
+  # Registers are v0-v7 and v16-v31: v8-v15 are callee-saved.
+  macro neon_loops(type, shape, inputs, body, setup = "", unroll = 4, temps = 0, third = left, extra = 0_i64)
+    {% t = type.stringify %}
+    {% size = (t == "Int8" || t == "UInt8") ? 1 : ((t == "Int16" || t == "UInt16") ? 2 : ((t == "Int32" || t == "UInt32" || t == "Float32") ? 4 : 8)) %}
+    {% halves = {"16b" => "8b", "8h" => "4h", "4s" => "2s"} %}
+    {% half = halves[shape] %}
+    {% per = inputs + temps %}
+    {% if unroll * per > 22 %}
+      {% raise "neon_loops: #{unroll} vectors of #{per} registers do not fit beside two constants" %}
+    {% end %}
+    {% unless unroll == 1 || unroll == 2 || unroll == 4 %}
+      {% raise "neon_loops: unroll must be 1, 2 or 4" %}
+    {% end %}
+    {% regs = [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29] %}
+    {% half_shape = half ? half : (body.gsub(/%SB/, "").includes?("%S") ? nil : "8b") %}
+    {% pairs = unroll == 4 ? [0, 2] : [0] %}
+    {% steps = [] of StringLiteral %}
+    {% for s in 0..unroll %}
+      {% base = s == unroll ? 0 : s * per %}
+      {% text = body.gsub(/%A/, "v" + regs[base].stringify) %}
+      {% text = text.gsub(/%B/, "v" + regs[base + 1].stringify) %}
+      {% text = text.gsub(/%C/, "v" + regs[base + 2].stringify) %}
+      {% text = text.gsub(/%T0/, "v" + regs[base + inputs].stringify) %}
+      {% text = text.gsub(/%T1/, "v" + regs[base + inputs + 1].stringify) %}
+      {% text = text.gsub(/%T2/, "v" + regs[base + inputs + 2].stringify) %}
+      {% text = text.gsub(/%T3/, "v" + regs[base + inputs + 3].stringify) %}
+      {% text = text.gsub(/%T4/, "v" + regs[base + inputs + 4].stringify) %}
+      {% text = text.gsub(/%K0/, "v31").gsub(/%K1/, "v30") %}
+      {% if s == unroll %}
+        {% text = text.gsub(/%SB/, "8b").gsub(/%S/, half_shape || "") %}
+      {% else %}
+        {% text = text.gsub(/%SB/, "16b").gsub(/%S/, shape) %}
+      {% end %}
+      {% steps << text %}
+    {% end %}
+    {% prologue = setup.gsub(/%K0/, "v31").gsub(/%K1/, "v30").gsub(/%EW/, "${12:w}").gsub(/%E/, "$12") %}
+    %bytes = n.to_i64 * {{size}}
+    %d, %l, %r, %t = dest, left, right, {{third}}
+    %c4 = %bytes >> {{unroll == 4 ? 6 : (unroll == 2 ? 5 : 4)}}
+    %rem = %bytes & {{unroll * 16 - 1}}
+    asm("{{prologue.id}}
+         cbz $4, 2f
+         1:
+         {% for x in (inputs >= 3 ? [1, 2, 3] : (inputs == 2 ? [1, 2] : [1])) %}
+           {% off = x - 1 %}
+           {% if unroll == 1 %}
+             ldr q{{regs[off]}}, [${{x}}], #16
+           {% else %}
+             {% for s in pairs %}
+               ldp q{{regs[s * per + off]}}, q{{regs[(s + 1) * per + off]}}, [${{x}}], #32
+             {% end %}
+           {% end %}
+         {% end %}
+         {% for s in 0...unroll %}
+           {{steps[s].id}}
+         {% end %}
+         {% if unroll == 1 %}
+           str q{{regs[0]}}, [$0], #16
+         {% else %}
+           {% for s in pairs %}
+             stp q{{regs[s * per]}}, q{{regs[(s + 1) * per]}}, [$0], #32
+           {% end %}
+         {% end %}
+         subs $4, $4, #1
+         b.ne 1b
+         2:
+         {% if unroll == 4 %}
+           tbz $5, #5, 3f
+           {% for x in (inputs >= 3 ? [1, 2, 3] : (inputs == 2 ? [1, 2] : [1])) %}
+             ldp q{{regs[x - 1]}}, q{{regs[per + x - 1]}}, [${{x}}], #32
+           {% end %}
+           {{steps[0].id}}
+           {{steps[1].id}}
+           stp q{{regs[0]}}, q{{regs[per]}}, [$0], #32
+           3:
+         {% end %}
+         {% if unroll > 1 %}
+           tbz $5, #4, 4f
+           ldr q{{regs[0]}}, [$1], #16
+           {% if inputs >= 2 %}ldr q{{regs[1]}}, [$2], #16{% end %}
+           {% if inputs >= 3 %}ldr q{{regs[2]}}, [$3], #16{% end %}
+           {{steps[0].id}}
+           str q{{regs[0]}}, [$0], #16
+           4:
+         {% end %}
+         {% if half_shape %}
+           tbz $5, #3, 5f
+           ldr d{{regs[0]}}, [$1], #8
+           {% if inputs >= 2 %}ldr d{{regs[1]}}, [$2], #8{% end %}
+           {% if inputs >= 3 %}ldr d{{regs[2]}}, [$3], #8{% end %}
+           {{steps[unroll].id}}
+           str d{{regs[0]}}, [$0], #8
+           5:
+         {% end %}"
+            : "=r"(%d), "=r"(%l), "=r"(%r), "=r"(%t), "=r"(%c4), "=r"(%rem)
+            : "0"(%d), "1"(%l), "2"(%r), "3"(%t), "4"(%c4), "5"(%rem), "r"({{extra}})
+            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
+              "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory"
+            : "volatile")
+    i = (%bytes & ~{{half_shape ? 7 : 15}}_i64) // {{size}}
+  end
+
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
     ptr = input.to_unsafe
     value = needle.to_u32
@@ -292,88 +415,35 @@ module SIMD::ARM::NEON
     nil
   end
 
+  @[AlwaysInline]
   def self.xor!(input : Bytes, mask : UInt8) : Nil
-    ptr = input.to_unsafe
-    value = mask.to_u32
-    limit = (input.size & ~15).to_i64
-    if limit > 0
-      offset = 0_i64
-      asm("dup v1.16b, ${3:w}
-           mov $0, #0
-           1:
-           ldr q0, [$1, $0]
-           eor v0.16b, v0.16b, v1.16b
-           str q0, [$1, $0]
-           add $0, $0, #16
-           cmp $0, $2
-           b.lo 1b"
-              : "=&r"(offset)
-              : "r"(ptr), "r"(limit), "r"(value)
-              : "v0", "v1", "cc", "memory"
-              : "volatile")
-    end
-    i = limit.to_i32
-    while i < input.size
-      input[i] ^= mask
+    xor_neon(input.to_unsafe, mask, input.size)
+  end
+
+  def self.xor_neon(dest : Pointer(UInt8), mask : UInt8, n : Int32) : Nil
+    left = right = dest
+    i = 0_i64
+    neon_loops UInt8, "16b", 1, "eor %A.%SB, %A.%SB, %K0.%SB", setup: "dup %K0.16b, %EW", extra: mask.to_i64
+    while i < n
+      dest[i] ^= mask
       i += 1
     end
   end
 
-  def self.add(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
-    dest = dst.to_unsafe
-    left = a.to_unsafe
-    right = b.to_unsafe
-    vec_elems = dst.size & ~3
-    if vec_elems > 0
-      limit_bytes = vec_elems.to_i64 * 4
-      offset = 0_i64
-      asm("mov $0, #0
-           1:
-           ldr q0, [$2, $0]
-           ldr q1, [$3, $0]
-           fadd v0.4s, v0.4s, v1.4s
-           str q0, [$1, $0]
-           add $0, $0, #16
-           cmp $0, $4
-           b.lo 1b"
-              : "=&r"(offset)
-              : "r"(dest), "r"(left), "r"(right), "r"(limit_bytes)
-              : "v0", "v1", "cc", "memory"
-              : "volatile")
+  # `add` and `mul` of Float32; numeric.cr has the other elementwise kernels.
+  {% for op in [{"add", "fadd"}, {"mul", "fmul"}] %}
+    @[AlwaysInline]
+    def self.{{op[0].id}}(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
+      {{op[0].id}}_neon(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
     end
-    i = vec_elems
-    while i < dst.size
-      dst[i] = a[i] + b[i]
-      i += 1
-    end
-  end
 
-  def self.mul(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
-    dest = dst.to_unsafe
-    left = a.to_unsafe
-    right = b.to_unsafe
-    vec_elems = dst.size & ~3
-    if vec_elems > 0
-      limit_bytes = vec_elems.to_i64 * 4
-      offset = 0_i64
-      asm("mov $0, #0
-           1:
-           ldr q0, [$2, $0]
-           ldr q1, [$3, $0]
-           fmul v0.4s, v0.4s, v1.4s
-           str q0, [$1, $0]
-           add $0, $0, #16
-           cmp $0, $4
-           b.lo 1b"
-              : "=&r"(offset)
-              : "r"(dest), "r"(left), "r"(right), "r"(limit_bytes)
-              : "v0", "v1", "cc", "memory"
-              : "volatile")
+    def self.{{op[0].id}}_neon(dest : Pointer(Float32), left : Pointer(Float32), right : Pointer(Float32), n : Int32) : Nil
+      i = 0_i64
+      neon_loops Float32, "4s", 2, "{{op[1].id}} %A.%S, %A.%S, %B.%S"
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.{{op[0].id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
+      end
     end
-    i = vec_elems
-    while i < dst.size
-      dst[i] = a[i] * b[i]
-      i += 1
-    end
-  end
+  {% end %}
 end

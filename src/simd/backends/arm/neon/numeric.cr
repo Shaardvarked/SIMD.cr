@@ -4,31 +4,20 @@
 # duplicate method definitions.
 module SIMD::ARM::NEON
   # :nodoc:
+  # A slice method, inlined where it is called, around a kernel that takes the
+  # three pointers and the length (`neon_loops`, neon.cr).
   macro neon_binary_kernel(name, type, lanes, shape, opcode)
+    @[AlwaysInline]
     def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dest = dst.to_unsafe
-      left = a.to_unsafe
-      right = b.to_unsafe
-      vec_elems = dst.size & ~({{lanes}} - 1)
-      if vec_elems > 0
-        limit_bytes = vec_elems.to_i64 * sizeof({{type}})
-        offset = 0_i64
-        asm("mov $0, #0
-             1:
-             ldr q0, [$2, $0]
-             ldr q1, [$3, $0]
-             {{opcode.id}} v0.{{shape.id}}, v0.{{shape.id}}, v1.{{shape.id}}
-             str q0, [$1, $0]
-             add $0, $0, #16
-             cmp $0, $4
-             b.lo 1b"
-                : "=&r"(offset)
-                : "r"(dest), "r"(left), "r"(right), "r"(limit_bytes)
-                : "v0", "v1", "cc", "memory"
-                : "volatile")
-      end
-      if vec_elems < dst.size
-        Scalar.{{name.id}}(dst[vec_elems, dst.size - vec_elems], a[vec_elems, a.size - vec_elems], b[vec_elems, b.size - vec_elems])
+      {{name.id}}_neon(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+    end
+
+    def self.{{name.id}}_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+      i = 0_i64
+      neon_loops {{type}}, {{shape}}, 2, "{{opcode.id}} %A.%S, %A.%S, %B.%S"
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.{{name.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
       end
     end
   end
@@ -105,28 +94,18 @@ module SIMD::ARM::NEON
   neon_binary_kernel max, UInt32, 4, "4s", umax
 
   # Wrapping absolute value (Int16).
+  @[AlwaysInline]
   def self.abs_wrapping(dst : Slice(Int16), src : Slice(Int16)) : Nil
-    dest = dst.to_unsafe
-    source = src.to_unsafe
-    vec_elems = dst.size & ~7
-    if vec_elems > 0
-      limit_bytes = vec_elems.to_i64 * 2
-      offset = 0_i64
-      asm("mov $0, #0
-           1:
-           ldr q0, [$2, $0]
-           abs v0.8h, v0.8h
-           str q0, [$1, $0]
-           add $0, $0, #16
-           cmp $0, $3
-           b.lo 1b"
-              : "=&r"(offset)
-              : "r"(dest), "r"(source), "r"(limit_bytes)
-              : "v0", "cc", "memory"
-              : "volatile")
-    end
-    if vec_elems < dst.size
-      Scalar.abs_wrapping(dst[vec_elems, dst.size - vec_elems], src[vec_elems, src.size - vec_elems])
+    abs_wrapping_neon(dst.to_unsafe, src.to_unsafe, dst.size)
+  end
+
+  def self.abs_wrapping_neon(dest : Pointer(Int16), left : Pointer(Int16), n : Int32) : Nil
+    right = left
+    i = 0_i64
+    neon_loops Int16, "8h", 1, "abs %A.%S, %A.%S"
+    if i < n
+      rest = (n - i).to_i32
+      Scalar.abs_wrapping(Slice.new(dest + i, rest), Slice.new(left + i, rest))
     end
   end
 
@@ -148,61 +127,31 @@ module SIMD::ARM::NEON
     neon_binary_kernel equal_mask, {{type}}, {{lanes}}, {{shape}}, cmeq
     neon_binary_kernel greater_mask, {{type}}, {{lanes}}, {{shape}}, {{gt_op}}
 
+    @[AlwaysInline]
     def self.not_equal_mask(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dest = dst.to_unsafe
-      left = a.to_unsafe
-      right = b.to_unsafe
-      vec_elems = dst.size & ~({{lanes}} - 1)
-      if vec_elems > 0
-        limit_bytes = vec_elems.to_i64 * sizeof({{type}})
-        offset = 0_i64
-        asm("mov $0, #0
-             1:
-             ldr q0, [$2, $0]
-             ldr q1, [$3, $0]
-             cmeq v0.{{shape.id}}, v0.{{shape.id}}, v1.{{shape.id}}
-             mvn v0.16b, v0.16b
-             str q0, [$1, $0]
-             add $0, $0, #16
-             cmp $0, $4
-             b.lo 1b"
-                : "=&r"(offset)
-                : "r"(dest), "r"(left), "r"(right), "r"(limit_bytes)
-                : "v0", "v1", "cc", "memory"
-                : "volatile")
-      end
-      i = vec_elems
-      while i < dst.size
-        dst[i] = a[i] != b[i] ? {{type}}.new!(-1) : {{type}}.zero
+      not_equal_mask_neon(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+    end
+
+    def self.not_equal_mask_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+      i = 0_i64
+      neon_loops {{type}}, {{shape}}, 2, "cmeq %A.%S, %A.%S, %B.%S
+                                          mvn %A.%SB, %A.%SB"
+      while i < n
+        dest[i] = left[i] != right[i] ? {{type}}.new!(-1) : {{type}}.zero
         i += 1
       end
     end
 
+    @[AlwaysInline]
     def self.less_equal_mask(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dest = dst.to_unsafe
-      left = a.to_unsafe
-      right = b.to_unsafe
-      vec_elems = dst.size & ~({{lanes}} - 1)
-      if vec_elems > 0
-        limit_bytes = vec_elems.to_i64 * sizeof({{type}})
-        offset = 0_i64
-        asm("mov $0, #0
-             1:
-             ldr q0, [$2, $0]
-             ldr q1, [$3, $0]
-             {{ge_op.id}} v0.{{shape.id}}, v1.{{shape.id}}, v0.{{shape.id}}
-             str q0, [$1, $0]
-             add $0, $0, #16
-             cmp $0, $4
-             b.lo 1b"
-                : "=&r"(offset)
-                : "r"(dest), "r"(left), "r"(right), "r"(limit_bytes)
-                : "v0", "v1", "cc", "memory"
-                : "volatile")
-      end
-      i = vec_elems
-      while i < dst.size
-        dst[i] = a[i] <= b[i] ? {{type}}.new!(-1) : {{type}}.zero
+      less_equal_mask_neon(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+    end
+
+    def self.less_equal_mask_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+      i = 0_i64
+      neon_loops {{type}}, {{shape}}, 2, "{{ge_op.id}} %A.%S, %B.%S, %A.%S"
+      while i < n
+        dest[i] = left[i] <= right[i] ? {{type}}.new!(-1) : {{type}}.zero
         i += 1
       end
     end
@@ -271,38 +220,18 @@ module SIMD::ARM::NEON
       nil
     end
 
+    @[AlwaysInline]
     def self.clamp(dst : Slice({{type}}), values : Slice({{type}}), low : Slice({{type}}), high : Slice({{type}})) : Nil
-      dest = dst.to_unsafe
-      vals = values.to_unsafe
-      lo = low.to_unsafe
-      hi = high.to_unsafe
-      vec_elems = dst.size & ~({{lanes}} - 1)
-      if vec_elems > 0
-        limit_bytes = vec_elems.to_i64 * sizeof({{type}})
-        offset = 0_i64
-        asm("mov $0, #0
-             1:
-             ldr q0, [$2, $0]
-             ldr q1, [$3, $0]
-             ldr q2, [$4, $0]
-             {{max_op.id}} v0.{{shape.id}}, v0.{{shape.id}}, v1.{{shape.id}}
-             {{min_op.id}} v0.{{shape.id}}, v0.{{shape.id}}, v2.{{shape.id}}
-             str q0, [$1, $0]
-             add $0, $0, #16
-             cmp $0, $5
-             b.lo 1b"
-                : "=&r"(offset)
-                : "r"(dest), "r"(vals), "r"(lo), "r"(hi), "r"(limit_bytes)
-                : "v0", "v1", "v2", "cc", "memory"
-                : "volatile")
-      end
-      if vec_elems < dst.size
-        Scalar.clamp(
-          dst[vec_elems, dst.size - vec_elems],
-          values[vec_elems, values.size - vec_elems],
-          low[vec_elems, low.size - vec_elems],
-          high[vec_elems, high.size - vec_elems]
-        )
+      clamp_neon(dst.to_unsafe, values.to_unsafe, low.to_unsafe, high.to_unsafe, dst.size)
+    end
+
+    def self.clamp_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), third : Pointer({{type}}), n : Int32) : Nil
+      i = 0_i64
+      neon_loops {{type}}, {{shape}}, 3, "{{max_op.id}} %A.%S, %A.%S, %B.%S
+                                          {{min_op.id}} %A.%S, %A.%S, %C.%S", third: third
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.clamp(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest), Slice.new(third + i, rest))
       end
     end
   {% end %}
@@ -315,123 +244,70 @@ module SIMD::ARM::NEON
     {% lanes = entry[1] %}
     {% shape = entry[2] %}
     {% for op in [:min_num, :max_num] %}
+      @[AlwaysInline]
       def self.{{op.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-        dest = dst.to_unsafe
-        left = a.to_unsafe
-        right = b.to_unsafe
-        vec_elems = dst.size & ~({{lanes}} - 1)
-        if vec_elems > 0
-          limit_bytes = vec_elems.to_i64 * sizeof({{type}})
-          offset = 0_i64
-          asm("mov $0, #0
-               1:
-               ldr q0, [$2, $0]
-               ldr q1, [$3, $0]
-               fcmeq v3.{{shape.id}}, v0.{{shape.id}}, v0.{{shape.id}}
-               fcmeq v4.{{shape.id}}, v1.{{shape.id}}, v1.{{shape.id}}
-               bic v5.16b, v4.16b, v3.16b
-               {% if op == :min_num %}fcmgt v6.{{shape.id}}, v0.{{shape.id}}, v1.{{shape.id}}{% else %}fcmgt v6.{{shape.id}}, v1.{{shape.id}}, v0.{{shape.id}}{% end %}
-               orr v5.16b, v5.16b, v6.16b
-               fcmeq v6.{{shape.id}}, v0.{{shape.id}}, #0.0
-               fcmeq v7.{{shape.id}}, v1.{{shape.id}}, #0.0
-               and v6.16b, v6.16b, v7.16b
-               {% if op == :min_num %}cmlt v7.{{shape.id}}, v1.{{shape.id}}, #0{% else %}cmlt v7.{{shape.id}}, v0.{{shape.id}}, #0{% end %}
-               and v6.16b, v6.16b, v7.16b
-               orr v5.16b, v5.16b, v6.16b
-               bsl v5.16b, v1.16b, v0.16b
-               str q5, [$1, $0]
-               add $0, $0, #16
-               cmp $0, $4
-               b.lo 1b"
-                  : "=&r"(offset)
-                  : "r"(dest), "r"(left), "r"(right), "r"(limit_bytes)
-                  : "v0", "v1", "v3", "v4", "v5", "v6", "v7", "cc", "memory"
-                  : "volatile")
-        end
-        if vec_elems < dst.size
-          Scalar.{{op.id}}(dst[vec_elems, dst.size - vec_elems], a[vec_elems, a.size - vec_elems], b[vec_elems, b.size - vec_elems])
+        {{op.id}}_neon(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+      end
+
+      # The mask in %T2 picks `b`: `b` is a number and `a` NaN, `b` is the
+      # smaller (larger) number, or both are zeros and `b` (`a`) is -0.0.
+      def self.{{op.id}}_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+        i = 0_i64
+        neon_loops {{type}}, {{shape}}, 2, "fcmeq %T0.%S, %A.%S, %A.%S
+          fcmeq %T1.%S, %B.%S, %B.%S
+          bic %T2.%SB, %T1.%SB, %T0.%SB
+          {% if op == :min_num %}fcmgt %T3.%S, %A.%S, %B.%S{% else %}fcmgt %T3.%S, %B.%S, %A.%S{% end %}
+          orr %T2.%SB, %T2.%SB, %T3.%SB
+          fcmeq %T3.%S, %A.%S, #0.0
+          fcmeq %T4.%S, %B.%S, #0.0
+          and %T3.%SB, %T3.%SB, %T4.%SB
+          {% if op == :min_num %}cmlt %T4.%S, %B.%S, #0{% else %}cmlt %T4.%S, %A.%S, #0{% end %}
+          and %T3.%SB, %T3.%SB, %T4.%SB
+          orr %T2.%SB, %T2.%SB, %T3.%SB
+          bit %A.%SB, %B.%SB, %T2.%SB", unroll: 2, temps: 5
+        if i < n
+          rest = (n - i).to_i32
+          Scalar.{{op.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
         end
       end
     {% end %}
   {% end %}
 
   # Width-agnostic logical byte kernels.
-  def self.bit_not_bytes(dst : Pointer(UInt8), src : Pointer(UInt8), bytes : Int64) : Nil
-    limit = bytes & ~15_i64
-    if limit > 0
-      offset = 0_i64
-      asm("mov $0, #0
-           1:
-           ldr q0, [$2, $0]
-           mvn v0.16b, v0.16b
-           str q0, [$1, $0]
-           add $0, $0, #16
-           cmp $0, $3
-           b.lo 1b"
-              : "=&r"(offset)
-              : "r"(dst), "r"(src), "r"(limit)
-              : "v0", "cc", "memory"
-              : "volatile")
-    end
-    i = limit
-    while i < bytes
-      dst[i] = ~src[i]
+  def self.bit_not_bytes(dest : Pointer(UInt8), left : Pointer(UInt8), n : Int64) : Nil
+    right = left
+    i = 0_i64
+    neon_loops UInt8, "16b", 1, "mvn %A.%SB, %A.%SB"
+    while i < n
+      dest[i] = ~left[i]
       i += 1
     end
   end
 
-  # Computes dst = a & ~b using NEON bic (which computes op1 & ~op2 directly).
-  def self.bit_andnot_bytes(dst : Pointer(UInt8), a : Pointer(UInt8), b : Pointer(UInt8), bytes : Int64) : Nil
-    limit = bytes & ~15_i64
-    if limit > 0
-      offset = 0_i64
-      asm("mov $0, #0
-           1:
-           ldr q0, [$2, $0]
-           ldr q1, [$3, $0]
-           bic v0.16b, v0.16b, v1.16b
-           str q0, [$1, $0]
-           add $0, $0, #16
-           cmp $0, $4
-           b.lo 1b"
-              : "=&r"(offset)
-              : "r"(dst), "r"(a), "r"(b), "r"(limit)
-              : "v0", "v1", "cc", "memory"
-              : "volatile")
-    end
-    i = limit
-    while i < bytes
-      dst[i] = a[i] & ~b[i]
+  # dest = left & ~right: `bic` clears in its first operand the bits its
+  # second has set.
+  def self.bit_andnot_bytes(dest : Pointer(UInt8), left : Pointer(UInt8), right : Pointer(UInt8), n : Int64) : Nil
+    i = 0_i64
+    neon_loops UInt8, "16b", 2, "bic %A.%SB, %A.%SB, %B.%SB"
+    while i < n
+      dest[i] = left[i] & ~right[i]
       i += 1
     end
   end
 
   # 16-entry byte table lookup; NEON tbl natively zeroes indices >= 16.
+  @[AlwaysInline]
   def self.lookup16_zero(dst : Bytes, table : Bytes, indices : Bytes) : Nil
-    dest = dst.to_unsafe
-    tbl_ptr = table.to_unsafe
-    idx_ptr = indices.to_unsafe
-    limit = (dst.size & ~15).to_i64
-    if limit > 0
-      offset = 0_i64
-      asm("ldr q1, [$2]
-           mov $0, #0
-           1:
-           ldr q0, [$3, $0]
-           tbl v0.16b, {v1.16b}, v0.16b
-           str q0, [$1, $0]
-           add $0, $0, #16
-           cmp $0, $4
-           b.lo 1b"
-              : "=&r"(offset)
-              : "r"(dest), "r"(tbl_ptr), "r"(idx_ptr), "r"(limit)
-              : "v0", "v1", "cc", "memory"
-              : "volatile")
-    end
-    i = limit.to_i32
-    while i < dst.size
-      index = indices.unsafe_fetch(i)
-      dst[i] = index < 16_u8 ? table.unsafe_fetch(index) : 0_u8
+    lookup16_zero_neon(dst.to_unsafe, table.to_unsafe, indices.to_unsafe, dst.size)
+  end
+
+  def self.lookup16_zero_neon(dest : Pointer(UInt8), table : Pointer(UInt8), left : Pointer(UInt8), n : Int32) : Nil
+    right = left
+    i = 0_i64
+    neon_loops UInt8, "16b", 1, "tbl %A.%SB, {%K0.16b}, %A.%SB", setup: "ldr q31, [%E]", extra: table.address.to_i64!
+    while i < n
+      index = left[i]
+      dest[i] = index < 16_u8 ? table[index] : 0_u8
       i += 1
     end
   end
@@ -447,56 +323,31 @@ module SIMD::ARM::NEON
     {% type = entry[0] %}
     {% lanes = entry[1] %}
     {% shape = entry[2] %}
+    @[AlwaysInline]
     def self.negate_wrapping(dst : Slice({{type}}), src : Slice({{type}})) : Nil
-      dest = dst.to_unsafe
-      source = src.to_unsafe
-      vec_elems = dst.size & ~({{lanes}} - 1)
-      if vec_elems > 0
-        limit_bytes = vec_elems.to_i64 * sizeof({{type}})
-        offset = 0_i64
-        asm("mov $0, #0
-             1:
-             ldr q0, [$2, $0]
-             neg v0.{{shape.id}}, v0.{{shape.id}}
-             str q0, [$1, $0]
-             add $0, $0, #16
-             cmp $0, $3
-             b.lo 1b"
-                : "=&r"(offset)
-                : "r"(dest), "r"(source), "r"(limit_bytes)
-                : "v0", "cc", "memory"
-                : "volatile")
-      end
-      if vec_elems < dst.size
-        Scalar.negate_wrapping(dst[vec_elems, dst.size - vec_elems], src[vec_elems, src.size - vec_elems])
+      negate_wrapping_neon(dst.to_unsafe, src.to_unsafe, dst.size)
+    end
+
+    def self.negate_wrapping_neon(dest : Pointer({{type}}), left : Pointer({{type}}), n : Int32) : Nil
+      right = left
+      i = 0_i64
+      neon_loops {{type}}, {{shape}}, 1, "neg %A.%S, %A.%S"
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.negate_wrapping(Slice.new(dest + i, rest), Slice.new(left + i, rest))
       end
     end
   {% end %}
 
   # Per-bit selection: dst = (mask & a) | (~mask & b) via NEON bsl.
-  def self.select_bits_bytes(dst : Pointer(UInt8), mask : Pointer(UInt8), a : Pointer(UInt8), b : Pointer(UInt8), bytes : Int64) : Nil
-    limit = bytes & ~15_i64
-    if limit > 0
-      offset = 0_i64
-      asm("mov $0, #0
-           1:
-           ldr q0, [$2, $0]
-           ldr q1, [$3, $0]
-           ldr q2, [$4, $0]
-           bsl v0.16b, v1.16b, v2.16b
-           str q0, [$1, $0]
-           add $0, $0, #16
-           cmp $0, $5
-           b.lo 1b"
-              : "=&r"(offset)
-              : "r"(dst), "r"(mask), "r"(a), "r"(b), "r"(limit)
-              : "v0", "v1", "v2", "cc", "memory"
-              : "volatile")
-    end
-    i = limit
-    while i < bytes
-      m = mask[i]
-      dst[i] = (m & a[i]) | (~m & b[i])
+  # dest = (left & right) | (~left & third): `bsl` selects through the mask
+  # in its destination, here `left`'s vector.
+  def self.select_bits_bytes(dest : Pointer(UInt8), left : Pointer(UInt8), right : Pointer(UInt8), third : Pointer(UInt8), n : Int64) : Nil
+    i = 0_i64
+    neon_loops UInt8, "16b", 3, "bsl %A.%SB, %B.%SB, %C.%SB", third: third
+    while i < n
+      m = left[i]
+      dest[i] = (m & right[i]) | (~m & third[i])
       i += 1
     end
   end
