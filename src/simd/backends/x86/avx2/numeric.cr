@@ -224,4 +224,39 @@ module SIMD::X86::AVX2
   numeric_kernel sub, Float64, 2, movupd, subpd, movupd
   numeric_kernel mul, Float64, 2, movupd, mulpd, movupd
   numeric_kernel div, Float64, 2, movupd, divpd, movupd
+
+  # `SIMD.sum`'s 128-byte blocks (src/simd/ops/float_sum.cr) in four
+  # accumulators, element `j` of every block going to partial `j`. Adds the
+  # first `limit` elements, a whole number of blocks and at least one, and
+  # stores the partials to `partials`. Each partial is one chain of additions,
+  # so the loop runs at one block per addition latency: more registers, or
+  # AVX-512's, would not make it faster.
+  {% for entry in [{Float32, "ps", 32}, {Float64, "pd", 16}] %}
+    @[TargetFeature("+avx2")]
+    def self.sum_blocks_avx2(src : Pointer({{entry[0]}}), limit : Int64, partials : Pointer({{entry[0]}})) : Nil
+      i = 0_i64
+      asm("xorq $0, $0
+           vxorps %ymm0, %ymm0, %ymm0
+           vxorps %ymm1, %ymm1, %ymm1
+           vxorps %ymm2, %ymm2, %ymm2
+           vxorps %ymm3, %ymm3, %ymm3
+           1:
+           vadd{{entry[1].id}} ($1, $0, {{128 // entry[2]}}), %ymm0, %ymm0
+           vadd{{entry[1].id}} 32($1, $0, {{128 // entry[2]}}), %ymm1, %ymm1
+           vadd{{entry[1].id}} 64($1, $0, {{128 // entry[2]}}), %ymm2, %ymm2
+           vadd{{entry[1].id}} 96($1, $0, {{128 // entry[2]}}), %ymm3, %ymm3
+           addq $${{entry[2]}}, $0
+           cmpq $2, $0
+           jl 1b
+           vmovups %ymm0, ($3)
+           vmovups %ymm1, 32($3)
+           vmovups %ymm2, 64($3)
+           vmovups %ymm3, 96($3)
+           vzeroupper"
+              : "=&r"(i)
+              : "r"(src), "r"(limit), "r"(partials)
+              : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+              : "volatile")
+    end
+  {% end %}
 end

@@ -1581,6 +1581,10 @@ private def byte_search_element_rows : Array(ExplicitTier::OpRow)
   {% end %}
   rows << byte_search_row("SIMD.sum_widened", byte_search_rungs(16, neon: false)) { |n, backend| SIMD.sum_widened(TRACK1_BYTES[0, n], backend: backend); nil }
   rows << byte_search_row("SIMD.sum_widened", byte_search_rungs(8, neon: false)) { |n, backend| SIMD.sum_widened(byte_search_values(Int16, n, 3), backend: backend); nil }
+  # SIMD.sum's kernels add whole 128-byte blocks; Auto takes them from half a
+  # block (16 Float32, 8 Float64), AVX2 from one, and AVX512 runs AVX2's.
+  rows << byte_search_row("SIMD.sum", byte_search_rungs(16)) { |n, backend| SIMD.sum(byte_search_values(Float32, n, 3), backend: backend); nil }
+  rows << byte_search_row("SIMD.sum", byte_search_rungs(8)) { |n, backend| SIMD.sum(byte_search_values(Float64, n, 3), backend: backend); nil }
   rows << byte_search_row("SIMD.lookup16_zero", byte_search_rungs(16, sse2: false, tier2: ssse3)) do |n, backend|
     SIMD.lookup16_zero(Bytes.new(n), TRACK1_BYTES[4096, 16], Bytes.new(n) { |i| (i % 20).to_u8 }, backend: backend)
     nil

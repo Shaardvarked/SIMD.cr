@@ -500,4 +500,49 @@ module SIMD::ARM::NEON
       i += 1
     end
   end
+
+  # `SIMD.sum`'s 128-byte blocks (src/simd/ops/float_sum.cr) in eight
+  # accumulators, element `j` of every block going to partial `j`. Adds the
+  # first `limit` elements, a whole number of blocks and at least one, and
+  # stores the partials to `partials`.
+  {% for entry in [{Float32, "4s", 32}, {Float64, "2d", 16}] %}
+    def self.sum_blocks_neon(src : Pointer({{entry[0]}}), limit : Int64, partials : Pointer({{entry[0]}})) : Nil
+      bytes = limit &* {{128 // entry[2]}}
+      off = 0_i64
+      asm("mov $0, #0
+           movi v16.2d, #0
+           movi v17.2d, #0
+           movi v18.2d, #0
+           movi v19.2d, #0
+           movi v20.2d, #0
+           movi v21.2d, #0
+           movi v22.2d, #0
+           movi v23.2d, #0
+           1:
+           add x9, $1, $0
+           ldp q24, q25, [x9]
+           ldp q26, q27, [x9, #32]
+           ldp q28, q29, [x9, #64]
+           ldp q30, q31, [x9, #96]
+           fadd v16.{{entry[1].id}}, v16.{{entry[1].id}}, v24.{{entry[1].id}}
+           fadd v17.{{entry[1].id}}, v17.{{entry[1].id}}, v25.{{entry[1].id}}
+           fadd v18.{{entry[1].id}}, v18.{{entry[1].id}}, v26.{{entry[1].id}}
+           fadd v19.{{entry[1].id}}, v19.{{entry[1].id}}, v27.{{entry[1].id}}
+           fadd v20.{{entry[1].id}}, v20.{{entry[1].id}}, v28.{{entry[1].id}}
+           fadd v21.{{entry[1].id}}, v21.{{entry[1].id}}, v29.{{entry[1].id}}
+           fadd v22.{{entry[1].id}}, v22.{{entry[1].id}}, v30.{{entry[1].id}}
+           fadd v23.{{entry[1].id}}, v23.{{entry[1].id}}, v31.{{entry[1].id}}
+           add $0, $0, #128
+           cmp $0, $2
+           b.lo 1b
+           stp q16, q17, [$3]
+           stp q18, q19, [$3, #32]
+           stp q20, q21, [$3, #64]
+           stp q22, q23, [$3, #96]"
+              : "=&r"(off)
+              : "r"(src), "r"(bytes), "r"(partials)
+              : "x9", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory"
+              : "volatile")
+    end
+  {% end %}
 end

@@ -452,6 +452,9 @@ require "./simd/ops/float_extensions"
   require "./simd/backends/x86/float_extensions"
 {% end %}
 
+# Deterministic floating-point sums (`SIMD.sum`).
+require "./simd/ops/float_sum"
+
 # Deterministic IEEE floating extrema with signed-zero/NaN contracts.
 require "./simd/ops/ordered_extrema"
 {% if flag?(:x86_64) %}
