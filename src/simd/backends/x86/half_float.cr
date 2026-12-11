@@ -40,7 +40,7 @@ module SIMD::HalfFloatDetail
   # only where the CPU has F16C: the value `SIMD::FP16.to_f32_scalar` gives
   # (checked on all 65,536 inputs) without its branches on the exponent.
   @[AlwaysInline]
-  def self.fp16_to_f32_f16c_one(h : UInt16) : Float32
+  def self.fp16_to_f32_vcvtph2ps(h : UInt16) : Float32
     f = 0.0_f32
     asm("vmovd ${1:k}, $0
          vcvtph2ps $0, $0"

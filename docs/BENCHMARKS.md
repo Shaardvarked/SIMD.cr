@@ -2521,7 +2521,7 @@ The x86 FP16 dot and squared-L2 kernels (AVX-512, and AVX2 with F16C, with
 or without FMA) handle the up to 15 or 7 elements after their last whole
 vector one at a time. They converted each with `SIMD::FP16.to_f32_scalar`,
 which branches on the exponent, and now with F16C's `vcvtph2ps`
-(`HalfFloatDetail.fp16_to_f32_f16c_one`), which gives the same values:
+(`HalfFloatDetail.fp16_to_f32_vcvtph2ps`), which gives the same values:
 `spec/half_float_spec.cr` checks all 65,536 inputs, and the scratch runs
 compared them on each runner.
 

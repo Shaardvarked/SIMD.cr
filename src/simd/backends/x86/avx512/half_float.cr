@@ -139,7 +139,7 @@ module SIMD::HalfFloatDetail
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 16
     while i < n
-      acc += fp16_to_f32_f16c_one(a[i]) * fp16_to_f32_f16c_one(b[i])
+      acc += fp16_to_f32_vcvtph2ps(a[i]) * fp16_to_f32_vcvtph2ps(b[i])
       i += 1
     end
     acc
@@ -215,7 +215,7 @@ module SIMD::HalfFloatDetail
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 16
     while i < n
-      diff = fp16_to_f32_f16c_one(a[i]) - fp16_to_f32_f16c_one(b[i])
+      diff = fp16_to_f32_vcvtph2ps(a[i]) - fp16_to_f32_vcvtph2ps(b[i])
       acc += diff * diff
       i += 1
     end

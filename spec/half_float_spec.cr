@@ -696,7 +696,7 @@ describe "FP16 conversions of the elements after the last whole vector" do
         bad = [] of String
         65536.times do |i|
           h = i.to_u16
-          got = SIMD::HalfFloatDetail.fp16_to_f32_f16c_one(h).unsafe_as(UInt32)
+          got = SIMD::HalfFloatDetail.fp16_to_f32_vcvtph2ps(h).unsafe_as(UInt32)
           want = SIMD::FP16.to_f32_scalar(h).unsafe_as(UInt32)
           bad << "to_f32 0x#{i.to_s(16)}: 0x#{got.to_s(16)}, want 0x#{want.to_s(16)}" if got != want
         end
