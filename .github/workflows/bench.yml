@@ -1,7 +1,14 @@
 name: Benchmarks on x86-64 runners
-# Scratch (bench/ branch only): tools/bench_half_float.cr built at main and at
-# this branch, run in turn on each runner.
+# Runs the benchmark tools on GitHub's x86-64 runners, real hardware whose CPU
+# varies from run to run (some have AVX-512), and puts each runner's report in
+# the run summary. Start it from the Actions tab or with
+# `gh workflow run bench.yml`, or push a branch named bench/<anything>, which
+# runs this file as that branch has it (ci.yml skips those branches).
+#
+# Shared runners are noisy: compare columns within one report, which share a
+# build and a machine, not numbers across reports.
 on:
+  workflow_dispatch:
   push:
     branches: ['bench/**']
 
@@ -14,6 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Several jobs, because each lands on whatever CPU the pool hands out.
         include:
           - {os: ubuntu-latest, sample: 1}
           - {os: ubuntu-latest, sample: 2}
@@ -24,34 +32,26 @@ jobs:
           - {os: macos-15-intel, sample: 7}
           - {os: macos-15-intel, sample: 8}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
-      - name: Build both
+      - name: Run the benchmarks
         run: |
-          git worktree add "$RUNNER_TEMP/base" origin/main
-          (cd "$RUNNER_TEMP/base" && crystal build --release tools/bench_half_float.cr -o "$RUNNER_TEMP/b-base")
-          crystal build --release tools/bench_half_float.cr -o "$RUNNER_TEMP/b-new"
-      - name: Run in turn
-        run: |
-          out="$RUNNER_TEMP/out"; mkdir -p "$out"
-          if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string > "$out/cpu.txt"; else grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //' > "$out/cpu.txt"; fi
-          export LENS=8,9,15,16,31,63,64,100,135,1001,1024
-          for r in 1 2 3 4 5; do
-            "$RUNNER_TEMP/b-base" > "$out/base$r.txt"
-            "$RUNNER_TEMP/b-new" > "$out/new$r.txt"
-          done
-      - name: Summary
+          node tools/remote_check.mjs --out "$RUNNER_TEMP/bench" --timeout-min 20 \
+            bench:tools/bench_x86_norm_acc.cr
+      - name: Put the report in the run summary
         if: always()
         run: |
-          { echo "## Sample ${{ matrix.sample }}: $(cat $RUNNER_TEMP/out/cpu.txt)"; echo '```'; tail -n +1 $RUNNER_TEMP/out/base1.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Sample ${{ matrix.sample }}"
+            echo
+            cat "$RUNNER_TEMP/bench/report.md" 2>/dev/null || echo "(no report)"
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bench-${{ matrix.sample }}
-          path: ${{ runner.temp }}/out
+          path: ${{ runner.temp }}/bench
