@@ -15,12 +15,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, sample: 1}
-          - {os: ubuntu-latest, sample: 2}
-          - {os: ubuntu-latest, sample: 3}
-          - {os: ubuntu-latest, sample: 4}
-          - {os: ubuntu-latest, sample: 5}
-          - {os: ubuntu-latest, sample: 6}
           - {os: ubuntu-24.04-arm, sample: 7}
           - {os: ubuntu-24.04-arm, sample: 8}
           - {os: ubuntu-24.04-arm, sample: 9}
@@ -33,12 +27,15 @@ jobs:
         with:
           crystal: latest
       - name: Build both
+        env:
+          # As shipped, spider-gazelle/simd's SVE asm needs SVE enabled to assemble.
+          SG_FLAGS: ${{ runner.arch == 'ARM64' && '--mattr=+sve,+sve2' || '' }}
         run: |
           git clone -q https://github.com/spider-gazelle/simd.git "$RUNNER_TEMP/sg"
           git -C "$RUNNER_TEMP/sg" checkout -q 22cfba4
           CP="$(crystal env CRYSTAL_PATH)"
           CRYSTAL_PATH="$PWD/src:$CP" crystal build --release tools/h2h.cr -o "$RUNNER_TEMP/b-ours"
-          CRYSTAL_PATH="$RUNNER_TEMP/sg/src:$CP" crystal build --release -Dsg tools/h2h.cr -o "$RUNNER_TEMP/b-sg"
+          CRYSTAL_PATH="$RUNNER_TEMP/sg/src:$CP" crystal build --release -Dsg $SG_FLAGS tools/h2h.cr -o "$RUNNER_TEMP/b-sg"
       - name: Run in turn
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
