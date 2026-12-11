@@ -2797,6 +2797,25 @@ is the same over seven rounds:
   of 0.94-0.99, lowest for `min_u8` at 4,096 on Zen 5 under `AVX2`. Two
   identical builds read 0.92-1.07 the same way (the `rmsnorm` section above).
 
+**The validators, inlined.** After the change above, the checks before each
+kernel (`validate_floats!` and `validate_numeric!`: lengths, a read-only
+destination, overlap) could still be calls that take the three slices as nine
+arguments. In `tools/bench_elementwise.cr` built for x86-64, nine of the
+eleven operations called them; Float64 `add` and Int64 `sub` had them inlined
+already. They are now always inlined. Built at the commit before and at this
+one, the tool ran the same way on eight runners: Zen 3, Zen 4 three times,
+Zen 5 twice, Granite Rapids (Xeon 6975P-C) and Emerald Rapids.
+- **The nine operations, 4 to 256 elements:** a median 1.18x as fast under
+  `Auto` (0.84-1.46) and 1.17x under `AVX2` (0.81-1.37). Seven of their
+  1,008 cells read below 1.00. The lowest were `greater_mask_u16` at 256
+  elements on Granite Rapids (0.84; the other runners 1.05-1.10) and, under
+  `AVX2`, `add_u8` at 8 elements on both Zen 5 runners (0.81-0.82, about
+  2 ns). This change did not touch that kernel.
+- **The nine operations, from 1,024 elements:** 0.91-1.21.
+- **Float64 `add` and Int64 `sub`:** 0.91-1.07.
+- **M5 Pro, seven rounds:** 0.97-1.35x up to 64 elements and 1.00-1.26x from
+  128.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2

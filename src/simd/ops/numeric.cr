@@ -1,6 +1,7 @@
 # Typed, allocation-free SIMD arithmetic over contiguous slices. Numeric
 # operations share one alias contract; the scalar implementation is the oracle.
 module SIMD
+  @[AlwaysInline]
   private def self.validate_numeric!(dst : Slice(T), a : Slice(T), b : Slice(T)) : Nil forall T
     raise ArgumentError.new("length mismatch") unless dst.size == a.size && a.size == b.size
     validate_writable!(dst)
@@ -10,6 +11,7 @@ module SIMD
     end
   end
 
+  @[AlwaysInline]
   private def self.validate_numeric_alias!(dst : Slice(T), src : Slice(T)) : Nil forall T
     validate_writable!(dst)
     return if dst.to_unsafe == src.to_unsafe
