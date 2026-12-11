@@ -394,68 +394,6 @@ module SIMD::X86::AVX2
     end
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
   end
-
-  @[TargetFeature("+avx2")]
-  def self.add(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
-    dest = dst.to_unsafe
-    left = a.to_unsafe
-    right = b.to_unsafe
-    i = 0
-    while i <= dst.size - 8
-      asm("vmovups ($1), %ymm0
-           vaddps ($2), %ymm0, %ymm0
-           vmovups %ymm0, ($0)"
-              :: "r"(dest + i), "r"(left + i), "r"(right + i)
-              : "ymm0", "memory"
-              : "volatile")
-      i += 8
-    end
-    if dst.size - i >= 4
-      asm("vmovups ($1), %xmm0
-           vaddps ($2), %xmm0, %xmm0
-           vmovups %xmm0, ($0)"
-              :: "r"(dest + i), "r"(left + i), "r"(right + i)
-              : "xmm0", "memory"
-              : "volatile")
-      i += 4
-    end
-    while i < dst.size
-      dst[i] = a[i] + b[i]
-      i += 1
-    end
-    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-  end
-
-  @[TargetFeature("+avx2")]
-  def self.mul(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
-    dest = dst.to_unsafe
-    left = a.to_unsafe
-    right = b.to_unsafe
-    i = 0
-    while i <= dst.size - 8
-      asm("vmovups ($1), %ymm0
-           vmulps ($2), %ymm0, %ymm0
-           vmovups %ymm0, ($0)"
-              :: "r"(dest + i), "r"(left + i), "r"(right + i)
-              : "ymm0", "memory"
-              : "volatile")
-      i += 8
-    end
-    if dst.size - i >= 4
-      asm("vmovups ($1), %xmm0
-           vmulps ($2), %xmm0, %xmm0
-           vmovups %xmm0, ($0)"
-              :: "r"(dest + i), "r"(left + i), "r"(right + i)
-              : "xmm0", "memory"
-              : "volatile")
-      i += 4
-    end
-    while i < dst.size
-      dst[i] = a[i] * b[i]
-      i += 1
-    end
-    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-  end
 end
 
 macro finished

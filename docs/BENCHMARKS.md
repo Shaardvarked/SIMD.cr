@@ -2734,6 +2734,69 @@ AVX-512 VNNI under `Auto`, the three with AVX-VNNI under `AVX2`:
   (Zen 3 under both, Zen 4 under `AVX2`, which has no AVX-VNNI) read
   0.93-1.03, and 0.96-1.04 in 182 of their 192 cells.
 
+## x86-64 elementwise operations: one resolve, four AVX2 vectors a step (`tools/bench_elementwise.cr`)
+
+Two costs came before each elementwise call reached its kernel:
+- **Two resolves.** The dispatchers resolved their backend twice, once before
+  validating their arguments and once after the trace.
+- **Nine arguments.** On x86 they then called an AVX2 kernel with three
+  slices: nine arguments, some on the stack, into a function compiled for
+  AVX2 that cannot be inlined into its caller.
+
+The kernels ran one vector a step, each step in its own asm statement. The
+dispatchers involved are `SIMD.add`, `sub`, `mul`, `div`, the bitwise,
+saturating, 8- and 16-bit `min`/`max` and mask operations, and `xor!`. On
+CI's runners, a call of `SIMD.add` (Float32, 8 elements) took 2.3-5.6 ns
+longer than its AVX2 kernel called directly.
+
+Three changes:
+- **One resolve:** each of those dispatchers resolves once.
+- **A thin AVX2 wrapper:** each AVX2 kernel is a slice method, inlined where
+  it is called, around one compiled for AVX2 that takes the three pointers
+  and the length in registers.
+- **One asm statement for the loops:** four vectors a step, then one, then
+  half of one, before the scalar tail.
+
+Four vectors a step was needed, not only tidy. With the old one-vector loops
+behind the new calls, `mul_f32` read as low as 0.70-0.74 at 256 or 1,024
+elements on Zen 4, Granite Rapids and Emerald Rapids. Those were the same
+instructions at new addresses.
+
+**Method.** `tools/bench_elementwise.cr` times one call of eleven operations
+at 4 to 16,384 elements after checking each against a scalar loop. The
+operations are Float32 `add` and `mul`, Float64 `add`, `add` of UInt8,
+UInt16 and UInt32, Int64 `sub`, UInt32 `bit_xor`, UInt8 `min` and
+`add_saturating`, and UInt16 `greater_mask`. It was built at the parent
+commit and at this one, and each runner ran the two in turn five times,
+under `Auto` and under `BACKEND=AVX2`. The eight runners were Zen 4
+(EPYC 9V74) three times, Zen 5 (EPYC 9V45) twice, and once each Zen 3
+(EPYC 7763), Ice Lake (Xeon Platinum 8370C) and Emerald Rapids (Xeon
+Platinum 8573C). Each cell is the lowest to the highest median, over the
+operations and runners, of the old time per call over the new, with the
+median of those medians. The M5 Pro column, where only the resolve changed,
+is the same over seven rounds:
+
+| n | `Auto` | median | `AVX2` | median | M5 Pro, `Auto` |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 1.06-1.57 | 1.15 | 1.16-3.20 | 1.51 | 1.03-1.28 |
+| 8 | 1.04-1.54 | 1.27 | 1.18-2.55 | 1.45 | 1.10-1.37 |
+| 16 | 1.09-1.68 | 1.36 | 1.22-1.74 | 1.41 | 1.10-1.39 |
+| 32 | 1.21-1.70 | 1.44 | 1.23-1.79 | 1.40 | 1.10-1.27 |
+| 64 | 1.17-1.92 | 1.44 | 1.12-1.97 | 1.41 | 1.09-1.25 |
+| 128 | 1.16-1.93 | 1.45 | 1.12-2.00 | 1.43 | 1.06-1.17 |
+| 256 | 1.06-1.94 | 1.46 | 1.01-1.97 | 1.43 | 1.03-1.10 |
+| 1,024 | 0.95-2.02 | 1.51 | 0.94-2.02 | 1.57 | 1.01-1.05 |
+| 4,096 | 0.98-2.18 | 1.14 | 0.94-2.19 | 1.13 | 1.00-1.06 |
+| 16,384 | 0.97-2.19 | 1.02 | 0.97-2.14 | 1.02 | 0.98-1.01 |
+
+- **Up to 256 elements** every x86 cell gained: 1.04-1.94x under `Auto`,
+  1.01-3.20x under `AVX2`. At 16 elements a call took 0.6-6.0 ns less under
+  `Auto` and 1.6-6.4 ns less under `AVX2`.
+- **From 1,024 elements:** the medians are 1.02-1.57x. Below 1.00 were
+  `bit_xor_u32` at 1,024 on Zen 5 (0.94-0.95) and, at 4,096 and 16,384, cells
+  of 0.94-0.99, lowest for `min_u8` at 4,096 on Zen 5 under `AVX2`. Two
+  identical builds read 0.92-1.07 the same way (the `rmsnorm` section above).
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2

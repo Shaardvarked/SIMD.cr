@@ -22,11 +22,9 @@ module SIMD
   # :nodoc:
   macro define_numeric_operation(name, type, lanes)
     def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-      # Length and backend checks here, as before; the selection follows the trace.
-      CPU.resolve(backend, dst.size, {{lanes}})
+      selected = CPU.resolve(backend, dst.size, {{lanes}})
       validate_numeric!(dst, a, b)
       trace_resolve("SIMD.{{name.id}}", dst.size, backend, {{lanes}}) if CPU.trace?
-      selected = CPU.resolve(backend, dst.size, {{lanes}})
       case selected
       when .sse2?
         {% if flag?(:x86_64) %}
