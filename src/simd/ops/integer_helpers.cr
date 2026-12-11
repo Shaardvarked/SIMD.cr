@@ -41,10 +41,9 @@ module SIMD
   {% for type in [UInt8, UInt16] %}
     {% for name in [:average_ceil, :average_floor, :abs_diff] %}
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-        CPU.validate!(backend)
-        validate_numeric!(dst, a, b)
-        trace_resolve("SIMD.{{name.id}}", dst.size, backend, 16 // sizeof({{type}})) if CPU.trace?
         selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
+        validate_numeric!(dst, a, b)
+        trace_resolved("SIMD.{{name.id}}", dst.size, backend, selected) if CPU.trace?
         {% if flag?(:x86_64) %}
           return X86::AVX2.{{name.id}}(dst, a, b) if selected.avx2?
           return X86::SSE2.{{name.id}}(dst, a, b) if selected.sse2?
@@ -58,11 +57,10 @@ module SIMD
 
   {% for type in [Int8, Int16, Int32, Int64] %}
     def self.negate_wrapping(dst : Slice({{type}}), src : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-      CPU.validate!(backend)
+      selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
       raise ArgumentError.new("length mismatch") unless dst.size == src.size
       validate_numeric_alias!(dst, src)
-      trace_resolve("SIMD.negate_wrapping", dst.size, backend, 16 // sizeof({{type}})) if CPU.trace?
-      selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
+      trace_resolved("SIMD.negate_wrapping", dst.size, backend, selected) if CPU.trace?
       {% if flag?(:x86_64) %}
         return X86::AVX2.negate_wrapping(dst, src) if selected.avx2?
         return X86::SSE2.negate_wrapping(dst, src) if selected.sse2?
@@ -75,13 +73,12 @@ module SIMD
 
   {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] %}
     def self.select_bits(dst : Slice({{type}}), mask : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-      CPU.validate!(backend)
+      selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
       raise ArgumentError.new("length mismatch") unless dst.size == mask.size && dst.size == a.size && dst.size == b.size
       validate_numeric_alias!(dst, mask)
       validate_numeric_alias!(dst, a)
       validate_numeric_alias!(dst, b)
-      trace_resolve("SIMD.select_bits", dst.size, backend, 16 // sizeof({{type}})) if CPU.trace?
-      selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
+      trace_resolved("SIMD.select_bits", dst.size, backend, selected) if CPU.trace?
       {% if flag?(:x86_64) %}
         bytes = dst.size.to_i64 * sizeof({{type}})
         d = dst.to_unsafe.as(Pointer(UInt8))
