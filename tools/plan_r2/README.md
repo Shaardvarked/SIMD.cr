@@ -20,3 +20,8 @@ Scratch only; this branch never lands. Each file states what it checks.
 - `agg_c1c2.py`: C1 and C2 aggregated over (CPU, op) and over
   (runner, op), and C2 restricted to cells where `Auto` runs AVX2. Its
   input is the downloaded artifacts of CI run 48828585595.
+
+- `fuzz/x86_stream_loops.cr`, `fuzz/neon_loops.cr`: the differential fuzzers
+  behind C15 (95,095 checks) and the NEON elementwise work (81,510 checks),
+  saved as they were; their `require` lines point at the worktrees they ran
+  against. D8 and P0 turn them into `tools/fuzz_elementwise.cr`.
