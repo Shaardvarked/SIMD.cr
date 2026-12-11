@@ -50,8 +50,8 @@ jobs:
           else
             sysctl -n machdep.cpu.brand_string > "$out/cpu.txt"
           fi
-          crystal build --release tools/scratch_forms.cr -o "$RUNNER_TEMP/forms"
-          ROUNDS=7 "$RUNNER_TEMP/forms" > "$out/forms.txt"
+          crystal build --release tools/scratch_small.cr -o "$RUNNER_TEMP/forms"
+          ROUNDS=7 "$RUNNER_TEMP/forms" > "$out/small.txt"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
