@@ -56,6 +56,93 @@ module SIMD::X86::AVX2
             : "volatile")
   end
 
+  # The loops of an elementwise kernel whose step is longer than one
+  # instruction, in one asm statement, shaped like `elementwise_loops`:
+  # `unroll` vectors a step (1, 2 or 4), then one, then a half (an XMM
+  # register) if that many elements remain, leaving `i` at the first element
+  # they did not cover. The caller defines `i`, `n`, `dest`, `left` and
+  # `right` (`left` again for one input).
+  #
+  # `body` works on one vector, with these names for its registers: `%A`
+  # holds `left`'s vector and, at the end, the result; `%B` holds `right`'s
+  # (`inputs` 2); `%T0` to `%T3` are scratch (`temps` of them); `%K0` and
+  # `%K1` are constants that `setup` puts in place once, before the loops.
+  # Each vector of a step gets its own registers, so the vectors' bodies are
+  # independent. Every step loads its inputs before it stores, so `dest` may
+  # be `left` or `right` itself.
+  macro stream_loops(type, lanes, inputs, body, setup = "", unroll = 4, temps = 0)
+    {% t = type.stringify %}
+    {% size = (t == "Int8" || t == "UInt8") ? 1 : ((t == "Int16" || t == "UInt16") ? 2 : ((t == "Int32" || t == "UInt32" || t == "Float32") ? 4 : 8)) %}
+    {% per = inputs + temps %}
+    {% if unroll * per > 14 %}
+      {% raise "stream_loops: #{unroll} vectors of #{per} registers do not fit beside two constants" %}
+    {% end %}
+    {% unless unroll == 1 || unroll == 2 || unroll == 4 %}
+      {% raise "stream_loops: unroll must be 1, 2 or 4" %}
+    {% end %}
+    {% steps = [] of StringLiteral %}
+    {% for width in ["ymm", "xmm"] %}
+      {% for s in 0...unroll %}
+        {% base = s * per %}
+        {% text = body.gsub(/%A/, "%" + width + base.stringify) %}
+        {% text = text.gsub(/%B/, "%" + width + (base + 1).stringify) %}
+        {% text = text.gsub(/%T0/, "%" + width + (base + inputs).stringify) %}
+        {% text = text.gsub(/%T1/, "%" + width + (base + inputs + 1).stringify) %}
+        {% text = text.gsub(/%T2/, "%" + width + (base + inputs + 2).stringify) %}
+        {% text = text.gsub(/%T3/, "%" + width + (base + inputs + 3).stringify) %}
+        {% text = text.gsub(/%K0/, "%" + width + "15").gsub(/%K1/, "%" + width + "14") %}
+        {% steps << text %}
+      {% end %}
+    {% end %}
+    {% prologue = setup.gsub(/%K0/, "%ymm15").gsub(/%K1/, "%ymm14") %}
+    lim4 = (n & ~{{lanes * 2 * unroll - 1}}).to_i64
+    lim1 = (n & ~{{lanes * 2 - 1}}).to_i64
+    limx = (n & ~{{lanes - 1}}).to_i64
+    asm("xorq $0, $0
+         {{prologue.id}}
+         cmpq $4, $0
+         jge 2f
+         1:
+         {% for s in 0...unroll %}
+           vmovdqu {{s * 32}}($2, $0, {{size}}), %ymm{{s * per}}
+           {% if inputs == 2 %}vmovdqu {{s * 32}}($3, $0, {{size}}), %ymm{{s * per + 1}}{% end %}
+         {% end %}
+         {% for s in 0...unroll %}
+           {{steps[s].id}}
+         {% end %}
+         {% for s in 0...unroll %}
+           vmovdqu %ymm{{s * per}}, {{s * 32}}($1, $0, {{size}})
+         {% end %}
+         addq $${{lanes * 2 * unroll}}, $0
+         cmpq $4, $0
+         jl 1b
+         2:
+         cmpq $5, $0
+         jge 3f
+         4:
+         vmovdqu ($2, $0, {{size}}), %ymm0
+         {% if inputs == 2 %}vmovdqu ($3, $0, {{size}}), %ymm1{% end %}
+         {{steps[0].id}}
+         vmovdqu %ymm0, ($1, $0, {{size}})
+         addq $${{lanes * 2}}, $0
+         cmpq $5, $0
+         jl 4b
+         3:
+         cmpq $6, $0
+         jge 5f
+         vmovdqu ($2, $0, {{size}}), %xmm0
+         {% if inputs == 2 %}vmovdqu ($3, $0, {{size}}), %xmm1{% end %}
+         {{steps[unroll].id}}
+         vmovdqu %xmm0, ($1, $0, {{size}})
+         addq $${{lanes}}, $0
+         5:
+         vzeroupper"
+            : "=&r"(i)
+            : "r"(dest), "r"(left), "r"(right), "r"(lim4), "r"(lim1), "r"(limx)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+            : "volatile")
+  end
+
   # Each kernel is a slice method, inlined where it is called, around one that
   # takes the three pointers and the length: four arguments in registers, where
   # three slices passed nine, some on the stack.

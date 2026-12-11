@@ -73,83 +73,61 @@ module SIMD::X86::SSE2
 end
 
 module SIMD::X86::AVX2
-  macro float_unary(name, type, lanes, suffix, sign_shift)
-    @[TargetFeature("+avx2")]
-    def self.{{name.id}}(dst : Slice({{type}}), src : Slice({{type}})) : Nil
-      d, s = dst.to_unsafe, src.to_unsafe
-      i = 0
-      while i <= dst.size - {{lanes * 2}}
-        {% if name.stringify == "sqrt" %}
-          asm("vmovupd ($1), %ymm0
-               vsqrt{{suffix.id}} %ymm0, %ymm0
-               vmovupd %ymm0, ($0)"
-               :: "r"(d + i), "r"(s + i)
-               : "ymm0", "memory" : "volatile")
-        {% else %}
-          asm("vmovdqu ($1), %ymm0
-               vpcmpeqd %ymm1, %ymm1, %ymm1
-               {% if name.stringify == "abs_bits" %}
-                 vpsrl{{sign_shift[0].id}} $${{sign_shift[1]}}, %ymm1, %ymm1
-                 vpand %ymm1, %ymm0, %ymm0
-               {% else %}
-                 vpsll{{sign_shift[0].id}} $${{sign_shift[2]}}, %ymm1, %ymm1
-                 vpxor %ymm1, %ymm0, %ymm0
-               {% end %}
-               vmovdqu %ymm0, ($0)"
-               :: "r"(d + i), "r"(s + i)
-               : "ymm0", "ymm1", "memory" : "volatile")
-        {% end %}
-        i += {{lanes * 2}}
-      end
-      asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      if i < dst.size
-        Scalar.{{name.id}}(dst[i, dst.size - i], src[i, dst.size - i])
-      end
-    end
-  end
-
-  {% for entry in [{Float32, 4, "ps", {"d", 1, 31}}, {Float64, 2, "pd", {"q", 1, 63}}] %}
+  # Each kernel is a slice method, inlined where it is called, around one that
+  # takes the pointers and the length (`stream_loops`, avx2/numeric.cr). The
+  # sign mask is built once, in `%K0`.
+  {% for entry in [{Float32, 4, "ps", "d", 31}, {Float64, 2, "pd", "q", 63}] %}
     {% type = entry[0] %}
     {% lanes = entry[1] %}
-    {% suffix = entry[2] %}
-    {% shift = entry[3] %}
-    float_unary abs_bits, {{type}}, {{lanes}}, {{suffix}}, {{shift}}
-    float_unary negate_bits, {{type}}, {{lanes}}, {{suffix}}, {{shift}}
-    float_unary sqrt, {{type}}, {{lanes}}, {{suffix}}, {{shift}}
-  {% end %}
-
-  macro float_copy_sign(type, lanes, shift_opcode, shift_count)
-    @[TargetFeature("+avx2")]
-    def self.copy_sign_bits(dst : Slice({{type}}), magnitude : Slice({{type}}), sign_source : Slice({{type}})) : Nil
-      d, m, s = dst.to_unsafe, magnitude.to_unsafe, sign_source.to_unsafe
-      i = 0
-      while i <= dst.size - {{lanes * 2}}
-        asm("vmovdqu ($1), %ymm0
-             vmovdqu ($2), %ymm1
-             vpcmpeqd %ymm2, %ymm2, %ymm2
-             {{shift_opcode.id}} $${{shift_count}}, %ymm2, %ymm2
-             vpxor %ymm0, %ymm1, %ymm1
-             vpand %ymm2, %ymm1, %ymm1
-             vpxor %ymm1, %ymm0, %ymm0
-             vmovdqu %ymm0, ($0)"
-             :: "r"(d + i), "r"(m + i), "r"(s + i)
-             : "ymm0", "ymm1", "ymm2", "memory" : "volatile")
-        i += {{lanes * 2}}
+    {% for op in [:abs_bits, :negate_bits, :sqrt] %}
+      @[AlwaysInline]
+      def self.{{op.id}}(dst : Slice({{type}}), src : Slice({{type}})) : Nil
+        {{op.id}}_avx2(dst.to_unsafe, src.to_unsafe, dst.size)
       end
-      asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      if i < dst.size
-        Scalar.copy_sign_bits(dst[i, dst.size - i], magnitude[i, dst.size - i], sign_source[i, dst.size - i])
+
+      @[TargetFeature("+avx2")]
+      def self.{{op.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), n : Int32) : Nil
+        i = 0_i64
+        right = left
+        {% if op == :abs_bits %}
+          stream_loops {{type}}, {{lanes}}, 1, "vand{{entry[2].id}} %K0, %A, %A",
+            setup: "vpcmpeqd %K0, %K0, %K0
+                    vpsrl{{entry[3].id}} $$1, %K0, %K0"
+        {% elsif op == :negate_bits %}
+          stream_loops {{type}}, {{lanes}}, 1, "vxor{{entry[2].id}} %K0, %A, %A",
+            setup: "vpcmpeqd %K0, %K0, %K0
+                    vpsll{{entry[3].id}} $${{entry[4]}}, %K0, %K0"
+        {% else %}
+          stream_loops {{type}}, {{lanes}}, 1, "vsqrt{{entry[2].id}} %A, %A"
+        {% end %}
+        Scalar.{{op.id}}(Slice.new(dest + i, (n - i).to_i32), Slice.new(left + i, (n - i).to_i32)) if i < n
+      end
+    {% end %}
+
+    @[AlwaysInline]
+    def self.copy_sign_bits(dst : Slice({{type}}), magnitude : Slice({{type}}), sign_source : Slice({{type}})) : Nil
+      copy_sign_bits_avx2(dst.to_unsafe, magnitude.to_unsafe, sign_source.to_unsafe, dst.size)
+    end
+
+    # The magnitude's bits with the sign bit of `right`: `a ^ ((a ^ b) & sign)`.
+    @[TargetFeature("+avx2")]
+    def self.copy_sign_bits_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+      i = 0_i64
+      stream_loops {{type}}, {{lanes}}, 2, "vxor{{entry[2].id}} %A, %B, %B
+                                             vand{{entry[2].id}} %K0, %B, %B
+                                             vxor{{entry[2].id}} %B, %A, %A",
+        setup: "vpcmpeqd %K0, %K0, %K0
+                vpsll{{entry[3].id}} $${{entry[4]}}, %K0, %K0"
+      if i < n
+        rest = (n - i).to_i32
+        Scalar.copy_sign_bits(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
       end
     end
-  end
-
-  float_copy_sign Float32, 4, vpslld, 31
-  float_copy_sign Float64, 2, vpsllq, 63
+  {% end %}
 end
 
 # Float32 SSE2 negate/copy-sign kernels initialize a mask once, then
-# process complete blocks in one bounded ASM loop. AVX2 and Float64 stay
-# unchanged because whole-loop experiments did not win consistently.
+# process complete blocks in one bounded ASM loop.
 module SIMD::X86::SSE2
   {% for op in [:negate_bits] %}
     def self.{{op.id}}(dst : Slice(Float32), src : Slice(Float32)) : Nil
