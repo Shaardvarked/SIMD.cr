@@ -16,6 +16,7 @@ module SIMD::X86::Norm
          xorpd %xmm3, %xmm3
          xorpd %xmm4, %xmm4
          xorpd %xmm5, %xmm5
+         .p2align 5
          4:
          movsd ($1, $0, 4), %xmm1
          cvtps2pd %xmm1, %xmm1
@@ -37,6 +38,7 @@ module SIMD::X86::Norm
          addpd %xmm3, %xmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          movsd ($1, $0, 4), %xmm1
@@ -74,6 +76,7 @@ module SIMD::X86::Norm
          xorpd %xmm7, %xmm7
          xorpd %xmm8, %xmm8
          xorpd %xmm9, %xmm9
+         .p2align 5
          4:
          movupd ($1, $0, 8), %xmm1
          addpd %xmm1, %xmm0
@@ -103,6 +106,7 @@ module SIMD::X86::Norm
          addpd %xmm3, %xmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          movupd ($1, $0, 8), %xmm1
@@ -135,6 +139,7 @@ module SIMD::X86::Norm
          xorpd %xmm3, %xmm3
          xorpd %xmm4, %xmm4
          xorpd %xmm5, %xmm5
+         .p2align 5
          4:
          movsd ($1, $0, 4), %xmm1
          cvtps2pd %xmm1, %xmm1
@@ -160,6 +165,7 @@ module SIMD::X86::Norm
          addpd %xmm3, %xmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          movsd ($1, $0, 4), %xmm1
@@ -198,6 +204,7 @@ module SIMD::X86::Norm
          xorpd %xmm7, %xmm7
          xorpd %xmm8, %xmm8
          xorpd %xmm9, %xmm9
+         .p2align 5
          4:
          movupd ($1, $0, 8), %xmm1
          mulpd %xmm1, %xmm1
@@ -235,6 +242,7 @@ module SIMD::X86::Norm
          addpd %xmm3, %xmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          movupd ($1, $0, 8), %xmm1
@@ -272,6 +280,7 @@ module SIMD::X86::Norm
          xorpd %xmm3, %xmm3
          xorpd %xmm4, %xmm4
          xorpd %xmm5, %xmm5
+         .p2align 5
          4:
          movsd ($1, $0, 4), %xmm1
          cvtps2pd %xmm1, %xmm1
@@ -301,6 +310,7 @@ module SIMD::X86::Norm
          addpd %xmm3, %xmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          movsd ($1, $0, 4), %xmm1
@@ -344,6 +354,7 @@ module SIMD::X86::Norm
          xorpd %xmm7, %xmm7
          xorpd %xmm8, %xmm8
          xorpd %xmm9, %xmm9
+         .p2align 5
          4:
          movupd ($1, $0, 8), %xmm1
          subpd %xmm2, %xmm1
@@ -389,6 +400,7 @@ module SIMD::X86::Norm
          addpd %xmm3, %xmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          movupd ($1, $0, 8), %xmm1

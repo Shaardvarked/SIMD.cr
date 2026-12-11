@@ -21,6 +21,7 @@ module SIMD::X86::Norm
          vxorpd %xmm3, %xmm3, %xmm3
          vxorpd %xmm4, %xmm4, %xmm4
          vxorpd %xmm5, %xmm5, %xmm5
+         .p2align 5
          4:
          vmovups ($1, $0, 4), %ymm1
          vcvtps2pd %ymm1, %zmm1
@@ -42,6 +43,7 @@ module SIMD::X86::Norm
          vaddpd %zmm3, %zmm0, %zmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          vmovups ($1, $0, 4), %ymm1
@@ -88,6 +90,7 @@ module SIMD::X86::Norm
          vxorpd %xmm7, %xmm7, %xmm7
          vxorpd %xmm8, %xmm8, %xmm8
          vxorpd %xmm9, %xmm9, %xmm9
+         .p2align 5
          4:
          vaddpd ($1, $0, 8), %zmm0, %zmm0
          vaddpd 64($1, $0, 8), %zmm3, %zmm3
@@ -109,6 +112,7 @@ module SIMD::X86::Norm
          vaddpd %zmm3, %zmm0, %zmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          vaddpd ($1, $0, 8), %zmm0, %zmm0
@@ -149,6 +153,7 @@ module SIMD::X86::Norm
          vxorpd %xmm3, %xmm3, %xmm3
          vxorpd %xmm4, %xmm4, %xmm4
          vxorpd %xmm5, %xmm5, %xmm5
+         .p2align 5
          4:
          vmovups ($1, $0, 4), %ymm1
          vcvtps2pd %ymm1, %zmm1
@@ -170,6 +175,7 @@ module SIMD::X86::Norm
          vaddpd %zmm3, %zmm0, %zmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          vmovups ($1, $0, 4), %ymm1
@@ -216,6 +222,7 @@ module SIMD::X86::Norm
          vxorpd %xmm7, %xmm7, %xmm7
          vxorpd %xmm8, %xmm8, %xmm8
          vxorpd %xmm9, %xmm9, %xmm9
+         .p2align 5
          4:
          vmovupd ($1, $0, 8), %zmm1
          vfmadd231pd %zmm1, %zmm1, %zmm0
@@ -245,6 +252,7 @@ module SIMD::X86::Norm
          vaddpd %zmm3, %zmm0, %zmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          vmovupd ($1, $0, 8), %zmm1
@@ -289,6 +297,7 @@ module SIMD::X86::Norm
          vxorpd %xmm3, %xmm3, %xmm3
          vxorpd %xmm4, %xmm4, %xmm4
          vxorpd %xmm5, %xmm5, %xmm5
+         .p2align 5
          4:
          vmovups ($1, $0, 4), %ymm1
          vcvtps2pd %ymm1, %zmm1
@@ -314,6 +323,7 @@ module SIMD::X86::Norm
          vaddpd %zmm3, %zmm0, %zmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          vmovups ($1, $0, 4), %ymm1
@@ -364,6 +374,7 @@ module SIMD::X86::Norm
          vxorpd %xmm7, %xmm7, %xmm7
          vxorpd %xmm8, %xmm8, %xmm8
          vxorpd %xmm9, %xmm9, %xmm9
+         .p2align 5
          4:
          vmovupd ($1, $0, 8), %zmm1
          vsubpd %zmm2, %zmm1, %zmm1
@@ -401,6 +412,7 @@ module SIMD::X86::Norm
          vaddpd %zmm3, %zmm0, %zmm0
          cmpq $2, $0
          jge 2f
+         .p2align 5
          3:
          1:
          vmovupd ($1, $0, 8), %zmm1

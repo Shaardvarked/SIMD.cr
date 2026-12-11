@@ -1,6 +1,6 @@
 name: Benchmarks on x86-64 runners
 # Scratch (bench/ branch only): tools/bench_norm.cr built at main and at
-# this branch, run in turn on each runner.
+# 2b37a54 and at this branch (its loops aligned to 32 bytes), run in turn.
 on:
   push:
     branches: ['bench/**']
@@ -36,7 +36,9 @@ jobs:
         run: |
           git worktree add "$RUNNER_TEMP/base" origin/main
           (cd "$RUNNER_TEMP/base" && crystal build --release tools/bench_norm.cr -o "$RUNNER_TEMP/b-base")
-          crystal build --release tools/bench_norm.cr -o "$RUNNER_TEMP/b-new"
+          git worktree add "$RUNNER_TEMP/new" 2b37a54
+          (cd "$RUNNER_TEMP/new" && crystal build --release tools/bench_norm.cr -o "$RUNNER_TEMP/b-new")
+          crystal build --release tools/bench_norm.cr -o "$RUNNER_TEMP/b-new2"
       - name: Run in turn
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
@@ -45,6 +47,7 @@ jobs:
           for r in 1 2 3 4 5; do
             "$RUNNER_TEMP/b-base" > "$out/base$r.txt"
             "$RUNNER_TEMP/b-new" > "$out/new$r.txt"
+            "$RUNNER_TEMP/b-new2" > "$out/aligned$r.txt"
           done
       - name: Summary
         if: always()
