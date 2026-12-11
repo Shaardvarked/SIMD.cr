@@ -2668,6 +2668,72 @@ no weight or bias, best of five samples):
   and moved no server cell at 8 elements by more than 0.02, so the loops
   keep their places.
 
+## x86-64 VNNI byte dots: eight accumulators (`tools/bench_quant_dot.cr`)
+
+`SIMD::Quant.dot_u8_i8` and `dot_i8_i8` run `vpdpbusd` where the CPU has
+AVX-512 VNNI or AVX-VNNI. Those kernels kept two accumulators (`dot_i8_i8`
+two for the products and two for the sums of `b` that correct for signed
+`a`), so each `vpdpbusd` waited for the one before it into the same
+register. From a floor in bytes they now also run a loop into eight
+(`dot_i8_i8` four of each), added into the kernel's own before its loop
+finishes the rest. The floors are 2,048 bytes for AVX-512 VNNI, 768 for
+AVX-VNNI's `dot_u8_i8` and 512 for AVX-VNNI's `dot_i8_i8`. As in the norm
+kernels, the loop sits inside the asm behind a length the kernel sets from
+the floor, so shorter inputs run the old loop after one test.
+
+**The kernels alone.** A scratch tool on a `bench/` branch timed each kernel
+against copies with more accumulators in one process, called back to back,
+after checking that they agree; the copies ran the loop from one step. Two
+runs took 16 runners; those with VNNI were Zen 4 (EPYC 9V74) twice, Zen 5
+(EPYC 9V45) three times and Granite Rapids (Xeon 6975P-C) twice. Each cell
+is the old time over the new, lowest to highest over the lengths from the
+floor to 65,536 bytes and the CPU's runs; blank where the CPU lacks
+AVX-VNNI:
+
+| kernel | accumulators | floor (bytes) | Zen 4 | Zen 5 | Granite Rapids |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `dot_u8_i8`, AVX-512 VNNI | 8 | 2,048 | 0.99-1.02 | 0.98-1.48 | 1.02-2.12 |
+| `dot_i8_i8`, AVX-512 VNNI | 4 + 4 | 2,048 | 0.98-1.05 | 0.98-1.54 | 0.99-1.49 |
+| `dot_u8_i8`, AVX-VNNI | 8 | 768 |  | 0.99-1.76 | 1.25-2.85 |
+| `dot_i8_i8`, AVX-VNNI | 4 + 4 | 512 |  | 1.06-1.67 | 1.12-1.80 |
+
+- **At 65,536 bytes** the AVX-512 VNNI copies read 0.98-1.06 and the
+  AVX-VNNI ones 1.44-1.67.
+- **Below the floors** the copies read 0.84-1.14 on these CPUs, so the
+  kernels keep their old loop there.
+
+**End to end.** `tools/bench_quant_dot.cr` was built at the parent commit
+and at this one, and each runner ran the two in turn five times, under
+`Auto` and under `BACKEND=AVX2` (AVX-VNNI where the CPU has it). One run
+took eight runners: Zen 4 twice, Granite Rapids (Xeon 6975P-C) twice,
+Emerald Rapids (Xeon Platinum 8573C) once and Zen 3 three times. Each cell
+is the lowest to the highest median, over the runners with the
+instructions, of the old time per call over the new: the five with
+AVX-512 VNNI under `Auto`, the three with AVX-VNNI under `AVX2`:
+
+| bytes | `dot_u8_i8`, `Auto` | `dot_i8_i8`, `Auto` | `dot_u8_i8`, `AVX2` | `dot_i8_i8`, `AVX2` |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 0.91-0.96 | 0.90-0.96 | 0.95-0.97 | 0.96-1.01 |
+| 128 | 0.96-1.00 | 0.91-0.97 | 0.96-0.97 | 0.95-0.99 |
+| 256 | 0.93-1.00 | 0.89-1.04 | 0.93-0.96 | 0.94-0.98 |
+| 512 | 0.93-1.00 | 0.90-1.00 | 0.94-1.01 | 0.99-1.02 |
+| 768 | 0.97-1.00 | 0.93-1.01 | 1.06-1.16 | 1.02-1.04 |
+| 1,024 | 0.97-1.05 | 0.96-0.99 | 1.00-1.25 | 1.15-1.19 |
+| 2,048 | 0.99-1.27 | 0.99-1.22 | 1.45-1.53 | 1.34-1.38 |
+| 4,096 | 0.99-1.59 | 0.99-1.30 | 1.95-1.97 | 1.47-1.61 |
+| 8,192 | 1.01-1.79 | 0.98-1.49 | 2.34-2.51 | 1.62-1.79 |
+| 16,384 | 1.00-2.22 | 1.00-1.65 | 2.70-2.88 | 1.70-1.85 |
+| 65,536 | 0.97-1.10 | 0.99-1.05 | 1.53-1.56 | 1.51-1.52 |
+| 262,144 | 0.99-1.12 | 0.98-1.04 | 1.56-1.60 | 1.52-1.53 |
+
+- **From the floors:** under `Auto`, Granite Rapids and Emerald Rapids
+  1.10-2.22x at 2,048-16,384 bytes and Zen 4 0.98-1.01; from 65,536 bytes
+  0.97-1.12. Under `AVX2`, `dot_u8_i8` 1.00-2.88x from 768 bytes and
+  `dot_i8_i8` 0.99-1.85x from 512, 1.51-1.60x from 65,536.
+- **Below the floors:** 0.89-1.05. The runs whose kernels did not change
+  (Zen 3 under both, Zen 4 under `AVX2`, which has no AVX-VNNI) read
+  0.93-1.03, and 0.96-1.04 in 182 of their 192 cells.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2
