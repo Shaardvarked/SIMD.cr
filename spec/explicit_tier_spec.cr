@@ -1607,8 +1607,10 @@ private def byte_search_packed_rows : Array(ExplicitTier::OpRow)
     end,
     byte_search_row("SIMD.bit_not", bytes) { |n, backend| SIMD.mask_not_packed(Bytes.new(n), TRACK1_BYTES[0, n], 8 * n, backend: backend); nil },
   ]
+  # The packed masks run the UInt8 bitwise operations, so and, or and xor
+  # take their AVX-512 rung (src/simd/backends/x86/avx512/numeric.cr).
   {% for pair in [{"mask_and_packed", "bit_and"}, {"mask_or_packed", "bit_or"}, {"mask_xor_packed", "bit_xor"}, {"mask_andnot_packed", "bit_andnot"}] %}
-    rows << byte_search_row("SIMD.{{pair[1].id}}", bytes) do |n, backend|
+    rows << byte_search_row("SIMD.{{pair[1].id}}", {% if pair[1] == "bit_andnot" %}bytes{% else %}byte_search_rungs(16, avx512: 256, avx512_auto: SIMD::CPU.avx_vnni?){% end %}) do |n, backend|
       SIMD.{{pair[0].id}}(Bytes.new(n), TRACK1_BYTES[0, n], TRACK1_BYTES[1024, n], 8 * n, backend: backend)
       nil
     end
