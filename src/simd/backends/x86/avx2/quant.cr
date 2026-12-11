@@ -10,9 +10,45 @@ module SIMD::X86::Quant
     out_val = 0_i32
     out_ptr = pointerof(out_val)
     idx = 0_i64
+    wide = len >= VNNI_YMM_U8_WIDE_MIN ? (len & ~255).to_i64 : 0_i64
     asm("xorq $0, $0
          vpxor %ymm0, %ymm0, %ymm0
          vpxor %ymm1, %ymm1, %ymm1
+         cmpq $6, $0
+         jge 5f
+         vpxor %ymm6, %ymm6, %ymm6
+         vpxor %ymm7, %ymm7, %ymm7
+         vpxor %ymm8, %ymm8, %ymm8
+         vpxor %ymm9, %ymm9, %ymm9
+         vpxor %ymm10, %ymm10, %ymm10
+         vpxor %ymm11, %ymm11, %ymm11
+         6:
+         vmovdqu ($1, $0, 1), %ymm2
+         vmovdqu 32($1, $0, 1), %ymm3
+         {vex} vpdpbusd ($2, $0, 1), %ymm2, %ymm0
+         {vex} vpdpbusd 32($2, $0, 1), %ymm3, %ymm1
+         vmovdqu 64($1, $0, 1), %ymm2
+         vmovdqu 96($1, $0, 1), %ymm3
+         {vex} vpdpbusd 64($2, $0, 1), %ymm2, %ymm6
+         {vex} vpdpbusd 96($2, $0, 1), %ymm3, %ymm7
+         vmovdqu 128($1, $0, 1), %ymm2
+         vmovdqu 160($1, $0, 1), %ymm3
+         {vex} vpdpbusd 128($2, $0, 1), %ymm2, %ymm8
+         {vex} vpdpbusd 160($2, $0, 1), %ymm3, %ymm9
+         vmovdqu 192($1, $0, 1), %ymm2
+         vmovdqu 224($1, $0, 1), %ymm3
+         {vex} vpdpbusd 192($2, $0, 1), %ymm2, %ymm10
+         {vex} vpdpbusd 224($2, $0, 1), %ymm3, %ymm11
+         addq $$256, $0
+         cmpq $6, $0
+         jl 6b
+         vpaddd %ymm6, %ymm0, %ymm0
+         vpaddd %ymm7, %ymm1, %ymm1
+         vpaddd %ymm8, %ymm0, %ymm0
+         vpaddd %ymm9, %ymm1, %ymm1
+         vpaddd %ymm10, %ymm0, %ymm0
+         vpaddd %ymm11, %ymm1, %ymm1
+         5:
          cmpq $3, $0
          jge 2f
          1:
@@ -39,7 +75,7 @@ module SIMD::X86::Quant
          vmovd %xmm0, ($5)
          vzeroupper"
             : "=&r"(idx)
-            : "r"(a), "r"(b), "r"(vec_limit64), "r"(vec_limit32), "r"(out_ptr)
+            : "r"(a), "r"(b), "r"(vec_limit64), "r"(vec_limit32), "r"(out_ptr), "r"(wide)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     {out_val, vec_limit32.to_i32}
   end
@@ -102,12 +138,48 @@ module SIMD::X86::Quant
     out_val = 0_i32
     out_ptr = pointerof(out_val)
     idx = 0_i64
+    wide = len >= VNNI_YMM_I8_WIDE_MIN ? (len & ~127).to_i64 : 0_i64
     asm("xorq $0, $0
          vpbroadcastd ($6), %ymm7
          vpxor %ymm0, %ymm0, %ymm0
          vpxor %ymm1, %ymm1, %ymm1
          vpxor %ymm2, %ymm2, %ymm2
          vpxor %ymm3, %ymm3, %ymm3
+         cmpq $7, $0
+         jge 5f
+         vpxor %ymm6, %ymm6, %ymm6
+         vpxor %ymm8, %ymm8, %ymm8
+         vpxor %ymm9, %ymm9, %ymm9
+         vpxor %ymm10, %ymm10, %ymm10
+         6:
+         vmovdqu ($1, $0, 1), %ymm4
+         vmovdqu ($2, $0, 1), %ymm5
+         vpxor %ymm7, %ymm4, %ymm4
+         {vex} vpdpbusd %ymm5, %ymm4, %ymm0
+         {vex} vpdpbusd %ymm5, %ymm7, %ymm2
+         vmovdqu 32($1, $0, 1), %ymm4
+         vmovdqu 32($2, $0, 1), %ymm5
+         vpxor %ymm7, %ymm4, %ymm4
+         {vex} vpdpbusd %ymm5, %ymm4, %ymm1
+         {vex} vpdpbusd %ymm5, %ymm7, %ymm3
+         vmovdqu 64($1, $0, 1), %ymm4
+         vmovdqu 64($2, $0, 1), %ymm5
+         vpxor %ymm7, %ymm4, %ymm4
+         {vex} vpdpbusd %ymm5, %ymm4, %ymm6
+         {vex} vpdpbusd %ymm5, %ymm7, %ymm8
+         vmovdqu 96($1, $0, 1), %ymm4
+         vmovdqu 96($2, $0, 1), %ymm5
+         vpxor %ymm7, %ymm4, %ymm4
+         {vex} vpdpbusd %ymm5, %ymm4, %ymm9
+         {vex} vpdpbusd %ymm5, %ymm7, %ymm10
+         addq $$128, $0
+         cmpq $7, $0
+         jl 6b
+         vpaddd %ymm6, %ymm0, %ymm0
+         vpaddd %ymm8, %ymm2, %ymm2
+         vpaddd %ymm9, %ymm1, %ymm1
+         vpaddd %ymm10, %ymm3, %ymm3
+         5:
          cmpq $3, $0
          jge 2f
          1:
@@ -145,7 +217,7 @@ module SIMD::X86::Quant
          vmovd %xmm0, ($5)
          vzeroupper"
             : "=&r"(idx)
-            : "r"(a), "r"(b), "r"(vec_limit64), "r"(vec_limit32), "r"(out_ptr), "r"(bias_ptr)
+            : "r"(a), "r"(b), "r"(vec_limit64), "r"(vec_limit32), "r"(out_ptr), "r"(bias_ptr), "r"(wide)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     {out_val, vec_limit32.to_i32}
   end
