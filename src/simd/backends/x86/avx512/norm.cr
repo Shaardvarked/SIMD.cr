@@ -13,8 +13,36 @@ module SIMD::X86::Norm
     out_val = 0.0_f64
     out_ptr = pointerof(out_val)
     idx = 0_i64
+    wide = len >= NORM_AVX512_WIDE_MIN ? (len & ~31).to_i64 : 0_i64
     asm("xorq $0, $0
          vxorpd %zmm0, %zmm0, %zmm0
+         testq $4, $4
+         jz 3f
+         vxorpd %xmm3, %xmm3, %xmm3
+         vxorpd %xmm4, %xmm4, %xmm4
+         vxorpd %xmm5, %xmm5, %xmm5
+         4:
+         vmovups ($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vaddpd %zmm1, %zmm0, %zmm0
+         vmovups 32($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vaddpd %zmm1, %zmm3, %zmm3
+         vmovups 64($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vaddpd %zmm1, %zmm4, %zmm4
+         vmovups 96($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vaddpd %zmm1, %zmm5, %zmm5
+         addq $$32, $0
+         cmpq $4, $0
+         jl 4b
+         vaddpd %zmm4, %zmm0, %zmm0
+         vaddpd %zmm5, %zmm3, %zmm3
+         vaddpd %zmm3, %zmm0, %zmm0
+         cmpq $2, $0
+         jge 2f
+         3:
          1:
          vmovups ($1, $0, 4), %ymm1
          vcvtps2pd %ymm1, %zmm1
@@ -22,6 +50,7 @@ module SIMD::X86::Norm
          addq $$8, $0
          cmpq $2, $0
          jl 1b
+         2:
          vextractf64x4 $$1, %zmm0, %ymm1
          vaddpd %ymm1, %ymm0, %ymm0
          vextractf128 $$1, %ymm0, %xmm1
@@ -31,7 +60,7 @@ module SIMD::X86::Norm
          vmovsd %xmm0, ($3)
          vzeroupper"
             : "=&r"(idx)
-            : "r"(src), "r"(vec_limit), "r"(out_ptr)
+            : "r"(src), "r"(vec_limit), "r"(out_ptr), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     out_val
   end
@@ -47,13 +76,46 @@ module SIMD::X86::Norm
     out_val = 0.0_f64
     out_ptr = pointerof(out_val)
     idx = 0_i64
+    wide = len >= NORM_AVX512_WIDE_MIN ? (len & ~63).to_i64 : 0_i64
     asm("xorq $0, $0
          vxorpd %zmm0, %zmm0, %zmm0
+         testq $4, $4
+         jz 3f
+         vxorpd %xmm3, %xmm3, %xmm3
+         vxorpd %xmm4, %xmm4, %xmm4
+         vxorpd %xmm5, %xmm5, %xmm5
+         vxorpd %xmm6, %xmm6, %xmm6
+         vxorpd %xmm7, %xmm7, %xmm7
+         vxorpd %xmm8, %xmm8, %xmm8
+         vxorpd %xmm9, %xmm9, %xmm9
+         4:
+         vaddpd ($1, $0, 8), %zmm0, %zmm0
+         vaddpd 64($1, $0, 8), %zmm3, %zmm3
+         vaddpd 128($1, $0, 8), %zmm4, %zmm4
+         vaddpd 192($1, $0, 8), %zmm5, %zmm5
+         vaddpd 256($1, $0, 8), %zmm6, %zmm6
+         vaddpd 320($1, $0, 8), %zmm7, %zmm7
+         vaddpd 384($1, $0, 8), %zmm8, %zmm8
+         vaddpd 448($1, $0, 8), %zmm9, %zmm9
+         addq $$64, $0
+         cmpq $4, $0
+         jl 4b
+         vaddpd %zmm6, %zmm0, %zmm0
+         vaddpd %zmm7, %zmm3, %zmm3
+         vaddpd %zmm8, %zmm4, %zmm4
+         vaddpd %zmm9, %zmm5, %zmm5
+         vaddpd %zmm4, %zmm0, %zmm0
+         vaddpd %zmm5, %zmm3, %zmm3
+         vaddpd %zmm3, %zmm0, %zmm0
+         cmpq $2, $0
+         jge 2f
+         3:
          1:
          vaddpd ($1, $0, 8), %zmm0, %zmm0
          addq $$8, $0
          cmpq $2, $0
          jl 1b
+         2:
          vextractf64x4 $$1, %zmm0, %ymm1
          vaddpd %ymm1, %ymm0, %ymm0
          vextractf128 $$1, %ymm0, %xmm1
@@ -63,7 +125,7 @@ module SIMD::X86::Norm
          vmovsd %xmm0, ($3)
          vzeroupper"
             : "=&r"(idx)
-            : "r"(src), "r"(vec_limit), "r"(out_ptr)
+            : "r"(src), "r"(vec_limit), "r"(out_ptr), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     out_val
   end
@@ -79,8 +141,36 @@ module SIMD::X86::Norm
     out_val = 0.0_f64
     out_ptr = pointerof(out_val)
     idx = 0_i64
+    wide = len >= NORM_AVX512_WIDE_MIN ? (len & ~31).to_i64 : 0_i64
     asm("xorq $0, $0
          vxorpd %zmm0, %zmm0, %zmm0
+         testq $4, $4
+         jz 3f
+         vxorpd %xmm3, %xmm3, %xmm3
+         vxorpd %xmm4, %xmm4, %xmm4
+         vxorpd %xmm5, %xmm5, %xmm5
+         4:
+         vmovups ($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm0
+         vmovups 32($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm3
+         vmovups 64($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm4
+         vmovups 96($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm5
+         addq $$32, $0
+         cmpq $4, $0
+         jl 4b
+         vaddpd %zmm4, %zmm0, %zmm0
+         vaddpd %zmm5, %zmm3, %zmm3
+         vaddpd %zmm3, %zmm0, %zmm0
+         cmpq $2, $0
+         jge 2f
+         3:
          1:
          vmovups ($1, $0, 4), %ymm1
          vcvtps2pd %ymm1, %zmm1
@@ -88,6 +178,7 @@ module SIMD::X86::Norm
          addq $$8, $0
          cmpq $2, $0
          jl 1b
+         2:
          vextractf64x4 $$1, %zmm0, %ymm1
          vaddpd %ymm1, %ymm0, %ymm0
          vextractf128 $$1, %ymm0, %xmm1
@@ -97,7 +188,7 @@ module SIMD::X86::Norm
          vmovsd %xmm0, ($3)
          vzeroupper"
             : "=&r"(idx)
-            : "r"(src), "r"(vec_limit), "r"(out_ptr)
+            : "r"(src), "r"(vec_limit), "r"(out_ptr), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     out_val
   end
@@ -113,14 +204,55 @@ module SIMD::X86::Norm
     out_val = 0.0_f64
     out_ptr = pointerof(out_val)
     idx = 0_i64
+    wide = len >= NORM_AVX512_WIDE_MIN ? (len & ~63).to_i64 : 0_i64
     asm("xorq $0, $0
          vxorpd %zmm0, %zmm0, %zmm0
+         testq $4, $4
+         jz 3f
+         vxorpd %xmm3, %xmm3, %xmm3
+         vxorpd %xmm4, %xmm4, %xmm4
+         vxorpd %xmm5, %xmm5, %xmm5
+         vxorpd %xmm6, %xmm6, %xmm6
+         vxorpd %xmm7, %xmm7, %xmm7
+         vxorpd %xmm8, %xmm8, %xmm8
+         vxorpd %xmm9, %xmm9, %xmm9
+         4:
+         vmovupd ($1, $0, 8), %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm0
+         vmovupd 64($1, $0, 8), %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm3
+         vmovupd 128($1, $0, 8), %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm4
+         vmovupd 192($1, $0, 8), %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm5
+         vmovupd 256($1, $0, 8), %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm6
+         vmovupd 320($1, $0, 8), %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm7
+         vmovupd 384($1, $0, 8), %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm8
+         vmovupd 448($1, $0, 8), %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm9
+         addq $$64, $0
+         cmpq $4, $0
+         jl 4b
+         vaddpd %zmm6, %zmm0, %zmm0
+         vaddpd %zmm7, %zmm3, %zmm3
+         vaddpd %zmm8, %zmm4, %zmm4
+         vaddpd %zmm9, %zmm5, %zmm5
+         vaddpd %zmm4, %zmm0, %zmm0
+         vaddpd %zmm5, %zmm3, %zmm3
+         vaddpd %zmm3, %zmm0, %zmm0
+         cmpq $2, $0
+         jge 2f
+         3:
          1:
          vmovupd ($1, $0, 8), %zmm1
          vfmadd231pd %zmm1, %zmm1, %zmm0
          addq $$8, $0
          cmpq $2, $0
          jl 1b
+         2:
          vextractf64x4 $$1, %zmm0, %ymm1
          vaddpd %ymm1, %ymm0, %ymm0
          vextractf128 $$1, %ymm0, %xmm1
@@ -130,7 +262,7 @@ module SIMD::X86::Norm
          vmovsd %xmm0, ($3)
          vzeroupper"
             : "=&r"(idx)
-            : "r"(src), "r"(vec_limit), "r"(out_ptr)
+            : "r"(src), "r"(vec_limit), "r"(out_ptr), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     out_val
   end
@@ -148,9 +280,41 @@ module SIMD::X86::Norm
     out_val = 0.0_f64
     out_ptr = pointerof(out_val)
     idx = 0_i64
+    wide = len >= NORM_AVX512_WIDE_MIN ? (len & ~31).to_i64 : 0_i64
     asm("xorq $0, $0
          vxorpd %zmm0, %zmm0, %zmm0
          vbroadcastsd ($3), %zmm2
+         testq $5, $5
+         jz 3f
+         vxorpd %xmm3, %xmm3, %xmm3
+         vxorpd %xmm4, %xmm4, %xmm4
+         vxorpd %xmm5, %xmm5, %xmm5
+         4:
+         vmovups ($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm0
+         vmovups 32($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm3
+         vmovups 64($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm4
+         vmovups 96($1, $0, 4), %ymm1
+         vcvtps2pd %ymm1, %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm5
+         addq $$32, $0
+         cmpq $5, $0
+         jl 4b
+         vaddpd %zmm4, %zmm0, %zmm0
+         vaddpd %zmm5, %zmm3, %zmm3
+         vaddpd %zmm3, %zmm0, %zmm0
+         cmpq $2, $0
+         jge 2f
+         3:
          1:
          vmovups ($1, $0, 4), %ymm1
          vcvtps2pd %ymm1, %zmm1
@@ -159,6 +323,7 @@ module SIMD::X86::Norm
          addq $$8, $0
          cmpq $2, $0
          jl 1b
+         2:
          vextractf64x4 $$1, %zmm0, %ymm1
          vaddpd %ymm1, %ymm0, %ymm0
          vextractf128 $$1, %ymm0, %xmm1
@@ -168,7 +333,7 @@ module SIMD::X86::Norm
          vmovsd %xmm0, ($4)
          vzeroupper"
             : "=&r"(idx)
-            : "r"(src), "r"(vec_limit), "r"(m_ptr), "r"(out_ptr)
+            : "r"(src), "r"(vec_limit), "r"(m_ptr), "r"(out_ptr), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     out_val
   end
@@ -186,9 +351,57 @@ module SIMD::X86::Norm
     out_val = 0.0_f64
     out_ptr = pointerof(out_val)
     idx = 0_i64
+    wide = len >= NORM_AVX512_WIDE_MIN ? (len & ~63).to_i64 : 0_i64
     asm("xorq $0, $0
          vxorpd %zmm0, %zmm0, %zmm0
          vbroadcastsd ($3), %zmm2
+         testq $5, $5
+         jz 3f
+         vxorpd %xmm3, %xmm3, %xmm3
+         vxorpd %xmm4, %xmm4, %xmm4
+         vxorpd %xmm5, %xmm5, %xmm5
+         vxorpd %xmm6, %xmm6, %xmm6
+         vxorpd %xmm7, %xmm7, %xmm7
+         vxorpd %xmm8, %xmm8, %xmm8
+         vxorpd %xmm9, %xmm9, %xmm9
+         4:
+         vmovupd ($1, $0, 8), %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm0
+         vmovupd 64($1, $0, 8), %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm3
+         vmovupd 128($1, $0, 8), %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm4
+         vmovupd 192($1, $0, 8), %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm5
+         vmovupd 256($1, $0, 8), %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm6
+         vmovupd 320($1, $0, 8), %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm7
+         vmovupd 384($1, $0, 8), %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm8
+         vmovupd 448($1, $0, 8), %zmm1
+         vsubpd %zmm2, %zmm1, %zmm1
+         vfmadd231pd %zmm1, %zmm1, %zmm9
+         addq $$64, $0
+         cmpq $5, $0
+         jl 4b
+         vaddpd %zmm6, %zmm0, %zmm0
+         vaddpd %zmm7, %zmm3, %zmm3
+         vaddpd %zmm8, %zmm4, %zmm4
+         vaddpd %zmm9, %zmm5, %zmm5
+         vaddpd %zmm4, %zmm0, %zmm0
+         vaddpd %zmm5, %zmm3, %zmm3
+         vaddpd %zmm3, %zmm0, %zmm0
+         cmpq $2, $0
+         jge 2f
+         3:
          1:
          vmovupd ($1, $0, 8), %zmm1
          vsubpd %zmm2, %zmm1, %zmm1
@@ -196,6 +409,7 @@ module SIMD::X86::Norm
          addq $$8, $0
          cmpq $2, $0
          jl 1b
+         2:
          vextractf64x4 $$1, %zmm0, %ymm1
          vaddpd %ymm1, %ymm0, %ymm0
          vextractf128 $$1, %ymm0, %xmm1
@@ -205,7 +419,7 @@ module SIMD::X86::Norm
          vmovsd %xmm0, ($4)
          vzeroupper"
             : "=&r"(idx)
-            : "r"(src), "r"(vec_limit), "r"(m_ptr), "r"(out_ptr)
+            : "r"(src), "r"(vec_limit), "r"(m_ptr), "r"(out_ptr), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     out_val
   end
