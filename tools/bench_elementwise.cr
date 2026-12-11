@@ -46,11 +46,12 @@ module ElementwiseBench
     abort "#{name} at #{n} disagrees with the scalar loop" unless ok
   end
 
-  # One method per operation, so each keeps its own slice types.
-  macro binary(name, type, conv, call, expect)
+  # One method per operation, so each keeps its own slice types. `b_input`
+  # replaces `b`'s values, as a function of `i`.
+  macro binary(name, type, conv, call, expect, b_input = nil)
     def self.{{name.id}}(n : Int32) : Float64
       a = Slice({{type}}).new(n) { |i| (i &* 37 &+ 11).{{conv.id}} }
-      b = Slice({{type}}).new(n) { |i| (i &* 91 &+ 200).{{conv.id}} }
+      b = Slice({{type}}).new(n) { |i| ({% if b_input %}{{b_input}}{% else %}i &* 91 &+ 200{% end %}).{{conv.id}} }
       d = Slice({{type}}).new(n + OFFSET)[OFFSET, n]
       SIMD.{{call.id}}(d, a, b, backend: BACKEND)
       check({{name.stringify}}, n, (0...n).all? { |i| same?(d[i], ({{expect}})) })
@@ -58,10 +59,11 @@ module ElementwiseBench
     end
   end
 
-  # `call` takes `d` and `a`, then `args`.
-  macro unary(name, type, conv, call, expect, args = nil)
+  # `call` takes `d` and `a`, then `args`. `a`'s first 14 values are
+  # negative unless `input` replaces them.
+  macro unary(name, type, conv, call, expect, args = nil, input = nil)
     def self.{{name.id}}(n : Int32) : Float64
-      a = Slice({{type}}).new(n) { |i| (i &* 37 &- 500).{{conv.id}} }
+      a = Slice({{type}}).new(n) { |i| ({% if input %}{{input}}{% else %}i &* 37 &- 500{% end %}).{{conv.id}} }
       d = Slice({{type}}).new(n + OFFSET)[OFFSET, n]
       SIMD.{{call.id}}(d, a, {% if args %}{{args}}, {% end %}backend: BACKEND)
       check({{name.stringify}}, n, (0...n).all? { |i| same?(d[i], ({{expect}})) })
@@ -69,12 +71,13 @@ module ElementwiseBench
     end
   end
 
-  # `call` takes `d`, then `a`, `b` and `c` (`b <= c` in every lane, for clamp).
+  # `call` takes `d`, then `a`, `b` and `c`. `b <= c` in every lane, for
+  # clamp, and both stay below 127, so they fit every 8-bit type.
   macro ternary(name, type, conv, call, expect)
     def self.{{name.id}}(n : Int32) : Float64
       a = Slice({{type}}).new(n) { |i| (i &* 37 &+ 11).{{conv.id}} }
-      b = Slice({{type}}).new(n) { |i| (i % 100).{{conv.id}} }
-      c = Slice({{type}}).new(n) { |i| (i % 100 + 100).{{conv.id}} }
+      b = Slice({{type}}).new(n) { |i| (i % 64).{{conv.id}} }
+      c = Slice({{type}}).new(n) { |i| (i % 64 + 63).{{conv.id}} }
       d = Slice({{type}}).new(n + OFFSET)[OFFSET, n]
       SIMD.{{call.id}}(d, a, b, c, backend: BACKEND)
       check({{name.stringify}}, n, (0...n).all? { |i| same?(d[i], ({{expect}})) })
@@ -105,10 +108,11 @@ module ElementwiseBench
   binary bit_andnot_u8, UInt8, to_u8!, bit_andnot, a[i] & ~b[i]
   binary min_u32, UInt32, to_u32!, min, Math.min(a[i], b[i])
   binary add_saturating_i32, Int32, to_i32!, add_saturating, (a[i].to_i64 + b[i].to_i64).clamp(Int32::MIN.to_i64, Int32::MAX.to_i64).to_i32
-  binary shift_left_var_u32, UInt32, to_u32!, shift_left, (b[i] < 32 ? a[i] << b[i] : 0_u32)
+  # Counts 0-47: a third of them zero-fill.
+  binary shift_left_var_u32, UInt32, to_u32!, shift_left, (b[i] < 32 ? a[i] << b[i] : 0_u32), (i &* 13 &+ 5) % 48
   unary abs_bits_f32, Float32, to_f32, abs_bits, a[i].abs
   unary negate_bits_f64, Float64, to_f64, negate_bits, -a[i]
-  unary sqrt_f32, Float32, to_f32, sqrt, Math.sqrt(a[i])
+  unary sqrt_f32, Float32, to_f32, sqrt, Math.sqrt(a[i]), input: i &* 37 &+ 11
   unary negate_wrapping_i32, Int32, to_i32!, negate_wrapping, 0 &- a[i]
   unary abs_wrapping_i16, Int16, to_i16!, abs_wrapping, a[i] < 0 ? 0_i16 &- a[i] : a[i]
   unary shift_left_u32, UInt32, to_u32!, shift_left, a[i] << 5, 5_u32
