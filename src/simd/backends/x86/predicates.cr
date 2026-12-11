@@ -55,7 +55,7 @@ module SIMD::X86::AVX2
       i = 0_i64
       {% if unsigned %}
         stream_loops {{type}}, {{lanes}}, 2, "vpxor %K0, %A, %A
-                                              vpxor %K0, %B, %B
+                                              vpxor %M, %K0, %B
                                               {{opcode.id}} %B, %A, %A",
           setup: "vpcmpeqd %K0, %K0, %K0
                   {% if lanes == 16 %}
@@ -65,7 +65,7 @@ module SIMD::X86::AVX2
                     vpslld $$31, %K0, %K0
                   {% end %}"
       {% else %}
-        stream_loops {{type}}, {{lanes}}, 2, "{{opcode.id}} %B, %A, %A"
+        stream_loops {{type}}, {{lanes}}, 2, "{{opcode.id}} %M, %A, %A"
       {% end %}
       if i < n
         rest = (n - i).to_i32
@@ -95,7 +95,7 @@ module SIMD::X86::AVX2
     @[TargetFeature("+avx2")]
     def self.not_equal_mask_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
-      stream_loops {{type}}, {{lanes}}, 2, "{{opcode.id}} %B, %A, %A
+      stream_loops {{type}}, {{lanes}}, 2, "{{opcode.id}} %M, %A, %A
                                             vpxor %K0, %A, %A",
         setup: "vpcmpeqd %K0, %K0, %K0"
       while i < n
@@ -130,7 +130,7 @@ module SIMD::X86::AVX2
       i = 0_i64
       {% if unsigned %}
         stream_loops {{type}}, {{lanes}}, 2, "vpxor %K1, %A, %A
-                                              vpxor %K1, %B, %B
+                                              vpxor %M, %K1, %B
                                               {{opcode.id}} %B, %A, %A
                                               vpxor %K0, %A, %A",
           setup: "vpcmpeqd %K0, %K0, %K0
@@ -143,7 +143,7 @@ module SIMD::X86::AVX2
                     vpslld $$31, %K0, %K1
                   {% end %}"
       {% else %}
-        stream_loops {{type}}, {{lanes}}, 2, "{{opcode.id}} %B, %A, %A
+        stream_loops {{type}}, {{lanes}}, 2, "{{opcode.id}} %M, %A, %A
                                               vpxor %K0, %A, %A",
           setup: "vpcmpeqd %K0, %K0, %K0"
       {% end %}

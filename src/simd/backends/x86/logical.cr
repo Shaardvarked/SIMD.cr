@@ -67,17 +67,18 @@ module SIMD::X86::AVX2
 
   @[AlwaysInline]
   def self.bit_andnot_bytes(dst : Pointer(UInt8), a : Pointer(UInt8), b : Pointer(UInt8), bytes : Int64) : Nil
-    bit_andnot_bytes_avx2(dst, a, b, bytes)
+    bit_andnot_bytes_avx2(dst, b, a, bytes)
   end
 
-  # `left & ~right`: VPANDN complements its first source, `%B`.
+  # `right & ~left`, so `a & ~b` takes `b` as `left`: VPANDN complements the
+  # register it is given, `%A`, and reads `right` from memory (`%M`).
   @[TargetFeature("+avx2")]
   def self.bit_andnot_bytes_avx2(dest : Pointer(UInt8), left : Pointer(UInt8), right : Pointer(UInt8), n : Int64) : Nil
     i = 0_i64
-    stream_loops UInt8, 16, 2, "vpandn %A, %B, %A"
+    stream_loops UInt8, 16, 2, "vpandn %M, %A, %A"
     if i < n
       rest = (n - i).to_i32
-      Scalar.bit_andnot(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
+      Scalar.bit_andnot(Slice.new(dest + i, rest), Slice.new(right + i, rest), Slice.new(left + i, rest))
     end
   end
 end

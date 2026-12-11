@@ -47,8 +47,8 @@ module SIMD::X86::AVX2
     @[TargetFeature("+avx2")]
     def self.clamp_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), third : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
-      stream_loops {{type}}, {{lanes}}, 3, "vpmax{{suffix.id}} %B, %A, %A
-                                             vpmin{{suffix.id}} %C, %A, %A",
+      stream_loops {{type}}, {{lanes}}, 3, "vpmax{{suffix.id}} %M, %A, %A
+                                             vpmin{{suffix.id}} %N, %A, %A",
         third: third
       if i < n
         rest = (n - i).to_i32
@@ -152,7 +152,7 @@ module SIMD::X86::AVX2
             unroll: 2, temps: 4
         {% elsif op == :add_saturating %}
           # A carry (`a > r`, unsigned) sets every bit of `r`.
-          stream_loops {{type}}, 4, 2, "vpaddd %B, %A, %T0
+          stream_loops {{type}}, 4, 2, "vpaddd %M, %A, %T0
                                         vpxor %K0, %A, %A
                                         vpxor %K0, %T0, %B
                                         vpcmpgtd %B, %A, %A

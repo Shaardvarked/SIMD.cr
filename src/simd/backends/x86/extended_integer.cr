@@ -144,7 +144,7 @@ module SIMD::X86::AVX2
     @[TargetFeature("+avx2")]
     def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
-      stream_loops {{type}}, 4, 2, "{{opcode.id}} %B, %A, %A"
+      stream_loops {{type}}, 4, 2, "{{opcode.id}} %M, %A, %A"
       if i < n
         rest = (n - i).to_i32
         Scalar.{{name.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))

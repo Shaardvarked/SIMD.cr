@@ -7,6 +7,10 @@
 #   crystal run --release tools/bench_elementwise.cr
 #   BACKEND=AVX2 LENS=8,64,1024 GROUP=more crystal run --release tools/bench_elementwise.cr
 #
+# OFFSET=k starts each destination k elements into its allocation, which
+# moves it against the inputs: on Zen, some kernels' times at 1-4K elements
+# depend on that placement.
+#
 # Prints one line per length: n, then ns per call of each operation in the
 # order of the header line.
 require "../src/simd"
@@ -14,6 +18,7 @@ require "../src/simd"
 module ElementwiseBench
   BACKEND = SIMD::Backend.parse(ENV["BACKEND"]? || "Auto")
   GROUP   = ENV["GROUP"]? || "core"
+  OFFSET  = (ENV["OFFSET"]? || "0").to_i # destination offset, in elements
   LENS    = (ENV["LENS"]? || "4,8,16,32,64,128,256,1024,4096,16384").split(',').map(&.to_i)
   BUDGET  = 2_000_000 # elements per timed batch
   BATCHES =         7
@@ -46,7 +51,7 @@ module ElementwiseBench
     def self.{{name.id}}(n : Int32) : Float64
       a = Slice({{type}}).new(n) { |i| (i &* 37 &+ 11).{{conv.id}} }
       b = Slice({{type}}).new(n) { |i| (i &* 91 &+ 200).{{conv.id}} }
-      d = Slice({{type}}).new(n)
+      d = Slice({{type}}).new(n + OFFSET)[OFFSET, n]
       SIMD.{{call.id}}(d, a, b, backend: BACKEND)
       check({{name.stringify}}, n, (0...n).all? { |i| same?(d[i], ({{expect}})) })
       time(n) { SIMD.{{call.id}}(d, a, b, backend: BACKEND) }
@@ -57,7 +62,7 @@ module ElementwiseBench
   macro unary(name, type, conv, call, expect, args = nil)
     def self.{{name.id}}(n : Int32) : Float64
       a = Slice({{type}}).new(n) { |i| (i &* 37 &- 500).{{conv.id}} }
-      d = Slice({{type}}).new(n)
+      d = Slice({{type}}).new(n + OFFSET)[OFFSET, n]
       SIMD.{{call.id}}(d, a, {% if args %}{{args}}, {% end %}backend: BACKEND)
       check({{name.stringify}}, n, (0...n).all? { |i| same?(d[i], ({{expect}})) })
       time(n) { SIMD.{{call.id}}(d, a, {% if args %}{{args}}, {% end %}backend: BACKEND) }
@@ -70,7 +75,7 @@ module ElementwiseBench
       a = Slice({{type}}).new(n) { |i| (i &* 37 &+ 11).{{conv.id}} }
       b = Slice({{type}}).new(n) { |i| (i % 100).{{conv.id}} }
       c = Slice({{type}}).new(n) { |i| (i % 100 + 100).{{conv.id}} }
-      d = Slice({{type}}).new(n)
+      d = Slice({{type}}).new(n + OFFSET)[OFFSET, n]
       SIMD.{{call.id}}(d, a, b, c, backend: BACKEND)
       check({{name.stringify}}, n, (0...n).all? { |i| same?(d[i], ({{expect}})) })
       time(n) { SIMD.{{call.id}}(d, a, b, c, backend: BACKEND) }

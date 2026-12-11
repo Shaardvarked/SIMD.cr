@@ -115,7 +115,7 @@ module SIMD::X86::AVX2
       def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
         i = 0_i64
         {% if name == :average_ceil %}
-          stream_loops {{type}}, {{lanes}}, 2, "vpavg{{s.id}} %B, %A, %A"
+          stream_loops {{type}}, {{lanes}}, 2, "vpavg{{s.id}} %M, %A, %A"
         {% elsif name == :average_floor %}
           stream_loops {{type}}, {{lanes}}, 2, "vpxor %B, %A, %T0
                                                 vpand %K0, %T0, %T0
@@ -168,7 +168,7 @@ module SIMD::X86::AVX2
   def self.select_bits_bytes_avx2(dest : Pointer(UInt8), left : Pointer(UInt8), right : Pointer(UInt8), third : Pointer(UInt8), n : Int64) : Nil
     i = 0_i64
     stream_loops UInt8, 16, 3, "vpxor %B, %A, %A
-                                vpand %C, %A, %A
+                                vpand %N, %A, %A
                                 vpxor %B, %A, %A",
       third: third
     if i < n

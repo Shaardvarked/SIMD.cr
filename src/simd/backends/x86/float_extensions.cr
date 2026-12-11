@@ -113,7 +113,7 @@ module SIMD::X86::AVX2
     @[TargetFeature("+avx2")]
     def self.copy_sign_bits_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
-      stream_loops {{type}}, {{lanes}}, 2, "vxor{{entry[2].id}} %A, %B, %B
+      stream_loops {{type}}, {{lanes}}, 2, "vxor{{entry[2].id}} %M, %A, %B
                                              vand{{entry[2].id}} %K0, %B, %B
                                              vxor{{entry[2].id}} %B, %A, %A",
         setup: "vpcmpeqd %K0, %K0, %K0

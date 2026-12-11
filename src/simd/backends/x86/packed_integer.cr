@@ -143,7 +143,7 @@ module SIMD::X86::AVX2
     @[TargetFeature("+avx2")]
     def self.mul_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
-      stream_loops {{type}}, 4, 2, "vpmulld %B, %A, %A"
+      stream_loops {{type}}, 4, 2, "vpmulld %M, %A, %A"
       if i < n
         rest = (n - i).to_i32
         Scalar.mul(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
@@ -160,7 +160,7 @@ module SIMD::X86::AVX2
     @[TargetFeature("+avx2")]
     def self.mul_high_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
-      stream_loops {{type}}, 8, 2, "{% if type.stringify == "Int16" %}vpmulhw{% else %}vpmulhuw{% end %} %B, %A, %A"
+      stream_loops {{type}}, 8, 2, "{% if type.stringify == "Int16" %}vpmulhw{% else %}vpmulhuw{% end %} %M, %A, %A"
       if i < n
         rest = (n - i).to_i32
         Scalar.mul_high(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
