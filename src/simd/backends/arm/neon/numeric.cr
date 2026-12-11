@@ -12,6 +12,7 @@ module SIMD::ARM::NEON
       {{name.id}}_neon(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
     end
 
+    @[AlwaysInline]
     def self.{{name.id}}_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       neon_loops {{type}}, {{shape}}, 2, "{{opcode.id}} %A.%S, %A.%S, %B.%S"
@@ -99,6 +100,7 @@ module SIMD::ARM::NEON
     abs_wrapping_neon(dst.to_unsafe, src.to_unsafe, dst.size)
   end
 
+  @[AlwaysInline]
   def self.abs_wrapping_neon(dest : Pointer(Int16), left : Pointer(Int16), n : Int32) : Nil
     right = left
     i = 0_i64
@@ -132,6 +134,7 @@ module SIMD::ARM::NEON
       not_equal_mask_neon(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
     end
 
+    @[AlwaysInline]
     def self.not_equal_mask_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       neon_loops {{type}}, {{shape}}, 2, "cmeq %A.%S, %A.%S, %B.%S
@@ -147,6 +150,7 @@ module SIMD::ARM::NEON
       less_equal_mask_neon(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
     end
 
+    @[AlwaysInline]
     def self.less_equal_mask_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       neon_loops {{type}}, {{shape}}, 2, "{{ge_op.id}} %A.%S, %B.%S, %A.%S"
@@ -225,6 +229,7 @@ module SIMD::ARM::NEON
       clamp_neon(dst.to_unsafe, values.to_unsafe, low.to_unsafe, high.to_unsafe, dst.size)
     end
 
+    @[AlwaysInline]
     def self.clamp_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), third : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       neon_loops {{type}}, {{shape}}, 3, "{{max_op.id}} %A.%S, %A.%S, %B.%S
@@ -251,6 +256,7 @@ module SIMD::ARM::NEON
 
       # The mask in %T2 picks `b`: `b` is a number and `a` NaN, `b` is the
       # smaller (larger) number, or both are zeros and `b` (`a`) is -0.0.
+      @[AlwaysInline]
       def self.{{op.id}}_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
         i = 0_i64
         neon_loops {{type}}, {{shape}}, 2, "fcmeq %T0.%S, %A.%S, %A.%S
@@ -274,6 +280,7 @@ module SIMD::ARM::NEON
   {% end %}
 
   # Width-agnostic logical byte kernels.
+  @[AlwaysInline]
   def self.bit_not_bytes(dest : Pointer(UInt8), left : Pointer(UInt8), n : Int64) : Nil
     right = left
     i = 0_i64
@@ -286,6 +293,7 @@ module SIMD::ARM::NEON
 
   # dest = left & ~right: `bic` clears in its first operand the bits its
   # second has set.
+  @[AlwaysInline]
   def self.bit_andnot_bytes(dest : Pointer(UInt8), left : Pointer(UInt8), right : Pointer(UInt8), n : Int64) : Nil
     i = 0_i64
     neon_loops UInt8, "16b", 2, "bic %A.%SB, %A.%SB, %B.%SB"
@@ -301,6 +309,7 @@ module SIMD::ARM::NEON
     lookup16_zero_neon(dst.to_unsafe, table.to_unsafe, indices.to_unsafe, dst.size)
   end
 
+  @[AlwaysInline]
   def self.lookup16_zero_neon(dest : Pointer(UInt8), table : Pointer(UInt8), left : Pointer(UInt8), n : Int32) : Nil
     right = left
     i = 0_i64
@@ -328,6 +337,7 @@ module SIMD::ARM::NEON
       negate_wrapping_neon(dst.to_unsafe, src.to_unsafe, dst.size)
     end
 
+    @[AlwaysInline]
     def self.negate_wrapping_neon(dest : Pointer({{type}}), left : Pointer({{type}}), n : Int32) : Nil
       right = left
       i = 0_i64
@@ -342,6 +352,7 @@ module SIMD::ARM::NEON
   # Per-bit selection: dst = (mask & a) | (~mask & b) via NEON bsl.
   # dest = (left & right) | (~left & third): `bsl` selects through the mask
   # in its destination, here `left`'s vector.
+  @[AlwaysInline]
   def self.select_bits_bytes(dest : Pointer(UInt8), left : Pointer(UInt8), right : Pointer(UInt8), third : Pointer(UInt8), n : Int64) : Nil
     i = 0_i64
     neon_loops UInt8, "16b", 3, "bsl %A.%SB, %B.%SB, %C.%SB", third: third

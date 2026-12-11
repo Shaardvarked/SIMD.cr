@@ -429,6 +429,7 @@ module SIMD::ARM::NEON
     xor_neon(input.to_unsafe, mask, input.size)
   end
 
+  @[AlwaysInline]
   def self.xor_neon(dest : Pointer(UInt8), mask : UInt8, n : Int32) : Nil
     left = right = dest
     i = 0_i64
@@ -446,6 +447,7 @@ module SIMD::ARM::NEON
       {{op[0].id}}_neon(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
     end
 
+    @[AlwaysInline]
     def self.{{op[0].id}}_neon(dest : Pointer(Float32), left : Pointer(Float32), right : Pointer(Float32), n : Int32) : Nil
       i = 0_i64
       neon_loops Float32, "4s", 2, "{{op[1].id}} %A.%S, %A.%S, %B.%S"
