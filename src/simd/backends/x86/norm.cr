@@ -11,4 +11,18 @@
 
 # :nodoc:
 module SIMD::X86::Norm
+  # From these lengths each reduction also runs a loop over four vectors a
+  # step (Float32, widened to Float64) or eight (Float64) into as many
+  # accumulators, added into its own before its one-vector loop finishes the
+  # rest; each kept one, so each add or FMA waited for the one before it.
+  # Against the old kernels on CI's Zen 3, Zen 4, Zen 5 and Granite Rapids
+  # runners the kernels alone read 0.98-7.06x from these floors, and from
+  # 1,024 elements at least 1.23x, except the Float32 centered sums of squares
+  # without FMA on Granite Rapids (1.01-1.06x). The AVX2 Float32 sums of
+  # squares without FMA start at 128: at 64 the plain one read 0.98-0.99x
+  # on Zen 3 and the centered one 0.97-0.98x on Zen 4 (`docs/BENCHMARKS.md`).
+  private NORM_AVX512_WIDE_MIN           = 128
+  private NORM_AVX2_WIDE_MIN             =  64
+  private NORM_AVX2_F32_MUL_ADD_WIDE_MIN = 128
+  private NORM_SSE2_WIDE_MIN             =  64
 end

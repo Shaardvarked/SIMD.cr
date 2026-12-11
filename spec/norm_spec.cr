@@ -55,9 +55,9 @@ end
 private TRACK4_NORM_SPEC_LINE = __LINE__ + 1
 describe SIMD::Math do
   describe "rmsnorm_f32" do
-    it "matches Float64 reference across lengths 0..135 and 1025 on all backends with and without weight" do
+    it "matches Float64 reference across lengths 0..135, 300 and 1025 on all backends with and without weight" do
       canary = 0x5A5A_5A5A_u32.unsafe_as(Float32)
-      lengths = (0..135).to_a + [1025]
+      lengths = (0..135).to_a + [300, 1025]
       eps = 1.0e-5_f32
 
       lengths.each do |n|
@@ -223,9 +223,9 @@ describe SIMD::Math do
   end
 
   describe "rmsnorm_f64" do
-    it "matches reference across lengths 0..135 and 1025 on all backends with and without weight" do
+    it "matches reference across lengths 0..135, 300 and 1025 on all backends with and without weight" do
       canary = 0x5A5A_5A5A_5A5A_5A5A_u64.unsafe_as(Float64)
-      lengths = (0..135).to_a + [1025]
+      lengths = (0..135).to_a + [300, 1025]
       eps = 1.0e-5_f64
 
       lengths.each do |n|
@@ -360,9 +360,9 @@ describe SIMD::Math do
   end
 
   describe "layernorm_f32" do
-    it "matches Float64 reference across lengths 0..135 and 1025, all 4 affine combos, and all backends" do
+    it "matches Float64 reference across lengths 0..135, 300 and 1025, all 4 affine combos, and all backends" do
       canary = 0x5A5A_5A5A_u32.unsafe_as(Float32)
-      lengths = (0..135).to_a + [1025]
+      lengths = (0..135).to_a + [300, 1025]
       eps = 1.0e-5_f32
 
       lengths.each do |n|
@@ -550,9 +550,9 @@ describe SIMD::Math do
   end
 
   describe "layernorm_f64" do
-    it "matches reference across lengths 0..135 and 1025, all 4 affine combos, and all backends" do
+    it "matches reference across lengths 0..135, 300 and 1025, all 4 affine combos, and all backends" do
       canary = 0x5A5A_5A5A_5A5A_5A5A_u64.unsafe_as(Float64)
-      lengths = (0..135).to_a + [1025]
+      lengths = (0..135).to_a + [300, 1025]
       eps = 1.0e-5_f64
 
       lengths.each do |n|
@@ -712,12 +712,14 @@ describe SIMD::Math do
   end
 
   # NEON's reductions run eight accumulators from 128 Float32 or 16 Float64
-  # elements; 141 puts a NaN in that loop, in its 16-byte steps and in the
-  # scalar tail.
+  # elements, x86's four (Float32) or eight (Float64) vectors a step from 64
+  # or 128. At 141 the positions below 64 reach every accumulator of every
+  # tier's first step; 70, 139 and 140 reach the later steps, the one-vector
+  # loops and the scalar tail.
   describe "NaN inside the long reduction loops" do
     it "makes every rmsnorm and layernorm output NaN" do
       n = 141
-      [0, 70, 139, 140].each do |pos|
+      [0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 70, 139, 140].each do |pos|
         s32 = Slice(Float32).new(n) { |i| i == pos ? Float32::NAN : 0.5_f32 + (i % 5).to_f32 }
         s64 = Slice(Float64).new(n) { |i| i == pos ? Float64::NAN : 0.5_f64 + (i % 5).to_f64 }
         d32 = Slice(Float32).new(n, 0.0_f32)

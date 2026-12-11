@@ -2563,6 +2563,111 @@ the new, lowest to highest over the runners:
   1,001 and 1,024: where the code lands moves them that much, so whether
   F16C would cost them anything is open.
 
+## x86-64 `rmsnorm` and `layernorm`: four or eight accumulators (`tools/bench_norm.cr`)
+
+`rmsnorm` sums the squares of its input, and `layernorm` sums its input and
+then the squares of its centered input, before a pass that writes the
+output. The x86 kernels of those sums (AVX-512, AVX2 with and without FMA,
+SSE2) kept one accumulator, so each add or FMA waited for the one before
+it. From a floor per tier they now also run a loop over four vectors a step
+for Float32 (each widened to Float64) or eight for Float64, into as many
+accumulators, added into the kernel's own before its one-vector loop
+finishes the rest. The floors are 128 elements for AVX-512, 64 for AVX2 and
+SSE2, and 128 for AVX2's Float32 sums of squares without FMA. The loop sits
+inside each kernel's asm behind a length the kernel sets from the floor, so
+shorter inputs run the old loop after one test.
+
+**The kernels alone.** A scratch tool on a `bench/` branch timed each kernel
+against copies with four and with eight accumulators in one process, after
+checking that they agree; the copies ran the loop from one step. Two runs
+took 16 runners: Zen 3 (EPYC 7763) five times, Zen 4 (EPYC 9V74) four
+times, Granite Rapids (Xeon 6973P-C and 6975P-C) twice, Zen 5 (EPYC 9V45)
+once and Coffee Lake (Core i7-8700B, `macos-15-intel`) four times. Each
+cell is the old time over the new, lowest to highest over the lengths from
+the floor (16 to 65,536 elements were timed) and the CPU's runs; blank
+where the CPU lacks AVX-512:
+
+| kernel | accumulators | floor | Zen 3 | Zen 4 | Zen 5 | Granite Rapids | Coffee Lake |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sum_f32`, AVX-512 | 4 | 128 |  | 0.98-1.67 | 1.35-2.33 | 1.13-2.38 |  |
+| `sum_f64`, AVX-512 | 8 | 128 |  | 1.27-2.60 | 1.23-3.71 | 1.61-4.36 |  |
+| `sum_sq_f32`, AVX-512 | 4 | 128 |  | 1.05-2.04 | 1.37-3.99 | 1.06-2.41 |  |
+| `sum_sq_f64`, AVX-512 | 8 | 128 |  | 1.07-3.28 | 1.12-6.16 | 1.16-4.43 |  |
+| `sum_centered_sq_f32`, AVX-512 | 4 | 128 |  | 1.01-1.95 | 1.36-3.41 | 1.05-2.04 |  |
+| `sum_centered_sq_f64`, AVX-512 | 8 | 128 |  | 1.11-3.04 | 1.38-5.47 | 1.13-3.65 |  |
+| `sum_f32`, AVX2 | 4 | 64 | 1.32-3.00 | 1.09-2.57 | 1.29-2.39 | 1.32-1.86 | 0.85-3.06 |
+| `sum_f64`, AVX2 | 8 | 64 | 1.96-5.56 | 1.65-5.48 | 1.14-3.91 | 1.54-3.43 | 1.16-6.36 |
+| `sum_sq_f32`, AVX2+FMA | 4 | 64 | 1.20-2.59 | 1.27-3.99 | 1.29-3.88 | 1.23-3.57 | 1.01-3.25 |
+| `sum_sq_f32`, AVX2 | 4 | 128 | 1.14-1.90 | 1.21-2.04 | 1.24-1.87 | 1.05-1.36 | 1.09-2.57 |
+| `sum_sq_f64`, AVX2+FMA | 8 | 64 | 2.04-7.06 | 1.74-6.84 | 1.43-6.99 | 1.72-6.02 | 1.23-4.96 |
+| `sum_sq_f64`, AVX2 | 8 | 64 | 1.13-4.23 | 1.17-4.25 | 1.00-3.68 | 1.15-2.47 | 1.19-3.84 |
+| `sum_centered_sq_f32`, AVX2+FMA | 4 | 64 | 1.20-2.67 | 1.16-2.76 | 1.39-3.40 | 1.18-3.22 | 0.88-2.59 |
+| `sum_centered_sq_f32`, AVX2 | 4 | 128 | 1.05-1.83 | 1.06-1.54 | 1.26-1.51 | 1.01-1.37 | 1.10-1.92 |
+| `sum_centered_sq_f64`, AVX2+FMA | 8 | 64 | 1.30-5.54 | 1.34-5.52 | 1.25-6.27 | 1.22-5.98 | 1.07-3.76 |
+| `sum_centered_sq_f64`, AVX2 | 8 | 64 | 1.00-2.65 | 1.00-2.85 | 1.02-1.99 | 1.06-1.80 | 1.11-2.55 |
+| `sum_f32`, SSE2 | 4 | 64 | 1.42-3.00 | 1.43-3.00 | 1.12-2.22 | 1.01-1.67 | 1.41-3.57 |
+| `sum_f64`, SSE2 | 8 | 64 | 1.56-5.64 | 1.56-5.64 | 1.45-3.98 | 1.77-3.84 | 2.33-6.84 |
+| `sum_sq_f32`, SSE2 | 4 | 64 | 1.41-2.98 | 1.46-3.00 | 1.23-2.32 | 0.99-1.36 | 1.53-2.79 |
+| `sum_sq_f64`, SSE2 | 8 | 64 | 2.02-4.86 | 1.89-4.89 | 2.01-3.99 | 2.16-3.14 | 1.34-3.95 |
+| `sum_centered_sq_f32`, SSE2 | 4 | 64 | 1.20-1.91 | 1.24-1.98 | 1.06-1.38 | 1.01-1.06 | 0.96-2.00 |
+| `sum_centered_sq_f64`, SSE2 | 8 | 64 | 1.27-2.95 | 1.37-3.00 | 1.05-1.98 | 1.02-1.91 | 1.15-2.62 |
+
+- **Four or eight:** on the server CPUs, eight Float64 accumulators ran
+  0.97-1.83x as fast as four at 1,024-4,096 elements (median 1.25x) and a
+  median 1.01x at 128-512 and from 16,384. Eight Float32 accumulators ran
+  0.74-1.19x as fast as four (median 1.00), so Float32 keeps four.
+- **The floors:** from them the server CPUs read below 1.00 twice: Zen 4's
+  AVX-512 `sum_f32` at 128 elements (0.98; 0.94-0.95 at 64) and SSE2's
+  `sum_sq_f32` on Granite Rapids at 64 (0.99). At 64, AVX2's Float32 sums
+  of squares without FMA read 0.98-0.99 (plain, Zen 3) and 0.97-0.98
+  (centered, Zen 4), so they start at 128.
+- **Least gained** on the server CPUs: the Float32 centered sums of squares
+  without FMA on Granite Rapids, 1.01-1.06x from 1,024 elements (AVX2 and
+  SSE2).
+
+**End to end.** `tools/bench_norm.cr` was built at the parent commit and at
+this one, and each runner ran the two in turn five times. Two runs took 16
+runners: Zen 4 four times, Granite Rapids four times, Zen 3 twice, Zen 5
+twice and Coffee Lake four times. Each cell is the lowest to the highest
+median, over the runners, of the old time per call over the new (`Auto`,
+no weight or bias, best of five samples):
+
+| n | `rmsnorm_f32` | `rmsnorm_f64` | `layernorm_f32` | `layernorm_f64` |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 0.89-1.04 | 0.93-1.18 | 0.92-1.23 | 0.88-1.25 |
+| 16 | 0.90-1.05 | 0.94-1.13 | 0.94-1.08 | 0.94-1.14 |
+| 31 | 0.98-1.13 | 0.90-1.11 | 0.96-1.01 | 0.95-1.04 |
+| 63 | 0.89-1.09 | 0.85-1.06 | 0.90-1.09 | 0.93-1.02 |
+| 64 | 0.95-1.31 | 0.86-1.37 | 0.98-1.33 | 0.96-1.40 |
+| 100 | 0.99-1.38 | 0.93-1.53 | 0.98-1.38 | 0.99-1.66 |
+| 127 | 1.00-1.36 | 0.96-1.43 | 0.98-1.37 | 0.98-1.46 |
+| 128 | 1.11-1.47 | 1.18-1.75 | 1.09-1.48 | 1.14-1.88 |
+| 256 | 1.23-1.68 | 1.28-2.14 | 1.24-1.65 | 1.32-2.37 |
+| 300 | 1.21-1.68 | 1.27-2.11 | 1.21-1.64 | 1.29-2.38 |
+| 512 | 1.29-1.81 | 1.50-2.45 | 1.03-1.75 | 1.55-2.95 |
+| 1,024 | 1.35-2.09 | 1.63-2.76 | 1.16-1.96 | 1.76-3.48 |
+| 4,096 | 1.38-2.15 | 1.33-2.10 | 1.04-2.04 | 1.54-2.62 |
+| 16,384 | 1.24-2.18 | 1.32-1.97 | 1.20-2.05 | 1.37-2.24 |
+| 65,536 | 1.28-2.20 | 1.22-1.87 | 1.28-2.06 | 1.30-2.10 |
+
+- **From 128 elements:** 1.11-3.48x on the server CPUs (1.11-2.20x for
+  Float32, 1.14-3.48x for Float64) and 1.26-3.48x from 1,024; Coffee Lake
+  1.03-2.72x.
+- **64 to 127 elements:** Zen 3 gained 1.18-1.58x, as did one Zen 4 runner
+  (1.28-1.54x). The other Zen 4 runners, Zen 5 and Granite Rapids read
+  0.86-1.05, lowest for `rmsnorm_f64` at 64 elements (0.86-1.00).
+- **Below 64 elements:** 0.88-1.09 on the server CPUs. At 8 elements the
+  Zen 4, Zen 5 and Granite Rapids runners other than that one read
+  0.89-0.98, 0.2-1.4 ns of 7-21 ns calls. Two identical builds of
+  `tools/bench_half_float.cr` run the same way read 0.96-1.04 in 455 of 462
+  cells on these server CPUs (0.92-1.07 in all) and 0.92-1.16 on Coffee
+  Lake.
+- **Aligning the loops:** the second run also timed a build with each loop
+  aligned to 32 bytes. It moved `rmsnorm_f64` at 64 elements from 0.90-0.92
+  to 0.96-0.97 on Zen 4 and Granite Rapids, but from 0.91 to 0.87 on Zen 5,
+  and moved no server cell at 8 elements by more than 0.02, so the loops
+  keep their places.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2
