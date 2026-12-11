@@ -61,16 +61,18 @@ module SIMD::X86::AVX2
   # `unroll` vectors a step (1, 2 or 4), then one, then a half (an XMM
   # register) if that many elements remain, leaving `i` at the first element
   # they did not cover. The caller defines `i`, `n`, `dest`, `left` and
-  # `right` (`left` again for one input).
+  # `right` (`left` again for one input); `third` is the third input's
+  # pointer and `extra` a 64-bit value for `setup` (a shift count, say).
   #
   # `body` works on one vector, with these names for its registers: `%A`
   # holds `left`'s vector and, at the end, the result; `%B` holds `right`'s
-  # (`inputs` 2); `%T0` to `%T3` are scratch (`temps` of them); `%K0` and
-  # `%K1` are constants that `setup` puts in place once, before the loops.
+  # (`inputs` 2 or 3) and `%C` `third`'s (`inputs` 3); `%T0` to `%T3` are
+  # scratch (`temps` of them); `%K0` and `%K1` are constants that `setup`
+  # puts in place once, before the loops, and `%E` names `extra` there.
   # Each vector of a step gets its own registers, so the vectors' bodies are
   # independent. Every step loads its inputs before it stores, so `dest` may
   # be `left` or `right` itself.
-  macro stream_loops(type, lanes, inputs, body, setup = "", unroll = 4, temps = 0)
+  macro stream_loops(type, lanes, inputs, body, setup = "", unroll = 4, temps = 0, third = left, extra = 0_i64)
     {% t = type.stringify %}
     {% size = (t == "Int8" || t == "UInt8") ? 1 : ((t == "Int16" || t == "UInt16") ? 2 : ((t == "Int32" || t == "UInt32" || t == "Float32") ? 4 : 8)) %}
     {% per = inputs + temps %}
@@ -86,6 +88,7 @@ module SIMD::X86::AVX2
         {% base = s * per %}
         {% text = body.gsub(/%A/, "%" + width + base.stringify) %}
         {% text = text.gsub(/%B/, "%" + width + (base + 1).stringify) %}
+        {% text = text.gsub(/%C/, "%" + width + (base + 2).stringify) %}
         {% text = text.gsub(/%T0/, "%" + width + (base + inputs).stringify) %}
         {% text = text.gsub(/%T1/, "%" + width + (base + inputs + 1).stringify) %}
         {% text = text.gsub(/%T2/, "%" + width + (base + inputs + 2).stringify) %}
@@ -94,7 +97,7 @@ module SIMD::X86::AVX2
         {% steps << text %}
       {% end %}
     {% end %}
-    {% prologue = setup.gsub(/%K0/, "%ymm15").gsub(/%K1/, "%ymm14") %}
+    {% prologue = setup.gsub(/%K0/, "%ymm15").gsub(/%K1/, "%ymm14").gsub(/%E/, "$8") %}
     lim4 = (n & ~{{lanes * 2 * unroll - 1}}).to_i64
     lim1 = (n & ~{{lanes * 2 - 1}}).to_i64
     limx = (n & ~{{lanes - 1}}).to_i64
@@ -105,7 +108,8 @@ module SIMD::X86::AVX2
          1:
          {% for s in 0...unroll %}
            vmovdqu {{s * 32}}($2, $0, {{size}}), %ymm{{s * per}}
-           {% if inputs == 2 %}vmovdqu {{s * 32}}($3, $0, {{size}}), %ymm{{s * per + 1}}{% end %}
+           {% if inputs >= 2 %}vmovdqu {{s * 32}}($3, $0, {{size}}), %ymm{{s * per + 1}}{% end %}
+           {% if inputs == 3 %}vmovdqu {{s * 32}}($7, $0, {{size}}), %ymm{{s * per + 2}}{% end %}
          {% end %}
          {% for s in 0...unroll %}
            {{steps[s].id}}
@@ -121,7 +125,8 @@ module SIMD::X86::AVX2
          jge 3f
          4:
          vmovdqu ($2, $0, {{size}}), %ymm0
-         {% if inputs == 2 %}vmovdqu ($3, $0, {{size}}), %ymm1{% end %}
+         {% if inputs >= 2 %}vmovdqu ($3, $0, {{size}}), %ymm1{% end %}
+         {% if inputs == 3 %}vmovdqu ($7, $0, {{size}}), %ymm2{% end %}
          {{steps[0].id}}
          vmovdqu %ymm0, ($1, $0, {{size}})
          addq $${{lanes * 2}}, $0
@@ -131,14 +136,15 @@ module SIMD::X86::AVX2
          cmpq $6, $0
          jge 5f
          vmovdqu ($2, $0, {{size}}), %xmm0
-         {% if inputs == 2 %}vmovdqu ($3, $0, {{size}}), %xmm1{% end %}
+         {% if inputs >= 2 %}vmovdqu ($3, $0, {{size}}), %xmm1{% end %}
+         {% if inputs == 3 %}vmovdqu ($7, $0, {{size}}), %xmm2{% end %}
          {{steps[unroll].id}}
          vmovdqu %xmm0, ($1, $0, {{size}})
          addq $${{lanes}}, $0
          5:
          vzeroupper"
             : "=&r"(i)
-            : "r"(dest), "r"(left), "r"(right), "r"(lim4), "r"(lim1), "r"(limx)
+            : "r"(dest), "r"(left), "r"(right), "r"(lim4), "r"(lim1), "r"(limx), "r"({{third}}), "r"({{extra}})
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
   end
