@@ -14,12 +14,14 @@ module SIMD::ARM::NEON
   # a step (1, 2 or 4; `ldp`/`stp` for two), then what is left by its bits,
   # without a loop: two vectors if 32 bytes remain, one if 16, then a half (a
   # D register) if 8 do and the lanes are narrower than 64 bits or the body
-  # works on bytes. Each pointer advances as it is read
-  # (post-increment), so the caller's `dest`, `left`, `right` and `third` are
-  # copied first. The caller defines `i`, which the macro sets to the first
-  # element it did not cover, and `dest`, `left`, `right` (`left` again for one
-  # input) and `n`; `third` is the third input and `extra` a 64-bit value for
-  # `setup`.
+  # works on bytes. The caller defines `i`, which the macro sets to the first
+  # element it did not cover, and `dest`, `left`, `right` (`left` again for
+  # one input) and `n`; `third` is the third input and `extra` a 64-bit value
+  # for `setup`. The macro copies the pointers and advances its copies by an
+  # `add` after their loads or stores, not by post-indexed writeback: with
+  # writeback, two-input kernels ran 0.81-0.84 of the old one-vector loop on
+  # Neoverse V3 from 256 bytes and three-input ones 0.75-0.90, against
+  # 1.00-1.08 and 0.98-1.01 without.
   #
   # `body` works on one vector with these names: `%A` holds `left`'s vector
   # and, at the end, the result; `%B` `right`'s (`inputs` 2 or 3); `%C`
@@ -46,6 +48,8 @@ module SIMD::ARM::NEON
     {% regs = [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29] %}
     {% half_shape = half ? half : (body.gsub(/%SB/, "").includes?("%S") ? nil : "8b") %}
     {% pairs = unroll == 4 ? [0, 2] : [0] %}
+    {% ins = inputs >= 3 ? [1, 2, 3] : (inputs == 2 ? [1, 2] : [1]) %}
+    {% adv = "#" + (unroll * 16).stringify %}
     {% steps = [] of StringLiteral %}
     {% for s in 0..unroll %}
       {% base = s == unroll ? 0 : s * per %}
@@ -73,55 +77,60 @@ module SIMD::ARM::NEON
     asm("{{prologue.id}}
          cbz $4, 2f
          1:
-         {% for x in (inputs >= 3 ? [1, 2, 3] : (inputs == 2 ? [1, 2] : [1])) %}
-           {% off = x - 1 %}
+         {% for x in ins %}
            {% if unroll == 1 %}
-             ldr q{{regs[off]}}, [${{x}}], #16
+             ldr q{{regs[x - 1]}}, [${{x}}]
            {% else %}
              {% for s in pairs %}
-               ldp q{{regs[s * per + off]}}, q{{regs[(s + 1) * per + off]}}, [${{x}}], #32
+               ldp q{{regs[s * per + x - 1]}}, q{{regs[(s + 1) * per + x - 1]}}, [${{x}}{% if s > 0 %}, #32{% end %}]
              {% end %}
            {% end %}
+           add ${{x}}, ${{x}}, {{adv.id}}
          {% end %}
          {% for s in 0...unroll %}
            {{steps[s].id}}
          {% end %}
          {% if unroll == 1 %}
-           str q{{regs[0]}}, [$0], #16
+           str q{{regs[0]}}, [$0]
          {% else %}
            {% for s in pairs %}
-             stp q{{regs[s * per]}}, q{{regs[(s + 1) * per]}}, [$0], #32
+             stp q{{regs[s * per]}}, q{{regs[(s + 1) * per]}}, [$0{% if s > 0 %}, #32{% end %}]
            {% end %}
          {% end %}
+         add $0, $0, {{adv.id}}
          subs $4, $4, #1
          b.ne 1b
          2:
          {% if unroll == 4 %}
            tbz $5, #5, 3f
-           {% for x in (inputs >= 3 ? [1, 2, 3] : (inputs == 2 ? [1, 2] : [1])) %}
-             ldp q{{regs[x - 1]}}, q{{regs[per + x - 1]}}, [${{x}}], #32
+           {% for x in ins %}
+             ldp q{{regs[x - 1]}}, q{{regs[per + x - 1]}}, [${{x}}]
+             add ${{x}}, ${{x}}, #32
            {% end %}
            {{steps[0].id}}
            {{steps[1].id}}
-           stp q{{regs[0]}}, q{{regs[per]}}, [$0], #32
+           stp q{{regs[0]}}, q{{regs[per]}}, [$0]
+           add $0, $0, #32
            3:
          {% end %}
          {% if unroll > 1 %}
            tbz $5, #4, 4f
-           ldr q{{regs[0]}}, [$1], #16
-           {% if inputs >= 2 %}ldr q{{regs[1]}}, [$2], #16{% end %}
-           {% if inputs >= 3 %}ldr q{{regs[2]}}, [$3], #16{% end %}
+           {% for x in ins %}
+             ldr q{{regs[x - 1]}}, [${{x}}]
+             add ${{x}}, ${{x}}, #16
+           {% end %}
            {{steps[0].id}}
-           str q{{regs[0]}}, [$0], #16
+           str q{{regs[0]}}, [$0]
+           add $0, $0, #16
            4:
          {% end %}
          {% if half_shape %}
            tbz $5, #3, 5f
-           ldr d{{regs[0]}}, [$1], #8
-           {% if inputs >= 2 %}ldr d{{regs[1]}}, [$2], #8{% end %}
-           {% if inputs >= 3 %}ldr d{{regs[2]}}, [$3], #8{% end %}
+           {% for x in ins %}
+             ldr d{{regs[x - 1]}}, [${{x}}]
+           {% end %}
            {{steps[unroll].id}}
-           str d{{regs[0]}}, [$0], #8
+           str d{{regs[0]}}, [$0]
            5:
          {% end %}"
             : "=r"(%d), "=r"(%l), "=r"(%r), "=r"(%t), "=r"(%c4), "=r"(%rem)
