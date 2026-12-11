@@ -1,14 +1,19 @@
 # AVX2 YMM arithmetic plus VEX-encoded XMM remainder blocks. No FMA3,
 # AVX-512, or other CPU features beyond AVX2 are assumed.
 module SIMD::X86::AVX2
+  # Each kernel is a slice method, inlined where it is called, around one that
+  # takes the three pointers and the length: four arguments in registers, where
+  # three slices passed nine, some on the stack.
   macro numeric_kernel(name, type, lanes, load, opcode, store)
-    @[TargetFeature("+avx2")]
+    @[AlwaysInline]
     def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dest = dst.to_unsafe
-      left = a.to_unsafe
-      right = b.to_unsafe
+      {{name.id}}_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+    end
+
+    @[TargetFeature("+avx2")]
+    def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0
-      while i <= dst.size - {{lanes * 2}}
+      while i <= n - {{lanes * 2}}
         asm("v{{load.id}} ($1), %ymm0
              v{{opcode.id}} ($2), %ymm0, %ymm0
              v{{store.id}} %ymm0, ($0)"
@@ -17,7 +22,7 @@ module SIMD::X86::AVX2
                 : "volatile")
         i += {{lanes * 2}}
       end
-      if dst.size - i >= {{lanes}}
+      if n - i >= {{lanes}}
         asm("v{{load.id}} ($1), %xmm0
              v{{opcode.id}} ($2), %xmm0, %xmm0
              v{{store.id}} %xmm0, ($0)"
@@ -27,29 +32,29 @@ module SIMD::X86::AVX2
         i += {{lanes}}
       end
       asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      while i < dst.size
+      while i < n
         {% if name == :add %}
           {% if type == Int8 || type == UInt8 || type == Int16 || type == UInt16 || type == Int32 || type == UInt32 || type == Int64 || type == UInt64 %}
-            dst[i] = a[i] &+ b[i]
+            dest[i] = left[i] &+ right[i]
           {% else %}
-            dst[i] = a[i] + b[i]
+            dest[i] = left[i] + right[i]
           {% end %}
         {% elsif name == :sub %}
           {% if type == Int8 || type == UInt8 || type == Int16 || type == UInt16 || type == Int32 || type == UInt32 || type == Int64 || type == UInt64 %}
-            dst[i] = a[i] &- b[i]
+            dest[i] = left[i] &- right[i]
           {% else %}
-            dst[i] = a[i] - b[i]
+            dest[i] = left[i] - right[i]
           {% end %}
         {% elsif name == :mul %}
           {% if type == Int16 || type == UInt16 %}
-            dst[i] = a[i] &* b[i]
+            dest[i] = left[i] &* right[i]
           {% else %}
-            dst[i] = a[i] * b[i]
+            dest[i] = left[i] * right[i]
           {% end %}
         {% elsif name == :div %}
-          dst[i] = a[i] / b[i]
+          dest[i] = left[i] / right[i]
         {% else %}
-          Scalar.{{name.id}}(dst[i, dst.size - i], a[i, dst.size - i], b[i, dst.size - i])
+          Scalar.{{name.id}}(Slice.new(dest + i, n - i), Slice.new(left + i, n - i), Slice.new(right + i, n - i))
           break
         {% end %}
         i += 1
@@ -108,11 +113,15 @@ module SIMD::X86::AVX2
 
   # AVX2 has no unsigned-word greater-than mask; use saturating
   # subtraction and invert the zero comparison in both vector widths.
-  @[TargetFeature("+avx2")]
+  @[AlwaysInline]
   def self.greater_mask(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16)) : Nil
-    dest, left, right = dst.to_unsafe, a.to_unsafe, b.to_unsafe
+    greater_mask_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+  end
+
+  @[TargetFeature("+avx2")]
+  def self.greater_mask_avx2(dest : Pointer(UInt16), left : Pointer(UInt16), right : Pointer(UInt16), n : Int32) : Nil
     i = 0
-    while i <= dst.size - 16
+    while i <= n - 16
       asm("vmovdqu ($1), %ymm0
            vpsubusw ($2), %ymm0, %ymm0
            vpxor %ymm1, %ymm1, %ymm1
@@ -124,7 +133,7 @@ module SIMD::X86::AVX2
               : "ymm0", "ymm1", "memory" : "volatile")
       i += 16
     end
-    if dst.size - i >= 8
+    if n - i >= 8
       asm("vmovdqu ($1), %xmm0
            vpsubusw ($2), %xmm0, %xmm0
            vpxor %xmm1, %xmm1, %xmm1
@@ -137,8 +146,8 @@ module SIMD::X86::AVX2
       i += 8
     end
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-    if i < dst.size
-      Scalar.greater_mask(dst[i, dst.size - i], a[i, dst.size - i], b[i, dst.size - i])
+    if i < n
+      Scalar.greater_mask(Slice.new(dest + i, n - i), Slice.new(left + i, n - i), Slice.new(right + i, n - i))
     end
   end
 
@@ -146,13 +155,15 @@ module SIMD::X86::AVX2
   numeric_kernel mul, UInt16, 8, movdqu, pmullw, movdqu
 
   macro saturating_kernel(name, type, lanes, opcode)
-    @[TargetFeature("+avx2")]
+    @[AlwaysInline]
     def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dest = dst.to_unsafe
-      left = a.to_unsafe
-      right = b.to_unsafe
+      {{name.id}}_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
+    end
+
+    @[TargetFeature("+avx2")]
+    def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0
-      while i <= dst.size - {{lanes * 2}}
+      while i <= n - {{lanes * 2}}
         asm("vmovdqu ($1), %ymm0
              v{{opcode.id}} ($2), %ymm0, %ymm0
              vmovdqu %ymm0, ($0)"
@@ -161,7 +172,7 @@ module SIMD::X86::AVX2
                 : "volatile")
         i += {{lanes * 2}}
       end
-      if dst.size - i >= {{lanes}}
+      if n - i >= {{lanes}}
         asm("vmovdqu ($1), %xmm0
              v{{opcode.id}} ($2), %xmm0, %xmm0
              vmovdqu %xmm0, ($0)"
@@ -171,8 +182,8 @@ module SIMD::X86::AVX2
         i += {{lanes}}
       end
       asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      if i < dst.size
-        Scalar.{{name.id}}(dst[i, dst.size - i], a[i, dst.size - i], b[i, dst.size - i])
+      if i < n
+        Scalar.{{name.id}}(Slice.new(dest + i, n - i), Slice.new(left + i, n - i), Slice.new(right + i, n - i))
       end
     end
   end
@@ -186,7 +197,9 @@ module SIMD::X86::AVX2
   saturating_kernel sub_saturating, Int16, 8, psubsw
   saturating_kernel sub_saturating, UInt16, 8, psubusw
 
+  numeric_kernel add, Float32, 4, movups, addps, movups
   numeric_kernel sub, Float32, 4, movups, subps, movups
+  numeric_kernel mul, Float32, 4, movups, mulps, movups
   numeric_kernel div, Float32, 4, movups, divps, movups
   numeric_kernel add, Float64, 2, movupd, addpd, movupd
   numeric_kernel sub, Float64, 2, movupd, subpd, movupd

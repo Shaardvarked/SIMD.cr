@@ -295,11 +295,9 @@ module SIMD
 
   # In-place operation. No overlapping destination/source ambiguity exists.
   def self.xor!(input : Bytes, mask : UInt8, *, backend : Backend = Backend::Auto) : Nil
-    # Length and backend checks here, as before; the selection follows the trace.
-    CPU.resolve(backend, input.size, 16)
+    selected = CPU.resolve(backend, input.size, 16)
     validate_writable!(input)
     trace_resolve("SIMD.xor!", input.size, backend, 16) if CPU.trace?
-    selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .scalar? then Scalar.xor!(input, mask)
     when .sse2?
@@ -337,11 +335,9 @@ module SIMD
   end
 
   def self.add(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32), *, backend : Backend = Backend::Auto) : Nil
-    # Length and backend checks here, as before; the selection follows the trace.
-    CPU.resolve(backend, dst.size, 4)
+    selected = CPU.resolve(backend, dst.size, 4)
     validate_floats!(dst, a, b)
     trace_resolve("SIMD.add", dst.size, backend, 4) if CPU.trace?
-    selected = CPU.resolve(backend, dst.size, 4)
     case selected
     when .scalar? then Scalar.add(dst, a, b)
     when .sse2?
@@ -368,11 +364,9 @@ module SIMD
   end
 
   def self.mul(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32), *, backend : Backend = Backend::Auto) : Nil
-    # Length and backend checks here, as before; the selection follows the trace.
-    CPU.resolve(backend, dst.size, 4)
+    selected = CPU.resolve(backend, dst.size, 4)
     validate_floats!(dst, a, b)
     trace_resolve("SIMD.mul", dst.size, backend, 4) if CPU.trace?
-    selected = CPU.resolve(backend, dst.size, 4)
     case selected
     when .scalar? then Scalar.mul(dst, a, b)
     when .sse2?
