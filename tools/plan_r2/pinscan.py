@@ -12,7 +12,8 @@ for line in text.splitlines():
         name = m.group(1)
         cur = None
         for key in ("neg_sse2_idx", "neg_sse2_prim", "neg_sse2_shl", "neg_avx2_prim",
-                    "pos_avx512_prim", "neg_neon_idx", "neg_neon_prim", "plain_base"):
+                    "pos_avx512_prim", "neg_neon_idx", "neg_neon_prim", "plain_base",
+                    "pos_avx2_idx", "pos_sse41_shl", "plain_idx"):
             if name.startswith(("*" + key + "<", key + "<")):
                 cur = key
                 funcs.setdefault(cur, [])
