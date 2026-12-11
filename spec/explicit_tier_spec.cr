@@ -1378,7 +1378,12 @@ end
 # every length, Auto inside the windows `byte_search_rungs` takes. find_byte,
 # count_byte, first_non_ascii and first_mismatch run an AVX-512 kernel
 # (`avx512`) where the CPU has AVX-512, BMI2 and POPCNT: explicit AVX512 at
-# every length, Auto from `SIMD::AVX512_SCAN_MIN` bytes. The other core operations have no
+# every length, Auto from `SIMD::AVX512_SCAN_MIN` bytes. Wrapping add and sub,
+# bit_and, bit_or and bit_xor (and the packed and, or and xor), the 8- and
+# 16-bit saturating add and sub and min and max, 16-bit mul and float add,
+# sub, mul and div run an AVX-512 kernel too: explicit AVX512 at every length,
+# Auto from `SIMD::ELEMENTWISE_AVX512_MIN` bytes, which only CPUs with AVX-VNNI
+# or AVX512-FP16 reach (`avx512_auto:`). The other core operations have no
 # AVX-512 kernel and no other SVE one, so AVX512 runs AVX2's and SVE NEON's.
 # Every kernel finishes its own tail and none returns a processed count, so
 # no event carries `done`; `w` is the kernel's vector in elements.
