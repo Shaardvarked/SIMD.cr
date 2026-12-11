@@ -14,11 +14,10 @@ end
 module SIMD
   {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] %}
     def self.bit_not(dst : Slice({{type}}), src : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-      CPU.validate!(backend)
+      selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
       raise ArgumentError.new("length mismatch") unless dst.size == src.size
       validate_numeric_alias!(dst, src)
-      trace_resolve("SIMD.bit_not", dst.size, backend, 16 // sizeof({{type}})) if CPU.trace?
-      selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
+      trace_resolved("SIMD.bit_not", dst.size, backend, selected) if CPU.trace?
       {% if flag?(:x86_64) %}
         dest = dst.to_unsafe.as(Pointer(UInt8))
         source = src.to_unsafe.as(Pointer(UInt8))
@@ -36,10 +35,9 @@ module SIMD
       Scalar.bit_not(dst, src)
     end
     def self.bit_andnot(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
-      CPU.validate!(backend)
-      validate_numeric!(dst, a, b)
-      trace_resolve("SIMD.bit_andnot", dst.size, backend, 16 // sizeof({{type}})) if CPU.trace?
       selected = CPU.resolve(backend, dst.size, 16 // sizeof({{type}}))
+      validate_numeric!(dst, a, b)
+      trace_resolved("SIMD.bit_andnot", dst.size, backend, selected) if CPU.trace?
       {% if flag?(:x86_64) %}
         dest = dst.to_unsafe.as(Pointer(UInt8))
         left = a.to_unsafe.as(Pointer(UInt8))
