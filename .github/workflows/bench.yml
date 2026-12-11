@@ -33,7 +33,7 @@ jobs:
       - name: Build and run
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
-          crystal build --release tools/dig.cr -o "$RUNNER_TEMP/dig"
+          CRYSTAL_PATH="$PWD/src:$(crystal env CRYSTAL_PATH)" crystal build --release tools/dig.cr -o "$RUNNER_TEMP/dig"
           grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //' > "$out/cpu.txt"
           for r in 1 2 3 4 5; do "$RUNNER_TEMP/dig" > "$out/dig$r.txt"; done
           touch "$out/err.txt"
