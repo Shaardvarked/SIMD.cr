@@ -1,49 +1,23 @@
 name: Benchmarks on x86-64 runners
-# Runs the benchmark tools on GitHub's x86-64 runners, real hardware whose CPU
-# varies from run to run (some have AVX-512), and puts each runner's report in
-# the run summary. Start it from the Actions tab or with
-# `gh workflow run bench.yml`, or push a branch named bench/<anything>, which
-# runs this file as that branch has it (ci.yml skips those branches).
-#
-# Shared runners are noisy: compare columns within one report, which share a
-# build and a machine, not numbers across reports.
+# Scratch (bench/ branch only): features and Auto's kernel for SIMD.add.
 on:
-  workflow_dispatch:
   push:
     branches: ['bench/**']
-
-concurrency:
-  group: bench-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   bench:
     strategy:
       fail-fast: false
       matrix:
-        # Several jobs, because each lands on whatever CPU the pool hands out.
-        sample: [1, 2, 3, 4]
+        sample: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
-      - name: Run the benchmarks
+      - name: Diagnose
         run: |
-          node tools/remote_check.mjs --out "$RUNNER_TEMP/bench" --timeout-min 20 \
-            bench:tools/bench_auto_routing.cr bench:tools/bench_vs_autovec.cr
-      - name: Put the report in the run summary
-        if: always()
-        run: |
-          {
-            echo "## Sample ${{ matrix.sample }}"
-            echo
-            cat "$RUNNER_TEMP/bench/report.md" 2>/dev/null || echo "(no report)"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: bench-${{ matrix.sample }}
-          path: ${{ runner.temp }}/bench
+          grep -m1 'model name' /proc/cpuinfo
+          grep -m1 '^flags' /proc/cpuinfo | grep -oE 'avx_vnni|avx512_vnni|avx512_bf16|avx512_fp16|avx512bw' | sort -u | tr '\n' ' '; echo
+          crystal build tools/diag_tmp.cr -o diag
+          SIMD_TRACE_DISPATCH=1 ./diag 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
