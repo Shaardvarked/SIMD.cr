@@ -51,11 +51,9 @@ module SIMD
 
     def self.not_equal_mask(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
       lanes = sizeof({{type}}) == 1 ? 16 : sizeof({{type}}) == 2 ? 8 : 4
-      # Length and backend checks here, as before; the selection follows the trace.
-      CPU.resolve(backend, dst.size, lanes)
+      selected = CPU.resolve(backend, dst.size, lanes)
       validate_numeric!(dst, a, b)
       trace_fused_mask("SIMD.not_equal_mask", dst.size, backend, lanes) if CPU.trace?
-      selected = CPU.resolve(backend, dst.size, lanes)
       {% if flag?(:x86_64) %}
         return X86::AVX2.not_equal_mask(dst, a, b) if fused_mask?(selected)
       {% elsif flag?(:aarch64) %}
@@ -67,11 +65,9 @@ module SIMD
 
     def self.less_equal_mask(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
       lanes = sizeof({{type}}) == 1 ? 16 : sizeof({{type}}) == 2 ? 8 : 4
-      # Length and backend checks here, as before; the selection follows the trace.
-      CPU.resolve(backend, dst.size, lanes)
+      selected = CPU.resolve(backend, dst.size, lanes)
       validate_numeric!(dst, a, b)
       trace_fused_mask("SIMD.less_equal_mask", dst.size, backend, lanes) if CPU.trace?
-      selected = CPU.resolve(backend, dst.size, lanes)
       {% if flag?(:x86_64) %}
         return X86::AVX2.less_equal_mask(dst, a, b) if fused_mask?(selected)
       {% elsif flag?(:aarch64) %}

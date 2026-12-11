@@ -15,10 +15,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04-arm, sample: 7}
-          - {os: ubuntu-24.04-arm, sample: 8}
-          - {os: ubuntu-24.04-arm, sample: 9}
-          - {os: ubuntu-24.04-arm, sample: 10}
+          - {os: ubuntu-latest, sample: 1}
+          - {os: ubuntu-latest, sample: 2}
+          - {os: ubuntu-latest, sample: 3}
+          - {os: ubuntu-latest, sample: 4}
+          - {os: ubuntu-latest, sample: 5}
+          - {os: ubuntu-latest, sample: 6}
+          - {os: ubuntu-latest, sample: 7}
+          - {os: ubuntu-latest, sample: 8}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:

@@ -14,9 +14,45 @@ module SIMD::X86::Quant
     out_val = 0_i32
     out_ptr = pointerof(out_val)
     idx = 0_i64
+    wide = len >= VNNI_ZMM_WIDE_MIN ? (len & ~511).to_i64 : 0_i64
     asm("xorq $0, $0
          vpxord %zmm0, %zmm0, %zmm0
          vpxord %zmm1, %zmm1, %zmm1
+         cmpq $6, $0
+         jge 5f
+         vpxord %zmm6, %zmm6, %zmm6
+         vpxord %zmm7, %zmm7, %zmm7
+         vpxord %zmm8, %zmm8, %zmm8
+         vpxord %zmm9, %zmm9, %zmm9
+         vpxord %zmm10, %zmm10, %zmm10
+         vpxord %zmm11, %zmm11, %zmm11
+         6:
+         vmovdqu64 ($1, $0, 1), %zmm2
+         vmovdqu64 64($1, $0, 1), %zmm3
+         vpdpbusd ($2, $0, 1), %zmm2, %zmm0
+         vpdpbusd 64($2, $0, 1), %zmm3, %zmm1
+         vmovdqu64 128($1, $0, 1), %zmm2
+         vmovdqu64 192($1, $0, 1), %zmm3
+         vpdpbusd 128($2, $0, 1), %zmm2, %zmm6
+         vpdpbusd 192($2, $0, 1), %zmm3, %zmm7
+         vmovdqu64 256($1, $0, 1), %zmm2
+         vmovdqu64 320($1, $0, 1), %zmm3
+         vpdpbusd 256($2, $0, 1), %zmm2, %zmm8
+         vpdpbusd 320($2, $0, 1), %zmm3, %zmm9
+         vmovdqu64 384($1, $0, 1), %zmm2
+         vmovdqu64 448($1, $0, 1), %zmm3
+         vpdpbusd 384($2, $0, 1), %zmm2, %zmm10
+         vpdpbusd 448($2, $0, 1), %zmm3, %zmm11
+         addq $$512, $0
+         cmpq $6, $0
+         jl 6b
+         vpaddd %zmm6, %zmm0, %zmm0
+         vpaddd %zmm7, %zmm1, %zmm1
+         vpaddd %zmm8, %zmm0, %zmm0
+         vpaddd %zmm9, %zmm1, %zmm1
+         vpaddd %zmm10, %zmm0, %zmm0
+         vpaddd %zmm11, %zmm1, %zmm1
+         5:
          cmpq $3, $0
          jge 2f
          1:
@@ -45,7 +81,7 @@ module SIMD::X86::Quant
          vmovd %xmm0, ($5)
          vzeroupper"
             : "=&r"(idx)
-            : "r"(a), "r"(b), "r"(vec_limit128), "r"(vec_limit64), "r"(out_ptr)
+            : "r"(a), "r"(b), "r"(vec_limit128), "r"(vec_limit64), "r"(out_ptr), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     {out_val, vec_limit64.to_i32}
   end
@@ -64,12 +100,48 @@ module SIMD::X86::Quant
     out_val = 0_i32
     out_ptr = pointerof(out_val)
     idx = 0_i64
+    wide = len >= VNNI_ZMM_WIDE_MIN ? (len & ~255).to_i64 : 0_i64
     asm("xorq $0, $0
          vpbroadcastd ($6), %zmm7
          vpxord %zmm0, %zmm0, %zmm0
          vpxord %zmm1, %zmm1, %zmm1
          vpxord %zmm2, %zmm2, %zmm2
          vpxord %zmm3, %zmm3, %zmm3
+         cmpq $7, $0
+         jge 5f
+         vpxord %zmm6, %zmm6, %zmm6
+         vpxord %zmm8, %zmm8, %zmm8
+         vpxord %zmm9, %zmm9, %zmm9
+         vpxord %zmm10, %zmm10, %zmm10
+         6:
+         vmovdqu64 ($1, $0, 1), %zmm4
+         vmovdqu64 ($2, $0, 1), %zmm5
+         vpxord %zmm7, %zmm4, %zmm4
+         vpdpbusd %zmm5, %zmm4, %zmm0
+         vpdpbusd %zmm5, %zmm7, %zmm2
+         vmovdqu64 64($1, $0, 1), %zmm4
+         vmovdqu64 64($2, $0, 1), %zmm5
+         vpxord %zmm7, %zmm4, %zmm4
+         vpdpbusd %zmm5, %zmm4, %zmm1
+         vpdpbusd %zmm5, %zmm7, %zmm3
+         vmovdqu64 128($1, $0, 1), %zmm4
+         vmovdqu64 128($2, $0, 1), %zmm5
+         vpxord %zmm7, %zmm4, %zmm4
+         vpdpbusd %zmm5, %zmm4, %zmm6
+         vpdpbusd %zmm5, %zmm7, %zmm8
+         vmovdqu64 192($1, $0, 1), %zmm4
+         vmovdqu64 192($2, $0, 1), %zmm5
+         vpxord %zmm7, %zmm4, %zmm4
+         vpdpbusd %zmm5, %zmm4, %zmm9
+         vpdpbusd %zmm5, %zmm7, %zmm10
+         addq $$256, $0
+         cmpq $7, $0
+         jl 6b
+         vpaddd %zmm6, %zmm0, %zmm0
+         vpaddd %zmm8, %zmm2, %zmm2
+         vpaddd %zmm9, %zmm1, %zmm1
+         vpaddd %zmm10, %zmm3, %zmm3
+         5:
          cmpq $3, $0
          jge 2f
          1:
@@ -109,7 +181,7 @@ module SIMD::X86::Quant
          vmovd %xmm0, ($5)
          vzeroupper"
             : "=&r"(idx)
-            : "r"(a), "r"(b), "r"(vec_limit128), "r"(vec_limit64), "r"(out_ptr), "r"(bias_ptr)
+            : "r"(a), "r"(b), "r"(vec_limit128), "r"(vec_limit64), "r"(out_ptr), "r"(bias_ptr), "r"(wide)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
     {out_val, vec_limit64.to_i32}
   end
