@@ -1,6 +1,6 @@
 name: Benchmarks on x86-64 runners
-# Scratch (bench/ branch only): tools/bench_elementwise.cr (GROUP=core and
-# GROUP=more) built at b316deb (main) and at 1cf4518, run in turn five times.
+# Scratch (bench/ branch only): tools/bench_elementwise.cr (GROUP=more, dest
+# offsets 0/8/24/40 elements) built at b316deb (main) and at 1cf4518, run in turn five times.
 on:
   push:
     branches: ['bench/**']
@@ -28,18 +28,19 @@ jobs:
         run: |
           git worktree add "$RUNNER_TEMP/base" b316deb
           git worktree add "$RUNNER_TEMP/new" 1cf4518aeef4ebff4ac0d9d69724cfbd9f88069f
+          cp tools/bench_elementwise.cr "$RUNNER_TEMP/new/tools/"
           (cd "$RUNNER_TEMP/new" && crystal build --release tools/bench_elementwise.cr -o "$RUNNER_TEMP/b-new")
-          cp "$RUNNER_TEMP/new/tools/bench_elementwise.cr" "$RUNNER_TEMP/base/tools/"
+          cp tools/bench_elementwise.cr "$RUNNER_TEMP/base/tools/"
           (cd "$RUNNER_TEMP/base" && crystal build --release tools/bench_elementwise.cr -o "$RUNNER_TEMP/b-base")
       - name: Run in turn
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //' > "$out/cpu.txt"
-          for r in 1 2 3 4 5; do
-            GROUP=more "$RUNNER_TEMP/b-base" > "$out/base_more_$r.txt"
-            GROUP=more "$RUNNER_TEMP/b-new" > "$out/new_more_$r.txt"
-            "$RUNNER_TEMP/b-base" > "$out/base_core_$r.txt"
-            "$RUNNER_TEMP/b-new" > "$out/new_core_$r.txt"
+          for r in 1 2 3; do
+            for o in 0 8 24 40; do
+              OFFSET=$o GROUP=more LENS=256,1024,4096 "$RUNNER_TEMP/b-base" > "$out/base_o${o}_$r.txt"
+              OFFSET=$o GROUP=more LENS=256,1024,4096 "$RUNNER_TEMP/b-new" > "$out/new_o${o}_$r.txt"
+            done
           done
       - uses: actions/upload-artifact@v7
         if: always()
