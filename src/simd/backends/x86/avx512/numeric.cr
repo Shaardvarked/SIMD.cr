@@ -1,8 +1,8 @@
 # x86-64 elementwise kernels for the AVX-512 tier: AVX-512 F, BW, DQ and VL,
-# which `SIMD::CPU.avx512?` requires; `CPU.resolve_wide` also checks BMI2 and
-# POPCNT, as for the byte scans. Explicit `AVX512` runs them at every length
-# and `Auto` from `SIMD::ELEMENTWISE_AVX512_MIN` bytes; below that, `Auto`
-# follows `CPU.resolve`'s policy (src/simd/runtime/cpu.cr).
+# which `SIMD::CPU.avx512?` requires. `CPU.resolve_wide_inline` also checks
+# AVX2, BMI2 and POPCNT. Eligible explicit `AVX512` calls run these kernels
+# at every length. Auto also requires AVX-VNNI or AVX512-FP16 and at least
+# `SIMD::ELEMENTWISE_AVX512_MIN` bytes (src/simd/runtime/cpu.cr).
 #
 # One asm statement runs the loops: four 64-byte vectors a step, then one,
 # then the 1 to 63 bytes left under a mask of their length, so no element
@@ -23,12 +23,16 @@ module SIMD::X86::AVX512
       {{name.id}}_avx512(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
     end
 
-    @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl")]
+    @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl", cpu: "x86-64")]
     def self.{{name.id}}_avx512(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
-      lim4 = (n & ~{{lanes * 4 - 1}}).to_i64
-      lim1 = (n & ~{{lanes - 1}}).to_i64
       len = n.to_i64
-      tail = (1_u64 << (n & {{lanes - 1}})) &- 1
+      lim4 = len & -{{lanes * 4}}_i64
+      lim1 = len & -{{lanes}}_i64
+      # All lane counts are powers of two at most 64. Masking the
+      # remainder keeps the shift count in 0..63, even for UInt8.
+      # Also mask division itself. Inactive operands are zero, and 0/0
+      # would spuriously set the floating-point invalid flag.
+      tail = 1_u64.unsafe_shl(n & {{lanes - 1}}) &- 1_u64
       i = 0_i64
       asm("xorq $0, $0
            cmpq $4, $0
@@ -65,7 +69,11 @@ module SIMD::X86::AVX512
            kmovq $7, %k1
            {{mmov.id}} ($2, $0, {{size}}), %zmm0\{%k1}{z}
            {{mmov.id}} ($3, $0, {{size}}), %zmm1\{%k1}{z}
-           {{op.id}} %zmm1, %zmm0, %zmm0
+           {% if name.stringify == "div" %}
+             {{op.id}} %zmm1, %zmm0, %zmm0\{%k1}
+           {% else %}
+             {{op.id}} %zmm1, %zmm0, %zmm0
+           {% end %}
            {{mmov.id}} %zmm0, ($1, $0, {{size}})\{%k1}
            5:
            vzeroupper"

@@ -38,6 +38,8 @@ module SIMD::ARM::NEON
   # `%K0` and `%K1` are constants `setup` puts in place before the loops.
   # `%S` is the lane arrangement (`shape`) and `%SB` the same register as
   # bytes (`16b`). In `setup`, `%E` is `extra` and `%EW` its low 32 bits.
+  # Read extra only in setup, before writing any tied output. The allocator
+  # may assign the same register to extra and an output.
   # Every vector of a step has its own registers, so the vectors' bodies are
   # independent. Registers are v0-v7 and v16-v31 (v8-v15 are callee-saved);
   # v27-v29 hold the last 16 bytes of the inputs.
@@ -458,9 +460,11 @@ module SIMD::ARM::NEON
     left = right = dest
     i = 0_i64
     neon_loops UInt8, "16b", 1, "eor %A.%SB, %A.%SB, %K0.%SB", setup: "dup %K0.16b, %EW", extra: mask.to_i64
-    while i < n
+    remaining = (n.to_i64 &- i) & 15_i64
+    while remaining > 0
       dest[i] ^= mask
-      i += 1
+      i &+= 1_i64
+      remaining &-= 1_i64
     end
   end
 
@@ -476,8 +480,7 @@ module SIMD::ARM::NEON
       i = 0_i64
       neon_loops Float32, "4s", 2, "{{op[1].id}} %A.%S, %A.%S, %B.%S"
       if i < n
-        rest = (n - i).to_i32
-        Scalar.{{op[0].id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
+        SIMD::Loops.numeric_tail({{op[0].id}}, Float32, 4, dest, left, right, i, n)
       end
     end
   {% end %}

@@ -22,19 +22,18 @@ module SIMD
   # dispatches to `ARM::NEON`.
 
   # :nodoc: A `wide` operation has an AVX-512 kernel (`X86::AVX512`), which
-  # `CPU.resolve_wide` selects: explicit `AVX512` at every length, `Auto` from
+  # `CPU.resolve_wide_inline` selects for eligible explicit `AVX512` requests
+  # at every length. Auto also needs AVX-VNNI or AVX512-FP16 and at least
   # `ELEMENTWISE_AVX512_MIN` bytes.
   macro define_numeric_operation(name, type, lanes, wide = false)
     def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : Backend = Backend::Auto) : Nil
       {% if wide %}
         selected = CPU.resolve_wide_inline(backend, dst.size, {{lanes}}, ELEMENTWISE_AVX512_MIN // sizeof({{type}}))
-        validate_numeric!(dst, a, b)
-        trace_resolve_wide("SIMD.{{name.id}}", dst.size, backend, {{lanes}}, ELEMENTWISE_AVX512_MIN // sizeof({{type}})) if CPU.trace?
       {% else %}
         selected = CPU.resolve(backend, dst.size, {{lanes}})
-        validate_numeric!(dst, a, b)
-        trace_resolve("SIMD.{{name.id}}", dst.size, backend, {{lanes}}) if CPU.trace?
       {% end %}
+      validate_numeric!(dst, a, b)
+      trace_resolved("SIMD.{{name.id}}", dst.size, backend, selected) if CPU.trace?
       case selected
       {% if wide %}
         when .avx512?

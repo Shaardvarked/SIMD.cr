@@ -1,12 +1,12 @@
 module SIMD::Scalar
   {% for type in [Int32, UInt32] %}
     def self.equal_mask(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] == b[i] ? {{type}}.new!(-1) : {{type}}.zero }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x == y ? {{type}}.new!(-1) : {{type}}.zero }
     end
   {% end %}
   {% for type in [UInt8, Int32, UInt32] %}
     def self.greater_mask(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] > b[i] ? {{type}}.new!(-1) : {{type}}.zero }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x > y ? {{type}}.new!(-1) : {{type}}.zero }
     end
   {% end %}
 end
@@ -33,12 +33,11 @@ module SIMD
     {% end %}
   end
 
-  # :nodoc: `trace_resolve` for not_equal_mask and less_equal_mask: the
+  # :nodoc: Report the selection for not_equal_mask and less_equal_mask: the
   # fused kernel's family where `fused_mask?` holds, else `scalar`. The two
   # passes report their own kernels; this selection point runs none.
   @[NoInline]
-  private def self.trace_fused_mask(op : String, n : Int32, backend : Backend, minimum : Int32) : Nil
-    selected = CPU.resolve(backend, n, minimum)
+  private def self.trace_fused_mask(op : String, n : Int32, backend : Backend, selected : Backend) : Nil
     trace_resolved(op, n, backend, fused_mask?(selected) ? selected : Backend::Scalar)
   end
 
@@ -53,7 +52,7 @@ module SIMD
       lanes = sizeof({{type}}) == 1 ? 16 : sizeof({{type}}) == 2 ? 8 : 4
       selected = CPU.resolve(backend, dst.size, lanes)
       validate_numeric!(dst, a, b)
-      trace_fused_mask("SIMD.not_equal_mask", dst.size, backend, lanes) if CPU.trace?
+      trace_fused_mask("SIMD.not_equal_mask", dst.size, backend, selected) if CPU.trace?
       {% if flag?(:x86_64) %}
         return X86::AVX2.not_equal_mask(dst, a, b) if fused_mask?(selected)
       {% elsif flag?(:aarch64) %}
@@ -67,7 +66,7 @@ module SIMD
       lanes = sizeof({{type}}) == 1 ? 16 : sizeof({{type}}) == 2 ? 8 : 4
       selected = CPU.resolve(backend, dst.size, lanes)
       validate_numeric!(dst, a, b)
-      trace_fused_mask("SIMD.less_equal_mask", dst.size, backend, lanes) if CPU.trace?
+      trace_fused_mask("SIMD.less_equal_mask", dst.size, backend, selected) if CPU.trace?
       {% if flag?(:x86_64) %}
         return X86::AVX2.less_equal_mask(dst, a, b) if fused_mask?(selected)
       {% elsif flag?(:aarch64) %}

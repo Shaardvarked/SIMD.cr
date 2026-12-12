@@ -6,7 +6,7 @@ module SIMD::Scalar
     if count >= 32_u32
       dst.fill(0_u32)
     else
-      dst.size.times { |i| dst[i] = input[i] << count }
+      SIMD::Unaligned.transform(dst, input) { |x| x << count }
     end
   end
 
@@ -15,7 +15,7 @@ module SIMD::Scalar
     if count >= 32_u32
       dst.fill(0_u32)
     else
-      dst.size.times { |i| dst[i] = input[i] >> count }
+      SIMD::Unaligned.transform(dst, input) { |x| x >> count }
     end
   end
 
@@ -26,7 +26,7 @@ module SIMD::Scalar
       dst.copy_from(input) unless dst.to_unsafe == input.to_unsafe
     else
       inverse = 32_u32 - amount
-      dst.size.times { |i| dst[i] = (input[i] << amount) | (input[i] >> inverse) }
+      SIMD::Unaligned.transform(dst, input) { |x| (x << amount) | (x >> inverse) }
     end
   end
 
@@ -34,9 +34,9 @@ module SIMD::Scalar
   def self.shift_right_arithmetic(dst : Slice(Int32), input : Slice(Int32), count : UInt32) : Nil
     return if dst.empty?
     if count >= 32_u32
-      dst.size.times { |i| dst[i] = input[i] < 0 ? -1_i32 : 0_i32 }
+      SIMD::Unaligned.transform(dst, input) { |x| x < 0 ? -1_i32 : 0_i32 }
     else
-      dst.size.times { |i| dst[i] = input[i] >> count }
+      SIMD::Unaligned.transform(dst, input) { |x| x >> count }
     end
   end
 
@@ -47,7 +47,7 @@ module SIMD::Scalar
       dst.copy_from(input) unless dst.to_unsafe == input.to_unsafe
     else
       inverse = 32_u32 - amount
-      dst.size.times { |i| dst[i] = (input[i] >> amount) | (input[i] << inverse) }
+      SIMD::Unaligned.transform(dst, input) { |x| (x >> amount) | (x << inverse) }
     end
   end
 

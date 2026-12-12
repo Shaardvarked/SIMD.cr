@@ -2,11 +2,11 @@
 module SIMD::Scalar
   {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] %}
     def self.bit_not(dst : Slice({{type}}), src : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = ~src[i] }
+      SIMD::Unaligned.transform(dst, src) { |x| ~x }
     end
     # Deliberately a AND (NOT b), rather than the x86 operand-order convention.
     def self.bit_andnot(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] & ~b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x & ~y }
     end
   {% end %}
 end

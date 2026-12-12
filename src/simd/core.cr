@@ -76,6 +76,7 @@ end
 
 require "./runtime/cpu"
 require "./runtime/validation"
+require "./runtime/unaligned"
 
 module SIMD
   # Every backend is selectable explicitly to enable exhaustive differential

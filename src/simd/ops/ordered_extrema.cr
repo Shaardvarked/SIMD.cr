@@ -9,27 +9,26 @@ module SIMD::Scalar
     {% bits = entry[1] %}
     {% for name in [:min_num, :max_num] %}
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-        dst.size.times do |i|
-          x, y = a[i], b[i]
-          dst[i] = if y.nan?
-                     x
-                   elsif x.nan?
-                     y
-                   elsif x == y
-                     {% if name == :min_num %}
-                       (x.unsafe_as({{bits}}) | y.unsafe_as({{bits}})).unsafe_as({{type}})
-                     {% else %}
-                       (x.unsafe_as({{bits}}) & y.unsafe_as({{bits}})).unsafe_as({{type}})
-                     {% end %}
-                   {% if name == :min_num %}
-                   elsif x < y
-                   {% else %}
-                   elsif x > y
-                   {% end %}
-                     x
-                   else
-                     y
-                   end
+        SIMD::Unaligned.transform(dst, a, b) do |x, y|
+          if y.nan?
+            x
+          elsif x.nan?
+            y
+          elsif x == y
+            {% if name == :min_num %}
+              (x.unsafe_as({{bits}}) | y.unsafe_as({{bits}})).unsafe_as({{type}})
+            {% else %}
+              (x.unsafe_as({{bits}}) & y.unsafe_as({{bits}})).unsafe_as({{type}})
+            {% end %}
+          {% if name == :min_num %}
+          elsif x < y
+          {% else %}
+          elsif x > y
+          {% end %}
+            x
+          else
+            y
+          end
         end
       end
     {% end %}

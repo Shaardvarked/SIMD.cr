@@ -6,8 +6,9 @@ module SIMD::X86::SSE2
       dest = dst.to_unsafe
       left = a.to_unsafe
       right = b.to_unsafe
-      i = 0
-      while i <= dst.size - {{lanes}}
+      i = 0_i64
+      stop = dst.size.to_i64 & -{{lanes}}_i64
+      while i < stop
         asm("{{load.id}} ($1), %xmm0
              {{load.id}} ($2), %xmm1
              {{opcode.id}} %xmm1, %xmm0
@@ -15,36 +16,9 @@ module SIMD::X86::SSE2
                 :: "r"(dest + i), "r"(left + i), "r"(right + i)
                 : "xmm0", "xmm1", "memory"
                 : "volatile")
-        i += {{lanes}}
+        i &+= {{lanes}}_i64
       end
-      while i < dst.size
-        # Full blocks use hardware; tails reuse the reference semantics.
-        {% if name == :add %}
-          {% if type == Int8 || type == UInt8 || type == Int16 || type == UInt16 || type == Int32 || type == UInt32 || type == Int64 || type == UInt64 %}
-            dst[i] = a[i] &+ b[i]
-          {% else %}
-            dst[i] = a[i] + b[i]
-          {% end %}
-        {% elsif name == :sub %}
-          {% if type == Int8 || type == UInt8 || type == Int16 || type == UInt16 || type == Int32 || type == UInt32 || type == Int64 || type == UInt64 %}
-            dst[i] = a[i] &- b[i]
-          {% else %}
-            dst[i] = a[i] - b[i]
-          {% end %}
-        {% elsif name == :mul %}
-          {% if type == Int16 || type == UInt16 %}
-            dst[i] = a[i] &* b[i]
-          {% else %}
-            dst[i] = a[i] * b[i]
-          {% end %}
-        {% elsif name == :div %}
-          dst[i] = a[i] / b[i]
-        {% else %}
-          Scalar.{{name.id}}(dst[i, dst.size - i], a[i, dst.size - i], b[i, dst.size - i])
-          break
-        {% end %}
-        i += 1
-      end
+      SIMD::Loops.numeric_tail({{name}}, {{type}}, {{lanes}}, dest, left, right, i, dst.size)
     end
   end
 
@@ -94,8 +68,9 @@ module SIMD::X86::SSE2
   macro synthesized_minmax(name, type, lanes)
     def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
       dest, left, right = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-      i = 0
-      while i <= dst.size - {{lanes}}
+      i = 0_i64
+      stop = dst.size.to_i64 & -{{lanes}}_i64
+      while i < stop
         {% if type.stringify == "Int8" %}
           {% if name.stringify == "min" %}
             asm("movdqu ($1), %xmm0
@@ -141,11 +116,9 @@ module SIMD::X86::SSE2
                  : "xmm0", "xmm1", "xmm2", "memory" : "volatile")
           {% end %}
         {% end %}
-        i += {{lanes}}
+        i &+= {{lanes}}_i64
       end
-      if i < dst.size
-        Scalar.{{name.id}}(dst[i, dst.size - i], a[i, dst.size - i], b[i, dst.size - i])
-      end
+      SIMD::Loops.numeric_tail({{name}}, {{type}}, {{lanes}}, dest, left, right, i, dst.size)
     end
   end
 
@@ -161,8 +134,9 @@ module SIMD::X86::SSE2
   # No signed comparison of unsigned words, and no SSE4 instruction.
   def self.greater_mask(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16)) : Nil
     dest, left, right = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-    i = 0
-    while i <= dst.size - 8
+    i = 0_i64
+    stop = dst.size.to_i64 & -8_i64
+    while i < stop
       asm("movdqu ($1), %xmm0
            movdqu ($2), %xmm1
            psubusw %xmm1, %xmm0
@@ -173,48 +147,26 @@ module SIMD::X86::SSE2
            movdqu %xmm0, ($0)"
               :: "r"(dest + i), "r"(left + i), "r"(right + i)
               : "xmm0", "xmm1", "memory" : "volatile")
-      i += 8
+      i &+= 8_i64
     end
-    if i < dst.size
-      Scalar.greater_mask(dst[i, dst.size - i], a[i, dst.size - i], b[i, dst.size - i])
-    end
+    SIMD::Loops.numeric_tail(greater_mask, UInt16, 8, dest, left, right, i, dst.size)
   end
 
   numeric_kernel mul, Int16, 8, movdqu, pmullw, movdqu
   numeric_kernel mul, UInt16, 8, movdqu, pmullw, movdqu
 
-  macro saturating_kernel(name, type, lanes, opcode)
-    def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dest = dst.to_unsafe
-      left = a.to_unsafe
-      right = b.to_unsafe
-      i = 0
-      while i <= dst.size - {{lanes}}
-        asm("movdqu ($1), %xmm0
-             movdqu ($2), %xmm1
-             {{opcode.id}} %xmm1, %xmm0
-             movdqu %xmm0, ($0)"
-                :: "r"(dest + i), "r"(left + i), "r"(right + i)
-                : "xmm0", "xmm1", "memory"
-                : "volatile")
-        i += {{lanes}}
-      end
-      if i < dst.size
-        Scalar.{{name.id}}(dst[i, dst.size - i], a[i, dst.size - i], b[i, dst.size - i])
-      end
-    end
-  end
+  numeric_kernel add_saturating, Int8, 16, movdqu, paddsb, movdqu
+  numeric_kernel add_saturating, UInt8, 16, movdqu, paddusb, movdqu
+  numeric_kernel add_saturating, Int16, 8, movdqu, paddsw, movdqu
+  numeric_kernel add_saturating, UInt16, 8, movdqu, paddusw, movdqu
+  numeric_kernel sub_saturating, Int8, 16, movdqu, psubsb, movdqu
+  numeric_kernel sub_saturating, UInt8, 16, movdqu, psubusb, movdqu
+  numeric_kernel sub_saturating, Int16, 8, movdqu, psubsw, movdqu
+  numeric_kernel sub_saturating, UInt16, 8, movdqu, psubusw, movdqu
 
-  saturating_kernel add_saturating, Int8, 16, paddsb
-  saturating_kernel add_saturating, UInt8, 16, paddusb
-  saturating_kernel add_saturating, Int16, 8, paddsw
-  saturating_kernel add_saturating, UInt16, 8, paddusw
-  saturating_kernel sub_saturating, Int8, 16, psubsb
-  saturating_kernel sub_saturating, UInt8, 16, psubusb
-  saturating_kernel sub_saturating, Int16, 8, psubsw
-  saturating_kernel sub_saturating, UInt16, 8, psubusw
-
+  numeric_kernel add, Float32, 4, movups, addps, movups
   numeric_kernel sub, Float32, 4, movups, subps, movups
+  numeric_kernel mul, Float32, 4, movups, mulps, movups
   numeric_kernel div, Float32, 4, movups, divps, movups
   numeric_kernel add, Float64, 2, movupd, addpd, movupd
   numeric_kernel sub, Float64, 2, movupd, subpd, movupd

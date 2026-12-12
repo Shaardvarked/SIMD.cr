@@ -2,9 +2,9 @@ module SIMD::X86::SSE2
   # Hoist a uniform shift count and vector loop into one LLVM-opaque asm region.
   macro vector_shift(name, opcode, element_type = UInt32)
     def self.{{name.id}}(dst : Slice({{element_type}}), input : Slice({{element_type}}), count : UInt32) : Nil
-      limit = (dst.size & ~3).to_u64
-      offset = 0_u64
-      if limit > 0_u64
+      limit = dst.size.to_i64 & -4_i64
+      offset = 0_i64
+      if limit > 0
         dest, source = dst.to_unsafe, input.to_unsafe
         {% if name.stringify == "rotate_left" || name.stringify == "rotate_right" %}
           amount = (count & 31_u32).to_u64
@@ -40,10 +40,7 @@ module SIMD::X86::SSE2
                : "xmm0", "xmm2", "cc", "memory" : "volatile")
         {% end %}
       end
-      i = offset.to_i
-      if i < dst.size
-        Scalar.{{name.id}}(dst[i, dst.size - i], input[i, dst.size - i], count)
-      end
+      SIMD::Loops.shift_tail({{name}}, {{element_type}}, dst.to_unsafe, input.to_unsafe, count, offset, dst.size)
     end
   end
 
@@ -137,13 +134,13 @@ module SIMD::X86::AVX2
       {{name.id}}_avx2(dst.to_unsafe, input.to_unsafe, dst.size, count)
     end
 
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.{{name.id}}_avx2(dest : Pointer({{element_type}}), left : Pointer({{element_type}}), n : Int32, count : UInt32) : Nil
       i = 0_i64
       right = left
       {% if inverse %}
         amount = (count & 31_u32).to_u64
-        counts = amount | ((32_u64 - amount) << 32)
+        counts = amount | (32_u64 &- amount).unsafe_shl(32)
         stream_loops {{element_type}}, 4, 1, "v{{opcode.id}} %xmm15, %A, %T0
                                              v{{inverse.id}} %xmm14, %A, %A
                                              vpor %T0, %A, %A",
@@ -155,10 +152,7 @@ module SIMD::X86::AVX2
         stream_loops {{element_type}}, 4, 1, "v{{opcode.id}} %xmm15, %A, %A",
           extra: count.to_u64, setup: "vmovq %E, %xmm15"
       {% end %}
-      if i < n
-        rest = (n - i).to_i32
-        Scalar.{{name.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), count)
-      end
+      SIMD::Loops.shift_tail({{name}}, {{element_type}}, dest, left, count, i, n)
     end
   end
 

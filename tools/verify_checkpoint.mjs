@@ -14,7 +14,7 @@
 // once between them. --list prints the step names and exits.
 //
 // Active gates (every one must pass):
-//   format              shards check + crystal tool format --check
+//   format              shards check + crystal tool format --check src spec tools examples
 //   fragments           the compile, compile_float and compile_family macros are assembled
 //                       in order from src/simd/compiler/{kernel_compiler,float_kernel_compiler,
 //                       kernel_family}/*.crfrag
@@ -114,6 +114,15 @@ function fingerprint() {
     walk(dirName);
   }
   paths.push('shard.yml', 'tools/spec-partitions.txt');
+  for (const input of ['tools/verify.sh', 'tools/check_vzeroupper_clobbers.py', 'tools/test_check_vzeroupper_clobbers.py']) {
+    if (fs.existsSync(path.join(root, input))) paths.push(input);
+  }
+  const helpers = 'tools/elementwise';
+  if (fs.existsSync(path.join(root, helpers))) {
+    for (const file of fs.readdirSync(path.join(root, helpers))) {
+      if (/\.(cr|py)$/.test(file)) paths.push(helpers + '/' + file);
+    }
+  }
   const hash = crypto.createHash('sha256');
   for (const p of paths.sort()) {
     hash.update(p + '\0');
@@ -191,7 +200,7 @@ const specGroup = group =>
     return file;
   });
 
-step('format', 1, [cmd('shards', ['check']), cmd('crystal', ['tool', 'format', '--check'])]);
+step('format', 1, [cmd('shards', ['check']), cmd('crystal', ['tool', 'format', '--check', 'src', 'spec', 'tools', 'examples'])]);
 tool('fragments', 1, 'tools/kernel_compiler_fragments.mjs', ['--check'], {});
 step('verify', 30, [cmd('bash', ['--norc', '--noprofile', 'tools/verify.sh'], {CRYSTAL_CACHE_DIR: dir('verify-cache')}, /\[verify\] PASS/)]);
 step('debug:high-registers', 15, [

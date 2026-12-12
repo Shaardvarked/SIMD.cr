@@ -4,8 +4,9 @@ module SIMD::X86::SSE2
     # low halves have identical modular semantics for signed and unsigned input.
     def self.mul(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
       dest, left, right = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-      i = 0
-      while i <= dst.size - 4
+      i = 0_i64
+      stop = dst.size.to_i64 & -4_i64
+      while i < stop
         asm("movdqu ($1), %xmm0
              movdqu ($2), %xmm1
              movdqa %xmm0, %xmm2
@@ -20,32 +21,27 @@ module SIMD::X86::SSE2
              movdqu %xmm0, ($0)"
             :: "r"(dest + i), "r"(left + i), "r"(right + i)
             : "xmm0", "xmm1", "xmm2", "xmm3", "memory" : "volatile")
-        i += 4
+        i &+= 4_i64
       end
-      while i < dst.size
-        dest[i] = left[i] &* right[i]
-        i += 1
-      end
+      SIMD::Loops.numeric_tail(mul, {{type}}, 4, dest, left, right, i, dst.size)
     end
   {% end %}
 
   {% for type, wide in {Int16 => Int32, UInt16 => UInt32} %}
     def self.mul_high(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
       dest, left, right = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-      i = 0
-      while i <= dst.size - 8
+      i = 0_i64
+      stop = dst.size.to_i64 & -8_i64
+      while i < stop
         asm("movdqu ($1), %xmm0
              movdqu ($2), %xmm1
              {% if type == Int16 %}pmulhw{% else %}pmulhuw{% end %} %xmm1, %xmm0
              movdqu %xmm0, ($0)"
             :: "r"(dest + i), "r"(left + i), "r"(right + i)
             : "xmm0", "xmm1", "memory" : "volatile")
-        i += 8
+        i &+= 8_i64
       end
-      while i < dst.size
-        dest[i] = {{type}}.new!(({{wide}}.new(left[i]) * {{wide}}.new(right[i])) >> 16)
-        i += 1
-      end
+      SIMD::Loops.numeric_tail(mul_high, {{type}}, 8, dest, left, right, i, dst.size)
     end
 
     def self.mul_widened(dst : Slice({{wide}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
@@ -110,23 +106,21 @@ end
 # :nodoc:
 module SIMD::X86::SSE41
   {% for type in [Int32, UInt32] %}
-    @[TargetFeature("+sse4.1")]
+    @[TargetFeature("+sse4.1", cpu: "x86-64")]
     def self.mul(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
       dest, left, right = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-      i = 0
-      while i <= dst.size - 4
+      i = 0_i64
+      stop = dst.size.to_i64 & -4_i64
+      while i < stop
         asm("movdqu ($1), %xmm0
              movdqu ($2), %xmm1
              pmulld %xmm1, %xmm0
              movdqu %xmm0, ($0)"
             :: "r"(dest + i), "r"(left + i), "r"(right + i)
             : "xmm0", "xmm1", "memory" : "volatile")
-        i += 4
+        i &+= 4_i64
       end
-      while i < dst.size
-        dest[i] = left[i] &* right[i]
-        i += 1
-      end
+      SIMD::Loops.numeric_tail(mul, {{type}}, 4, dest, left, right, i, dst.size)
     end
   {% end %}
 end
@@ -140,14 +134,11 @@ module SIMD::X86::AVX2
       mul_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
     end
 
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.mul_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       stream_loops {{type}}, 4, 2, "vpmulld %M, %A, %A"
-      if i < n
-        rest = (n - i).to_i32
-        Scalar.mul(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
-      end
+      SIMD::Loops.numeric_tail(mul, {{type}}, 4, dest, left, right, i, n)
     end
   {% end %}
 
@@ -157,14 +148,11 @@ module SIMD::X86::AVX2
       mul_high_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
     end
 
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.mul_high_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       stream_loops {{type}}, 8, 2, "{% if type.stringify == "Int16" %}vpmulhw{% else %}vpmulhuw{% end %} %M, %A, %A"
-      if i < n
-        rest = (n - i).to_i32
-        Scalar.mul_high(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
-      end
+      SIMD::Loops.numeric_tail(mul_high, {{type}}, 8, dest, left, right, i, n)
     end
 
     @[TargetFeature("+avx2")]

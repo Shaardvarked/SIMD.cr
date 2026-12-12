@@ -4,8 +4,9 @@ module SIMD::X86::SSE2
   macro float_unary(name, type, lanes, suffix, sign_shift)
     def self.{{name.id}}(dst : Slice({{type}}), src : Slice({{type}})) : Nil
       d, s = dst.to_unsafe, src.to_unsafe
-      i = 0
-      while i <= dst.size - {{lanes}}
+      i = 0_i64
+      stop = dst.size.to_i64 & -{{lanes}}_i64
+      while i < stop
         {% if name.stringify == "sqrt" %}
           asm("movupd ($1), %xmm0
                sqrt{{suffix.id}} %xmm0, %xmm0
@@ -26,11 +27,9 @@ module SIMD::X86::SSE2
                :: "r"(d + i), "r"(s + i)
                : "xmm0", "xmm1", "memory" : "volatile")
         {% end %}
-        i += {{lanes}}
+        i &+= {{lanes}}_i64
       end
-      if i < dst.size
-        Scalar.{{name.id}}(dst[i, dst.size - i], src[i, dst.size - i])
-      end
+      SIMD::Loops.unary_tail({{name}}, {{type}}, {{lanes}}, d, s, i, dst.size)
     end
   end
 
@@ -49,8 +48,9 @@ module SIMD::X86::SSE2
   macro float_copy_sign(type, lanes, shift_opcode, shift_count)
     def self.copy_sign_bits(dst : Slice({{type}}), magnitude : Slice({{type}}), sign_source : Slice({{type}})) : Nil
       d, m, s = dst.to_unsafe, magnitude.to_unsafe, sign_source.to_unsafe
-      i = 0
-      while i <= dst.size - {{lanes}}
+      i = 0_i64
+      stop = dst.size.to_i64 & -{{lanes}}_i64
+      while i < stop
         asm("movdqu ($1), %xmm0
              movdqu ($2), %xmm1
              pcmpeqd %xmm2, %xmm2
@@ -61,11 +61,9 @@ module SIMD::X86::SSE2
              movdqu %xmm0, ($0)"
              :: "r"(d + i), "r"(m + i), "r"(s + i)
              : "xmm0", "xmm1", "xmm2", "memory" : "volatile")
-        i += {{lanes}}
+        i &+= {{lanes}}_i64
       end
-      if i < dst.size
-        Scalar.copy_sign_bits(dst[i, dst.size - i], magnitude[i, dst.size - i], sign_source[i, dst.size - i])
-      end
+      SIMD::Loops.numeric_tail(copy_sign_bits, {{type}}, {{lanes}}, d, m, s, i, dst.size)
     end
   end
 
@@ -85,7 +83,7 @@ module SIMD::X86::AVX2
         {{op.id}}_avx2(dst.to_unsafe, src.to_unsafe, dst.size)
       end
 
-      @[TargetFeature("+avx2")]
+      @[TargetFeature("+avx2", cpu: "x86-64")]
       def self.{{op.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), n : Int32) : Nil
         i = 0_i64
         right = left
@@ -100,7 +98,7 @@ module SIMD::X86::AVX2
         {% else %}
           stream_loops {{type}}, {{lanes}}, 1, "vsqrt{{entry[2].id}} %A, %A"
         {% end %}
-        Scalar.{{op.id}}(Slice.new(dest + i, (n - i).to_i32), Slice.new(left + i, (n - i).to_i32)) if i < n
+        SIMD::Loops.unary_tail({{op.id}}, {{type}}, {{lanes}}, dest, left, i, n)
       end
     {% end %}
 
@@ -110,7 +108,7 @@ module SIMD::X86::AVX2
     end
 
     # The magnitude's bits with the sign bit of `right`: `a ^ ((a ^ b) & sign)`.
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.copy_sign_bits_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       stream_loops {{type}}, {{lanes}}, 2, "vxor{{entry[2].id}} %M, %A, %B
@@ -118,10 +116,7 @@ module SIMD::X86::AVX2
                                              vxor{{entry[2].id}} %B, %A, %A",
         setup: "vpcmpeqd %K0, %K0, %K0
                 vpsll{{entry[3].id}} $${{entry[4]}}, %K0, %K0"
-      if i < n
-        rest = (n - i).to_i32
-        Scalar.copy_sign_bits(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
-      end
+      SIMD::Loops.numeric_tail(copy_sign_bits, {{type}}, {{lanes}}, dest, left, right, i, n)
     end
   {% end %}
 end
@@ -132,8 +127,7 @@ module SIMD::X86::SSE2
   {% for op in [:negate_bits] %}
     def self.{{op.id}}(dst : Slice(Float32), src : Slice(Float32)) : Nil
       d, s = dst.to_unsafe, src.to_unsafe
-      bytes = dst.size.to_i64 * 4_i64
-      stop = bytes & ~15_i64
+      stop = (dst.size.to_i64 &* 4_i64) & -16_i64
       done = 0_i64
       if stop > 0
         asm("xorq $0, $0
@@ -157,14 +151,14 @@ module SIMD::X86::SSE2
              : "=&r"(done) : "r"(d), "r"(s), "r"(stop)
              : "xmm0", "xmm7", "cc", "memory" : "volatile")
       end
-      i = (done // 4).to_i
-      Scalar.{{op.id}}(dst[i, dst.size - i], src[i, src.size - i]) if i < dst.size
+      i = done.unsafe_shr(2)
+      SIMD::Loops.unary_tail({{op.id}}, Float32, 4, d, s, i, dst.size)
     end
   {% end %}
 
   def self.copy_sign_bits(dst : Slice(Float32), magnitude : Slice(Float32), sign_source : Slice(Float32)) : Nil
     d, m, s = dst.to_unsafe, magnitude.to_unsafe, sign_source.to_unsafe
-    stop = dst.size.to_i64 * 4_i64 & ~15_i64
+    stop = (dst.size.to_i64 &* 4_i64) & -16_i64
     done = 0_i64
     if stop > 0
       asm("xorq $0, $0
@@ -183,7 +177,7 @@ module SIMD::X86::SSE2
               : "=&r"(done) : "r"(d), "r"(m), "r"(s), "r"(stop)
               : "xmm0", "xmm1", "xmm7", "cc", "memory" : "volatile")
     end
-    i = (done // 4).to_i
-    Scalar.copy_sign_bits(dst[i, dst.size - i], magnitude[i, magnitude.size - i], sign_source[i, sign_source.size - i]) if i < dst.size
+    i = done.unsafe_shr(2)
+    SIMD::Loops.numeric_tail(copy_sign_bits, Float32, 4, d, m, s, i, dst.size)
   end
 end

@@ -213,8 +213,10 @@ module SIMD::X86::SSE2
   def self.xor!(input : Bytes, mask : UInt8) : Nil
     base = input.to_unsafe
     broadcast = mask.to_u64 &* 0x0101010101010101_u64
-    i = 0
-    while i <= input.size - WIDTH
+    n = input.size.to_i64
+    stop = n & -16_i64
+    i = 0_i64
+    while i < stop
       asm("movq $1, %xmm1
            pshufd $$0, %xmm1, %xmm1
            movdqu ($0), %xmm0
@@ -223,53 +225,14 @@ module SIMD::X86::SSE2
               :: "r"(base + i), "r"(broadcast)
               : "xmm0", "xmm1", "memory"
               : "volatile")
-      i += WIDTH
+      i &+= WIDTH
     end
-    while i < input.size
-      input[i] ^= mask
-      i += 1
-    end
-  end
-
-  def self.add(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
-    dest = dst.to_unsafe
-    left = a.to_unsafe
-    right = b.to_unsafe
-    i = 0
-    while i <= dst.size - 4
-      asm("movups ($1), %xmm0
-           movups ($2), %xmm1
-           addps %xmm1, %xmm0
-           movups %xmm0, ($0)"
-              :: "r"(dest + i), "r"(left + i), "r"(right + i)
-              : "xmm0", "xmm1", "memory"
-              : "volatile")
-      i += 4
-    end
-    while i < dst.size
-      dst[i] = a[i] + b[i]
-      i += 1
-    end
-  end
-
-  def self.mul(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
-    dest = dst.to_unsafe
-    left = a.to_unsafe
-    right = b.to_unsafe
-    i = 0
-    while i <= dst.size - 4
-      asm("movups ($1), %xmm0
-           movups ($2), %xmm1
-           mulps %xmm1, %xmm0
-           movups %xmm0, ($0)"
-              :: "r"(dest + i), "r"(left + i), "r"(right + i)
-              : "xmm0", "xmm1", "memory"
-              : "volatile")
-      i += 4
-    end
-    while i < dst.size
-      dst[i] = a[i] * b[i]
-      i += 1
+    remaining = (n &- i) & 15_i64
+    while remaining > 0
+      byte = base + i
+      byte.value ^= mask
+      i &+= 1_i64
+      remaining &-= 1_i64
     end
   end
 end

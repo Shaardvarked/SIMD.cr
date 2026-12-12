@@ -3,11 +3,25 @@
 # Int32/UInt32 saturating add/sub: the scalar reference below widens to
 # Int64; the public functions dispatch to the AVX2, SSE2 and NEON kernels.
 module SIMD::Scalar
+  def self.first_invalid_clamp_bound(low : Slice(T), high : Slice(T)) : Int32? forall T
+    # Check the complete range before the first load. A second bounds
+    # check per lane otherwise survives even after public validation.
+    raise IndexError.new if high.size < low.size
+    low.size.times do |i|
+      lo = SIMD::Unaligned.load(low.to_unsafe + i, T)
+      hi = SIMD::Unaligned.load(high.to_unsafe + i, T)
+      return i if lo > hi
+    end
+    nil
+  end
+
   {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32] %}
     def self.clamp(dst : Slice({{type}}), values : Slice({{type}}), low : Slice({{type}}), high : Slice({{type}})) : Nil
-      dst.size.times do |i|
-        x, lo, hi = values[i], low[i], high[i]
-        dst[i] = x < lo ? lo : x > hi ? hi : x
+      SIMD::Unaligned.transform(dst, values, low, high) do |x, lo, hi|
+        # Bounds were validated before the transform. Apply both limits
+        # on every lane so LLVM can vectorize the checked Scalar loop.
+        lower = x < lo ? lo : x
+        lower > hi ? hi : lower
       end
     end
   {% end %}
@@ -15,16 +29,16 @@ module SIMD::Scalar
   {% for type in [Int32, UInt32] %}
     {% for name in [:add_saturating, :sub_saturating] %}
       def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-        dst.size.times do |i|
+        SIMD::Unaligned.transform(dst, a, b) do |x, y|
           {% if name == :add_saturating %}
-            wide = a[i].to_i64 + b[i].to_i64
+            wide = x.to_i64 + y.to_i64
           {% else %}
-            wide = a[i].to_i64 - b[i].to_i64
+            wide = x.to_i64 - y.to_i64
           {% end %}
           {% if type == Int32 %}
-            dst[i] = wide.clamp(Int32::MIN.to_i64, Int32::MAX.to_i64).to_i32
+            wide.clamp(Int32::MIN.to_i64, Int32::MAX.to_i64).to_i32
           {% else %}
-            dst[i] = wide.clamp(0_i64, UInt32::MAX.to_i64).to_u32
+            wide.clamp(0_i64, UInt32::MAX.to_i64).to_u32
           {% end %}
         end
       end
@@ -42,37 +56,22 @@ module SIMD
       validate_numeric_alias!(dst, high)
       # The selected family's kernel checks the bounds first, then clamps.
       trace_resolved("SIMD.clamp", dst.size, backend, selected, {{type == UInt8 || type == Int16 ? "sse2" : "scalar"}}, "avx2", "neon") if CPU.trace?
-      {% if flag?(:x86_64) %}
-        if selected.avx2?
-          invalid = X86::AVX2.first_invalid_clamp_bound(low, high)
-          raise ArgumentError.new("lower bound exceeds upper bound at element #{invalid}") unless invalid.nil?
-        {% if type == UInt8 || type == Int16 %}
-        elsif selected.sse2?
-          invalid = X86::SSE2.first_invalid_clamp_bound(low, high)
-          raise ArgumentError.new("lower bound exceeds upper bound at element #{invalid}") unless invalid.nil?
-        {% end %}
-        else
-          l, h = low.to_unsafe, high.to_unsafe
-          i = 0
-          while i < dst.size
-            raise ArgumentError.new("lower bound exceeds upper bound at element #{i}") if l[i] > h[i]
-            i += 1
-          end
-        end
-      {% elsif flag?(:aarch64) %}
-        if selected.neon?
-          invalid = ARM::NEON.first_invalid_clamp_bound(low, high)
-          raise ArgumentError.new("lower bound exceeds upper bound at element #{invalid}") unless invalid.nil?
-        else
-          dst.size.times do |i|
-            raise ArgumentError.new("lower bound exceeds upper bound at element #{i}") if low[i] > high[i]
-          end
-        end
-      {% else %}
-        dst.size.times do |i|
-          raise ArgumentError.new("lower bound exceeds upper bound at element #{i}") if low[i] > high[i]
-        end
-      {% end %}
+      invalid = {% if flag?(:x86_64) %}
+                  if selected.avx2?
+                    X86::AVX2.first_invalid_clamp_bound(low, high)
+                  {% if type == UInt8 || type == Int16 %}
+                  elsif selected.sse2?
+                    X86::SSE2.first_invalid_clamp_bound(low, high)
+                  {% end %}
+                  else
+                    Scalar.first_invalid_clamp_bound(low, high)
+                  end
+                {% elsif flag?(:aarch64) %}
+                  selected.neon? ? ARM::NEON.first_invalid_clamp_bound(low, high) : Scalar.first_invalid_clamp_bound(low, high)
+                {% else %}
+                  Scalar.first_invalid_clamp_bound(low, high)
+                {% end %}
+      raise ArgumentError.new("lower bound exceeds upper bound at element #{invalid}") unless invalid.nil?
       {% if flag?(:x86_64) %}
         return X86::AVX2.clamp(dst, values, low, high) if selected.avx2?
         {% if type == UInt8 || type == Int16 %}

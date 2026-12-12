@@ -4,19 +4,18 @@ module SIMD::Scalar
   {% for type in [UInt8, UInt16] %}
     # Ceil((a + b) / 2), computed with a wider scalar intermediate.
     def self.average_ceil(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = {{type}}.new((a[i].to_u32 + b[i].to_u32 + 1_u32) // 2_u32) }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| {{type}}.new((x.to_u32 + y.to_u32 + 1_u32) // 2_u32) }
     end
 
     # Floor((a + b) / 2), without intermediate narrow-lane overflow.
     def self.average_floor(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = {{type}}.new((a[i].to_u32 + b[i].to_u32) // 2_u32) }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| {{type}}.new((x.to_u32 + y.to_u32) // 2_u32) }
     end
 
     # |a - b| in the unsigned lane domain.
     def self.abs_diff(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times do |i|
-        x, y = a[i], b[i]
-        dst[i] = x >= y ? x - y : y - x
+      SIMD::Unaligned.transform(dst, a, b) do |x, y|
+        x >= y ? x - y : y - x
       end
     end
   {% end %}
@@ -24,7 +23,7 @@ module SIMD::Scalar
   {% for type in [Int8, Int16, Int32, Int64] %}
     # Two's-complement negation, preserving MIN rather than overflowing.
     def self.negate_wrapping(dst : Slice({{type}}), src : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = {{type}}.zero &- src[i] }
+      SIMD::Unaligned.transform(dst, src) { |x| {{type}}.zero &- x }
     end
   {% end %}
 
@@ -32,7 +31,7 @@ module SIMD::Scalar
     # Per-bit selection. This intentionally supports arbitrary bit masks,
     # not just all-ones/zero comparison masks.
     def self.select_bits(dst : Slice({{type}}), mask : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = (mask[i] & a[i]) | (~mask[i] & b[i]) }
+      SIMD::Unaligned.transform(dst, mask, a, b) { |m, x, y| (m & x) | (~m & y) }
     end
   {% end %}
 end

@@ -96,8 +96,8 @@ Crystal resolves `require "./backends/scalar"` to the file, so the base module
 and its folder never collide.
 
 **AVX-512 has a directory but no base module.** `x86/avx512/` holds the
-AVX-512 kernels of the 12 domains, plus `byte_search.cr`, the only file that
-defines a `SIMD::X86::AVX512` module (for Track 1's byte scans, below). It
+AVX-512 kernels of the 12 domains, plus `byte_search.cr` and `numeric.cr`,
+which define `SIMD::X86::AVX512` for Track 1's scans and arithmetic. It
 has no `avx512.cr` beside it. For the domains, AVX-512 is a *method-level* tier:
 `@[TargetFeature("+avx512...")]` methods in each domain's own module, named
 with an `_avx512` suffix (`SIMD::X86::Compress.compress_8_avx512`,
@@ -121,13 +121,37 @@ AVX-512. Wrapping `add`/`sub`, `bit_and`/`bit_or`/`bit_xor`, the 8- and 16-bit
 saturating `add`/`sub` and `min`/`max`, 16-bit `mul` and float
 `add`/`sub`/`mul`/`div` have AVX-512 kernels too
 (`backends/x86/avx512/numeric.cr`). Their dispatchers choose with
-`CPU.resolve_wide_inline`: explicit `AVX512` runs them at every length, and
-`Auto` from `SIMD::ELEMENTWISE_AVX512_MIN` bytes, which is 256 on CPUs with
-AVX-VNNI or AVX512-FP16 and out of reach elsewhere, because Ice Lake ran them
-slower than AVX2. Shifts, the other extrema and masks, `bit_andnot`, the
+`CPU.resolve_wide_inline`. These kernels require AVX-512, AVX2, BMI2 and
+POPCNT. Explicit `AVX512` uses them at every length when available.
+`Auto` also requires AVX-VNNI or AVX512-FP16 and at least 256 bytes.
+The feature check is independent of length, including near 2 GiB.
+Ice Lake ran these kernels slower than AVX2. Shifts, the other extrema and masks, `bit_andnot`, the
 other packed-mask operations and the other byte operations top out at
 256-bit AVX2; explicit `AVX512` runs their AVX2 kernels, the best at or
 below its tier (B15).
+
+**Elementwise dispatch.** The Auto resolvers compile the AVX2 and SSE2
+checks on x86-64 and the NEON check on AArch64. Each elementwise trace
+uses the selection already made by its dispatcher. An unfused inverse
+predicate reports its outer selection and the two calls it delegates to.
+
+**Elementwise memory access.** A typed slice can begin at an odd byte.
+[`SIMD::Unaligned`](../src/simd/runtime/unaligned.cr) copies a lane
+through a local value with `LibIntrinsics.memcpy`. Optimized accesses
+to the caller's storage can then use LLVM alignment 1. Scalar checks
+all input extents and destination writability once before the transform
+loop and keeps its own arithmetic. Clamp validates
+all bounds before writing, including when the destination aliases a
+bound. Its failed-vector scan reports the first invalid lane.
+
+[`SIMD::Loops`](../src/simd/runtime/loops.cr) expands primitive remainders
+inside the kernels. Each step reads all operands before the store. The
+final step size limits the remaining count. AVX-512 masks tail loads and
+stores and the floating divide itself to avoid inactive 0/0. NEON retains
+the overlapping final vector for full-vector inputs.
+Attributed x86 elementwise kernels set the baseline CPU to `x86-64`
+alongside their required features. The full vector clobbers include the
+effects of `vzeroupper`. See the [implementation checks](reviews/elementwise-p2/README.md).
 
 **In the compiler, AVX-512 is a rewrite pass, not a separate kernel.**
 `62`–`65_lower_x86_*.crfrag` emit AVX2 (VEX) asm; `75_evex.crfrag` rewrites
@@ -362,7 +386,7 @@ CI's `sve` job does the same for SVE and SVE2 ([PLAN.md](PLAN.md) D12). The `ubu
 
 | Verification Layer                    | Mechanism / Tool                                                                                                                                                                                                                                                                                                                                                                                              | What It Catches                                                                                                               |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| **Fragment & Format Hygiene**         | `node tools/kernel_compiler_fragments.mjs --check`, `shards check`, `crystal tool format --check`                                                                                                                                                                                                                                                                                                             | Missing/unlisted `.crfrag` files, unbalanced macro `{% end %}` nesting, formatting drift, Node 18 compatibility.              |
+| **Fragment & Format Hygiene**         | `node tools/kernel_compiler_fragments.mjs --check`, `shards check`, `crystal tool format --check src spec tools examples`                                                                                                                                                                                                                                                                                                             | Missing/unlisted `.crfrag` files, unbalanced macro `{% end %}` nesting, formatting drift, Node 18 compatibility.              |
 | **20 `SIMD_DISABLE_FEATURES` Masks**  | `tools/verify_checkpoint.mjs` builds the release spec binary once (`release:build`), then runs it under 20 feature masks in parallel, one step each (`release:unmasked`, `release:avx2`, ...; none runs the compile probes, whose nested builds set their own flags; the debug suite runs them) (`""`, `avx512`, `vnni`, `avx512vnni`, `avx2`, `sse41,avx2`, `ssse3,avx2`, `sse2`, `popcnt,avx2`, `sse41,popcnt,avx2`, `popcnt`, `fma`, `vbmi`, `vpopcnt`, `vbmi,vpopcnt`, `bmi2,avx512cd,avx512vbmi2`, `vpclmulqdq,gfni,avx512vbmi`, `pclmulqdq,gfni,avx2,ssse3`, `avx512bf16,avx512fp16,avx512vpopcntdq`, `f16c,fma,avx2,ssse3,popcnt`) | Mis-gated ISA dispatch, `SIGILL` on older CPUs, fallback divergence from scalar reference oracles.                            |
 | **Register Poisoning**                | `spec/support/register_poison.cr` (`poison_xmm` / `poison_ymm` / `poison_zmm` fill `xmm0..xmm15`, `ymm0..ymm15`, or `zmm0..zmm31` + `k1..k7` with all-ones / NaN without `vzeroupper` before kernel calls)                                                                                                                                                                                                                                  | Uninitialized register reads, stale upper lanes, missing opmask initialization, broken `zmm16..zmm31` clobbers.               |
 | **High-Register EVEX Stress**         | `SIMD_TEST_HIGH_REGISTERS=1` (shifts all AVX-512 registers by `+16 mod 32`)                                                                                                                                                                                                                                                                                                                                   | VEX-only instructions accidentally emitted on `zmm16..zmm31` where only EVEX is legal.                                        |

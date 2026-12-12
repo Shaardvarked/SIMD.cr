@@ -651,6 +651,15 @@ module SIMD::CPU
     end
   end
 
+  # Error precedence applies even when both arguments are invalid. An
+  # ordinary call only needs to check its explicit backend once.
+  @[NoInline]
+  private def self.reject_resolution(requested : SIMD::Backend, length : Int32, minimum : Int32) : NoReturn
+    validate!(requested)
+    raise ArgumentError.new("SIMD length must be non-negative (got #{length})") if length < 0
+    raise ArgumentError.new("SIMD minimum must be non-negative (got #{minimum})")
+  end
+
   # The kernel family a call dispatches on: `Scalar`, `SSE2`, `AVX2` or
   # `NEON`.
   #
@@ -662,15 +671,17 @@ module SIMD::CPU
   # `tier(requested)`: `SSE41` takes the SSE2 family's SSSE3 and SSE4.1
   # kernels, which `SSE2` does not (docs/PLAN.md D4).
   def self.resolve(requested : SIMD::Backend, length : Int32, minimum : Int32) : SIMD::Backend
-    raise ArgumentError.new("SIMD length must be non-negative (got #{length})") if length < 0
-    raise ArgumentError.new("SIMD minimum must be non-negative (got #{minimum})") if minimum < 0
+    reject_resolution(requested, length, minimum) if length < 0 || minimum < 0
     if requested.auto?
       return SIMD::Backend::Scalar if length < minimum
       # Tiny 128-bit inputs are better served by one narrow register; avoid
       # AVX2 setup until there is at least a full 256-bit input block.
-      return SIMD::Backend::AVX2 if FEATURES.avx2? && length.to_i64 >= minimum.to_i64 * 2_i64
-      return SIMD::Backend::SSE2 if FEATURES.sse2?
-      return SIMD::Backend::NEON if FEATURES.neon?
+      {% if flag?(:x86_64) %}
+        return SIMD::Backend::AVX2 if FEATURES.avx2? && length.to_i64 >= minimum.to_i64 * 2_i64
+        return SIMD::Backend::SSE2 if FEATURES.sse2?
+      {% elsif flag?(:aarch64) %}
+        return SIMD::Backend::NEON if FEATURES.neon?
+      {% end %}
       SIMD::Backend::Scalar
     else
       validate!(requested)
@@ -690,34 +701,50 @@ module SIMD::CPU
   # also use BMI2 and POPCNT, so a CPU (or `SIMD_DISABLE_FEATURES` mask)
   # without either runs the AVX2 family instead, explicit `AVX512` included.
   def self.resolve_wide(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32) : SIMD::Backend
-    resolve_wide_body(requested, length, minimum, wide_min)
+    resolve_wide_body(requested, length, minimum, wide_min, false)
   end
 
-  # :nodoc: `resolve_wide`, inlined into its caller: the elementwise
-  # operations' dispatchers (`SIMD.add` and the others with an AVX-512
-  # kernel), whose calls are short enough that the out-of-line call cost
-  # 3-4% below 256 bytes on CI's runners (docs/BENCHMARKS.md).
+  # :nodoc: Elementwise variant with its own Auto policy. Inline it because
+  # the out-of-line call cost 3-4% below 256 bytes on CI's runners
+  # (docs/BENCHMARKS.md). The byte threshold divides exactly by each lane
+  # width, so callers compare element counts without multiplying the length.
   @[AlwaysInline]
   def self.resolve_wide_inline(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32) : SIMD::Backend
-    resolve_wide_body(requested, length, minimum, wide_min)
+    resolve_wide_body(requested, length, minimum, wide_min, true)
+  end
+
+  # :nodoc: Separate the optional elementwise preference from the kernel's
+  # mandatory features. A disabled policy has no reachable size threshold.
+  @[AlwaysInline]
+  def self.wide_kernel?(requested : SIMD::Backend, length : Int32, wide_min : Int32, features : Feature, elementwise : Bool) : Bool
+    return false if wide_min < 0
+    return false unless features & AVX512_SCAN_FEATURES == AVX512_SCAN_FEATURES
+    return requested.avx512? unless requested.auto?
+    length >= wide_min && (!elementwise || features.avxvnni? || features.avx512_fp16?)
   end
 
   @[AlwaysInline]
-  private def self.resolve_wide_body(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32) : SIMD::Backend
-    raise ArgumentError.new("SIMD length must be non-negative (got #{length})") if length < 0
-    raise ArgumentError.new("SIMD minimum must be non-negative (got #{minimum})") if minimum < 0
+  private def self.resolve_wide_body(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32, elementwise : Bool) : SIMD::Backend
+    reject_resolution(requested, length, minimum) if length < 0 || minimum < 0
+    if wide_min < 0
+      validate!(requested)
+      raise ArgumentError.new("SIMD wide minimum must be non-negative (got #{wide_min})")
+    end
     if requested.auto?
       return SIMD::Backend::Scalar if length < minimum
       {% if flag?(:x86_64) %}
-        return SIMD::Backend::AVX512 if length >= wide_min && avx512_scans?
+        return SIMD::Backend::AVX512 if wide_kernel?(requested, length, wide_min, FEATURES, elementwise)
+        return SIMD::Backend::AVX2 if FEATURES.avx2? && length.to_i64 >= minimum.to_i64 * 2_i64
+        return SIMD::Backend::SSE2 if FEATURES.sse2?
+      {% elsif flag?(:aarch64) %}
+        return SIMD::Backend::NEON if FEATURES.neon?
       {% end %}
-      return SIMD::Backend::AVX2 if FEATURES.avx2? && length.to_i64 >= minimum.to_i64 * 2_i64
-      return SIMD::Backend::SSE2 if FEATURES.sse2?
-      return SIMD::Backend::NEON if FEATURES.neon?
       SIMD::Backend::Scalar
     else
       validate!(requested)
-      return SIMD::Backend::AVX512 if requested.avx512? && avx512_scans?
+      {% if flag?(:x86_64) %}
+        return SIMD::Backend::AVX512 if wide_kernel?(requested, length, wide_min, FEATURES, elementwise)
+      {% end %}
       requested.family
     end
   end

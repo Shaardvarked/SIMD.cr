@@ -184,3 +184,8 @@ compiler-diagnostics spec/compiler_diagnostics_spec.cr
 tier-selection spec/tier_selection_spec.cr
 explicit-tier spec/explicit_tier_spec.cr
 validation-precedence spec/validation_precedence_spec.cr
+elementwise-comparison spec/elementwise_comparison_spec.cr
+elementwise-policy spec/elementwise_policy_spec.cr
+elementwise-shift-validation spec/elementwise_shift_validation_spec.cr
+elementwise-direct spec/elementwise_direct_spec.cr
+elementwise-alignment spec/elementwise_alignment_spec.cr

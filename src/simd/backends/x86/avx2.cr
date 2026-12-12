@@ -361,12 +361,14 @@ module SIMD::X86::AVX2
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
-  @[TargetFeature("+avx2")]
+  @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.xor!(input : Bytes, mask : UInt8) : Nil
     base = input.to_unsafe
     value = mask.to_u64
-    i = 0
-    while i <= input.size - WIDTH
+    n = input.size.to_i64
+    stop = n & -32_i64
+    i = 0_i64
+    while i < stop
       asm("vmovq $1, %xmm1
            vpbroadcastb %xmm1, %ymm1
            vmovdqu ($0), %ymm0
@@ -375,9 +377,9 @@ module SIMD::X86::AVX2
               :: "r"(base + i), "r"(value)
               : "ymm0", "ymm1", "memory"
               : "volatile")
-      i += WIDTH
+      i &+= WIDTH
     end
-    if input.size - i >= 16
+    if n &- i >= 16_i64
       asm("vmovq $1, %xmm1
            vpbroadcastb %xmm1, %xmm1
            vmovdqu ($0), %xmm0
@@ -386,11 +388,14 @@ module SIMD::X86::AVX2
               :: "r"(base + i), "r"(value)
               : "xmm0", "xmm1", "memory"
               : "volatile")
-      i += 16
+      i &+= 16_i64
     end
-    while i < input.size
-      input[i] ^= mask
-      i += 1
+    remaining = (n &- i) & 15_i64
+    while remaining > 0
+      byte = base + i
+      byte.value ^= mask
+      i &+= 1_i64
+      remaining &-= 1_i64
     end
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
   end

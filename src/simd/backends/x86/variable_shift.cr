@@ -8,14 +8,11 @@ module SIMD::X86::AVX2
       {{name.id}}_avx2(dst.to_unsafe, input.to_unsafe, counts.to_unsafe, dst.size)
     end
 
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer(UInt32), n : Int32) : Nil
       i = 0_i64
       stream_loops {{type}}, 4, 2, "{{opcode.id}} %M, %A, %A"
-      if i < n
-        rest = (n - i).to_i32
-        Scalar.{{name.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
-      end
+      SIMD::Loops.shift_tail({{name}}, {{type}}, dest, left, right, i, n, per_lane: true)
     end
   end
 

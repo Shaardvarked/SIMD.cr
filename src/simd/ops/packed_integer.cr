@@ -1,12 +1,14 @@
 module SIMD::Scalar
   {% for type in [Int32, UInt32] %}
     def self.mul(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] &* b[i] }
+      SIMD::Unaligned.transform(dst, a, b) do |x, y|
+        x &* y
+      end
     end
   {% end %}
   {% for type, wide in {Int16 => Int32, UInt16 => UInt32} %}
     def self.mul_high(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = {{type}}.new!(({{wide}}.new(a[i]) * {{wide}}.new(b[i])) >> 16) }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| {{type}}.new!(({{wide}}.new(x) * {{wide}}.new(y)) >> 16) }
     end
     def self.mul_widened(dst : Slice({{wide}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
       dst.size.times { |i| dst[i] = {{wide}}.new(a[i]) * {{wide}}.new(b[i]) }

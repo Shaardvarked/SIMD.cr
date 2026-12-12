@@ -80,6 +80,9 @@ function fingerprint() {
     walk(dir);
   }
   paths.push('shard.yml', 'tools/spec-partitions.txt');
+  for (const input of ['tools/elementwise/comparison.cr', 'tools/elementwise/inventory.cr']) {
+    if (fs.existsSync(path.join(root, input))) paths.push(input);
+  }
   const hash = crypto.createHash('sha256');
   for (const p of paths.sort()) {
     hash.update(p + '\0');

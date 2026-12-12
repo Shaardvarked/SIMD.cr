@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "./support/elementwise_guard"
 
 describe "number-preferential IEEE floating extrema" do
   {% for entry in [{Float32, UInt32, 0x8000_0000_u32, 0x7f80_0000_u32, 0x7fc0_1357_u32, 0x7fc0_abcd_u32}, {Float64, UInt64, 0x8000_0000_0000_0000_u64, 0x7ff0_0000_0000_0000_u64, 0x7ff8_0000_0000_1357_u64, 0x7ff8_0000_0000_abcd_u64}] %}
@@ -16,8 +17,7 @@ describe "number-preferential IEEE floating extrema" do
           b = Slice({{type}}).new(n + offset + 5) { |i| patterns[(i * 3 + 1 + offset) % patterns.size].unsafe_as({{type}}) }[offset + 1, n]
           ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
             {% for operation in [:min_num, :max_num] %}
-              expected = Slice({{type}}).new(n)
-              SIMD::Scalar.{{operation.id}}(expected, a, b)
+              expected = Slice({{type}}).new(n) { |i| ElementwiseGuard.extremum({{operation}}, a[i], b[i]) }
               dst_all = Slice({{type}}).new(n + 2) { {{entry[5]}}.unsafe_as({{type}}) }
               SIMD.{{operation.id}}(dst_all[1, n], a, b, backend: backend)
               n.times { |i| dst_all[1 + i].unsafe_as({{bits}}).should eq(expected[i].unsafe_as({{bits}})) }
@@ -35,21 +35,33 @@ describe "number-preferential IEEE floating extrema" do
       end
     end
 
-    it "handles every pair of {{type}} special-value patterns" do
-      values = [{{bits}}.zero, {{entry[2]}}, {{entry[3]}}, {{entry[3]}} | {{entry[2]}}, {{entry[4]}}, {{entry[5]}},
-                {{entry[4]}} | {{entry[2]}}, {{entry[5]}} | {{entry[2]}},
+    it "places every pair of {{type}} special values in vector and remainder lanes" do
+      snan = {{entry[3]}} | {{bits}}.new(42)
+      values = [{{bits}}.zero, {{entry[2]}}, {{bits}}.new(1), {{entry[2]}} | {{bits}}.new(1),
+                {{entry[3]}}, {{entry[3]}} | {{entry[2]}}, {{entry[4]}}, {{entry[5]}},
+                {{entry[4]}} | {{entry[2]}}, {{entry[5]}} | {{entry[2]}}, snan, snan | {{entry[2]}},
                 {{type}}.new(1).unsafe_as({{bits}}), {{type}}.new(-1).unsafe_as({{bits}})]
-      a = Slice({{type}}).new(values.size * values.size) { |i| values[i // values.size].unsafe_as({{type}}) }
-      b = Slice({{type}}).new(values.size * values.size) { |i| values[i % values.size].unsafe_as({{type}}) }
-      {% for name in [:min_num, :max_num] %}
-        expected = Slice({{type}}).new(a.size)
-        SIMD::Scalar.{{name.id}}(expected, a, b)
+      # Explicit short calls enter the hand kernels even below Auto's floor.
+      # A longer odd length exercises the cleanup after full vectors on x86.
+      [1, 3, 5, 16, 101].each do |n|
+        a = Slice({{type}}).new(n, {{type}}.new(1))
+        b = Slice({{type}}).new(n, {{type}}.new(-1))
+        result = Slice({{type}}).new(n)
         ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
-          result = Slice({{type}}).new(a.size)
-          SIMD.{{name.id}}(result, a, b, backend: backend)
-          a.size.times { |i| result[i].unsafe_as({{bits}}).should eq(expected[i].unsafe_as({{bits}})) }
+          values.each do |left|
+            values.each do |right|
+              a[n - 1] = left.unsafe_as({{type}})
+              b[n - 1] = right.unsafe_as({{type}})
+              {% for name in [:min_num, :max_num] %}
+                expected = ElementwiseGuard.extremum({{name}}, a.last, b.last).unsafe_as({{bits}})
+                result[n - 1] = (~expected).unsafe_as({{type}})
+                SIMD.{{name.id}}(result, a, b, backend: backend)
+                result.last.unsafe_as({{bits}}).should eq(expected), "{{name.id}} #{backend} n=#{n} lhs=#{left} rhs=#{right}"
+              {% end %}
+            end
+          end
         end
-      {% end %}
+      end
     end
 
     it "rejects {{type}} alias/length/read-only failures without mutation" do

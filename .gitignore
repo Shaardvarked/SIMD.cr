@@ -8,3 +8,4 @@
 /tools/simde_compare/build/
 __pycache__/
 *.pyc
+/docs/reviews/.local-elementwise/

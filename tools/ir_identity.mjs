@@ -22,11 +22,9 @@
 // (T1, T2, ...) and compare again; the report says so. Nothing is deleted.
 //
 // IR is cached under $TMPDIR/simd-ir-identity/cache-ir, keyed by what the
-// build reads (the src/ and spec/ trees and tools/spec-partitions.txt; the
-// only compile-time file reads, the kernel compiler's fragments, are under
-// src/), the compiler version and the flags. In a chain of moves each
-// commit's IR is built once and reused as the next commit's parent, and a
-// commit that changes only tools or docs reuses its parent's IR.
+// build reads (src/, spec/, tools/spec-partitions.txt and the shared
+// elementwise comparator and inventory when present), the compiler version and the flags.
+// A commit that changes only docs or unrelated tools reuses its parent's IR.
 //
 // Exit status: 0 identical, 1 different, 2 refused or failed to build.
 import fs from 'node:fs';
@@ -76,7 +74,8 @@ const buildFlags = ['--cross-compile', '--target', 'x86_64-unknown-linux-gnu', '
 const compilerKey = crypto.createHash('sha256').update(version.stdout + buildFlags.join(' ')).digest('hex').slice(0, 16);
 
 function build(rev, label) {
-  const inputs = ['src', 'spec', 'tools/spec-partitions.txt'].map(p => git('rev-parse', `${rev}:${p}`)).join(' ');
+  // ls-tree returns no entry for commits predating the shared helpers.
+  const inputs = git('ls-tree', rev, '--', 'src', 'spec', 'tools/spec-partitions.txt', 'tools/elementwise/comparison.cr', 'tools/elementwise/inventory.cr');
   const inputKey = crypto.createHash('sha256').update(inputs).digest('hex').slice(0, 24);
   const cached = path.join(irCache, `${inputKey}-${compilerKey}.ll`);
   if (fs.existsSync(cached)) {

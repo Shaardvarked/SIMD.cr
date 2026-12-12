@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "../tools/elementwise/comparison"
 
 # Private helper module for the hand-written API edge cases,
 # sub-tier x86 differential checks, CPU.validate! unit specs, and missing
@@ -21,20 +22,13 @@ private module ApiEdgeCases
     Slice(T).new(ptr, count)
   end
 
-  def self.same_float_bits?(a : Float32, b : Float32) : Bool
-    (a.nan? && b.nan?) || a.unsafe_as(UInt32) == b.unsafe_as(UInt32)
-  end
-
-  def self.same_float_bits?(a : Float64, b : Float64) : Bool
-    (a.nan? && b.nan?) || a.unsafe_as(UInt64) == b.unsafe_as(UInt64)
-  end
-
-  def self.same_float_slice?(actual : Slice(T), expected : Slice(T)) : Bool forall T
-    return false unless actual.size == expected.size
-    actual.size.times do |i|
-      return false unless same_float_bits?(actual[i], expected[i])
-    end
-    true
+  # Generate inputs and run the Scalar oracle on aligned slices first.
+  # Only the code being tested gets an odd address. Copy and inspect its
+  # storage as bytes so the fixture never makes an unaligned typed access.
+  def self.offset_copy(input : Slice(T), byte_offset : Int32) : Slice(T) forall T
+    view = unaligned_view(T, Bytes.new(input.bytesize + 16), byte_offset, input.size)
+    view.to_unsafe_bytes.copy_from(input.to_unsafe_bytes)
+    view
   end
 
   def self.packed_bytes(length : Int32) : Int32
@@ -796,11 +790,9 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
       offsets = (n <= 17 || n == 31 || n == 32 || n == 33 || n == 63 || n == 64 || n == 65 || n == 128 || n == 131) ? byte_offsets : [1]
 
       offsets.each do |off|
-        a_i16_raw = Bytes.new(n * 2 + 16)
-        b_i16_raw = Bytes.new(n * 2 + 16)
         d_i16_raw = Bytes.new(n * 2 + 16)
-        a_i16 = ApiEdgeCases.unaligned_view(Int16, a_i16_raw, off, n)
-        b_i16 = ApiEdgeCases.unaligned_view(Int16, b_i16_raw, off + 1, n)
+        a_i16 = Slice(Int16).new(n)
+        b_i16 = Slice(Int16).new(n)
         d_i16 = ApiEdgeCases.unaligned_view(Int16, d_i16_raw, off + 2, n)
         n.times do |i|
           a_i16[i] = ((i * 317 - 1000) & 0xffff).to_i16!
@@ -809,13 +801,11 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
         exp_i16 = Slice(Int16).new(n)
         SIMD::Scalar.mul(exp_i16, a_i16, b_i16)
 
-        a_u16_raw = Bytes.new(n * 2 + 16)
-        b_u16_raw = Bytes.new(n * 2 + 16)
         d_u16_raw = Bytes.new(n * 2 + 16)
         w_u32_raw = Bytes.new(n * 4 + 16)
         n_u8_raw = Bytes.new(n + 16)
-        a_u16 = ApiEdgeCases.unaligned_view(UInt16, a_u16_raw, off, n)
-        b_u16 = ApiEdgeCases.unaligned_view(UInt16, b_u16_raw, off + 1, n)
+        a_u16 = Slice(UInt16).new(n)
+        b_u16 = Slice(UInt16).new(n)
         d_u16 = ApiEdgeCases.unaligned_view(UInt16, d_u16_raw, off + 2, n)
         w_u32 = ApiEdgeCases.unaligned_view(UInt32, w_u32_raw, off, n)
         n_u8 = n_u8_raw[off, n]
@@ -832,11 +822,9 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
         SIMD::Scalar.mul_widened(exp_u32_wide, a_u16, b_u16)
         SIMD::Scalar.narrow_saturating(exp_u8_nar, a_u16)
 
-        a_i32_raw = Bytes.new(n * 4 + 16)
-        b_i32_raw = Bytes.new(n * 4 + 16)
         d_i32_raw = Bytes.new(n * 4 + 16)
-        a_i32 = ApiEdgeCases.unaligned_view(Int32, a_i32_raw, off, n)
-        b_i32 = ApiEdgeCases.unaligned_view(Int32, b_i32_raw, off + 1, n)
+        a_i32 = Slice(Int32).new(n)
+        b_i32 = Slice(Int32).new(n)
         d_i32 = ApiEdgeCases.unaligned_view(Int32, d_i32_raw, off + 2, n)
         i32_vals = [Int32::MIN, Int32::MAX, -1_000_000_000, 1_000_000_000, -1, 0, 1]
         n.times do |i|
@@ -848,11 +836,9 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
         SIMD::Scalar.add_saturating(exp_i32_add, a_i32, b_i32)
         SIMD::Scalar.sub_saturating(exp_i32_sub, a_i32, b_i32)
 
-        a_u32_raw = Bytes.new(n * 4 + 16)
-        b_u32_raw = Bytes.new(n * 4 + 16)
         d_u32_raw = Bytes.new(n * 4 + 16)
-        a_u32 = ApiEdgeCases.unaligned_view(UInt32, a_u32_raw, off, n)
-        b_u32 = ApiEdgeCases.unaligned_view(UInt32, b_u32_raw, off + 1, n)
+        a_u32 = Slice(UInt32).new(n)
+        b_u32 = Slice(UInt32).new(n)
         d_u32 = ApiEdgeCases.unaligned_view(UInt32, d_u32_raw, off + 2, n)
         u32_vals = [0_u32, 1_u32, 0x7fff_ffff_u32, 0x8000_0000_u32, UInt32::MAX &- 10_u32, UInt32::MAX]
         n.times do |i|
@@ -864,31 +850,40 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
         SIMD::Scalar.add_saturating(exp_u32_add, a_u32, b_u32)
         SIMD::Scalar.sub_saturating(exp_u32_sub, a_u32, b_u32)
 
+        a_i16 = ApiEdgeCases.offset_copy(a_i16, off)
+        b_i16 = ApiEdgeCases.offset_copy(b_i16, off + 1)
+        a_u16 = ApiEdgeCases.offset_copy(a_u16, off)
+        b_u16 = ApiEdgeCases.offset_copy(b_u16, off + 1)
+        a_i32 = ApiEdgeCases.offset_copy(a_i32, off)
+        b_i32 = ApiEdgeCases.offset_copy(b_i32, off + 1)
+        a_u32 = ApiEdgeCases.offset_copy(a_u32, off)
+        b_u32 = ApiEdgeCases.offset_copy(b_u32, off + 1)
+
         backends.each do |bk|
           SIMD.mul(d_i16, a_i16, b_i16, backend: bk)
-          d_i16.should eq(exp_i16)
+          d_i16.to_unsafe_bytes.should eq(exp_i16.to_unsafe_bytes)
 
           SIMD.mul(d_u16, a_u16, b_u16, backend: bk)
-          d_u16.should eq(exp_u16_mul)
+          d_u16.to_unsafe_bytes.should eq(exp_u16_mul.to_unsafe_bytes)
 
           SIMD.mul_high(d_u16, a_u16, b_u16, backend: bk)
-          d_u16.should eq(exp_u16_hi)
+          d_u16.to_unsafe_bytes.should eq(exp_u16_hi.to_unsafe_bytes)
 
           SIMD.mul_widened(w_u32, a_u16, b_u16, backend: bk)
-          w_u32.should eq(exp_u32_wide)
+          w_u32.to_unsafe_bytes.should eq(exp_u32_wide.to_unsafe_bytes)
 
           SIMD.narrow_saturating(n_u8, a_u16, backend: bk)
           n_u8.should eq(exp_u8_nar)
 
           SIMD.add_saturating(d_i32, a_i32, b_i32, backend: bk)
-          d_i32.should eq(exp_i32_add)
+          d_i32.to_unsafe_bytes.should eq(exp_i32_add.to_unsafe_bytes)
           SIMD.sub_saturating(d_i32, a_i32, b_i32, backend: bk)
-          d_i32.should eq(exp_i32_sub)
+          d_i32.to_unsafe_bytes.should eq(exp_i32_sub.to_unsafe_bytes)
 
           SIMD.add_saturating(d_u32, a_u32, b_u32, backend: bk)
-          d_u32.should eq(exp_u32_add)
+          d_u32.to_unsafe_bytes.should eq(exp_u32_add.to_unsafe_bytes)
           SIMD.sub_saturating(d_u32, a_u32, b_u32, backend: bk)
-          d_u32.should eq(exp_u32_sub)
+          d_u32.to_unsafe_bytes.should eq(exp_u32_sub.to_unsafe_bytes)
         end
       end
     end
@@ -916,16 +911,13 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
       exp_first = SIMD::Scalar.select_byte_range(exp_u8, in_u8, 0x30_u8, 0x7A_u8, yes_u8, no_u8)
 
       # rotate_left / rotate_right / shift_right_arithmetic / variable shifts
-      u32_in_raw = Bytes.new(n * 4 + 16)
       u32_dst_raw = Bytes.new(n * 4 + 16)
-      u32_cnt_raw = Bytes.new(n * 4 + 16)
-      i32_in_raw = Bytes.new(n * 4 + 16)
       i32_dst_raw = Bytes.new(n * 4 + 16)
 
-      u32_in = ApiEdgeCases.unaligned_view(UInt32, u32_in_raw, off, n)
+      u32_in = Slice(UInt32).new(n)
       u32_dst = ApiEdgeCases.unaligned_view(UInt32, u32_dst_raw, off + 1, n)
-      u32_cnt = ApiEdgeCases.unaligned_view(UInt32, u32_cnt_raw, off + 2, n)
-      i32_in = ApiEdgeCases.unaligned_view(Int32, i32_in_raw, off, n)
+      u32_cnt = Slice(UInt32).new(n)
+      i32_in = Slice(Int32).new(n)
       i32_dst = ApiEdgeCases.unaligned_view(Int32, i32_dst_raw, off + 1, n)
 
       n.times do |i|
@@ -950,28 +942,32 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
       SIMD::Scalar.rotate_right(exp_ror, u32_in, rc)
       SIMD::Scalar.shift_right_arithmetic(exp_sar, i32_in, sc)
 
+      u32_in = ApiEdgeCases.offset_copy(u32_in, off)
+      u32_cnt = ApiEdgeCases.offset_copy(u32_cnt, off + 2)
+      i32_in = ApiEdgeCases.offset_copy(i32_in, off)
+
       backends.each do |bk|
         act_first = SIMD.select_byte_range(dst_u8, in_u8, 0x30_u8, 0x7A_u8, yes_u8, no_u8, backend: bk)
         act_first.should eq(exp_first)
         dst_u8.should eq(exp_u8)
 
         SIMD.rotate_left(u32_dst, u32_in, rc, backend: bk)
-        u32_dst.should eq(exp_rol)
+        u32_dst.to_unsafe_bytes.should eq(exp_rol.to_unsafe_bytes)
 
         SIMD.rotate_right(u32_dst, u32_in, rc, backend: bk)
-        u32_dst.should eq(exp_ror)
+        u32_dst.to_unsafe_bytes.should eq(exp_ror.to_unsafe_bytes)
 
         SIMD.shift_right_arithmetic(i32_dst, i32_in, sc, backend: bk)
-        i32_dst.should eq(exp_sar)
+        i32_dst.to_unsafe_bytes.should eq(exp_sar.to_unsafe_bytes)
 
         SIMD.shift_left(u32_dst, u32_in, u32_cnt, backend: bk)
-        u32_dst.should eq(exp_vshl)
+        u32_dst.to_unsafe_bytes.should eq(exp_vshl.to_unsafe_bytes)
 
         SIMD.shift_right(u32_dst, u32_in, u32_cnt, backend: bk)
-        u32_dst.should eq(exp_vshr)
+        u32_dst.to_unsafe_bytes.should eq(exp_vshr.to_unsafe_bytes)
 
         SIMD.shift_right_arithmetic(i32_dst, i32_in, u32_cnt, backend: bk)
-        i32_dst.should eq(exp_vsar)
+        i32_dst.to_unsafe_bytes.should eq(exp_vsar.to_unsafe_bytes)
       end
     end
 
@@ -1018,15 +1014,12 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
       pbytes = ApiEdgeCases.packed_bytes(n)
 
       # pack_mask_u16 / unpack_mask_u16 / select_mask_packed_u16
-      lanes_raw = Bytes.new(n * 2 + 16)
-      yes_raw = Bytes.new(n * 2 + 16)
-      no_raw = Bytes.new(n * 2 + 16)
       dst_u16_raw = Bytes.new(n * 2 + 16)
       packed_raw = Bytes.new(pbytes + 16)
 
-      lanes_u16 = ApiEdgeCases.unaligned_view(UInt16, lanes_raw, off, n)
-      yes_u16 = ApiEdgeCases.unaligned_view(UInt16, yes_raw, off + 1, n)
-      no_u16 = ApiEdgeCases.unaligned_view(UInt16, no_raw, off + 2, n)
+      lanes_u16 = Slice(UInt16).new(n)
+      yes_u16 = Slice(UInt16).new(n)
+      no_u16 = Slice(UInt16).new(n)
       dst_u16 = ApiEdgeCases.unaligned_view(UInt16, dst_u16_raw, off + 3, n)
       packed_dst = packed_raw[off, pbytes]
 
@@ -1065,11 +1058,9 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
       SIMD::Scalar.abs_diff(exp_u16_absd, yes_u16, no_u16)
 
       # abs_bits / sqrt / max_num (Float32, Float64)
-      f32_a_raw = Bytes.new(n * 4 + 16)
-      f32_b_raw = Bytes.new(n * 4 + 16)
       f32_d_raw = Bytes.new(n * 4 + 16)
-      f32_a = ApiEdgeCases.unaligned_view(Float32, f32_a_raw, off, n)
-      f32_b = ApiEdgeCases.unaligned_view(Float32, f32_b_raw, off + 1, n)
+      f32_a = Slice(Float32).new(n)
+      f32_b = Slice(Float32).new(n)
       f32_d = ApiEdgeCases.unaligned_view(Float32, f32_d_raw, off + 2, n)
       n.times do |i|
         f32_a[i] = f32_edges[i % f32_edges.size]
@@ -1082,11 +1073,9 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
       SIMD::Scalar.sqrt(exp_f32_sqrt, f32_a)
       SIMD::Scalar.max_num(exp_f32_max, f32_a, f32_b)
 
-      f64_a_raw = Bytes.new(n * 8 + 16)
-      f64_b_raw = Bytes.new(n * 8 + 16)
       f64_d_raw = Bytes.new(n * 8 + 16)
-      f64_a = ApiEdgeCases.unaligned_view(Float64, f64_a_raw, off, n)
-      f64_b = ApiEdgeCases.unaligned_view(Float64, f64_b_raw, off + 1, n)
+      f64_a = Slice(Float64).new(n)
+      f64_b = Slice(Float64).new(n)
       f64_d = ApiEdgeCases.unaligned_view(Float64, f64_d_raw, off + 2, n)
       n.times do |i|
         f64_a[i] = f64_edges[i % f64_edges.size]
@@ -1100,13 +1089,10 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
       SIMD::Scalar.max_num(exp_f64_max, f64_a, f64_b)
 
       # 4-slice SIMD.clamp (each slice at a different unaligned byte offset, off to off + 3)
-      c_val_raw = Bytes.new(n * 4 + 16)
-      c_lo_raw = Bytes.new(n * 4 + 16)
-      c_hi_raw = Bytes.new(n * 4 + 16)
       c_dst_raw = Bytes.new(n * 4 + 16)
-      c_val = ApiEdgeCases.unaligned_view(Int32, c_val_raw, off, n)
-      c_lo = ApiEdgeCases.unaligned_view(Int32, c_lo_raw, off + 1, n)
-      c_hi = ApiEdgeCases.unaligned_view(Int32, c_hi_raw, off + 2, n)
+      c_val = Slice(Int32).new(n)
+      c_lo = Slice(Int32).new(n)
+      c_hi = Slice(Int32).new(n)
       c_dst = ApiEdgeCases.unaligned_view(Int32, c_dst_raw, off + 3, n)
       n.times do |i|
         lo = (i * 19 - 500)
@@ -1122,15 +1108,26 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
       exp_clamp = Slice(Int32).new(n)
       SIMD::Scalar.clamp(exp_clamp, c_val, c_lo, c_hi)
 
+      lanes_u16 = ApiEdgeCases.offset_copy(lanes_u16, off)
+      yes_u16 = ApiEdgeCases.offset_copy(yes_u16, off + 1)
+      no_u16 = ApiEdgeCases.offset_copy(no_u16, off + 2)
+      f32_a = ApiEdgeCases.offset_copy(f32_a, off)
+      f32_b = ApiEdgeCases.offset_copy(f32_b, off + 1)
+      f64_a = ApiEdgeCases.offset_copy(f64_a, off)
+      f64_b = ApiEdgeCases.offset_copy(f64_b, off + 1)
+      c_val = ApiEdgeCases.offset_copy(c_val, off)
+      c_lo = ApiEdgeCases.offset_copy(c_lo, off + 1)
+      c_hi = ApiEdgeCases.offset_copy(c_hi, off + 2)
+
       backends.each do |bk|
         SIMD.pack_mask_u16(packed_dst, lanes_u16, backend: bk)
         packed_dst.should eq(exp_packed)
 
         SIMD.unpack_mask_u16(dst_u16, exp_packed, backend: bk)
-        dst_u16.should eq(exp_unpacked)
+        dst_u16.to_unsafe_bytes.should eq(exp_unpacked.to_unsafe_bytes)
 
         SIMD.select_mask_packed_u16(dst_u16, exp_packed, yes_u16, no_u16, backend: bk)
-        dst_u16.should eq(exp_selected)
+        dst_u16.to_unsafe_bytes.should eq(exp_selected.to_unsafe_bytes)
 
         SIMD.average_ceil(u8_d, u8_a, u8_b, backend: bk)
         u8_d.should eq(exp_u8_ceil)
@@ -1140,28 +1137,28 @@ describe "unaligned offsets (+1, +3, +7 bytes and element offsets) & Auto thresh
         u8_d.should eq(exp_u8_absd)
 
         SIMD.average_ceil(dst_u16, yes_u16, no_u16, backend: bk)
-        dst_u16.should eq(exp_u16_ceil)
+        dst_u16.to_unsafe_bytes.should eq(exp_u16_ceil.to_unsafe_bytes)
         SIMD.average_floor(dst_u16, yes_u16, no_u16, backend: bk)
-        dst_u16.should eq(exp_u16_floor)
+        dst_u16.to_unsafe_bytes.should eq(exp_u16_floor.to_unsafe_bytes)
         SIMD.abs_diff(dst_u16, yes_u16, no_u16, backend: bk)
-        dst_u16.should eq(exp_u16_absd)
+        dst_u16.to_unsafe_bytes.should eq(exp_u16_absd.to_unsafe_bytes)
 
         SIMD.abs_bits(f32_d, f32_a, backend: bk)
-        ApiEdgeCases.same_float_slice?(f32_d, exp_f32_abs).should be_true
+        ElementwiseComparison.same_slice?(:abs_bits, f32_d, exp_f32_abs).should be_true
         SIMD.sqrt(f32_d, f32_a, backend: bk)
-        ApiEdgeCases.same_float_slice?(f32_d, exp_f32_sqrt).should be_true
+        ElementwiseComparison.same_slice?(:sqrt, f32_d, exp_f32_sqrt).should be_true
         SIMD.max_num(f32_d, f32_a, f32_b, backend: bk)
-        ApiEdgeCases.same_float_slice?(f32_d, exp_f32_max).should be_true
+        ElementwiseComparison.same_slice?(:max_num, f32_d, exp_f32_max).should be_true
 
         SIMD.abs_bits(f64_d, f64_a, backend: bk)
-        ApiEdgeCases.same_float_slice?(f64_d, exp_f64_abs).should be_true
+        ElementwiseComparison.same_slice?(:abs_bits, f64_d, exp_f64_abs).should be_true
         SIMD.sqrt(f64_d, f64_a, backend: bk)
-        ApiEdgeCases.same_float_slice?(f64_d, exp_f64_sqrt).should be_true
+        ElementwiseComparison.same_slice?(:sqrt, f64_d, exp_f64_sqrt).should be_true
         SIMD.max_num(f64_d, f64_a, f64_b, backend: bk)
-        ApiEdgeCases.same_float_slice?(f64_d, exp_f64_max).should be_true
+        ElementwiseComparison.same_slice?(:max_num, f64_d, exp_f64_max).should be_true
 
         SIMD.clamp(c_dst, c_val, c_lo, c_hi, backend: bk)
-        c_dst.should eq(exp_clamp)
+        c_dst.to_unsafe_bytes.should eq(exp_clamp.to_unsafe_bytes)
       end
     end
   end

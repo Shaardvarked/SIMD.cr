@@ -15,6 +15,27 @@ crystal run --release tools/bench_auto_routing.cr # x86-64: Auto vs every compil
 
 On x86-64 runners: `gh workflow run bench.yml` (or push a `bench/<name>` branch) runs the last two on four GitHub-hosted machines and puts each report in the run summary.
 
+## Elementwise dispatch and byte-safe access
+
+On Apple M5 Pro, macOS 27.2, Crystal 1.22.1 and LLVM 23.1.4, the
+eight-element `SIMD.add(Float32)` call took **12.2% less time** in
+release than at `835faa5`. This was the predeclared target, with the
+backend omitted and the fresh destination at +8 bytes. The paired
+time ratio was 0.878 with a 95% bootstrap interval of 0.874–0.891.
+All 303 restarted comparisons favored the candidate across three build
+pairs. The [matching controls](reviews/elementwise-p0/README.md) measured
+1.002 for identical code and 1.052 for 5% extra work.
+
+In the shorter [56-case grid](reviews/elementwise-p2/README.md), 48
+release cases favored the candidate. All eight intervals at 16,384
+elements included parity. The nine-restart identical-code control
+missed its precision target. Treat the grid as exploratory. The
+longer target check above used 101 restarts per build for both controls
+and the candidate. These results cover the tested host and disjoint
+inputs. They supersede the [earlier comparison](reviews/elementwise-p1/README.md)
+that grouped seven consistently slower add cases with other uncertain
+results on an intermediate source snapshot.
+
 ## Environment Recorded Here
 
 | Field | Value |

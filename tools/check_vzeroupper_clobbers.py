@@ -7,7 +7,10 @@ non-zero if:
   1. Any AVX-512 `vzeroupper` asm block omits any of `zmm0..zmm15`;
   2. Any AVX2 `vzeroupper` asm block omits any of `ymm0..ymm15`
      (including rejecting `xmm0..xmm15`);
-  3. Any `%ymm`-touching asm block clobbers only `xmmN` instead of `ymmN`.
+  3. Any explicit wide register lacks a clobber at least as wide;
+  4. A wide operation has no subsequent vzeroupper in the same function
+     or macro. This source-order check allows a separate loop epilogue.
+     Control flow and macro expansion still need emitted-code checks.
 """
 
 import re
@@ -17,10 +20,11 @@ from pathlib import Path
 ZMM_REQUIRED = {f"zmm{i}" for i in range(16)}
 YMM_REQUIRED = {f"ymm{i}" for i in range(16)}
 VZEROUPPER_RE = re.compile(r"\bvzeroupper\b", re.IGNORECASE)
-YMM_USE_RE = re.compile(r"%ymm(\d+)\b", re.IGNORECASE)
-ZMM_USE_RE = re.compile(r"%zmm(\d+)\b", re.IGNORECASE)
+WIDE_USE_RE = re.compile(r"%([yz]mm)(\d+\b|\{\{)", re.IGNORECASE)
+ZMM_USE_RE = re.compile(r"%zmm(?:\d+\b|\{\{)", re.IGNORECASE)
 ASM_COMMENT_RE = re.compile(r"(?:#|//).*$")
-TARGET_FEATURE_RE = re.compile(r'TargetFeature\s*\(\s*"([^"]+)"\s*\)', re.DOTALL)
+# Only the first argument is the feature list. A named cpu: may follow.
+TARGET_FEATURE_RE = re.compile(r'TargetFeature\s*\(\s*"([^"]+)"\s*[,)]')
 DEF_RE = re.compile(r"^\s*(?:private\s+|protected\s+)?def\b")
 MACRO_RE = re.compile(r"^\s*(?:private\s+|protected\s+)?macro\b")
 END_RE = re.compile(r"^\s*end\b")
@@ -606,58 +610,49 @@ def check_file(path: Path):
     errors = []
     block_count = 0
 
-    for start_pos, start_line, _body, sections in extract_asm_blocks(src):
+    # The next cleanup may be in a separate asm statement after the loop.
+    # Search in reverse so declarations in other methods cannot cover it.
+    cleanup = None
+    for start_pos, line, _, sections in reversed(list(extract_asm_blocks(src))):
         block_count += 1
-        raw_template = sections[0] if sections else ""
-        template = normalize_asm_template(raw_template)
-        clobber_sec = sections[3] if len(sections) > 3 else ""
-        branch_clobbers = expand_clobber_branches(clobber_sec)
+        template = normalize_asm_template(sections[0]).lower()
+        wide = list(WIDE_USE_RE.finditer(template))
+        resets = list(VZEROUPPER_RE.finditer(template))
+        if not wide and not resets:
+            continue
 
-        has_vzeroupper = bool(VZEROUPPER_RE.search(template))
-        uses_zmm = bool(ZMM_USE_RE.search(template))
-        ymm_nums = sorted({int(m.group(1)) for m in YMM_USE_RE.finditer(template)})
-        ctx_avx512 = enclosing_context_is_avx512(src, start_pos) if has_vzeroupper else False
+        if wide and (not resets or wide[-1].start() > resets[-1].start()):
+            if cleanup is None or any(DEF_RE.match(s) or MACRO_RE.match(s)
+                                      for s in src[start_pos:cleanup].splitlines()):
+                errors.append(f"{path}:{line}: wide asm missing subsequent vzeroupper")
+        if resets:
+            cleanup = start_pos
 
-        block_errors = []
-        for clobbers in branch_clobbers:
-            # Rules 1 and 2: vzeroupper clobber completeness
-            if has_vzeroupper:
-                is_avx512 = uses_zmm or any(c.startswith("zmm") for c in clobbers) or ctx_avx512
-                if is_avx512:
-                    missing = sorted(ZMM_REQUIRED - clobbers, key=lambda r: int(r[3:]))
-                    if missing:
-                        msg = (
-                            f"{path}:{start_line}: AVX-512 vzeroupper asm block missing zmm clobbers: "
-                            f"{', '.join(missing)}"
-                        )
-                        if msg not in block_errors:
-                            block_errors.append(msg)
+        # A computed register index (stream_loops) can name any of 0..15.
+        used = set()
+        for match in wide:
+            width, number = match.groups()
+            if number == "{{":
+                used.update(ZMM_REQUIRED if width == "zmm" else YMM_REQUIRED)
+            else:
+                used.add(width + number)
+        avx512 = resets and (ZMM_USE_RE.search(template) or enclosing_context_is_avx512(src, start_pos))
+        messages = set()
+        for clobbers in expand_clobber_branches(sections[3] if len(sections) > 3 else ""):
+            required = set(used)
+            label = "wide asm block missing clobbers"
+            if resets:
+                if avx512 or any(r.startswith("zmm") for r in clobbers):
+                    required.update(ZMM_REQUIRED)
+                    label = "AVX-512 vzeroupper asm block missing zmm clobbers"
                 else:
-                    missing = sorted(YMM_REQUIRED - clobbers, key=lambda r: int(r[3:]))
-                    if missing:
-                        msg = (
-                            f"{path}:{start_line}: AVX2 vzeroupper asm block missing ymm clobbers: "
-                            f"{', '.join(missing)}"
-                        )
-                        if msg not in block_errors:
-                            block_errors.append(msg)
-
-            # Rule 3: %ymm-touching asm block clobbers only xmmN instead of ymmN
-            if ymm_nums:
-                bad_xmm = [
-                    f"xmm{n} (expected ymm{n})"
-                    for n in ymm_nums
-                    if f"xmm{n}" in clobbers and f"ymm{n}" not in clobbers and f"zmm{n}" not in clobbers
-                ]
-                if bad_xmm:
-                    msg = (
-                        f"{path}:{start_line}: %ymm-touching asm block clobbers xmm instead of ymm: "
-                        f"{', '.join(bad_xmm)}"
-                    )
-                    if msg not in block_errors:
-                        block_errors.append(msg)
-
-        errors.extend(block_errors)
+                    required.update(YMM_REQUIRED)
+                    label = "AVX2 vzeroupper asm block missing ymm clobbers"
+            covered = clobbers | {"y" + r[1:] for r in clobbers if r.startswith("zmm")}
+            missing = sorted(required - covered, key=lambda r: (r[:3], int(r[3:])))
+            if missing:
+                messages.add(f"{path}:{line}: {label}: {', '.join(missing)}")
+        errors.extend(sorted(messages))
 
     return block_count, errors
 

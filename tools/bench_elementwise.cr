@@ -14,6 +14,7 @@
 # Prints one line per length: n, then ns per call of each operation in the
 # order of the header line.
 require "../src/simd"
+require "./elementwise/comparison"
 
 module ElementwiseBench
   BACKEND = SIMD::Backend.parse(ENV["BACKEND"]? || "Auto")
@@ -34,27 +35,29 @@ module ElementwiseBench
     samples.sort[BATCHES // 2]
   end
 
-  def self.same?(x : Float, y : Float) : Bool
-    x == y || (x.nan? && y.nan?)
-  end
-
-  def self.same?(x, y) : Bool
-    x == y
-  end
-
   def self.check(name : String, n : Int32, ok : Bool) : Nil
     abort "#{name} at #{n} disagrees with the scalar loop" unless ok
   end
 
   # One method per operation, so each keeps its own slice types. `b_input`
   # replaces `b`'s values, as a function of `i`.
-  macro binary(name, type, conv, call, expect, b_input = nil)
+  # With no lane expression, use the Scalar implementation. In particular,
+  # Math.min/max do not implement the signed-zero and NaN rules of SIMD.
+  macro binary(name, type, conv, call, expect = nil, b_input = nil)
     def self.{{name.id}}(n : Int32) : Float64
       a = Slice({{type}}).new(n) { |i| (i &* 37 &+ 11).{{conv.id}} }
       b = Slice({{type}}).new(n) { |i| ({% if b_input %}{{b_input}}{% else %}i &* 91 &+ 200{% end %}).{{conv.id}} }
       d = Slice({{type}}).new(n + OFFSET)[OFFSET, n]
+      {% if expect.is_a?(NilLiteral) %}
+        expected = Slice({{type}}).new(n)
+        SIMD::Scalar.{{call.id}}(expected, a, b)
+      {% end %}
       SIMD.{{call.id}}(d, a, b, backend: BACKEND)
-      check({{name.stringify}}, n, (0...n).all? { |i| same?(d[i], ({{expect}})) })
+      {% unless expect.is_a?(NilLiteral) %}
+        check({{name.stringify}}, n, (0...n).all? { |i| ElementwiseComparison.same?(:{{call.id}}, d[i], ({{expect}})) })
+      {% else %}
+        check({{name.stringify}}, n, ElementwiseComparison.same_slice?(:{{call.id}}, d, expected))
+      {% end %}
       time(n) { SIMD.{{call.id}}(d, a, b, backend: BACKEND) }
     end
   end
@@ -66,7 +69,7 @@ module ElementwiseBench
       a = Slice({{type}}).new(n) { |i| ({% if input %}{{input}}{% else %}i &* 37 &- 500{% end %}).{{conv.id}} }
       d = Slice({{type}}).new(n + OFFSET)[OFFSET, n]
       SIMD.{{call.id}}(d, a, {% if args %}{{args}}, {% end %}backend: BACKEND)
-      check({{name.stringify}}, n, (0...n).all? { |i| same?(d[i], ({{expect}})) })
+      check({{name.stringify}}, n, (0...n).all? { |i| ElementwiseComparison.same?(:{{call.id}}, d[i], ({{expect}})) })
       time(n) { SIMD.{{call.id}}(d, a, {% if args %}{{args}}, {% end %}backend: BACKEND) }
     end
   end
@@ -80,7 +83,7 @@ module ElementwiseBench
       c = Slice({{type}}).new(n) { |i| (i % 64 + 63).{{conv.id}} }
       d = Slice({{type}}).new(n + OFFSET)[OFFSET, n]
       SIMD.{{call.id}}(d, a, b, c, backend: BACKEND)
-      check({{name.stringify}}, n, (0...n).all? { |i| same?(d[i], ({{expect}})) })
+      check({{name.stringify}}, n, (0...n).all? { |i| ElementwiseComparison.same?(:{{call.id}}, d[i], ({{expect}})) })
       time(n) { SIMD.{{call.id}}(d, a, b, c, backend: BACKEND) }
     end
   end
@@ -97,8 +100,8 @@ module ElementwiseBench
   binary add_saturating_u8, UInt8, to_u8!, add_saturating, (a[i].to_i32 + b[i].to_i32).clamp(0, 255).to_u8
   binary greater_mask_u16, UInt16, to_u16!, greater_mask, a[i] > b[i] ? UInt16::MAX : 0_u16
 
-  binary min_num_f32, Float32, to_f32, min_num, Math.min(a[i], b[i])
-  binary max_num_f64, Float64, to_f64, max_num, Math.max(a[i], b[i])
+  binary min_num_f32, Float32, to_f32, min_num
+  binary max_num_f64, Float64, to_f64, max_num
   binary abs_diff_u8, UInt8, to_u8!, abs_diff, (a[i] > b[i] ? a[i] - b[i] : b[i] - a[i])
   binary average_ceil_u8, UInt8, to_u8!, average_ceil, ((a[i].to_u16 + b[i].to_u16 + 1) >> 1).to_u8
   binary not_equal_mask_u32, UInt32, to_u32!, not_equal_mask, a[i] != b[i] ? UInt32::MAX : 0_u32

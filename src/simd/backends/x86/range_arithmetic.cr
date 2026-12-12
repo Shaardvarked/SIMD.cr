@@ -1,3 +1,40 @@
+# :nodoc:
+module SIMD::X86
+  # The bounds are valid and both transforms end with a 16-byte step.
+  # Load every input before overwriting any alias.
+  macro clamp_tail(type, lanes, dest, values, low, high, offset, n)
+    %i = {{offset}}
+    %remaining = ({{n}}.to_i64 &- %i) & {{lanes - 1}}_i64
+    while %remaining > 0
+      %x = SIMD::Unaligned.load({{values}} + %i, {{type}})
+      %lo = SIMD::Unaligned.load({{low}} + %i, {{type}})
+      %hi = SIMD::Unaligned.load({{high}} + %i, {{type}})
+      %bounded = %x < %lo ? %lo : %x
+      SIMD::Unaligned.store({{dest}} + %i, {{type}}, %bounded > %hi ? %hi : %bounded)
+      %i &+= 1_i64
+      %remaining &-= 1_i64
+    end
+  end
+
+  # The scan has no half-width cleanup. Revisit the entire failing
+  # vector, or check the remaining lanes after a clean prefix.
+  macro clamp_rescan(type, vector_bytes, low, high, scanned, invalid, n, disagreement)
+    {% t = type.stringify %}
+    {% size = (t == "Int8" || t == "UInt8") ? 1 : ((t == "Int16" || t == "UInt16") ? 2 : 4) %}
+    {% lanes = vector_bytes // size %}
+    %i = {{scanned}}.unsafe_shr({{size == 4 ? 2 : size == 2 ? 1 : 0}})
+    %remaining = {{invalid}} != 0 ? {{lanes}}_i64 : ({{n}}.to_i64 &- %i) & {{lanes - 1}}_i64
+    while %remaining > 0
+      %lo = SIMD::Unaligned.load({{low}} + %i, {{type}})
+      %hi = SIMD::Unaligned.load({{high}} + %i, {{type}})
+      return %i.to_i32! if %lo > %hi
+      %i &+= 1_i64
+      %remaining &-= 1_i64
+    end
+    raise {{disagreement}} if {{invalid}} != 0
+  end
+end
+
 # Process complete clamp buffers inside one ASM loop. This eliminates
 # per-register Crystal loop and ASM constraints overhead while preserving
 # full-vector unaligned accesses, exact input aliasing, and scalar tails.
@@ -7,8 +44,7 @@ module SIMD::X86::SSE2
     {% suffix = entry[2] %}
     def self.clamp(dst : Slice({{type}}), values : Slice({{type}}), low : Slice({{type}}), high : Slice({{type}})) : Nil
       d, v, l, h = dst.to_unsafe, values.to_unsafe, low.to_unsafe, high.to_unsafe
-      bytes = dst.size.to_i64 * sizeof({{type}})
-      stop = bytes & ~15_i64
+      stop = (dst.size.to_i64 &* sizeof({{type}})) & -16_i64
       done = 0_i64
       if stop > 0
         asm("xorq $0, $0
@@ -25,8 +61,8 @@ module SIMD::X86::SSE2
              : "=&r"(done) : "r"(d), "r"(v), "r"(l), "r"(h), "r"(stop)
              : "xmm0", "xmm1", "xmm2", "cc", "memory" : "volatile")
       end
-      i = (done // sizeof({{type}})).to_i
-      Scalar.clamp(dst[i, dst.size - i], values[i, values.size - i], low[i, low.size - i], high[i, high.size - i]) if i < dst.size
+      i = done.unsafe_shr({{type == Int16 ? 1 : 0}})
+      SIMD::X86.clamp_tail({{type}}, {{entry[1]}}, d, v, l, h, i, dst.size)
     end
   {% end %}
 end
@@ -44,16 +80,13 @@ module SIMD::X86::AVX2
       clamp_avx2(dst.to_unsafe, values.to_unsafe, low.to_unsafe, high.to_unsafe, dst.size)
     end
 
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.clamp_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), third : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       stream_loops {{type}}, {{lanes}}, 3, "vpmax{{suffix.id}} %M, %A, %A
                                              vpmin{{suffix.id}} %N, %A, %A",
         third: third
-      if i < n
-        rest = (n - i).to_i32
-        Scalar.clamp(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest), Slice.new(third + i, rest))
-      end
+      SIMD::X86.clamp_tail({{type}}, {{lanes}}, dest, left, right, third, i, n)
     end
   {% end %}
 end
@@ -66,11 +99,10 @@ module SIMD::X86::AVX2
   {% for entry in [{Int8, "sb"}, {UInt8, "ub"}, {Int16, "sw"}, {UInt16, "uw"}, {Int32, "sd"}, {UInt32, "ud"}] %}
     {% type = entry[0] %}
     {% suffix = entry[1] %}
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.first_invalid_clamp_bound(low : Slice({{type}}), high : Slice({{type}})) : Int32?
       lp, hp = low.to_unsafe, high.to_unsafe
-      bytes = low.size.to_i64 * sizeof({{type}})
-      stop = bytes & ~31_i64
+      stop = (low.size.to_i64 &* sizeof({{type}})) & -32_i64
       scanned = 0_i64
       invalid = 0_i64
       if stop > 0
@@ -95,19 +127,7 @@ module SIMD::X86::AVX2
              : "r"(lp), "r"(hp), "r"(stop)
              : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
       end
-      i = (scanned // sizeof({{type}})).to_i
-      if invalid != 0
-        end_index = i + (32 // sizeof({{type}}))
-        while i < end_index
-          return i if lp[i] > hp[i]
-          i += 1
-        end
-        raise "range bounds validation vector/scalar disagreement"
-      end
-      while i < low.size
-        return i if lp[i] > hp[i]
-        i += 1
-      end
+      SIMD::X86.clamp_rescan({{type}}, 32, lp, hp, scanned, invalid, low.size, "range bounds validation vector/scalar disagreement")
       nil
     end
   {% end %}
@@ -131,7 +151,7 @@ module SIMD::X86::AVX2
         {{op.id}}_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
       end
 
-      @[TargetFeature("+avx2")]
+      @[TargetFeature("+avx2", cpu: "x86-64")]
       def self.{{op.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
         i = 0_i64
         {% if type == Int32 %}
@@ -171,10 +191,7 @@ module SIMD::X86::AVX2
                     vpslld $$31, %K0, %K0",
             temps: 1
         {% end %}
-        if i < n
-          rest = (n - i).to_i32
-          Scalar.{{op.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
-        end
+        SIMD::Loops.numeric_tail({{op.id}}, {{type}}, 4, dest, left, right, i, n)
       end
     {% end %}
   {% end %}
@@ -187,7 +204,7 @@ module SIMD::X86::SSE2
     {% for op in [:add_saturating, :sub_saturating] %}
       def self.{{op.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
         d, l, r = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-        stop = dst.size.to_i64 & ~3_i64
+        stop = dst.size.to_i64 & -4_i64
         done = 0_i64
         if stop > 0
           asm("xorq $0, $0
@@ -247,20 +264,7 @@ module SIMD::X86::SSE2
                : "=&r"(done) : "r"(d), "r"(l), "r"(r), "r"(stop)
                : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm7", "cc", "memory" : "volatile")
         end
-        i = done.to_i
-        while i < dst.size
-          {% if op == :add_saturating %}
-            wide = l[i].to_i64 + r[i].to_i64
-          {% else %}
-            wide = l[i].to_i64 - r[i].to_i64
-          {% end %}
-          {% if type == Int32 %}
-            d[i] = wide.clamp(Int32::MIN.to_i64, Int32::MAX.to_i64).to_i32
-          {% else %}
-            d[i] = wide.clamp(0_i64, UInt32::MAX.to_i64).to_u32
-          {% end %}
-          i += 1
-        end
+        SIMD::Loops.numeric_tail({{op.id}}, {{type}}, 4, d, l, r, done, dst.size)
       end
     {% end %}
   {% end %}
@@ -274,8 +278,7 @@ module SIMD::X86::SSE2
     {% suffix = entry[1] %}
     def self.first_invalid_clamp_bound(low : Slice({{type}}), high : Slice({{type}})) : Int32?
       lp, hp = low.to_unsafe, high.to_unsafe
-      bytes = low.size.to_i64 * sizeof({{type}})
-      stop = bytes & ~15_i64
+      stop = (low.size.to_i64 &* sizeof({{type}})) & -16_i64
       scanned = 0_i64
       invalid = 0_i64
       if stop > 0
@@ -303,19 +306,7 @@ module SIMD::X86::SSE2
              : "r"(lp), "r"(hp), "r"(stop)
              : "eax", "xmm0", "xmm1", "xmm2", "xmm3", "cc", "memory" : "volatile")
       end
-      i = (scanned // sizeof({{type}})).to_i
-      if invalid != 0
-        end_index = i + (16 // sizeof({{type}}))
-        while i < end_index
-          return i if lp[i] > hp[i]
-          i += 1
-        end
-        raise "range SSE2 bounds validation vector/scalar disagreement"
-      end
-      while i < low.size
-        return i if lp[i] > hp[i]
-        i += 1
-      end
+      SIMD::X86.clamp_rescan({{type}}, 16, lp, hp, scanned, invalid, low.size, "range SSE2 bounds validation vector/scalar disagreement")
       nil
     end
   {% end %}

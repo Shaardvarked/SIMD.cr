@@ -3,25 +3,25 @@
 module SIMD::Scalar
   macro integer_reference(type)
     def self.add(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] &+ b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x &+ y }
     end
 
     def self.sub(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] &- b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x &- y }
     end
   end
 
   macro bitwise_reference(type)
     def self.bit_and(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] & b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x & y }
     end
 
     def self.bit_or(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] | b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x | y }
     end
 
     def self.bit_xor(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] ^ b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x ^ y }
     end
   end
 
@@ -46,25 +46,25 @@ module SIMD::Scalar
   # Canonical masks use the complete lane width, matching PCMPEQ/PCMPGT.
   {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32] %}
     def self.min(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] < b[i] ? a[i] : b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x < y ? x : y }
     end
 
     def self.max(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] > b[i] ? a[i] : b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x > y ? x : y }
     end
 
     def self.equal_mask(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
       # Deliberate signed/unsigned lane bit pattern, not boolean 1.
       on = {{type}}.new!(-1)
       off = {{type}}.zero
-      dst.size.times { |i| dst[i] = a[i] == b[i] ? on : off }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x == y ? on : off }
     end
   {% end %}
 
   def self.abs_wrapping(dst : Slice(Int16), src : Slice(Int16)) : Nil
-    dst.size.times do |i|
-      value = src[i]
-      dst[i] = value < 0 ? (0_i16 &- value) : value
+    SIMD::Unaligned.transform(dst, src) do |x|
+      value = x
+      value < 0 ? (0_i16 &- value) : value
     end
   end
 
@@ -72,22 +72,22 @@ module SIMD::Scalar
     def self.greater_mask(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
       on = {% if type == UInt16 %} 65535_u16 {% elsif type == Int8 %} -1_i8 {% else %} -1_i16 {% end %}
       off = {% if type == UInt16 %} 0_u16 {% elsif type == Int8 %} 0_i8 {% else %} 0_i16 {% end %}
-      dst.size.times { |i| dst[i] = a[i] > b[i] ? on : off }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x > y ? on : off }
     end
   {% end %}
 
   macro saturating_reference(type, cast)
     def self.add_saturating(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times do |i|
-        sum = a[i].to_i32 + b[i].to_i32
-        dst[i] = sum.clamp({{type}}::MIN.to_i32, {{type}}::MAX.to_i32).{{cast.id}}
+      SIMD::Unaligned.transform(dst, a, b) do |x, y|
+        sum = x.to_i32 + y.to_i32
+        sum.clamp({{type}}::MIN.to_i32, {{type}}::MAX.to_i32).{{cast.id}}
       end
     end
 
     def self.sub_saturating(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times do |i|
-        difference = a[i].to_i32 - b[i].to_i32
-        dst[i] = difference.clamp({{type}}::MIN.to_i32, {{type}}::MAX.to_i32).{{cast.id}}
+      SIMD::Unaligned.transform(dst, a, b) do |x, y|
+        difference = x.to_i32 - y.to_i32
+        difference.clamp({{type}}::MIN.to_i32, {{type}}::MAX.to_i32).{{cast.id}}
       end
     end
   end
@@ -98,33 +98,33 @@ module SIMD::Scalar
   saturating_reference UInt16, to_u16
 
   def self.mul(dst : Slice(Int16), a : Slice(Int16), b : Slice(Int16)) : Nil
-    dst.size.times { |i| dst[i] = a[i] &* b[i] }
+    SIMD::Unaligned.transform(dst, a, b) { |x, y| x &* y }
   end
 
   def self.mul(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16)) : Nil
-    dst.size.times { |i| dst[i] = a[i] &* b[i] }
+    SIMD::Unaligned.transform(dst, a, b) { |x, y| x &* y }
   end
 
   def self.sub(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
-    dst.size.times { |i| dst[i] = a[i] - b[i] }
+    SIMD::Unaligned.transform(dst, a, b) { |x, y| x - y }
   end
 
   def self.div(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
-    dst.size.times { |i| dst[i] = a[i] / b[i] }
+    SIMD::Unaligned.transform(dst, a, b) { |x, y| x / y }
   end
 
   {% for type in [Float64] %}
     def self.add(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] + b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x + y }
     end
     def self.sub(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] - b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x - y }
     end
     def self.mul(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] * b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x * y }
     end
     def self.div(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = a[i] / b[i] }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| x / y }
     end
   {% end %}
 end

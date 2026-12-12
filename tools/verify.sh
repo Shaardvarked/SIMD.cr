@@ -7,7 +7,13 @@ printf '\n[verify] compiler\n'
 crystal --version
 printf '\n[verify] dependencies + formatting\n'
 shards check
-crystal tool format --check
+# Historical review fixtures are preserved as they were measured.
+crystal tool format --check src spec tools examples
+printf '\n[verify] elementwise tools and compiler output\n'
+python3 -I tools/test_check_vzeroupper_clobbers.py
+python3 -I tools/check_vzeroupper_clobbers.py
+python3 -I -m unittest discover -s tools/elementwise
+python3 -I tools/elementwise/check_codegen.py
 if [ -f "$root/tools/verify_spec_inventory.sh" ]; then
   bash "$root/tools/verify_spec_inventory.sh"
 fi

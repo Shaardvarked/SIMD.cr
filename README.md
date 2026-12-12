@@ -189,7 +189,12 @@ All ready-made operations are buffer-oriented and allocation-free (`dst` is call
 | `Float32`, `Float64`                                                     | `add`, `sub`, `mul`, `div`, IEEE 754 `min_num`/`max_num`, bit-exact `abs_bits`/`negate_bits`/`copy_sign_bits`, `sqrt`, fixed-order `sum`          |
 | **Packed Boolean Masks** (`Bytes`, bit `i & 7` in byte `i >> 3`)         | `range_mask_packed`, `pack_mask`, `pack_mask_u16`, `unpack_mask`, `select_mask_packed`, `select_mask_packed_u16`, plus bytewise packed mask logic |
 
-On x86-64, wrapping `add` and `sub`, `bit_and`, `bit_or`, `bit_xor`, the 8- and 16-bit saturating `add`/`sub` and `min`/`max`, 16-bit `mul`, and float `add`, `sub`, `mul` and `div` also have AVX-512 kernels. Explicit `AVX512` runs them at every length; `Auto` runs them from 256 bytes on CPUs that also have AVX-VNNI or AVX512-FP16 (Zen 5, Sapphire Rapids and later), and AVX2 elsewhere.
+On x86-64, wrapping `add` and `sub`, `bit_and`, `bit_or`, `bit_xor`, the 8- and 16-bit saturating `add`/`sub` and `min`/`max`, 16-bit `mul`, and float `add`, `sub`, `mul` and `div` also have AVX-512 kernels. These require AVX-512 F, BW, DQ and VL, AVX2, BMI2 and POPCNT. Explicit `AVX512` runs them at every length when eligible. `Auto` also requires AVX-VNNI or AVX512-FP16 and at least 256 bytes. Otherwise the usual lower-tier rules apply.
+
+Same-width elementwise operations support odd byte offsets, including in
+Scalar and in kernel tails. The same dispatch policy applies in debug,
+release and `--release --debug` builds. See the [architecture notes](docs/ARCHITECTURE.md)
+and [measurements](docs/reviews/elementwise-p2/README.md).
 
 ### Track 2: Masked Stream Compaction & Expansion (`require "simd/compress"`)
 

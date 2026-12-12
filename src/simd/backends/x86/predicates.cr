@@ -4,8 +4,9 @@ module SIMD::X86::SSE2
       dest = dst.to_unsafe
       left = a.to_unsafe
       right = b.to_unsafe
-      i = 0
-      while i <= dst.size - {{lanes}}
+      i = 0_i64
+      stop = dst.size.to_i64 & -{{lanes}}_i64
+      while i < stop
         asm("movdqu ($1), %xmm0
              movdqu ($2), %xmm1
              {% if unsigned %}
@@ -23,12 +24,9 @@ module SIMD::X86::SSE2
              movdqu %xmm0, ($0)"
             :: "r"(dest + i), "r"(left + i), "r"(right + i)
             : "xmm0", "xmm1", "xmm2", "memory" : "volatile")
-        i += {{lanes}}
+        i &+= {{lanes}}_i64
       end
-      while i < dst.size
-        dst[i] = a[i] {{name.stringify == "equal_mask" ? "==".id : ">".id}} b[i] ? {{type}}.new!(-1) : {{type}}.zero
-        i += 1
-      end
+      SIMD::Loops.numeric_tail({{name}}, {{type}}, {{lanes}}, dest, left, right, i, dst.size)
     end
   end
 
@@ -50,7 +48,7 @@ module SIMD::X86::AVX2
       {{name.id}}_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
     end
 
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       {% if unsigned %}
@@ -67,10 +65,7 @@ module SIMD::X86::AVX2
       {% else %}
         stream_loops {{type}}, {{lanes}}, 2, "{{opcode.id}} %M, %A, %A"
       {% end %}
-      if i < n
-        rest = (n - i).to_i32
-        Scalar.{{name.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
-      end
+      SIMD::Loops.numeric_tail({{name}}, {{type}}, {{lanes}}, dest, left, right, i, n)
     end
   end
 
@@ -92,16 +87,13 @@ module SIMD::X86::AVX2
     end
 
     # The equality mask XORed with the all-ones `%K0`.
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.not_equal_mask_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       stream_loops {{type}}, {{lanes}}, 2, "{{opcode.id}} %M, %A, %A
                                             vpxor %K0, %A, %A",
         setup: "vpcmpeqd %K0, %K0, %K0"
-      while i < n
-        dest[i] = left[i] != right[i] ? {{type}}.new!(-1) : {{type}}.zero
-        i += 1
-      end
+      SIMD::Loops.numeric_tail(not_equal_mask, {{type}}, {{lanes}}, dest, left, right, i, n)
     end
   end
 
@@ -125,7 +117,7 @@ module SIMD::X86::AVX2
 
     # The greater-than mask XORed with the all-ones `%K0`; unsigned lanes
     # first XOR both sides with the top-bit bias in `%K1`.
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.less_equal_mask_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       {% if unsigned %}
@@ -147,10 +139,7 @@ module SIMD::X86::AVX2
                                               vpxor %K0, %A, %A",
           setup: "vpcmpeqd %K0, %K0, %K0"
       {% end %}
-      while i < n
-        dest[i] = left[i] <= right[i] ? {{type}}.new!(-1) : {{type}}.zero
-        i += 1
-      end
+      SIMD::Loops.numeric_tail(less_equal_mask, {{type}}, {{lanes}}, dest, left, right, i, n)
     end
   end
 

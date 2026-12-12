@@ -7,22 +7,22 @@ module SIMD::Scalar
     {% bits = entry[1] %}
     {% sign = entry[2] %}
     def self.abs_bits(dst : Slice({{type}}), src : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = (src[i].unsafe_as({{bits}}) & ~{{sign}}).unsafe_as({{type}}) }
+      SIMD::Unaligned.transform(dst, src) { |x| (x.unsafe_as({{bits}}) & ~{{sign}}).unsafe_as({{type}}) }
     end
 
     def self.negate_bits(dst : Slice({{type}}), src : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = (src[i].unsafe_as({{bits}}) ^ {{sign}}).unsafe_as({{type}}) }
+      SIMD::Unaligned.transform(dst, src) { |x| (x.unsafe_as({{bits}}) ^ {{sign}}).unsafe_as({{type}}) }
     end
 
     def self.copy_sign_bits(dst : Slice({{type}}), magnitude : Slice({{type}}), sign_source : Slice({{type}})) : Nil
-      dst.size.times do |i|
-        value = (magnitude[i].unsafe_as({{bits}}) & ~{{sign}}) | (sign_source[i].unsafe_as({{bits}}) & {{sign}})
-        dst[i] = value.unsafe_as({{type}})
+      SIMD::Unaligned.transform(dst, magnitude, sign_source) do |x, y|
+        value = (x.unsafe_as({{bits}}) & ~{{sign}}) | (y.unsafe_as({{bits}}) & {{sign}})
+        value.unsafe_as({{type}})
       end
     end
 
     def self.sqrt(dst : Slice({{type}}), src : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = ::Math.sqrt(src[i]) }
+      SIMD::Unaligned.transform(dst, src) { |x| ::Math.sqrt(x) }
     end
   {% end %}
 end

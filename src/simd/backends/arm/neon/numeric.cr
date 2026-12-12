@@ -17,8 +17,7 @@ module SIMD::ARM::NEON
       i = 0_i64
       neon_loops {{type}}, {{shape}}, 2, "{{opcode.id}} %A.%S, %A.%S, %B.%S"
       if i < n
-        rest = (n - i).to_i32
-        Scalar.{{name.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
+        SIMD::Loops.numeric_tail({{name.id}}, {{type}}, {{lanes}}, dest, left, right, i, n)
       end
     end
   end
@@ -106,8 +105,7 @@ module SIMD::ARM::NEON
     i = 0_i64
     neon_loops Int16, "8h", 1, "abs %A.%S, %A.%S"
     if i < n
-      rest = (n - i).to_i32
-      Scalar.abs_wrapping(Slice.new(dest + i, rest), Slice.new(left + i, rest))
+      SIMD::Loops.unary_tail(abs_wrapping, Int16, 8, dest, left, i, n)
     end
   end
 
@@ -139,9 +137,8 @@ module SIMD::ARM::NEON
       i = 0_i64
       neon_loops {{type}}, {{shape}}, 2, "cmeq %A.%S, %A.%S, %B.%S
                                           mvn %A.%SB, %A.%SB"
-      while i < n
-        dest[i] = left[i] != right[i] ? {{type}}.new!(-1) : {{type}}.zero
-        i += 1
+      if i < n
+        SIMD::Loops.numeric_tail(not_equal_mask, {{type}}, {{lanes}}, dest, left, right, i, n)
       end
     end
 
@@ -154,9 +151,8 @@ module SIMD::ARM::NEON
     def self.less_equal_mask_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       neon_loops {{type}}, {{shape}}, 2, "{{ge_op.id}} %A.%S, %B.%S, %A.%S"
-      while i < n
-        dest[i] = left[i] <= right[i] ? {{type}}.new!(-1) : {{type}}.zero
-        i += 1
+      if i < n
+        SIMD::Loops.numeric_tail(less_equal_mask, {{type}}, {{lanes}}, dest, left, right, i, n)
       end
     end
   {% end %}
@@ -214,12 +210,15 @@ module SIMD::ARM::NEON
                 : "r"(lo_ptr), "r"(hi_ptr), "r"(last_bytes)
                 : "v0", "v1", "cc", "memory"
                 : "volatile")
-        return match_idx >= 0 ? match_idx.to_i32 : nil
+        # The last vector ends at low.size, so a match fits Int32.
+        return match_idx >= 0 ? match_idx.to_i32! : nil
       end
-      i = 0
+      i = 0_i64
       while i < low.size
-        return i if low.unsafe_fetch(i) > high.unsafe_fetch(i)
-        i += 1
+        lo = SIMD::Unaligned.load(low.to_unsafe + i, {{type}})
+        hi = SIMD::Unaligned.load(high.to_unsafe + i, {{type}})
+        return i.to_i32! if lo > hi
+        i &+= 1
       end
       nil
     end
@@ -234,9 +233,17 @@ module SIMD::ARM::NEON
       i = 0_i64
       neon_loops {{type}}, {{shape}}, 3, "{{max_op.id}} %A.%S, %A.%S, %B.%S
                                           {{min_op.id}} %A.%S, %A.%S, %C.%S", third: third
-      if i < n
-        rest = (n - i).to_i32
-        Scalar.clamp(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest), Slice.new(third + i, rest))
+      # neon_loops leaves less than one vector. Bound the remainder so
+      # LLVM doesn't emit an unreachable second vector loop when inlined.
+      remaining = i < n ? (n.to_i64 &- i) & {{lanes - 1}}_i64 : 0_i64
+      while remaining > 0
+        value = SIMD::Unaligned.load(left + i, {{type}})
+        lo = SIMD::Unaligned.load(right + i, {{type}})
+        hi = SIMD::Unaligned.load(third + i, {{type}})
+        bounded = value < lo ? lo : value
+        SIMD::Unaligned.store(dest + i, {{type}}, bounded > hi ? hi : bounded)
+        i &+= 1
+        remaining &-= 1
       end
     end
   {% end %}
@@ -272,8 +279,7 @@ module SIMD::ARM::NEON
           orr %T2.%SB, %T2.%SB, %T3.%SB
           bit %A.%SB, %B.%SB, %T2.%SB", unroll: 2, temps: 5
         if i < n
-          rest = (n - i).to_i32
-          Scalar.{{op.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
+          SIMD::Loops.numeric_tail({{op.id}}, {{type}}, {{lanes}}, dest, left, right, i, n)
         end
       end
     {% end %}
@@ -285,9 +291,11 @@ module SIMD::ARM::NEON
     right = left
     i = 0_i64
     neon_loops UInt8, "16b", 1, "mvn %A.%SB, %A.%SB"
-    while i < n
+    remaining = (n.to_i64 &- i) & 15_i64
+    while remaining > 0
       dest[i] = ~left[i]
-      i += 1
+      i &+= 1_i64
+      remaining &-= 1_i64
     end
   end
 
@@ -297,9 +305,11 @@ module SIMD::ARM::NEON
   def self.bit_andnot_bytes(dest : Pointer(UInt8), left : Pointer(UInt8), right : Pointer(UInt8), n : Int64) : Nil
     i = 0_i64
     neon_loops UInt8, "16b", 2, "bic %A.%SB, %A.%SB, %B.%SB"
-    while i < n
+    remaining = (n.to_i64 &- i) & 15_i64
+    while remaining > 0
       dest[i] = left[i] & ~right[i]
-      i += 1
+      i &+= 1_i64
+      remaining &-= 1_i64
     end
   end
 
@@ -343,8 +353,7 @@ module SIMD::ARM::NEON
       i = 0_i64
       neon_loops {{type}}, {{shape}}, 1, "neg %A.%S, %A.%S"
       if i < n
-        rest = (n - i).to_i32
-        Scalar.negate_wrapping(Slice.new(dest + i, rest), Slice.new(left + i, rest))
+        SIMD::Loops.unary_tail(negate_wrapping, {{type}}, {{lanes}}, dest, left, i, n)
       end
     end
   {% end %}
@@ -356,10 +365,12 @@ module SIMD::ARM::NEON
   def self.select_bits_bytes(dest : Pointer(UInt8), left : Pointer(UInt8), right : Pointer(UInt8), third : Pointer(UInt8), n : Int64) : Nil
     i = 0_i64
     neon_loops UInt8, "16b", 3, "bsl %A.%SB, %B.%SB, %C.%SB", third: third
-    while i < n
+    remaining = (n.to_i64 &- i) & 15_i64
+    while remaining > 0
       m = left[i]
       dest[i] = (m & right[i]) | (~m & third[i])
-      i += 1
+      i &+= 1_i64
+      remaining &-= 1_i64
     end
   end
 

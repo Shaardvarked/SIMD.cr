@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "../tools/elementwise/comparison"
 
 # The NEON kernels (`neon_loops`, backends/arm/neon.cr) cover inputs of 16 to
 # 64 bytes with vectors that overlap, and longer ones with a last vector that
@@ -27,20 +28,15 @@ module ElementwiseOverlapSpec
     Slice(T).new(n) { |i| value(T, i, n, salt) }
   end
 
-  # The bits of each element, so NaNs compare.
-  def self.bits(s : Slice(T)) : Array(UInt64) forall T
-    s.map { |v| {% if T == Float32 %}v.unsafe_as(UInt32).to_u64{% elsif T == Float64 %}v.unsafe_as(UInt64){% else %}v.to_u64!{% end %} }.to_a
-  end
-
   # A destination of n elements with GUARD more after it.
   def self.guarded(type : T.class, n : Int32) : {Slice(T), Slice(T)} forall T
     buffer = Slice(T).new(n + GUARD) { |i| value(T, i, n, 7) }
     {buffer, buffer[n, GUARD].dup}
   end
 
-  def self.check(label, n, backend, got, want, buffer, guard)
-    bits(got).should eq(bits(want)), "#{label} n=#{n} backend=#{backend}"
-    bits(buffer[n, GUARD]).should eq(bits(guard)), "#{label} n=#{n} backend=#{backend}: wrote past the end"
+  def self.check(op, label, n, backend, got, want, buffer, guard)
+    ElementwiseComparison.same_slice?(op, got, want).should be_true, "#{label} n=#{n} backend=#{backend}"
+    buffer[n, GUARD].to_unsafe_bytes.should eq(guard.to_unsafe_bytes), "#{label} n=#{n} backend=#{backend}: wrote past the end"
   end
 end
 
@@ -54,15 +50,15 @@ macro overlap_binary(call, type)
         SIMD.{{call.id}}(want, a, b, backend: SIMD::Backend::Scalar)
         buffer, guard = ElementwiseOverlapSpec.guarded({{type}}, n)
         SIMD.{{call.id}}(buffer[0, n], a, b, backend: backend)
-        ElementwiseOverlapSpec.check("{{call.id}}", n, backend, buffer[0, n], want, buffer, guard)
+        ElementwiseOverlapSpec.check(:{{call.id}}, "{{call.id}}", n, backend, buffer[0, n], want, buffer, guard)
         buffer, guard = ElementwiseOverlapSpec.guarded({{type}}, n)
         a.copy_to(buffer[0, n])
         SIMD.{{call.id}}(buffer[0, n], buffer[0, n], b, backend: backend)
-        ElementwiseOverlapSpec.check("{{call.id}} dst == a", n, backend, buffer[0, n], want, buffer, guard)
+        ElementwiseOverlapSpec.check(:{{call.id}}, "{{call.id}} dst == a", n, backend, buffer[0, n], want, buffer, guard)
         buffer, guard = ElementwiseOverlapSpec.guarded({{type}}, n)
         b.copy_to(buffer[0, n])
         SIMD.{{call.id}}(buffer[0, n], a, buffer[0, n], backend: backend)
-        ElementwiseOverlapSpec.check("{{call.id}} dst == b", n, backend, buffer[0, n], want, buffer, guard)
+        ElementwiseOverlapSpec.check(:{{call.id}}, "{{call.id}} dst == b", n, backend, buffer[0, n], want, buffer, guard)
       end
     end
   end
@@ -77,11 +73,11 @@ macro overlap_unary(call, type)
         SIMD.{{call.id}}(want, a, backend: SIMD::Backend::Scalar)
         buffer, guard = ElementwiseOverlapSpec.guarded({{type}}, n)
         SIMD.{{call.id}}(buffer[0, n], a, backend: backend)
-        ElementwiseOverlapSpec.check("{{call.id}}", n, backend, buffer[0, n], want, buffer, guard)
+        ElementwiseOverlapSpec.check(:{{call.id}}, "{{call.id}}", n, backend, buffer[0, n], want, buffer, guard)
         buffer, guard = ElementwiseOverlapSpec.guarded({{type}}, n)
         a.copy_to(buffer[0, n])
         SIMD.{{call.id}}(buffer[0, n], buffer[0, n], backend: backend)
-        ElementwiseOverlapSpec.check("{{call.id}} dst == src", n, backend, buffer[0, n], want, buffer, guard)
+        ElementwiseOverlapSpec.check(:{{call.id}}, "{{call.id}} dst == src", n, backend, buffer[0, n], want, buffer, guard)
       end
     end
   end
@@ -118,11 +114,14 @@ describe "Elementwise kernels at every length from 0 to 100" do
         SIMD.clamp(want, x, low, high, backend: SIMD::Backend::Scalar)
         buffer, guard = ElementwiseOverlapSpec.guarded(Int16, n)
         SIMD.clamp(buffer[0, n], x, low, high, backend: backend)
-        ElementwiseOverlapSpec.check("clamp", n, backend, buffer[0, n], want, buffer, guard)
-        buffer, guard = ElementwiseOverlapSpec.guarded(Int16, n)
-        x.copy_to(buffer[0, n])
-        SIMD.clamp(buffer[0, n], buffer[0, n], low, high, backend: backend)
-        ElementwiseOverlapSpec.check("clamp dst == values", n, backend, buffer[0, n], want, buffer, guard)
+        ElementwiseOverlapSpec.check(:clamp, "clamp", n, backend, buffer[0, n], want, buffer, guard)
+        {x, low, high}.each_with_index do |input, index|
+          buffer, guard = ElementwiseOverlapSpec.guarded(Int16, n)
+          view = buffer[0, n]
+          input.copy_to(view)
+          SIMD.clamp(view, index == 0 ? view : x, index == 1 ? view : low, index == 2 ? view : high, backend: backend)
+          ElementwiseOverlapSpec.check(:clamp, "clamp dst == input #{index}", n, backend, view, want, buffer, guard)
+        end
       end
     end
   end
@@ -150,7 +149,7 @@ describe "Elementwise kernels at every length from 0 to 100" do
             b.copy_to(view)
             SIMD.select_bits(view, m, a, view, backend: backend)
           {% end %}
-          ElementwiseOverlapSpec.check("select_bits {{which.id}}", n, backend, view, want, buffer, guard)
+          ElementwiseOverlapSpec.check(:select_bits, "select_bits {{which.id}}", n, backend, view, want, buffer, guard)
         {% end %}
       end
     end
@@ -166,13 +165,13 @@ describe "Elementwise kernels at every length from 0 to 100" do
         buffer, guard = ElementwiseOverlapSpec.guarded(UInt8, n)
         idx.copy_to(buffer[0, n])
         SIMD.lookup16_zero(buffer[0, n], table, buffer[0, n], backend: backend)
-        ElementwiseOverlapSpec.check("lookup16_zero dst == indices", n, backend, buffer[0, n], want, buffer, guard)
+        ElementwiseOverlapSpec.check(:lookup16_zero, "lookup16_zero dst == indices", n, backend, buffer[0, n], want, buffer, guard)
 
         buffer, guard = ElementwiseOverlapSpec.guarded(UInt8, n)
         want = buffer[0, n].dup
         SIMD.xor!(want, 0x5a_u8, backend: SIMD::Backend::Scalar)
         SIMD.xor!(buffer[0, n], 0x5a_u8, backend: backend)
-        ElementwiseOverlapSpec.check("xor!", n, backend, buffer[0, n], want, buffer, guard)
+        ElementwiseOverlapSpec.check(:xor!, "xor!", n, backend, buffer[0, n], want, buffer, guard)
       end
     end
   end

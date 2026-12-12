@@ -9,9 +9,10 @@ module SIMD::X86::AVX2
   macro elementwise_loops(type, lanes, load, opcode, store)
     {% t = type.stringify %}
     {% size = (t == "Int8" || t == "UInt8") ? 1 : ((t == "Int16" || t == "UInt16") ? 2 : ((t == "Int32" || t == "UInt32" || t == "Float32") ? 4 : 8)) %}
-    lim4 = (n & ~{{lanes * 8 - 1}}).to_i64
-    lim1 = (n & ~{{lanes * 2 - 1}}).to_i64
-    limx = (n & ~{{lanes - 1}}).to_i64
+    # Literal masks avoid calling unary ~ under --mattr.
+    lim4 = n.to_i64 & -{{lanes * 8}}_i64
+    lim1 = n.to_i64 & -{{lanes * 2}}_i64
+    limx = n.to_i64 & -{{lanes}}_i64
     asm("xorq $0, $0
          cmpq $4, $0
          jge 2f
@@ -107,9 +108,9 @@ module SIMD::X86::AVX2
       {% end %}
     {% end %}
     {% prologue = setup.gsub(/%K0/, "%ymm15").gsub(/%K1/, "%ymm14").gsub(/%E/, "$8") %}
-    lim4 = (n & ~{{lanes * 2 * unroll - 1}}).to_i64
-    lim1 = (n & ~{{lanes * 2 - 1}}).to_i64
-    limx = (n & ~{{lanes - 1}}).to_i64
+    lim4 = n.to_i64 & -{{lanes * 2 * unroll}}_i64
+    lim1 = n.to_i64 & -{{lanes * 2}}_i64
+    limx = n.to_i64 & -{{lanes}}_i64
     asm("xorq $0, $0
          {{prologue.id}}
          cmpq $4, $0
@@ -167,37 +168,11 @@ module SIMD::X86::AVX2
       {{name.id}}_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
     end
 
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
       i = 0_i64
       elementwise_loops {{type}}, {{lanes}}, {{load}}, {{opcode}}, {{store}}
-      while i < n
-        {% if name == :add %}
-          {% if type == Int8 || type == UInt8 || type == Int16 || type == UInt16 || type == Int32 || type == UInt32 || type == Int64 || type == UInt64 %}
-            dest[i] = left[i] &+ right[i]
-          {% else %}
-            dest[i] = left[i] + right[i]
-          {% end %}
-        {% elsif name == :sub %}
-          {% if type == Int8 || type == UInt8 || type == Int16 || type == UInt16 || type == Int32 || type == UInt32 || type == Int64 || type == UInt64 %}
-            dest[i] = left[i] &- right[i]
-          {% else %}
-            dest[i] = left[i] - right[i]
-          {% end %}
-        {% elsif name == :mul %}
-          {% if type == Int16 || type == UInt16 %}
-            dest[i] = left[i] &* right[i]
-          {% else %}
-            dest[i] = left[i] * right[i]
-          {% end %}
-        {% elsif name == :div %}
-          dest[i] = left[i] / right[i]
-        {% else %}
-          Scalar.{{name.id}}(Slice.new(dest + i, n - i), Slice.new(left + i, n - i), Slice.new(right + i, n - i))
-          break
-        {% end %}
-        i += 1
-      end
+      SIMD::Loops.numeric_tail({{name}}, {{type}}, {{lanes}}, dest, left, right, i, n)
     end
   end
 
@@ -257,10 +232,10 @@ module SIMD::X86::AVX2
     greater_mask_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
   end
 
-  @[TargetFeature("+avx2")]
+  @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.greater_mask_avx2(dest : Pointer(UInt16), left : Pointer(UInt16), right : Pointer(UInt16), n : Int32) : Nil
-    i = 0
-    while i <= n - 16
+    i = 0_i64
+    while i <= n.to_i64 &- 16_i64
       asm("vmovdqu ($1), %ymm0
            vpsubusw ($2), %ymm0, %ymm0
            vpxor %ymm1, %ymm1, %ymm1
@@ -270,9 +245,9 @@ module SIMD::X86::AVX2
            vmovdqu %ymm0, ($0)"
               :: "r"(dest + i), "r"(left + i), "r"(right + i)
               : "ymm0", "ymm1", "memory" : "volatile")
-      i += 16
+      i &+= 16_i64
     end
-    if n - i >= 8
+    if n.to_i64 &- i >= 8_i64
       asm("vmovdqu ($1), %xmm0
            vpsubusw ($2), %xmm0, %xmm0
            vpxor %xmm1, %xmm1, %xmm1
@@ -282,41 +257,23 @@ module SIMD::X86::AVX2
            vmovdqu %xmm0, ($0)"
               :: "r"(dest + i), "r"(left + i), "r"(right + i)
               : "xmm0", "xmm1", "memory" : "volatile")
-      i += 8
+      i &+= 8_i64
     end
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-    if i < n
-      Scalar.greater_mask(Slice.new(dest + i, n - i), Slice.new(left + i, n - i), Slice.new(right + i, n - i))
-    end
+    SIMD::Loops.numeric_tail(greater_mask, UInt16, 8, dest, left, right, i, n)
   end
 
   numeric_kernel mul, Int16, 8, movdqu, pmullw, movdqu
   numeric_kernel mul, UInt16, 8, movdqu, pmullw, movdqu
 
-  macro saturating_kernel(name, type, lanes, opcode)
-    @[AlwaysInline]
-    def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      {{name.id}}_avx2(dst.to_unsafe, a.to_unsafe, b.to_unsafe, dst.size)
-    end
-
-    @[TargetFeature("+avx2")]
-    def self.{{name.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
-      i = 0_i64
-      elementwise_loops {{type}}, {{lanes}}, movdqu, {{opcode}}, movdqu
-      if i < n
-        Scalar.{{name.id}}(Slice.new(dest + i, n - i), Slice.new(left + i, n - i), Slice.new(right + i, n - i))
-      end
-    end
-  end
-
-  saturating_kernel add_saturating, Int8, 16, paddsb
-  saturating_kernel add_saturating, UInt8, 16, paddusb
-  saturating_kernel add_saturating, Int16, 8, paddsw
-  saturating_kernel add_saturating, UInt16, 8, paddusw
-  saturating_kernel sub_saturating, Int8, 16, psubsb
-  saturating_kernel sub_saturating, UInt8, 16, psubusb
-  saturating_kernel sub_saturating, Int16, 8, psubsw
-  saturating_kernel sub_saturating, UInt16, 8, psubusw
+  numeric_kernel add_saturating, Int8, 16, movdqu, paddsb, movdqu
+  numeric_kernel add_saturating, UInt8, 16, movdqu, paddusb, movdqu
+  numeric_kernel add_saturating, Int16, 8, movdqu, paddsw, movdqu
+  numeric_kernel add_saturating, UInt16, 8, movdqu, paddusw, movdqu
+  numeric_kernel sub_saturating, Int8, 16, movdqu, psubsb, movdqu
+  numeric_kernel sub_saturating, UInt8, 16, movdqu, psubusb, movdqu
+  numeric_kernel sub_saturating, Int16, 8, movdqu, psubsw, movdqu
+  numeric_kernel sub_saturating, UInt16, 8, movdqu, psubusw, movdqu
 
   numeric_kernel add, Float32, 4, movups, addps, movups
   numeric_kernel sub, Float32, 4, movups, subps, movups

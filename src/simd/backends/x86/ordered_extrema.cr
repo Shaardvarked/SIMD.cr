@@ -9,8 +9,9 @@ module SIMD::X86::SSE2
     {% for op in [:min_num, :max_num] %}
       def self.{{op.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
         d, l, r = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-        i = 0
-        while i <= dst.size - {{lanes}}
+        i = 0_i64
+        stop = dst.size.to_i64 & -{{lanes}}_i64
+        while i < stop
           asm("movupd ($1), %xmm0
                movupd ($2), %xmm1
                movapd %xmm0, %xmm2
@@ -31,9 +32,9 @@ module SIMD::X86::SSE2
                movupd %xmm4, ($0)"
                :: "r"(d + i), "r"(l + i), "r"(r + i)
                : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "memory" : "volatile")
-          i += {{lanes}}
+          i &+= {{lanes}}_i64
         end
-        Scalar.{{op.id}}(dst[i, dst.size - i], a[i, a.size - i], b[i, b.size - i]) if i < dst.size
+        SIMD::Loops.numeric_tail({{op.id}}, {{type}}, {{lanes}}, d, l, r, i, dst.size)
       end
     {% end %}
   {% end %}
@@ -57,7 +58,7 @@ module SIMD::X86::AVX2
 
       # The native result, `a | b` (`a & b` for max) where `a == b`, then `a`
       # where `b` is NaN.
-      @[TargetFeature("+avx2")]
+      @[TargetFeature("+avx2", cpu: "x86-64")]
       def self.{{op.id}}_avx2(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
         i = 0_i64
         stream_loops {{type}}, {{lanes}}, 2, "{{native.id}}{{suffix.id}} %B, %A, %T0
@@ -71,10 +72,7 @@ module SIMD::X86::AVX2
                                                vandn{{suffix.id}} %T1, %T2, %T2
                                                vor{{suffix.id}} %T3, %T2, %A",
           unroll: 2, temps: 4
-        if i < n
-          rest = (n - i).to_i32
-          Scalar.{{op.id}}(Slice.new(dest + i, rest), Slice.new(left + i, rest), Slice.new(right + i, rest))
-        end
+        SIMD::Loops.numeric_tail({{op.id}}, {{type}}, {{lanes}}, dest, left, right, i, n)
       end
     {% end %}
   {% end %}

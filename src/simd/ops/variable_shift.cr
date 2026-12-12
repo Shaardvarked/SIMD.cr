@@ -1,15 +1,15 @@
 # Per-element UInt32 counts are separate overloads from uniform-count shifts.
 module SIMD::Scalar
   def self.shift_left(dst : Slice(UInt32), input : Slice(UInt32), counts : Slice(UInt32)) : Nil
-    dst.size.times { |i| dst[i] = counts[i] >= 32 ? 0_u32 : input[i] << counts[i] }
+    SIMD::Unaligned.transform(dst, input, counts) { |value, count| count >= 32 ? 0_u32 : value << count }
   end
 
   def self.shift_right(dst : Slice(UInt32), input : Slice(UInt32), counts : Slice(UInt32)) : Nil
-    dst.size.times { |i| dst[i] = counts[i] >= 32 ? 0_u32 : input[i] >> counts[i] }
+    SIMD::Unaligned.transform(dst, input, counts) { |value, count| count >= 32 ? 0_u32 : value >> count }
   end
 
   def self.shift_right_arithmetic(dst : Slice(Int32), input : Slice(Int32), counts : Slice(UInt32)) : Nil
-    dst.size.times { |i| dst[i] = input[i] >> (counts[i] >= 32 ? 31_u32 : counts[i]) }
+    SIMD::Unaligned.transform(dst, input, counts) { |value, count| value >> (count >= 32 ? 31_u32 : count) }
   end
 end
 

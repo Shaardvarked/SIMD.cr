@@ -1,6 +1,7 @@
 # Pure Crystal SIMD kernels. SIMDe is used only as documentation/reference for
 # instruction semantics, not linked or required by this shard.
 require "./simd/core"
+require "./simd/runtime/loops"
 
 require "./simd/backends/scalar"
 require "./simd/backends/scalar/numeric"
@@ -28,7 +29,8 @@ require "./simd/backends/scalar/byte_search"
 
 module SIMD
   # :nodoc: Reports one `CPU.resolve` selection while a dispatch sink is installed
-  # (docs/PLAN.md D8). An operation calls it as
+  # (docs/PLAN.md D8). Elementwise callers pass their actual selection to
+  # trace_resolved. Other operations can call this helper as
   # `trace_resolve(op, n, backend, minimum) if CPU.trace?` after its argument
   # checks and early delegations, just before its own
   # `selected = CPU.resolve(backend, n, minimum)`: this resolves the same
@@ -88,19 +90,14 @@ module SIMD
   # - Ice Lake (Xeon 8370C) read a median 0.84 from 384 elements (0.62-1.26).
   # Neither of the last two has either feature. Some Emerald Rapids runners
   # report no AVX-VNNI; AVX512-FP16 covers them (docs/BENCHMARKS.md). Explicit
-  # `AVX512` runs these kernels at every length on every CPU with AVX-512.
-  ELEMENTWISE_AVX512_MIN = (CPU.avx_vnni? || CPU.avx512_fp16?) ? 256 : Int32::MAX
+  # `AVX512` runs them at every length if all required features are enabled.
+  ELEMENTWISE_AVX512_MIN = 256
 
   # :nodoc: `trace_resolve` for an operation that selects with
   # `CPU.resolve_wide`, which can return `AVX512`.
   @[NoInline]
   private def self.trace_resolve_wide(op : String, n : Int32, backend : Backend, minimum : Int32, wide_min : Int32) : Nil
-    selected = CPU.resolve_wide(backend, n, minimum, wide_min)
-    if selected.avx512?
-      CPU.trace_dispatch(op, n, backend, "avx512")
-    else
-      trace_resolved(op, n, backend, selected)
-    end
+    trace_resolved(op, n, backend, CPU.resolve_wide(backend, n, minimum, wide_min))
   end
 
   # :nodoc: Whether a call whose selection is the NEON family runs the
@@ -164,10 +161,8 @@ module SIMD
     trace_resolved(op, n, backend, selected, sse41_rung?(selected, backend) ? "sse41" : "sse2", "avx2", neon)
   end
 
-  # :nodoc: Reports a selection for the tracers above: `"sse2"`, `"avx2"` or
-  # `"neon"` by `selected`, the family `CPU.resolve` returned for the call,
-  # else `"scalar"`. None of these kernels returns a processed count, so the
-  # event has no `done`.
+  # :nodoc: Report a resolved family or the AVX-512 kernel selected by
+  # a wide resolver. None returns a processed count, so the event has no `done`.
   @[NoInline]
   private def self.trace_resolved(op : String, n : Int32, backend : Backend, selected : Backend) : Nil
     trace_resolved(op, n, backend, selected, "sse2", "avx2", "neon")
@@ -178,10 +173,11 @@ module SIMD
   @[NoInline]
   private def self.trace_resolved(op : String, n : Int32, backend : Backend, selected : Backend, sse2 : String, avx2 : String, neon : String) : Nil
     ran = case selected
-          when .sse2? then sse2
-          when .avx2? then avx2
-          when .neon? then neon
-          else             "scalar"
+          when .avx512? then "avx512"
+          when .sse2?   then sse2
+          when .avx2?   then avx2
+          when .neon?   then neon
+          else               "scalar"
           end
     CPU.trace_dispatch(op, n, backend, ran)
   end
@@ -312,7 +308,7 @@ module SIMD
   def self.xor!(input : Bytes, mask : UInt8, *, backend : Backend = Backend::Auto) : Nil
     selected = CPU.resolve(backend, input.size, 16)
     validate_writable!(input)
-    trace_resolve("SIMD.xor!", input.size, backend, 16) if CPU.trace?
+    trace_resolved("SIMD.xor!", input.size, backend, selected) if CPU.trace?
     case selected
     when .scalar? then Scalar.xor!(input, mask)
     when .sse2?
@@ -353,7 +349,7 @@ module SIMD
   def self.add(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32), *, backend : Backend = Backend::Auto) : Nil
     selected = CPU.resolve_wide_inline(backend, dst.size, 4, ELEMENTWISE_AVX512_MIN // 4)
     validate_floats!(dst, a, b)
-    trace_resolve_wide("SIMD.add", dst.size, backend, 4, ELEMENTWISE_AVX512_MIN // 4) if CPU.trace?
+    trace_resolved("SIMD.add", dst.size, backend, selected) if CPU.trace?
     case selected
     when .scalar? then Scalar.add(dst, a, b)
     when .avx512?
@@ -388,7 +384,7 @@ module SIMD
   def self.mul(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32), *, backend : Backend = Backend::Auto) : Nil
     selected = CPU.resolve_wide_inline(backend, dst.size, 4, ELEMENTWISE_AVX512_MIN // 4)
     validate_floats!(dst, a, b)
-    trace_resolve_wide("SIMD.mul", dst.size, backend, 4, ELEMENTWISE_AVX512_MIN // 4) if CPU.trace?
+    trace_resolved("SIMD.mul", dst.size, backend, selected) if CPU.trace?
     case selected
     when .scalar? then Scalar.mul(dst, a, b)
     when .avx512?

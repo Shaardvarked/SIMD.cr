@@ -23,11 +23,13 @@ module SIMD::Scalar
   end
 
   def self.add(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
-    dst.size.times { |i| dst[i] = a[i] + b[i] }
+    SIMD::Unaligned.transform(dst, a, b) do |x, y|
+      x + y
+    end
   end
 
   def self.mul(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32)) : Nil
-    dst.size.times { |i| dst[i] = a[i] * b[i] }
+    SIMD::Unaligned.transform(dst, a, b) { |x, y| x * y }
   end
 end
 
