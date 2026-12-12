@@ -120,6 +120,8 @@ module ElementwiseGuard
       input = Slice(T).new(n)
       rng.random_bytes(input.to_unsafe_bytes)
       Math.min(n, edges.size).times { |i| input[i] = edges[(i + slot + n) % edges.size] }
+      # Exercise special values after the last full vector as well.
+      input[n - 1] = edges[(n - 1 + slot) % edges.size] if n > edges.size
       input
     end
     expected = Slice(T).new(n)

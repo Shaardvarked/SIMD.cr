@@ -72,7 +72,10 @@ small compile-time gains.
 The [budget script](../../../../tools/elementwise/budget.py) fingerprints
 the Crystal files in `src`, `spec` and `tools/elementwise`. Both baselines
 have the same fingerprint after adding the common consumer and inventory.
-The [timing pilot](../README.md) uses a separate set of inputs.
+Commit `6acd0612caa1` preserves the measured source files. A later test
+adds edge values to the last lane and changes the spec fingerprint.
+The [timing pilot](../README.md) uses only library and worker sources,
+so its fingerprint is unchanged.
 
 - Both baselines — `eaa3465a956d56f53e318942f065fdd55afd0939a1c97a1ad9f2e20c507bff3b`
-- Working candidate — `c0f1e802c033361b67c5042331d7310fa259ea9db6bfe01e568367db5d15fa87`
+- Measured candidate — `c0f1e802c033361b67c5042331d7310fa259ea9db6bfe01e568367db5d15fa87`

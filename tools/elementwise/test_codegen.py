@@ -53,6 +53,16 @@ class CodegenTest(unittest.TestCase):
             with self.subTest(op=op), self.assertRaises(ValueError):
                 check_x86("SSSE3", attrs, body, f"{op} (%rsi), %xmm0")
 
+    def test_outlined_sse2_uses_the_baseline(self):
+        body = 'call void asm sideeffect "..."'
+        code = "movdqu (%rsi), %xmm0\npminsw %xmm0, %xmm1\nretq"
+        check_x86("SSE2", "noinline", body, code)
+        for op in ("haddps", "pabsw", "pshufb", "pminsd", "pcmpgtq", "vpxor"):
+            with self.subTest(op=op), self.assertRaisesRegex(ValueError, "unexpected"):
+                check_x86("SSE2", "noinline", body, code.replace("pminsw", op))
+        with self.assertRaisesRegex(ValueError, "unknown x86 tier"):
+            check_x86("SSE20", "noinline", body, code)
+
     def test_neon_inline_boundaries(self):
         block = "bl validate\n//APP\n{}\n//NO_APP\nret"
         self.assertEqual(check_neon(block.format("b.eq .Ltmp1")), 1)
