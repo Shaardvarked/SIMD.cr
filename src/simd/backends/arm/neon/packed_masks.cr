@@ -84,7 +84,7 @@ module SIMD::ARM::NEON
     end
     i = vec_elems
     while i < lanes.size
-      value = lanes.unsafe_fetch(i)
+      value = SIMD::Unaligned.load(lanes.to_unsafe + i, UInt16)
       raise ArgumentError.new("noncanonical lane mask") unless value == 0_u16 || value == 0xffff_u16
       i += 1
     end
@@ -159,7 +159,7 @@ module SIMD::ARM::NEON
     i = vec_elems
     tail = 0_u8
     while i < lanes.size
-      tail |= 1_u8 << (i & 7) if lanes.unsafe_fetch(i) == 0xffff_u16
+      tail |= 1_u8 << (i & 7) if SIMD::Unaligned.load(lanes.to_unsafe + i, UInt16) == 0xffff_u16
       if (i & 7) == 7
         dst[i >> 3] = tail
         tail = 0_u8

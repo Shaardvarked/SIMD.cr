@@ -14,6 +14,7 @@ python3 -I tools/test_check_vzeroupper_clobbers.py
 python3 -I tools/check_vzeroupper_clobbers.py
 python3 -I -m unittest discover -s tools/elementwise
 python3 -I tools/elementwise/check_codegen.py
+python3 -I tools/elementwise/check_adjacent.py
 if [ -f "$root/tools/verify_spec_inventory.sh" ]; then
   bash "$root/tools/verify_spec_inventory.sh"
 fi

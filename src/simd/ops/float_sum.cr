@@ -17,7 +17,9 @@ module SIMD::Scalar
   {% for type, lanes in {Float32 => 32, Float64 => 16} %}
     def self.sum(input : Slice({{type}})) : {{type}}
       partials = StaticArray({{type}}, {{lanes}}).new({{type}}.zero)
-      input.each_with_index { |v, i| partials[i & {{lanes - 1}}] = partials[i & {{lanes - 1}}] + v }
+      input.size.times do |i|
+        partials[i & {{lanes - 1}}] += SIMD::Unaligned.load(input.to_unsafe + i, {{type}})
+      end
       h = {{lanes // 2}}
       while h > 0
         h.times { |j| partials[j] = partials[j] + partials[j + h] }

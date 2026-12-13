@@ -23,18 +23,19 @@ module SIMD::Unaligned
   # Check all input extents and writability before changing any lane.
   # Fetch all inputs before the store, including when two views share the
   # destination. The block supplies the independent Scalar arithmetic.
-  def self.transform(dst : Slice(T), a : Slice(T), & : T -> T) : Nil forall T
+  # Mixed-width transforms index each pointer in its own element type.
+  def self.transform(dst : Slice(R), a : Slice(T), & : T -> R) : Nil forall T, R
     n = dst.size
     return if n <= 0
     raise IndexError.new if n > a.size
     raise "Can't write to read-only Slice" if dst.read_only?
     n.times do |i|
       x = SIMD::Unaligned.load(a.to_unsafe + i, T)
-      SIMD::Unaligned.store(dst.to_unsafe + i, T, (yield x))
+      SIMD::Unaligned.store(dst.to_unsafe + i, R, (yield x))
     end
   end
 
-  def self.transform(dst : Slice(T), a : Slice(T), b : Slice(U), & : T, U -> T) : Nil forall T, U
+  def self.transform(dst : Slice(R), a : Slice(T), b : Slice(U), & : T, U -> R) : Nil forall T, U, R
     n = dst.size
     return if n <= 0
     raise IndexError.new if n > a.size || n > b.size
@@ -42,7 +43,7 @@ module SIMD::Unaligned
     n.times do |i|
       x = SIMD::Unaligned.load(a.to_unsafe + i, T)
       y = SIMD::Unaligned.load(b.to_unsafe + i, U)
-      SIMD::Unaligned.store(dst.to_unsafe + i, T, (yield x, y))
+      SIMD::Unaligned.store(dst.to_unsafe + i, R, (yield x, y))
     end
   end
 

@@ -15,7 +15,7 @@
 # masked-off bytes are neither read nor faulted on. `bits` is 0 when nothing
 # matched.
 module SIMD::X86::AVX512
-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
     return nil if input.empty?
     base = input.to_unsafe
@@ -119,7 +119,7 @@ module SIMD::X86::AVX512
   end
 
   # As `find_byte`, testing each byte's top bit.
-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
   def self.first_non_ascii(input : Bytes) : Int32?
     return nil if input.empty?
     base = input.to_unsafe
@@ -346,7 +346,7 @@ module SIMD::X86::AVX512
   # or more, then, for the last 1 to 63, the block ending at the input's end
   # with the bytes already counted shifted out of its mask (label 3). An input
   # below 64 bytes is one block loaded under a mask of its length (label 4).
-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,+popcnt")]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,+popcnt", cpu: "x86-64")]
   def self.count_byte(input : Bytes, needle : UInt8) : Int32
     return 0 if input.empty?
     base = input.to_unsafe

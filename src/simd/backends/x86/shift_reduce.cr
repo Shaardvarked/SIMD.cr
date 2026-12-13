@@ -115,7 +115,7 @@ module SIMD::X86::SSE2
             : "r9", "xmm0", "xmm1", "xmm7", "cc", "memory" : "volatile")
     i = offset.to_i
     while i < input.size
-      total += input[i].to_i64
+      total += SIMD::Unaligned.load(base + i, Int16).to_i64
       i += 1
     end
     total
@@ -162,7 +162,7 @@ module SIMD::X86::AVX2
   vector_shift shift_right_arithmetic, psrad, Int32
   vector_shift rotate_right, psrld, inverse: pslld
 
-  @[TargetFeature("+avx2")]
+  @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.sum_widened(input : Bytes) : UInt64
     return SSE2.sum_widened(input) if input.size < 32
     base = input.to_unsafe
@@ -198,7 +198,7 @@ module SIMD::X86::AVX2
     total
   end
 
-  @[TargetFeature("+avx2")]
+  @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.sum_widened(input : Slice(Int16)) : Int64
     return SSE2.sum_widened(input) if input.size < 16
     base = input.to_unsafe
@@ -259,7 +259,7 @@ module SIMD::X86::AVX2
             : "r9", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     i = offset.to_i
     while i < input.size
-      total += input[i].to_i64
+      total += SIMD::Unaligned.load(base + i, Int16).to_i64
       i += 1
     end
     total

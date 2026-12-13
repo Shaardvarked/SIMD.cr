@@ -7,6 +7,9 @@ The [inventory](../tools/elementwise/inventory.cr) drives the consumer
 and compile-only probes. Widening, narrowing, reductions, packed operations
 and the kernel compiler are outside this change.
 
+The [follow-up designs](ELEMENTWISE_FOLLOWUPS.md) cover adjacent operations,
+Win64 register saves and a possible NEON kernel for 32-bit multiplication.
+
 ## Dispatch
 
 [CPU resolution](../src/simd/runtime/cpu.cr) compiles only the current

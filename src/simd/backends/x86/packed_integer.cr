@@ -1,3 +1,32 @@
+# :nodoc:
+module SIMD::X86
+  # The vector loops stop at the last complete step. Bound each remainder
+  # to less than one step, including after the UInt16 128-lane batch.
+  macro widen_tail(type, wide, lanes, dest, left, right, offset, n)
+    %i = {{offset}}
+    %remaining = {{n}}.to_i64 & {{lanes - 1}}_i64
+    while %remaining > 0
+      %x = SIMD::Unaligned.load({{left}} + %i, {{type}})
+      %y = SIMD::Unaligned.load({{right}} + %i, {{type}})
+      # The full product fits after widening both factors.
+      SIMD::Unaligned.store({{dest}} + %i, {{wide}}, {{wide}}.new!(%x) &* {{wide}}.new!(%y))
+      %i &+= 1_i64
+      %remaining &-= 1_i64
+    end
+  end
+
+  macro narrow_tail(source, target, lanes, dest, input, offset, n)
+    %i = {{offset}}
+    %remaining = {{n}}.to_i64 & {{lanes - 1}}_i64
+    while %remaining > 0
+      %x = SIMD::Unaligned.load({{input}} + %i, {{source}})
+      {{dest}}[%i] = %x < {{target}}::MIN ? {{target}}::MIN : %x > {{target}}::MAX ? {{target}}::MAX : {{target}}.new!(%x)
+      %i &+= 1_i64
+      %remaining &-= 1_i64
+    end
+  end
+end
+
 module SIMD::X86::SSE2
   {% for type in [Int32, UInt32] %}
     # PMULUDQ gives lanes 0 and 2. A shifted copy supplies lanes 1 and 3;
@@ -46,8 +75,8 @@ module SIMD::X86::SSE2
 
     def self.mul_widened(dst : Slice({{wide}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
       dest, left, right = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-      i = 0
-      while i <= dst.size - 8
+      i = 0_i64
+      while i < (dst.size.to_i64 & -8_i64)
         asm("movdqu ($1), %xmm0
              movdqu ($2), %xmm1
              movdqa %xmm0, %xmm2
@@ -60,20 +89,17 @@ module SIMD::X86::SSE2
              movdqu %xmm3, 16($0)"
             :: "r"(dest + i), "r"(left + i), "r"(right + i)
             : "xmm0", "xmm1", "xmm2", "xmm3", "memory" : "volatile")
-        i += 8
+        i &+= 8_i64
       end
-      while i < dst.size
-        dest[i] = {{wide}}.new(left[i]) * {{wide}}.new(right[i])
-        i += 1
-      end
+      SIMD::X86.widen_tail({{type}}, {{wide}}, 8, dest, left, right, i, dst.size)
     end
   {% end %}
 
   {% for source, target in {Int16 => Int8, UInt16 => UInt8} %}
     def self.narrow_saturating(dst : Slice({{target}}), src : Slice({{source}})) : Nil
       dest, input = dst.to_unsafe, src.to_unsafe
-      i = 0
-      while i <= dst.size - 16
+      i = 0_i64
+      while i < (dst.size.to_i64 & -16_i64)
         asm("movdqu ($1), %xmm0
              movdqu 16($1), %xmm1
              {% if source == UInt16 %}
@@ -92,13 +118,9 @@ module SIMD::X86::SSE2
              movdqu %xmm0, ($0)"
             :: "r"(dest + i), "r"(input + i)
             : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "memory" : "volatile")
-        i += 16
+        i &+= 16_i64
       end
-      while i < dst.size
-        value = input[i]
-        dest[i] = value < {{target}}::MIN ? {{target}}::MIN : value > {{target}}::MAX ? {{target}}::MAX : {{target}}.new(value)
-        i += 1
-      end
+      SIMD::X86.narrow_tail({{source}}, {{target}}, 16, dest, input, i, dst.size)
     end
   {% end %}
 end
@@ -155,11 +177,11 @@ module SIMD::X86::AVX2
       SIMD::Loops.numeric_tail(mul_high, {{type}}, 8, dest, left, right, i, n)
     end
 
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.mul_widened(dst : Slice({{wide}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
       dest, left, right = dst.to_unsafe, a.to_unsafe, b.to_unsafe
-      i = 0
-      while i <= dst.size - 16
+      i = 0_i64
+      while i < (dst.size.to_i64 & -16_i64)
         asm("vmovdqu ($1), %ymm0
              vmovdqu ($2), %ymm1
              vpmullw %ymm1, %ymm0, %ymm2
@@ -172,26 +194,23 @@ module SIMD::X86::AVX2
              vmovdqu %ymm1, 32($0)"
             :: "r"(dest + i), "r"(left + i), "r"(right + i)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "memory" : "volatile")
-        i += 16
+        i &+= 16_i64
       end
       asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      while i < dst.size
-        dest[i] = {{wide}}.new(left[i]) * {{wide}}.new(right[i])
-        i += 1
-      end
+      SIMD::X86.widen_tail({{type}}, {{wide}}, 16, dest, left, right, i, dst.size)
     end
   {% end %}
 
   {% for source, target in {Int16 => Int8, UInt16 => UInt8} %}
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.narrow_saturating(dst : Slice({{target}}), src : Slice({{source}})) : Nil
       dest, input = dst.to_unsafe, src.to_unsafe
-      i = 0
+      i = 0_i64
       {% if source == UInt16 %}
         # Batch four vectors under one clamp-mask setup. The older loop
         # reconstructed 0x00ff in every 32-element iteration, unlike C's
         # hoisted bound. Keep the original loop for the 32..127 remainder.
-        while i <= dst.size - 128
+        while i < (dst.size.to_i64 & -128_i64)
           asm("vpcmpeqw %ymm4, %ymm4, %ymm4
                vpsrlw $$8, %ymm4, %ymm4
                {% for block in 0...4 %}
@@ -205,10 +224,10 @@ module SIMD::X86::AVX2
                {% end %}"
               :: "r"(dest + i), "r"(input + i)
               : "ymm0", "ymm1", "ymm4", "memory" : "volatile")
-          i += 128
+          i &+= 128_i64
         end
       {% end %}
-      while i <= dst.size - 32
+      while i < (dst.size.to_i64 & -32_i64)
         asm("vmovdqu ($1), %ymm0
              vmovdqu 32($1), %ymm1
              {% if source == UInt16 %}
@@ -224,14 +243,10 @@ module SIMD::X86::AVX2
              vmovdqu %ymm0, ($0)"
             :: "r"(dest + i), "r"(input + i)
             : "ymm0", "ymm1", "ymm4", "memory" : "volatile")
-        i += 32
+        i &+= 32_i64
       end
       asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
-      while i < dst.size
-        value = input[i]
-        dest[i] = value < {{target}}::MIN ? {{target}}::MIN : value > {{target}}::MAX ? {{target}}::MAX : {{target}}.new(value)
-        i += 1
-      end
+      SIMD::X86.narrow_tail({{source}}, {{target}}, 32, dest, input, i, dst.size)
     end
   {% end %}
 end

@@ -62,6 +62,26 @@ end
       end
     end
 
+    it "keeps the canonical sum on odd byte offsets" do
+      random = Random.new(4301)
+      {0, 1, 15, 16, 17, 31, 32, 33, 65, 129}.each do |n|
+        6.times do |kind|
+          aligned = FloatSumSpec.inputs({{t}}, n, kind, random)
+          expected = FloatSumSpec.canonical(aligned)
+          {1, 3, 7}.each do |offset|
+            raw = Bytes.new(aligned.bytesize + 16, 0xa5_u8)
+            raw[offset, aligned.bytesize].copy_from(aligned.to_unsafe_bytes)
+            before = raw.dup
+            source = Slice({{t}}).new((raw.to_unsafe + offset).as({{t}}*), n, read_only: true)
+            FloatSumSpec.backends.each do |backend|
+              SIMDTestSupport.same_bits?(SIMD.sum(source, backend: backend), expected).should be_true
+            end
+            raw.should eq(before)
+          end
+        end
+      end
+    end
+
     it "sums empty input and negative zeros to positive zero" do
       FloatSumSpec.backends.each do |backend|
         SIMDTestSupport.same_bits?(SIMD.sum(Slice({{t}}).new(0), backend: backend), {{t}}.zero).should be_true

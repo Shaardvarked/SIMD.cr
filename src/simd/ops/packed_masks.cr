@@ -45,7 +45,7 @@ module SIMD::Scalar
   def self.pack_mask_u16(dst : Bytes, lanes : Slice(UInt16)) : Nil
     bits = 0_u8
     lanes.size.times do |i|
-      bits |= 1_u8 << (i & 7) if lanes[i] == 0xffff_u16
+      bits |= 1_u8 << (i & 7) if SIMD::Unaligned.load(lanes.to_unsafe + i, UInt16) == 0xffff_u16
       if (i & 7) == 7
         dst[i >> 3] = bits
         bits = 0_u8
@@ -55,14 +55,24 @@ module SIMD::Scalar
   end
 
   def self.unpack_mask_u16(dst : Slice(UInt16), packed : Bytes) : Nil
+    return if dst.size <= 0
+    raise IndexError.new if packed.size <= ((dst.size - 1) >> 3)
+    raise "Can't write to read-only Slice" if dst.read_only?
     dst.size.times do |i|
-      dst[i] = (packed[i >> 3] & (1_u8 << (i & 7))) == 0 ? 0_u16 : 0xffff_u16
+      value = (packed[i >> 3] & (1_u8 << (i & 7))) == 0 ? 0_u16 : 0xffff_u16
+      SIMD::Unaligned.store(dst.to_unsafe + i, UInt16, value)
     end
   end
 
   def self.select_mask_packed_u16(dst : Slice(UInt16), packed : Bytes, yes : Slice(UInt16), no : Slice(UInt16)) : Nil
+    return if dst.size <= 0
+    raise IndexError.new if packed.size <= ((dst.size - 1) >> 3)
+    raise IndexError.new if dst.size > yes.size || dst.size > no.size
+    raise "Can't write to read-only Slice" if dst.read_only?
     dst.size.times do |i|
-      dst[i] = (packed[i >> 3] & (1_u8 << (i & 7))) == 0 ? no[i] : yes[i]
+      source = (packed[i >> 3] & (1_u8 << (i & 7))) == 0 ? no : yes
+      value = SIMD::Unaligned.load(source.to_unsafe + i, UInt16)
+      SIMD::Unaligned.store(dst.to_unsafe + i, UInt16, value)
     end
   end
 end
@@ -215,7 +225,10 @@ module SIMD
         return ARM::NEON.pack_mask_u16(dst, lanes)
       end
     {% end %}
-    lanes.each { |v| raise ArgumentError.new("noncanonical lane mask") unless v == 0_u16 || v == 0xffff_u16 }
+    lanes.size.times do |i|
+      value = SIMD::Unaligned.load(lanes.to_unsafe + i, UInt16)
+      raise ArgumentError.new("noncanonical lane mask") unless value == 0_u16 || value == 0xffff_u16
+    end
     Scalar.pack_mask_u16(dst, lanes)
   end
 

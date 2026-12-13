@@ -152,6 +152,7 @@ compiler-parity spec/compiler_parity_spec.cr
 compiler-matrix-coverage spec/compiler_matrix_coverage_spec.cr
 compiler-diagnostics-coverage spec/compiler_diagnostics_coverage_spec.cr
 api-edge-cases spec/api_edge_cases_spec.cr
+adjacent-alignment spec/adjacent_alignment_spec.cr
 arm64-cpu-features spec/arm64_cpu_features_spec.cr
 arm64-float-neon spec/arm64_float_neon_spec.cr
 arm64-neon-public spec/arm64_neon_public_spec.cr

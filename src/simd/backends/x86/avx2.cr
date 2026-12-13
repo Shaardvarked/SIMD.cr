@@ -12,7 +12,7 @@ module SIMD::X86::AVX2
   # end with it, so the bytes they already counted are not counted again.
   private COUNT_TAIL_MASK = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"
 
-  @[TargetFeature("+avx2")]
+  @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
     return SSE2.find_byte(input, needle) if input.size < WIDTH
 
@@ -152,7 +152,7 @@ module SIMD::X86::AVX2
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
-  @[TargetFeature("+avx2")]
+  @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.count_byte(input : Bytes, needle : UInt8) : Int32
     return SSE2.count_byte(input, needle) if input.size < WIDTH
     # From 32 to 63 bytes the bounded two-load POPCNT kernel stays faster.
@@ -246,7 +246,7 @@ module SIMD::X86::AVX2
     total.to_i
   end
 
-  @[TargetFeature("+avx2")]
+  @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.first_non_ascii(input : Bytes) : Int32?
     return SSE2.first_non_ascii(input) if input.size < WIDTH
 

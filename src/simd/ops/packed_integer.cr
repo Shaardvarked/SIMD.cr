@@ -11,14 +11,13 @@ module SIMD::Scalar
       SIMD::Unaligned.transform(dst, a, b) { |x, y| {{type}}.new!(({{wide}}.new(x) * {{wide}}.new(y)) >> 16) }
     end
     def self.mul_widened(dst : Slice({{wide}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
-      dst.size.times { |i| dst[i] = {{wide}}.new(a[i]) * {{wide}}.new(b[i]) }
+      SIMD::Unaligned.transform(dst, a, b) { |x, y| {{wide}}.new(x) * {{wide}}.new(y) }
     end
   {% end %}
   {% for source, target in {Int16 => Int8, UInt16 => UInt8} %}
     def self.narrow_saturating(dst : Slice({{target}}), src : Slice({{source}})) : Nil
-      dst.size.times do |i|
-        value = src[i]
-        dst[i] = value < {{target}}::MIN ? {{target}}::MIN : value > {{target}}::MAX ? {{target}}::MAX : {{target}}.new(value)
+      SIMD::Unaligned.transform(dst, src) do |value|
+        value < {{target}}::MIN ? {{target}}::MIN : value > {{target}}::MAX ? {{target}}::MAX : {{target}}.new(value)
       end
     end
   {% end %}

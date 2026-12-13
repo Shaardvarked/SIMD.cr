@@ -5,7 +5,7 @@
 
 {% if flag?(:x86_64) %}
   module SIMD::X86::AVX2
-    @[TargetFeature("+avx2,+popcnt")]
+    @[TargetFeature("+avx2,+popcnt", cpu: "x86-64")]
     private def self.short_count_byte_popcnt(input : Bytes, needle : UInt8) : Int32
       raise ArgumentError.new("short AVX2 length") unless input.size >= 32 && input.size <= 63
       base = input.to_unsafe

@@ -58,7 +58,7 @@ module SIMD::X86::SSE2
     end
     tail = 0_u8
     while i < lanes.size
-      tail |= 1_u8 << (i & 7) if lanes[i] == 0xffff_u16
+      tail |= 1_u8 << (i & 7) if SIMD::Unaligned.load(source + i, UInt16) == 0xffff_u16
       if (i & 7) == 7
         dst[i >> 3] = tail
         tail = 0_u8
@@ -96,7 +96,7 @@ module SIMD::X86::AVX2
     dst[lanes.size >> 3] = tail if (lanes.size & 7) != 0
   end
 
-  @[TargetFeature("+avx2")]
+  @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.pack_mask_u16(dst : Bytes, lanes : Slice(UInt16)) : Nil
     i = 0
     limit = lanes.size & ~15
@@ -108,18 +108,18 @@ module SIMD::X86::AVX2
               : "=&r"(bits) : "r"(pointer) : "ymm0", "memory" : "volatile")
       packed = PackedCodec.compress_word_movemask(bits)
       dst[i >> 3] = packed.to_u8!
-      dst[(i >> 3) + 1] = (packed >> 8).to_u8!
-      i += 16
+      dst[(i >> 3) &+ 1] = (packed >> 8).to_u8!
+      i &+= 16
     end
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile") if limit > 0
     tail = 0_u8
     while i < lanes.size
-      tail |= 1_u8 << (i & 7) if lanes[i] == 0xffff_u16
+      tail |= 1_u8 << (i & 7) if SIMD::Unaligned.load(source + i, UInt16) == 0xffff_u16
       if (i & 7) == 7
         dst[i >> 3] = tail
         tail = 0_u8
       end
-      i += 1
+      i &+= 1
     end
     dst[lanes.size >> 3] = tail if (lanes.size & 7) != 0
   end
@@ -162,7 +162,7 @@ module SIMD::X86::SSE2
       i += 8
     end
     while i < lanes.size
-      value = lanes[i]
+      value = SIMD::Unaligned.load(source + i, UInt16)
       raise ArgumentError.new("noncanonical lane mask") unless value == 0_u16 || value == 0xffff_u16
       i += 1
     end
@@ -194,7 +194,7 @@ module SIMD::X86::AVX2
     end
   end
 
-  @[TargetFeature("+avx2")]
+  @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.validate_mask_lanes!(lanes : Slice(UInt16)) : Nil
     i = 0
     limit = lanes.size & ~15
@@ -212,7 +212,7 @@ module SIMD::X86::AVX2
     end
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile") if limit > 0
     while i < lanes.size
-      value = lanes[i]
+      value = SIMD::Unaligned.load(source + i, UInt16)
       raise ArgumentError.new("noncanonical lane mask") unless value == 0_u16 || value == 0xffff_u16
       i += 1
     end

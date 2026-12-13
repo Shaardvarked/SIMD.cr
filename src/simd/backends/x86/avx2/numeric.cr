@@ -299,7 +299,7 @@ module SIMD::X86::AVX2
   # loop runs at one block per addition latency: more registers, or AVX-512's,
   # would not make it faster.
   {% for entry in [{Float32, "ps", 32, "d", "SUM_LANES_32"}, {Float64, "pd", 16, "q", "SUM_LANES_16"}] %}
-    @[TargetFeature("+avx2")]
+    @[TargetFeature("+avx2", cpu: "x86-64")]
     def self.sum_avx2(src : Pointer({{entry[0]}}), limit : Int64, rest : Int64, total : Pointer({{entry[0]}})) : Nil
       lanes = {{entry[4].id}}.to_unsafe
       i = 0_i64

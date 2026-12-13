@@ -59,7 +59,7 @@ module SIMD::Scalar
 
   def self.sum_widened(input : Slice(Int16)) : Int64
     sum = 0_i64
-    input.each { |value| sum += value.to_i64 }
+    input.size.times { |i| sum += SIMD::Unaligned.load(input.to_unsafe + i, Int16).to_i64 }
     sum
   end
 end
