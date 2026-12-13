@@ -25,6 +25,7 @@
               : "ymm0", "ymm1", "memory"
               : "volatile")
       asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
+      SIMD::X86.finish_win64_avx
       overlap = 64 - input.size
       (first_bits.popcount + (second_bits & (UInt32::MAX << overlap)).popcount).to_i
     end

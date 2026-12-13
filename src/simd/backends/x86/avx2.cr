@@ -149,6 +149,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(needle.to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
@@ -243,6 +244,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(COUNT_TAIL_MASK.to_unsafe), "r"(needle.to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     total.to_i
   end
 
@@ -358,6 +360,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
@@ -398,6 +401,7 @@ module SIMD::X86::AVX2
       remaining &-= 1_i64
     end
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 end
 

@@ -198,6 +198,7 @@ module SIMD::X86::AVX2
       end
       asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
       SIMD::X86.widen_tail({{type}}, {{wide}}, 16, dest, left, right, i, dst.size)
+      SIMD::X86.finish_win64_avx
     end
   {% end %}
 
@@ -247,6 +248,7 @@ module SIMD::X86::AVX2
       end
       asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
       SIMD::X86.narrow_tail({{source}}, {{target}}, 32, dest, input, i, dst.size)
+      SIMD::X86.finish_win64_avx
     end
   {% end %}
 end

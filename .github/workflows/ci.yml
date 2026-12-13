@@ -512,6 +512,20 @@ jobs:
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
+      - name: Inspect native x64 unwind records and recover caller state
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          crystal --version
+          clang --version
+          llvm-readobj --version
+          python -I tools/elementwise/check_win64_unwind.py "$env:RUNNER_TEMP/unwind" --native
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: win64-unwind
+          path: ${{ runner.temp }}/unwind/*.json
+          retention-days: 7
       - name: Execute generated x86 family on native Windows
         shell: pwsh
         run: |

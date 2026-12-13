@@ -55,6 +55,7 @@ module SIMD::X86::AVX2
             : "r"(dest), "r"(left), "r"(right), "r"(lim4), "r"(lim1), "r"(limx)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # The loops of an elementwise kernel whose step is longer than one
@@ -157,6 +158,7 @@ module SIMD::X86::AVX2
             : "r"(dest), "r"(left), "r"(right), "r"(lim4), "r"(lim1), "r"(limx), "r"({{third}}), "r"({{extra}})
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # Each kernel is a slice method, inlined where it is called, around one that
@@ -260,6 +262,7 @@ module SIMD::X86::AVX2
       i &+= 8_i64
     end
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
+    SIMD::X86.finish_win64_avx
     SIMD::Loops.numeric_tail(greater_mask, UInt16, 8, dest, left, right, i, n)
   end
 
@@ -357,6 +360,7 @@ module SIMD::X86::AVX2
               : "r"(src), "r"(limit), "r"(rest), "r"(lanes), "r"(total)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
               : "volatile")
+      SIMD::X86.finish_win64_avx
     end
   {% end %}
 end

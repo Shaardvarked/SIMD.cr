@@ -188,6 +188,7 @@ module SIMD::X86::AVX2
             : "=&r"(offset), "=r"(total)
             : "r"(base), "r"(limit)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     # Consume processed-byte output across the asm boundary; post-asm tail
     # conditions must not depend on condition codes from the asm loop.
     i = offset.to_i
@@ -257,6 +258,7 @@ module SIMD::X86::AVX2
             : "=&r"(offset), "=&r"(total)
             : "r"(base), "r"(limit16), "r"(limit32)
             : "r9", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     i = offset.to_i
     while i < input.size
       total += SIMD::Unaligned.load(base + i, Int16).to_i64
