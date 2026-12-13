@@ -1,0 +1,70 @@
+--- a/src/simd/backends/arm/neon/numeric.cr
++++ b/src/simd/backends/arm/neon/numeric.cr
+@@ -7,5 +7,5 @@
+   # A slice method, inlined where it is called, around a kernel that takes the
+   # three pointers and the length (`neon_loops`, neon.cr).
+-  macro neon_binary_kernel(name, type, lanes, shape, opcode)
++  macro neon_binary_kernel(name, type, lanes, shape, opcode, unroll = 4)
+     @[AlwaysInline]
+     def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}})) : Nil
+@@ -16,5 +16,5 @@
+     def self.{{name.id}}_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil
+       i = 0_i64
+-      neon_loops {{type}}, {{shape}}, 2, "{{opcode.id}} %A.%S, %A.%S, %B.%S"
++      neon_loops {{type}}, {{shape}}, 2, "{{opcode.id}} %A.%S, %A.%S, %B.%S", unroll: {{unroll}}
+       if i < n
+         SIMD::Loops.numeric_tail({{name.id}}, {{type}}, {{lanes}}, dest, left, right, i, n)
+@@ -46,7 +46,9 @@
+   neon_binary_kernel div, Float64, 2, "2d", fdiv
+
+-  # Integer multiplication (16-bit).
++  # Wrapping integer multiplication (16- and 32-bit).
+   neon_binary_kernel mul, Int16, 8, "8h", mul
+   neon_binary_kernel mul, UInt16, 8, "8h", mul
++  neon_binary_kernel mul, Int32, 4, "4s", mul, 2
++  neon_binary_kernel mul, UInt32, 4, "4s", mul, 2
+
+   # Saturating integer add/sub (8, 16, and 32-bit).
+--- a/src/simd/ops/packed_integer.cr
++++ b/src/simd/ops/packed_integer.cr
+@@ -29,6 +29,5 @@
+       selected = CPU.resolve(backend, dst.size, 4)
+       validate_numeric!(dst, a, b)
+-      # No NEON kernel: NEON runs the scalar code.
+-      trace_resolved("SIMD.mul", dst.size, backend, selected, sse41_rung?(selected, backend) ? "sse41" : "sse2", "avx2", "scalar") if CPU.trace?
++      trace_resolved("SIMD.mul", dst.size, backend, selected, sse41_rung?(selected, backend) ? "sse41" : "sse2", "avx2", "neon") if CPU.trace?
+       {% if flag?(:x86_64) %}
+         # PMULLD is SSE4.1, SSE41's tier (docs/PLAN.md D4).
+@@ -40,4 +39,6 @@
+           return X86::SSE2.mul(dst, a, b)
+         end
++      {% elsif flag?(:aarch64) %}
++        return ARM::NEON.mul(dst, a, b) if selected.neon?
+       {% end %}
+       Scalar.mul(dst, a, b)
+--- a/spec/elementwise_direct_spec.cr
++++ b/spec/elementwise_direct_spec.cr
+@@ -249,4 +249,14 @@
+           DirectElementwise.check({{type}}, :mul, :avx2) { |d, s| SIMD::X86::AVX2.mul(d, s[0], s[1]) }
+         end
++      {% elsif flag?(:aarch64) %}
++        if SIMD::CPU.features.neon?
++          calls = 0
++          DirectElementwise.check({{type}}, :mul, :neon) do |d, s|
++            calls += 1
++            SIMD::ARM::NEON.mul(d, s[0], s[1])
++          end
++          calls.should be > 0
++          puts "direct NEON {{type}} mul calls #{calls}" if ENV["SIMD_REPORT_COVERAGE"]?
++        end
+       {% end %}
+     end
+--- a/spec/explicit_tier_spec.cr
++++ b/spec/explicit_tier_spec.cr
+@@ -1522,5 +1522,5 @@
+     rows << byte_search_row("SIMD.min", byte_search_rungs(4, tier2: sse41)) { |n, backend| SIMD.min(Slice({{t}}).new(n), byte_search_values({{t}}, n, 3), byte_search_values({{t}}, n, 7), backend: backend); nil }
+     rows << byte_search_row("SIMD.max", byte_search_rungs(4, tier2: sse41)) { |n, backend| SIMD.max(Slice({{t}}).new(n), byte_search_values({{t}}, n, 3), byte_search_values({{t}}, n, 7), backend: backend); nil }
+-    rows << byte_search_row("SIMD.mul", byte_search_rungs(4, neon: false, tier2: sse41)) { |n, backend| SIMD.mul(Slice({{t}}).new(n), byte_search_values({{t}}, n, 3), byte_search_values({{t}}, n, 7), backend: backend); nil }
++    rows << byte_search_row("SIMD.mul", byte_search_rungs(4, tier2: sse41)) { |n, backend| SIMD.mul(Slice({{t}}).new(n), byte_search_values({{t}}, n, 3), byte_search_values({{t}}, n, 7), backend: backend); nil }
+   {% end %}
+   # Delegations, and the predicates with one fused kernel.

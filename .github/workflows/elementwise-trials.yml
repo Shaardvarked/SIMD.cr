@@ -1,0 +1,76 @@
+name: Elementwise qualification experiments
+on:
+  push:
+    branches: [test/elementwise-qualification-6c19427]
+    paths: ['docs/reviews/elementwise-followups/*.patch', '.github/workflows/elementwise-trials.yml']
+permissions:
+  contents: read
+jobs:
+  adv1:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - name: Verify the isolated two-vector trial on Linux ARM64
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          mkdir "$RUNNER_TEMP/base"
+          cp -R src "$RUNNER_TEMP/base/"
+          git apply docs/reviews/elementwise-followups/adv1.patch
+          crystal --version
+          lscpu
+          python3 -I tools/elementwise/check_codegen.py --arch aarch64 --neon-mul32
+          export SIMD_REPORT_COVERAGE=1
+          for mode in debug release; do
+            flags=()
+            if [[ "$mode" = release ]]; then flags=(--release); fi
+            crystal build "${flags[@]}" tools/elementwise/adv1_routes.cr -o "$RUNNER_TEMP/routes"
+            for mask in "" neon all; do
+              SIMD_DISABLE_FEATURES="$mask" "$RUNNER_TEMP/routes"
+              SIMD_DISABLE_FEATURES="$mask" crystal spec "${flags[@]}" spec/elementwise_direct_spec.cr spec/explicit_tier_spec.cr spec/elementwise_alignment_spec.cr
+            done
+          done
+          crystal build --release tools/elementwise/pilot.cr -o "$RUNNER_TEMP/worker"
+          objdump -d "$RUNNER_TEMP/worker" > "$RUNNER_TEMP/worker.s"
+          grep -E 'mul[[:space:]]+v27\.4s, v27\.4s, v28\.4s' "$RUNNER_TEMP/worker.s"
+      - name: Collect both runs and matched controls
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/adv1"
+          python3 -I tools/elementwise/qualify.py adv1 "$out" --base "$RUNNER_TEMP/base" --candidate . --blocks 11 --us 500 || {
+            test -s "$out/timing.json"
+            grep -q '"timing": "Hold"' "$out/timing.json"
+            echo "::notice::ADV-1 timing decision is Hold"
+          }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: adv1-linux
+          path: ${{ runner.temp }}/adv1/
+  win64-trials:
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [avx2, avx512]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - name: Check the isolated tier with the native unwinder
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          crystal --version
+          git apply "docs/reviews/elementwise-followups/${{ matrix.tier }}.patch"
+          python -I tools/elementwise/check_win64_unwind.py "$env:RUNNER_TEMP/trial" --native --report-only
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: unwind-${{ matrix.tier }}
+          path: ${{ runner.temp }}/trial/*.json

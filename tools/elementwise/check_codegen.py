@@ -154,11 +154,36 @@ def inspect(ir, asm, arch):
     print(f"{arch}: {roots} elementwise wrappers, {accesses} align-1 accesses, {kernels}")
 
 
+def check_mul_handoff(ir):
+    """Follow each public multiply separately. Scalar may autovectorize too."""
+    functions = {name: body for name, _, body in FUNCTION.findall(ir)}
+    for lane in ("Int32", "UInt32"):
+        root = f"check_mul_{lane}_binary"
+        pending, seen = [root], set()
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            body = functions.get(name, "")
+            if any("asm sideeffect" in line and all(token in line for token in
+                   ("mul v0.4s, v0.4s, v1.4s", "mul v2.4s, v2.4s, v3.4s",
+                    "ldr q27", "mul v27.4s, v27.4s, v28.4s", "str q27"))
+                   for line in body.splitlines()):
+                break
+            for callee in re.findall(r'\b(?:call|invoke) [^@\n]*@' + NAME + r'\(', body):
+                if callee.startswith(('"*SIMD::mul<', '"*SIMD::ARM::NEON::mul')):
+                    pending.append(callee)
+        else:
+            raise ValueError(f"{root}: no reachable handwritten NEON multiplication")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", choices=("x86_64", "aarch64"),
                         default="aarch64" if platform.machine() in ("arm64", "aarch64") else "x86_64")
     parser.add_argument("--with-debug-info", action="store_true", help="retain release DWARF metadata")
+    parser.add_argument("--neon-mul32", action="store_true", help="require both ADV-1 handoffs")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "codegen"
@@ -167,7 +192,10 @@ def main():
                         "--emit", "llvm-ir,asm", "-o", str(output),
                         *([] if args.with_debug_info else ["--no-debug"])],
                        check=True, stdout=subprocess.DEVNULL)
-        inspect(output.with_suffix(".ll").read_text(), output.with_suffix(".s").read_text(), args.arch)
+        ir = output.with_suffix(".ll").read_text()
+        inspect(ir, output.with_suffix(".s").read_text(), args.arch)
+        if args.neon_mul32:
+            check_mul_handoff(ir)
 
 
 if __name__ == "__main__":
