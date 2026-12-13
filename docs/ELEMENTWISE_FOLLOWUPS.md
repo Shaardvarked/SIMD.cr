@@ -2,8 +2,9 @@
 
 **Design proposal · Revision 5 · Baseline `e47410d` · 2026-12-12**
 
-After IA1.12, use the [execution plan](ELEMENTWISE_EXECUTION.md) for
-the remaining work at `6c19427`. This document defines the acceptance rules.
+The [execution plan](ELEMENTWISE_EXECUTION.md) applies these acceptance
+rules at `6c19427`. The [qualification report](reviews/elementwise-followups/README.md)
+records the results and remaining limits.
 
 For design reviews, assess the requested items without changing code.
 For implementation, work through the requested items in the order below.

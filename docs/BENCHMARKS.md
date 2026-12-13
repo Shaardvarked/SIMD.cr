@@ -36,6 +36,13 @@ inputs. They supersede the [earlier comparison](reviews/elementwise-p1/README.md
 that grouped seven consistently slower add cases with other uncertain
 results on an intermediate source snapshot.
 
+The follow-up [32-bit multiply trials](reviews/elementwise-followups/README.md)
+tested a two-vector NEON kernel with both inline and out-of-line calls.
+The inline version took less time at four elements on the M5 Pro but
+regressed all twelve cases at lengths 1–3 in both runs. One control missed
+parity. The library retains checked Scalar for both 32-bit integer types
+on ARM64.
+
 ## Environment Recorded Here
 
 | Field | Value |
