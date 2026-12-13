@@ -60,6 +60,21 @@ module SIMD
 
   # :nodoc:
   module X86
+    # LLVM does not see the cleanup inside inline asm. Its extra vzeroupper
+    # can land between the final stack adjustment and ret on Win64, where
+    # the OS expects a restricted epilog. Make the cleanup visible to LLVM
+    # while the frame is intact. Keep the asm clobbers on every platform.
+    {% if flag?(:win32) && flag?(:x86_64) %}
+      lib LibAVX
+        fun clear_upper = "llvm.x86.avx.vzeroupper" : Void
+      end
+    {% end %}
+
+    macro finish_win64_avx
+      {% if flag?(:win32) && flag?(:x86_64) %}
+        SIMD::X86::LibAVX.clear_upper
+      {% end %}
+    end
   end
 
   # :nodoc:

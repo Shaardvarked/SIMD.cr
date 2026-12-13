@@ -81,6 +81,7 @@ module SIMD::X86::AVX512
               : "r"(dest), "r"(left), "r"(right), "r"(lim4), "r"(lim1), "r"(len), "r"(tail)
               : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory"
               : "volatile")
+      SIMD::X86.finish_win64_avx
     end
   end
 
