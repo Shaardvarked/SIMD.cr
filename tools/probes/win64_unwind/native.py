@@ -35,13 +35,18 @@ def verify(prefix, data, regs):
                 rows.append(" ".join(map(str, row)))
                 keys.append((name, path["exit"], s["pc"]))
     exe = prefix.with_suffix(".exe")
-    run = subprocess.run([exe], input="\n".join(rows) + "\n", text=True, stdout=subprocess.PIPE, check=True)
+    run = subprocess.run([exe], input="\n".join(rows) + "\n", text=True, capture_output=True)
+    if run.stderr:
+        print(run.stderr, end="")
+    run.check_returncode()
     results = list(map(int, run.stdout.splitlines()))
     if len(results) != len(rows) or not rows:
         raise ValueError("incomplete Windows context checks")
     mismatches = {str(key): result for key, result in zip(keys, results) if result}
     report = dict(image_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(), boundaries=len(keys),
                   bits=["RIP", "RSP", *regs], mismatches=mismatches)
+    if mismatches:
+        report["first_mismatch"] = dict(boundary=next(iter(mismatches)), differences=run.stderr.splitlines())
     prefix.with_suffix(".native.json").write_text(json.dumps(report, indent=2) + "\n")
     print(prefix.name, "native boundaries:", len(keys), "mismatches:", len(mismatches))
     if mismatches:

@@ -520,22 +520,12 @@ jobs:
           clang --version
           llvm-readobj --version
           python -I tools/elementwise/check_win64_unwind.py "$env:RUNNER_TEMP/unwind" --native
-      - name: Compare the pre-fix release with the same context helper
-        if: github.ref == 'refs/heads/test/elementwise-qualification-6c19427' && !cancelled()
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          git fetch --depth=1 origin 6c19427e5876ed7c00a54367d3919d7b0e4eb896
-          git archive --format=zip -o "$env:RUNNER_TEMP/base.zip" 6c19427e5876ed7c00a54367d3919d7b0e4eb896 src
-          Expand-Archive "$env:RUNNER_TEMP/base.zip" "$env:RUNNER_TEMP/old"
-          Copy-Item tools "$env:RUNNER_TEMP/old" -Recurse
-          Set-Location "$env:RUNNER_TEMP/old"
-          python -I tools/elementwise/check_win64_unwind.py "$env:RUNNER_TEMP/unwind-base" --native --report-only
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: win64-unwind
-          path: ${{ runner.temp }}/unwind*/*.json
+          path: ${{ runner.temp }}/unwind/*.json
+          retention-days: 7
       - name: Execute generated x86 family on native Windows
         shell: pwsh
         run: |

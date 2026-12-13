@@ -1,5 +1,7 @@
+from copy import deepcopy
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,6 +24,41 @@ def fixture():
 
 
 class Decisions(unittest.TestCase):
+    def test_replay_requires_matching_controls_and_builds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            roots = [Path(folder) / x for x in "AB"]
+            for i, root in enumerate(roots):
+                (root / "src").mkdir(parents=True)
+                (root / "src/simd.cr").write_text(str(i))
+            plan = dict(trial="adv1", version=2, flags=["--release"], blocks=1, us=500,
+                        order=list(q.pilot.ORDER), builds=list(q.pilot.BUILDS), mask="", features="NEON",
+                        system="Linux", arch="aarch64", compiler="crystal", cpu="host",
+                        sources=[q.pilot.manifest(root) for root in roots],
+                        driver={n: q.digest(q.pilot.HERE / n) for n in ("pilot.py", "replay.py", "qualify.py")})
+            q.verify_plan(plan, roots)
+            meta = q.declaration(plan, 1, "trial-extra")
+            for build in q.pilot.BUILDS:
+                meta[f"build{build}"] = {s: dict(cmd=["crystal", *q.FLAGS, "pilot", "--release"],
+                                                sha256="0"*64, clock=[dict(features="NEON")]) for s in "AB"}
+            q.validate(plan, 1, "trial-extra", meta)
+            for key, value in (("mask", "all"), ("cpu", "other"), ("blocks", 2), ("flags", ["-O3"]),
+                               ("order", []), ("sources", plan["sources"][::-1])):
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    q.validate(dict(plan, **{key: value}), 1, "trial-extra", meta)
+            for run, role in ((2, "trial-extra"), (1, "base-extra"), (1, "trial")):
+                with self.assertRaises(ValueError):
+                    q.validate(plan, run, role, meta)
+            wrong = deepcopy(meta)
+            wrong["routes"]["mul_i32 4 0 default"] = ["scalar", "scalar"]
+            with self.assertRaises(ValueError):
+                q.validate(plan, 1, "trial-extra", wrong)
+            (Path(folder) / "schedule.json").write_text(q.json.dumps(plan))
+            with self.assertRaisesRegex(ValueError, "missing or extra samples"):
+                q.replay(Path(folder), roots)
+            (roots[0] / "src/simd.cr").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "source or worker mismatch"):
+                q.verify_plan(plan, roots)
+
     def test_grids(self):
         self.assertEqual([len(q.grid(t)) for t in q.TRIALS], [48, 18, 10])
         self.assertEqual([len(q.cases_for(t, "trial")) for t in q.TRIALS], [4, 1, 1])

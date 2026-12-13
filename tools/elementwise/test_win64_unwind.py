@@ -43,6 +43,19 @@ class UnwindTest(unittest.TestCase):
         self.assertTrue(inspect([(0, "retq")], None)["leaf"])
         with self.assertRaises(ValueError):
             inspect(CODE, None)
+        with self.assertRaises(ValueError):
+            inspect([(0, "callq 0x10"), (5, "retq")], None)
+
+    def test_push_only_noncalling_frame(self):
+        record = FRAME.split("PrologSize")[0] + """PrologSize: 2
+0x02: PUSH_NONVOL reg=RDI
+0x01: PUSH_NONVOL reg=RSI
+"""
+        code = [(0, "pushq %rsi"), (1, "pushq %rdi"), (2, "nop"),
+                (3, "popq %rdi"), (4, "popq %rsi"), (5, "retq")]
+        self.assertEqual(inspect(code, record)["saves"], {"rsi": 8, "rdi": 16})
+        with self.assertRaisesRegex(ValueError, "unaligned frame"):
+            inspect(code[:2] + [(2, "callq 0x10")] + code[3:], record)
 
     def test_broken_records_and_registers(self):
         for record in (FRAME.replace("0x0A:", "0x09:"), FRAME.replace("16", "32"),

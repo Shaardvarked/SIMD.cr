@@ -77,6 +77,98 @@ def check_division(code, instruction):
         raise ValueError(f"expected unmasked full vectors for {instruction}")
 
 
+def check_wide_blocks(name, body, trial=None):
+    """Match each expanded block, including the two mixed-width kernels."""
+    tier = name.split("::")[2]
+    manual = trial != tier
+    split = "::xor!<" in name or "::greater_mask_avx2<Pointer(UInt16)" in name
+    blocks = re.findall(r'asm sideeffect "([^"]+)", "([^"]+)"', body)
+    if len(blocks) != (2 + int(manual) if split else 1) or body.count(' asm ') != len(blocks):
+        raise ValueError("missing, extra or nonvolatile assembly block")
+    widths = []
+    for code, constraints in blocks:
+        cleanup = code.count("vzeroupper")
+        if cleanup != int(manual and (not split or code == "vzeroupper")) or (
+                cleanup and not code.endswith("vzeroupper")):
+            raise ValueError("missing or premature inline cleanup")
+        operands = constraints.split(",")
+        vector = re.compile(r"~\{(?:[xyz]mm|k)\d+\}")
+        registers = [s[2:-1] for s in operands if vector.fullmatch(s)]
+        rest = [s for s in operands if not vector.fullmatch(s)]
+        # A wide declaration covers the narrower aliases of the same register.
+        used = set(re.findall(r"%((?:[xyz]mm|k)\d+)", code))
+        if cleanup:
+            used.update(("zmm" if tier == "AVX512" else "ymm") + str(i) for i in range(16))
+        for reg in list(used):
+            if reg.startswith(("ymm", "zmm")):
+                used.discard("x" + reg[1:])
+        if len(registers) != len(used) or set(registers) != used:
+            raise ValueError("incorrect vector or mask clobbers")
+        if code == "vzeroupper":
+            if rest:
+                raise ValueError("unexpected cleanup operands")
+            continue
+        widths.append("zmm" if "%zmm" in code else "ymm" if "%ymm" in code else "xmm")
+        if split:
+            expected = ["r"] * (2 if "::xor!<" in name else 3)
+        elif "::first_invalid_clamp_bound<" in name:
+            expected = ["=&r"] * 2 + ["r"] * 3 + ["~{cc}"]
+        else:
+            inputs = 7 if tier == "AVX512" else 8 if len(rest) == 11 else 6
+            expected = ["=&r"] + ["r"] * inputs + ["~{cc}"]
+        if rest != expected + ["~{memory}"]:
+            raise ValueError("incorrect output, input, flags or memory constraints")
+    if sorted(widths) != (["xmm", "ymm"] if split else ["zmm" if tier == "AVX512" else "ymm"]):
+        raise ValueError("missing width in expanded kernel")
+    return len(widths)
+
+
+def check_cleanup(code):
+    """Trace dirty upper lanes to every transfer, including cold error paths."""
+    ins, labels = [], {}
+    for row in code.splitlines():
+        line = row.partition("#")[0].strip()
+        if line.endswith(":"):
+            labels[line[:-1]] = len(ins)
+        elif line and not line.startswith("."):
+            op, *args = line.split(None, 1)
+            ins.append((op, args[0] if args else ""))
+    pending, seen = [(0, False, 0)], set()
+    while pending:
+        i, dirty, cleared = pending.pop()
+        if (i, dirty, cleared) in seen:
+            continue
+        seen.add((i, dirty, cleared))
+        if i == len(ins):
+            raise ValueError("unexpected fallthrough")
+        op, args = ins[i]
+        if op == "vzeroupper":
+            dirty = False
+            cleared = 0xffff
+        if re.search(r"%[yz]mm\d+", args):
+            dirty = True
+            # AT&T destination last. A zero idiom has no source dependency.
+            dest = re.search(r",\s*%[yz]mm(\d+)(?:\s*\{%k\d+\}\s*\{z\})?$", args)
+            sources = args[:dest.start()] if dest else args
+            reads = re.findall(r"%[yz]mm(\d+)", sources)
+            zero = op.startswith(("vpxor", "vxor", "vpcmpeq")) and len(reads) == 2 and reads[0] == reads[1]
+            if not zero and any(cleared & (1 << int(r)) for r in reads):
+                raise ValueError("wide source consumed after cleanup: " + op)
+            if dest:
+                cleared &= ~(1 << int(dest[1]))
+        if dirty and (op.startswith(("call", "ret")) or ("%xmm" in args and not op.startswith("v"))):
+            raise ValueError("dirty upper lanes before " + op)
+        if op.startswith("ret") or op in ("int3", "ud2") or (op.startswith("call") and "NoReturn" in args):
+            continue
+        if op.startswith("j"):
+            if args not in labels:
+                raise ValueError("unknown jump " + args)
+            pending.append((labels[args], dirty, cleared))
+            if op in ("jmp", "jmpq"):
+                continue
+        pending.append((i + 1, dirty, cleared))
+
+
 def check_x86(tier, attributes, body, code):
     # Outlined SSE2 kernels inherit the probe's x86-64 baseline.
     if tier in FEATURES:
@@ -108,6 +200,7 @@ def check_x86(tier, attributes, body, code):
     else:
         if "vzeroupper" not in code or re.search(r'%[yz]mm', code.rsplit("vzeroupper", 1)[-1]):
             raise ValueError("missing final vzeroupper")
+        check_cleanup(code)
         if tier == "AVX512" and not all(token in code for token in ("%zmm", "%k1", "{z}")):
             raise ValueError("missing masked AVX-512 tail")
 
@@ -125,7 +218,7 @@ def check_neon(code):
     return len(blocks)
 
 
-def inspect(ir, asm, arch):
+def inspect(ir, asm, arch, trial=None):
     attrs = dict(re.findall(r"^attributes #(\d+) = (.+)$", ir, re.M))
     sections = dict(SECTION.findall(asm))
     tiers = Counter()
@@ -139,6 +232,8 @@ def inspect(ir, asm, arch):
             if name.startswith('"*SIMD::X86::'):
                 tier = name.split("::")[2]
                 check_x86(tier, attrs[attr], body, sections[name])
+                if tier in ("AVX2", "AVX512"):
+                    blocks += check_wide_blocks(name, body, trial)
                 if "::div_avx512<" in name:
                     check_division(sections[name], "vdivps" if "Float32" in name else "vdivpd")
                 if tier in FEATURES:
@@ -147,10 +242,10 @@ def inspect(ir, asm, arch):
                 blocks += check_neon(sections[name])
         except (KeyError, ValueError) as exc:
             raise ValueError(f"{name}: {exc}") from exc
-    missing = tiers != EXPECTED if arch == "x86_64" else not blocks
+    missing = (tiers != EXPECTED or blocks != 217) if arch == "x86_64" else not blocks
     if roots != 176 or not accesses or missing:
         raise ValueError(f"incomplete {arch} coverage: {roots} wrappers, {accesses} accesses, {tiers}, {blocks} blocks")
-    kernels = f"{sum(tiers.values())} pinned kernels" if tiers else f"{blocks} inline NEON blocks"
+    kernels = f"{sum(tiers.values())} pinned kernels, {blocks} wide blocks" if tiers else f"{blocks} inline NEON blocks"
     print(f"{arch}: {roots} elementwise wrappers, {accesses} align-1 accesses, {kernels}")
 
 
@@ -184,6 +279,8 @@ def main():
                         default="aarch64" if platform.machine() in ("arm64", "aarch64") else "x86_64")
     parser.add_argument("--with-debug-info", action="store_true", help="retain release DWARF metadata")
     parser.add_argument("--neon-mul32", action="store_true", help="require both ADV-1 handoffs")
+    parser.add_argument("--compiler-cleanup", choices=("AVX2", "AVX512"),
+                        help="require an isolated trial for exactly one x86 tier")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "codegen"
@@ -193,7 +290,7 @@ def main():
                         *([] if args.with_debug_info else ["--no-debug"])],
                        check=True, stdout=subprocess.DEVNULL)
         ir = output.with_suffix(".ll").read_text()
-        inspect(ir, output.with_suffix(".s").read_text(), args.arch)
+        inspect(ir, output.with_suffix(".s").read_text(), args.arch, args.compiler_cleanup)
         if args.neon_mul32:
             check_mul_handoff(ir)
 

@@ -66,7 +66,12 @@ def frame(ins, record):
             slots[reg] = slot
         else:
             raise ValueError("unrecognized prologue " + op)
-    require(not codes and (size + 8 * len(pushed)) % 16 == 8, "incomplete prologue")
+    require(not codes, "unmatched unwind codes")
+    # Windows permits unaligned frames that make no calls. The narrow
+    # greater-mask trial saves just RSI and RDI with two pushes.
+    if (size + 8 * len(pushed)) % 16 != 8:
+        require(pushed and not size and not any(op.startswith("call") for _, op, _ in ins),
+                "unaligned frame with calls or local storage")
     return end, pushed, slots, size
 
 
@@ -112,6 +117,8 @@ def analyze(ins, record, tails):
     for offset, op, _ in ins:
         if offset < end or offset in covered:
             continue
+        if op.startswith("call"):
+            require(record is not None and size >= 32, "call without shadow space")
         if op.startswith("j"):
             m = re.match(r"j\w+ (0x[0-9a-f]+)", op)
             require(m and int(m[1], 16) in addresses - interior and int(m[1], 16) >= end,

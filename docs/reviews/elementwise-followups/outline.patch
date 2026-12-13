@@ -1,0 +1,6 @@
+--- a/src/simd/backends/arm/neon/numeric.cr
++++ b/src/simd/backends/arm/neon/numeric.cr
+@@ -15,2 +15,2 @@
+-    @[AlwaysInline]
++    {{ (unroll == 2 ? "@[NoInline]" : "@[AlwaysInline]").id }}
+     def self.{{name.id}}_neon(dest : Pointer({{type}}), left : Pointer({{type}}), right : Pointer({{type}}), n : Int32) : Nil

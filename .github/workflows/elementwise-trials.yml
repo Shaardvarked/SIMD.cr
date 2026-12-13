@@ -6,8 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  adv1:
-    if: "!contains(github.event.head_commit.message, '[win64-only]')"
+  adv1-outlined:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 55
     steps:
@@ -15,13 +14,14 @@ jobs:
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
-      - name: Verify the isolated two-vector trial on Linux ARM64
+      - name: Verify the outlined two-vector trial on Linux ARM64
         run: |
           set -euo pipefail
           test "$(uname -m)" = aarch64
           mkdir "$RUNNER_TEMP/base"
           cp -R src "$RUNNER_TEMP/base/"
           git apply docs/reviews/elementwise-followups/adv1.patch
+          git apply docs/reviews/elementwise-followups/outline.patch
           crystal --version
           lscpu
           python3 -I tools/elementwise/check_codegen.py --arch aarch64 --neon-mul32
@@ -50,8 +50,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: adv1-linux
+          name: adv1-outlined-linux
           path: ${{ runner.temp }}/adv1/
+          retention-days: 7
   win64-trials:
     runs-on: windows-2025
     strategy:
@@ -75,3 +76,4 @@ jobs:
         with:
           name: unwind-${{ matrix.tier }}
           path: ${{ runner.temp }}/trial/*.json
+          retention-days: 7

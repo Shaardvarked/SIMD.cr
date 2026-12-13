@@ -78,9 +78,20 @@ static int check(uintptr_t start, unsigned pc, int leaf, int depth,
     for (int i = 0; i < NREG; ++i)
         if (memcmp(regptr(&got, i), regptr(&caller, i), i < 8 ? 8 : 16))
             mismatch |= 4 << i;
-    if (mismatch && !wrong_caller)
-        fprintf(stderr, "offset=%u caller RIP match=%d RSP error=%lld register mask=%x\n",
-                pc, got.Rip == caller.Rip, (long long)(got.Rsp - caller.Rsp), mismatch >> 2);
+    static int reported;
+    if (mismatch && !wrong_caller && !reported) {
+        reported = 1;
+        // Report differences from the known caller, independent of ASLR.
+        fprintf(stderr, "pc=%u RIP delta=%lld RSP delta=%lld\n", pc,
+                (long long)(got.Rip - caller.Rip), (long long)(got.Rsp - caller.Rsp));
+        for (int i = 0; i < NREG; ++i) {
+            if (!(mismatch & (4 << i))) continue;
+            fprintf(stderr, "bit %d expected repeated %02x recovered ", i + 2, 0x20 + i);
+            for (int j = 0; j < (i < 8 ? 8 : 16); ++j)
+                fprintf(stderr, "%02x", ((unsigned char *)regptr(&got, i))[j]);
+            fputc('\n', stderr);
+        }
+    }
     return mismatch;
 }
 
