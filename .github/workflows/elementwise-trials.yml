@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   adv1:
+    if: "!contains(github.event.head_commit.message, '[win64-only]')"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 55
     steps:

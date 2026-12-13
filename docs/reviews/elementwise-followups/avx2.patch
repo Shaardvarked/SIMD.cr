@@ -1,7 +1,6 @@
 --- a/src/simd/backends/x86/avx2/numeric.cr
 +++ b/src/simd/backends/x86/avx2/numeric.cr
-@@ -50,11 +50,9 @@
-          v{{store.id}} %xmm0, ($1, $0, {{size}})
+@@ -51,9 +51,7 @@
           addq $${{lanes}}, $0
 -         5:
 -         vzeroupper"
@@ -13,9 +12,7 @@
              : "volatile")
 -    SIMD::X86.finish_win64_avx
    end
-
-@@ -110,4 +108,27 @@
-     {% end %}
+@@ -111,2 +109,25 @@
      {% prologue = setup.gsub(/%K0/, "%ymm15").gsub(/%K1/, "%ymm14").gsub(/%E/, "$8") %}
 +    # LLVM inserts the cleanup outside inline asm. Include folded input slots
 +    # that double as scratch, and shifts' literal XMM constants.
@@ -41,9 +38,7 @@
 +      {% end %}
 +    {% end %}
      lim4 = n.to_i64 & -{{lanes * 2 * unroll}}_i64
-     lim1 = n.to_i64 & -{{lanes * 2}}_i64
-@@ -153,11 +174,9 @@
-          vmovdqu %xmm0, ($1, $0, {{size}})
+@@ -154,9 +175,7 @@
           addq $${{lanes}}, $0
 -         5:
 -         vzeroupper"
@@ -55,27 +50,21 @@
              : "volatile")
 -    SIMD::X86.finish_win64_avx
    end
-
-@@ -262,6 +281,4 @@
-       i &+= 8_i64
+@@ -263,4 +282,2 @@
      end
 -    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
 -    SIMD::X86.finish_win64_avx
      SIMD::Loops.numeric_tail(greater_mask, UInt16, 8, dest, left, right, i, n)
-   end
 --- a/src/simd/backends/x86/avx2.cr
 +++ b/src/simd/backends/x86/avx2.cr
-@@ -401,6 +401,4 @@
-       remaining &-= 1_i64
+@@ -402,4 +402,2 @@
      end
 -    asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
 -    SIMD::X86.finish_win64_avx
    end
- end
 --- a/src/simd/backends/x86/range_arithmetic.cr
 +++ b/src/simd/backends/x86/range_arithmetic.cr
-@@ -122,10 +122,8 @@
-              2:
+@@ -123,8 +123,6 @@
               movq $$1, $1
 -             3:
 -             vzeroupper"
@@ -86,4 +75,3 @@
 -        SIMD::X86.finish_win64_avx
 +             : "ymm0", "ymm1", "ymm2", "cc", "memory" : "volatile")
        end
-       SIMD::X86.clamp_rescan({{type}}, 32, lp, hp, scanned, invalid, low.size, "range bounds validation vector/scalar disagreement")
