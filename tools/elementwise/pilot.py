@@ -58,7 +58,7 @@ def interval(builds):
     return [samples[50], samples[1950]]
 
 
-def summarize(case, rows, blocks, inject=False, per_call=False):
+def summarize(case, rows, blocks, inject=False, per_call=False, expected_routes=None):
     expected = set(product(BUILDS, durations(case), range(len(ORDER) * blocks)))
     groups = defaultdict(list)
     counts = {}
@@ -67,12 +67,13 @@ def summarize(case, rows, blocks, inject=False, per_call=False):
         op, n, offset, form, build, d, rnd, order, reps, a, b, ta, tb, ra, rb = row
         key = (build, d, rnd)
         block = rnd // len(ORDER)
-        extra = reps // 20 if inject and case == TARGET else 0
+        extra = reps // 20 if inject and (expected_routes or case == TARGET) else 0
         if (case != (op, n, offset, form) or key not in expected or order != ORDER[rnd % len(ORDER)]
                 or a != reps or b != reps + extra or min(ta, tb) < floor_ns(case)
                 or reps <= 0 or reps % (20*d)
                 or counts.setdefault((build, block), reps // d) * d != reps
-                or ra != rb or ra not in ("scalar", "neon", "sse2", "sse41", "avx2", "avx512")):
+                or (expected_routes and (ra, rb) != tuple(expected_routes))
+                or not expected_routes and ra != rb or ra not in ("scalar", "neon", "sse2", "sse41", "avx2", "avx512")):
             raise ValueError(f"bad pair {row}")
         expected.remove(key)
         routes.add(ra)
@@ -89,11 +90,22 @@ def summarize(case, rows, blocks, inject=False, per_call=False):
                for j in range(blocks)] for i in BUILDS]
     ratios = list(map(median, builds))
     lo, hi = interval(builds)
-    return dict(ratio=median(ratios), ci95=[lo, hi], build_ratios=ratios, scores=scores,
+    report = dict(ratio=median(ratios), ci95=[lo, hi], build_ratios=ratios, scores=scores,
                 blocks=blocks * len(BUILDS),
                 blocks_slower=sum(x > 1 for values in builds for x in values),
                 blocks_faster=sum(x < 1 for values in builds for x in values),
                 result="slower" if lo > 1 else "faster" if hi < 1 else "uncertain")
+
+    if expected_routes:
+        # Identical seed and nested sampling units for every grouping.
+        subsets = {f"{o}-{d}": [(o, d)] for o, d in cells}
+        if len(durations(case)) > 1:
+            subsets.update({o: [c for c in cells if c[0] == o] for o in ("AB", "BA")})
+        subsets.update({str(d): [c for c in cells if c[1] == d] for d in durations(case)})
+        report["groups"] = {key: interval([
+            [median(med[i, j, o, d] for o, d in subset) for j in range(blocks)]
+            for i in BUILDS]) for key, subset in subsets.items()}
+    return report
 
 
 def analyze(cases, data, blocks, inject=False):
@@ -117,13 +129,15 @@ def control_ok(target, inject):
 
 
 @contextmanager
-def worker(binary, meta):
-    with subprocess.Popen([binary, "Auto"], text=True, stdin=subprocess.PIPE,
+def worker(binary, meta, routes=None):
+    with subprocess.Popen([binary, "v2" if routes else "Auto"], text=True, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as proc:
+        if routes:
+            meta["features"] = proc.stdout.readline().strip()
         meta["empty_ns"], meta["step_ns"], meta["mean_ns"] = map(float, proc.stdout.readline().split())
 
         def run(case, reps, nominal=None):
-            print(label(case), reps, (nominal or reps) // 2 + 1, file=proc.stdin, flush=True)
+            print(label(case), reps, (nominal or reps) // 2 + 1, *([routes[case]] if routes else []), file=proc.stdin, flush=True)
             ns, actual, route = proc.stdout.readline().split()
             return int(ns), int(actual), route
 
@@ -158,8 +172,8 @@ def fingerprint(files):
 
 def compile_side(root, dest, compiler, mode):
     shutil.copytree(root, dest)
-    binary = dest / "pilot"
-    cmd = [compiler, "build", "tools/elementwise/pilot.cr", "-o", "pilot"]
+    binary = dest / ("pilot.exe" if os.name == "nt" else "pilot")
+    cmd = [compiler, "build", "tools/elementwise/pilot.cr", "-o", binary.name]
     if mode != "debug":
         cmd.append("--release")
     if mode == "mixed":
@@ -191,7 +205,7 @@ def schedule(case, parity):
             yield index, order, d
 
 
-def measure_block(run, case, build, block, reps, inject, meta):
+def measure_block(run, case, build, block, reps, inject, meta, expected_routes=None):
     # A descheduled calibration can underestimate the iterations needed.
     # Never select individual fast or slow pairs. Remeasure both orders
     # and durations as a unit, with a finite limit and a visible record.
@@ -199,11 +213,12 @@ def measure_block(run, case, build, block, reps, inject, meta):
         rows = []
         for index, order, d in schedule(case, build + block):
             count = d * reps
-            extra = count // 20 if inject and case == TARGET else 0
+            extra = count // 20 if inject and (expected_routes or case == TARGET) else 0
             pair = {s: run[s](case, count + (extra if s == "B" else 0), count) for s in order}
             ta, a, ra = pair["A"]
             tb, b, rb = pair["B"]
-            if a != count or b != count + extra or ra != rb or min(ta, tb) <= 0:
+            mismatch = (ra, rb) != tuple(expected_routes) if expected_routes else ra != rb
+            if a != count or b != count + extra or mismatch or min(ta, tb) <= 0:
                 raise ValueError(f"invalid worker response: {pair}")
             rnd = block * len(ORDER) + index
             rows.append((*case, build, d, rnd, order, count, a, b, ta, tb, ra, rb))
@@ -216,7 +231,7 @@ def measure_block(run, case, build, block, reps, inject, meta):
     raise RuntimeError(f"short brackets after three attempts for {case}")
 
 
-def collect(args, cases, meta):
+def collect(args, cases, meta, declared=None):
     results = defaultdict(list)
     with gzip.open(args.out / "pairs.csv.gz", "wt", newline="") as raw:
         writer = csv.writer(raw)
@@ -238,13 +253,16 @@ def collect(args, cases, meta):
                     first = "AB" if parity % 2 == 0 else "BA"
                     for side in first:
                         clock = {}
-                        run[side] = stack.enter_context(worker(binaries[side], clock))
+                        routes = {c: declared[c]["AB".index(side)] for c in cases} if declared else None
+                        run[side] = stack.enter_context(worker(binaries[side], clock, routes))
+                        if declared and clock["features"] != meta["features"]:
+                            raise ValueError("unexpected worker CPU features")
                         metadata[side].setdefault("clock", []).append(clock)
                     ordered = list(cases)
                     rng.shuffle(ordered)
                     for case in ordered:
                         reps = calibrate(run, case, args.us, first)
-                        batch = measure_block(run, case, build, block, reps, args.inject, meta)
+                        batch = measure_block(run, case, build, block, reps, args.inject, meta, declared[case] if declared else None)
                         for row in batch:
                             ra, rb = row[-2:]
                             route = meta["routes"].setdefault(label(case), [ra, rb])
