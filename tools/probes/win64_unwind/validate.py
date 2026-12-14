@@ -5,7 +5,7 @@ import gzip
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import sys
 from zipfile import ZipFile
 
@@ -120,6 +120,39 @@ def strict(folder,role,job=None):
     require(native["instruction"]+native["post_call"]+native["noreturn"]==totals["cases"]
             and native["noreturn"] and native["adversarial"] and native["leaf"] and native["framed"],
             "incomplete native case coverage")
+    if role=="commission":
+        import w1c_abi as abi
+        import w1c_public as public
+        spec=schema["direct_abi"]
+        require(list(abi.LAYOUTS)==list(public.LAYOUTS)==schema["execution_modes"] and
+                list(public.MASKS)==schema["public_masks"] and len(abi.KERNELS)==spec["targets"] and
+                len(abi.CONTROLS)==spec["controls"] and
+                sum(n.startswith("unbalanced_") for n in abi.ENTRIES)==spec["guards"] and
+                all(seq.count(seq[0])==spec["repeat_first"] for n,seq in abi.SEQUENCES.items()
+                    if n.startswith("cosine_parts")),"unreviewed execution inventory")
+        direct=abi.verify(folder/"abi")
+        calls=public.verify(folder/"public")
+        require(direct["revision"]==calls["revision"]==bind["source_sha"] and
+                direct["run_id"]==calls["run_id"]==bind["run_id"] and
+                direct["compiler"]==calls["compiler"]==summary["compiler"],"mixed execution run")
+        expected.update(("abi/summary.json","public/summary.json"))
+        for mode in schema["execution_modes"]:
+            d=direct["modes"][mode]
+            p=calls["modes"][mode]
+            require(d["entries"]==spec["entries"] and set(abi.CONTROLS)<=d["controls"].keys()
+                    and d["targets"]+len(d["held"])==spec["targets"],"missing ABI elements")
+            require(abi.capabilities(d["machine"])==sum(1<<i for i,bit in
+                    enumerate((public.AVX2,public.FMA,public.POPCNT,public.AVX512,public.VPOP))
+                    if p["hardware"]&bit),"CPU exposure differs across harnesses")
+            for component in ("abi","public"):
+                inp=read(folder/component/mode/"inputs.json")
+                require(inp["link"]["linker"]["sha256"]==read(folder/mode/"codegen/inputs.json")["link"]["linker"]["sha256"]
+                        and PureWindowsPath(inp["commands"][-1][0])==PureWindowsPath(summary["compiler"]["path"]),
+                        "mixed execution toolchain")
+            expected.update("abi/"+mode+"/"+n for n in ("inputs.json","mapping.json","runs.json"))
+            expected.update("public/"+mode+"/"+n for n in ("inputs.json","result.json","cases.json.gz",*p["files"]))
+            native.update(direct_entries=d["executed"],direct_samples=d["samples"],
+                          direct_unavailable=len(d["held"]),public_calls=p["calls"],public_processes=p["processes"])
     return validation(folder,role,bind,expected,dict(native))
 
 
@@ -149,7 +182,8 @@ def paired(requirements, assignments):
                 require(record["status"]=="held_host_cap","unassigned positive observation")
         for key in scheduled:
             other=("candidate" if key[0]=="baseline" else "baseline",*key[1:])
-            require(key not in seen and key in rows and other in scheduled and other in rows
+            require(key not in seen,"duplicate assigned observation")
+            require(key in rows and other in scheduled and other in rows
                     and key[0] in ("baseline","candidate"),"missing host pair")
             status,bits=requirements[key]
             require(status=="pass" or (status=="expected_fail" and key[0]=="baseline" and bits),

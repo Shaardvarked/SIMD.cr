@@ -4,6 +4,9 @@
   "roles": {"strict":["S1"], "commission":["S1","S2","S3","S4","M1","M2","M3"]},
   "probes": {"codegen":[176,215], "adjacent":[14,17]},
   "poison_passes": 2,
+  "execution_modes": ["S1","M3"],
+  "public_masks": ["clear","fma","avx512","avx2","popcnt","vpopcnt","all","vpopcnt,popcnt","avx512,popcnt","avx2,ssse3","avx2,ssse3,popcnt"],
+  "direct_abi": {"targets":26,"entries":40,"controls":29,"guards":6,"repeat_first":16},
   "frame_control_masks": ["clear","all"],
   "controls": {
     "leaf":0,

@@ -515,17 +515,53 @@ jobs:
       - name: Inspect native x64 unwind records and recover caller state
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           crystal --version
           clang --version
           llvm-readobj --version
           python -I tools/elementwise/check_win64_unwind.py "$env:RUNNER_TEMP/unwind" --native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: win64-unwind
           path: ${{ runner.temp }}/unwind/*.json
           retention-days: 7
+          if-no-files-found: error
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install x86 decoder
+        run: |
+          python -m pip install --only-binary=:all: iced-x86==1.21.0
+      - name: Verify strict Win64 recovery and controls
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing x64 MSVC' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH"
+          Get-Command cl.exe, link.exe, llvm-objdump.exe, clang.exe
+          crystal --version
+          python -I -B tools/elementwise/check_win64_unwind.py "$env:RUNNER_TEMP\strict" --native --ci-default-gate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP\strict" --expect strict
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP\strict" --index
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: win64-strict-recovery
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/strict/**/*.json
+            ${{ runner.temp }}/strict/**/*.json.gz
       - name: Execute generated x86 family on native Windows
         shell: pwsh
         run: |
