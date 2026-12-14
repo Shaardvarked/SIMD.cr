@@ -1,0 +1,100 @@
+name: W1c Win64 native controls
+on:
+  push:
+    branches: ['qualification/win64-w1a-20261213']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows:
+    name: Native recovery and controls
+    runs-on: windows-2025
+    timeout-minutes: 40
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+      manifest: ${{ steps.index.outputs.files_sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install x86 decoder
+        run: |
+          python -m pip install --only-binary=:all: iced-x86==1.21.0
+      - name: Observe all strict families in all seven modes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing x64 MSVC' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH"
+          Get-Command cl.exe, link.exe, llvm-objdump.exe, clang.exe
+          crystal --version
+          python -I -B tools/probes/win64_unwind/w1c.py "$env:RUNNER_TEMP\frames" --native --commission
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate exact case sets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP\frames" --expect commission
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Index the receipts
+        if: always()
+        id: index
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP\frames" --index >> $env:GITHUB_OUTPUT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        id: upload
+        if: always()
+        with:
+          name: win64-w1c-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 1
+          path: |
+            ${{ runner.temp }}/frames/**/*.json
+            ${{ runner.temp }}/frames/**/*.json.gz
+
+  aggregate:
+    runs-on: ubuntu-24.04
+    needs: windows
+    name: Reconcile archived native receipts
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install x86 decoder
+        run: |
+          python -m pip install --only-binary=:all: iced-x86==1.21.0
+      - name: Verify the uploaded zip and every case
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.windows.outputs.artifact }}
+          ZIP_SHA: ${{ needs.windows.outputs.digest }}
+          FILE_SHA: ${{ needs.windows.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          test -n "$ARTIFACT" && test -n "$ZIP_SHA" && test -n "$FILE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > "$RUNNER_TEMP/frame.zip"
+          python -I -B tools/probes/win64_unwind/validate.py "$RUNNER_TEMP/review" --expect commission \
+            --job windows --archive "$RUNNER_TEMP/frame.zip" --digest "$ZIP_SHA" --listing "$FILE_SHA"

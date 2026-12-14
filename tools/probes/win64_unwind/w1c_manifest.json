@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "qualification_tree": "184f6401641cb10b88743685bcc6b29ad3e293a4",
+  "roles": {"strict":["S1"], "commission":["S1","S2","S3","S4","M1","M2","M3"]},
+  "probes": {"codegen":[176,215], "adjacent":[14,17]},
+  "poison_passes": 2,
+  "frame_control_masks": ["clear","all"],
+  "controls": {
+    "leaf":0,
+    "simple.body":0, "simple.pop":0, "simple.exit":0,
+    "tail.body":0, "tail.pop":0, "tail.exit":0,
+    "late.body":0, "late.pop":0, "late.exit":19,
+    "home.before":0, "home.return":4,
+    "fifth.before":0, "fifth.return":4,
+    "outside.before":0, "outside.return":0,
+    "all.entry":0, "all.partial":0, "all.body":0, "all.teardown":0, "all.swap":384,
+    "delta.rip":1, "delta.rsp":2, "delta.rbx":4, "delta.rbp":8, "delta.rsi":16, "delta.rdi":32,
+    "delta.r12":64, "delta.r13":128, "delta.r14":256, "delta.r15":512, "delta.xmm6":1024,
+    "delta.xmm7":2048, "delta.xmm8":4096, "delta.xmm9":8192, "delta.xmm10":16384,
+    "delta.xmm11":32768, "delta.xmm12":65536, "delta.xmm13":131072, "delta.xmm14":262144, "delta.xmm15":524288
+  }
+}

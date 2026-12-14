@@ -189,6 +189,10 @@ def inspect(probe, obj):
 
 
 def main():
+    if "--ci-default-gate" in sys.argv[1:]:
+        sys.path.insert(0, str(NATIVE))
+        from w1c import main as strict
+        raise SystemExit(strict(sys.argv[1:]))
     if sys.argv[1:2] == ["--static-matrix"]:
         sys.path.insert(0, str(NATIVE))
         from w1b import main as static_matrix

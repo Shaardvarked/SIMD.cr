@@ -32,7 +32,7 @@ CHALLENGES = {"fp": ["--release", "--no-debug", "--frame-pointers", "always"],
 PROBES = {"distances": (17,26), "adjacent": (14,17), "codegen": (176,215)}
 
 
-def build(directory, probe, mode, crystal, native):
+def build(directory, probe, mode, crystal, native, *, helpers=()):
     require(probe in PROBES and mode in {**MODES, **CHALLENGES}, "unknown selector")
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=False)
@@ -41,26 +41,28 @@ def build(directory, probe, mode, crystal, native):
     exe, mapfile = directory / "probe.exe", directory / "probe.map"
     opts = {**MODES, **CHALLENGES}[mode].copy()
     multi = mode.startswith("M")
-    if native or multi:
+    helpers = list(helpers)
+    if native or multi or helpers:
         opts += ["--link-flags", subprocess.list2cmdline(
+            list(map(str,helpers)) + (["bcrypt.lib"] if helpers else []) +
             ["/MAP:"+str(mapfile)] + (["/OPT:REF","/OPT:ICF"] if mode=="M3" else []))]
     else:
         opts += ["--cross-compile"]
         if "--single-module" not in opts:
             opts += ["--single-module"]
-    cmd = [crystal, "build", str(HERE/"w1b_probe.cr"), "-Dw1b_"+probe, "--verbose",
+    cmd = [crystal, "build", str(HERE/("w1c_probe.cr" if helpers else "w1b_probe.cr")), "-Dw1b_"+probe, "--verbose",
            *([] if native else ["--target", TARGET]), *opts, "-o", str(exe)]
     env = dict(clean_env(), CRYSTAL_CACHE_DIR=str(cache))
     run = subprocess.run(cmd, env=env, cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     log = run.stdout.decode(errors="replace")
     (directory/"build.log").write_bytes(run.stdout)
-    if multi and not native:
+    if (multi or helpers) and not native:
         require(run.returncode and "Could not execute linker: " in log and "cl.exe" in log,
                 "expected missing MSVC on cross host")
     else:
         require(run.returncode == 0, "build failed: " + log[-500:])
-    if native or multi:
-        link, paths = link_manifest(log, cache, "M3" if mode=="M3" else "S1", [], exe, mapfile,
+    if native or multi or helpers:
+        link, paths = link_manifest(log, cache, "M3" if mode=="M3" else "S1", helpers, exe, mapfile,
                                     native, debug=mode in {"S2","S3","S4","M1","M2"}, multi=multi)
     else:
         paths = list(directory.rglob("*.obj"))
@@ -69,6 +71,9 @@ def build(directory, probe, mode, crystal, native):
     receipt = dict(command=cmd, probe=probe, mode=mode, native=native, link=link,
                    inputs=[record(p) for p in paths]+(link["responses"] if link else [])+
                           (link.get("library_files",[]) if link else []))
+    if helpers:
+        receipt.update(objects=list(map(str,paths)))
+        paths = paths[:-len(helpers)]
     if native:
         receipt.update(image=record(exe), map=record(mapfile))
         verify_inputs(receipt)
@@ -257,7 +262,7 @@ def emit(folder, report):
     target = folder/"cases.json.gz"
     with gzip.GzipFile(str(target), "wb", compresslevel=5, mtime=0) as out:
         out.write(json.dumps(report, separators=(",",":"),sort_keys=True).encode())
-    row = {k:v for k,v in report.items() if k not in ("bodies","helpers","routes","helper_bounds","helper_contracts")}
+    row = {k:v for k,v in report.items() if k not in ("bodies","helpers","routes","helper_bounds","helper_contracts","fixtures","startup")}
     row["helpers"] = len(report["helpers"])
     row["seal"] = digest(target)
     row["bounds"] = len(report["helper_bounds"])
