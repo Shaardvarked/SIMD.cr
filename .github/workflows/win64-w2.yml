@@ -1,0 +1,159 @@
+name: W2 unchanged Win64 distances
+on:
+  push:
+    branches: ['qualification/win64-w1a-20261213']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  first:
+    name: Windows x64 first measurement
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      W2_LANE: first
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+      listing: ${{ steps.index.outputs.files_sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install decoder
+        run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
+      - name: Seal and reconcile the seven linked distance images
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 frames
+      - name: Run the unfiltered original strict probes
+        if: ${{ !cancelled() }}
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 strict
+      - name: Direct ABI execution in all layouts
+        if: ${{ !cancelled() }}
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 abi
+      - name: Traced and normal public calls
+        if: ${{ !cancelled() }}
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 public
+      - name: Verify linked companion and observe full vector loads
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 witness
+      - name: Verify frozen baseline and receipts
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 validate
+      - name: Index evidence
+        if: always()
+        id: index
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP/baseline" --index >> $env:GITHUB_OUTPUT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        id: upload
+        if: always()
+        with:
+          name: win64-w2-first-${{ github.run_attempt }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/baseline/**/*.json
+            ${{ runner.temp }}/baseline/**/*.json.gz
+
+  repeat:
+    name: Windows x64 repeat measurement
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      W2_LANE: repeat
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+      listing: ${{ steps.index.outputs.files_sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install decoder
+        run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
+      - name: Seal and reconcile the seven linked distance images
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 frames
+      - name: Run the unfiltered original strict probes
+        if: ${{ !cancelled() }}
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 strict
+      - name: Direct ABI execution in all layouts
+        if: ${{ !cancelled() }}
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 abi
+      - name: Traced and normal public calls
+        if: ${{ !cancelled() }}
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 public
+      - name: Verify linked companion and observe full vector loads
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 witness
+      - name: Verify frozen baseline and receipts
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 validate
+      - name: Index evidence
+        if: always()
+        id: index
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP/baseline" --index >> $env:GITHUB_OUTPUT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        id: upload
+        if: always()
+        with:
+          name: win64-w2-repeat-${{ github.run_attempt }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/baseline/**/*.json
+            ${{ runner.temp }}/baseline/**/*.json.gz
+
+  aggregate:
+    name: Replay both measurements and require complete native coverage
+    needs: [first, repeat]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Recompute image, observation and hardware coverage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRST: ${{ toJSON(needs.first.outputs) }}
+          REPEAT: ${{ toJSON(needs.repeat.outputs) }}
+        run: |
+          set -euo pipefail
+          python -m pip install --only-binary=:all: iced-x86==1.21.0
+          for lane in first repeat; do
+            export W2_LANE="$lane"
+            key="${lane^^}"
+            info="${!key}"
+            artifact="$(jq -er .artifact <<< "$info")"
+            digest="$(jq -er .digest <<< "$info")"
+            listing="$(jq -er .listing <<< "$info")"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/$lane.zip"
+            python -I -B tools/probes/win64_unwind/validate.py "$RUNNER_TEMP/$lane" --job "$lane" \
+              --archive "$RUNNER_TEMP/$lane.zip" --digest "$digest" --listing "$listing" --expect baseline
+          done
+          python -I -B tools/probes/win64_unwind/w2_results.py "$RUNNER_TEMP"

@@ -67,15 +67,15 @@ def unpack(archive,folder,expected,listing):
 
 def inventory(summary,role,keys,binding):
     require(all(summary.get(k)==v for k,v in binding.items()),"wrong source, environment or role")
-    flag={"strict":"--ci-default-gate","commission":"--commission"}[role]
+    flag={"strict":"--ci-default-gate","commission":"--commission","baseline":"--baseline"}[role]
     argv=summary["invocation"]
-    require(flag in argv and "--native" in argv and
+    require([a for a in argv if a in ("--ci-default-gate","--baseline","--commission")]==[flag] and "--native" in argv and
             not any(opt.startswith(("--probe","--report-only")) for opt in argv),"filtered invocation")
     require(summary["native"] is True and summary["status"]=="complete" and not summary["errors"]
             and summary["expected"]==keys and sorted(summary["rows"])==sorted(keys),"incomplete matrix")
     for k in keys:
         row=summary["rows"][k]
-        require(not row["holds"] and not row["defects"] and row["mode"]+"/"+row["probe"]==k,
+        require(not row["holds"] and (role=="baseline" or not row["defects"]) and row["mode"]+"/"+row["probe"]==k,
                 "held or incorrect row "+k)
 
 
@@ -133,14 +133,22 @@ def strict(folder,role,job=None):
     inventory(summary,role,keys,bind)
     if role=="commission":
         require(bind["tree"]==schema["qualification_tree"],"wrong commissioning library")
-    probes={p:tuple(v) for p,v in schema["probes"].items()}
+    baseline=role=="baseline"
+    if baseline:
+        w1c.check_base(bind,schema)
+        require(summary["parent"]==schema["baseline_parent"] and summary["sdk"] and summary["msvc"],
+                "incomplete baseline environment")
+    probes={p:tuple(v) for p,v in schema["baseline_probes" if baseline else "probes"].items()}
     totals=verify_matrix(folder,summary,schema["roles"][role],probes)
-    require(totals==summary["totals"] and totals["wrong_pcs"]==totals["late"]==0,"wrong totals")
+    require(totals==summary["totals"] and (totals["wrong_pcs"]>0 and totals["late"]>0 if baseline
+            else totals["wrong_pcs"]==totals["late"]==0),"wrong totals")
     expected={"summary.json"}
     native=Counter()
     for key in keys:
         path=folder/key
         row=summary["rows"][key]
+        if baseline:
+            w1c.baseline_row(row,schema)
         mode,probe=key.split("/")
         inputs=read(path/"inputs.json")
         link=inputs["link"]
@@ -157,6 +165,11 @@ def strict(folder,role,job=None):
                 "wrong kernel identities")
         w1b.check_routes(probe,mode,row["compiler"],detail["routes"],detail["bodies"])
         checked=w1c_frames.verify(path,detail,row)
+        if baseline:
+            import w2_results
+            ledger=w2_results.verify(path,detail,row)
+            native.update(expected_failures=len(ledger),observed_pcs=len({r["rva"] for r in ledger}))
+            expected.add(key+"/differences.json")
         require(checked["passes"]==schema["poison_passes"] and
                 sorted(checked["controls"])==sorted(schema["frame_control_masks"]),"control masks")
         for controls in checked["controls"].values():
@@ -167,20 +180,37 @@ def strict(folder,role,job=None):
     require(native["instruction"]+native["post_call"]+native["noreturn"]==totals["cases"]
             and native["noreturn"] and native["adversarial"] and native["leaf"] and native["framed"],
             "incomplete native case coverage")
-    if role=="commission":
+    if baseline:
+        require(native["expected_failures"]==totals["wrong_cases"] and
+                native["observed_pcs"]==totals["wrong_pcs"],"unreconciled failure set")
+        original=folder/"strict"
+        require(read(original/"validation_receipt.json")==strict(original,"strict",job),
+                "missing original strict check")
+        prior=read(original/"summary.json")
+        require(all(prior[k]==summary[k] for k in ("compiler","tools","host","cpu","pair_id","overlay_sha256")),
+                "mixed strict and baseline environments")
+        expected.update("strict/"+n for n in payload(original))
+    if role in ("commission","baseline"):
         import w1c_abi as abi
         import w1c_public as public
         spec=schema["direct_abi"]
         direct_inventory(spec,abi)
-        require(list(abi.LAYOUTS)==list(public.LAYOUTS)==schema["execution_modes"] and
+        modes=schema["roles"][role] if baseline else schema["execution_modes"]
+        require(list(abi.layouts(baseline))==list(w1b.MODES if baseline else public.LAYOUTS)==modes and
                 list(public.MASKS)==schema["public_masks"] and len(abi.KERNELS)==spec["targets"] and
                 len(abi.CONTROLS)==spec["controls"] and
                 sum(n.startswith("unbalanced_") for n in abi.ENTRIES)==spec["guards"],"unreviewed execution inventory")
-        direct=abi.verify(folder/"abi")
-        calls=public.verify(folder/"public")
+        direct=abi.verify(folder/"abi",baseline)
+        calls=public.verify(folder/"public",baseline)
         execution_binding(bind,summary["compiler"],direct,calls)
         expected.update(("abi/summary.json","public/summary.json"))
-        for mode in schema["execution_modes"]:
+        if baseline:
+            import w2_routes
+            witness=read(folder/"witness/summary.json")
+            require(witness["binding"]==bind and witness["status"]=="complete" and
+                    set(witness["modes"])==set(modes),"incomplete vector witnesses")
+            expected.add("witness/summary.json")
+        for mode in modes:
             d=direct["modes"][mode]
             p=calls["modes"][mode]
             for mask in schema["public_masks"]:
@@ -197,13 +227,21 @@ def strict(folder,role,job=None):
             require(abi.capabilities(d["machine"])==sum(1<<i for i,bit in
                     enumerate((public.AVX2,public.FMA,public.POPCNT,public.AVX512,public.VPOP))
                     if p["hardware"]&bit),"CPU exposure differs across harnesses")
-            for component in ("abi","public"):
+            if baseline:
+                result=w2_routes.review(folder,mode)
+                require(result==witness["modes"][mode],"incorrect vector counts")
+                native.update(witness_calls=result["calls"],full_vector_hits=result["positive"])
+                expected.update("witness/"+mode+"/"+n for n in
+                                ["inputs.json","comparison.json",*(m+".json.gz" for m in schema["public_masks"])])
+            for component in (("abi","public","witness") if baseline else ("abi","public")):
                 inp=read(folder/component/mode/"inputs.json")
                 cmd=inp["commands"][-1]
-                require(cmd[1]=="build" and PureWindowsPath(cmd[2]).name==f"w1c_{component}.cr" and
+                consumer="public" if component=="witness" else component
+                require(cmd[1]=="build" and PureWindowsPath(cmd[2]).name==f"w1c_{consumer}.cr" and
                         cmd[3:cmd.index("--link-flags")]==["--verbose",*w1b.MODES[mode]],
                         "changed execution build")
-                require(inp["link"]["linker"]["sha256"]==read(folder/mode/"codegen/inputs.json")["link"]["linker"]["sha256"]
+                reference="distances" if baseline else "codegen"
+                require(inp["link"]["linker"]["sha256"]==read(folder/mode/reference/"inputs.json")["link"]["linker"]["sha256"]
                         and PureWindowsPath(inp["commands"][-1][0])==PureWindowsPath(summary["compiler"]["path"]),
                         "mixed execution toolchain")
             expected.update("abi/"+mode+"/"+n for n in ("inputs.json","mapping.json","runs.json"))
@@ -253,7 +291,7 @@ def paired(requirements, assignments):
 def main():
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     parser.add_argument("folder",type=Path)
-    parser.add_argument("--expect",choices=["strict","commission"])
+    parser.add_argument("--expect",choices=["strict","commission","baseline"])
     parser.add_argument("--index",action="store_true")
     parser.add_argument("--archive",type=Path)
     parser.add_argument("--digest")

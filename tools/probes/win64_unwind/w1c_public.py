@@ -153,7 +153,7 @@ def validate_sample(s,mask,traced,reference,hardware):
     return positive,witnesses
 
 
-def invoke(exe,mask,traced,requests):
+def invoke(exe,mask,traced,requests,*,witness=False):
     env=clean_env(None if mask=="clear" else mask)
     if traced:env["SIMD_TRACE_DISPATCH"]="1"
     lines="".join(f"{i} {k} {b} {n} {special}\n" for i,(k,b,n,special) in enumerate(requests))
@@ -176,12 +176,14 @@ def invoke(exe,mask,traced,requests):
     results=[]
     for line in output[1:-1]:
         fields=line.split()
-        require(len(fields)==6,"malformed result")
+        require(len(fields)==6+int(witness),"malformed result")
         results.append([*map(int,fields[:5]),int(fields[5],16),events.get(int(fields[0]))])
+        if witness:
+            results[-1].append(int(fields[6]))
     return dict(header=list(map(int,output[0].split()[1:])),results=results)
 
 
-def build(folder,mode,crystal):
+def build(folder,mode,crystal,*,witness=False):
     folder.mkdir(parents=True)
     obj,exe,mp=folder/"public.obj",folder/"public.exe",folder/"public.map"
     cache=folder/"cache"
@@ -189,14 +191,20 @@ def build(folder,mode,crystal):
     env=dict(clean_env(),CRYSTAL_CACHE_DIR=str(cache))
     clang=["clang","--target="+TARGET,"-fms-runtime-lib=dll","-O1","-D_CRT_SECURE_NO_WARNINGS",
            "-fno-stack-protector","-mno-avx","-c",str(HERE/"w1c_public.c"),"-o",str(obj)]
+    source=HERE/"w1c_public.cr"
+    if witness:
+        import w2_routes
+        source=w2_routes.companion(folder/"mirror")
+        clang.insert(1,"-DW2_WITNESS")
     subprocess.run(clang,check=True,env=env,timeout=45)
-    flags=[str(obj),"/MAP:"+str(mp),*OPTIONS[mode]]
-    cmd=[crystal,"build",str(HERE/"w1c_public.cr"),"--verbose",*MODES[mode],
+    flags=[str(obj),"/MAP:"+str(mp),*OPTIONS.get(mode,[])]
+    cmd=[crystal,"build",str(source),"--verbose",*w1b.MODES[mode],
          "--link-flags",subprocess.list2cmdline(flags),"-o",str(exe)]
     run=subprocess.run(cmd,cwd=folder,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=400)
     log=run.stdout.decode(errors="replace")
     require(run.returncode==0,"public build failed "+log[-800:])
-    link,paths=link_manifest(log,cache,mode,[obj],exe,mp,True)
+    link,paths=link_manifest(log,cache,"M3" if mode=="M3" else "S1",[obj],exe,mp,True,
+                             debug=mode not in LAYOUTS,multi=mode.startswith("M"))
     receipt=dict(link=link,commands=[clang,cmd],image=record(exe),map=record(mp),
                  inputs=[record(p) for p in paths]+link["responses"]+link["library_files"])
     write(folder/"inputs.json",receipt)
@@ -224,8 +232,8 @@ def save(folder,mode,compiler,version):
 def review(folder,mode,hardware):
     receipt=json.loads((folder/"inputs.json").read_bytes())
     link=receipt["link"]
-    require(link["helpers"]==1 and link["options"]==OPTIONS[mode] and
-            (link["crystal_objects"]==1 if mode=="S1" else link["crystal_objects"]>1) and
+    require(link["helpers"]==1 and link["options"]==OPTIONS.get(mode,[]) and
+            (link["crystal_objects"]==1 if mode.startswith("S") else link["crystal_objects"]>1) and
             len(receipt["inputs"])==link["crystal_objects"]+1+len(link["responses"])+len(link["library_files"]) and
             all(re.fullmatch("[0-9a-f]{64}",r["sha256"]) for r in receipt["inputs"]),"public link mode or inputs")
     row=json.loads((folder/"result.json").read_bytes())
@@ -262,9 +270,9 @@ def review(folder,mode,hardware):
                 witnesses=witnesses,files=files,image_sha256=row["image_sha256"])
 
 
-def verify(folder):
+def verify(folder,baseline=False):
     summary=json.loads((folder/"summary.json").read_bytes())
-    require(summary["status"]=="complete" and set(summary["modes"])==set(LAYOUTS),"incomplete public evidence")
+    require(summary["status"]=="complete" and set(summary["modes"])==set(w1b.MODES if baseline else LAYOUTS),"incomplete public evidence")
     require(len({r["hardware"] for r in summary["modes"].values()})==1,"different public hosts")
     for m,row in summary["modes"].items():
         require(row==review(folder/m,m,row["hardware"]),"incorrect public summary")
@@ -274,16 +282,17 @@ def verify(folder):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder",type=Path)
+    parser.add_argument("--baseline",action="store_true")
     args=parser.parse_args()
     require(os.name=="nt","requires Windows")
     folder=args.folder.resolve()
     folder.mkdir(parents=True)
     compiler=shutil.which("crystal")
     version=re.search(r"LLVM: (\d+)",subprocess.check_output([compiler,"--version"],text=True))[1]
-    summary=dict(status="held",modes={},binding=w1c.binding("commission"),
+    summary=dict(status="held",modes={},binding=w1c.binding("baseline" if args.baseline else "commission"),
                  compiler=record(Path(compiler)))
     try:
-        for m in LAYOUTS:
+        for m in (w1b.MODES if args.baseline else LAYOUTS):
             row=save(folder/m,m,compiler,version)
             summary["modes"][m]=row
             print(m,row["calls"],"public calls",len(row["long_traced_routes"]),"long traced routes",
@@ -291,7 +300,7 @@ def main():
         summary["status"]="complete"
     finally:
         write(folder/"summary.json",summary)
-    verify(folder)
+    verify(folder,args.baseline)
 
 
 if __name__=="__main__":

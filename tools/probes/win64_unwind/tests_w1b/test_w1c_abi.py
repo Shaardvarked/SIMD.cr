@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import w1c_abi as abi
@@ -33,7 +34,7 @@ def pair(name, mode):
     if method:
         pos, width, bits = abi.oracle(method, part)
         after[pos:pos+width] = bits.to_bytes(width, "little")
-    if name == "fault_leak" or name.startswith("unbalanced_") and mode == "M3":
+    if name == "fault_leak" or name.startswith("unbalanced_") and mode in ("M2", "M3"):
         after[3:5] = b"\x38\x80"
     elif name == "fault_wrapped":
         after[4] = 255
@@ -91,6 +92,61 @@ class ObserverTest(unittest.TestCase):
             self.assertFalse(any("fstp" in s for s in abi.call_shape(target, index, False)))
             self.assertEqual(sum("fstp" in s for s in abi.call_shape(target, index, True)), 1)
 
+    def test_cosine_spills_and_actual_unguarded_outcomes(self):
+        method = "cosine_parts_f32_avx2"
+        target = abi.KERNELS[method]
+        for mode, guarded_depth, plain_depth, x87, leaks in (
+                ("S1", 40, 40, False, False), ("S2", 40, 40, False, False),
+                ("S3", 88, 88, False, False), ("S4", 120, 104, True, False),
+                ("M1", 88, 88, True, False), ("M2", 40, 0, True, True), ("M3", 40, 0, True, True)):
+            for part in (0, 1, 2):
+                name = f"abi_{method}_part{part}"
+                depth, ops = abi.adapter_shape(mode, name, target, part)
+                self.assertEqual(depth, 104 if mode == "S4" and part else guarded_depth)
+                self.assertEqual(sum(s.startswith("fstp") for s in ops), int(x87))
+                self.assertEqual(ops.count("call"), 1)
+            depth, ops = abi.adapter_shape(mode, "unbalanced_"+method+"_part0", target, 0)
+            self.assertEqual(depth, plain_depth)
+            self.assertEqual(ops == ["jmp"], leaks)
+            self.assertEqual(sum(s.startswith("fstp") for s in ops), int(x87 and not leaks))
+
+    def test_spill_width_index_and_home_space_locks(self):
+        method = "bit_set_counts_avx2"
+        target = abi.KERNELS[method]
+        g = SimpleNamespace(name="abi_"+method+"_part1", calls={20:target}, tails={})
+        for mode in ("S3", "S4", "M1"):
+            depth, ops = abi.adapter_shape(mode, g.name, target, 1)
+            frame = SimpleNamespace(saves={}, fp=None, depth=depth)
+            with patch.object(abi, "shape", return_value=ops):
+                abi.transparent(g, frame, target, part=1, mode=mode)
+            for replacement in ("mov rax,[rsp+10h]", "mov eax,[rsp+40h]", ops[-3].replace("rax", "rcx")):
+                with patch.object(abi, "shape", return_value=ops[:-3]+[replacement]+ops[-2:]):
+                    with self.assertRaisesRegex(ValueError, "unexpected adapter"):
+                        abi.transparent(g, frame, target, part=1, mode=mode)
+            _, wrong = abi.adapter_shape(mode, g.name, target, 0)
+            with patch.object(abi, "shape", return_value=wrong), self.assertRaisesRegex(ValueError, "unexpected adapter"):
+                abi.transparent(g, frame, target, part=1, mode=mode)
+
+    def test_separate_baseline_and_commission_receipts(self):
+        self.assertEqual(abi.layouts(False), ("S1", "M3"))
+        self.assertEqual(abi.layouts(True), ("S1", "S2", "S3", "S4", "M1", "M2", "M3"))
+        for baseline in (False, True):
+            rows = {m:dict(machine=[1, 2, 3, 4], image=m, held={}) for m in abi.layouts(baseline)}
+            summary = dict(binding=dict(role="baseline" if baseline else "commission"),
+                           sources=abi.sources(), native=True, version="23", crystal="LLVM: 23",
+                           modes=rows, status="complete")
+            with patch.object(abi, "read", return_value=summary), patch.object(
+                    abi, "review", side_effect=lambda folder, mode, *_: rows[mode]):
+                abi.verify(".", baseline=baseline)
+                with self.assertRaisesRegex(ValueError, "wrong ABI role"):
+                    abi.verify(".", baseline=not baseline)
+                rows["M3"]["image"] = rows["S1"]["image"]
+                with self.assertRaisesRegex(ValueError, "mixed or repeated"):
+                    abi.verify(".", baseline=baseline)
+                del rows["M3"]
+                with self.assertRaisesRegex(ValueError, "mode inventory"):
+                    abi.verify(".", baseline=baseline)
+
     def test_empty_tags_and_wrapped_top_are_different(self):
         good = snapshot()
         self.assertEqual(abi.differences(good, good), [])
@@ -113,7 +169,7 @@ class ObserverTest(unittest.TestCase):
         self.assertEqual(abi.differences(good, after), ["mxcsr"])
 
     def test_all_entries_and_expected_failures(self):
-        for mode in abi.LAYOUTS:
+        for mode in abi.BASELINE_LAYOUTS:
             runs, proof = observations(mode)
             row = validate(runs, proof, mode)
             self.assertEqual((row["targets"], row["executed"], row["samples"]), (26, 40, 164))
@@ -121,6 +177,8 @@ class ObserverTest(unittest.TestCase):
             self.assertEqual(row["controls"]["transparent"], ["r12"])
             self.assertEqual(row["controls"]["saving"], [])
             self.assertEqual(row["controls"]["fault_wrapped"], ["ftw"])
+            expected = ["ftw", "top"] if mode in ("M2", "M3") else []
+            self.assertEqual(row["controls"]["unbalanced_cosine_parts_f32_avx2_part0"], expected)
             for reg in abi.REGISTERS:
                 self.assertEqual(row["controls"]["fault_"+reg], [reg])
 

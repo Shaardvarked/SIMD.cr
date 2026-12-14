@@ -197,7 +197,7 @@ class Batch:
             require((a,b)==(want,want),
                     f"wrong native fields for {self.labels.get(code,hex(code))}: {a:#x}/{b:#x}, expected {want:#x}")
 
-    def execute(self,exe,sha,ranges,count,masked=False):
+    def execute(self,exe,sha,ranges,count,masked=False,archive=None):
         header=HEADER.pack(count,len(self.expected),(self.room+15)&~15)
         mode="--check-controls" if self.fixtures else "--check-frames"
         stream=b"W1C00001"+sha.encode("ascii")+header+ranges+self.rows
@@ -208,6 +208,10 @@ class Batch:
         require(run.stdout[:12]==header and len(run.stdout)==12+16*len(self.expected),
                 "incomplete or inconsistent live response")
         records=list(RESPONSE.iter_unpack(run.stdout[12:]))
+        if archive is not None:
+            # Keep the original observations even when prediction and OS disagree.
+            with gzip.GzipFile(str(archive),"wb",compresslevel=4,mtime=0) as stream:
+                stream.write(json.dumps(records,separators=(",",":")).encode())
         self.check(records)
         return records
 
@@ -251,11 +255,9 @@ def run(directory,receipt,report,seal,number,raw):
         controls_seen=fixture.execute(exe,sha,raw,number,masked)
         results[key]={fixture.labels[code]:dict(id=code,expected=fixture.expected[code],observed=[a,b],
                                                  status="pass") for code,a,b in controls_seen}
-    samples=real.execute(exe,sha,raw,number)
-    verify_inputs(receipt)
     target=directory/"native.json.gz"
-    with gzip.GzipFile(str(target),"wb",compresslevel=4,mtime=0) as stream:
-        stream.write(json.dumps(samples,separators=(",",":")).encode())
+    real.execute(exe,sha,raw,number,archive=target)
+    verify_inputs(receipt)
     result=dict(image_sha256=sha,case_sha256=seal,native_sha256=digest(target),
                 live=report["live"],controls=results,counts=dict(real.counts),passes=2)
     write(directory/"observer.json",result)

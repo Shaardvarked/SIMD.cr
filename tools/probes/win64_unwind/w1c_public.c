@@ -28,6 +28,10 @@
 #define DECL(k, name, type, ret) extern ret probe_##name(type*,type*,int,int);
 ROOTS(DECL)
 
+#ifdef W2_WITNESS
+volatile uint32_t w2_vector_hit;
+#endif
+
 enum { ROOM=65536 };
 static unsigned char *guarded(void) {
     unsigned char *p=VirtualAlloc(NULL,ROOM*2,MEM_RESERVE,PAGE_NOACCESS);
@@ -84,13 +88,20 @@ int w1c_public(uint64_t hardware,uint64_t features,int traced) {
         if (!protect(x,y,PAGE_READONLY)) return 14;
         if (traced) { fprintf(stderr,"event %u\n",id); fflush(stderr); }
         uint64_t bits=0;
+#ifdef W2_WITNESS
+        w2_vector_hit=0;
+#endif
         switch (k) {
 #define CALL(i, name, type, ret) case i: { \
     ret result=probe_##name((type*)a,(type*)b,(int)n,(int)backend); \
     memcpy(&bits,&result,sizeof result); break; }
         ROOTS(CALL)
         }
+#ifdef W2_WITNESS
+        printf("%u %u %u %u %u %016llx %u\n",id,k,backend,n,special,(unsigned long long)bits,w2_vector_hit);
+#else
         printf("%u %u %u %u %u %016llx\n",id,k,backend,n,special,(unsigned long long)bits);
+#endif
         ++count;
     }
     if (ferror(stdin) || !feof(stdin)) return 15;

@@ -1,4 +1,4 @@
-"""Commission native recovery on the unchanged strict families. No W2 run."""
+"""Native recovery. W2 baseline diagnostics have an isolated, pinned role."""
 import argparse
 from collections import Counter
 import hashlib
@@ -28,7 +28,8 @@ def normalized(path):
 
 
 def fingerprint():
-    files = sorted(p for p in HERE.rglob("*") if p.suffix in (".cr",".s",".c",".h",".json",".py"))
+    files = sorted(p for p in HERE.rglob("*") if p.suffix in (".cr",".s",".c",".h",".json",".py",".ps1"))
+    files.append(REPO/".github/workflows/win64-w2.yml")
     files += [REPO/"tools/elementwise"/name for name in ("check_win64_unwind.py","codegen.cr","adjacent.cr")]
     data = {p.relative_to(REPO).as_posix():normalized(p) for p in files}
     return hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
@@ -46,7 +47,8 @@ def binding(role,job=None):
                     "tools/elementwise"),"dirty overlay or library")
     run=os.getenv("GITHUB_RUN_ID","local")
     attempt=os.getenv("GITHUB_RUN_ATTEMPT","1")
-    return dict(schema_version=1,run_id=run,attempt=attempt,pair_id=f"{run}/{attempt}/{sha}",
+    lane=os.getenv("W2_LANE","")
+    return dict(schema_version=1,run_id=run,attempt=attempt,pair_id=f"{run}/{attempt}/{sha}"+("/"+lane if lane else ""),
                 job_id=job or os.getenv("GITHUB_JOB","local"),role=role,source_sha=sha,tree=tree,
                 overlay_sha256=fingerprint(),manifest_sha256=normalized(MANIFEST))
 
@@ -56,10 +58,30 @@ def requirements(role):
     require(role in schema["roles"] and schema["schema_version"]==1,"unknown qualification role")
     require(schema["controls"]=={label:item[6] for label,item in frames.controls().items()},
             "fixture inventory changed")
-    return schema,[m+"/"+p for m in schema["roles"][role] for p in schema["probes"]]
+    probes=schema["baseline_probes" if role=="baseline" else "probes"]
+    return schema,[m+"/"+p for m in schema["roles"][role] for p in probes]
 
 
-def observe(folder,probe,mode,compiler,major):
+def baseline_row(row,schema):
+    # Require the complete pre-registered set of affected methods. The actual
+    # PCs and field differences always come from this image's sealed cases.
+    group=schema["baseline_affected"][row["mode"]]
+    names={n for n in w1b.expected("distances") if group=="all" or
+           n.split("::")[-1].split("<")[0] in schema["baseline_integer"]}
+    require(row["probe"]=="distances" and not row["holds"] and
+            group in ("all","integer") and len(names)==(26 if group=="all" else 6) and
+            set(row["defects"])==names and all(len(d["late"])==1 and d["pcs"]
+            for d in row["defects"].values()),"incomplete or unexpected baseline defects")
+
+
+def check_base(bind,schema):
+    require(bind["tree"]==schema["qualification_tree"] and
+            bind["tree"]==git("rev-parse",schema["baseline_parent"]+":src") and
+            not git("diff","--name-only",schema["baseline_parent"],"HEAD","--","src","spec"),
+            "wrong W2 parent or library")
+
+
+def observe(folder,probe,mode,compiler,major,*,baseline=None):
     support=folder.parent/(probe+"-observer")
     helpers=frames.compile_observer(support)
     paths,receipt=w1b.build(folder,probe,mode,compiler,True,helpers=helpers)
@@ -69,8 +91,16 @@ def observe(folder,probe,mode,compiler,major):
     count,raw=frames.prepare(folder,receipt,report,gate,helpers[1])
     row=w1b.emit(folder,report)
     row["inputs_sha256"]=digest(folder/"inputs.json")
-    require(not row["defects"] and not row["holds"],"strict static violation")
+    if baseline:
+        baseline_row(row,baseline)
+    else:
+        require(not row["defects"] and not row["holds"],"strict static violation")
     result=frames.run(folder,receipt,report,row["seal"],count,raw)
+    if baseline:
+        import w2_results
+        ledger=w2_results.verify(folder,report,row,create=True)
+        print(mode,"observed and predicted",len(ledger),"wrong callers at",
+              len({r["rva"] for r in ledger}),"locations",flush=True)
     print(f"{mode}/{probe}",result["counts"],"both passes match, controls",len(result["controls"]["clear"]),flush=True)
     return row
 
@@ -83,8 +113,9 @@ def main(argv=None):
     gate=p.add_mutually_exclusive_group(required=True)
     gate.add_argument("--ci-default-gate",action="store_true")
     gate.add_argument("--commission",action="store_true")
+    gate.add_argument("--baseline",action="store_true",help="W2 diagnostic only, pinned unchanged library")
     args=p.parse_args(argv)
-    role="commission" if args.commission else "strict"
+    role="baseline" if args.baseline else "commission" if args.commission else "strict"
     dest=args.out.resolve()
     dest.mkdir(parents=True,exist_ok=False)
     summary=dict(status="held",invocation=list(argv if argv is not None else sys.argv[1:]),
@@ -96,6 +127,11 @@ def main(argv=None):
         require(os.name=="nt" and platform.machine().lower()=="amd64","requires Windows x64")
         if role=="commission":
             require(summary["tree"]==manifest["qualification_tree"],"wrong commissioning source")
+        if role=="baseline":
+            check_base(summary,manifest)
+            summary.update(parent=manifest["baseline_parent"],sdk=os.getenv("WindowsSDKVersion"),
+                           msvc=os.getenv("VCToolsVersion"))
+            require(summary["sdk"] and summary["msvc"],"unresolved SDK or MSVC")
         compiler=shutil.which(args.crystal)
         require(compiler,"Crystal unavailable")
         version=subprocess.check_output([compiler,"--version"],text=True)
@@ -105,7 +141,8 @@ def main(argv=None):
         for key in keys:
             mode,probe=key.split("/")
             try:
-                summary["rows"][key]=observe(dest/key,probe,mode,compiler,major)
+                summary["rows"][key]=observe(dest/key,probe,mode,compiler,major,
+                                            baseline=manifest if args.baseline else None)
             except (ValueError,IndexError,KeyError,OSError,subprocess.SubprocessError) as err:
                 print(key,"HELD",str(err)[:700],flush=True)
                 summary["errors"][key]=str(err)

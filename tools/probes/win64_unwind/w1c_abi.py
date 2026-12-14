@@ -1,4 +1,4 @@
-"""Commission the Windows x64 direct-call observer on the unchanged W1b consumer."""
+"""Run the Windows x64 direct-call observer on the unchanged W1b consumer."""
 import argparse
 import hashlib
 import json
@@ -17,9 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import iced_x86 as ix
 import w1c
 from w1a_binary import require
-from w1a_build import (HERE, MODES, OPTIONS, TARGET, clean_env, digest, link_manifest,
+from w1a_build import (HERE, OPTIONS, TARGET, clean_env, digest, link_manifest,
                        record, verify_inputs, write)
-from w1b import check_routes, root_set
+from w1b import MODES, check_routes, root_set
 from w1b_calls import Calls
 from w1b_frame import Frame, NONVOL, analyze
 from w1b_graph import Graph, catalog, wide
@@ -28,11 +28,25 @@ from w1b_image import Linked
 
 N = 576
 LAYOUTS = ("S1", "M3")
+BASELINE_LAYOUTS = tuple(MODES)
+DEBUG_LINKS = {"S2", "S3", "S4", "M1", "M2"}
+SPILL_MODES = {"S3", "S4", "M1"}
+X87_MODES = {"S4", "M1", "M2", "M3"}
+LEAK_MODES = {"M2", "M3"}
 REGISTERS = "rbx rbp rsi rdi r12 r13 r14 r15".split() + [f"xmm{i}" for i in range(6, 16)]
 CONTROLS = (["fault_" + r for r in REGISTERS] +
             "fault_df fault_mxcsr fault_fcw fault_stack fault_leak fault_wrapped "
             "balanced intact transparent saving setter".split())
 KERNELS = {n.split("::")[-1].split("<")[0]: n for n in sorted(expected("distances"))}
+
+
+def layouts(baseline):
+    return BASELINE_LAYOUTS if baseline else LAYOUTS
+
+
+def link_policy(mode):
+    require(mode in MODES, "unknown direct ABI mode")
+    return "M3" if mode == "M3" else "S1"
 
 
 def features(method):
@@ -83,19 +97,93 @@ def shape(g):
     return ["call" if i.ip in g.calls else "jmp" if i.ip in g.tails else str(i) for i in g.reached]
 
 
-def transparent(g, frame, target, part=0, x87=False):
+def spilled_call(mode, target, part, unguarded):
+    """Reviewed Crystal 1.22 LLVM 15/23 local-spill sequences.
+
+    All offsets are measured from RSP after allocation. Arguments are
+    forwarded unchanged and the result slot follows the constant index.
+    Slots at 0..31 belong to the callee and never hold a live local.
+    """
+    cosine = "cosine_parts" in target
+    counts = "bit_set_counts" in target
+    guard = cosine and not part and not unguarded
+    narrow = not (counts or "hamming" in target)
+    length = "r8d" if narrow else "r8"
+    if mode == "S4":
+        depth = (120 if guard else 104) if cosine else (104 if counts else 88)
+        first = 48 if cosine and not guard else 56
+    else:
+        depth = 88 if cosine else 72 if counts else 56 if mode == "S3" else 40
+        first = 56 if cosine and not guard else 48
+
+    def slot(offset):
+        require(32 <= offset < depth, "spill outside direct frame")
+        return f"[rsp+{offset:X}h]"
+
+    def arguments(at):
+        return [("rcx", slot(at)), ("rdx", slot(at-8)), (length, slot(at-12 if narrow else at-16))]
+
+    ops = [f"sub rsp,{depth:X}h"]
+    if mode == "S3":
+        for reg, mem in arguments(first):
+            ops.extend([f"mov {mem},{reg}", f"mov {reg},{mem}"])
+    elif mode == "S4" or cosine or counts:
+        args = list(reversed(arguments(first)))
+        ops.extend(f"mov {mem},{reg}" for reg, mem in args)
+        scratch = ("eax" if narrow else "rax") if mode == "S4" else length
+        for reg, mem in args:
+            ops.append(f"mov {scratch if reg == length else reg},{mem}")
+        if mode == "S4":
+            for reg, mem in arguments(depth - (16 if guard else 8)):
+                ops.extend([f"mov {mem},{scratch if reg == length else reg}", f"mov {reg},{mem}"])
+    ops.append("call")
+    if cosine:
+        result = 56 if (mode == "M1" and guard) or (mode == "S4" and not guard) else 64
+        third = f"qword ptr {slot(result+16)}"
+        ops.append(f"fstp {third}" if mode in X87_MODES else f"movsd {third},xmm2")
+        ops.extend([f"movsd qword ptr {slot(result+8)},xmm1", f"movsd qword ptr {slot(result)},xmm0",
+                    f"movsd xmm0,qword ptr {slot(result+part*8)}"])
+        if guard:
+            held = slot(56 if mode == "S3" else depth-8)
+            ops.extend([f"movsd qword ptr {held},xmm0", f"movsd xmm0,qword ptr {held}"])
+    elif counts:
+        result = 64 if mode == "S4" else 56
+        ops.extend([f"mov {slot(result+8)},rdx", f"mov {slot(result)},rax", f"mov rax,{slot(result+part*8)}"])
+    else:
+        ops.append("nop")
+    return depth, [*ops, f"add rsp,{depth:X}h", "ret"]
+
+
+def adapter_shape(mode, name, target, part):
+    """Return the expected allocation and full sequence, including negative controls."""
+    require(mode in MODES, "unknown adapter mode")
+    unguarded = name.startswith("unbalanced_")
+    cosine = "cosine_parts" in target
+    if mode in SPILL_MODES:
+        return spilled_call(mode, target, part, unguarded)
+    if (not part and not cosine) or (unguarded and mode in LEAK_MODES):
+        return 0, ["jmp"]
+    return 40, call_shape(target, part, cosine and mode in X87_MODES)
+
+
+def transparent(g, frame, target, part=0, x87=False, mode=None):
     """A complete linear instruction allow-list includes the tuple selection."""
     require(not frame.saves and not frame.fp, "nonvolatile save masks corruption")
     edges = list(g.calls.values()) + list(g.tails.values())
     require(len(edges) == 1, "intervening helper")
     require(edges == [target], "wrong direct target")
     ops = shape(g)
+    if mode is not None:
+        depth, approved = adapter_shape(mode, g.name, target, part)
+        require(frame.depth == depth and ops == approved,
+                f"unexpected adapter instruction or result selection {ops}")
     if g.tails:
         require(not x87, "unconsumed x87 return")
         require(not frame.depth and part == 0 and ops == ["jmp"], "ineligible direct tail")
         return
-    require(frame.depth == 40 and ops == call_shape(target, part, x87),
-            f"unexpected adapter instruction or result selection {ops}")
+    if mode is None:
+        require(frame.depth == 40 and ops == call_shape(target, part, x87),
+                f"unexpected adapter instruction or result selection {ops}")
 
 
 def call_shape(target, part, x87):
@@ -111,9 +199,9 @@ def call_shape(target, part, x87):
     return ["sub rsp,28h", "call", *select, "add rsp,28h", "ret"]
 
 
-def check_adapter(g, frame, target, part, x87, rejection):
+def check_adapter(g, frame, target, part, x87, rejection, mode=None):
     try:
-        transparent(g, frame, target, part, x87)
+        transparent(g, frame, target, part, x87, mode)
     except ValueError as e:
         require(rejection and str(e) == rejection, f"unexpected adapter rejection for {g.name}: {e}")
     else:
@@ -183,10 +271,10 @@ def mapping(paths, image, mapfile, version, mode):
         if method:
             target = KERNELS[method]
             x87 = bool(calls.result(target))
-            require(x87 == (mode == "M3" and method.startswith("cosine_")), "unexpected tuple ABI")
-            if symbol.startswith("unbalanced_") and x87:
+            require(x87 == (mode in X87_MODES and method.startswith("cosine_")), "unexpected tuple ABI")
+            if symbol.startswith("unbalanced_") and mode in LEAK_MODES:
                 rejection = "unconsumed x87 return"
-            check_adapter(g, frame, target, part, x87, rejection)
+            check_adapter(g, frame, target, part, x87, rejection, mode)
             if not rejection:
                 analyze(g, index, calls=calls)
         elif symbol in ("saving", "setter", "transparent"):
@@ -269,7 +357,7 @@ def check_pair(symbol, mode, before, after):
     if method:
         offset, size, result = oracle(method, part)
         require(number(after, offset, size) == result, f"{symbol}: unexpected arithmetic result")
-    if symbol == "fault_leak" or symbol.startswith("unbalanced_") and mode == "M3":
+    if symbol == "fault_leak" or symbol.startswith("unbalanced_") and mode in LEAK_MODES:
         wanted = ["ftw", "top"]
         require(after[4] == 128 and number(after, 2, 2) & 0x3800 == 0x3800, "wrong one-slot leak")
     elif symbol == "fault_wrapped":
@@ -365,14 +453,15 @@ def build(folder, mode, crystal):
         commands.append(cmd)
         subprocess.run(cmd, cwd=folder, env=env, check=True, timeout=120)
     exe, mp = folder/"abi.exe", folder/"abi.map"
-    opts = [*map(str, helpers), "bcrypt.lib", "/MAP:"+str(mp), *OPTIONS[mode]]
+    opts = [*map(str, helpers), "bcrypt.lib", "/MAP:"+str(mp), *OPTIONS[link_policy(mode)]]
     cmd = [str(crystal), "build", str(HERE/"w1c_abi.cr"), "--verbose", *MODES[mode],
            "--link-flags", subprocess.list2cmdline(opts), "-o", str(exe)]
     commands.append(cmd)
     run = subprocess.run(cmd, cwd=folder, env=env, timeout=480, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     (folder/"build.log").write_bytes(run.stdout)
     require(run.returncode == 0, "failed Crystal link: " + run.stdout.decode(errors="replace")[-800:])
-    link, objects = link_manifest(run.stdout.decode(errors="replace"), cache, mode, helpers, exe, mp, True)
+    link, objects = link_manifest(run.stdout.decode(errors="replace"), cache, link_policy(mode), helpers,
+                                  exe, mp, True, debug=mode in DEBUG_LINKS, multi=mode.startswith("M"))
     receipt = dict(link=link, mode=mode, commands=commands, clang=record(clang), image=record(exe),
                    map=record(mp), header=record(folder/"w1c_abi_entries.h"),
                    inputs=[record(p) for p in objects]+link["responses"]+link["library_files"])
@@ -439,17 +528,13 @@ def verify_mapping(proof, mode, version):
         if method:
             target = KERNELS[method]
             refs = row["references"]
-            require(len(refs) == 1 and refs[0][2:] == [target, public[target]["start"]], "wrong direct edge")
-            x87 = mode == "M3" and method.startswith("cosine_parts")
-            negative = x87 and name.startswith("unbalanced_")
+            require(len(refs) == 1 and list(refs[0][2:]) == [target, public[target]["start"]], "wrong direct edge")
+            depth, approved = adapter_shape(mode, name, target, part)
+            negative = mode in LEAK_MODES and name.startswith("unbalanced_")
             require(row["saves"] == 0 and row["rejection"] == ("unconsumed x87 return" if negative else None),
                     "wrong adapter disposition")
-            if refs[0][1] == "tail":
-                require(not row["unwind"] and row["ops"] == ["jmp"] and not part and (not x87 or negative),
-                        "unexpected direct tail")
-            else:
-                require(refs[0][1] == "call" and row["unwind"] and not negative
-                        and row["ops"] == call_shape(target, part, x87), "unexpected direct call")
+            require(row["ops"] == approved and bool(row["unwind"]) == bool(depth)
+                    and refs[0][1] == ("call" if depth else "tail"), "unexpected direct instruction sequence")
         else:
             reason = {"saving":"nonvolatile save masks corruption", "setter":"intervening helper"}.get(name)
             require(row["rejection"] == reason and row["saves"] == int(name == "saving"), "wrong shim control")
@@ -462,8 +547,14 @@ def review(folder, mode, version, nonces):
     local = folder/mode
     inputs, proof, runs = [read(local/name) for name in ("inputs.json", "mapping.json", "runs.json")]
     link = inputs["link"]
-    require(inputs["mode"] == mode and link["helpers"] == 2 and link["options"] == OPTIONS[mode]
-            and (link["crystal_objects"] == 1 if mode == "S1" else link["crystal_objects"] > 1),
+    cmd = inputs["commands"][-1]
+    require(cmd[1] == "build" and cmd[2].replace("\\", "/").endswith("/w1c_abi.cr")
+            and cmd[3:-4] == ["--verbose", *MODES[mode]] and cmd[-4] == "--link-flags" and cmd[-2] == "-o",
+            "wrong ABI build command")
+    debug = [s.upper() for s in link["args"] if s.upper().startswith("/DEBUG")]
+    require(debug == (["/DEBUG:FULL"] if mode in DEBUG_LINKS else []), "wrong ABI debug link")
+    require(inputs["mode"] == mode and link["helpers"] == 2 and link["options"] == OPTIONS[link_policy(mode)]
+            and (link["crystal_objects"] == 1 if mode.startswith("S") else link["crystal_objects"] > 1),
             "wrong ABI link mode")
     require(len(inputs["inputs"]) == link["crystal_objects"]+2+len(link["responses"])+len(link["library_files"])
             and all(re.fullmatch("[0-9a-f]{64}", r["sha256"]) for r in inputs["inputs"]),
@@ -475,18 +566,21 @@ def review(folder, mode, version, nonces):
     return result
 
 
-def verify(folder):
+def verify(folder, baseline=False):
     """Recompute every supported call and control from portable JSON receipts."""
     folder = Path(folder)
     summary = read(folder/"summary.json")
     require(summary["sources"] == sources() and summary["native"] is True, "wrong ABI harness")
+    role = "baseline" if baseline else "commission"
+    require(summary["binding"]["role"] == role and set(summary["modes"]) == set(layouts(baseline)),
+            "wrong ABI role or mode inventory")
     version = summary["version"]
     require(version in ("15", "23") and "LLVM: "+version in summary["crystal"], "wrong ABI toolchain")
     nonces = set()
-    computed = {mode:review(folder, mode, version, nonces) for mode in LAYOUTS}
+    computed = {mode:review(folder, mode, version, nonces) for mode in layouts(baseline)}
     require(summary["modes"] == computed, "incorrect ABI summary")
-    require(computed["S1"]["machine"] == computed["M3"]["machine"]
-            and computed["S1"]["image"] != computed["M3"]["image"], "mixed or repeated ABI images")
+    require(len({tuple(r["machine"]) for r in computed.values()}) == 1
+            and len({r["image"] for r in computed.values()}) == len(computed), "mixed or repeated ABI images")
     status = "hardware-limited" if any(row["held"] for row in computed.values()) else "complete"
     require(summary["status"] == status, "wrong ABI status")
     return summary
@@ -497,6 +591,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--native", action="store_true", required=True)
     parser.add_argument("--crystal", default="crystal")
+    parser.add_argument("--baseline", action="store_true", help="require all seven W2 direct ABI layouts")
     args = parser.parse_args()
     require(os.name == "nt" and platform.machine().lower() == "amd64", "requires Windows x64")
     folder = args.out.resolve()
@@ -506,18 +601,18 @@ def main():
     version = re.search(r"LLVM: (\d+)", banner)[1]
     require(version in ("15", "23"), "unreviewed ABI toolchain")
     summary = dict(native=True, version=version, crystal=banner, compiler=record(crystal), sources=sources(),
-                   binding=w1c.binding("commission"),
+                   binding=w1c.binding("baseline" if args.baseline else "commission"),
                    status="failed", modes={})
     nonces = set()
     try:
-        for mode in LAYOUTS:
+        for mode in layouts(args.baseline):
             measure(folder/mode, mode, crystal, version)
             row = review(folder, mode, version, nonces)
             summary["modes"][mode] = row
             print(f"{mode} measured {row['executed']}/40 adapters and {row['targets']}/26 targets")
         summary["status"] = "hardware-limited" if any(r["held"] for r in summary["modes"].values()) else "complete"
         write(folder/"summary.json", summary)
-        verify(folder)
+        verify(folder, baseline=args.baseline)
     except Exception as e:
         summary.update(status="failed", error=str(e))
         write(folder/"summary.json", summary)
