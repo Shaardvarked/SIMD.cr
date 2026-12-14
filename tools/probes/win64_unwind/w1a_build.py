@@ -97,7 +97,7 @@ def linker_identity(link):
     return dict(linker=record(link), linker_version=banner, linker_help_exit=query.returncode)
 
 
-def link_manifest(log, cache, mode, helpers, image, map_file, native):
+def link_manifest(log, cache, mode, helpers, image, map_file, native, *, debug=False, multi=None):
     # Ordered cl.exe inputs are authoritative. Cache enumeration is an
     # independent completeness check, never the source of the link order.
     commands = [split_windows(line) for line in log.splitlines()
@@ -121,8 +121,9 @@ def link_manifest(log, cache, mode, helpers, image, map_file, native):
     require([s for s in after if s.upper().startswith("/MAP")] == ["/MAP:" + str(map_file)],
             "wrong or missing /MAP")
     options = [s.upper() for s in after if s.upper().startswith("/OPT:")]
-    require(options == OPTIONS[mode] and not any(
-        s.upper().startswith(("/DEBUG", "/PDB:", "/FORCE", "-DEBUG", "-OPT:", "-MAP", "-FORCE"))
+    require([s for s in upper if s.startswith("/DEBUG")] == (["/DEBUG:FULL"] if debug else [])
+            and options == OPTIONS[mode] and not any(
+        s.upper().startswith(("/PDB:", "/FORCE", "-DEBUG", "-OPT:", "-MAP", "-FORCE"))
         for s in after), "unverified linker options")
     if native:
         require([s for s in upper if s.startswith("/ENTRY:")] == ["/ENTRY:WMAINCRTSTARTUP"],
@@ -130,7 +131,9 @@ def link_manifest(log, cache, mode, helpers, image, map_file, native):
     objects = [(cwd / s).resolve() for s in before if s.lower().endswith(".obj")]
     require(len(objects) == len(set(objects)) and set(objects) == set(cache.rglob("*.obj")),
             "cache and ordered Crystal objects disagree")
-    require(len(objects) > 1 if mode == "M3" else len(objects) == 1, "wrong Crystal module count")
+    if multi is None:
+        multi = mode == "M3"
+    require(len(objects) > 1 if multi else len(objects) == 1, "wrong Crystal module count")
     support = [Path(s) for s in after if s.lower().endswith(".obj")]
     require(support == helpers and all(p.is_absolute() for p in support),
             "absolute helper objects missing or out of order after /link")
