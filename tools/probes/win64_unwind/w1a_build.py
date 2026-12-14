@@ -83,6 +83,20 @@ def expand(args, cwd, responses, stack=()):
         yield from expand(split_windows(raw.decode(encoding)), cwd, responses, stack + (path,))
 
 
+def linker_identity(link):
+    # VS 18 can return 1100 for the help query alone. All actual Crystal
+    # builds must still exit zero. Verify the identity before accepting help.
+    query = subprocess.run([link, "/?"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           env=clean_env(), timeout=30)
+    output = query.stdout.decode(errors="replace").strip()
+    banner = output.partition("\n")[0].strip()
+    require(query.returncode in (0, 1100) and
+            re.fullmatch(r"Microsoft \(R\) Incremental Linker Version \d+(?:\.\d+)+", banner)
+            and not re.search(r"(?i)\berror LNK\d+", output),
+            f"unexpected Microsoft LINK help response ({query.returncode}): {output[:300]}")
+    return dict(linker=record(link), linker_version=banner, linker_help_exit=query.returncode)
+
+
 def link_manifest(log, cache, mode, helpers, image, map_file, native):
     # Ordered cl.exe inputs are authoritative. Cache enumeration is an
     # independent completeness check, never the source of the link order.
@@ -126,10 +140,7 @@ def link_manifest(log, cache, mode, helpers, image, map_file, native):
     if native:
         cl = Path(shutil.which(compiler) or compiler).resolve(strict=True)
         link = cl.with_name("link.exe")
-        version = subprocess.check_output([link, "/?"], stderr=subprocess.STDOUT, env=clean_env())
-        banner = version.decode(errors="replace").strip().splitlines()[0]
-        require("Microsoft" in banner and "Linker" in banner, "expected Microsoft LINK")
-        result.update(cl=record(cl), linker=record(link), linker_version=banner)
+        result.update(cl=record(cl), **linker_identity(link))
         search = [cwd, *(Path(x[9:]) for x in after if x.upper().startswith("/LIBPATH:")),
                   *(Path(x) for x in os.environ.get("LIB", "").split(";") if x)]
         paths = [next((d / name for d in search if (d / name).is_file()), None) for name in libs]

@@ -42,6 +42,21 @@ class LinkTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unbalanced"):
             build.split_windows('"/MAP:bad')
 
+    @patch("w1a_build.subprocess.run")
+    def test_linker_help_identity(self, run):
+        banner = b"Microsoft (R) Incremental Linker Version 14.52.37025.0"
+        for code in (0, 1100):
+            run.return_value = subprocess.CompletedProcess([], code, banner + b"\r\nUsage: LINK")
+            row = build.linker_identity(self.helper)
+            self.assertEqual(row["linker_help_exit"], code)
+            self.assertEqual(row["linker_version"], banner.decode())
+            self.assertEqual(row["linker"], build.record(self.helper))
+        for code, output in [(1, banner), (1100, b""), (0, b"other Linker"),
+                             (1100, banner + b"\r\nLINK : fatal error LNK1100: bad input")]:
+            run.return_value = subprocess.CompletedProcess([], code, output)
+            with self.assertRaisesRegex(ValueError, "unexpected Microsoft LINK"):
+                build.linker_identity(self.helper)
+
     def test_response_file_and_order(self):
         rsp = self.cwd / "linker args.txt"
         rsp.write_text(subprocess.list2cmdline(self.command), encoding="utf-16")

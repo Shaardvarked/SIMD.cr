@@ -92,7 +92,7 @@ jobs:
           import unittest
           suite = unittest.defaultTestLoader.discover('tools/probes/win64_unwind/tests')
           result = unittest.TextTestRunner(verbosity=2).run(suite)
-          if not result.wasSuccessful() or result.skipped or result.testsRun < 18:
+          if not result.wasSuccessful() or result.skipped or result.testsRun < 19:
               raise SystemExit("Incomplete mapping controls")
           PY
           python3 -I -B -m unittest discover -s tools/elementwise
