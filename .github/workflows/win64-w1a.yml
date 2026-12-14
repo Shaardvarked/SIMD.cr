@@ -1,0 +1,108 @@
+name: W1a Win64 image mapping
+on:
+  push:
+    branches: ['qualification/win64-w1a-20261213']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Native MSVC mapping and strict probes
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - name: Compare all three pairs on one Windows x64 host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing x64 MSVC' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH"
+          Get-Command cl.exe, link.exe, llvm-objdump.exe, clang.exe
+          crystal --version
+          clang --version
+          python -I -B tools/probes/win64_unwind/w1a.py --native "$env:RUNNER_TEMP\w1a"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = Get-Content -Raw "$env:RUNNER_TEMP\w1a\summary.json" | ConvertFrom-Json
+          if ($result.status -ne 'passed' -or !$result.native_requested) { throw 'Missing native pass' }
+          foreach ($mode in 'retention', 'S1', 'M3') {
+            $row = $result.builds.$mode
+            if ($row.status -ne 'native_verified') { throw "Unverified $mode" }
+            $row.native | ConvertTo-Json -Depth 5
+            if ($mode -ne 'M3') {
+              $reject = $result.swapped_maps.$mode
+              if (!$reject.receipt -or !$reject.independent_mapping) { throw "Missing map controls for $mode" }
+            }
+          }
+      - name: Run the original strict native probes
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B tools/elementwise/check_win64_unwind.py "$env:RUNNER_TEMP\strict" --native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve mapping receipts and strict results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: win64-w1a-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/w1a/summary.json
+            ${{ runner.temp }}/w1a/link inputs/*/*.json
+            ${{ runner.temp }}/w1a/link inputs/*/*/*.json
+            ${{ runner.temp }}/w1a/link inputs/*/*/build.log
+            ${{ runner.temp }}/strict/*.json
+
+  linux:
+    name: Linux x86-64 controls and regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - name: Exercise the mapping controls with LLVM
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          if ! (command -v clang && command -v llvm-objdump && command -v lld-link); then
+            sudo apt-get update
+            sudo apt-get install -y clang llvm lld
+          fi
+          clang --version
+          llvm-objdump --version
+          lld-link --version
+          python3 -I -B - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.discover('tools/probes/win64_unwind/tests')
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped or result.testsRun < 18:
+              raise SystemExit("Incomplete mapping controls")
+          PY
+          python3 -I -B -m unittest discover -s tools/elementwise
+          python3 -I -B tools/check_vzeroupper_clobbers.py
+      - name: Run the consumer and distance specs
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          crystal --version
+          crystal build --release --warnings all --error-on-warnings tools/probes/win64_unwind/w1a.cr -o "$RUNNER_TEMP/pilot"
+          SIMD_DISABLE_FEATURES=fma "$RUNNER_TEMP/pilot" --normal 257
+          SIMD_DISABLE_FEATURES=all "$RUNNER_TEMP/pilot" --normal 64 | grep -Fx 'normal 64 Scalar'
+          crystal spec --warnings all --error-on-warnings spec/distances_spec.cr spec/float_distances_spec.cr
