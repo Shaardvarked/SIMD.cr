@@ -507,6 +507,10 @@ jobs:
     # Separate native execution from the Linux-to-COFF codegen/ABI audit.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-2025
+    outputs:
+      artifact: ${{ steps.strict-upload.outputs.artifact-id }}
+      digest: ${{ steps.strict-upload.outputs.artifact-digest }}
+      manifest: ${{ steps.strict-index.outputs.files_sha256 }}
     steps:
       - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
@@ -551,12 +555,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP\strict" --expect strict
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP\strict" --index
+      - name: Index strict receipts
+        id: strict-index
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP\strict" --index >> $env:GITHUB_OUTPUT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
+        id: strict-upload
         if: always()
         with:
-          name: win64-strict-recovery
+          name: win64-strict-recovery-${{ github.run_attempt }}
           if-no-files-found: error
           retention-days: 7
           path: |
@@ -586,6 +598,34 @@ jobs:
           $start = [Array]::IndexOf($specs, 'spec/compiler_avx512_spec.cr')
           if ($start -lt 0) { throw 'spec/compiler_avx512_spec.cr not found in tools/spec-partitions.txt' }
           crystal spec --warnings all --error-on-warnings @($specs[$start..($specs.Length - 1)])
+
+  win64-strict-replay:
+    needs: native-win64
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Reconcile strict receipts with the checked-out source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.native-win64.outputs.artifact }}
+          ZIP_SHA: ${{ needs.native-win64.outputs.digest }}
+          FILE_SHA: ${{ needs.native-win64.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          python -m pip install --only-binary=:all: iced-x86==1.21.0
+          test -n "$ARTIFACT" && test -n "$ZIP_SHA" && test -n "$FILE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > "$RUNNER_TEMP/strict.zip"
+          python -I -B tools/probes/win64_unwind/validate.py "$RUNNER_TEMP/review" --expect strict \
+            --job native-win64 --archive "$RUNNER_TEMP/strict.zip" --digest "$ZIP_SHA" --listing "$FILE_SHA"
 
   native-win-arm64:
     # Windows on Arm. Crystal publishes Windows AArch64 builds (labelled

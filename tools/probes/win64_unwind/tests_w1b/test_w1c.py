@@ -7,15 +7,49 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 HERE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
 import w1c, w1c_frames as frames, w1c_public as public
-from validate import index, unpack, digest, inventory, paired
+from validate import index, unpack, digest, inventory, paired, public_inventory, direct_inventory, execution_binding
 
 
 class Controls(unittest.TestCase):
+    def test_execution_attempt(self):
+        bind=dict(run_id="31",attempt="2",job_id="windows",pair_id="pair",role="commission")
+        item=dict(binding=bind,compiler="crystal")
+        execution_binding(bind,"crystal",item,item)
+        for key in bind:
+            stale=dict(item,binding={**bind,key:"old"})
+            self.assertRaisesRegex(ValueError,"mixed execution",execution_binding,bind,"crystal",item,stale)
+            self.assertRaisesRegex(ValueError,"mixed execution",execution_binding,bind,"crystal",stale,stale)
+
+    def test_independent_inputs(self):
+        schema,_=w1c.requirements("commission")
+        spec=schema["public_cases"]
+        for mask in public.MASKS:
+            public_inventory(spec,public,public.enabled(public.KNOWN,mask))
+        for drop in (lambda row:row[2]==281,lambda row:row[1]==5,lambda row:row[3]==2):
+            reduced=[row for row in public.cases(public.KNOWN) if not drop(row)]
+            with patch.object(public,"cases",return_value=reduced):
+                self.assertRaisesRegex(ValueError,"input inventory",public_inventory,spec,public,public.KNOWN)
+
+    def test_independent_sequences(self):
+        import w1c_abi as abi
+        schema,_=w1c.requirements("commission")
+        spec=schema["direct_abi"]
+        direct_inventory(spec,abi)
+        for remove in ("cosine_parts_f32_avx2","unbalanced_cosine_parts_f32_avx2_part0","fault_fcw"):
+            altered=copy.deepcopy(abi.SEQUENCES)
+            if remove.startswith("cosine"):
+                altered[remove]=altered[remove][:-2]
+            else:
+                del altered[remove]
+            with patch.object(abi,"SEQUENCES",altered):
+                self.assertRaisesRegex(ValueError,"sequence inventory",direct_inventory,spec,abi)
+
     def test_declarations(self):
         manifest,keys=w1c.requirements("strict")
         self.assertEqual(keys,["S1/codegen","S1/adjacent"])

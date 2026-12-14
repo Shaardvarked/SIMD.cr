@@ -23,7 +23,7 @@ end
 
 fun abi_cosine_parts_f32_avx2_part0(a : Float32*, b : Float32*, n : Int32) : Float64
   value = SIMD::X86::Distances.cosine_parts_f32_avx2(a, b, n)[0]
-  asm("" :: : : "volatile")
+  asm("" :::: "volatile")
   value
 end
 
@@ -41,7 +41,7 @@ end
 
 fun abi_cosine_parts_f32_avx2_fma_part0(a : Float32*, b : Float32*, n : Int32) : Float64
   value = SIMD::X86::Distances.cosine_parts_f32_avx2_fma(a, b, n)[0]
-  asm("" :: : : "volatile")
+  asm("" :::: "volatile")
   value
 end
 
@@ -59,7 +59,7 @@ end
 
 fun abi_cosine_parts_f32_avx512_fma_part0(a : Float32*, b : Float32*, n : Int32) : Float64
   value = SIMD::X86::Distances.cosine_parts_f32_avx512_fma(a, b, n)[0]
-  asm("" :: : : "volatile")
+  asm("" :::: "volatile")
   value
 end
 
@@ -77,7 +77,7 @@ end
 
 fun abi_cosine_parts_f64_avx2_part0(a : Float64*, b : Float64*, n : Int32) : Float64
   value = SIMD::X86::Distances.cosine_parts_f64_avx2(a, b, n)[0]
-  asm("" :: : : "volatile")
+  asm("" :::: "volatile")
   value
 end
 
@@ -95,7 +95,7 @@ end
 
 fun abi_cosine_parts_f64_avx2_fma_part0(a : Float64*, b : Float64*, n : Int32) : Float64
   value = SIMD::X86::Distances.cosine_parts_f64_avx2_fma(a, b, n)[0]
-  asm("" :: : : "volatile")
+  asm("" :::: "volatile")
   value
 end
 
@@ -113,7 +113,7 @@ end
 
 fun abi_cosine_parts_f64_avx512_fma_part0(a : Float64*, b : Float64*, n : Int32) : Float64
   value = SIMD::X86::Distances.cosine_parts_f64_avx512_fma(a, b, n)[0]
-  asm("" :: : : "volatile")
+  asm("" :::: "volatile")
   value
 end
 

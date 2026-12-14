@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import w1b
+import w1c
 from w1a_binary import require
 from w1a_build import (HERE, MODES, OPTIONS, TARGET, clean_env, digest, record, write,
                        link_manifest, verify_inputs)
@@ -127,7 +128,7 @@ def check_result(k,value,wanted):
 
 def validate_sample(s,mask,traced,reference,hardware):
     f=enabled(hardware,mask)
-    require(s["header"][:2]==[hardware,s["header"][1]] and s["header"][1]&KNOWN==f and
+    require(len(s["header"])==4 and s["header"][0]==hardware and s["header"][1]&KNOWN==f and
             s["header"][2:]==[int(traced),0],"unexpected CPU, mask, trace or rounding")
     expected=list(cases(f))
     results=s["results"]
@@ -222,13 +223,19 @@ def save(folder,mode,compiler,version):
 
 def review(folder,mode,hardware):
     receipt=json.loads((folder/"inputs.json").read_bytes())
+    link=receipt["link"]
+    require(link["helpers"]==1 and link["options"]==OPTIONS[mode] and
+            (link["crystal_objects"]==1 if mode=="S1" else link["crystal_objects"]>1) and
+            len(receipt["inputs"])==link["crystal_objects"]+1+len(link["responses"])+len(link["library_files"]) and
+            all(re.fullmatch("[0-9a-f]{64}",r["sha256"]) for r in receipt["inputs"]),"public link mode or inputs")
     row=json.loads((folder/"result.json").read_bytes())
     require(receipt["image"]["sha256"]==row["image_sha256"] and row["mode"]==mode and
             row["linked"] and not row["holds"] and row["totals"]["roots"]==17 and
             row["totals"]["kernels"]==26 and digest(folder/"cases.json.gz")==row["seal"],"public link")
     with gzip.open(folder/"cases.json.gz") as src:
         proof=json.load(src)
-    require(proof["image_sha256"]==row["image_sha256"] and set(proof["routes"])==
+    require(proof["image_sha256"]==row["image_sha256"] and
+            {n for n,b in proof["bodies"].items() if b["identity"]}==w1b.expected("distances") and set(proof["routes"])==
             {"probe_"+n for n in ROOTS},"public roots")
     w1b.check_routes("distances",mode,row["compiler"],proof["routes"],proof["bodies"])
     count=0
@@ -273,7 +280,7 @@ def main():
     folder.mkdir(parents=True)
     compiler=shutil.which("crystal")
     version=re.search(r"LLVM: (\d+)",subprocess.check_output([compiler,"--version"],text=True))[1]
-    summary=dict(status="held",modes={},revision=os.getenv("GITHUB_SHA"),run_id=os.getenv("GITHUB_RUN_ID"),
+    summary=dict(status="held",modes={},binding=w1c.binding("commission"),
                  compiler=record(Path(compiler)))
     try:
         for m in LAYOUTS:

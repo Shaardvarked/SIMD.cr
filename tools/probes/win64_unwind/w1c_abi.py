@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import iced_x86 as ix
+import w1c
 from w1a_binary import require
 from w1a_build import (HERE, MODES, OPTIONS, TARGET, clean_env, digest, link_manifest,
                        record, verify_inputs, write)
@@ -505,7 +506,7 @@ def main():
     version = re.search(r"LLVM: (\d+)", banner)[1]
     require(version in ("15", "23"), "unreviewed ABI toolchain")
     summary = dict(native=True, version=version, crystal=banner, compiler=record(crystal), sources=sources(),
-                   revision=os.getenv("GITHUB_SHA"), run_id=os.getenv("GITHUB_RUN_ID"),
+                   binding=w1c.binding("commission"),
                    status="failed", modes={})
     nonces = set()
     try:

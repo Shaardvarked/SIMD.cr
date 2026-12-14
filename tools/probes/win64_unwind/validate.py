@@ -79,6 +79,53 @@ def inventory(summary,role,keys,binding):
                 "held or incorrect row "+k)
 
 
+def public_inventory(spec,public,features):
+    """Build the obligations separately from the driver's request generator."""
+    require({str(k):v for k,v in public.BACKENDS.items()}==spec["backends"] and
+            set(spec["feature_bits"])==set(spec["backends"]),"public tier inventory")
+    backends={int(k) for k,v in spec["feature_bits"].items() if v&features==v}
+    required=set()
+    for k in range(17):
+        sizes=set(spec["examples"])
+        for n in spec["bit_limits" if k<7 else "float_limits"]:
+            sizes.update([n-1,n,n+1,2*n+1])
+        for backend in backends:
+            required.update((k,backend,n,0) for n in sizes)
+            required.add((k,backend,spec["zero_vector"],3))
+            if k>=7:
+                required.add((k,backend,spec["nan"],4))
+    if 3 in backends:
+        required.add((7,3,spec["dot_f32"],1))
+    for tier in backends & ({1,2} if features&512 else {1,2,3}):
+        required.add((7,tier,spec["dot_f32"],2))
+    actual=list(public.cases(features))
+    require(len(actual)==len(required) and set(actual)==required,"public input inventory")
+
+
+def direct_inventory(spec,abi):
+    required={control:[control] for control in spec["control_ids"]}
+    samples=0
+    for kernel in abi.KERNELS:
+        size=next((n for prefix,n in spec["tuple_components"].items() if kernel.startswith(prefix)),1)
+        order=[]
+        for i in range(size):
+            entry="abi_"+kernel+(f"_part{i}" if size>1 else "")
+            repeats=spec["repeat_first"] if size==3 and i==0 else spec["repeat_other"]
+            order.extend([entry]*repeats)
+        required[kernel]=order
+        samples+=len(order)
+        if size==3:
+            name="unbalanced_"+kernel+"_part0"
+            required[name]=[name]
+    require(required==abi.SEQUENCES and samples==spec["full_samples"] and
+            set(spec["control_ids"])==set(abi.CONTROLS),"direct sequence inventory")
+
+
+def execution_binding(bind,compiler,direct,calls):
+    require(direct["binding"]==calls["binding"]==bind and
+            direct["compiler"]==calls["compiler"]==compiler,"mixed execution run")
+
+
 def strict(folder,role,job=None):
     schema,keys=w1c.requirements(role)
     bind=w1c.binding(role,job)
@@ -124,21 +171,27 @@ def strict(folder,role,job=None):
         import w1c_abi as abi
         import w1c_public as public
         spec=schema["direct_abi"]
+        direct_inventory(spec,abi)
         require(list(abi.LAYOUTS)==list(public.LAYOUTS)==schema["execution_modes"] and
                 list(public.MASKS)==schema["public_masks"] and len(abi.KERNELS)==spec["targets"] and
                 len(abi.CONTROLS)==spec["controls"] and
-                sum(n.startswith("unbalanced_") for n in abi.ENTRIES)==spec["guards"] and
-                all(seq.count(seq[0])==spec["repeat_first"] for n,seq in abi.SEQUENCES.items()
-                    if n.startswith("cosine_parts")),"unreviewed execution inventory")
+                sum(n.startswith("unbalanced_") for n in abi.ENTRIES)==spec["guards"],"unreviewed execution inventory")
         direct=abi.verify(folder/"abi")
         calls=public.verify(folder/"public")
-        require(direct["revision"]==calls["revision"]==bind["source_sha"] and
-                direct["run_id"]==calls["run_id"]==bind["run_id"] and
-                direct["compiler"]==calls["compiler"]==summary["compiler"],"mixed execution run")
+        execution_binding(bind,summary["compiler"],direct,calls)
         expected.update(("abi/summary.json","public/summary.json"))
         for mode in schema["execution_modes"]:
             d=direct["modes"][mode]
             p=calls["modes"][mode]
+            for mask in schema["public_masks"]:
+                public_inventory(schema["public_cases"],public,public.enabled(p["hardware"],mask))
+            require(d["features"]&7==7 and all("avx512" in n for n in d["held"]),
+                    "commission needs AVX2, FMA and POPCNT execution")
+            required_calls=[abi.SEQUENCES[n] for n in abi.KERNELS if n not in d["held"]]
+            required_controls=set(spec["control_ids"])|{
+                "unbalanced_"+n+"_part0" for n in abi.KERNELS if n.startswith("cosine_parts") and n not in d["held"]}
+            require(set(d["controls"])==required_controls and d["samples"]==sum(map(len,required_calls)) and
+                    d["executed"]==sum(len(set(seq)) for seq in required_calls),"missing supported ABI calls")
             require(d["entries"]==spec["entries"] and set(abi.CONTROLS)<=d["controls"].keys()
                     and d["targets"]+len(d["held"])==spec["targets"],"missing ABI elements")
             require(abi.capabilities(d["machine"])==sum(1<<i for i,bit in
@@ -146,6 +199,10 @@ def strict(folder,role,job=None):
                     if p["hardware"]&bit),"CPU exposure differs across harnesses")
             for component in ("abi","public"):
                 inp=read(folder/component/mode/"inputs.json")
+                cmd=inp["commands"][-1]
+                require(cmd[1]=="build" and PureWindowsPath(cmd[2]).name==f"w1c_{component}.cr" and
+                        cmd[3:cmd.index("--link-flags")]==["--verbose",*w1b.MODES[mode]],
+                        "changed execution build")
                 require(inp["link"]["linker"]["sha256"]==read(folder/mode/"codegen/inputs.json")["link"]["linker"]["sha256"]
                         and PureWindowsPath(inp["commands"][-1][0])==PureWindowsPath(summary["compiler"]["path"]),
                         "mixed execution toolchain")

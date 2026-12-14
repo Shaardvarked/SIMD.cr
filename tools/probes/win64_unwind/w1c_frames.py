@@ -116,20 +116,24 @@ def prepare(directory, receipt, report, gate, control):
             include(info,image.read(info,4+4*((header[2]+1)//2)),False)
             include(pdata,image.read(pdata,12),False)
             loc["pdata"]=pdata
-        for _,kind,_,rva in loc["references"]:
+        for _,kind,name,rva in loc["references"]:
             if kind.startswith("constant"):
                 size=int(kind[8:])
-                # Absolute pointers are loader-relocated. For a relocated
-                # mask pointer, the pointee was checked by Linked.data_ref.
-                if not any(ref[3]==rva and ref[2].endswith("::COUNT_TAIL_MASK")
-                           for ref in loc["references"]):
+                if name.endswith("::COUNT_TAIL_MASK"):
+                    # Compare the loader-relocated pointer relative to the module.
+                    require(size==8,"invalid mask reference")
+                    target=int.from_bytes(image.read(rva,size),"little")-image.base
+                    include(rva,struct.pack("<Q",target),2)
+                    lanes=32 if "AVX2" in name else 16
+                    include(target,image.read(target,13+2*lanes),False)
+                else:
                     include(rva,image.read(rva,size),False)
     # Table contents are immutable image data too.
     for b in report["bodies"].values():
         loc=b["linked"]
         tables=sorted(b["targets"].items(), key=lambda x:int(x[0]))
         targets=[r[3] for r in loc["references"] if r[1]=="dispatch"]
-        for (_,entries),rva in zip(tables,targets):
+        for (_,entries),rva in zip(tables,targets,strict=True):
             include(rva,image.read(rva,len(entries)*4),False)
     report["fixtures"]=fixtures
     report["startup"]=gate

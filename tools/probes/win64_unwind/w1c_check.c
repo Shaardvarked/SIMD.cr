@@ -131,7 +131,15 @@ static int run(int controls) {
         nt->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR64_MAGIC) return 12;
     for (unsigned j=0;j<ranges;++j) {
         uint32_t r[3];
-        if (!read_exact(r,sizeof r) || r[0]>1 || !contains(r[1],r[2],r[0])) return 13;
+        if (!read_exact(r,sizeof r) || r[0]>2 || !contains(r[1],r[2],r[0]==1)) return 13;
+        if (r[0]==2) {
+            uint64_t target, address;
+            if (r[2]!=sizeof target || !read_exact(&target,sizeof target) ||
+                target>=nt->OptionalHeader.SizeOfImage) return 13;
+            memcpy(&address,base+r[1],sizeof address);
+            if (address!=(uintptr_t)(base+target)) return 14;
+            continue;
+        }
         for (unsigned k=0;k<r[2];) {
             unsigned char buffer[1024];
             unsigned len=r[2]-k>sizeof buffer?sizeof buffer:r[2]-k;

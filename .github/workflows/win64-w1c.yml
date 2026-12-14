@@ -73,6 +73,16 @@ jobs:
           crystal --version
           python -I -B tools/probes/win64_unwind/w1c_public.py "$env:RUNNER_TEMP\frames\public"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check all distance overloads and unequal lengths in release mode
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = crystal env CRYSTAL_PATH
+          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
+          crystal spec --release --no-debug --warnings all --error-on-warnings spec/distances_spec.cr spec/float_distances_spec.cr
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate exact case sets
         shell: pwsh
         run: |
