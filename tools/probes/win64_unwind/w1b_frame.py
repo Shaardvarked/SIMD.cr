@@ -112,7 +112,7 @@ def stack_access(i, regs):
     base, index = full(i.memory_base), full(i.memory_index)
     if base not in regs and index not in regs:
         return None
-    require(base in regs and not i.memory_index and i.memory_base == base,
+    require(regs.get(base) is not None and not i.memory_index and i.memory_base == base,
             f"unbounded stack alias at {i.ip:#x}: {i}")
     return regs[base] + signed(i.memory_displacement)
 
@@ -130,25 +130,48 @@ def registers(i, aliases, spills, addr, changed, write, size):
     # Track pointer copies through full-width moves and local slots.
     dst = i.op0_register
     result = None
+    uncertain = False
+    partial = full(dst) in aliases and full(dst) in changed and ix.RegisterExt.size(dst) < 4
+    for k in range(i.op_count):
+        if i.op_kind(k) != K.REGISTER or full(i.op_register(k)) not in aliases:
+            continue
+        if k == 0 and full(dst) in changed and INFO.info(i).op0_access == ix.OpAccess.WRITE:
+            continue
+        if i.mnemonic == M.XOR and dst == i.op1_register:
+            continue
+        if aliases[full(i.op_register(k))] is None and ix.RegisterExt.size(i.op_register(k)) < 4:
+            continue
+        if i.mnemonic == M.MOV and k == 1 and ix.RegisterExt.size(i.op_register(k)) == 8:
+            uncertain = aliases[full(i.op_register(k))] is None
+            continue
+        require(aliases[full(i.op_register(k))] is not None, f"use of partially clobbered alias {i}")
+        require((i.mnemonic == M.MOV and k == 1) or i.mnemonic in (M.CMP, M.TEST)
+                or (i.mnemonic in (M.ADD, M.SUB) and k == 0 and dst in aliases and
+                    K.IMMEDIATE8 <= i.op1_kind <= K.IMMEDIATE32TO64),
+                f"unsupported stack alias operation at {i.ip:#x}: {i}")
     if i.mnemonic == M.LEA and addr is not None:
         require(ix.RegisterExt.size(dst) == 8, "truncated stack pointer alias")
         result = addr
     elif i.mnemonic == M.MOV:
-        if i.op1_kind == K.REGISTER and full(i.op1_register) in aliases:
+        if i.op1_kind == K.REGISTER and aliases.get(full(i.op1_register)) is not None:
             require(ix.RegisterExt.size(i.op1_register) == 8, "partial stack pointer copy")
             result = aliases[i.op1_register]
         elif i.op1_kind == K.MEMORY and addr in spills:
             require(size == 8, "truncated spilled stack alias")
             result = spills[addr]
+            uncertain = result is None
     elif i.mnemonic in (M.ADD, M.SUB) and dst in aliases and K.IMMEDIATE8 <= i.op1_kind <= K.IMMEDIATE32TO64:
         result = aliases[dst] + signed(i.immediate(1)) * (1 if i.mnemonic == M.ADD else -1)
     if write and addr is not None:
         for slot in list(spills):
             if overlaps(addr, size, slot, 8):
+                require(addr <= slot and slot + 8 <= addr + size, "partial stack alias overwrite")
                 del spills[slot]
     for reg in changed:
         aliases.pop(reg, None)
-    if result is not None:
+    if partial:
+        aliases[full(dst)] = None
+    if result is not None or uncertain:
         if i.op0_kind == K.REGISTER:
             aliases[dst] = result
         else:
@@ -207,6 +230,7 @@ def analyze(g, index, *, calls=None):
     states = defaultdict(set)
     queue = deque([(g.start, State())])
     cases, bad, issues = [], {}, set()
+    successors = []
     escaped = set()
     while queue:
         pc, state = queue.popleft()
@@ -221,6 +245,9 @@ def analyze(g, index, *, calls=None):
         pro = pc < end
         changed = writes(i)
         step = i.mnemonic
+        if ix.CpuidFeature.FPU in i.cpuid_features():
+            require((step in (M.FLD, M.FSTP) and i.op0_kind == K.MEMORY) or
+                    (step == M.FSTP and i.op0_register == R.ST0), "unsupported x87 operation")
         post = pc in g.calls
         wrong = outcomes(g, frame, state, pc)
         if wrong:
@@ -306,10 +333,13 @@ def analyze(g, index, *, calls=None):
             registers(i, aliases, spills, address, changed, write, size)
         aliases.pop(R.RSP, None)
         new = State(depth, dirty, pack(aliases), pack(spills), fp)
+        dests = [(target,new) for target in g.edges[pc]]
+        successors.append(None if post else dests)
         if post:
+            successors.append(dests)
             post_wrong = outcomes(g, frame, new, i.next_ip, pc)
             cases.append((i.next_ip, new, 'noreturn' if pc in g.noreturn else 'post_call', post_wrong, extent, state))
         for target in g.edges[pc]:
             queue.append((target, new))
     require(len(states) == len(g.reached), "incomplete state walk")
-    return dict(cases=cases, bad=bad, issues=sorted(issues), frame=frame, escaped=escaped)
+    return dict(cases=cases, successors=successors, bad=bad, issues=sorted(issues), frame=frame, escaped=escaped)

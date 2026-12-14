@@ -23,6 +23,18 @@ def inspect(code=CODE, frame=FRAME, tails=None):
 
 
 class UnwindTest(unittest.TestCase):
+    def test_static_matrix_is_an_explicit_separate_invocation(self):
+        from unittest.mock import Mock, patch
+        from check_win64_unwind import main
+        matrix = Mock()
+        matrix.main.return_value = 1
+        with patch.dict(sys.modules, {"w1b":matrix}), patch.object(sys, "path", list(sys.path)), \
+                patch.object(sys, "argv", ["checker","--static-matrix","--native","out"]):
+            with self.assertRaises(SystemExit) as stop:
+                main()
+        self.assertEqual(stop.exception.code,1)
+        matrix.main.assert_called_once_with(["--native","out"])
+
     def test_stack_and_registers(self):
         actual = inspect()
         self.assertEqual(actual["saves"], {"rsi": 8, "xmm6": 24})

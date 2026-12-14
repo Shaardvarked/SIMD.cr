@@ -1,5 +1,6 @@
 """Positive fixtures paired with failures at the graph, frame and case layers."""
 from pathlib import Path
+import json
 import struct
 import sys
 import unittest
@@ -9,7 +10,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from w1a_binary import READ, EXECUTE, Section, Symbol
 from w1b_graph import Graph, catalog
 from w1b_frame import analyze, call_region, check_access, Frame
-from w1b_calls import Calls
+from w1b_calls import Calls, incoming
+from w1b_image import Linked
+from w1b_receipts import check_graph, verify_matrix
 from w1b import root_set, seal
 
 
@@ -84,6 +87,35 @@ class GraphTests(unittest.TestCase):
         self.assertRaisesRegex(ValueError,"unexplained bytes",body,"c3 31c0 c3")
         self.assertRaisesRegex(ValueError,"unknown successor",body,"7501")
 
+    def test_table_needs_full_index(self):
+        g = table()
+        # A comparison of ECX alone says nothing about bits 32..63.
+        g.section.data = bytes.fromhex("89d2") + g.section.data[2:]
+        self.assertRaisesRegex(ValueError,"invalid table size",Graph,g.sym)
+
+    def test_effective_address_includes_trailing_immediate(self):
+        from unittest.mock import Mock
+        g = body("f605 ffffffff 01 c3")  # test byte ptr [rip],1 before relocation
+        g.section.relocs[2] = (4,Symbol("features",None,0,2,False))
+        g = Graph(g.sym)
+        linked = Linked.__new__(Linked)
+        linked.address = lambda _: 0x1000
+        linked.image = Mock(frames={})
+        linked.image.read.return_value = bytes.fromhex("f605 20000000 01 c3")
+        linked.seen = {}
+        linked.data_ref = Mock(return_value=(1,True))
+        result = linked.verify(g,Frame(g))
+        self.assertEqual(linked.data_ref.call_args.args[2:],(0,0x1027))
+        self.assertEqual(result["references"][0][-1],0x1027)
+
+    def test_forwarded_helper(self):
+        first = "*Slice(Int32)#first"
+        last = "*Pointer(Int32)#read"
+        calls = Calls({first:body("e900000000",reloc={0:last},name=first).sym,
+                       last:body("c3",name=last).sym})
+        calls.checked[first] = "reviewed"
+        self.assertEqual(set(calls.forwarded()),{first,last})
+
     def test_roots(self):
         for probe,count in (("codegen",176),("distances",17),("adjacent",14)):
             from w1b_calls import contracts
@@ -131,7 +163,22 @@ class FrameTests(unittest.TestCase):
         check_access(frame,40,-40,16,"helper")
         self.assertRaisesRegex(ValueError,"save overwrite",check_access,frame,40,-40,17,"helper")
 
+    def test_partial_alias(self):
+        analyze(body(START+"4889e0 b001 31c0"+END,SAVE),{})
+        for bad in ("4889e0 b001 8908", "4889e0 4801c8 8908"):
+            self.assertRaisesRegex(ValueError,"stack alias",analyze,body(START+bad+END,SAVE),{})
+
+    def test_incoming_stack_copy(self):
+        for helper in ("4889442428 c3", "4989e3 49894328 c3"):
+            g = body(helper,name="helper")
+            self.assertEqual(incoming(g),40)
+            caller = body("4883ec38 48895c2420 e800000000 488b5c2420 4883c438 c3",
+                          "01090300 09340400 04620000", {9:"helper"})
+            self.assertRaisesRegex(ValueError,"live rbx save",analyze,caller,{},calls=Calls({"helper":g.sym}))
+        self.assertEqual(incoming(body("4989e3 49894320 c3")),32)
+
     def test_x87(self):
+        self.assertRaisesRegex(ValueError,"unsupported x87",analyze,body("d9e8 c3"),{})
         self.assertFalse(analyze(body(START+"dd01 dd5c2408"+END,SAVE),{})["bad"])
         self.assertRaisesRegex(ValueError,"save overwrite",analyze,
                                body(START+"dd01 dd5c2410"+END,SAVE),{})
@@ -184,3 +231,21 @@ class FrameTests(unittest.TestCase):
         result = analyze(g,{})
         result["cases"] *= 2
         self.assertRaisesRegex(ValueError,"duplicate case",seal,g,result,0)
+
+    def test_case_graph(self):
+        g = body(CALL+RET,ALLOC,{4:"normal"})
+        b = dict(linked=None,start=0,end=g.end,call_lengths={4:5},calls=g.calls,
+                 exits=list(g.exits),noreturn=[],depth=40,saves={},**seal(g,analyze(g,{}),0))
+        def fresh():
+            return json.loads(json.dumps(b))
+        self.assertEqual(check_graph(fresh()),(set(),1,4))
+        for mutate in (lambda x:x["cases"].pop(),lambda x:x["cases"].append(x["cases"][-1]),
+                       lambda x:x["cases"][2].__setitem__(0,8),
+                       lambda x:x["cases"][2].__setitem__(1,"instruction"),
+                       lambda x:x["states"][0].__setitem__(0,8),
+                       lambda x:x["successors"][1].clear()):
+            copy = fresh()
+            mutate(copy)
+            self.assertRaises(ValueError,check_graph,copy)
+        self.assertRaisesRegex(ValueError,"incomplete matrix",verify_matrix,Path("."),
+                               {"errors":{},"rows":{}},["S1"],["distances"])

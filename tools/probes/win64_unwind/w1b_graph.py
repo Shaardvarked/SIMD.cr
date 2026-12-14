@@ -96,6 +96,7 @@ class Graph:
                 require(lea.mnemonic == M.LEA and lea.is_ip_rel_memory_operand
                         and load.mnemonic == M.MOVSXD and load.memory_base == lea.op0_register
                         and load.memory_index_scale == 4 and load.memory_index != R.NONE
+                        and ix.RegisterExt.size(load.memory_index) == ix.RegisterExt.size(lea.op0_register) == 8
                         and not load.memory_displacement and ix.MemorySizeExt.size(load.memory_size) == 4
                         and add.mnemonic == M.ADD and add.op1_register == lea.op0_register
                         and jump.op0_register == add.op0_register == load.op0_register != R.NONE
@@ -199,10 +200,20 @@ class Graph:
             if self.tables:
                 for reg in writes(op) | (VOLATILE if pc in self.calls else set()):
                     facts.pop(reg, None)
+                    facts.pop(-reg, None)
+                # A comparison of ECX does not constrain the high half
+                # of RCX. Track architectural zero-extension separately.
+                if (op.op0_kind == K.REGISTER and R.EAX <= op.op0_register <= R.R15D and
+                        full(op.op0_register) in writes(op) and op.mnemonic in
+                        (M.MOV, M.MOVZX, M.LEA, M.ADD, M.SUB, M.DEC, M.INC, M.AND, M.XOR)):
+                    facts[-full(op.op0_register)] = True
                 if op.mnemonic in (M.MOV, M.MOVZX, M.MOVSXD) and op.op1_kind == K.REGISTER:
                     src = full(op.op1_register)
-                    if src in entry[pc] and op.op0_kind == K.REGISTER:
-                        facts[full(op.op0_register)] = entry[pc][src]
+                    if (src in entry[pc] and op.op0_kind == K.REGISTER and
+                            ix.RegisterExt.size(op.op0_register) >= 4 and ix.RegisterExt.size(op.op1_register) >= 4):
+                        bound = entry[pc][src]
+                        if bound > 0 or ix.RegisterExt.size(op.op1_register) == 4:
+                            facts[full(op.op0_register)] = abs(bound)
             for dest in self.edges[pc]:
                 require(dest in self.ins and dest != pc, f"unknown successor at {pc:#x} to {dest:#x}")
                 branch = op.flow_control in BRANCH and dest == op.near_branch_target
@@ -218,7 +229,12 @@ class Graph:
                     cmp = prev.get(pc)
                     if cmp and cmp.mnemonic == M.CMP and cmp.op0_kind == K.REGISTER and K.IMMEDIATE8 <= cmp.op1_kind <= K.IMMEDIATE32TO64:
                         require(pc not in direct, "branch bypasses table comparison")
-                        out = {**facts, full(cmp.op0_register): cmp.immediate(1) + 1}
+                        reg = full(cmp.op0_register)
+                        size = ix.RegisterExt.size(cmp.op0_register)
+                        if size < 4:
+                            raise ValueError("narrow dispatch comparison")
+                        bound = cmp.immediate(1) + 1
+                        out = {**facts, reg: bound if size == 8 or facts.get(-reg) else -bound}
                         copy = prev.get(cmp.ip)
                         if (copy and copy.mnemonic == M.MOV and copy.op1_register == cmp.op0_register
                                 and copy.op0_kind == K.REGISTER and cmp.ip not in direct):

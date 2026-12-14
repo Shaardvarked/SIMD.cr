@@ -8,8 +8,8 @@ import iced_x86 as ix
 from iced_x86 import Mnemonic as M, Register as R
 
 from w1a_binary import require
-from w1b_graph import Graph, INFO, signed, full, writes, decode
-from w1b_frame import Frame, check_access, ARGS, MOVES
+from w1b_graph import Graph, INFO, VOLATILE, signed, full, writes, decode
+from w1b_frame import Frame, check_access, pack, registers, stack_access
 
 
 @lru_cache(maxsize=1)
@@ -55,7 +55,7 @@ def reduction(g, frame, ins, aliases):
     return base
 
 
-def reads_argument(g, register, calls, visited=()):
+def reads_argument(g, register, calls, visited=(), pointer_only=False):
     # An old stack pointer may still be present in an unused argument
     # register. Check every entry path up to its first overwrite.
     work, seen = [g.start], set()
@@ -65,17 +65,19 @@ def reads_argument(g, register, calls, visited=()):
             continue
         seen.add(pc)
         i = g.ins[pc]
-        if any(full(r.register) == register and r.access != ix.OpAccess.WRITE
+        if any(full(r.register) == register and r.access != ix.OpAccess.WRITE and
+               (not pointer_only or ix.RegisterExt.size(r.register) == 8)
                for r in INFO.info(i).used_registers()):
             return True
         if pc in g.calls or pc in g.tails:
             dest = g.calls.get(pc) or g.tails[pc]
             if dest not in calls.index or dest in visited or len(visited) >= 8:
                 return True
-            if reads_argument(calls.body(dest), register, calls, (*visited, g.name)):
+            if reads_argument(calls.body(dest), register, calls, (*visited, g.name), pointer_only):
                 return True
             continue
-        if register not in writes(i):
+        if register not in writes(i) or (pointer_only and full(i.op0_register) == register and
+                                        ix.RegisterExt.size(i.op0_register) < 4):
             work.extend(g.edges[pc])
     return False
 
@@ -85,15 +87,42 @@ def incoming(g):
     # at the callee. Count the full final eight-byte slot, even for a byte.
     frame = Frame(g)
     extent = 32
-    for i in g.reached:
-        if i.mnemonic == M.LEA or i.memory_base not in (R.RSP, frame.fp):
+    # Use the callee's own entry RSP. At a merge keep distinct copies
+    # and local spills until an instruction actually kills them.
+    aliases = {R.RSP: -frame.depth}
+    if frame.fp:
+        aliases[frame.fp] = frame.base - frame.depth
+    work = [(g.start+frame.prologue,pack(aliases),())]
+    seen = set()
+    while work:
+        key = work.pop()
+        if key in seen:
             continue
-        coord = signed(i.memory_displacement) - frame.depth
-        if i.memory_base == frame.fp:
-            coord += frame.base
-        if coord >= 40:
-            require(not i.memory_index, "unbounded incoming stack argument")
-            extent = max(extent, (coord - 8 + ix.MemorySizeExt.size(i.memory_size) + 7) & ~7)
+        seen.add(key)
+        require(len(seen) < 256 * len(g.reached), "unbounded argument walk")
+        pc, regs, slots = key
+        regs, slots = dict(regs), dict(slots)
+        i = g.ins[pc]
+        if pc in g.calls:
+            for reg in VOLATILE:
+                regs.pop(reg, None)
+        elif pc not in g.exits and R.RSP not in writes(i):
+            coord = None
+            write = False
+            size = ix.MemorySizeExt.size(i.memory_size)
+            if any(i.op_kind(k) == ix.OpKind.MEMORY for k in range(i.op_count)):
+                if i.memory_index and i.memory_base in regs:
+                    coord = reduction(g, frame, i, regs)
+                else:
+                    coord = stack_access(i, regs)
+                if coord is not None and i.mnemonic != M.LEA:
+                    require(size, "unknown incoming access width")
+                    write = any(ix.OpAccess.WRITE <= m.access <= ix.OpAccess.READ_COND_WRITE
+                                for m in INFO.info(i).used_memory())
+                    if coord + size > 40:
+                        extent = max(extent, (coord - 8 + size + 7) & ~7)
+            registers(i, regs, slots, coord, writes(i), write, size)
+        work.extend((dest,pack(regs),pack(slots)) for dest in g.edges[pc])
     return extent
 
 
@@ -112,6 +141,24 @@ class Calls:
             require(name in self.index, "unknown helper " + name)
             self.cache[name] = Graph(self.index[name])
         return self.cache[name]
+
+    def forwarded(self):
+        # Include transitive receiver operations, not the entire Crystal
+        # runtime behind exceptions and allocation. No-return paths end
+        # the receiver's lifetime. Memory intrinsics are ABI boundaries.
+        work = list(self.checked)
+        covered = {}
+        while work:
+            name = work.pop()
+            if name in covered:
+                continue
+            g = self.body(name)
+            covered[name] = fingerprint(g)
+            for target in (*g.calls.values(), *g.tails.values()):
+                if (target.startswith(("*Slice(", "*Pointer(", "*StaticArray("))
+                        and not target.endswith(":NoReturn")):
+                    work.append(target)
+        return covered
 
     def result(self, name):
         if name not in self.x87:
@@ -156,9 +203,10 @@ class Calls:
             size = 128
         else:
             helper = self.body(name)
-            if (name,reg) not in self.reads:
-                self.reads[name,reg] = reads_argument(helper, reg, self)
-            if not self.reads[name,reg]:
+            key = (name,reg,addr is None)
+            if key not in self.reads:
+                self.reads[key] = reads_argument(helper, reg, self, pointer_only=addr is None)
+            if not self.reads[key]:
                 return
             # Only accept the reviewed, non-escaping helper implementations.
             # Bound the full receiver, including forwarding via static-array
@@ -180,6 +228,7 @@ class Calls:
                 raise ValueError(f"unbounded escape to {name} via {reg} from {g.name}")
             if name not in self.checked:
                 self.checked[name] = bound(helper, kind)
+        require(addr is not None, "partial stack alias passed to " + name)
         check_access(frame, depth, addr, size, "forwarded to " + name)
         require(-depth+self.extent(g,pc) <= addr and addr+size <= 0, f"helper overlaps call area {name}")
         self.bounds[g.name,pc,reg] = (addr, size)

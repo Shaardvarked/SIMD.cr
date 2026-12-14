@@ -18,10 +18,11 @@ import iced_x86 as ix
 from w1a_binary import EXECUTE, require
 from w1a_build import clean_env, digest, link_manifest, record, verify_inputs, write, HERE, TARGET
 from w1b_calls import Calls, contracts
-from w1b_frame import analyze, LABEL
+from w1b_frame import analyze, Frame, LABEL
 from w1b_graph import Graph, catalog, decode, wide, ROOT_PREFIX
 from w1b_identity import expected, identity, verify_inventory
 from w1b_image import Linked
+from w1b_receipts import verify_matrix
 
 MODES = {"S1": ["--release", "--no-debug"], "S2": ["--release"],
          "S3": ["--release", "--debug"], "S4": ["-O0", "--single-module", "--debug"],
@@ -184,7 +185,13 @@ def seal(g, model, start):
         parent = states[state_key(origin)] if origin is not None else None
         rows.append((start + pc-g.start, kind, state, parent, extent, wrong))
     require(len({r[:4] for r in rows})==len(rows), "duplicate case key")
-    return dict(states=list(states), cases=rows)
+    # A case plus the path through this state graph determines the
+    # originating edge and all reachable exits without unrolling loops.
+    indices = {(pc,s):j for j,(pc,s,k,*_) in enumerate(model["cases"]) if k=="instruction"}
+    edges = [[j+1] if dst is None else [indices[pair] for pair in dst]
+             for j,dst in enumerate(model["successors"])]
+    require(len(edges)==len(rows), "missing case successors")
+    return dict(states=list(states), cases=rows, successors=edges)
 
 
 def inspect(paths, probe, mode, version, *, image=None, mapfile=None, frozen=False):
@@ -211,6 +218,7 @@ def inspect(paths, probe, mode, version, *, image=None, mapfile=None, frozen=Fal
             bodies[name] = dict(object=g.section.path.name, section=g.section.index, storage=g.sym.storage,
                 start=g.start, end=g.end, linked=placement, identity=data, frame=frame.info,
                 saves={LABEL[r]:slot for r,slot in frame.saves.items()}, depth=frame.depth,
+                code_end=g.code_end, call_lengths={pc:g.ins[pc].len for pc in g.calls},
                 padding=g.padding, exits=sorted(g.exits), calls=g.calls, noreturn=sorted(g.noreturn),
                 tails=g.tails, targets={pc:list(t.targets) for pc,t in g.tables.items()},
                 wide=[i.ip-g.start for i in g.reached if wide(i)], **cases)
@@ -219,16 +227,29 @@ def inspect(paths, probe, mode, version, *, image=None, mapfile=None, frozen=Fal
                 raise ValueError(f"{name}: {e}") from e
             holds[name] = str(e)
     check_routes(probe, mode, version, routes, bodies, frozen=frozen)
+    # Every body consulted for a pointer contract, argument extent or
+    # forwarded read participates in the link proof, even outside SIMD.
+    forwarded = calls.forwarded()
+    if mode in MODES and not frozen:
+        fingerprint = hashlib.sha256(json.dumps(forwarded,sort_keys=True).encode()).hexdigest()
+        require(fingerprint == contracts()["forwarded"]["/".join((version,mode,probe))],
+                "unexpected forwarded helper code " + fingerprint)
+    helpers = {}
+    for name in sorted(calls.cache.keys() - scope.keys()):
+        g = calls.cache[name]
+        helpers[name] = dict(object=g.section.path.name, section=g.section.index, start=g.start, end=g.end,
+                             linked=linked.verify(g,Frame(g)) if linked else None)
     if mode in MODES:
         require(not holds and summary["kernels"]==len(kernels) and summary["roots"]==len(roots),
                 "incomplete mandatory coverage")
         require(summary["post_calls"]>=summary["calls"], "missing post-call cases")
         require(probe=="distances" or not defects, "strict probe regression")
     return dict(probe=probe, mode=mode, compiler=version, objects=len(paths),
+                prediction_reason="Unrecognized epilog applies the full unwind record after stack release",
                 image_sha256=digest(image) if image else None, totals=dict(summary),
                 routes=routes, defects=defects, holds=holds, external_wide=other,
                 helper_bounds=[[n,pc,reg,*extent] for (n,pc,reg),extent in sorted(calls.bounds.items())],
-                helper_contracts=calls.checked, bodies=bodies)
+                helper_contracts=forwarded, helpers=helpers, bodies=bodies)
 
 
 def emit(folder, report):
@@ -236,7 +257,8 @@ def emit(folder, report):
     target = folder/"cases.json.gz"
     with gzip.GzipFile(str(target), "wb", compresslevel=5, mtime=0) as out:
         out.write(json.dumps(report, separators=(",",":"),sort_keys=True).encode())
-    row = {k:v for k,v in report.items() if k not in ("bodies","routes","helper_bounds","helper_contracts")}
+    row = {k:v for k,v in report.items() if k not in ("bodies","helpers","routes","helper_bounds","helper_contracts")}
+    row["helpers"] = len(report["helpers"])
     row["seal"] = digest(target)
     row["bounds"] = len(report["helper_bounds"])
     row["linked"] = report["image_sha256"] is not None
@@ -260,6 +282,9 @@ def main(argv=None):
     major = re.search(r"LLVM: (\d+)",version)[1]
     modes = {**MODES,**(CHALLENGES if args.challenges else {})}
     summary = dict(status="held", host=platform.platform(), native=args.native,
+                   revision=os.getenv("GITHUB_SHA"), run_id=os.getenv("GITHUB_RUN_ID"),
+                   sources={p.name:digest(p) for pattern in ("w1*.py","w1b*.json","w1b*.cr","distances.cr")
+                            for p in sorted(HERE.glob(pattern))},
                    crystal=version, compiler=record(Path(crystal)), iced=importlib.metadata.version("iced-x86"),
                    rows={}, errors={})
     for mode in modes:
@@ -281,6 +306,7 @@ def main(argv=None):
                 print(key, "HELD", str(err)[:800],flush=True)
             write(dest/"summary.json", summary)
     if not summary["errors"] and len(summary["rows"])==len(modes)*len(PROBES):
+        summary["verified"] = verify_matrix(dest, summary, modes, PROBES)
         summary["status"]="static_complete"
     write(dest/"summary.json",summary)
     return int(summary["status"]!="static_complete")

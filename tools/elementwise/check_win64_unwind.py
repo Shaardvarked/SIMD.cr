@@ -3,6 +3,8 @@
 This is a checker for the assembly shapes emitted by these probes. Reject
 unknown frames and transfers instead of silently dropping their coverage.
 Native mode additionally asks the Windows unwinder about the linked image.
+Use --static-matrix as the first argument for the separate W1b analysis.
+That mode builds all three probes and makes predictions only.
 """
 import argparse
 from collections import Counter
@@ -187,6 +189,10 @@ def inspect(probe, obj):
 
 
 def main():
+    if sys.argv[1:2] == ["--static-matrix"]:
+        sys.path.insert(0, str(NATIVE))
+        from w1b import main as static_matrix
+        raise SystemExit(static_matrix(sys.argv[2:]))
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("out", type=Path)
     p.add_argument("--native", action="store_true")

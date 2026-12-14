@@ -105,15 +105,17 @@ class Linked:
         for pc, (field, ref) in g.relocations.items():
             op = g.ins[pc]
             pos = field - g.start
-            addend = i32(g.raw, pos)
-            target = start + pos + 4 + i32(raw, pos)
+            # COFF REL32 is relative to the end of the field. The CPU
+            # uses the next instruction, including any trailing immediate.
+            addend = i32(g.raw, pos) + op.next_ip - (field + 4)
+            target = base + op.next_ip + i32(raw, pos)
             normalized[pos:pos+4] = g.raw[pos:pos+4]
             name = decode(ref.name)
             if pc in g.calls or pc in g.tails:
                 if name in self.index:
                     expected = self.address(self.index[name])
                 else:
-                    require(name in ("memcpy", "memset", "memmove"), "unknown external call " + name)
+                    require(name in ("memcpy", "memset", "memmove", "GC_malloc", "GC_malloc_atomic"), "unknown external call " + name)
                     expected = self.public.public_row(ref.name)[0]
                 require(target == expected and not start <= target < end,
                         "redirected or internal external transfer " + name)

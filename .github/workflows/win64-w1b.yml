@@ -36,7 +36,7 @@ jobs:
           $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH"
           Get-Command cl.exe, link.exe, llvm-objdump.exe, clang.exe
           crystal --version
-          python -I -B tools/probes/win64_unwind/w1b.py --native "$env:RUNNER_TEMP\w1b"
+          python -I -B tools/elementwise/check_win64_unwind.py --static-matrix --native "$env:RUNNER_TEMP\w1b"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $result = Get-Content -Raw "$env:RUNNER_TEMP\w1b\summary.json" | ConvertFrom-Json -AsHashtable
           if ($result.status -ne 'static_complete' -or !$result.native -or $result.rows.Count -ne 21) {
@@ -76,6 +76,6 @@ jobs:
           import unittest
           suite = unittest.defaultTestLoader.discover('tools/probes/win64_unwind/tests_w1b')
           result = unittest.TextTestRunner(verbosity=2).run(suite)
-          if not result.wasSuccessful() or result.skipped or result.testsRun < 25:
+          if not result.wasSuccessful() or result.skipped or result.testsRun < 31:
               raise SystemExit("Incomplete W1b controls")
           PY
