@@ -16,7 +16,7 @@ def snapshot():
 
     put(0, 0x37f, 2)
     put(24, 0x1f80, 4)
-    put(576, 0x16000)
+    put(576, 0)  # Offsets from the aligned entry, never absolute addresses.
     for i in range(8):
         put(512+8*i, 0x30517293b4d5f600+i)
     for i in range(6, 16):
@@ -102,6 +102,10 @@ class ObserverTest(unittest.TestCase):
         after = good.copy()
         after[576] ^= 8
         self.assertEqual(abi.differences(good, after), ["rsp"])
+        absolute = bytearray(good)
+        absolute[578] = 1
+        with self.assertRaisesRegex(ValueError, "relative RSP"):
+            abi.differences(absolute, absolute)
         after = good.copy()
         after[24] ^= 0x3f
         self.assertEqual(abi.differences(good, after), [])

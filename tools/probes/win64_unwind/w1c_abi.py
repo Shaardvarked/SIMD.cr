@@ -247,7 +247,7 @@ def differences(before, after):
         seed = 0x0123456789abc000+i
         require(number(before, 160+16*i, 16) == seed | ((seed ^ (2**64-1)) << 64), "bad XMM seed")
     rsp = number(before, 576)
-    require(rsp and not rsp % 16 and not number(before, 584) & 0x400, "bad RSP or DF seed")
+    require(rsp == 0 and not number(before, 584) & 0x400, "bad relative RSP or DF seed")
     require(number(before, 0, 2) == 0x37f and not number(before, 2, 2) & 0x3840
             and not before[4] and number(before, 24, 4) & 0xffc0 == 0x1f80, "bad FP seed")
     slots = [(512+8*i, 8) for i in range(8)] + [(160+16*i, 16) for i in range(6, 16)]

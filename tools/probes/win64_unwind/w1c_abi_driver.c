@@ -25,7 +25,7 @@ static double u[LENGTH], v[LENGTH];
 static _Alignas(16) unsigned char pairs[MAXIMUM][1216];
 
 static unsigned capabilities(const char *nonce) {
-    unsigned eax, ebx, ecx, edx, c1, b7, c7, state = 0;
+    unsigned eax, ebx, edx, c1, b7, c7, state = 0;
     __cpuid(1, eax, ebx, c1, edx);
     __cpuid_count(7, 0, eax, b7, c7, edx);
     if ((c1 & (3u << 27)) == (3u << 27))
@@ -45,12 +45,15 @@ static unsigned capabilities(const char *nonce) {
 
 // Only the audited fields leave the process. Ignore volatile register data,
 // the x87 instruction/data pointers and the reserved FXSAVE bytes.
-static void emit(const unsigned char *src) {
+static void emit(const unsigned char *src, unsigned result_type) {
     static const char digits[] = "0123456789abcdef";
     char hex[1217];
     for (int j = 0; j < 608; ++j) {
-        unsigned value = (j < 5 || (24 <= j && j < 28) || (160 <= j && j < 168) ||
-                          (256 <= j && j < 416) || (512 <= j && j < 600)) ? src[j] : 0;
+        unsigned value = (j < 5 || (24 <= j && j < 28) ||
+                          (result_type >= 2 && 160 <= j && j < 168) ||
+                          (256 <= j && j < 416) || (512 <= j && j < 584) ||
+                          (result_type == 1 && 592 <= j && j < 600)) ? src[j] : 0;
+        if (j == 585) value = src[j] & 4; // DF alone
         hex[2*j] = digits[value >> 4];
         hex[2*j+1] = digits[value & 15];
     }
@@ -85,9 +88,17 @@ int w1c_drive(int argc, char **argv) {
     }
     w1c_sequence(calls, count, pairs[0]);
     for (unsigned i = 0; i < count; ++i) {
+        // Validate alignment here. Keep only the change relative to entry.
+        uint64_t before, after;
+        memcpy(&before, pairs[i]+576, sizeof before);
+        memcpy(&after, pairs[i]+608+576, sizeof after);
+        if (!before || before%16) return 25;
+        after -= before;
+        memset(pairs[i]+576, 0, sizeof before);
+        memcpy(pairs[i]+608+576, &after, sizeof after);
         printf("CALL %u %u %u", i, ids[i], rvas[i]);
-        emit(pairs[i]);
-        emit(pairs[i]+608);
+        emit(pairs[i], 0);
+        emit(pairs[i]+608, items[ids[i]].type);
         printf("\n");
     }
     Item head = items[ids[0]];
