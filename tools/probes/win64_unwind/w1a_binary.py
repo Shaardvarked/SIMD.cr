@@ -139,6 +139,7 @@ class Image:
                 and unpack("I", data, header + 108)[0] >= 4, "expected x64 PE32+")
         self.base = unpack("Q", data, header + 24)[0]
         self.size = unpack("I", data, header + 56)[0]
+        self.imports = unpack("II", data, header + 120)
         self.sections = {}
         for i in range(count):
             raw, size, start, length, pos, flags = unpack("8sIIII12xI", data, header + optional + 40 * i)
@@ -167,6 +168,39 @@ class Image:
         s = self.section(rva, size, code=code)
         return span(s.data, rva - s.rva, size)
 
+    def import_name(self, slot):
+        """Resolve an AMD64 IAT slot using its on-disk lookup table."""
+        def string(rva):
+            s = self.section(rva, 1)
+            start = rva - s.rva
+            end = s.data.find(b"\0", start, min(s.size, start + 512))
+            require(end > start, "invalid import name")
+            return s.data[start:end].decode("ascii")
+
+        start, length = self.imports
+        require(start and length >= 20 and slot % 8 == 0, "invalid import directory or slot")
+        data = self.read(start, length)
+        matches = []
+        for off in range(0, length, 20):
+            lookup, stamp, chain, name, iat = unpack("IIIII", data, off)
+            if not (lookup or stamp or chain or name or iat):
+                break
+            require(iat and lookup and name, "unsupported import descriptor")
+            if slot < iat:
+                continue
+            for delta in range(0, min(slot - iat + 1, 65536 * 8), 8):
+                entry, = unpack("Q", self.read(lookup + delta, 8), 0)
+                if not entry:
+                    break
+                if iat + delta == slot:
+                    require(entry < 2**32 and self.read(slot, 8) == struct.pack("<Q", entry),
+                            "unsupported bound or ordinal startup import")
+                    matches.append((string(name), string(entry + 2)))
+        else:
+            raise ValueError("unterminated import directory")
+        require(len(matches) == 1, "unresolved or ambiguous startup import")
+        return matches[0]
+
 
 class PublicMap:
     def __init__(self, path, image):
@@ -184,15 +218,19 @@ class PublicMap:
                 self.rows.setdefault(name, []).append((int(index, 16), int(offset, 16),
                                                        int(address, 16) - image.base, owner.strip()))
 
-    def address(self, sym, *, optional=False, aliases=()):
-        rows = self.rows.get(sym.name, [])
-        if not rows and optional:
-            return None
-        require(len(rows) == 1, f"missing or ambiguous public map symbol: {sym.name}")
+    def public_row(self, name):
+        rows = self.rows.get(name, [])
+        require(len(rows) == 1, f"missing or ambiguous public map symbol: {name}")
         (index, offset, rva, owner), = rows
         section = self.image.sections.get(index)
         require(section and offset < section.size and section.rva + offset == rva,
-                f"map section offset disagrees with address: {sym.name}")
+                f"map section offset disagrees with address: {name}")
+        return rva, owner
+
+    def address(self, sym, *, optional=False, aliases=()):
+        if optional and sym.name not in self.rows:
+            return None
+        rva, owner = self.public_row(sym.name)
         # Microsoft LINK inserts optional 'f'/'i' markers before the object.
         owner = re.sub(r"^(?:[fi]\s+)+", "", owner)
         owners = {s.section.path.name.casefold() for s in (sym, *aliases)}

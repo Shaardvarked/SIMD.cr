@@ -159,7 +159,11 @@ class Proof:
     def bind(self, sym, address):
         if sym.storage == 2:
             mapped = self.public.address(sym, optional=sym.name in TWINS and self.mode != "retention")
-            require(mapped is None or mapped == address, f"wrong linked edge or map address for {sym.name}")
+            if mapped is None:
+                peer = next(n for n in TWINS if n != sym.name)
+                mapped = self.public.address(self.definition(peer), optional=True)
+                require(mapped is not None, "missing folded leader")
+            require(mapped == address, f"wrong linked edge or map address for {sym.name}")
         else:
             require(sym.storage == 3, f"invalid target storage: {sym.name}")
         self.place(sym.section, address - sym.offset)

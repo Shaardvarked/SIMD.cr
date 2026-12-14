@@ -95,7 +95,15 @@ def compare_controls(probe, ordinary):
     return dict(moved="matched", instruction=operand, save_offset=unwind)
 
 
-def cross_pair(retained, folded):
+def cross_pair(retained, folded, builds):
+    # This negative must still work when checking only the two pilot
+    # addresses would accept either image. Verify the linked layout first.
+    keep, fold = (builds[m] for m in ("retention", "S1"))
+    pilots = {n: keep["pilots"][n]["rva"] for n in PILOTS}
+    require(all(fold["pilots"][n]["rva"] == pilots[n] for n in PILOTS),
+            "swapped maps require identical pilot RVAs")
+    moved = [n for n in w1a_map.TWINS if keep["controls"][n] != fold["controls"][n]]
+    require(moved, "swapped maps require a changed twin edge")
     # Verify the receipt separately from the real control edges. Keep the
     # expected hash when substituting a different file.
     checks = {}
@@ -103,11 +111,15 @@ def cross_pair(retained, folded):
         wrong = copy.deepcopy(a)
         wrong["map"]["path"] = b["map"]["path"]
         receipt = rejected("swapped map receipt", "stale map", verify_inputs, wrong)
-        # This check deliberately ignores the build receipt.
+        # This check deliberately ignores the build receipt. Apply the
+        # supplied map's alias rules to the actual image's two call sites.
         try:
-            w1a_map.prove_controls(a["image"]["path"], b["map"]["path"], a["objects"], mode=a["mode"])
+            w1a_map.prove_controls(a["image"]["path"], b["map"]["path"], a["objects"], mode=b["mode"])
         except ValueError as exc:
-            checks[a["mode"]] = dict(receipt=receipt, independent_mapping=str(exc))
+            require(str(exc) in {f"wrong linked edge or map address for {n}" for n in moved},
+                    f"swapped map rejected for an unrelated reason: {exc}")
+            checks[a["mode"]] = dict(receipt=receipt, independent_mapping=str(exc),
+                                     matched_pilot_rvas=pilots, changed_twins=moved)
         else:
             raise ValueError("accepted swapped image and map")
     return checks
@@ -191,7 +203,7 @@ def main(argv=None):
             write(out / "summary.json", summary)
         if not summary["errors"]:
             require(sources() == summary["sources"], "library or probe sources changed during run")
-            summary["swapped_maps"] = cross_pair(receipts["retention"], receipts["S1"])
+            summary["swapped_maps"] = cross_pair(receipts["retention"], receipts["S1"], summary["builds"])
             summary["status"] = "passed" if args.native else "offline_verified_native_held"
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         summary["errors"]["experiment"] = str(exc)

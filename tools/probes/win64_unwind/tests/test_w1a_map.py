@@ -6,10 +6,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
-from w1a_binary import COMDAT, READ, Image, PublicMap, Section, Symbol
+from w1a_binary import COMDAT, EXECUTE, READ, Image, PublicMap, Section, Symbol
+from w1a import cross_pair
+from w1a_build import PILOTS, record
+from w1a_live import startup_import
 from w1a_map import Instruction, Proof, ROOTS, compare, prove_controls, unwind_record
 
 
@@ -90,7 +94,7 @@ class RealControlTest(unittest.TestCase):
                 pc = folded[twin]["edges"][0]["instruction"]
                 delta = folded["different"]["rva"] - pc - 5
                 image = changed_image(self.root / "S1.exe", pc + 1, struct.pack("<i", delta))
-                with self.assertRaisesRegex(ValueError, "wrong target bytes for " + twin):
+                with self.assertRaisesRegex(ValueError, "wrong linked edge or map address for " + twin):
                     self.check(image=image, link_map=link_map)
                 with self.assertRaisesRegex(ValueError, "wrong linked edge or map address for " + twin):
                     self.check(link_map=self.modified_map(twin, conflict=twin))
@@ -104,6 +108,31 @@ class RealControlTest(unittest.TestCase):
         for image, other in (("S1", "retention"), ("retention", "S1")):
             with self.assertRaisesRegex(ValueError, "wrong linked edge or map address for twin_b"):
                 self.check(image, link_map=self.root / (other + ".map"))
+
+    def test_swaps_require_matching_addresses_and_a_specific_edge(self):
+        # Two real fixed addresses stand in for the Crystal pilots in this
+        # control-only link. The runner checks both actual Crystal RVAs.
+        builds, receipts = {}, []
+        for mode in ("retention", "S1"):
+            c = self.check(mode)
+            fixed = dict(zip(PILOTS, (c["bridge"], c["hidden"])))
+            builds[mode] = dict(pilots=fixed, controls={k: v["rva"] for k, v in c.items()})
+            receipts.append(dict(mode=mode, inputs=[], objects=self.objects,
+                                 image=record(self.root / (mode + ".exe")),
+                                 map=record(self.root / (mode + ".map"))))
+        for omit in ("twin_a", "twin_b"):
+            receipts[1]["map"] = record(self.modified_map(omit))
+            checks = cross_pair(*receipts, builds)
+            self.assertEqual(set(checks), {"S1", "retention"})
+            for r in checks.values():
+                self.assertEqual(r["receipt"], "stale map")
+                self.assertEqual(r["independent_mapping"], "wrong linked edge or map address for twin_b")
+        with patch("w1a_map.prove_controls", side_effect=ValueError("wrong map owner")):
+            with self.assertRaisesRegex(ValueError, "unrelated reason"):
+                cross_pair(*receipts, builds)
+        builds["S1"]["pilots"][PILOTS[0]]["rva"] += 32
+        with self.assertRaisesRegex(ValueError, "identical pilot"):
+            cross_pair(*receipts, builds)
 
     def test_constant_data_displacement_and_last_byte(self):
         hidden = self.check()["hidden"]
@@ -124,6 +153,40 @@ class RealControlTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong target range for hidden"):
             self.check(image=changed_image(source, hidden["pdata_rva"] + 4,
                                            struct.pack("<I", hidden["end"] - 1)))
+
+
+class StartupTest(unittest.TestCase):
+    def test_call_thunk_and_import_identity(self):
+        image = Image.__new__(Image)
+        code = b"\xff\x25" + struct.pack("<i", 0x2080 - 0x1006) + b"\x90" * 16
+        data = bytearray(256)
+        struct.pack_into("<5I", data, 0, 0x2040, 0, 0, 0x2050, 0x2080)
+        struct.pack_into("<Q", data, 0x40, 0x20a0)
+        struct.pack_into("<Q", data, 0x80, 0x20a0)
+        data[0x50:0x5d] = b"ucrtbase.dll\0"
+        data[0xa2:0xa9] = b"malloc\0"
+        image.imports = (0x2000, 40)
+        image.sections = {1: Section(Path("test"), 1, ".text", READ | EXECUTE, len(code), code, 0x1000),
+                          2: Section(Path("test"), 2, ".rdata", READ, len(data), data, 0x2000)}
+        public = PublicMap.__new__(PublicMap)
+        public.image = image
+        public.rows = {"malloc": [(1, 0, 0x1000, "crt")], "__imp_malloc": [(2, 128, 0x2080, "crt")]}
+        check = lambda pc: startup_import(image, public, "malloc", pc, True)
+        self.assertEqual(check(0x1000)["slot"], 0x2080)
+        with self.assertRaisesRegex(ValueError, "wrong startup thunk"):
+            check(0x1006)
+        public.rows["malloc"] = [(1, 6, 0x1006, "crt")]
+        with self.assertRaisesRegex(ValueError, "wrong startup map target"):
+            check(0x1000)
+        del public.rows["malloc"]
+        self.assertEqual(check(0x1000)["symbol"], "malloc")
+        data[0xa2:0xa9] = b"calloc\0"
+        with self.assertRaisesRegex(ValueError, "wrong startup import"):
+            check(0x1000)
+        data[0xa2:0xa9] = b"malloc\0"
+        data[0x50:0x5d] = b"otherlib.dll\0"
+        with self.assertRaisesRegex(ValueError, "wrong startup import"):
+            check(0x1000)
 
 
 class OperandTest(unittest.TestCase):

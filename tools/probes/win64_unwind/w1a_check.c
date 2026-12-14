@@ -109,7 +109,9 @@ static int check_frames(void) {
     return 0;
 }
 
-int w1a_start(int argc, char **argv) {
+// MSVC lays out these helpers before the Crystal object. Absorb the
+// space freed by folding and removal before the two measured pilots.
+__attribute__((aligned(64))) int w1a_start(int argc, char **argv) {
     // Frame mode terminates in the CRT, before returning to Crystal.main.
     if (argc != 2 || strcmp(argv[1], "--check-frames")) return -1;
     // Exercise all four constant-table entries, including both folded calls.

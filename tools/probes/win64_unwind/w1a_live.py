@@ -10,6 +10,27 @@ from w1a_build import PILOTS, clean_env, verify_inputs
 from w1a_map import decode
 
 
+def startup_import(image, public, target, address, native):
+    # The CRT and Windows services are trusted only after resolving this
+    # linked call through the import thunk to the named service.
+    providers = {"malloc": {"api-ms-win-crt-heap-l1-1-0.dll", "ucrtbase.dll", "msvcrt.dll"},
+                 "WideCharToMultiByte": {"kernel32.dll"}}
+    require(target in providers, "unexpected startup call " + target)
+    thunk = image.read(address, 6, code=True)
+    require(thunk[:2] == b"\xff\x25", f"wrong startup thunk for {target} at {address:#x}")
+    slot = address + 6 + i32(thunk, 2)
+    names = {target: address, "__imp_" + target: slot}
+    require(any(n in public.rows for n in names), "missing startup import in map: " + target)
+    for name, rva in names.items():
+        if name in public.rows:
+            require(public.public_row(name)[0] == rva, "wrong startup map target for " + name)
+    dll, symbol = image.import_name(slot)
+    allowed = providers[target] if native else {"w1a_offline_only.dll"}
+    require(symbol == target and dll.casefold() in allowed,
+            f"wrong startup import for {target}: {dll}!{symbol}")
+    return dict(dll=dll, symbol=symbol, slot=slot, thunk=thunk.hex())
+
+
 def startup(receipt):
     """Follow Crystal's UTF-8 argv setup to the early C exit on --check-frames.
 
@@ -29,7 +50,7 @@ def startup(receipt):
                         require(s.name not in symbols, "duplicate startup symbol")
                         symbols[s.name] = s
     require(set(symbols) == {"wmain", "main", "w1a_start"}, "missing startup symbol")
-    visited, calls, ranges = set(), [], []
+    visited, calls, ranges, thunks = set(), [], [], {}
     pending = ["wmain"]
     while pending:
         name = pending.pop()
@@ -58,15 +79,18 @@ def startup(receipt):
                 require(rel and rel[0] == 4 and original == b"\xe8" + bytes(4)
                         and op.raw[0] == 0xe8, "unproven startup call")
                 target = rel[1].name
-                calls.append(dict(caller=name, rva=pc, target=target))
+                address = op.end + i32(op.raw, 1)
+                calls.append(dict(caller=name, rva=pc, target=target, target_rva=address))
                 if target in ("main", "w1a_start"):
-                    require(target != name and op.end + i32(op.raw, 1) == public.address(symbols[target]),
+                    require(target != name and address == public.address(symbols[target]),
                             "wrong startup target")
                     if target == "main":
                         pending.append(target)
                     # Frame mode terminates in the driver and cannot fall through.
                     continue
-                require(target in ("malloc", "WideCharToMultiByte"), "unexpected startup call " + target)
+                service = startup_import(image, public, target, address, receipt["native"])
+                calls[-1]["service"] = service
+                thunks[address] = service["thunk"]
             else:
                 require(original == op.raw, "unverified startup operand")
             if op.op.startswith("j"):
@@ -83,6 +107,7 @@ def startup(receipt):
             else:
                 ranges.append(dict(kind="code", rva=pc, hex=raw.hex()))
     require(any(c["target"] == "w1a_start" for c in calls), "frame driver unreachable")
+    ranges.extend(dict(kind="code", rva=pc, hex=raw) for pc, raw in thunks.items())
     return {"calls": calls, "ranges": ranges}
 
 
