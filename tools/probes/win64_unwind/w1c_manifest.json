@@ -1,7 +1,15 @@
 {
   "schema_version": 1,
   "qualification_tree": "184f6401641cb10b88743685bcc6b29ad3e293a4",
+  "experiment": "pilot",
+  "pilot_tree": "c46378bdec4933e9eaffab77f789c587cda43cb8",
+  "pilot": ["dot_f32_avx2","cosine_parts_f32_avx512_fma","hamming_bits_avx2","hamming_bits_avx512"],
+  "pilot_sources": {
+    "avx2/distances.cr": "65a2b45c344f10f1524fb14a47bee8802e5f02613f72823d9fda39bffc94493b",
+    "avx512/distances.cr": "0e689574c8b9d9926c9553c3f82f51a68e9511fb0509d1ab4634b169e68cb0a1"
+  },
   "roles": {"strict":["S1"], "commission":["S1","S2","S3","S4","M1","M2","M3"],
+            "pilot":["S1","S2","S3","S4","M1","M2","M3"],
             "baseline":["S1","S2","S3","S4","M1","M2","M3"]},
   "baseline_parent": "f014a042f22bb047d85b58a1165b5c3a40289551",
   "baseline_probes": {"distances":[17,26]},

@@ -566,12 +566,12 @@ def review(folder, mode, version, nonces):
     return result
 
 
-def verify(folder, baseline=False):
+def verify(folder, baseline=False, *, role=None):
     """Recompute every supported call and control from portable JSON receipts."""
     folder = Path(folder)
     summary = read(folder/"summary.json")
     require(summary["sources"] == sources() and summary["native"] is True, "wrong ABI harness")
-    role = "baseline" if baseline else "commission"
+    role = role or ("baseline" if baseline else "commission")
     require(summary["binding"]["role"] == role and set(summary["modes"]) == set(layouts(baseline)),
             "wrong ABI role or mode inventory")
     version = summary["version"]
@@ -591,7 +591,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--native", action="store_true", required=True)
     parser.add_argument("--crystal", default="crystal")
-    parser.add_argument("--baseline", action="store_true", help="require all seven W2 direct ABI layouts")
+    parser.add_argument("--role", choices=w1c.DISTANCE_ROLES, help="require all seven direct ABI layouts")
     args = parser.parse_args()
     require(os.name == "nt" and platform.machine().lower() == "amd64", "requires Windows x64")
     folder = args.out.resolve()
@@ -601,18 +601,18 @@ def main():
     version = re.search(r"LLVM: (\d+)", banner)[1]
     require(version in ("15", "23"), "unreviewed ABI toolchain")
     summary = dict(native=True, version=version, crystal=banner, compiler=record(crystal), sources=sources(),
-                   binding=w1c.binding("baseline" if args.baseline else "commission"),
+                   binding=w1c.binding(args.role or "commission"),
                    status="failed", modes={})
     nonces = set()
     try:
-        for mode in layouts(args.baseline):
+        for mode in layouts(args.role):
             measure(folder/mode, mode, crystal, version)
             row = review(folder, mode, version, nonces)
             summary["modes"][mode] = row
             print(f"{mode} measured {row['executed']}/40 adapters and {row['targets']}/26 targets")
         summary["status"] = "hardware-limited" if any(r["held"] for r in summary["modes"].values()) else "complete"
         write(folder/"summary.json", summary)
-        verify(folder, baseline=args.baseline)
+        verify(folder, baseline=bool(args.role),role=args.role)
     except Exception as e:
         summary.update(status="failed", error=str(e))
         write(folder/"summary.json", summary)

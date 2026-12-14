@@ -1,0 +1,47 @@
+name: Measure paired distance builds
+description: Compare the pinned library with the declared trial on one Windows VM
+outputs:
+  artifact:
+    description: Upload ID
+    value: ${{ steps.upload.outputs.artifact-id }}
+  digest:
+    description: Archive SHA-256
+    value: ${{ steps.upload.outputs.artifact-digest }}
+  listing:
+    description: Evidence listing SHA-256
+    value: ${{ steps.index.outputs.files_sha256 }}
+runs:
+  using: composite
+  steps:
+    - uses: crystal-lang/install-crystal@v1
+      with:
+        crystal: latest
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+    - name: Install decoder
+      shell: pwsh
+      run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
+    - name: Measure and validate both roles
+      shell: pwsh
+      run: ./tools/probes/win64_unwind/w3_windows.ps1
+    - name: Index evidence
+      if: always()
+      shell: pwsh
+      id: index
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP/pair" --index >> $env:GITHUB_OUTPUT
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - uses: actions/upload-artifact@v7
+      id: upload
+      if: always()
+      with:
+        name: win64-w3-${{ env.W2_LANE }}-${{ github.run_attempt }}
+        if-no-files-found: error
+        compression-level: 1
+        retention-days: 7
+        path: |
+          ${{ runner.temp }}/pair/**/*.json
+          ${{ runner.temp }}/pair/**/*.json.gz

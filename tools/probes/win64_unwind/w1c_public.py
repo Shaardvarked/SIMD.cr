@@ -282,17 +282,17 @@ def verify(folder,baseline=False):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder",type=Path)
-    parser.add_argument("--baseline",action="store_true")
+    parser.add_argument("--role",choices=w1c.DISTANCE_ROLES)
     args=parser.parse_args()
     require(os.name=="nt","requires Windows")
     folder=args.folder.resolve()
     folder.mkdir(parents=True)
     compiler=shutil.which("crystal")
     version=re.search(r"LLVM: (\d+)",subprocess.check_output([compiler,"--version"],text=True))[1]
-    summary=dict(status="held",modes={},binding=w1c.binding("baseline" if args.baseline else "commission"),
+    summary=dict(status="held",modes={},binding=w1c.binding(args.role or "commission"),
                  compiler=record(Path(compiler)))
     try:
-        for m in (w1b.MODES if args.baseline else LAYOUTS):
+        for m in (w1b.MODES if args.role else LAYOUTS):
             row=save(folder/m,m,compiler,version)
             summary["modes"][m]=row
             print(m,row["calls"],"public calls",len(row["long_traced_routes"]),"long traced routes",
@@ -300,7 +300,7 @@ def main():
         summary["status"]="complete"
     finally:
         write(folder/"summary.json",summary)
-    verify(folder,args.baseline)
+    verify(folder,bool(args.role))
 
 
 if __name__=="__main__":

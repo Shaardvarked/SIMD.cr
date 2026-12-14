@@ -45,10 +45,10 @@ def failures(report,seal,records):
     return sorted(rows,key=lambda row:row["id"])
 
 
-def verify(folder,report,row,*,create=False):
+def verify(folder,report,row,*,create=False,role="baseline"):
     with gzip.open(folder/"native.json.gz") as src:
         rows=failures(report,row["seal"],json.load(src))
-    result=dict(role="baseline",mode=row["mode"],probe="distances",image_sha256=row["image_sha256"],
+    result=dict(role=role,mode=row["mode"],probe="distances",image_sha256=row["image_sha256"],
                 case_sha256=row["seal"],native_sha256=digest(folder/"native.json.gz"),
                 reason=report["prediction_reason"],failures=rows)
     path=folder/"differences.json"
@@ -58,38 +58,3 @@ def verify(folder,report,row,*,create=False):
     else:
         require(json.loads(path.read_bytes())==result,"different failure ledger")
     return rows
-
-
-def aggregate(root):
-    # Require three fresh replays and a single fully capable host across all
-    # modes. Partial results remain explicit and cannot hide a failed job.
-    import w1c
-    import os
-    import validate
-    schema,_=w1c.requirements("baseline")
-    full=[]
-    for lane in ("first","repeat","third"):
-        os.environ["W2_LANE"]=lane
-        folder=root/lane
-        receipt=validate.read(folder/"validation_receipt.json")
-        bind=w1c.binding("baseline",lane)
-        require(receipt["verdict"]=="pass" and receipt["expect_mode"]=="baseline" and
-                all(receipt[k]==v for k,v in bind.items()),"missing or mismatched W2 job")
-        for rel,sha in receipt["checked_probe_receipt_hashes"].items():
-            require(digest(folder/rel)==sha,"changed W2 payload")
-        counts=receipt["counts"]
-        if not counts["direct_unavailable"]:
-            spec=schema["direct_abi"]
-            modes=len(schema["roles"]["baseline"])
-            require(counts["direct_entries"]==modes*spec["entries"] and
-                    counts["direct_samples"]==modes*spec["full_samples"] and
-                    counts["public_calls"]==2*counts["witness_calls"] and counts["full_vector_hits"]>0,
-                    "partial execution")
-            full.append(lane)
-        print(lane,counts)
-    require(full,"no fully capable Windows host, W2 execution held")
-    print("All hardware routes observed on",", ".join(full))
-
-
-if __name__=="__main__":
-    aggregate(Path(sys.argv[1]))

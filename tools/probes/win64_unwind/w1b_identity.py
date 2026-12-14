@@ -248,7 +248,10 @@ def _source(row):
     src = row["source"]
     data = (BACKEND / src).read_bytes().replace(b"\r\n", b"\n")
     digest = sha256(data).hexdigest()
-    require(digest == _manifest()["sources"][src], f"unreviewed kernel source {src}")
+    if digest != _manifest()["sources"][src]:
+        schema = json.loads((HERE / "w1c_manifest.json").read_text(encoding="utf-8"))
+        require(schema[schema["experiment"]+"_sources"].get(src) == digest,
+                f"unreviewed kernel source {src}")
     for shared, expected_hash in _manifest()["shared"].items():
         data = (BACKEND.parents[1] / shared).read_bytes().replace(b"\r\n", b"\n")
         require(sha256(data).hexdigest() == expected_hash, f"unreviewed shared kernel source {shared}")

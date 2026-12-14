@@ -1,0 +1,98 @@
+name: W3 paired Win64 distances
+on:
+  push:
+    branches: ['qualification/win64-w1a-20261213']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  first:
+    name: Windows x64 first pair
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      W2_LANE: first
+    outputs:
+      artifact: ${{ steps.measure.outputs.artifact }}
+      digest: ${{ steps.measure.outputs.digest }}
+      listing: ${{ steps.measure.outputs.listing }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: measure
+        uses: ./.github/actions/win64-pair
+
+  repeat:
+    name: Windows x64 repeat pair
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      W2_LANE: repeat
+    outputs:
+      artifact: ${{ steps.measure.outputs.artifact }}
+      digest: ${{ steps.measure.outputs.digest }}
+      listing: ${{ steps.measure.outputs.listing }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: measure
+        uses: ./.github/actions/win64-pair
+
+  third:
+    name: Windows x64 third pair
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      W2_LANE: third
+    outputs:
+      artifact: ${{ steps.measure.outputs.artifact }}
+      digest: ${{ steps.measure.outputs.digest }}
+      listing: ${{ steps.measure.outputs.listing }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: measure
+        uses: ./.github/actions/win64-pair
+
+  aggregate:
+    name: Independently replay all pairs and require full hardware coverage
+    needs: [first, repeat, third]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Recompute paired evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRST: ${{ toJSON(needs.first.outputs) }}
+          REPEAT: ${{ toJSON(needs.repeat.outputs) }}
+          THIRD: ${{ toJSON(needs.third.outputs) }}
+        run: |
+          set -euo pipefail
+          python -m pip install --only-binary=:all: iced-x86==1.21.0
+          for lane in first repeat third; do
+            export W2_LANE="$lane"
+            key="${lane^^}"
+            info="${!key}"
+            artifact="$(jq -er .artifact <<< "$info")"
+            digest="$(jq -er .digest <<< "$info")"
+            listing="$(jq -er .listing <<< "$info")"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/$lane.zip"
+            python -I -B tools/probes/win64_unwind/w3.py replay "$RUNNER_TEMP/$lane" \
+              --archive "$RUNNER_TEMP/$lane.zip" --digest "$digest" --listing "$listing"
+          done
+          python -I -B tools/probes/win64_unwind/w3.py aggregate "$RUNNER_TEMP"

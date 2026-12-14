@@ -63,7 +63,7 @@ def companion(dest):
     return location/"w1c_public.cr"
 
 
-def graph_digest(g,marked):
+def graph_digest(g,marked,strip_cleanup=False):
     # Keep every non-padding instruction. Compare relative branches by index
     # and references by symbol. Linked.verify checks relocation destinations.
     hits=[]
@@ -78,6 +78,8 @@ def graph_digest(g,marked):
                     kept[-1].op1_kind==ix.OpKind.MEMORY and not kept[-1].has_op_mask,
                     "unbound vector marker "+g.name)
             hits.append(ins.ip-g.start)
+        elif strip_cleanup and ins.mnemonic==ix.Mnemonic.VZEROUPPER:
+            continue
         elif ins.mnemonic!=ix.Mnemonic.NOP:
             kept.append(ins)
     positions=[i.ip for i in kept]
@@ -115,6 +117,8 @@ def compare(original,marked,exe,mp,mode):
         require(before==after,"different companion code: "+name)
         require(bool(marks)==(name in kernels),"wrong companion marker set")
         checked[name]=dict(plain=before,companion=after,marks=marks,linked=proof)
+        if name in kernels:
+            checked[name]["without_cleanup"]=graph_digest(g,False,True)[0]
     return checked
 
 
@@ -230,13 +234,14 @@ def review(root,mode):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root",type=Path)
+    parser.add_argument("--role",required=True,choices=w1c.DISTANCE_ROLES)
     args=parser.parse_args()
     require(os.name=="nt","requires Windows")
     root=args.root.resolve()
     folder=root/"witness"
     folder.mkdir()
     compiler=shutil.which("crystal")
-    result=dict(binding=w1c.binding("baseline"),status="held",modes={})
+    result=dict(binding=w1c.binding(args.role),status="held",modes={})
     try:
         for mode in w1b.MODES:
             row=capture(root,mode,compiler)
