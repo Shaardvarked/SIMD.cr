@@ -199,7 +199,7 @@ def seal(g, model, start):
     return dict(states=list(states), cases=rows, successors=edges)
 
 
-def inspect(paths, probe, mode, version, *, image=None, mapfile=None, frozen=False):
+def inspect(paths, probe, mode, version, *, image=None, mapfile=None, frozen=False, baseline=False):
     index, sections = catalog(paths)
     roots, kernels, scope, routes, calls, other = inventory(index, sections, probe, mode, frozen=frozen)
     linked = Linked(image, mapfile, sections, index) if image else None
@@ -207,7 +207,8 @@ def inspect(paths, probe, mode, version, *, image=None, mapfile=None, frozen=Fal
     holds, bodies, defects = {}, {}, {}
     for name,g in sorted(scope.items()):
         try:
-            data = identity(probe,g.sym,g.reached,mode=mode,compiler=version) if name in kernels else None
+            data = identity(probe,g.sym,g.reached,mode=mode,compiler=version,
+                            baseline=baseline) if name in kernels else None
             model = analyze(g,index,calls=calls)
             frame = model["frame"]
             placement = linked.verify(g,frame) if linked else None

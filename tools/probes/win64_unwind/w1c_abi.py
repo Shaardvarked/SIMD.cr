@@ -235,7 +235,7 @@ def shim(linked, sym):
     return place(linked, g, frame)
 
 
-def mapping(paths, image, mapfile, version, mode):
+def mapping(paths, image, mapfile, version, mode, *, baseline=False):
     index, sections = catalog(paths)
     linked = Linked(image, mapfile, sections, index)
     calls = Calls(index)
@@ -251,7 +251,8 @@ def mapping(paths, image, mapfile, version, mode):
             seen.add(name)
             g = calls.body(name)
             if name not in public:
-                row = identity("distances", g.sym, g.reached, mode=mode, compiler=version) if name in kernels else None
+                row = identity("distances", g.sym, g.reached, mode=mode, compiler=version,
+                               baseline=baseline) if name in kernels else None
                 frame = analyze(g, index, calls=calls)["frame"] if row else Frame(g)
                 public[name] = place(linked, g, frame)
                 bodies[name] = dict(identity=row, start=g.start, object=g.section.path.name,
@@ -470,9 +471,9 @@ def build(folder, mode, crystal):
     return objects, exe, mp, receipt
 
 
-def measure(folder, mode, crystal, version):
+def measure(folder, mode, crystal, version, *, baseline=False):
     objects, exe, mp, receipt = build(folder, mode, crystal)
-    proof = mapping(objects, exe, mp, version, mode)
+    proof = mapping(objects, exe, mp, version, mode, baseline=baseline)
     write(folder/"mapping.json", proof)
     image_hash = receipt["image"]["sha256"]
     runs = {"cpu": invoke(exe, image_hash, [], proof)}
@@ -606,7 +607,7 @@ def main():
     nonces = set()
     try:
         for mode in layouts(args.role):
-            measure(folder/mode, mode, crystal, version)
+            measure(folder/mode, mode, crystal, version, baseline=args.role=="baseline")
             row = review(folder, mode, version, nonces)
             summary["modes"][mode] = row
             print(f"{mode} measured {row['executed']}/40 adapters and {row['targets']}/26 targets")

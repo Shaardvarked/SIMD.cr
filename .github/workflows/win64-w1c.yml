@@ -1,5 +1,8 @@
 name: W1c Win64 native controls
 on:
+  # Exercise all 21 images at the selected ref after a toolchain, harness,
+  # generator or ABI change. The historical before/after pair stays pinned.
+  workflow_dispatch:
   push:
     branches: ['qualification/win64-w1a-20261213']
 

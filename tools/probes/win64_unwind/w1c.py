@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import w1a_live
 import w1b
+from w1b_identity import verify_pinned_sources
 import w1c_frames as frames
 from w1a_binary import require
 from w1a_build import HERE, digest, record, write, verify_inputs
@@ -27,10 +28,14 @@ def normalized(path):
     return hashlib.sha256(path.read_bytes().replace(b"\r\n",b"\n")).hexdigest()
 
 
-def fingerprint():
+def fingerprint(role, *, paired):
     files = sorted(p for p in HERE.rglob("*") if p.suffix in (".cr",".s",".c",".h",".json",".py",".ps1"))
-    files.append(REPO/".github/workflows/win64-w3.yml")
-    files.append(REPO/".github/actions/win64-pair/action.yml")
+    if paired:
+        files.append(REPO/".github/workflows/win64-w3.yml")
+        files.append(REPO/".github/actions/win64-pair/action.yml")
+    else:
+        workflow="win64-w1c.yml" if role=="commission" else "ci.yml"
+        files.append(REPO/".github/workflows"/workflow)
     files += [REPO/"tools/elementwise"/name for name in ("check_win64_unwind.py","codegen.cr","adjacent.cr")]
     data = {p.relative_to(REPO).as_posix():normalized(p) for p in files}
     return hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
@@ -56,6 +61,7 @@ def binding(role,job=None):
                 not git("ls-files","--others","--","src"),"dirty paired checkout")
         tree=git("rev-parse",git("write-tree")+":src")
         require(tree==source_tree(schema,side),"wrong paired source")
+        verify_pinned_sources(schema,side)
     else:
         require(role not in ("pilot","candidate") and not git("status","--porcelain",
                 "--untracked-files=no","--","src","tools/probes/win64_unwind","tools/elementwise"),
@@ -65,7 +71,7 @@ def binding(role,job=None):
     lane=os.getenv("W2_LANE","")
     return dict(schema_version=1,run_id=run,attempt=attempt,pair_id=f"{run}/{attempt}/{sha}"+("/"+lane if lane else ""),
                 job_id=job or os.getenv("GITHUB_JOB","local"),role=role,source_sha=sha,tree=tree,
-                overlay_sha256=fingerprint(),manifest_sha256=normalized(MANIFEST))
+                overlay_sha256=fingerprint(role,paired=bool(side)),manifest_sha256=normalized(MANIFEST))
 
 
 DISTANCE_ROLES=("baseline","pilot","candidate")
@@ -125,7 +131,8 @@ def observe(folder,probe,mode,compiler,major,*,diagnostic=None,role="strict"):
     helpers=frames.compile_observer(support)
     paths,receipt=w1b.build(folder,probe,mode,compiler,True,helpers=helpers)
     gate=w1a_live.startup(receipt)
-    report=w1b.inspect(paths,probe,mode,major,image=receipt["image"]["path"],mapfile=receipt["map"]["path"])
+    report=w1b.inspect(paths,probe,mode,major,image=receipt["image"]["path"],mapfile=receipt["map"]["path"],
+                       baseline=role=="baseline")
     verify_inputs(receipt)
     count,raw=frames.prepare(folder,receipt,report,gate,helpers[1])
     row=w1b.emit(folder,report)
@@ -166,8 +173,6 @@ def main(argv=None):
         summary.update(**binding(role),expected=keys,host=platform.platform(),cpu=platform.processor(),
                        python=sys.version,iced=importlib.metadata.version("iced-x86"))
         require(os.name=="nt" and platform.machine().lower()=="amd64","requires Windows x64")
-        if role=="commission":
-            require(summary["tree"]==manifest["candidate_tree"],"wrong commissioning source")
         if role in DISTANCE_ROLES:
             check_base(summary,manifest)
             summary.update(parent=manifest["baseline_parent"],sdk=os.getenv("WindowsSDKVersion"),

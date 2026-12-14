@@ -11,6 +11,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import w1b
+from w1b_identity import verify_sources
 from w1b_receipts import verify_matrix
 import w1c
 import w1c_frames
@@ -131,8 +132,6 @@ def strict(folder,role,job=None):
     bind=w1c.binding(role,job)
     summary=read(folder/"summary.json")
     inventory(summary,role,keys,bind)
-    if role=="commission":
-        require(bind["tree"]==schema["candidate_tree"],"wrong commissioning library")
     matrix=role in w1c.DISTANCE_ROLES
     diagnostic=role in ("baseline","pilot")
     if matrix:
@@ -164,6 +163,7 @@ def strict(folder,role,job=None):
         require(set(detail["routes"])==set(w1b.contracts()["roots"][probe]) and
                 {n for n,b in detail["bodies"].items() if b["identity"]}==w1b.expected(probe),
                 "wrong kernel identities")
+        verify_sources(probe,detail["bodies"])
         w1b.check_routes(probe,mode,row["compiler"],detail["routes"],detail["bodies"])
         checked=w1c_frames.verify(path,detail,row)
         if diagnostic:

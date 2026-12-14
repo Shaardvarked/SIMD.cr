@@ -66,6 +66,25 @@ jobs:
           name: joined-compilers
           path: ${{ runner.temp }}/joined-compilers
           retention-days: 7
+      - name: Test Win64 mapping, analysis and receipt validation
+        if: matrix.os == 'ubuntu-latest' && matrix.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          if ! (command -v clang && command -v llvm-objdump && command -v lld-link); then
+            sudo apt-get update
+            sudo apt-get install -y clang llvm lld
+          fi
+          python3 -m venv "$RUNNER_TEMP/unwind-tests"
+          py="$RUNNER_TEMP/unwind-tests/bin/python"
+          "$py" -m pip install --only-binary=:all: iced-x86==1.21.0
+          "$py" -I -B - <<'PYTEST'
+          import unittest
+          for folder, minimum in (("tests", 21), ("tests_w1b", 65)):
+              suite = unittest.TestLoader().discover("tools/probes/win64_unwind/" + folder)
+              result = unittest.TextTestRunner(verbosity=2).run(suite)
+              if not result.wasSuccessful() or result.skipped or result.testsRun < minimum:
+                  raise SystemExit("Incomplete Win64 controls in " + folder)
+          PYTEST
       - run: bash tools/verify.sh
       - name: Check x86 vzeroupper and ymm clobbers
         run: python3 tools/check_vzeroupper_clobbers.py
@@ -513,9 +532,42 @@ jobs:
       manifest: ${{ steps.strict-index.outputs.files_sha256 }}
     steps:
       - uses: actions/checkout@v7
+      # A new LLVM or changed allocation should stop the gate. Run the
+      # Win64 W1c workflow on that ref and review the new code and unwind
+      # records before extending the inventory and its negative controls.
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
+      # Keep native execution independent of the static and unwind checks.
+      - name: Execute generated x86 family on native Windows
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = crystal env CRYSTAL_PATH
+          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
+          crystal run --release --warnings all --error-on-warnings tools/probes/compiler_consumer/generated.cr
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: AVX-512 detection and specs on native Windows
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = crystal env CRYSTAL_PATH
+          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
+          crystal run --warnings all --error-on-warnings tools/probes/cpu_detection/cpu_probe.cr
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $specs = Get-Content tools/spec-partitions.txt |
+            ForEach-Object {
+              $t = $_.Trim()
+              if ($t -and -not $t.StartsWith('#')) { ($t -split '\s+')[1] }
+            }
+          $start = [Array]::IndexOf($specs, 'spec/compiler_avx512_spec.cr')
+          if ($start -lt 0) { throw 'spec/compiler_avx512_spec.cr not found in tools/spec-partitions.txt' }
+          crystal spec --warnings all --error-on-warnings @($specs[$start..($specs.Length - 1)])
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Inspect native x64 unwind records and recover caller state
         shell: pwsh
         run: |
@@ -536,6 +588,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Verify PowerShell stops on a native failure
+        shell: pwsh
+        run: python -I -B tools/probes/win64_unwind/w1c_shell.py
       - name: Install x86 decoder
         run: |
           python -m pip install --only-binary=:all: iced-x86==1.21.0
@@ -574,30 +629,6 @@ jobs:
           path: |
             ${{ runner.temp }}/strict/**/*.json
             ${{ runner.temp }}/strict/**/*.json.gz
-      - name: Execute generated x86 family on native Windows
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $base = crystal env CRYSTAL_PATH
-          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
-          crystal run --release --warnings all --error-on-warnings tools/probes/compiler_consumer/generated.cr
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: AVX-512 detection and specs on native Windows
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $base = crystal env CRYSTAL_PATH
-          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
-          crystal run --warnings all --error-on-warnings tools/probes/cpu_detection/cpu_probe.cr
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $specs = Get-Content tools/spec-partitions.txt |
-            ForEach-Object {
-              $t = $_.Trim()
-              if ($t -and -not $t.StartsWith('#')) { ($t -split '\s+')[1] }
-            }
-          $start = [Array]::IndexOf($specs, 'spec/compiler_avx512_spec.cr')
-          if ($start -lt 0) { throw 'spec/compiler_avx512_spec.cr not found in tools/spec-partitions.txt' }
-          crystal spec --warnings all --error-on-warnings @($specs[$start..($specs.Length - 1)])
 
   win64-strict-replay:
     needs: native-win64

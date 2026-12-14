@@ -211,10 +211,10 @@ def build(folder,mode,crystal,*,witness=False):
     return paths[:-1],exe,mp,receipt
 
 
-def save(folder,mode,compiler,version):
+def save(folder,mode,compiler,version,*,baseline=False):
     paths,exe,mp,receipt=build(folder,mode,compiler)
     verify_inputs(receipt)
-    proof=w1b.inspect(paths,"distances",mode,version,image=exe,mapfile=mp)
+    proof=w1b.inspect(paths,"distances",mode,version,image=exe,mapfile=mp,baseline=baseline)
     w1b.emit(folder,proof)
     hardware=invoke(exe,"clear",False,[])["header"][0]
     for mask in MASKS:
@@ -293,7 +293,7 @@ def main():
                  compiler=record(Path(compiler)))
     try:
         for m in (w1b.MODES if args.role else LAYOUTS):
-            row=save(folder/m,m,compiler,version)
+            row=save(folder/m,m,compiler,version,baseline=args.role=="baseline")
             summary["modes"][m]=row
             print(m,row["calls"],"public calls",len(row["long_traced_routes"]),"long traced routes",
                   row["witnesses"],flush=True)

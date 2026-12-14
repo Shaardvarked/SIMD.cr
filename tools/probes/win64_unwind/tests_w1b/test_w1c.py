@@ -17,6 +17,24 @@ from validate import index, unpack, digest, inventory, paired, public_inventory,
 
 
 class Controls(unittest.TestCase):
+    def test_routine_and_commission_without_pair_workflows(self):
+        # A later src tree and removal of the historical qualification files
+        # must not break the two current-checkout gates or their replays.
+        def git(*args):
+            return {"HEAD":"revision","HEAD:src":"later-tree"}.get(args[-1],"")
+        def normalized(path):
+            if path.name in ("win64-w3.yml","action.yml"):
+                raise FileNotFoundError(path)
+            return path.name
+        with patch.dict(w1c.os.environ,GITHUB_SHA="revision",W3_SIDE=""), \
+             patch.object(w1c,"git",git),patch.object(w1c,"normalized",normalized):
+            one=w1c.binding("strict")
+            all_modes=w1c.binding("commission")
+            self.assertEqual(one["tree"],"later-tree")
+            self.assertEqual(all_modes["tree"],"later-tree")
+            self.assertNotEqual(one["overlay_sha256"],all_modes["overlay_sha256"])
+            self.assertRaises(FileNotFoundError,w1c.fingerprint,"strict",paired=True)
+
     def test_execution_attempt(self):
         bind=dict(run_id="31",attempt="2",job_id="windows",pair_id="pair",role="commission")
         item=dict(binding=bind,compiler="crystal")

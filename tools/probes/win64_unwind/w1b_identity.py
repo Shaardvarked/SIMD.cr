@@ -227,7 +227,7 @@ def check_cleanup(instructions, tails=()):
     return wide
 
 
-def _layout(row, name, mode, compiler):
+def _layout(row, name, mode, compiler, *, baseline):
     """Specialize the independent expanded inventory for the compiler layout."""
     blocks = row["blocks"]
     if mode in OUTLINED or (compiler == "23" and mode == "v3"):
@@ -245,28 +245,38 @@ def _layout(row, name, mode, compiler):
     # swar_popcnt64. The explicit final cleanup adds one, replacing none.
     if mode in OUTLINED and name.split("::")[-1].split("<")[0] in (
             "hamming_bytes_avx2_swar", "hamming_bytes_avx512_swar"):
-        if _source(row) != _manifest()["sources"][row["source"]]:
-            require(count == 2, "unreviewed SWAR baseline")
-            count = 3
+        require(count == 2, "unreviewed SWAR baseline")
+        count = 2 if baseline else 3
     return blocks, count
 
 
-def _source(row):
-    src = row["source"]
-    data = (BACKEND / src).read_bytes().replace(b"\r\n", b"\n")
-    digest = sha256(data).hexdigest()
-    if digest != _manifest()["sources"][src]:
-        schema = json.loads((HERE / "w1c_manifest.json").read_text(encoding="utf-8"))
-        require(schema[schema["experiment"]+"_sources"].get(src) == digest,
-                f"unreviewed kernel source {src}")
+def _digest(path):
+    return sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def verify_pinned_sources(schema, side):
+    """Only the historical pair requires exact copies of the reviewed sources."""
+    sources = _manifest()["sources"].copy()
+    if side != "baseline":
+        sources.update(schema[side + "_sources"])
+    for src, expected_hash in sources.items():
+        require(_digest(BACKEND / src) == expected_hash, f"unreviewed kernel source {src}")
     for shared, expected_hash in _manifest()["shared"].items():
-        data = (BACKEND.parents[1] / shared).read_bytes().replace(b"\r\n", b"\n")
-        require(sha256(data).hexdigest() == expected_hash, f"unreviewed shared kernel source {shared}")
-    return digest
+        require(_digest(BACKEND.parents[1] / shared) == expected_hash,
+                f"unreviewed shared kernel source {shared}")
 
 
-def _check_blocks(seq, row, name, mode, compiler):
-    blocks, cleanup = _layout(row, name, mode, compiler)
+def verify_sources(probe, bodies):
+    """Bind each archived identity to the checked-out source, including on replay."""
+    for name, row in _manifest()["kernels"][probe].items():
+        data = bodies[name]["identity"]
+        require(data["name"] == name and data["source"] == "src/simd/backends/x86/" + row["source"]
+                and data["source_sha256"] == _digest(BACKEND / row["source"]),
+                f"kernel source differs from checkout: {name}")
+
+
+def _check_blocks(seq, row, name, mode, compiler, *, baseline):
+    blocks, cleanup = _layout(row, name, mode, compiler, baseline=baseline)
     reached = [i for i in seq if i.mnemonic != Mnemonic.NOP]
     matched, roles = [], []
     for key, count in Counter(blocks).items():
@@ -368,7 +378,7 @@ def _check_features(seq, inside, observed, requested, name, layout, version):
     return exceptions
 
 
-def identity(probe, symbol, instructions, *, mode=None, compiler=None):
+def identity(probe, symbol, instructions, *, mode=None, compiler=None, baseline=False):
     """Validate a reached kernel, given section-relative iced instruction IPs."""
     name = decode(symbol.name)
     require(name in expected(probe), f"unknown {probe} kernel identity {name}")
@@ -376,7 +386,7 @@ def identity(probe, symbol, instructions, *, mode=None, compiler=None):
     require(mode is None or mode in MODES, f"unknown mode {mode}")
     require(compiler is None or str(compiler) in ("15", "23"), f"unexpected compiler {compiler}")
     row = _manifest()["kernels"][probe][name]
-    digest = _source(row)
+    digest = _digest(BACKEND / row["source"])
     seq = sorted(instructions, key=lambda i: i.ip)
     start = symbol.offset
     require(seq and seq[0].ip == start and len({i.ip for i in seq}) == len(seq),
@@ -397,7 +407,7 @@ def identity(probe, symbol, instructions, *, mode=None, compiler=None):
     for layout, version in ((m, v) for m in ([mode] if mode else sorted(MODES))
                             for v in ([str(compiler)] if compiler is not None else ("15", "23"))):
         try:
-            matched, clears, roles = _check_blocks(seq, row, name, layout, version)
+            matched, clears, roles = _check_blocks(seq, row, name, layout, version, baseline=baseline)
             inside = {i.ip for _, block in matched for i in block}
             outside = [i for i in seq if i.ip not in inside and _wide(i)]
             _check_generated(name, layout, version, outside, matched, symbol.section, roles)

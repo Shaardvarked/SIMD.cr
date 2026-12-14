@@ -1,5 +1,6 @@
 """Offline content and liveness controls. No Crystal, linker or Windows required."""
 from pathlib import Path
+from hashlib import sha256
 import sys
 import unittest
 from unittest.mock import patch
@@ -110,9 +111,36 @@ class InventoryTest(unittest.TestCase):
             check("distances", name, RET + raw)
         with self.assertRaisesRegex(ValueError, "multiplicity"):
             check("distances", name, raw[:-1] * 2 + RET)
-        with self.assertRaisesRegex(ValueError, "unreviewed kernel source"):
-            with patch.object(Path, "read_bytes", return_value=b"stale"):
-                check("distances", name, raw)
+
+    def test_source_edits_are_bound_to_the_checkout(self):
+        name = find("distances", "dot_f32_avx2<")
+        raw = pattern(name) + CLEAR + RET
+        original = check("distances", name, raw)
+        changed = b"# new comment\n" + (identity.BACKEND / "avx2/distances.cr").read_bytes()
+        with patch.object(Path, "read_bytes", return_value=changed):
+            current = check("distances", name, raw)
+            self.assertEqual(current["source_sha256"], sha256(changed.replace(b"\r\n", b"\n")).hexdigest())
+            with self.assertRaisesRegex(ValueError, "unreviewed kernel source"):
+                identity.verify_pinned_sources({}, "baseline")
+            # Replaying an old source identity against this checkout still fails.
+            row = identity._manifest()["kernels"]["distances"][name]
+            with patch.object(identity, "_manifest", return_value={"kernels": {"distances": {name: row}}}):
+                identity.verify_sources("distances", {name: {"identity": current}})
+                with self.assertRaisesRegex(ValueError, "kernel source differs"):
+                    identity.verify_sources("distances", {name: {"identity": original}})
+            with self.assertRaisesRegex(ValueError, "content or multiplicity"):
+                check("distances", find("distances", "l2_squared_f32_avx2<"), raw)
+
+    def test_swar_counts_depend_on_the_build_and_role_only(self):
+        for selector in ("hamming_bytes_avx2_swar<", "hamming_bytes_avx512_swar<"):
+            name = find("distances", selector)
+            row = identity._manifest()["kernels"]["distances"][name]
+            for version in ("15", "23"):
+                for mode in ("S1", "S2", "S3", "S4", "M1", "M2", "M3"):
+                    with patch.object(Path, "read_bytes", side_effect=AssertionError("source-dependent count")):
+                        self.assertEqual(identity._layout(row, name, mode, version, baseline=False)[1], 3)
+                        old = identity._layout(row, name, mode, version, baseline=True)[1]
+                        self.assertEqual(old, 3 if mode in ("S1", "S2") else 2)
 
     def test_permitted_register_allocation_and_bad_alias(self):
         name = find("distances", "hamming_bytes_avx2_swar<")
