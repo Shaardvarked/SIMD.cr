@@ -291,10 +291,11 @@ def _generated_operands(section, outside, slots):
             size = MemorySizeExt.size(ins.memory_size)
             location = ref.offset + i32(section.data, field)
             value = span(ref.section.data, location, size)
-            # Conservatively bound any preceding AMD64 relocation by
-            # the largest supported field so partial overlaps fail too.
-            require(size and not any(off < location + size and location < off + 8
-                                     for off in ref.section.relocs), "relocated vector constant")
+            # LLVM 23 places a byte mask immediately after a REL32
+            # table. Conservatively bound other relocation kinds at 8.
+            require(size and not any(off < location + size and location < off + (4 if k == 4 else 8)
+                                     for off, (k, _) in ref.section.relocs.items()),
+                    "relocated vector constant")
             text = re.sub(r"\[rip[^]]*\]", "[rdata:" + value.hex() + "]", text)
         yield text
 

@@ -146,7 +146,9 @@ class InventoryTest(unittest.TestCase):
             check("distances", name, raw, "S1", "15")
         with self.assertRaisesRegex(ValueError, "generated vector instructions"):
             check("distances", name, inline + CLEAR * 2 + RET, "S1", "15")
-        source.relocs[7] = (1, relocs[len(inline)+5][1])
+        source.relocs[4] = relocs[len(inline)+5]
+        check("distances", name, raw, "S1", "15", relocs)
+        source.relocs[4] = (1, relocs[len(inline)+5][1])
         with self.assertRaisesRegex(ValueError, "relocated vector constant"):
             check("distances", name, raw, "S1", "15", relocs)
         source.relocs.clear()

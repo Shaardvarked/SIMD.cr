@@ -22,7 +22,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install x86 decoder
-        run: python -m pip install --only-binary=:all: iced-x86==1.21.0
+        run: |
+          python -m pip install --only-binary=:all: iced-x86==1.21.0
       - name: Build and verify linked images
         shell: pwsh
         run: |
@@ -66,7 +67,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install x86 decoder
-        run: python -m pip install --only-binary=:all: iced-x86==1.21.0
+        run: |
+          python -m pip install --only-binary=:all: iced-x86==1.21.0
       - name: Run offline controls
         run: |
           set -euo pipefail
