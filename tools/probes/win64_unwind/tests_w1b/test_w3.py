@@ -11,11 +11,12 @@ from w1a_build import write
 
 class PairTests(unittest.TestCase):
     def test_cleanup_only(self):
-        identity=dict(name="dot",features="+avx2",observed=["AVX"],register_roles="rax",
+        identity=dict(name="dot",features="+avx2",observed=["AVX","INTEL8086"],operation_features=["AVX"],register_roles="rax",
                       width=256,feature_challenges=[],cleanup=[6,11])
         body=dict(depth=24,frame={},saves={},identity=identity,linked={"start":1},
                   cases=[[12,"instruction",0,None,0,["rsp"]]])
-        clean=dict(body,identity=dict(identity,cleanup=[6,7]),cases=[[8,"instruction",0,None,0,[]]])
+        clean=dict(body,identity=dict(identity,observed=["AVX","MULTIBYTENOP"],cleanup=[6,7]),
+                   cases=[[8,"instruction",0,None,0,[]]])
         graph=dict(plain="a"*64,without_cleanup="d"*64)
         new=dict(graph,plain="b"*64)
         def pair(b,g,edited=True):
@@ -24,6 +25,7 @@ class PairTests(unittest.TestCase):
         self.assertEqual(pair(body,graph,False)["after"],1)
         for b,g,edited in [(body,new,True),(clean,new,False),(clean,graph,True),
                            (dict(clean,depth=32),new,True),(dict(clean,saves={"rdi":2}),new,True),
+                           (dict(clean,identity=dict(identity,operation_features=["AVX512F"])),new,True),
                            (clean,dict(new,without_cleanup="e"*64),True),
                            (dict(body,cases=[[13,"instruction",0,None,0,["rsp"]]]),graph,False)]:
             self.assertRaises(ValueError,pair,b,g,edited)

@@ -101,7 +101,7 @@ def failures(body):
 def compare_kernel(name,old,new,left,right,changed):
     for key in ("depth","frame","saves"):
         require(old[key]==new[key],"changed "+key+" in "+name)
-    for key in ("name","features","observed","width","register_roles","feature_challenges"):
+    for key in ("name","features","operation_features","width","register_roles","feature_challenges"):
         require(old["identity"][key]==new["identity"][key],"changed "+key+" in "+name)
     require(len(old["identity"]["cleanup"])==len(new["identity"]["cleanup"]),"cleanup count "+name)
     require(left["without_cleanup"]==right["without_cleanup"] and len(left["without_cleanup"])==64,

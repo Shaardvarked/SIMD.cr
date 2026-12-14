@@ -380,6 +380,10 @@ def identity(probe, symbol, instructions, *, mode=None, compiler=None):
                 f"{name}: content differs from input bytes at {i.ip:#x}")
     requested = {s.strip("+").upper() for s in row["features"].split(",")}
     observed = {FEATURES[f] for i in seq for f in i.cpuid_features()}
+    # The two-byte NOP (66 90) and a longer alignment NOP have different
+    # iced feature tags. Preserve the full observation for the allowlist,
+    # and compare every non-padding instruction's features across builds.
+    operations = {FEATURES[f] for i in seq if i.mnemonic != Mnemonic.NOP for f in i.cpuid_features()}
     # Normal analysis passes both selectors. For standalone diagnostics,
     # try only complete, previously reviewed layout pairs.
     reasons = []
@@ -408,7 +412,7 @@ def identity(probe, symbol, instructions, *, mode=None, compiler=None):
              for i in outside]
     return dict(name=name, source="src/simd/backends/x86/" + row["source"], line=row["line"],
                 source_sha256=digest, register_roles=allocation, width=width,
-                features=row["features"], observed=sorted(observed),
+                features=row["features"], observed=sorted(observed), operation_features=sorted(operations),
                 feature_challenges=sorted(exceptions), cleanup=[i.ip-start for i in clears],
                 blocks=[dict(template=key, start=block[0].ip-start, end=block[-1].next_ip-start)
                         for key, block in matched], extra_wide=extra)
