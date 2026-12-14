@@ -61,14 +61,14 @@ def verify(folder,report,row,*,create=False):
 
 
 def aggregate(root):
-    # Require both fresh replays and a single fully capable host across all
+    # Require three fresh replays and a single fully capable host across all
     # modes. Partial results remain explicit and cannot hide a failed job.
     import w1c
     import os
     import validate
     schema,_=w1c.requirements("baseline")
     full=[]
-    for lane in ("first","repeat"):
+    for lane in ("first","repeat","third"):
         os.environ["W2_LANE"]=lane
         folder=root/lane
         receipt=validate.read(folder/"validation_receipt.json")

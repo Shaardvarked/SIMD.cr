@@ -124,9 +124,67 @@ jobs:
             ${{ runner.temp }}/baseline/**/*.json
             ${{ runner.temp }}/baseline/**/*.json.gz
 
+  third:
+    name: Windows x64 third measurement
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      W2_LANE: third
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+      listing: ${{ steps.index.outputs.files_sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install decoder
+        run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
+      - name: Seal and reconcile the seven linked distance images
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 frames
+      - name: Run the unfiltered original strict probes
+        if: ${{ !cancelled() }}
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 strict
+      - name: Direct ABI execution in all layouts
+        if: ${{ !cancelled() }}
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 abi
+      - name: Traced and normal public calls
+        if: ${{ !cancelled() }}
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 public
+      - name: Verify linked companion and observe full vector loads
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 witness
+      - name: Verify frozen baseline and receipts
+        run: ./tools/probes/win64_unwind/w2_windows.ps1 validate
+      - name: Index evidence
+        if: always()
+        id: index
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B tools/probes/win64_unwind/validate.py "$env:RUNNER_TEMP/baseline" --index >> $env:GITHUB_OUTPUT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        id: upload
+        if: always()
+        with:
+          name: win64-w2-third-${{ github.run_attempt }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/baseline/**/*.json
+            ${{ runner.temp }}/baseline/**/*.json.gz
+
   aggregate:
-    name: Replay both measurements and require complete native coverage
-    needs: [first, repeat]
+    name: Replay all three measurements and require complete native coverage
+    needs: [first, repeat, third]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -142,10 +200,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FIRST: ${{ toJSON(needs.first.outputs) }}
           REPEAT: ${{ toJSON(needs.repeat.outputs) }}
+          THIRD: ${{ toJSON(needs.third.outputs) }}
         run: |
           set -euo pipefail
           python -m pip install --only-binary=:all: iced-x86==1.21.0
-          for lane in first repeat; do
+          for lane in first repeat third; do
             export W2_LANE="$lane"
             key="${lane^^}"
             info="${!key}"

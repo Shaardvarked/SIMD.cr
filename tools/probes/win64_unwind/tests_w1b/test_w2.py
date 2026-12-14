@@ -59,3 +59,10 @@ class Baseline(unittest.TestCase):
                 f=public.enabled(bits,mask)
                 hits.update(predict(k,tier,n,f) for k,tier,n,special in public.cases(f) if n>=545 and not special)
             self.assertEqual(len(hits-{0}),expected)
+
+    def test_widened_cosine(self):
+        text="def self.cosine_parts_f32_avx2(a)\n  asm(\"vmovups ($4, $3, 4), %xmm6\n           vcvtps2pd %xmm6, %ymm6\n"
+        self.assertEqual(w2_routes.instrument(text).count("w2_vector_hit"),1)
+        self.assertRaisesRegex(ValueError,"narrow load",w2_routes.instrument,text.replace("%ymm6","%ymm5"))
+        self.assertEqual(w2_routes.predict(13,3,3,public.KNOWN),0)
+        self.assertNotEqual(w2_routes.predict(13,3,4,public.KNOWN),0)

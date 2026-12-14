@@ -22,7 +22,7 @@ from w1b_image import Linked
 
 KERNELS=sorted(w1b.expected("distances"))
 NAMES=[k.split("::")[-1].split("<")[0] for k in KERNELS]
-LOAD=re.compile(r'v(?:mov|cvt)\w+ [^\n"]*?\([^\n"]*?\), %[yz]mm\d+(?=[ \t]*$)',re.M)
+LOAD=re.compile(r'v(?:mov|cvt)\w+ [^\n"]*?\([^\n"]*?\), %[xyz]mm\d+(?=[ \t]*$)',re.M)
 
 
 def instrument(text):
@@ -34,6 +34,13 @@ def instrument(text):
         key=NAMES.index(method)+1
         def add(m):
             op=m[0]
+            if "%xmm" in op:
+                # Four packed floats are widened to four doubles. The short
+                # path loads XMM first. The long path uses a memory conversion.
+                reg=op.rsplit("%xmm",1)[1]
+                require(method.startswith("cosine_parts_f32_avx2") and op.startswith("vmovups ") and
+                        chunk[m.end():].lstrip().startswith(f"vcvtps2pd %xmm{reg}, %ymm{reg}\n"),
+                        "unproven narrow load in "+method)
             if method in ("hamming_bits_avx2","bit_set_counts_avx2") and ", $" not in op:
                 return op
             return op+f"\n           movl \u0024\u0024{key}, w2_vector_hit(%rip)"
