@@ -3,6 +3,8 @@
 This is a checker for the assembly shapes emitted by these probes. Reject
 unknown frames and transfers instead of silently dropping their coverage.
 Native mode additionally asks the Windows unwinder about the linked image.
+Use --native --ci-default-gate for the unfiltered codegen, adjacent and
+distance recovery gate. The legacy object interface checks the first two.
 Use --static-matrix as the first argument for the separate W1b analysis.
 That mode builds all three probes and makes predictions only.
 """

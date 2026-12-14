@@ -79,8 +79,12 @@ def probes_for(schema,role):
     if role in DISTANCE_ROLES:
         return schema["baseline_probes"]
     probes=schema["probes"].copy()
-    if role=="strict" and schema["experiment"]=="candidate" and os.getenv("W3_SIDE")!="baseline":
-        probes.update(schema["baseline_probes"])
+    require(probes=={"codegen":[176,215],"adjacent":[14,17],"distances":[17,26]},
+            "incomplete strict inventory")
+    # The original 232-kernel gate applies only inside the pinned parent
+    # worktree. binding() checks its actual staged tree before compilation.
+    if role=="strict" and os.getenv("W3_SIDE")=="baseline":
+        del probes["distances"]
     return probes
 
 
@@ -163,7 +167,7 @@ def main(argv=None):
                        python=sys.version,iced=importlib.metadata.version("iced-x86"))
         require(os.name=="nt" and platform.machine().lower()=="amd64","requires Windows x64")
         if role=="commission":
-            require(summary["tree"]==manifest["qualification_tree"],"wrong commissioning source")
+            require(summary["tree"]==manifest["candidate_tree"],"wrong commissioning source")
         if role in DISTANCE_ROLES:
             check_base(summary,manifest)
             summary.update(parent=manifest["baseline_parent"],sdk=os.getenv("WindowsSDKVersion"),

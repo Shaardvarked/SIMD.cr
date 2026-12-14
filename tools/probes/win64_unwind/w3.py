@@ -98,12 +98,15 @@ def failures(body):
                   for pc,kind,state,parent,_,fields in body["cases"] if fields)
 
 
-def compare_kernel(name,old,new,left,right,changed):
+def compare_kernel(name,old,new,left,right,changed,*,mode):
     for key in ("depth","frame","saves"):
         require(old[key]==new[key],"changed "+key+" in "+name)
     for key in ("name","features","operation_features","width","register_roles","feature_challenges"):
         require(old["identity"][key]==new["identity"][key],"changed "+key+" in "+name)
-    require(len(old["identity"]["cleanup"])==len(new["identity"]["cleanup"]),"cleanup count "+name)
+    extra=changed and mode in ("S3","S4","M1","M2","M3") and name in (
+        "hamming_bytes_avx2_swar","hamming_bytes_avx512_swar")
+    require(len(old["identity"]["cleanup"])+int(extra)==len(new["identity"]["cleanup"]),
+            "cleanup count "+name)
     require(left["without_cleanup"]==right["without_cleanup"] and len(left["without_cleanup"])==64,
             "non-cleanup code difference "+name)
     require((left["plain"]!=right["plain"])==changed,"unexplained code change or missing edit "+name)
@@ -149,7 +152,8 @@ def compare(root):
         for k in targets:
             name=k.split("::")[-1].split("<")[0]
             changed=TRIAL=="candidate" or name in SCHEMA["pilot"]
-            record["targets"][name]=compare_kernel(name,old["bodies"][k],new["bodies"][k],lhs[k],rhs[k],changed)
+            record["targets"][name]=compare_kernel(name,old["bodies"][k],new["bodies"][k],lhs[k],rhs[k],
+                                                   changed,mode=mode)
         removed=sum(row["before"]-row["after"] for row in record["targets"].values())
         require(removed>0,"no measured improvement")
         result["modes"][mode]=record

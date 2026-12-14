@@ -241,6 +241,13 @@ def _layout(row, name, mode, compiler):
     count = row["cleanup"]
     if isinstance(count, dict):
         count = count[compiler + "/" + mode]
+    # In outlined builds these two kernels already clear before calling
+    # swar_popcnt64. The explicit final cleanup adds one, replacing none.
+    if mode in OUTLINED and name.split("::")[-1].split("<")[0] in (
+            "hamming_bytes_avx2_swar", "hamming_bytes_avx512_swar"):
+        if _source(row) != _manifest()["sources"][row["source"]]:
+            require(count == 2, "unreviewed SWAR baseline")
+            count = 3
     return blocks, count
 
 

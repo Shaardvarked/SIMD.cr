@@ -132,7 +132,7 @@ def strict(folder,role,job=None):
     summary=read(folder/"summary.json")
     inventory(summary,role,keys,bind)
     if role=="commission":
-        require(bind["tree"]==schema["qualification_tree"],"wrong commissioning library")
+        require(bind["tree"]==schema["candidate_tree"],"wrong commissioning library")
     matrix=role in w1c.DISTANCE_ROLES
     diagnostic=role in ("baseline","pilot")
     if matrix:

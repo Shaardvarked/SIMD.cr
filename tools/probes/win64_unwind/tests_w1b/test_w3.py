@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import w1c, w1b, w3, validate
@@ -10,6 +11,21 @@ from w1a_build import write
 
 
 class PairTests(unittest.TestCase):
+    def test_strict_inventory_and_pinned_exception(self):
+        manifest,keys=w1c.requirements("strict")
+        self.assertEqual(keys,["S1/codegen","S1/adjacent","S1/distances"])
+        with patch.dict(w1c.os.environ,W3_SIDE="candidate"):
+            self.assertEqual(w1c.requirements("strict")[1],keys)
+        with patch.dict(w1c.os.environ,W3_SIDE="baseline"):
+            self.assertEqual(w1c.requirements("strict")[1],keys[:-1])
+            def git(*args):
+                return {"HEAD":"test","HEAD:src":manifest["candidate_tree"],
+                        "write-tree":"staged","staged:src":manifest["candidate_tree"]}.get(args[-1],"")
+            with patch.dict(w1c.os.environ,GITHUB_SHA="test"), patch.object(w1c,"git",git):
+                self.assertRaisesRegex(ValueError,"wrong paired source",w1c.binding,"strict")
+        incomplete=dict(manifest,probes={"codegen":[176,215],"adjacent":[14,17]})
+        self.assertRaisesRegex(ValueError,"incomplete strict inventory",w1c.probes_for,incomplete,"strict")
+
     def test_cleanup_only(self):
         identity=dict(name="dot",features="+avx2",observed=["AVX","INTEL8086"],operation_features=["AVX"],register_roles="rax",
                       width=256,feature_challenges=[],cleanup=[6,11])
@@ -20,9 +36,14 @@ class PairTests(unittest.TestCase):
         graph=dict(plain="a"*64,without_cleanup="d"*64)
         new=dict(graph,plain="b"*64)
         def pair(b,g,edited=True):
-            return w3.compare_kernel("dot",body,b,graph,g,edited)
+            return w3.compare_kernel("dot",body,b,graph,g,edited,mode="S1")
         self.assertEqual(pair(clean,new)["after"],0)
         self.assertEqual(pair(body,graph,False)["after"],1)
+        swar=dict(clean,identity=dict(identity,cleanup=[6,7,8]))
+        for name in ("hamming_bytes_avx2_swar","hamming_bytes_avx512_swar"):
+            w3.compare_kernel(name,clean,swar,graph,new,True,mode="M2")
+            self.assertRaises(ValueError,w3.compare_kernel,name,clean,swar,graph,new,True,mode="S2")
+            self.assertRaises(ValueError,w3.compare_kernel,name,clean,clean,graph,new,True,mode="M2")
         for b,g,edited in [(body,new,True),(clean,new,False),(clean,graph,True),
                            (dict(clean,depth=32),new,True),(dict(clean,saves={"rdi":2}),new,True),
                            (dict(clean,identity=dict(identity,operation_features=["AVX512F"])),new,True),

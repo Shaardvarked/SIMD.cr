@@ -118,7 +118,7 @@ class InventoryTest(unittest.TestCase):
         name = find("distances", "hamming_bytes_avx2_swar<")
         # Distinct input registers RCX and RDX. The early-clobber output
         # EAX is not tied to either input. The reference uses other GPRs.
-        raw = bytes.fromhex("c5 fe 6f 01 c5 fd 74 02 c5 fd d7 c0") + CLEAR * 2 + RET
+        raw = bytes.fromhex("c5 fe 6f 01 c5 fd 74 02 c5 fd d7 c0") + CLEAR * 3 + RET
         check("distances", name, raw)
         with self.assertRaisesRegex(ValueError, "content or multiplicity"):
             check("distances", name, raw[:7] + b"\x01" + raw[8:])

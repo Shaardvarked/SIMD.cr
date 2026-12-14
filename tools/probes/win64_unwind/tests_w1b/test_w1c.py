@@ -52,8 +52,8 @@ class Controls(unittest.TestCase):
 
     def test_declarations(self):
         manifest,keys=w1c.requirements("strict")
-        self.assertEqual(keys,["S1/codegen","S1/adjacent"])
-        self.assertEqual(len(w1c.requirements("commission")[1]),14)
+        self.assertEqual(keys,["S1/codegen","S1/adjacent","S1/distances"])
+        self.assertEqual(len(w1c.requirements("commission")[1]),21)
         self.assertEqual(manifest["controls"]["late.exit"],19)
         self.assertEqual([manifest["controls"]["delta."+n] for n in frames.FIELDS],
                          [1<<i for i in range(20)])

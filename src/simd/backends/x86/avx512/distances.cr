@@ -57,6 +57,7 @@ module SIMD::X86::Distances
             : "=&r"(total), "=&r"(idx), "=&r"(tmp)
             : "r"(a), "r"(b), "r"(limit), "{rcx}"(rem)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     total
   end
 
@@ -122,6 +123,7 @@ module SIMD::X86::Distances
             : "=&r"(inter), "=&r"(uni), "=&r"(idx), "=&r"(tmp)
             : "r"(a), "r"(b), "r"(limit), "{rcx}"(rem)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     {inter, uni}
   end
 
@@ -153,6 +155,7 @@ module SIMD::X86::Distances
     if vec_limit < nbytes
       total &+= SIMD::Scalar::Distances.hamming_bytes_scalar(a + vec_limit, b + vec_limit, nbytes &- vec_limit)
     end
+    SIMD::X86.finish_win64_avx
     total
   end
 
@@ -177,6 +180,7 @@ module SIMD::X86::Distances
     if vec_limit < nbytes
       total &+= SIMD::Scalar::Distances.hamming_bytes_scalar(a + vec_limit, b + vec_limit, nbytes &- vec_limit)
     end
+    SIMD::X86.finish_win64_avx
     total
   end
 
@@ -246,6 +250,7 @@ module SIMD::X86::Distances
               : "=&r"(bits), "=&r"(idx)
               : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64), "r"(big_limit)
               : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
       acc = bits.unsafe_as(Float32)
     end
     i = vec_limit
@@ -320,6 +325,7 @@ module SIMD::X86::Distances
               : "=&r"(bits), "=&r"(idx)
               : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64), "r"(big_limit)
               : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
       acc = bits.unsafe_as(Float64)
     end
     i = vec_limit
@@ -403,6 +409,7 @@ module SIMD::X86::Distances
               : "=&r"(bits), "=&r"(idx)
               : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64), "r"(big_limit)
               : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
       acc = bits.unsafe_as(Float32)
     end
     i = vec_limit
@@ -485,6 +492,7 @@ module SIMD::X86::Distances
               : "=&r"(bits), "=&r"(idx)
               : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64), "r"(big_limit)
               : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
       acc = bits.unsafe_as(Float64)
     end
     i = vec_limit
@@ -580,6 +588,7 @@ module SIMD::X86::Distances
               : "=&r"(dot_bits), "=&r"(na_bits), "=&r"(nb_bits), "=&r"(idx)
               : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64)
               : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
       dot = dot_bits.unsafe_as(Float64)
       na = na_bits.unsafe_as(Float64)
       nb = nb_bits.unsafe_as(Float64)
@@ -673,6 +682,7 @@ module SIMD::X86::Distances
               : "=&r"(dot_bits), "=&r"(na_bits), "=&r"(nb_bits), "=&r"(idx)
               : "r"(a), "r"(b), "r"(main_limit), "r"(vec_limit_i64)
               : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
       dot = dot_bits.unsafe_as(Float64)
       na = na_bits.unsafe_as(Float64)
       nb = nb_bits.unsafe_as(Float64)
