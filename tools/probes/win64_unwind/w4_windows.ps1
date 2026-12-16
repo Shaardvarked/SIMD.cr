@@ -15,6 +15,7 @@ foreach ($key in @('CL', '_CL_', 'LINK', '_LINK_', 'CC', 'CFLAGS', 'LDFLAGS',
         'SIMD_TRACE_DISPATCH', 'SIMD_TEST_HIGH_REGISTERS')) {
     if (Test-Path "Env:$key") { Remove-Item -LiteralPath "Env:$key" }
 }
+Write-Host "Inventory image $env:ImageOS $env:ImageVersion"
 $dest = Join-Path $env:RUNNER_TEMP 'w4-inventory'
 python -I -B "$PSScriptRoot/w4c/inventory.py" collect $dest
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -32,7 +32,7 @@ _FIXED = {
 }
 _VERSION = r"[0-9]+\.[0-9]+\.[0-9]+"
 _FIELDS = {
-    "image_os": r"win[0-9]+", "image_version": _VERSION,
+    "image_os": r"win25(?:-vs2026)?", "image_version": _VERSION,
     "windows": r"10\.0\.[0-9]+\.[0-9]+",
     "python": r"3\.12\.[0-9]+",
     "target": r"x86_64-pc-windows-msvc(?:[0-9]+(?:\.[0-9]+)*)?",

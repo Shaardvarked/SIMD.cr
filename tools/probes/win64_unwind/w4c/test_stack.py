@@ -84,6 +84,14 @@ class StackTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 stack.validate({**record, key: value})
 
+    def test_windows_2025_image_variants(self):
+        self.environment["ImageOS"] = "win25-vs2026"
+        record = self.collect()
+        self.assertEqual(record["image_os"], "win25-vs2026")
+        for other in ("win22", "win25-vs", "win25-vs2026-extra", "win25-vs2026\\n"):
+            with self.subTest(other=other), self.assertRaisesRegex(ValueError, "invalid image_os"):
+                stack.validate({**record, "image_os": other})
+
     def test_tree_and_search_order_are_bound(self):
         original = self.collect()
         (self.stdlib / "fixture").rename(self.stdlib / "other")
