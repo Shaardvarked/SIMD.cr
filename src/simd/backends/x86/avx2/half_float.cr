@@ -114,6 +114,18 @@ module SIMD::HalfFloatDetail
     end
   end
 
+  # Widen one binary16 in the AVX2 dot and squared-L2 tails. Their dispatch
+  # checks F16C, which the VEX encoding of vcvtph2ps requires.
+  @[AlwaysInline]
+  def self.fp16_to_f32_vcvtph2ps(h : UInt16) : Float32
+    f = 0.0_f32
+    asm("vmovd ${1:k}, $0
+         vcvtph2ps $0, $0"
+            : "=&x"(f)
+            : "r"(h.to_u32))
+    f
+  end
+
   @[TargetFeature("+f16c,+avx2,+fma")]
   def self.fp16_dot_f32_avx2_f16c_fma(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
     blocks = (n // 8).to_u64

@@ -74,6 +74,18 @@ module SIMD::HalfFloatDetail
     end
   end
 
+  # CPU.avx512? checks AVX-512F and VL even when F16C is disabled. Force
+  # the EVEX encoding for these XMM operands. vmovd clears the other lanes.
+  @[AlwaysInline]
+  def self.fp16_to_f32_vcvtph2ps_evex(h : UInt16) : Float32
+    f = 0.0_f32
+    asm("vmovd ${1:k}, $0
+         {evex} vcvtph2ps $0, $0"
+            : "=&x"(f)
+            : "r"(h.to_u32))
+    f
+  end
+
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma")]
   def self.fp16_dot_f32_avx512(a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Float32
     blocks = (n // 16).to_u64
@@ -139,7 +151,7 @@ module SIMD::HalfFloatDetail
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 16
     while i < n
-      acc += fp16_to_f32_vcvtph2ps(a[i]) * fp16_to_f32_vcvtph2ps(b[i])
+      acc += fp16_to_f32_vcvtph2ps_evex(a[i]) * fp16_to_f32_vcvtph2ps_evex(b[i])
       i += 1
     end
     acc
@@ -215,7 +227,7 @@ module SIMD::HalfFloatDetail
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 16
     while i < n
-      diff = fp16_to_f32_vcvtph2ps(a[i]) - fp16_to_f32_vcvtph2ps(b[i])
+      diff = fp16_to_f32_vcvtph2ps_evex(a[i]) - fp16_to_f32_vcvtph2ps_evex(b[i])
       acc += diff * diff
       i += 1
     end

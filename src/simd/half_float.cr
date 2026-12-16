@@ -241,7 +241,7 @@ module SIMD::FP16
     t = CPU.tier(backend)
     exact = !backend.auto?
     {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512? && (exact || n >= 16)
+      if t >= 4 && CPU.avx512? && CPU.fma? && (exact || n >= 16)
         yield "avx512"
         SIMD::HalfFloatDetail.fp16_dot_f32_avx512(aptr, bptr, n)
       elsif t >= 3 && CPU.f16c_fma? && (exact || n >= 8)
@@ -296,7 +296,7 @@ module SIMD::FP16
     t = CPU.tier(backend)
     exact = !backend.auto?
     {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512? && (exact || n >= 16)
+      if t >= 4 && CPU.avx512? && CPU.fma? && (exact || n >= 16)
         yield "avx512"
         SIMD::HalfFloatDetail.fp16_l2_squared_f32_avx512(aptr, bptr, n)
       elsif t >= 3 && CPU.f16c_fma? && (exact || n >= 8)
@@ -988,7 +988,7 @@ module SIMD::BF16
     t = CPU.tier(backend)
     exact = !backend.auto?
     {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512? && (exact || n >= 16)
+      if t >= 4 && CPU.avx512? && CPU.fma? && (exact || n >= 16)
         yield "avx512"
         SIMD::HalfFloatDetail.bf16_l2_squared_f32_avx512(aptr, bptr, n)
       elsif t >= 3 && CPU.fma? && (exact || n >= 8)
