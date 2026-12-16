@@ -1,0 +1,37 @@
+name: Inventory a Windows x64 allocation
+description: Record the Windows toolchain and raw SIMD capability data before controls
+outputs:
+  artifact:
+    description: Uploaded artifact ID
+    value: ${{ steps.upload.outputs.artifact-id }}
+  digest:
+    description: Uploaded ZIP SHA-256
+    value: ${{ steps.upload.outputs.artifact-digest }}
+  listing:
+    description: Inventory JSON SHA-256
+    value: ${{ steps.inventory.outputs.listing }}
+runs:
+  using: composite
+  steps:
+    - uses: crystal-lang/install-crystal@v1
+      with:
+        crystal: '1.22.3'
+        arch: x86_64
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+    - name: Install the same decoder as the offline harness
+      shell: pwsh
+      run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
+    - name: Collect toolchain and processor inventory
+      id: inventory
+      shell: pwsh
+      run: ./tools/probes/win64_unwind/w4_windows.ps1
+    - name: Preserve the inventory
+      id: upload
+      uses: actions/upload-artifact@v7
+      with:
+        name: w4-inventory-${{ github.job }}-${{ github.run_attempt }}
+        if-no-files-found: error
+        retention-days: 7
+        path: ${{ runner.temp }}/w4-inventory/inventory.json

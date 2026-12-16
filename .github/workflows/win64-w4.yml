@@ -1,0 +1,95 @@
+name: W4 Windows inventory
+on:
+  push:
+    branches: ['qualification/win64-w4-controls']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  first:
+    if: github.ref == 'refs/heads/qualification/win64-w4-controls'
+    name: First Windows x64 inventory
+    runs-on: windows-2025
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.collect.outputs.artifact }}
+      digest: ${{ steps.collect.outputs.digest }}
+      listing: ${{ steps.collect.outputs.listing }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/w4-inventory
+        id: collect
+
+  repeat:
+    if: github.ref == 'refs/heads/qualification/win64-w4-controls'
+    name: Second Windows x64 inventory
+    runs-on: windows-2025
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.collect.outputs.artifact }}
+      digest: ${{ steps.collect.outputs.digest }}
+      listing: ${{ steps.collect.outputs.listing }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/w4-inventory
+        id: collect
+
+  aggregate:
+    name: Linux inventory replay
+    needs: [first, repeat]
+    if: always() && github.ref == 'refs/heads/qualification/win64-w4-controls'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Check the readers and require both Windows jobs
+        env:
+          FIRST_RESULT: ${{ needs.first.result }}
+          REPEAT_RESULT: ${{ needs.repeat.result }}
+        run: |
+          set -euo pipefail
+          python -I -B -m unittest discover -v -s tools/probes/win64_unwind/w4c
+          test "$FIRST_RESULT" = success
+          test "$REPEAT_RESULT" = success
+      - name: Bind artifacts to Windows job outputs and recompute capabilities
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRST: ${{ toJSON(needs.first.outputs) }}
+          REPEAT: ${{ toJSON(needs.repeat.outputs) }}
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/w4-replay"
+          mkdir "$dest"
+          for lane in first repeat; do
+            key="${lane^^}"
+            id="$(jq -er '.artifact | select(test("^[1-9][0-9]*$"))' <<< "${!key}")"
+            api="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            gh api "$api" | jq -e --arg id "$id" --arg sha "$GITHUB_SHA" \
+              --arg name "w4-inventory-$lane-$GITHUB_RUN_ATTEMPT" --arg run "$GITHUB_RUN_ID" \
+              '(.id|tostring)==$id and .name==$name and .expired==false and
+               (.workflow_run.id|tostring)==$run and .workflow_run.head_sha==$sha' >/dev/null
+            gh api "$api/zip" > "$dest/$lane.zip"
+          done
+          python -I -B tools/probes/win64_unwind/w4c/inventory.py compare "$dest"
+      - name: Preserve the pending stack review
+        uses: actions/upload-artifact@v7
+        with:
+          name: w4-manifest-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/w4-replay/w4_manifest.json

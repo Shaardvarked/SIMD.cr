@@ -2,7 +2,8 @@ name: Crystal SIMD verification
 on:
   push:
     # bench/** branches run only bench.yml.
-    branches-ignore: ['bench/**']
+    # This isolated branch runs only the W4 commissioning workflow.
+    branches-ignore: ['bench/**', 'qualification/win64-w4-controls']
   pull_request:
   workflow_dispatch:
 
