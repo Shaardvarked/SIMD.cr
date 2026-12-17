@@ -13,6 +13,8 @@ import pair_sources
 import prerequisites
 from inventory import LANES, digest, encode, require
 
+BASELINE_IMAGES = ("helpers", "public_images", "value_images")
+
 
 def seal(value):
     return digest(encode(value))
@@ -29,11 +31,14 @@ def create(checkout, experiment, profile, approval, pins):
             "missing independent layout or controls review")
     fields = {"controls_review"}
     if experiment == "baseline":
-        fields.update(("helpers","public_images","value_images"))
+        fields.update(BASELINE_IMAGES)
     require(approval.keys() == fields and profile in pins["profiles"], "invalid policy approvals or profile")
     stack = pins["profiles"][profile]
     require(stack.get("native_controls_review") == approval["controls_review"],
             "unapproved controls decision for this stack")
+    if experiment == "baseline":
+        require(stack.get("baseline_images") == {key:approval[key] for key in BASELINE_IMAGES},
+                "unapproved baseline images for this stack")
     if experiment in pair_sources.PAIRS:
         observers = stack.get("prerequisite_observers",{})
         text = stack.get("prerequisite_text",{})

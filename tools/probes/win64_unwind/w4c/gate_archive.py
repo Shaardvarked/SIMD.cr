@@ -14,6 +14,7 @@ import gate_coverage
 import prerequisites
 import positions
 import baseline_plan
+import baseline_results
 from controls import sha
 from inventory import LANES, decode, digest, encode, require
 from recovery_plan import save
@@ -95,6 +96,14 @@ def admissions(policy,roster,outputs,*,prior=None):
             record = decode((raw["w4_inventory"]+"\n").encode())
             ticket,_ = gate_policy.bind(policy,roster,record,lane,experiment,ctx,slot=slot)
             summary = decode((raw["w4_summary"]+"\n").encode())
+            if experiment == "baseline":
+                # These outputs were written before the first observation. The
+                # summary is written at completion and rebuilt again from the ZIP.
+                for field in ("preflight","launches"):
+                    require(re.fullmatch("[a-f0-9]{64}", summary[field])
+                            and raw["baseline_"+field] == summary[field],
+                            "baseline "+field+" differs from pre-observation seal")
+                require(summary["status"] == "held" and summary["holds"], "unqualified baseline required")
             require(raw["w4_assignment"]==summary["assignment"] and raw["w4_admission"]==summary["admission"]
                     and summary["pair_id"]==ticket["pair_id"] and summary["job"]==lane
                     and raw["direct_plan"]==summary["direct_plan"]
@@ -130,14 +139,17 @@ def replay(out, archive, expected, listing, lane, producer, ticket, h1, gate_b, 
                                     policy=policy,roster=roster,slot=slot)
         job = decode((root/"assignment.json").read_bytes())
         direct = decode((root/"controls/fixtures.json").read_bytes())["direct"]
+        out.mkdir()
+        reports = {}
         if ticket["experiment"] == "baseline":
             # Only the complete observer-backed recovery vectors may enter the
             # rehearsal coverage count. Public markers and ABI paths are outstanding.
             scopes = baseline_plan.manifest(gate_b)
-            # The full response masks for these groups already matched the
-            # frozen vectors exactly in verify(). Compare their logical identities.
+            # Keep source identities for fixed controls. Bind each body to the
+            # actual ordered two-seed response vector as well.
             values = {uid:r["expected"] for rows in scopes.values() for uid,r in rows.items()
                       if gate_coverage.baseline_observable(r)}
+            reports["tables"] = baseline_results.write(out,root,job,scopes,values)
             held = {uid:reason for m in job["modes"].values() for uid,reason in m["held_host_cap"].items()}
         else:
             result_rows = decode((root/"pair/results.json").read_bytes())["observations"]
@@ -148,8 +160,7 @@ def replay(out, archive, expected, listing, lane, producer, ticket, h1, gate_b, 
                      manifest=decode((root/"controls/assignment.json").read_bytes())["manifest"],
                      vm=producer["vm"], job_id=producer["job_id"], conclusion=producer["conclusion"],
                      checked=sorted(values), values=values, held_host_cap=held, challenge=direct["challenge"],
-                     stream=direct["process"]["result"], qualification_credit=False)
-        out.mkdir()
+                     stream=direct["process"]["result"], qualification_credit=False, **reports)
         save(out/"review.json",encode(entry),False)
         return entry
 

@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import baseline_observe
+import baseline_static_fixture
 import inventory as inv
 import prerequisite_driver
 import public_process
@@ -19,14 +20,17 @@ import offline
 import pair_sources
 import positions
 import prerequisites
-import production
 import recovery_plan as recovery
 
 
 def manifest(gate_b):
-    raw = (gate_b/"obligations/obligations.json.gz").read_bytes()
-    require(digest(raw) == prerequisites.OBLIGATIONS, "unreviewed obligations")
-    data = json.loads(gzip.decompress(raw))
+    if gate_b.is_file():
+        import baseline_inputs
+        data = baseline_inputs.manifest(gate_b)
+    else:
+        raw = (gate_b/"obligations/obligations.json.gz").read_bytes()
+        require(digest(raw) == prerequisites.OBLIGATIONS, "unreviewed obligations")
+        data = json.loads(gzip.decompress(raw))
     require(data["index"] == positions.INDEX and
             data["key"] == "experiment side mode probe target path check_kind case_id".split(),
             "baseline inventory definition")
@@ -86,8 +90,7 @@ def seal(out, root, layouts, h1, gate_b, scopes, assignment, replay=False):
     """Complete all seven modes before permitting even one recovery request."""
     _directory(out,replay)
     subject = recovery.save(out/"assignment.json",encode(assignment),replay)
-    index = positions.index(h1,production.INVENTORY)
-    inventory = production._inventory(h1)
+    index, inventory = baseline_static_fixture.inventory(h1)
     modes = {}
     for mode in layout.MODES:
         pair = recovery.derive(root,layouts,h1,gate_b,mode,inventory[mode],index,subject)
@@ -120,6 +123,7 @@ def preflight(folder, images, gate_b, scopes, assignment, record):
 def rehearse(out, archive, expected, h1, gate_b, *, approved=None):
     """Read-only treatment of incoming PE and COFF files. No native results accepted."""
     review = offline.read_review(archive,expected)
+    pins = offline.producer_pins(review["context"])
     scopes = manifest(gate_b)
     trees = pair_sources.verify()
     pairs = prerequisites.reconcile(gate_b,positions.INDEX)
@@ -136,7 +140,7 @@ def rehearse(out, archive, expected, h1, gate_b, *, approved=None):
             schedule = prerequisites.schedule(pairs,trees,record["cpu"],record["allocation"])
             row["prerequisites"] = digest(encode(schedule))
             planned = preflight(out/lane,row,gate_b,scopes,assignment,record)
-            plans = {e:prerequisite_driver.plan(gate_b,record,e) for e in pair_sources.PAIRS}
+            plans = {e:prerequisite_driver.plan(gate_b,record,e,pins=pins) for e in pair_sources.PAIRS}
             planned["pairs"] = {e:digest(encode(p)) for e,p in plans.items()}
             print(lane,"baseline children",sum(map(len,planned["programs"].values())),
                   "paired",[(e,len(p["cases"]),len(p["launches"])) for e,p in plans.items()],

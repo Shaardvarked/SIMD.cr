@@ -99,6 +99,26 @@ class Coverage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"ownership"):
             coverage.paired_values(job,obs)
 
+    def test_missing_hardware_remains_visible_under_witness_hold(self):
+        row = case("hardware-without-fma","direct_abi",1)
+        row["key"][0] = "baseline"
+        expected = {"key":row,"static":self.expected["static"]}
+        jobs = {name:lane(name,held=True) for name in self.rows}
+        for job in jobs.values():
+            job["held_host_cap"] = {"key":["without-fma"]}
+            job["summary"]["experiment"] = "baseline"
+        def check(capacity):
+            result = coverage.compare(jobs,expected,jobs)
+            self.assertEqual(result["pending_witness"],["key"])
+            self.assertEqual(result["held_host_cap"],capacity)
+            self.assertEqual(result["checked"],1)
+            self.assertFalse(result["missing"] or result["conflicting"] or result["qualification_credit"])
+        check(["key"])
+        jobs["repeat"]["held_host_cap"] = {}
+        check([])
+        row["hosts"] = 2
+        check(["key"])
+
     def test_successful_producer_required(self):
         ticket = dict(experiment="baseline")
         producer = dict(archive="zip",listing="hash",artifact="1",job_id="2",vm="c"*64,conclusion="success",

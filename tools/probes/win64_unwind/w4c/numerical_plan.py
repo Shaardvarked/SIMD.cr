@@ -26,6 +26,11 @@ def _references(objects):
 
 
 def load(gate_b):
+    if gate_b.is_file():
+        import baseline_inputs
+        catalog = baseline_inputs.numerical(gate_b)
+        require(catalog["observer"] == W4N2_OBSERVER, "unreviewed baseline observer")
+        return catalog
     raw = (gate_b/"obligations/obligations.json.gz").read_bytes()
     require(digest(raw) == OBLIGATIONS, "unreviewed numerical obligations")
     sources = json.loads(gzip.decompress(raw))["sources"]

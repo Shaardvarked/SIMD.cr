@@ -101,6 +101,12 @@ def compare(rows, expected, declared):
             conflict.append([uid,"unknown host obligation"])
         elif row["key"][0] == "baseline" and not baseline_observable(row):
             witnesses.append(uid)
+            # A missing path witness and a missing capable host can apply to
+            # the same case. An eligible VM supplies capacity, never evidence.
+            if rows.keys() == set(declared):
+                available = sum(uid not in r["held_host_cap"] for r in rows.values())
+                if available < n and available < len(rows):
+                    capacity.append(uid)
         elif len(owners[uid]) < n:
             # Missing evidence from an eligible host remains a failure.
             if (rows.keys() == set(declared) and row["key"][6] not in ("static","synthetic")

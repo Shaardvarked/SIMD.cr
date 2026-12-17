@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import layout
 import positions
 from image_reloc import check_relocations
-from inventory import decode, digest, require
+from inventory import decode, digest, encode, require
 from w1a_binary import EXECUTE, WRITE, Image, PublicMap, i32, read_coff, span
 from w1a_map import unwind_record
 from w1b_frame import Frame, NONVOL
@@ -137,6 +137,23 @@ def _body(sym, exports):
     for ref in refs:
         code[ref.field:ref.field+4] = bytes(4)
     return Body(sym.name, sym.storage, bytes(code), refs, unwind)
+
+
+def body_digest(body):
+    refs = [[*ref[:-1], ref.content.hex() if isinstance(ref.content, bytes) else ref.content]
+            for ref in body.refs]
+    return digest(encode([body.name, body.storage, body.code.hex(), refs, body.unwind.hex()]))
+
+
+def authenticate(facts, symbols, exports):
+    """Require the projected COFF identity before using a body for PE comparison."""
+    require(facts.keys() == symbols.keys(), "missing projected body")
+    bodies = {}
+    for name, symbol in symbols.items():
+        body = _body(symbol, exports)
+        require(body_digest(body) == facts[name]["body"], "COFF differs from projection "+name)
+        bodies[name] = body
+    return bodies
 
 
 def _reference(base, rows):
@@ -390,7 +407,7 @@ def _inspect(public, symbols, frozen, reviewed, exports, *, ranges=None):
     return records
 
 
-def linked_capture(folder, role, mode, rows, frozen, reviewed):
+def linked_capture(folder, role, mode, rows, frozen, reviewed, *, projected=None):
     """Resolve the actual linked image without opening the producer state ledger."""
     raw = (folder/"inputs.json").read_bytes()
     require(digest(raw) == reviewed["receipt"], "changed layout receipt")
@@ -407,6 +424,8 @@ def linked_capture(folder, role, mode, rows, frozen, reviewed):
     image = Image(folder/"probe.exe")
     public = _map(folder/"probe.map", image, frozen)
     symbols, exports = _objects(folder, row["inputs"], rows, mode, public, frozen)
+    if projected is not None:
+        frozen = authenticate(projected, symbols, exports)
     ranges = []
     bodies = _inspect(public, symbols, frozen, reviewed["bodies"], exports, ranges=ranges)
     return public, symbols, exports, bodies, ranges

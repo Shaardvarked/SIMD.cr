@@ -35,6 +35,7 @@ class Lifecycle(Campaign):
         self.enterContext(patch.object(driver,"_strict",return_value={}))
         self.enterContext(patch.object(driver.layout,"verify",return_value={"libraries":{}}))
         self.enterContext(patch.object(driver,"_baseline",side_effect=self.baseline))
+        self.enterContext(patch.object(archive.baseline_results,"write",return_value={}))
         self.enterContext(patch.object(driver.baseline,"manifest",side_effect=self.scopes))
         self.enterContext(patch.object(driver.pairs,"plan",side_effect=self.plan))
         self.enterContext(patch.object(driver.pairs,"collect",side_effect=self.pair))
@@ -95,7 +96,13 @@ class Lifecycle(Campaign):
             (root/name).mkdir(exist_ok=True)
             (root/name/"fixture").write_bytes(b"synthetic")
         (root/"preflight.json").write_bytes(b"{}")
-        return dict(preflight="p",launches="l",held=["independent witnesses"])
+        lane = decode((root/"assignment.json").read_bytes())["job"]
+        seals = {key:digest(encode([key,lane])) for key in ("preflight","launches")}
+        if self.env["GITHUB_JOB"] != "aggregate":
+            with open(self.env["GITHUB_OUTPUT"],"a",encoding="utf-8") as stream:
+                for key,value in seals.items():
+                    print("baseline_"+key+"="+value,file=stream)
+        return dict(**seals,held=["independent witnesses"])
 
     def plan(self,gate_b,record,experiment):
         return dict(stack="stack",context=self.ctx,allocation=record["allocation"],cases=self.expected,
@@ -185,6 +192,21 @@ class Lifecycle(Campaign):
         ledger = archive.admissions(self.policy,self.roster,outputs)
         self.assertEqual(ledger["producers"]["first"]["conclusion"],"invalid")
         self.assertEqual(ledger["producers"]["repeat"]["conclusion"],"success")
+
+    def test_baseline_prelaunch_seals_are_independent_job_outputs(self):
+        self.start("baseline")
+        for lane in inv.LANES:
+            self.assertEqual(self.collect(lane),3)
+        for key in ("baseline_preflight","baseline_launches"):
+            for replacement in (None, "a"*64, self.outputs["repeat"][key]):
+                changed = deepcopy(self.outputs)
+                if replacement is None:
+                    del changed["first"][key]
+                else:
+                    changed["first"][key] = replacement
+                ledger = archive.admissions(self.policy,self.roster,changed)
+                self.assertEqual(ledger["producers"]["first"]["conclusion"],"invalid")
+                self.assertEqual(ledger["producers"]["repeat"]["conclusion"],"success")
 
     def test_swapped_status_fails_replay_and_preserves_other_lane(self):
         self.start("baseline")

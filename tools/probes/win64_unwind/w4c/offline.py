@@ -9,6 +9,7 @@ import argparse
 import gzip
 import json
 from pathlib import Path
+import re
 import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -45,12 +46,23 @@ def read_review(path, expected):
     return review
 
 
+def producer_pins(ctx):
+    """Historical assignments bind the entire manifest at the reviewed producer."""
+    head = ctx["head"]
+    require(re.fullmatch("[0-9a-f]{40}", head)
+            and inv.git("rev-parse", "--verify", head+"^{tree}") == ctx["tree"]
+            and inv.git("rev-parse", "--verify", head+":src") == inv.SOURCE,
+            "wrong controls producer tree")
+    path = controls.PINS.relative_to(inv.ROOT).as_posix()
+    return json.loads(inv.git("cat-file", "blob", head+":"+path))
+
+
 def authenticated_lane(folder, review, lane, tmp):
     ctx = review["context"]
     row = review["reviews"][lane]
     inventory = folder/f"w4-inventory-{lane}-{ctx['attempt']}.zip"
     record = inv.read_zip(inventory, review["producers"][lane], ctx, lane)
-    pins = json.loads(controls.PINS.read_bytes())
+    pins = producer_pins(ctx)
     assignment = controls.admit(record, ctx, lane, pins)
     raw = encode(assignment)
     require(encode(record) == encode(review["observations"][lane])

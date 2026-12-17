@@ -15,17 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inventory import decode, digest, encode, require
 import layout
 from pair_sources import PAIRS
-import production
+from production import _reference, authenticate, body_digest
 import state_walk
 
 PATH = Path(__file__).with_name("paired-static.json.xz")
 SHA256 = "870281f879f266e49a7ad2ee3d92d6abd715159a8d4a6019469c310b93538e32"
-
-
-def body_digest(body):
-    refs = [[*ref[:-1], ref.content.hex() if isinstance(ref.content, bytes) else ref.content]
-            for ref in body.refs]
-    return digest(encode([body.name, body.storage, body.code.hex(), refs, body.unwind.hex()]))
 
 
 def state_digest(record, base):
@@ -56,7 +50,7 @@ def generate(root):
                 key = prefix+"/23/"+label
                 rows, item = groups[side, label], index[key]
                 refs = static._references(root, prefix, label, item, rows)
-                bodies = production._reference(root/prefix/"static-23"/label, rows)
+                bodies = _reference(root/prefix/"static-23"/label, rows)
                 require(bodies.keys() == rows.keys(), "incomplete pair references")
                 facts = {name: project(body, *refs[name]) for name, body in bodies.items()}
                 tables[key] = dict(item={"sha256":item["sha256"]}, rows=rows, facts=facts)
@@ -106,21 +100,11 @@ def dependencies(facts):
             for name, fact in facts.items()}
 
 
-def authenticate(facts, symbols, exports):
-    require(facts.keys() == symbols.keys(), "missing pair body")
-    bodies = {}
-    for name, symbol in symbols.items():
-        body = production._body(symbol, exports)
-        require(body_digest(body) == facts[name]["body"], "COFF differs from pair "+name)
-        bodies[name] = body
-    return bodies
-
-
 def obligation(fact, prediction, name):
     cases = state_walk.projection(prediction)
     require(digest(encode(cases)) == fact["projection"] and
             state_digest(prediction, prediction["linked"]["start"]) == fact["states"],
-            "pair prediction differs "+name)
+            "projected prediction differs "+name)
     return dict(checks=fact["checks"], cases=cases)
 
 

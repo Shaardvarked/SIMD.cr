@@ -1,4 +1,4 @@
-name: W4 Windows builds, controls and prerequisites
+name: W4 Windows builds, controls, prerequisites and baseline
 on:
   push:
     branches: ['qualification/win64-w4-controls']
@@ -25,8 +25,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Register both producers before paired measurement
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-pair]')
+      - name: Register both producers before measurement
+        if: github.event_name == 'push' && (contains(github.event.head_commit.message, '[w4-pair]') || contains(github.event.head_commit.message, '[w4-baseline]'))
         id: register
         run: |
           python -m pip install --only-binary=:all: iced-x86==1.21.0
@@ -51,6 +51,8 @@ jobs:
       W4_ROSTER_SHA256: ${{ needs.prepare.outputs.roster_sha256 }}
     outputs:
       w4_admission: ${{ steps.collect.outputs.w4_admission }}
+      baseline_preflight: ${{ steps.collect.outputs.baseline_preflight }}
+      baseline_launches: ${{ steps.collect.outputs.baseline_launches }}
       w4_assignment: ${{ steps.collect.outputs.w4_assignment }}
       w4_status: ${{ steps.collect.outputs.w4_status }}
       w4_summary: ${{ steps.collect.outputs.w4_summary }}
@@ -85,6 +87,8 @@ jobs:
       W4_ROSTER_SHA256: ${{ needs.prepare.outputs.roster_sha256 }}
     outputs:
       w4_admission: ${{ steps.collect.outputs.w4_admission }}
+      baseline_preflight: ${{ steps.collect.outputs.baseline_preflight }}
+      baseline_launches: ${{ steps.collect.outputs.baseline_launches }}
       w4_assignment: ${{ steps.collect.outputs.w4_assignment }}
       w4_status: ${{ steps.collect.outputs.w4_status }}
       w4_summary: ${{ steps.collect.outputs.w4_summary }}
@@ -126,6 +130,15 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Provide the H1 startup decoder
+        if: env.W4_EXPERIMENT == 'baseline'
+        run: |
+          set -euo pipefail
+          if ! command -v llvm-objdump; then
+            sudo apt-get update
+            sudo apt-get install -y llvm
+          fi
+          llvm-objdump --version
       - name: Check the readers and require both Windows jobs
         env:
           FIRST_RESULT: ${{ needs.first.result }}
@@ -145,11 +158,11 @@ jobs:
           FIRST: ${{ toJSON(needs.first.outputs) }}
           REPEAT: ${{ toJSON(needs.repeat.outputs) }}
         run: python -IB tools/probes/win64_unwind/w4c/pair_campaign.py replay "$RUNNER_TEMP/w4-pair-review"
-      - name: Preserve the paired ledger and any partial comparisons
+      - name: Preserve the measurement ledger and any partial comparisons
         if: always() && env.W4_EXPERIMENT != ''
         uses: actions/upload-artifact@v7
         with:
-          name: w4-pair-review-${{ github.run_attempt }}
+          name: w4-${{ env.W4_EXPERIMENT == 'baseline' && 'baseline' || 'pair' }}-review-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w4-pair-review/
           if-no-files-found: error
           retention-days: 7

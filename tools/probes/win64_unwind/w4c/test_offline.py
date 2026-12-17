@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,6 +42,16 @@ class Aggregate(unittest.TestCase):
             o.read_review(self.path, altered)
         with self.assertRaisesRegex(ValueError, "aggregate contents"):
             o.read_review(self.path, self.save(extra=True))
+
+    def test_controls_pins_follow_the_reviewed_producer(self):
+        ctx = dict(head="1"*40, tree="2"*40)
+        with patch.object(o.inv, "git", side_effect=[ctx["tree"], o.inv.SOURCE, '{"old":true}']) as git:
+            self.assertEqual(o.producer_pins(ctx), {"old":True})
+            git.assert_called_with("cat-file", "blob", ctx["head"]+":tools/probes/win64_unwind/w4c/w4_manifest.json")
+        for head, replies in (("HEAD",[]), (ctx["head"],["3"*40]), (ctx["head"],[ctx["tree"],"4"*40])):
+            with self.subTest(head=head, replies=replies), patch.object(o.inv, "git", side_effect=replies), \
+                    self.assertRaisesRegex(ValueError, "controls producer tree"):
+                o.producer_pins(dict(ctx,head=head))
 
     def test_missing_lane_or_duplicate_allocation(self):
         self.review["observations"]["repeat"]["allocation"] = "first"

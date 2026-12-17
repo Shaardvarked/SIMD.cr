@@ -213,12 +213,16 @@ ROW = struct.Struct("<2I4B")
 
 
 def inputs(gate_b,mode):
-    frozen = (gate_b/"obligations/obligations.json.gz").read_bytes()
-    require(digest(frozen) == OBLIGATIONS, "direct obligation seal")
-    name = "abi/23-"+mode+".json.gz"
-    blob = (gate_b/name).read_bytes()
-    require(digest(blob) == json.loads(gzip.decompress(frozen))["sources"][name], "ABI source")
-    data = json.loads(gzip.decompress(blob))
+    if gate_b.is_file():
+        import baseline_inputs
+        data = baseline_inputs.direct(gate_b,mode)
+    else:
+        frozen = (gate_b/"obligations/obligations.json.gz").read_bytes()
+        require(digest(frozen) == OBLIGATIONS, "direct obligation seal")
+        name = "abi/23-"+mode+".json.gz"
+        blob = (gate_b/name).read_bytes()
+        require(digest(blob) == json.loads(gzip.decompress(frozen))["sources"][name], "ABI source")
+        data = json.loads(gzip.decompress(blob))
     require(data["identity"] == "baseline/H1/23/"+mode and data["native"] is False and
             data["seeds"] == [[i,csr] for i in (0,1) for csr in CSRS], "direct fixture identity")
     return data

@@ -1,4 +1,4 @@
-"""Exercise pair-only approval, attempt identity and projection commitments offline."""
+"""Exercise campaign approvals, attempt identity and projection commitments offline."""
 import os
 from pathlib import Path
 import sys
@@ -55,6 +55,41 @@ class Approval(unittest.TestCase):
             with patch.dict(env,{name:"changed"}),self.assertRaisesRegex(ValueError,"differs"):
                 pc.register(self.root/name,"replay")
 
+    def test_baseline_needs_its_own_marker_and_review(self):
+        prior = pc.candidate(dict(self.source,head=self.parent), "baseline")
+        marker = "[w4-baseline] "+pc.gate_policy.seal(prior)
+        def check(message):
+            return pc.approved(self.source,message,self.parent,self.source["tree"])
+        self.assertEqual(check(marker),pc.candidate(self.source,"baseline"))
+        self.assertEqual(set(check(marker)["approval"]),
+                         {"helpers","public_images","value_images","controls_review"})
+        for bad in ("[w4-baseline] "+self.message.split()[-1],
+                    "[w4-pair] p-g "+marker.split()[-1],
+                    marker+"\n[w4-build-only]",marker+" extra"):
+            with self.assertRaises(ValueError):
+                check(bad)
+        with patch.object(pc.controls,"PINS",self.root/"manifest"):
+            pc.controls.PINS.write_bytes(encode({"profiles":{pc.PROFILE:{"native_controls_review":"d"*64}}}))
+            with self.assertRaisesRegex(ValueError,"missing H1 review"):
+                check(marker)
+
+    def test_baseline_replay_is_diagnostic_only(self):
+        result = dict(status="held", holds=["pending_witness"], complete=False,
+                      qualification_credit=False, checked=1, pending_witness=["case"],
+                      unobservable=[], held_host_cap=[])
+        policy = {"experiment":"baseline"}
+        with patch.dict(os.environ,FIRST="{}",REPEAT="{}"), \
+             patch.object(pc.gate_archive,"admissions",return_value={"producers":{}}), \
+             patch.object(pc.gate_archive,"aggregate",return_value=result) as aggregate:
+            self.assertEqual(pc.replay(self.root,policy,{}),3)
+            for i,change in enumerate((dict(qualification_credit=True),dict(complete=True),
+                                       dict(holds=[]),dict(status="measured"),dict(status="failed"))):
+                root = self.root/str(i)
+                root.mkdir()
+                aggregate.return_value = dict(result,**change)
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError,"independent witnesses"):
+                    pc.replay(root,policy,{})
+
     def test_partial_download_preserves_other_lane(self):
         ledger = dict(producers={k:dict(conclusion="success",artifact=str(i))
                                  for i,k in enumerate(pc.inv.LANES,1)})
@@ -74,7 +109,7 @@ class Approval(unittest.TestCase):
              patch.object(pc.subprocess,"run",side_effect=download), \
              patch.object(pc.gate_archive,"aggregate",side_effect=compare), \
              self.assertRaisesRegex(ValueError,"incomplete comparison"):
-            pc.replay(self.root,{}, {})
+            pc.replay(self.root,{"experiment":"p-g"}, {})
         self.assertEqual(decode((self.root/"first-download-error.json").read_bytes())["artifact"],"1")
 
     def test_failed_pair_keeps_outputs_and_ledger(self):

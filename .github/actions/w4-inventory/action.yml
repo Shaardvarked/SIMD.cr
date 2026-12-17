@@ -6,8 +6,14 @@ inputs:
     required: true
 outputs:
   w4_admission:
-    description: Admission before paired execution
+    description: Admission before execution
     value: ${{ steps.pair.outputs.w4_admission }}
+  baseline_preflight:
+    description: H1 pre-observation image and prediction digest
+    value: ${{ steps.pair.outputs.baseline_preflight }}
+  baseline_launches:
+    description: H1 startup programs and challenges before the first launch
+    value: ${{ steps.pair.outputs.baseline_launches }}
   w4_assignment:
     description: Prerequisite assignment digest
     value: ${{ steps.pair.outputs.w4_assignment }}
@@ -81,9 +87,19 @@ runs:
         $registration = Join-Path $env:RUNNER_TEMP 'w4-registration'
         python -IB "$root/w4c/pair_campaign.py" worker $registration
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & "$root/w4_windows.ps1" -Stage $env:W4_EXPERIMENT `
-          -Policy "$registration/policy.json" -Roster "$registration/roster.json" `
-          -GateA "$root/w4c/paired-static.json.xz" -GateB "$root/w4c/paired-numeric.json.xz"
+        $inputs = @{
+          Stage = $env:W4_EXPERIMENT
+          Policy = "$registration/policy.json"
+          Roster = "$registration/roster.json"
+        }
+        if ($env:W4_EXPERIMENT -eq 'baseline') {
+          $inputs.H1 = "$root/w4c/baseline-static.json.xz"
+          $inputs.GateB = "$root/w4c/baseline-inputs.json.xz"
+        } else {
+          $inputs.GateA = "$root/w4c/paired-static.json.xz"
+          $inputs.GateB = "$root/w4c/paired-numeric.json.xz"
+        }
+        & "$root/w4_windows.ps1" @inputs
         exit $LASTEXITCODE
     - name: Preserve paired records, build evidence or standalone inventory
       id: upload

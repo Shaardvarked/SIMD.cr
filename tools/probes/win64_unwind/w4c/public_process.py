@@ -54,19 +54,30 @@ def _input():
     return "".join(f"{op}\t{backend}\t{n}\n" for op, backend, n in _cases()).encode()
 
 
+def _source(root, manifest, key):
+    raw = (root/key).read_bytes()
+    require(digest(raw) == manifest["sources"][key], "public source " + key)
+    return json.loads(raw)
+
+
+def declaration(root, manifest):
+    p = _source(root, manifest, "public/public-cases.json")
+    fields = ("roots","route_input","backends","masks","validation","lengths","trace","cases")
+    return dict({k:p[k] for k in fields},
+                guard={k:p["guard"][k] for k in ("positive","calibrations")})
+
+
 def _frozen(root):
-    packet = (root/"obligations/obligations.json.gz").read_bytes()
-    require(digest(packet) == OBLIGATIONS, "Gate B public obligations")
-    manifest = json.loads(gzip.decompress(packet))
-    require(manifest["index"] == INDEX, "public static identity")
-
-    def read(key):
-        raw = (root/key).read_bytes()
-        require(digest(raw) == manifest["sources"][key], "public source " + key)
-        return json.loads(raw)
-
-    table = read("public/routes.json")["G"]
-    p = read("public/public-cases.json")
+    if root.is_file():
+        import baseline_inputs
+        manifest, table, p = baseline_inputs.public(root)
+    else:
+        packet = (root/"obligations/obligations.json.gz").read_bytes()
+        require(digest(packet) == OBLIGATIONS, "Gate B public obligations")
+        manifest = json.loads(gzip.decompress(packet))
+        require(manifest["index"] == INDEX, "public static identity")
+        table = _source(root, manifest, "public/routes.json")["G"]
+        p = declaration(root, manifest)
     require(table["tree"] == inv.SOURCE and tuple(p["roots"]) == observer.OPS
             and set(table["routes"]) == set(observer.OPS) and p["route_input"] == "G"
             and tuple(p["backends"]) == observer.BACKENDS and tuple(p["masks"]) == observer.MASKS

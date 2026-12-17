@@ -8,7 +8,9 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent/"w4b")]
 import calibration
+import baseline_static_fixture as fixture
 import layout
+import pair_static_fixture
 import positions
 import production
 from inventory import decode, digest, encode, require
@@ -132,14 +134,17 @@ def derive(folder, reviewed, h1, gate_b, mode, rows, index, assignment):
     """Read both verified consumers and derive all states before loading Gate A's graphs."""
     import live_image
     import state_walk
-    frozen = production._reference(h1/"static-23"/mode, rows)
+    fixed = index["baseline/H1/23/"+mode]
+    projected = fixture.mode(h1,mode,fixed,rows) if h1.is_file() else None
+    frozen = (pair_static_fixture.dependencies(projected) if projected is not None
+              else production._reference(h1/"static-23"/mode, rows))
     pending = {}
     for role in layout.ROLES:
         key = role+"/"+mode
         root = folder/key
         receipt = reviewed["images"][key]
         public, symbols, exports, bodies, ranges = production.linked_capture(
-            root, role, mode, rows, frozen, receipt)
+            root, role, mode, rows, frozen, receipt, projected=projected)
         objects = state_walk.derive(public.image, symbols, bodies, exports)
         live = live_image.bind(root, public.image, public, symbols, bodies)
         helpers = embedded(root,public,receipt,ranges) if role == "startup" else None
@@ -149,11 +154,14 @@ def derive(folder, reviewed, h1, gate_b, mode, rows, index, assignment):
                      runtime=live, live=live_ranges(public.image,ranges), helpers=helpers)
         pending[role] = public.image, symbols, bodies, proof
 
-    ledger = positions.load(h1,mode,index,rows)
-    fixed = index["baseline/H1/23/"+mode]
+    if projected is None:
+        ledger = positions.load(h1,mode,index,rows)
     for role,(image,symbols,bodies,proof) in pending.items():
-        state_walk.reconcile(proof["objects"], ledger, h1/"static-23"/mode/"discovery.json.gz",
-                             fixed["dependencies"]["ledger"], gate_b)
+        if projected is None:
+            state_walk.reconcile(proof["objects"], ledger, h1/"static-23"/mode/"discovery.json.gz",
+                                 fixed["dependencies"]["ledger"], gate_b)
+        else:
+            ledger = fixture.reconcile(proof["objects"], projected, rows)
         totals = positions.bind(image,symbols,bodies,ledger)
         require(set(proof["objects"]) == set(bodies) and all(
             obj["key"] == ledger[name][0] and len(obj["cases"]) == bodies[name]["positions"]["cases"]

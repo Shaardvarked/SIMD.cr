@@ -30,6 +30,7 @@ class Campaign(unittest.TestCase):
         self.stack = self.pins["profiles"][self.profile]
         self.approval = {"controls_review":"f"*64}
         self.stack["native_controls_review"] = self.approval["controls_review"]
+        self.stack["baseline_images"] = dict(helpers="1"*64,public_images="2"*64,value_images="3"*64)
         self.stack["prerequisite_observers"] = {f"h0-p/{mode}/{side}":"a"*64
                                                 for mode in controls.MODES for side in ("H0","P")}
         self.stack["prerequisite_text"] = dict(self.stack["prerequisite_observers"])
@@ -80,6 +81,13 @@ class PolicyTests(Campaign):
             bind(roster=extra)
 
     def test_approvals_required_before_launch(self):
+        self.prepare("baseline")
+        for field in policy.BASELINE_IMAGES:
+            for replacement in (None, "e"*64):
+                with self.subTest(field=field, replacement=replacement), \
+                     patch.dict(self.stack["baseline_images"],{field:replacement}), \
+                     self.assertRaisesRegex(ValueError,"unapproved baseline"):
+                    self.prepare("baseline")
         self.prepare("h0-p")
         self.assertEqual(policy.check(self.policy),self.pins)
         del self.stack["prerequisite_text"]["h0-p/S1/P"]

@@ -44,9 +44,10 @@ def _scoped(data, trees, record, experiment):
                 **dict(schedule, launches=launches))
 
 
-def plan(gate_b, inventory, experiment):
+def plan(gate_b, inventory, experiment, *, pins=None):
     """Reconstruct every obligation and feature mask before building a side."""
-    pins = _pins()
+    if pins is None:
+        pins = _pins()
     assignment = controls.admit(inventory, inventory["context"], inventory["job"], pins)
     data = p.reconcile(gate_b, positions.INDEX)
     scoped = _scoped(data, pair_sources.verify(), inventory, experiment)

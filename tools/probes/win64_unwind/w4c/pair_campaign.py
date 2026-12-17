@@ -1,8 +1,8 @@
-"""Bind a reviewed source commit to one initial pair of hosted Windows jobs.
+"""Bind a reviewed prerequisite or H1 baseline to two hosted Windows jobs.
 
 The push commit only carries the precomputed policy digest for its sole parent.
 The tree cannot change. The actual producer policy also binds the push SHA.
-No baseline or replacement attempt is admitted here.
+The baseline requires its own marker and exact image approvals. No replacement attempts.
 """
 import argparse
 import json
@@ -24,22 +24,30 @@ from pair_sources import PAIRS
 import pair_static_fixture
 
 PROFILE = "20261213.340.1"
+EXPERIMENTS = (*PAIRS, "baseline")
 
 
 def candidate(checkout, experiment):
-    require(experiment in PAIRS and checkout["event"] == "push", "expected a pair push")
+    require(experiment in EXPERIMENTS and checkout["event"] == "push", "expected a campaign push")
     pins = json.loads(controls.PINS.read_bytes())
-    approval = dict(controls_review=pins["profiles"][PROFILE]["native_controls_review"])
+    profile = pins["profiles"][PROFILE]
+    approval = dict(controls_review=profile["native_controls_review"])
+    if experiment == "baseline":
+        images = profile.get("baseline_images", {})
+        require(images.keys() == set(gate_policy.BASELINE_IMAGES), "missing H1 review")
+        approval.update(images)
     return gate_policy.create(checkout, experiment, PROFILE, approval, pins)
 
 
 def approved(checkout, message, parents, tree):
-    marker = re.fullmatch(r"\[w4-pair\] (h0-p|p-g) ([0-9a-f]{64})", message)
+    marker = re.fullmatch(r"(?:\[w4-pair\] (h0-p|p-g)|\[w4-baseline\]) ([0-9a-f]{64})", message)
     require(marker and re.fullmatch("[0-9a-f]{40}", parents) and tree == checkout["tree"],
-            "expected one empty pair approval commit")
+            "expected one empty campaign approval commit")
     experiment, expected = marker.groups()
+    if experiment is None:
+        experiment = "baseline"
     original = candidate(dict(checkout, head=parents), experiment)
-    require(gate_policy.seal(original) == expected, "unapproved pair policy or parent")
+    require(gate_policy.seal(original) == expected, "unapproved campaign policy or parent")
     return candidate(checkout, experiment)
 
 
@@ -108,20 +116,33 @@ def replay(root, policy, roster):
             except (subprocess.SubprocessError, OSError) as error:
                 save(root, lane+"-download-error", dict(kind=type(error).__name__, artifact=row["artifact"]))
                 print(lane, "download failed", type(error).__name__, flush=True)
-        result = gate_archive.aggregate(root/"comparison", receipts, ledger, None,
-                                        pair_numeric_fixture.PATH, pair_static_fixture.PATH,
+        if policy["experiment"] == "baseline":
+            import baseline_inputs
+            import baseline_static_fixture
+            inputs = baseline_static_fixture.PATH, baseline_inputs.PATH, None
+        else:
+            inputs = None, pair_numeric_fixture.PATH, pair_static_fixture.PATH
+        result = gate_archive.aggregate(root/"comparison", receipts, ledger, *inputs,
                                         policy=policy, roster=roster)
+    if policy["experiment"] == "baseline":
+        require(result["status"] == "held" and result["holds"] and not result["complete"]
+                and result["qualification_credit"] is False, "baseline requires independent witnesses")
+        print("Baseline comparison", gate_policy.seal(result), "held", result["checked"],
+              {k:len(result[k]) for k in ("pending_witness", "unobservable", "held_host_cap")},
+              "diagnostics only, Gate C open")
+        return 3
     print("Pair comparison", gate_policy.seal(result), result["status"], result["holds"],
           "diagnostics only, Gate C open")
     require(result["status"] == "measured" and result["qualification_credit"] is False,
             "pair comparison incomplete")
+    return 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     parser.add_argument("stage", choices=("candidate","check","prepare","worker","replay"))
     parser.add_argument("out", type=Path)
-    parser.add_argument("--experiment", choices=PAIRS)
+    parser.add_argument("--experiment", choices=EXPERIMENTS)
     args = parser.parse_args()
     require((args.stage == "candidate") == bool(args.experiment), "only candidate takes an experiment")
     if args.stage in ("candidate","check"):
@@ -133,8 +154,8 @@ def main():
         return
     policy, roster = register(args.out, args.stage)
     if args.stage == "replay":
-        replay(args.out, policy, roster)
+        return replay(args.out, policy, roster)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
