@@ -97,6 +97,7 @@ def admissions(policy,roster,outputs,*,prior=None):
             summary = decode((raw["w4_summary"]+"\n").encode())
             require(raw["w4_assignment"]==summary["assignment"] and raw["w4_admission"]==summary["admission"]
                     and summary["pair_id"]==ticket["pair_id"] and summary["job"]==lane
+                    and raw["direct_plan"]==summary["direct_plan"]
                     and raw["w4_status"]==summary["status"] and summary["qualification_credit"] is False,
                     "changed producer outputs")
             producer = dict(outcome,artifact=raw["artifact"],archive=raw["digest"].removeprefix("sha256:"),

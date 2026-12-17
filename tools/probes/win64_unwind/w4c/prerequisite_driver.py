@@ -58,6 +58,17 @@ def plan(gate_b, inventory, experiment):
                 status_table=wire.STATUS, **scoped)
 
 
+def _text(image):
+    # Trace helpers and indirect recording callbacks can be outside the sampled bodies.
+    sections = [s for s in image.sections.values() if s.name == ".text" or s.flags & 0x20000000]
+    require(len(sections) == 1, "pair executable section set")
+    section, = sections
+    require((section.name, section.rva, section.flags) == (".text", 0x1000, 0x60000020)
+            and 0 < section.size <= len(section.data) and not any(section.data[section.size:]),
+            "pair executable layout or padding")
+    return digest(image.read(section.rva, section.size, code=True))
+
+
 def _proof(folder, mode, side, stack, gate_a, experiment, index, rows):
     prefix = experiment+"/"+side
     entry = index[prefix+"/23/"+mode]
@@ -67,7 +78,7 @@ def _proof(folder, mode, side, stack, gate_a, experiment, index, rows):
     path = folder/"companion"
     image, _, objects, companion = build.read(path, "companion", mode, stack)
     bodies = static.companion_kernels(path, image, mode, rows, kernels)
-    witness = observer.verify(path, image, objects, side)
+    witness = dict(observer.verify(path, image, objects, side), text=_text(image))
     return dict(mode=mode, experiment=experiment, side=side, source=pair_sources.TREES[side],
                 ordinary=ordinary, companion=companion, production=proof, observer=witness, kernels=bodies)
 
@@ -99,8 +110,9 @@ def _validate_builds(assignment, proofs, pins, strict_links):
         # New diagnostics include compiler-specific exception landing paths,
         # guard ladders and dispatch sinks. Unreviewed layouts can be archived
         # for inspection but cannot supply runtime permission or a route proof.
-        expected = pins["profiles"][profile].get("prerequisite_observers", {}).get(key)
-        if expected != proof["observer"]["fingerprint"]:
+        stack = pins["profiles"][profile]
+        if (stack.get("prerequisite_observers", {}).get(key) != proof["observer"]["fingerprint"]
+                or stack.get("prerequisite_text", {}).get(key) != proof["observer"]["text"]):
             missing.append(key)
     require(links == strict_links, "pair libraries differ from strict controls")
     return sorted(missing)
@@ -121,9 +133,7 @@ def _run(out, gate_b, inventory, experiment, gate_a, links, collect):
     gate_a = gate_a if gate_a is not None else gate_b.parents[1]/"w4-gate-a-20261215"
     index, rows = static.inventory(gate_a, experiment)
     reference = wire.oracle(gate_b, assignment["sources"])
-    routes = (gate_b/p.ROUTES).read_bytes()
-    require(digest(routes) == assignment["sources"][p.ROUTES], "pair selection input changed")
-    selectors = json.loads(routes)
+    selectors = p.selectors(gate_b, assignment["sources"])
     if collect:
         require(sys.platform == "win32" and os.environ.get("GITHUB_JOB") == assignment["job"]
                 and inv.actions_context() == assignment["context"], "pair producer context")

@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import capture
 import cpu
+import pair_numeric_fixture
 from inventory import digest, encode, require
 from pair_sources import PAIRS
 
@@ -112,8 +113,25 @@ def _check_scope(expected, actual):
         require(encode(row) == encode(actual[uid]), "paired obligation contents "+uid)
 
 
+def selectors(root, sources):
+    if root.is_file():
+        fixture = pair_numeric_fixture.read(root)
+        require(fixture["sources"] == sources, "pair selection source")
+        return fixture["routes"]
+    data = (root/ROUTES).read_bytes()
+    require(digest(data) == sources[ROUTES], "pair selection input changed")
+    return json.loads(data)
+
+
 def reconcile(root, index):
-    """Load the reviewed private archive once. No baseline case can fill a paired key."""
+    """Rebuild all paired keys against either the original ledger or its sealed projection."""
+    if root.is_file():
+        fixture = pair_numeric_fixture.read(root)
+        require(fixture["index"] == index, "Gate B input from a different Gate A index")
+        inputs = {ROUTES:fixture["routes"], THRESHOLDS:{"thresholds":fixture["thresholds"]}}
+        plan = _plan(inputs, fixture["sources"], processes())
+        require(digest(encode(plan)) == fixture["plan"], "changed paired schedule")
+        return plan
     packet = (root/"obligations/obligations.json.gz").read_bytes()
     require(digest(packet) == OBLIGATIONS, "unexpected Gate B obligations")
     manifest = json.loads(gzip.decompress(packet))
@@ -127,16 +145,22 @@ def reconcile(root, index):
     launches = processes()
     require(encode(launches) == encode(inputs[CONTROL]["expectations"]["launch_plan"]),
             "Gate B process order")
+    plan = _plan(inputs, sources, launches)
+    require(plan["scopes"].keys() == {s for s in manifest["scopes"] if "/paired/" in s},
+            "unassigned paired scope")
+    for name, rows in plan["scopes"].items():
+        _check_scope(rows, manifest["scopes"][name])
+    return plan
+
+
+def _plan(inputs, sources, launches):
     require(len(inputs[THRESHOLDS]["thresholds"]) == 763, "threshold count")
     scopes = {}
     for pair in PAIRS:
         for mode in capture.MODES:
             name = pair+"/paired/"+mode
             rows = _cases(pair, mode, inputs, sources, launches)
-            _check_scope(rows, manifest["scopes"][name])
             scopes[name] = rows
-    require(scopes.keys() == {s for s in manifest["scopes"] if "/paired/" in s},
-            "unassigned paired scope")
     return dict(obligations=OBLIGATIONS, sources=sources, processes=launches, scopes=scopes,
                 reduction=dict(length=17, varied_index=16, other=0x3c00, prefix=0,
                                operand_order=["a", "b"], operation_order=list(OPS),

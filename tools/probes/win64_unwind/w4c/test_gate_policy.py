@@ -32,6 +32,7 @@ class Campaign(unittest.TestCase):
         self.stack["native_controls_review"] = self.approval["controls_review"]
         self.stack["prerequisite_observers"] = {f"h0-p/{mode}/{side}":"a"*64
                                                 for mode in controls.MODES for side in ("H0","P")}
+        self.stack["prerequisite_text"] = dict(self.stack["prerequisite_observers"])
         path = self.root/"pins.json"
         path.write_bytes(encode(self.pins))
         self.enterContext(patch.object(controls,"PINS",path))
@@ -81,6 +82,10 @@ class PolicyTests(Campaign):
     def test_approvals_required_before_launch(self):
         self.prepare("h0-p")
         self.assertEqual(policy.check(self.policy),self.pins)
+        del self.stack["prerequisite_text"]["h0-p/S1/P"]
+        with self.assertRaisesRegex(ValueError,"h0-p/S1/P"):
+            self.prepare("h0-p")
+        self.stack["prerequisite_text"]["h0-p/S1/P"] = "b"*64
         del self.stack["prerequisite_observers"]["h0-p/M3/P"]
         with self.assertRaisesRegex(ValueError,"h0-p/M3/P"):
             self.prepare("h0-p")

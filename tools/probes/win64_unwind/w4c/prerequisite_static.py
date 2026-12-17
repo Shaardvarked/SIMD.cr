@@ -5,6 +5,7 @@ import json
 
 from inventory import digest, encode, require
 import layout
+import pair_static_fixture as fixture
 import positions
 import production
 import state_walk
@@ -13,6 +14,8 @@ INDEX = "7a8c40ff16ae870d2a4dc101b385afe236107b7b32e902bf630a3d78ec35c476"
 
 
 def inventory(gate_a, experiment):
+    if gate_a.is_file():
+        return fixture.inventory(gate_a, INDEX, experiment)
     folder = gate_a/"inventory"
     raw = (folder/"index.json").read_bytes()
     require(digest(raw) == INDEX, "unexpected prerequisite Gate A inventory")
@@ -41,7 +44,7 @@ def _archive(path, expected):
     return json.loads(gzip.decompress(raw))
 
 
-def _join(gate_a, prefix, mode, item, rows, predictions):
+def _references(gate_a, prefix, mode, item, rows):
     key = prefix+"/23/"+mode
     ledger = _archive(gate_a/"inventory"/(key+".json.gz"), item["sha256"])
     require(ledger["image"] == key and ledger["native"] is False
@@ -52,20 +55,33 @@ def _join(gate_a, prefix, mode, item, rows, predictions):
     scalars = _archive(base/"uncalled.json.gz", deps["scalars"])
     require(not discovery.keys() & scalars.keys() and discovery.keys() | scalars.keys() == rows.keys()
             and {r["link_key"] for r in rows.values()} == ledger["objects"].keys()
-            and len(ledger["objects"]) == len(predictions) == len(rows), "pair prediction scope")
-    obligations = {}
+            and len(ledger["objects"]) == len(rows), "pair prediction scope")
+    result = {}
     for name, meta in rows.items():
         uid = meta["link_key"]
         body = ledger["objects"][uid]
         require(body["identity"] == [*key.split("/"), meta["object"], meta["object_sha256"],
                                       int(meta["section"]), name, int(meta["section_offset"])],
                 "wrong pair observation owner")
-        pred = predictions[name]
         ref = discovery[name] if name in discovery else scalars[name]
-        require(encode(state_walk.projection(pred)) == encode(body["cases"])
-                and ref["start"] == int(meta["section_offset"]) and pred["depth"] == ref["depth"],
-                "wrong pair state relation "+name)
-        state_walk.compare(pred, ref, ref["start"], name)
+        require(ref["start"] == int(meta["section_offset"]), "wrong pair start "+name)
+        result[name] = body, ref
+    return result
+
+
+def _join(gate_a, prefix, mode, item, rows, predictions, projected=None):
+    require(predictions.keys() == rows.keys(), "pair prediction set")
+    frozen = _references(gate_a, prefix, mode, item, rows) if projected is None else None
+    obligations = {}
+    for name, pred in predictions.items():
+        uid = rows[name]["link_key"]
+        if frozen is not None:
+            body, ref = frozen[name]
+            require(encode(state_walk.projection(pred)) == encode(body["cases"])
+                    and pred["depth"] == ref["depth"], "wrong pair state relation "+name)
+            state_walk.compare(pred, ref, ref["start"], name)
+        else:
+            body = fixture.obligation(projected[name], pred, name)
         # The paired index predates H1's detailed position schema. Its unwind
         # obligation is the entry, and its exits are simple PC offsets. Walk
         # every instruction and cold return PC from the checked prediction.
@@ -74,20 +90,27 @@ def _join(gate_a, prefix, mode, item, rows, predictions):
         base_pc = pred["linked"]["start"]
         expanded = dict(checks, exit=[[pc, None] for pc in checks["exit"]],
                         unwind=[pc-base_pc for pc, _ in pred["code"]])
-        obligations[name] = (uid, dict(body, checks=expanded))
+        obligations[name] = (uid, dict(cases=body["cases"], checks=expanded))
     return obligations
 
 
 def ordinary(folder, image, objects, mode, gate_a, prefix, item, rows):
-    expected = production._reference(gate_a/prefix/"static-23"/mode, rows)
+    projected = None
+    if gate_a.is_file():
+        projected = fixture.mode(gate_a, INDEX, prefix, mode, item, rows)
+        expected = fixture.dependencies(projected)
+    else:
+        expected = production._reference(gate_a/prefix/"static-23"/mode, rows)
     require(len(kernels(expected)) == 6, "pair reduction scope")
     public = production._map(folder/"probe.map", image, expected)
     refs = json.loads((folder/"inputs.json").read_bytes())["inputs"]
     symbols, exports = production._objects(folder, refs, rows, mode, public, expected)
+    if projected is not None:
+        expected = fixture.authenticate(projected, symbols, exports)
     reviewed = layout.inspect(image, public, objects, False, "--no-debug" not in layout.MODES[mode])
     bodies = production._inspect(public, symbols, expected, reviewed, exports)
     predictions = state_walk.derive(image, symbols, bodies, exports)
-    obligations = _join(gate_a, prefix, mode, item, rows, predictions)
+    obligations = _join(gate_a, prefix, mode, item, rows, predictions, projected)
     counts = positions.bind(image, symbols, bodies, obligations)
     return dict(counts=dict(counts), predictions=digest(encode(predictions)),
                 mapping=digest(encode(bodies)), ledger=item["sha256"]), kernels(expected)

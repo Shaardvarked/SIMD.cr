@@ -1,4 +1,4 @@
-# The workflow invokes this without arguments and remains controls-only.
+# Without a stage this collects standalone controls. Paired jobs require a policy and roster.
 param(
     [ValidateSet('controls', 'build', 'stage', 'baseline', 'h0-p', 'p-g')][string]$Stage = 'controls',
     [string]$Inventory, [string]$Policy, [string]$Roster, [string]$GateB, [string]$GateA, [string]$H1

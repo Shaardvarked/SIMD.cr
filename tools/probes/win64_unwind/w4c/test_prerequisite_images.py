@@ -164,6 +164,18 @@ class PairImages(unittest.TestCase):
                 read(row)
             cmd.pop()
 
+    def test_observer_text(self):
+        section = SimpleNamespace(name=".text", rva=4096, size=2, data=b"ab\0", flags=0x60000020)
+        image = SimpleNamespace(sections={1:section}, read=lambda rva,n,code: section.data[:n])
+        self.assertEqual(driver._text(image), digest(b"ab"))
+        section.data = b"ab!"
+        with self.assertRaisesRegex(ValueError, "padding"):
+            driver._text(image)
+        section.data = b"ab"
+        image.sections[2] = section
+        with self.assertRaisesRegex(ValueError, "section set"):
+            driver._text(image)
+
     def test_reviewed_layout_and_isolation(self):
         profile = self.link.version
         pins = self.link.pins
@@ -180,7 +192,7 @@ class PairImages(unittest.TestCase):
             side = key.split("/")[-1]
             proofs[key] = dict(side=side, experiment="h0-p", mode="S1", source=assignment["builds"][key]["source"],
                                ordinary=artifact(side,"ordinary"), companion=artifact(side,"companion"),
-                               observer=dict(fingerprint=digest(key.encode())))
+                               observer=dict(fingerprint=digest(key.encode()), text=digest(side.encode())))
 
         def check():
             return driver._validate_builds(assignment, proofs, pins, self.link.imports)
@@ -190,7 +202,12 @@ class PairImages(unittest.TestCase):
             driver._validate_builds(assignment, proofs, pins, {})
         pins["profiles"][profile]["prerequisite_observers"] = {
             k:v["observer"]["fingerprint"] for k,v in proofs.items()}
+        self.assertEqual(check(), list(keys))
+        pins["profiles"][profile]["prerequisite_text"] = {k:v["observer"]["text"] for k,v in proofs.items()}
         self.assertEqual(check(), [])
+        proofs[keys[0]]["observer"]["text"] = "f"*64
+        self.assertEqual(check(), [keys[0]])
+        proofs[keys[0]]["observer"]["text"] = digest(b"H0")
         for field in ("cache","image"):
             item = proofs[keys[0]]["companion"]
             old = item[field]

@@ -81,6 +81,8 @@ class Lifecycle(Campaign):
         folder.mkdir()
         (folder/"direct").mkdir()
         (folder/"direct/plan.json").write_bytes(b"plan")
+        with open(self.env["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            print("direct_plan="+digest(b"plan"),file=out)
         (folder/"files.json").write_bytes(b"{}")
         (folder/"assignment.json").write_bytes(encode(dict(manifest=self.policy["manifest"])))
         value = rec["allocation"]*2
@@ -174,6 +176,10 @@ class Lifecycle(Campaign):
 
     def test_measured_pair_and_wrong_inventory(self):
         self.assertEqual(self.full("h0-p",0)["status"],"measured")
+        outputs = deepcopy(self.outputs)
+        outputs["first"]["direct_plan"] = "e"*64
+        ledger = archive.admissions(self.policy,self.roster,outputs)
+        self.assertEqual(ledger["producers"]["first"]["conclusion"],"invalid")
         outputs = deepcopy(self.outputs)
         outputs["first"]["w4_inventory"] = outputs["repeat"]["w4_inventory"]
         ledger = archive.admissions(self.policy,self.roster,outputs)

@@ -5,12 +5,24 @@ inputs:
     description: Capture linked code for review without running controls or measurements
     required: true
 outputs:
+  w4_admission:
+    description: Admission before paired execution
+    value: ${{ steps.pair.outputs.w4_admission }}
+  w4_assignment:
+    description: Prerequisite assignment digest
+    value: ${{ steps.pair.outputs.w4_assignment }}
+  w4_status:
+    description: Measured or held
+    value: ${{ steps.pair.outputs.w4_status }}
+  w4_summary:
+    description: Completed producer receipt
+    value: ${{ steps.pair.outputs.w4_summary }}
   w4_listing:
     description: Build-only file listing digest
-    value: ${{ steps.build.outputs.w4_listing }}
+    value: ${{ steps.pair.outputs.w4_listing || steps.build.outputs.w4_listing }}
   w4_inventory:
     description: Windows allocation record for independent replay
-    value: ${{ steps.build.outputs.w4_inventory }}
+    value: ${{ steps.pair.outputs.w4_inventory || steps.build.outputs.w4_inventory }}
   artifact:
     description: Uploaded artifact ID
     value: ${{ steps.upload.outputs.artifact-id }}
@@ -25,7 +37,7 @@ outputs:
     value: ${{ steps.inventory.outputs.assignment }}
   direct_plan:
     description: Direct child plan SHA-256 emitted before process creation
-    value: ${{ steps.inventory.outputs.direct_plan }}
+    value: ${{ steps.pair.outputs.direct_plan || steps.inventory.outputs.direct_plan }}
   controls_listing:
     description: Layout receipt digest
     value: ${{ steps.inventory.outputs.controls_listing }}
@@ -49,27 +61,42 @@ runs:
       shell: pwsh
       run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
     - name: Build all observers and startup layouts without running them
-      if: inputs.build-only == 'true'
+      if: env.W4_EXPERIMENT == '' && inputs.build-only == 'true'
       id: build
       shell: pwsh
       run: ./tools/probes/win64_unwind/w4_windows.ps1 -Stage build
     - name: Verify the stack, run strict and standalone controls, build W4 layouts
-      if: inputs.build-only == 'false'
+      if: env.W4_EXPERIMENT == '' && inputs.build-only == 'false'
       id: inventory
       shell: pwsh
       run: ./tools/probes/win64_unwind/w4_windows.ps1
-    - name: Preserve build evidence or standalone inventory
+    - name: Verify approval, collect controls and measure assigned sides
+      if: env.W4_EXPERIMENT != ''
+      id: pair
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        $root = 'tools/probes/win64_unwind'
+        $registration = Join-Path $env:RUNNER_TEMP 'w4-registration'
+        python -IB "$root/w4c/pair_campaign.py" worker $registration
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "$root/w4_windows.ps1" -Stage $env:W4_EXPERIMENT `
+          -Policy "$registration/policy.json" -Roster "$registration/roster.json" `
+          -GateA "$root/w4c/paired-static.json.xz" -GateB "$root/w4c/paired-numeric.json.xz"
+        exit $LASTEXITCODE
+    - name: Preserve paired records, build evidence or standalone inventory
       id: upload
       if: always()
       uses: actions/upload-artifact@v7
       with:
-        name: w4-${{ inputs.build-only == 'true' && 'build' || 'inventory' }}-${{ github.job }}-${{ github.run_attempt }}
+        name: w4-${{ env.W4_EXPERIMENT || inputs.build-only == 'true' && 'build' || 'inventory' }}-${{ github.job }}-${{ github.run_attempt }}
         if-no-files-found: error
         retention-days: 7
-        path: ${{ runner.temp }}/${{ inputs.build-only == 'true' && 'w4-build' || 'w4-inventory/inventory.json' }}
+        path: ${{ runner.temp }}/${{ env.W4_EXPERIMENT && format('w4-{0}', env.W4_EXPERIMENT) || inputs.build-only == 'true' && 'w4-build' || 'w4-inventory/inventory.json' }}
     - name: Preserve controls and any partial layouts for diagnosis
       id: controls
-      if: always() && inputs.build-only == 'false'
+      if: always() && env.W4_EXPERIMENT == '' && inputs.build-only == 'false'
       uses: actions/upload-artifact@v7
       with:
         name: w4-controls-${{ github.job }}-${{ github.run_attempt }}

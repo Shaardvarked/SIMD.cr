@@ -5,6 +5,7 @@ import json
 import struct
 
 import direct_process
+import pair_numeric_fixture
 from inventory import digest, require
 import prerequisites as p
 
@@ -24,11 +25,18 @@ MAX_STREAM = 56 * 1024 * 1024
 
 
 def oracle(gate_b, sources):
-    data = (gate_b/"numeric/fp16-status.bin").read_bytes()
+    if gate_b.is_file():
+        fixture = pair_numeric_fixture.read(gate_b)
+        require(fixture["sources"] == sources, "Gate B projected sources")
+        thresholds = fixture["thresholds"]
+        data = b"".join(TABLE.pack(*row) for row in fixture["oracle"])
+    else:
+        data = (gate_b/"numeric/fp16-status.bin").read_bytes()
+        fixtures = (gate_b/p.THRESHOLDS).read_bytes()
+        require(digest(fixtures) == sources[p.THRESHOLDS], "Gate B threshold oracle")
+        thresholds = json.loads(fixtures)["thresholds"]
     require(len(data) == TABLE.size*p.WORDS and digest(data) == STATUS, "Gate B status oracle")
-    fixtures = (gate_b/p.THRESHOLDS).read_bytes()
-    require(digest(fixtures) == sources[p.THRESHOLDS], "Gate B threshold oracle")
-    return list(TABLE.iter_unpack(data)), json.loads(fixtures)["thresholds"]
+    return list(TABLE.iter_unpack(data)), thresholds
 
 
 def _header(stream, row, cpu, seal, image, pid, created):

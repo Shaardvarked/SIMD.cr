@@ -36,9 +36,10 @@ def create(checkout, experiment, profile, approval, pins):
             "unapproved controls decision for this stack")
     if experiment in pair_sources.PAIRS:
         observers = stack.get("prerequisite_observers",{})
+        text = stack.get("prerequisite_text",{})
         missing = [f"{experiment}/{mode}/{side}" for mode in controls.MODES
                    for side in pair_sources.PAIRS[experiment]
-                   if not _sha(observers.get(f"{experiment}/{mode}/{side}"))]
+                   if not all(_sha(table.get(f"{experiment}/{mode}/{side}")) for table in (observers,text))]
         require(not missing, "missing reviewed paired observer fingerprints "+str(missing))
     return dict(schema="w4-policy-1", checkout=checkout, experiment=experiment, profile=profile,
                 manifest=seal(pins), obligations=prerequisites.OBLIGATIONS, approval=approval,
