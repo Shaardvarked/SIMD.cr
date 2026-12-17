@@ -15,11 +15,26 @@ from cpu import validate as validate_cpu
 from inventory import ROOT, decode, digest, encode, require
 from w1a_binary import Image
 from w1a_build import clean_env
+from process_identity import creation_time
 
 BOUNDARIES = ("start","end")
 SOURCE = "tools/probes/win64_unwind/w4c/guards.cr"
 SUPPORT = "spec/support/guard_page.cr"
 BINARY = "guards.exe"
+
+
+def _runtime(image):
+    # Crystal copies the two dependencies alongside the executable. Keep
+    # them in the per-build scratch directory and retain only their hashes.
+    expected = json.loads((HERE/"w4_manifest.json").read_bytes())["guard_runtime"]
+    require(set(expected)=={"gc.dll","iconv-2.dll"} and
+            {p.name for p in image.parent.iterdir()}=={BINARY,*expected},
+            "guard runtime file set")
+    for name, signature in expected.items():
+        library = image.parent/name
+        require(library.is_file() and not library.is_symlink()
+                and digest(library.read_bytes())==signature, "guard runtime drift "+name)
+    return expected
 
 
 def _sources():
@@ -53,19 +68,6 @@ def _build(image, sources):
     return cmd
 
 
-def _creation(proc):
-    """Ask the same process handle the supervisor used to wait, even on PID reuse."""
-    import ctypes
-    from ctypes import wintypes as wt
-    times = ctypes.WinDLL("kernel32",use_last_error=True).GetProcessTimes
-    times.argtypes = [wt.HANDLE]+[ctypes.POINTER(wt.FILETIME)]*4
-    times.restype = wt.BOOL
-    fields = [wt.FILETIME() for _ in range(4)]
-    if not times(int(proc._handle),*(ctypes.byref(t) for t in fields)):
-        raise ctypes.WinError(ctypes.get_last_error())
-    return fields[0].dwHighDateTime << 32 | fields[0].dwLowDateTime
-
-
 def _launch(image, boundary, nonce):
     args = [str(image),"--calibrate-"+boundary]
     env = dict(clean_env(),W4_PUBLIC_LAUNCH=nonce)
@@ -78,7 +80,7 @@ def _launch(image, boundary, nonce):
             timeout = True
             proc.kill()
             stdout,stderr = proc.communicate()
-        return dict(command=args,pid=proc.pid,creation=_creation(proc),exit=proc.returncode,
+        return dict(command=args,pid=proc.pid,creation=creation_time(proc),exit=proc.returncode,
                     timeout=timeout,stdout=stdout.hex(),stderr=stderr.hex())
 
 
@@ -107,6 +109,7 @@ def _grade(row, image, boundary, nonce, cpu):
 
 def _identity(cmd, binary, launches, cpu):
     return dict(schema="w4-guard-control-1",command=cmd,compiler=_compiler(),image=binary,
+                runtime=json.loads((HERE/"w4_manifest.json").read_bytes())["guard_runtime"],
                 sources={s:digest(b) for s,b in _sources().items()},launches=launches,
                 cpu=cpu,mask=None,trace=False,boundaries=list(BOUNDARIES))
 
@@ -116,17 +119,20 @@ def run(root: Path, cpu: dict):
     validate_cpu(cpu)
     root = root.resolve()
     root.mkdir()
-    image = root/BINARY
-    cmd = _build(image,_sources())
-    binary = digest(Image(image).data)
-    launches = [os.urandom(32).hex() for _ in BOUNDARIES]
-    manifest = _identity(cmd,binary,launches,cpu)
-    (root/"manifest.json").write_bytes(encode(manifest))
-    for boundary,nonce in zip(BOUNDARIES,launches,strict=True):
-        require(digest(image.read_bytes())==binary,"guard executable changed")
-        row = _launch(image,boundary,nonce)
-        (root/(boundary+".json")).write_bytes(encode(row))
-        _grade(row,str(image),boundary,nonce,cpu)
+    with TemporaryDirectory(prefix="w4-guard-runtime-") as tmp:
+        image = Path(tmp)/BINARY
+        cmd = _build(image,_sources())
+        binary = digest(Image(image).data)
+        launches = [os.urandom(32).hex() for _ in BOUNDARIES]
+        manifest = _identity(cmd,binary,launches,cpu)
+        (root/"manifest.json").write_bytes(encode(manifest))
+        shutil.copyfile(image, root/BINARY)
+        for boundary,nonce in zip(BOUNDARIES,launches,strict=True):
+            require(digest(image.read_bytes())==binary,"guard executable changed")
+            _runtime(image)
+            row = _launch(image,boundary,nonce)
+            (root/(boundary+".json")).write_bytes(encode(row))
+            _grade(row,str(image),boundary,nonce,cpu)
     return verify(root,cpu)
 
 

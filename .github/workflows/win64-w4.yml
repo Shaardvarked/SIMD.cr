@@ -20,6 +20,7 @@ jobs:
       listing: ${{ steps.collect.outputs.listing }}
       controls_artifact: ${{ steps.collect.outputs.controls_artifact }}
       controls_digest: ${{ steps.collect.outputs.controls_digest }}
+      assignment: ${{ steps.collect.outputs.assignment }}
       controls_listing: ${{ steps.collect.outputs.controls_listing }}
     steps:
       - uses: actions/checkout@v7
@@ -40,6 +41,7 @@ jobs:
       listing: ${{ steps.collect.outputs.listing }}
       controls_artifact: ${{ steps.collect.outputs.controls_artifact }}
       controls_digest: ${{ steps.collect.outputs.controls_digest }}
+      assignment: ${{ steps.collect.outputs.assignment }}
       controls_listing: ${{ steps.collect.outputs.controls_listing }}
     steps:
       - uses: actions/checkout@v7

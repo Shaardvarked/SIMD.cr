@@ -176,7 +176,13 @@ def _batches(proof):
 def predict(root: Path):
     exe, mp = root / "observer.exe", root / "observer.map"
     image = Image(exe)
-    sections = {key: _text(root / (key + ".obj")) for key in (*ASSEMBLY, "observer", "w1a_check")}
+    sections = {key: _text(root / (key + ".obj")) for key in (*ASSEMBLY, "observer")}
+    reader = root / "w1a_check.obj"
+    inputs = read_coff(reader)
+    if sum(bool(s.flags & EXECUTE and s.size) for s in inputs) > 1:
+        sections.update(layout.stdio_sections(inputs))
+    else:
+        sections["w1a_check"] = _text(reader)
     locations, live = _bind(image, PublicMap(mp, image), sections)
     index = {sym.name:sym for s in sections.values() for sym in s.symbols}
     cases = {s.name:_calibration(s, index) for s in sections["calibration"].symbols}

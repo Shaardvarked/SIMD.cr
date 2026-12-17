@@ -27,6 +27,17 @@ static void check_code(void) {
         require(live[i] == expected[i]);
 }
 
+static uint32_t host_mask(void) {
+    /* Independent of the driver's eligibility check and the shim snapshots. */
+    _Alignas(16) unsigned char state[512];
+    __asm__ volatile("fxsave64 %0" : "=m"(state));
+    uint32_t mask;
+    memcpy(&mask, state + 28, sizeof mask);
+    uint32_t supported = mask ? mask : 0xffbf;
+    require(((0x5f80u | 0x1fa0u | 0x1f81u) & ~supported) == 0);
+    return mask;
+}
+
 static void prepare(unsigned index, unsigned csr, unsigned offset, unsigned size) {
     memset(&batch, 0, sizeof batch);
     unsigned char *p = (unsigned char *)&batch.seed;
@@ -157,6 +168,7 @@ int main(void) {
     code = (const unsigned char *)(uintptr_t)w4_sequence;
     require((uintptr_t)w4_status == (uintptr_t)code + STATUS_OFFSET);
     check_code();
+    uint32_t mask = host_mask();
     status();
     alias_fixture();
     echo_fixture();
@@ -165,5 +177,6 @@ int main(void) {
             for (unsigned csr = 0x1f80; csr <= 0x5f80; csr += 0x4000)
                 sequence(k, i, csr);
     check_code();
+    put(&mask, sizeof mask);
     return fflush(stdout) != 0;
 }

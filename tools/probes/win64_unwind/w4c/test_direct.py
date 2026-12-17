@@ -8,35 +8,54 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import direct as d
 
 
-def samples(case, count):
+def samples(case, count, mask=0xffff):
     blob = bytearray(d._expectations(case, count))
     for pos in range(0, len(blob), d.SNAP):
-        struct.pack_into("<I", blob, pos+28, 0xffff)
+        struct.pack_into("<I", blob, pos+28, mask)
         struct.pack_into("<Q", blob, pos+576, 0x80000)
     return blob
 
 
 class Direct(unittest.TestCase):
-    def test_controls(self):
+    def stream(self, mask):
         self.assertEqual((len(d.CASES), len(set(d.CASES))), (104, 104))
         table = {name: (100*i, 8) for i, name in enumerate(d.FIXTURES, 1)}
         blob = bytearray(d.CHECKS)
-        blob.extend(samples(d.STATUS, 1))
+        blob.extend(samples(d.STATUS, 1, mask))
         start = len(blob)
         blob.extend(d._prefix())
         sequence = len(blob)
         for case in d.CASES:
             blob.extend(d._sequence_header(table, *case))
-            blob.extend(samples(case, 16))
+            blob.extend(samples(case, 16, mask))
+        blob.extend(struct.pack("<I", mask))
+        return blob, table, start, sequence
+
+    def test_controls(self):
+        blob, table, start, sequence = self.stream(0xffff)
         self.assertEqual(d._results(blob, table)["calls"], 1664)
         for pos in (0, len(d.CHECKS)+d.SNAP+24, start, start+25, start+153,
-                    sequence-1, sequence, sequence+7*4, len(blob)-1):
+                    sequence-1, sequence, sequence+7*4, len(blob)-5):
             blob[pos] ^= 1
             with self.assertRaises(ValueError):
                 d._results(blob, table)
             blob[pos] ^= 1
         with self.assertRaisesRegex(ValueError, "incomplete sequence"):
-            d._results(blob[:-d.SNAP], table)
+            d._results(blob[:-d.SNAP-4] + blob[-4:], table)
+
+    def test_independent_full_width_mask(self):
+        # The Windows allocation reported bit 17 in all 3,330 saves.
+        blob, table, _, sequence = self.stream(0x2ffff)
+        self.assertEqual(d._results(blob, table)["mask"], 0x2ffff)
+        for pos in (20+28, sequence+36+28, len(blob)-4-d.SNAP+28, len(blob)-4):
+            blob[pos+2] ^= 2
+            with self.assertRaisesRegex(ValueError, "MXCSR capability"):
+                d._results(blob, table)
+            blob[pos+2] ^= 2
+        for mask in (0x1ffff, 0x4ffff, 0x8000ffff, 0x1f80):
+            blob[-4:] = struct.pack("<I", mask)
+            with self.assertRaisesRegex(ValueError, "reserved MXCSR mask|unsupported MXCSR"):
+                d._results(blob, table)
 
     def test_required_corruption(self):
         # A good observation in place of a deliberate fault must never pass.

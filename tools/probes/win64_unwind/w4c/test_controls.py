@@ -104,6 +104,8 @@ class Controls(unittest.TestCase):
               patch.object(c.subprocess, "run", side_effect=AssertionError("unexpected process"))):
             (self.root/c.inv.MEMBER).write_bytes(c.encode(self.record))
             c.collect(dest,self.root)
+            self.assertEqual((self.root/"output").read_text().splitlines()[0],
+                             "assignment="+c.sha(dest/"assignment.json"))
             strict.assert_called_once()
             groups.assert_called_once_with(dest,self.record,c.admit(self.record,self.ctx,"first")["standalone"],
                                            replay=False)

@@ -122,14 +122,17 @@ def collect(dest, inventory):
     assignment = admit(record, ctx, lane)
     dest.mkdir()
     (dest / "assignment.json").write_bytes(encode(assignment))
-    print("Assigned before controls", lane, digest(encode(assignment)), flush=True)
+    assignment_id = digest(encode(assignment))
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+        print("assignment=" + assignment_id, file=out)
+    print("Assigned before controls", lane, assignment_id, flush=True)
     proof = strict(dest.parent / "w3-strict", dest / "strict.zip")
     print("Independent strict inventory passed", proof, flush=True)
     failures = []
     try:
         groups = fixtures(dest, record, assignment["standalone"], replay=False)
         (dest / "fixtures.json").write_bytes(encode(groups))
-    except ExceptionGroup as error:
+    except (ExceptionGroup, ValueError) as error:
         failures.append(error)
     # Compilation remains useful after an isolated fixture failure. The H1
     # images are data only. Never seal a success if either step failed.
@@ -199,6 +202,8 @@ def replay(root, outputs, ctx):
     for lane in inv.LANES:
         record = result["observations"][lane]
         assignment = admit(record, ctx, lane)
+        require(digest(encode(assignment)) == outputs[lane]["controls"]["assignment"],
+                "wrong pre-observation assignment")
         profiles.setdefault(assignment["stack"], []).append(lane)
         dest = root / lane
         proof = unpack(root / (lane + "-controls.zip"), dest, outputs[lane]["controls"])
@@ -239,6 +244,7 @@ def main():
         row = json.loads(os.environ[lane.upper()])
         outputs[lane] = {role:{key:row[prefix+key] for key in ("listing", "artifact", "digest")}
                          for role,prefix in (("inventory", ""), ("controls", "controls_"))}
+        outputs[lane]["controls"]["assignment"] = row["assignment"]
     result = replay(args.folder, outputs, inv.actions_context())
     with (args.folder / "w4_layouts.json").open("xb") as stream:
         stream.write(encode(result))

@@ -1,4 +1,8 @@
 {
+  "guard_runtime": {
+    "gc.dll": "03bb40f96d0808c2a7343c2255a48247c592c4ccb5316859e380dd2782e9cede",
+    "iconv-2.dll": "679bbe0c4c71c75e6a4dd81644235c136bd9611283d310b2b871f0bafc223e4a"
+  },
   "lanes": [
     "first",
     "repeat"

@@ -10,6 +10,9 @@ outputs:
   listing:
     description: Inventory JSON SHA-256
     value: ${{ steps.inventory.outputs.listing }}
+  assignment:
+    description: Pre-observation assignment SHA-256
+    value: ${{ steps.inventory.outputs.assignment }}
   controls_listing:
     description: Layout receipt digest
     value: ${{ steps.inventory.outputs.controls_listing }}

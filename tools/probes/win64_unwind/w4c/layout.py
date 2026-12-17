@@ -9,11 +9,14 @@ import re
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent)]
+sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent/"w4b")]
+import iced_x86 as ix
+from image_reloc import check_relocations
 from inventory import decode, digest, encode, require
-from w1a_binary import EXECUTE, WRITE, Image, PublicMap, i32, read_coff, unpack
+from w1a_binary import COMDAT, EXECUTE, READ, WRITE, Image, PublicMap, i32, read_coff, span, unpack
 from w1a_build import split_windows
 from w1a_map import unwind_record
+from w1b_graph import Graph, decode as symbol_name
 
 
 MODES = {"S1": ["--release", "--no-debug"], "S2": ["--release"],
@@ -58,6 +61,44 @@ def targets():
 
 
 TARGETS = targets()
+
+
+def stdio_sections(sections):
+    """Resolve the two inline UCRT definitions emitted by the Windows SDK headers."""
+    options = "__local_stdio_printf_options"
+    entries = {}
+    for sec in sections:
+        if not sec.flags & EXECUTE or not sec.size:
+            continue
+        public = [s for s in sec.symbols if s.storage == 2]
+        require(sec.name == ".text" and len(public) == 1 and public[0].offset == 0
+                and all(s.function for s in sec.symbols), "observer text ownership")
+        name = public[0].name
+        require(name not in entries, "duplicate observer contribution")
+        if name == "w1a_start":
+            require(not sec.flags & COMDAT, "unexpected observer COMDAT")
+        else:
+            require(sec.flags & COMDAT and sec.selection == 2 and len(sec.symbols) == 1,
+                    "unexpected stdio COMDAT")
+        entries[name] = sec
+    require(set(entries) == {"w1a_start", "fprintf", options}, "unexpected stdio contributions")
+    for name, expected in (("w1a_start", ["fprintf"]),
+                           ("fprintf", [options, "__imp___stdio_common_vfprintf"]),
+                           (options, [options+"._OptionsStorage"])):
+        edges = []
+        for field, (kind, dest) in sorted(entries[name].relocs.items()):
+            if name == "w1a_start" and dest.name != "fprintf":
+                continue
+            require(kind == 4 and i32(entries[name].data,field) == 0, "stdio reference addend")
+            if dest.name == options+"._OptionsStorage":
+                require(dest.section and dest.section.name == ".bss" and dest.section.flags & WRITE
+                        and dest.offset+8 <= dest.section.size, "stdio storage")
+            else:
+                require(dest.section is entries.get(dest.name) and dest.offset == 0,
+                        "stdio reference owner")
+            edges.append(dest.name)
+        require(edges == expected, "unexpected stdio references")
+    return entries
 
 
 def _placed(image, public, sec, owner):
@@ -105,6 +146,55 @@ def _reference(public, bases, dest, actual):
             require(public.image.read(base,sec.size)==sec.data,"changed literal "+dest.name)
 
 
+def _literal(op, sec, at):
+    """Classify the actual memory read or Crystal string behind a section LEA."""
+    require(op.is_ip_rel_memory_operand and sec.flags & READ and not sec.flags & (WRITE|EXECUTE),
+            "unexpected read-only data operand")
+    length = ix.MemorySizeExt.size(op.memory_size)
+    if op.mnemonic == ix.Mnemonic.LEA:
+        tag, size, chars = unpack("III", sec.data, at)
+        require(tag == 1 and chars <= size and span(sec.data, at+12+size, 1) == b"\0",
+                "unclassified read-only address")
+        length = size+13
+    require(length > 0, "unknown literal width")
+    data = span(sec.data, at, length)
+    # A relocation can start before the literal and overlap its first byte.
+    require(not any(field < at+length and field+(4 if 4<=kind<=9 else 8) > at
+                    for field,(kind,_) in sec.relocs.items()), "relocated literal")
+    return data
+
+
+def _targets(image, bases, sym, refs):
+    """Record ordered destination offsets and exact literal contents, independent of placement."""
+    graph = Graph(sym)
+    require({at-graph.start for at,_ in graph.relocations.values()} == {r[0] for r in refs},
+            "unclassified consumer relocation "+sym.name)
+    result = []
+    for table in graph.tables.values():
+        # Graph verifies the index bound and every COFF destination. Check
+        # each linked slot in order, including duplicates and cold blocks.
+        rva = bases[table.section]+table.offset
+        size = 4*len(table.targets)
+        raw = image.read(rva, size, code=table.section is graph.section)
+        offsets = [target-graph.start for target in table.targets]
+        start = bases[graph.section]+graph.start
+        require(all(rva+i32(raw, 4*i) == start+offset for i,offset in enumerate(offsets)),
+                "linked table destination "+sym.name)
+        result.append(dict(pc=table.origin-graph.start, rva=rva, size=size, targets=offsets))
+    origins = {t.origin for t in graph.tables.values()}
+    for pc,(field,ref) in graph.relocations.items():
+        sec = ref.section
+        if pc in origins or sec is None or sec.name != ".rdata":
+            continue
+        op = graph.ins[pc]
+        at = ref.offset+i32(graph.section.data,field)+op.next_ip-field-4
+        data = _literal(op,sec,at)
+        rva = bases[sec]+at
+        require(image.read(rva,len(data)) == data, "changed linked literal "+sym.name)
+        result.append(dict(pc=pc-graph.start,rva=rva,size=len(data),literal=digest(data)))
+    return sorted(result, key=lambda row:row["pc"])
+
+
 def _body(public, bases, sym):
     sec = sym.section
     start = bases[sec]+sym.offset
@@ -113,6 +203,7 @@ def _body(public, bases, sym):
     original = bytearray(sec.data[sym.offset:end])
     linked = bytearray(public.image.read(start,len(original),code=True))
     refs = []
+    consumer = symbol_name(sym.name) in TARGETS
     for field,(kind,dest) in sorted(sec.relocs.items()):
         if not sym.offset<=field<end:
             continue
@@ -122,12 +213,17 @@ def _body(public, bases, sym):
         addend = i32(original,pos)
         actual = start+pos+kind+i32(linked,pos)-addend
         _reference(public,bases,dest,actual)
-        # A section-relative offset can move when the consumer changes.
-        refs.append([pos,kind,dest.name,None if dest.name==".rdata" else addend])
+        if consumer and dest.name == ".rdata":
+            require(dest.section and dest.section.name == ".rdata", "unknown read-only section")
+            # Compare the target below, allowing the section offset to move.
+            addend = None
+        refs.append([pos,kind,dest.name,addend])
         linked[pos:pos+4] = original[pos:pos+4] = bytes(4)
     require(linked==original,"changed linked code "+sym.name)
-    shape = digest(encode([digest(original),refs,digest(unwind)]))
-    return dict(start=start,length=len(original),relocations=len(refs),shape=shape)
+    data = _targets(public.image,bases,sym,refs) if consumer else []
+    relative = [{k:v for k,v in row.items() if k!="rva"} for row in data]
+    shape = digest(encode([digest(original),refs,digest(unwind),relative]))
+    return dict(start=start,length=len(original),relocations=len(refs),shape=shape,data=data)
 
 
 def inspect(image, public, objects, startup, debug):
@@ -142,6 +238,8 @@ def inspect(image, public, objects, startup, debug):
             expected = HELPERS[stem].split()
             if stem=="abi_shim":
                 expected += ["w4_bad_"+reg for reg in REGISTERS]
+            if stem=="w1a_check" and sum(bool(s.flags & EXECUTE and s.size) for s in sections)>1:
+                expected = list(stdio_sections(sections))
             require(startup and stem not in helpers and sorted(names)==sorted(expected),
                     "helper inventory "+stem)
             helpers[stem] = names
@@ -154,7 +252,7 @@ def inspect(image, public, objects, startup, debug):
             for sym in sec.symbols:
                 if not sym.function:
                     continue
-                name = re.sub(r"\.([0-9A-F]{2})\.",lambda m:chr(int(m[1],16)),sym.name)
+                name = symbol_name(sym.name)
                 if stem not in HELPERS and name not in TARGETS and not name.startswith("probe_"):
                     continue
                 if sec not in bases:
@@ -169,6 +267,8 @@ def inspect(image, public, objects, startup, debug):
     records = {k:_body(public,bases,s) for k,s in sorted(functions.items())}
     positions = sorted((v["start"],v["start"]+v["length"]) for v in records.values())
     require(all(x[1]<=y[0] for x,y in zip(positions,positions[1:])),"overlapping mapped bodies")
+    check_relocations(image, [(r["rva"], "switch" if "targets" in r else "literal", r["size"])
+                              for rec in records.values() for r in rec["data"]])
     return records
 
 

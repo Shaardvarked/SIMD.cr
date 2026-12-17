@@ -47,6 +47,22 @@ class GuardReplay(unittest.TestCase):
         return dict(command=[self.image,"--calibrate-"+direction],pid=pid,creation=creation,
                     exit=86,timeout=False,stdout=content.encode().hex(),stderr="")
 
+    def test_guard_runtime(self):
+        image = self.root/"runtime"/g.BINARY
+        image.parent.mkdir()
+        image.write_bytes(b"observer")
+        runtime = {name:g.digest(name.encode()) for name in ("gc.dll","iconv-2.dll")}
+        for name in runtime:
+            (image.parent/name).write_bytes(name.encode())
+        with patch.object(g.json, "loads", return_value={"guard_runtime":runtime}):
+            self.assertEqual(g._runtime(image),runtime)
+            (image.parent/"gc.dll").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "guard runtime drift"):
+                g._runtime(image)
+            (image.parent/"unexpected").touch()
+            with self.assertRaisesRegex(ValueError, "guard runtime file set"):
+                g._runtime(image)
+
     def test_nonmatching_read_violations(self):
         raw = bytes.fromhex(self.start["stdout"])
         for a,b in [(b"start",b"end"),(b"read",b"write"),(b"4095",b"4096"),

@@ -192,11 +192,14 @@ def _sequence_header(table, name, seed, csr):
 
 
 def _results(blob, table):
-    require(len(blob) >= len(CHECKS) + 2*SNAP, "missing status")
+    require(len(blob) >= len(CHECKS) + 2*SNAP + 4, "missing status or host mask")
     require(blob[:len(CHECKS)] == CHECKS, "isolated call or dirty host restoration")
     pos = len(CHECKS)
-    mask, = struct.unpack_from("<I", blob, pos+28)
-    require(mask <= 0xffff, "reserved MXCSR mask")
+    # Independent preflight FXSAVE64. AMD64 APM Vol. 1 (24592) defines
+    # MXCSR.MM at bit 17. Compare every complete dword, including this bit.
+    mask, = struct.unpack_from("<I", blob, len(blob)-4)
+    require(not mask & ~0x2ffff, "reserved MXCSR mask")
+    require(not (0x5f80 | 0x1fa0 | 0x1f81) & ~(mask or 0xffbf), "unsupported MXCSR state")
     _samples(blob[pos:pos+2*SNAP], STATUS, 1, mask)
     pos += 2*SNAP
     prefix = _prefix()
@@ -209,7 +212,7 @@ def _results(blob, table):
         size = 2 * COUNT * SNAP
         _samples(blob[pos:pos+size], (name, seed, csr), COUNT, mask)
         pos += size
-    require(len(blob) == pos, "extra observation bytes")
+    require(len(blob) == pos + 4, "unexpected observation length")
     return dict(sequences=len(CASES), calls=len(CASES)*COUNT, status=1,
                 echoes=4*COUNT, aliases=2*COUNT, mask=mask, observations=digest(blob))
 
@@ -221,6 +224,7 @@ def _plan(root):
     sec, table = _shim(root)
     require((root / "shim.h").read_bytes() == _header(sec.data, table), "unexpected descriptors")
     plan = dict(stage="standalone-calibration", commands=BUILD, invocation=["direct.exe"],
+                mask="independent preflight FXSAVE64[28:32] as uint32 trailer",
                 inputs={n: digest((root / n).read_bytes()) for n in FILES},
                 rvas=_mapping(root, sec), status=digest(CHECKS + _expectations(STATUS, 1)),
                 echo_alias=digest(_prefix()), sequence=[
