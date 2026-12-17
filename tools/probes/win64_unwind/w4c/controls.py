@@ -1,0 +1,179 @@
+"""W4 controls commissioning. W3 strict recovery runs independently.
+W4 images are NEW layouts held for review, never launched by this script.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import sys
+from zipfile import ZipFile, ZIP_DEFLATED
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import inventory as inv
+from inventory import decode, digest, encode, require
+
+PINS = HERE / "w4_manifest.json"
+PROBE = HERE.parent
+MAX_BYTES = 1024 ** 3
+MODES = ("S1", "S2", "S3", "S4", "M1", "M2", "M3")
+
+
+def sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def admit(record, ctx, lane):
+    inv.validate(record, ctx, lane)
+    pins = json.loads(PINS.read_bytes())
+    require(pins["source"] == inv.SOURCE and pins["stage"] == "controls-layout-only"
+            and pins["lanes"] == list(inv.LANES), "unexpected controls assignment")
+    inv.stack.validate(pins["stack"])
+    drift = sorted(k for k, v in record["stack"].items() if pins["stack"][k] != v)
+    require(not drift, "unreviewed Windows stack " + str(drift))
+    require(not {"W2_LANE", "W3_SIDE"} & os.environ.keys(), "unexpected paired environment")
+    return dict(schema="w4-controls-layout-1", context=ctx, job=lane,
+                inventory=digest(encode(record)), manifest=digest(encode(pins)),
+                allocation=record["allocation"], strict=dict(codegen=215, adjacent=17, distances=26),
+                layouts=[f"{role}/{mode}" for role in ("ordinary", "startup") for mode in MODES],
+                w4_execution=False)
+
+
+def python(script, *args, capture=False):
+    return subprocess.run([sys.executable, "-I", "-B", str(script), *args],
+                          cwd=inv.ROOT, check=True, stdout=subprocess.PIPE if capture else None,
+                          text=True).stdout
+
+
+def strict(out, archive):
+    python(PROBE / "w1c_shell.py")
+    python(inv.ROOT / "tools/elementwise/check_win64_unwind.py", out, "--native", "--ci-default-gate")
+    validator = PROBE / "validate.py"
+    python(validator, out, "--expect", "strict")
+    line = python(validator, out, "--index", capture=True).strip()
+    require(line == "files_sha256=" + sha(out / "files.json"), "strict listing")
+    with ZipFile(archive, "x", compression=ZIP_DEFLATED) as z:
+        for path in sorted(out.rglob("*")):
+            if path.is_file() and path.name.endswith((".json", ".json.gz")):
+                z.write(path, path.relative_to(out).as_posix())
+    return dict(zip=sha(archive), listing=sha(out / "files.json"))
+
+
+def collect(dest, inventory):
+    from capture import build
+    ctx = inv.actions_context()
+    lane = os.environ["GITHUB_JOB"]
+    record = decode((inventory / inv.MEMBER).read_bytes())
+    assignment = admit(record, ctx, lane)
+    dest.mkdir()
+    (dest / "assignment.json").write_bytes(encode(assignment))
+    print("Assigned before controls", lane, digest(encode(assignment)), flush=True)
+    proof = strict(dest.parent / "w3-strict", dest / "strict.zip")
+    print("Independent strict inventory passed", proof, flush=True)
+    build(dest / "layouts")
+    require(ctx == inv.actions_context(), "producer checkout changed")
+    files = {p.relative_to(dest).as_posix(): sha(p) for p in sorted(dest.rglob("*")) if p.is_file()}
+    raw = encode(dict(strict=proof, files=files))
+    (dest / "files.json").write_bytes(raw)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+        print("controls_listing=" + digest(raw), file=out)
+    print("Captured W4 layouts for review only", len(files), digest(raw))
+
+
+def unpack(archive, target, expected):
+    require(0 < archive.stat().st_size <= MAX_BYTES and
+            sha(archive) == expected["digest"].removeprefix("sha256:"), "control archive digest")
+    target.mkdir()
+    with ZipFile(archive) as z:
+        entries = z.infolist()
+        members = [i for i in entries if not i.is_dir()]
+        directories = {p.as_posix() + "/" for i in members for p in PurePosixPath(i.filename).parents
+                       if p.parts}
+        require(len(entries) == len(set(z.namelist())) and
+                all(i.file_size == 0 and i.filename in directories for i in entries if i.is_dir()),
+                "unexpected directory entry")
+        require(0 < len(entries) <= 12000 and sum(i.file_size for i in members) <= MAX_BYTES
+                and all((i.external_attr >> 28) in (0, 8) and i.file_size > 0 for i in members),
+                "unexpected archive sizes or types")
+        names = {i.filename for i in members}
+        require(len(names) == len(members) and {"files.json","strict.zip","assignment.json"} <= names,
+                "duplicate or missing controls")
+        raw = z.read("files.json")
+        require(digest(raw) == expected["listing"], "control listing digest")
+        listing = decode(raw)
+        require(set(listing) == {"files", "strict"} and set(listing["files"]) == names - {"files.json"},
+                "control member set")
+        for name, signature in listing["files"].items():
+            p = PurePosixPath(name)
+            require(name in ("strict.zip", "assignment.json") or (
+                re.fullmatch(r"layouts/[A-Za-z0-9_./-]+",name) and p.as_posix()==name
+                and ".." not in p.parts), "unexpected control member")
+            out = target / p
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(name) as source, out.open("xb") as dest:
+                shutil.copyfileobj(source,dest)
+            require(sha(out) == signature, "control file digest")
+    return listing["strict"]
+
+
+def replay(root, outputs, ctx):
+    from layout import verify
+    require(set(outputs) == set(inv.LANES), "missing controls allocation")
+    roles = ("inventory", "controls")
+    require(all(set(row)==set(roles) for row in outputs.values()), "unexpected controls role")
+    ids = [v[k]["artifact"] for v in outputs.values() for k in roles]
+    require(len(set(ids)) == 4 and all(re.fullmatch("[1-9][0-9]*", i) for i in ids),
+            "artifact identity reused or missing")
+    result = inv.compare(root, {lane: row["inventory"] for lane, row in outputs.items()}, ctx)
+    require(not result["stack_differences"], "mixed stack")
+    reviews = {}
+    for lane in inv.LANES:
+        record = result["observations"][lane]
+        assignment = admit(record, ctx, lane)
+        dest = root / lane
+        proof = unpack(root / (lane + "-controls.zip"), dest, outputs[lane]["controls"])
+        require((dest / "assignment.json").read_bytes() == encode(assignment), "wrong assignment")
+        python(PROBE / "validate.py", root / ("review-" + lane), "--archive", dest / "strict.zip",
+               "--expect", "strict", "--digest", proof["zip"], "--listing", proof["listing"],
+               "--job", lane)
+        summary = json.loads((root / ("review-" + lane) / "summary.json").read_bytes())
+        stack = record["stack"]
+        require(summary["compiler"]["sha256"] == stack["crystal_sha256"] and
+                all(summary["tools"][name]["sha256"] == stack[name.removesuffix(".exe")+"_sha256"]
+                    for name in ("clang","llvm-objdump","cl.exe","link.exe")),
+                "strict inventory on different stack")
+        layouts = verify(dest / "layouts", stack=stack)
+        require(set(layouts["images"]) == set(assignment["layouts"]), "missing native build")
+        reviews[lane] = dict(assignment=assignment, producer=outputs[lane]["controls"],
+                             strict=proof, layouts=layouts)
+    result.update(stage="awaiting native layout review", reviews=reviews)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("action", choices=["collect","replay"])
+    parser.add_argument("folder", type=Path)
+    args = parser.parse_args()
+    if args.action == "collect":
+        collect(args.folder, args.folder.parent / "w4-inventory")
+        return
+    require(os.environ["GITHUB_JOB"] == "aggregate", "unexpected controls replay job")
+    outputs = {}
+    for lane in inv.LANES:
+        row = json.loads(os.environ[lane.upper()])
+        outputs[lane] = {role:{key:row[prefix+key] for key in ("listing", "artifact", "digest")}
+                         for role,prefix in (("inventory", ""), ("controls", "controls_"))}
+    result = replay(args.folder, outputs, inv.actions_context())
+    with (args.folder / "w4_layouts.json").open("xb") as stream:
+        stream.write(encode(result))
+    print("W3 strict replay complete. W4 layouts captured for review. W4 execution remains disabled.")
+
+
+if __name__ == "__main__":
+    main()

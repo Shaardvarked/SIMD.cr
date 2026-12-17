@@ -1,4 +1,4 @@
-# The inventory lane deliberately builds only the small CPU probe.
+# Inventory first. The controls lane may run W3 strict and build W4 images as data.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows -or $env:RUNNER_ARCH -ne 'X64') { throw 'Windows x64 required' }
@@ -18,4 +18,6 @@ foreach ($key in @('CL', '_CL_', 'LINK', '_LINK_', 'CC', 'CFLAGS', 'LDFLAGS',
 Write-Host "Inventory image $env:ImageOS $env:ImageVersion"
 $dest = Join-Path $env:RUNNER_TEMP 'w4-inventory'
 python -I -B "$PSScriptRoot/w4c/inventory.py" collect $dest
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+python -I -B "$PSScriptRoot/w4c/controls.py" collect (Join-Path $env:RUNNER_TEMP 'w4-controls')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

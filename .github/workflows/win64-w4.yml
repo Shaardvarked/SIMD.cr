@@ -1,4 +1,4 @@
-name: W4 Windows inventory
+name: W4 Windows controls and layout discovery
 on:
   push:
     branches: ['qualification/win64-w4-controls']
@@ -11,13 +11,16 @@ permissions:
 jobs:
   first:
     if: github.ref == 'refs/heads/qualification/win64-w4-controls'
-    name: First Windows x64 inventory
+    name: First Windows x64 controls
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 45
     outputs:
       artifact: ${{ steps.collect.outputs.artifact }}
       digest: ${{ steps.collect.outputs.digest }}
       listing: ${{ steps.collect.outputs.listing }}
+      controls_artifact: ${{ steps.collect.outputs.controls_artifact }}
+      controls_digest: ${{ steps.collect.outputs.controls_digest }}
+      controls_listing: ${{ steps.collect.outputs.controls_listing }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,13 +31,16 @@ jobs:
 
   repeat:
     if: github.ref == 'refs/heads/qualification/win64-w4-controls'
-    name: Second Windows x64 inventory
+    name: Second Windows x64 controls
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 45
     outputs:
       artifact: ${{ steps.collect.outputs.artifact }}
       digest: ${{ steps.collect.outputs.digest }}
       listing: ${{ steps.collect.outputs.listing }}
+      controls_artifact: ${{ steps.collect.outputs.controls_artifact }}
+      controls_digest: ${{ steps.collect.outputs.controls_digest }}
+      controls_listing: ${{ steps.collect.outputs.controls_listing }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,11 +50,11 @@ jobs:
         id: collect
 
   aggregate:
-    name: Linux inventory replay
+    name: Linux controls and layout replay
     needs: [first, repeat]
     if: always() && github.ref == 'refs/heads/qualification/win64-w4-controls'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,6 +69,7 @@ jobs:
           REPEAT_RESULT: ${{ needs.repeat.result }}
         run: |
           set -euo pipefail
+          python -m pip install --only-binary=:all: iced-x86==1.21.0
           python -I -B -m unittest discover -v -s tools/probes/win64_unwind/w4c
           test "$FIRST_RESULT" = success
           test "$REPEAT_RESULT" = success
@@ -77,19 +84,27 @@ jobs:
           mkdir "$dest"
           for lane in first repeat; do
             key="${lane^^}"
-            id="$(jq -er '.artifact | select(test("^[1-9][0-9]*$"))' <<< "${!key}")"
-            api="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
-            gh api "$api" | jq -e --arg id "$id" --arg sha "$GITHUB_SHA" \
-              --arg name "w4-inventory-$lane-$GITHUB_RUN_ATTEMPT" --arg run "$GITHUB_RUN_ID" \
-              '(.id|tostring)==$id and .name==$name and .expired==false and
-               (.workflow_run.id|tostring)==$run and .workflow_run.head_sha==$sha' >/dev/null
-            gh api "$api/zip" > "$dest/$lane.zip"
+            for kind in inventory controls; do
+              field=artifact
+              suffix=
+              if [[ "$kind" == controls ]]; then
+                field=controls_artifact
+                suffix=-controls
+              fi
+              id="$(jq -er --arg f "$field" '.[$f] | select(test("^[1-9][0-9]*$"))' <<< "${!key}")"
+              api="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+              gh api "$api" | jq -e --arg id "$id" --arg sha "$GITHUB_SHA" \
+                --arg name "w4-$kind-$lane-$GITHUB_RUN_ATTEMPT" --arg run "$GITHUB_RUN_ID" \
+                '(.id|tostring)==$id and .name==$name and .expired==false and
+                 (.workflow_run.id|tostring)==$run and .workflow_run.head_sha==$sha' >/dev/null
+              gh api "$api/zip" > "$dest/$lane$suffix.zip"
+            done
           done
-          python -I -B tools/probes/win64_unwind/w4c/inventory.py compare "$dest"
-      - name: Preserve the pending stack review
+          python -I -B tools/probes/win64_unwind/w4c/controls.py replay "$dest"
+      - name: Preserve pending layout review
         uses: actions/upload-artifact@v7
         with:
-          name: w4-manifest-${{ github.run_attempt }}
+          name: w4-layouts-${{ github.run_attempt }}
           if-no-files-found: error
           retention-days: 7
-          path: ${{ runner.temp }}/w4-replay/w4_manifest.json
+          path: ${{ runner.temp }}/w4-replay/w4_layouts.json
