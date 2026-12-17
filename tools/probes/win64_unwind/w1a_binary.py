@@ -1,4 +1,4 @@
-"""Small AMD64 COFF and PE32+ readers for W1a. No PDB or static map symbols."""
+"""Small AMD64 COFF and PE32+ readers for W1a. Public map symbols by default."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -203,11 +203,12 @@ class Image:
 
 
 class PublicMap:
-    def __init__(self, path, image):
+    def __init__(self, path, image, *, include_static=False):
         data = Path(path).read_bytes()
         text = data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig",
                            errors="replace")
-        text = re.split(r"(?im)^\s*Static symbols\s*$", text)[0]
+        if not include_static:
+            text = re.split(r"(?im)^\s*Static symbols\s*$", text)[0]
         base = re.findall(r"Preferred load address is\s+([\da-fA-F]+)", text)
         require(len(base) == 1 and int(base[0], 16) == image.base, "map base disagrees with image")
         self.image = image

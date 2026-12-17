@@ -54,7 +54,7 @@ def commands(work, mode, role, crystal, clang, source=HARNESS):
     return command, helpers
 
 
-def _libraries(vc, sdk, crystal_lib, startup):
+def library_paths(vc, sdk, crystal_lib, startup):
     crt, um = vc / "lib/x64", sdk / "um/x64"
     libs = [crystal_lib / "gc-dynamic.lib", crt / "msvcrt.lib", um / "ntdll.lib",
             crystal_lib / "iconv-dynamic.lib", um / "advapi32.lib", crt / "vcruntime.lib",
@@ -94,7 +94,7 @@ def audit(link, inputs, image, map_file, mode, role):
             "unresolved link libraries")
     crystal_lib = libraries[0].parent
     sdk = Win(link["sdk_paths"][0]).parents[1]
-    require(libraries == _libraries(vc, sdk, crystal_lib, startup)
+    require(libraries == library_paths(vc, sdk, crystal_lib, startup)
             and libraries == [Win(r["path"]) for r in link["library_files"]],
             "link library or order drift")
     flags = ["/nologo", *(p.name for p in objects[:count]), "/Fe" + image["path"], "/link",

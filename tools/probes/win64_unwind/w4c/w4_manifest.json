@@ -1,4 +1,10 @@
 {
+  "crystal_imports": {
+    "dc5e4cebc5af719165ccd9bcf88a7f1d2f6417ce7b64586fa9abec8f70c39282": {
+      "gc-dynamic.lib": "5c1c379acc702a8062a82d9cb5b36f0d4814f1ed4f8e093adeed4828d0e824aa",
+      "iconv-dynamic.lib": "674feb109b6bd950f7bb12c0ae46d7a2dcb9301886e2db9ccd07cca608c3d972"
+    }
+  },
   "guard_runtime": {
     "gc.dll": "03bb40f96d0808c2a7343c2255a48247c592c4ccb5316859e380dd2782e9cede",
     "iconv-2.dll": "679bbe0c4c71c75e6a4dd81644235c136bd9611283d310b2b871f0bafc223e4a"

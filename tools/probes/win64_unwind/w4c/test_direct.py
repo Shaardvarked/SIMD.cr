@@ -78,11 +78,3 @@ class Direct(unittest.TestCase):
             with self.subTest(offset=offset), self.assertRaises(ValueError):
                 d._samples(raw, case, 16, 0xffff)
             raw[pos] ^= 1
-
-    def test_process(self):
-        row = dict(plan=d.digest(b"job"), pid=11, exit=0, err="", result=d.digest(b"raw"))
-        d._process(d.encode(row), b"job", b"raw")
-        for change in (dict(pid=True), dict(pid=0), dict(pid=2**32), dict(exit=1),
-                       dict(err="ff"), dict(result="a"*64), dict(plan="b"*64)):
-            with self.assertRaises(ValueError):
-                d._process(d.encode({**row, **change}), b"job", b"raw")

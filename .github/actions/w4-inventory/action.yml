@@ -13,6 +13,9 @@ outputs:
   assignment:
     description: Pre-observation assignment SHA-256
     value: ${{ steps.inventory.outputs.assignment }}
+  direct_plan:
+    description: Direct child plan SHA-256 emitted before process creation
+    value: ${{ steps.inventory.outputs.direct_plan }}
   controls_listing:
     description: Layout receipt digest
     value: ${{ steps.inventory.outputs.controls_listing }}

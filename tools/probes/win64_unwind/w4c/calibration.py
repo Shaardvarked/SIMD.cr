@@ -56,7 +56,7 @@ def _text(path):
     return sec
 
 
-def _bind(image, public, sections):
+def bind(image, public, sections):
     """Verify each complete text contribution including edges into other objects."""
     bases = {s: layout._placed(image, public, s, s.path.name) for s in sections.values()}
     locations, live = {}, {}
@@ -183,7 +183,7 @@ def predict(root: Path):
         sections.update(layout.stdio_sections(inputs))
     else:
         sections["w1a_check"] = _text(reader)
-    locations, live = _bind(image, PublicMap(mp, image), sections)
+    locations, live = bind(image, PublicMap(mp, image), sections)
     index = {sym.name:sym for s in sections.values() for sym in s.symbols}
     cases = {s.name:_calibration(s, index) for s in sections["calibration"].symbols}
     cases.update({name:_shim(index[name]) for name in SHIMS})

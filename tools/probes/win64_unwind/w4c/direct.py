@@ -1,5 +1,6 @@
 """Standalone Win64 shim calibration, independent of the Crystal and H1 images."""
 from pathlib import Path
+import os
 import struct
 import subprocess
 import sys
@@ -8,6 +9,7 @@ HERE = Path(__file__).resolve().parent
 B = HERE.parent / "w4b"
 sys.path[:0] = [str(HERE), str(HERE.parent), str(B)]
 from inventory import decode, digest, encode, require
+import direct_process
 from image_reloc import check_relocations
 from w1a_binary import EXECUTE, Image, PublicMap, read_coff, i32
 from w1a_build import clean_env
@@ -26,15 +28,17 @@ FIXTURES = ["w4_" + n for n in ("one", "df", "reset", "leak", "underflow", "fcw"
     "w4_bad_" + n for n in GP + VEC] + ["w4_masked", "w4_exposed"]
 CASES = [(n, i, csr) for n in FIXTURES for i in (0, 1) for csr in (0x1f80, 0x5f80)]
 SNAP, COUNT = 592, 16
-SOURCES = (B / "abi_shim.s", B / "abi_driver.c", B / "abi_driver.h", HERE / "direct.c")
+SOURCES = (B / "abi_shim.s", B / "abi_driver.c", B / "abi_driver.h", HERE / "direct.c",
+           HERE / "identity.c", HERE / "w4_cpu.h", HERE.parent / "w1_image.h")
 CFLAGS = ["-O1", "-D_CRT_SECURE_NO_WARNINGS", "-fms-runtime-lib=dll", "-fno-stack-protector",
           "-mno-avx", "-Wall", "-Werror"]
 CLANG = ["clang.exe", "--target=x86_64-pc-windows-msvc", "-c"]
 BUILD = [[*CLANG, "abi_shim.s", "-o", "abi_shim.obj"],
-         *[[*CLANG, *CFLAGS, name + ".c", "-o", name + ".obj"] for name in ("abi_driver", "direct")],
-         ["cl.exe", "/nologo", "/MD", "direct.obj", "abi_driver.obj", "abi_shim.obj", "/Fedirect.exe",
+         *[[*CLANG, *CFLAGS, name + ".c", "-o", name + ".obj"] for name in ("abi_driver", "identity", "direct")],
+         ["cl.exe", "/nologo", "/MD", "direct.obj", "identity.obj", "abi_driver.obj", "abi_shim.obj",
+          "bcrypt.lib", "kernel32.lib", "/Fedirect.exe",
           "/link", "/MAP:direct.map", "/INCREMENTAL:NO", "/OPT:NOREF", "/OPT:NOICF"]]
-FILES = [p.name for p in SOURCES] + ["abi_shim.obj", "abi_driver.obj", "direct.obj", "shim.h",
+FILES = [p.name for p in SOURCES] + ["abi_shim.obj", "abi_driver.obj", "direct.obj", "identity.obj", "shim.h",
                                       "direct.map", "direct.exe"]
 
 
@@ -76,7 +80,7 @@ def _header(raw, table):
 
 def _mapping(root, sec):
     image = Image(root / "direct.exe")
-    public = PublicMap(root / "direct.map", image)
+    public = PublicMap(root / "direct.map", image, include_static=True)
     entries = {s.name: public.address(s) for s in sec.symbols}
     base = entries["w4_sequence"]
     require(all(entries[s.name] == base + s.offset for s in sec.symbols)
@@ -110,7 +114,8 @@ def _mapping(root, sec):
         data[pos:pos+4] = bytes(4)
     require(data == driver.data and sorted(calls) == ["w4_sequence", "w4_status"], "driver code")
     check_relocations(image, live)
-    return {**entries, **starts}
+    import launcher
+    return {**entries, **starts, **launcher.verify(root, image, public, sec, FIXTURES)}
 
 
 def expected(name, seed, csr, i, after):
@@ -217,13 +222,13 @@ def _results(blob, table):
                 echoes=4*COUNT, aliases=2*COUNT, mask=mask, observations=digest(blob))
 
 
-def _plan(root):
+def _plan(root, launch):
     for source in SOURCES:
         require((root / source.name).read_bytes() == source.read_bytes().replace(b"\r\n", b"\n"),
                 "wrong source " + source.name)
     sec, table = _shim(root)
     require((root / "shim.h").read_bytes() == _header(sec.data, table), "unexpected descriptors")
-    plan = dict(stage="standalone-calibration", commands=BUILD, invocation=["direct.exe"],
+    plan = dict(stage="standalone-calibration", launch=launch, commands=BUILD, invocation=["direct.exe"],
                 mask="independent preflight FXSAVE64[28:32] as uint32 trailer",
                 inputs={n: digest((root / n).read_bytes()) for n in FILES},
                 rvas=_mapping(root, sec), status=digest(CHECKS + _expectations(STATUS, 1)),
@@ -233,26 +238,21 @@ def _plan(root):
     return encode(plan), table
 
 
-def _process(data, plan, blob):
-    pid = decode(data)["pid"]
-    require(type(pid) is int and 0 < pid < 2**32, "invalid observer process")
-    require(data == encode(dict(plan=digest(plan), pid=pid, exit=0, err="", result=digest(blob))),
-            "process receipt")
-
-
-def verify(root: Path):
+def verify(root: Path, assignment, hardware, preflight):
     files = set(FILES) | {"plan.json", "result.bin", "process.json"}
     require({p.name for p in root.iterdir()} == files and
             all(p.is_file() and not p.is_symlink() and p.stat().st_size for p in root.iterdir()),
             "standalone ABI archive")
-    plan, table = _plan(root)
-    require((root / "plan.json").read_bytes() == plan, "preflight changed")
-    blob = (root / "result.bin").read_bytes()
-    _process((root / "process.json").read_bytes(), plan, blob)
-    return dict(plan=digest(plan), image=digest((root / "direct.exe").read_bytes()), **_results(blob, table))
+    recorded = decode((root / "plan.json").read_bytes())
+    require(isinstance(recorded.get("launch"), dict), "missing direct launch binding")
+    launch = direct_process.binding(assignment, hardware, recorded["launch"].get("challenge"))
+    plan, table = _plan(root, launch)
+    payload, process = direct_process.verify(root, plan, preflight)
+    return dict(plan=preflight, image=digest((root / "direct.exe").read_bytes()),
+                challenge=launch["challenge"], process=process, **_results(payload, table))
 
 
-def run(root: Path):
+def run(root: Path, assignment, hardware):
     require(sys.platform == "win32", "native controls require Windows")
     root.mkdir()
     for source in SOURCES:
@@ -262,23 +262,7 @@ def run(root: Path):
         if i == 0:
             sec, table = _shim(root)
             (root / "shim.h").write_bytes(_header(sec.data, table))
-    plan, _ = _plan(root)
-    (root / "plan.json").write_bytes(plan)
-    print("Preflight standalone ABI", digest(plan), flush=True)
-    exe = root / "direct.exe"
-    require(digest(exe.read_bytes()) == decode(plan)["inputs"]["direct.exe"], "image changed")
-    with subprocess.Popen([str(exe.resolve())], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          cwd=root, stdin=subprocess.DEVNULL, env=clean_env()) as child:
-        try:
-            out, err = child.communicate(timeout=30)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.communicate()
-            raise
-        if out:
-            (root / "result.bin").write_bytes(out)
-        receipt = encode(dict(plan=digest(plan), pid=child.pid, exit=child.returncode,
-                              err=err.hex(), result=digest(out)))
-        (root / "process.json").write_bytes(receipt)
-        _process(receipt, plan, out)
-    return verify(root)
+    launch = direct_process.binding(assignment, hardware, os.urandom(32).hex())
+    plan, _ = _plan(root, launch)
+    preflight = direct_process.execute(root, plan)
+    return verify(root, assignment, hardware, preflight)

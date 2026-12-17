@@ -5,6 +5,10 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <windows.h>
+#include <bcrypt.h>
+int w4_identify(BCRYPT_ALG_HANDLE *provider, BCRYPT_HASH_HANDLE *stream);
+static BCRYPT_HASH_HANDLE stream;
 #endif
 #include "abi_driver.h"
 #include "shim.h"
@@ -18,6 +22,9 @@ static void require(int truth) {
 }
 
 static void put(const void *data, size_t count) {
+#ifdef _WIN32
+    require(count <= UINT32_MAX && BCryptHashData(stream, (PUCHAR)data, (ULONG)count, 0) == 0);
+#endif
     require(fwrite(data, count, 1, stdout) == 1);
 }
 
@@ -163,7 +170,9 @@ static void echo_fixture(void) {
 
 int main(void) {
 #ifdef _WIN32
+    BCRYPT_ALG_HANDLE provider;
     require(_setmode(_fileno(stdout), _O_BINARY) >= 0);
+    require(w4_identify(&provider, &stream));
 #endif
     code = (const unsigned char *)(uintptr_t)w4_sequence;
     require((uintptr_t)w4_status == (uintptr_t)code + STATUS_OFFSET);
@@ -178,5 +187,11 @@ int main(void) {
                 sequence(k, i, csr);
     check_code();
     put(&mask, sizeof mask);
+#ifdef _WIN32
+    unsigned char checksum[32];
+    require(BCryptFinishHash(stream, checksum, sizeof checksum, 0) == 0);
+    require(BCryptDestroyHash(stream) == 0 && BCryptCloseAlgorithmProvider(provider, 0) == 0);
+    require(fwrite(checksum, sizeof checksum, 1, stdout) == 1);
+#endif
     return fflush(stdout) != 0;
 }

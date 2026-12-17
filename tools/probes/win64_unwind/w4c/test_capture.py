@@ -43,7 +43,7 @@ class CaptureTests(unittest.TestCase):
         image, mapping = {"path": str(work / "probe.exe")}, {"path": str(work / "probe.map")}
         objects = [cwd / "_main.o3.obj", cwd / "second.o3.obj", *(work / p for p in c.HELPERS)]
         inputs = [{"path": str(obj)} for obj in objects]
-        libs = [str(p) for p in c._libraries(vc, sdk, crystal, True)]
+        libs = [str(p) for p in c.library_paths(vc, sdk, crystal, True)]
         args = ["/nologo", "_main.o3.obj", "second.o3.obj", "/Fe" + image["path"], "/link",
                 *("/LIBPATH:" + str(path) for path in
                   (vc / "atlmfc/lib/x64", vc / "lib/x64", sdk / "ucrt/x64", sdk / "um/x64")),

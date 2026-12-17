@@ -15,6 +15,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import inventory as inv
+import libraries
 from inventory import decode, digest, encode, require
 
 PINS = HERE / "w4_manifest.json"
@@ -28,9 +29,8 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def admit(record, ctx, lane):
+def admit(record, ctx, lane, pins):
     inv.validate(record, ctx, lane)
-    pins = json.loads(PINS.read_bytes())
     require(pins["source"] == inv.SOURCE and pins["stage"] == "isolated-controls-and-layouts"
             and pins["lanes"] == list(inv.LANES), "unexpected controls assignment")
     version = record["stack"]["image_version"]
@@ -40,8 +40,9 @@ def admit(record, ctx, lane):
     drift = sorted(k for k, v in record["stack"].items() if profile["stack"][k] != v)
     require(not drift, "unreviewed Windows stack " + str(drift))
     require(not {"W2_LANE", "W3_SIDE"} & os.environ.keys(), "unexpected paired environment")
-    return dict(schema="w4-controls-layout-2", context=ctx, job=lane,
+    return dict(schema="w4-controls-layout-3", context=ctx, job=lane,
                 profile=version, stack=digest(encode(profile["stack"])),
+                crystal_imports=libraries.approved(pins, version),
                 inventory=digest(encode(record)), manifest=digest(encode(pins)),
                 allocation=record["allocation"], strict=dict(codegen=215, adjacent=17, distances=26),
                 layouts=[f"{role}/{mode}" for role in ("ordinary", "startup") for mode in MODES],
@@ -90,12 +91,17 @@ def check_counts(expected, results):
             "guard control counts")
 
 
-def fixtures(dest, record, expected, *, replay):
+def fixtures(dest, record, assignment, *, replay, direct_plan=None):
     """Separate processes. Each verifier must reconstruct its own exact assignment."""
     import frames
     import direct
     import guards
-    tests = ((frames, ()), (direct, ()), (guards, (record["cpu"],)))
+    args = (digest(encode(assignment)), record["cpu"])
+    if replay:
+        require(isinstance(direct_plan, str) and re.fullmatch("[0-9a-f]{64}", direct_plan),
+                "missing direct preflight output")
+        args += (direct_plan,)
+    tests = ((frames, ()), (direct, args), (guards, (record["cpu"],)))
     results = {}
     errors = []
     for module, args in tests:
@@ -110,7 +116,7 @@ def fixtures(dest, record, expected, *, replay):
             errors.append(error)
     if errors:
         raise ExceptionGroup("standalone control failures", errors)
-    check_counts(expected, results)
+    check_counts(assignment["standalone"], results)
     return results
 
 
@@ -119,18 +125,22 @@ def collect(dest, inventory):
     ctx = inv.actions_context()
     lane = os.environ["GITHUB_JOB"]
     record = decode((inventory / inv.MEMBER).read_bytes())
-    assignment = admit(record, ctx, lane)
+    pins = json.loads(PINS.read_bytes())
+    assignment = admit(record, ctx, lane, pins)
     dest.mkdir()
     (dest / "assignment.json").write_bytes(encode(assignment))
     assignment_id = digest(encode(assignment))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         print("assignment=" + assignment_id, file=out)
     print("Assigned before controls", lane, assignment_id, flush=True)
-    proof = strict(dest.parent / "w3-strict", dest / "strict.zip")
+    libraries.preflight(pins, assignment["profile"])
+    strict_dir = dest.parent / "w3-strict"
+    proof = strict(strict_dir, dest / "strict.zip")
+    links = libraries.strict(pins, assignment["profile"], strict_dir)
     print("Independent strict inventory passed", proof, flush=True)
     failures = []
     try:
-        groups = fixtures(dest, record, assignment["standalone"], replay=False)
+        groups = fixtures(dest, record, assignment, replay=False)
         (dest / "fixtures.json").write_bytes(encode(groups))
     except (ExceptionGroup, ValueError) as error:
         failures.append(error)
@@ -138,6 +148,7 @@ def collect(dest, inventory):
     # images are data only. Never seal a success if either step failed.
     try:
         build(dest / "layouts")
+        libraries.layouts(links, dest / "layouts")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         failures.append(error)
     if failures:
@@ -187,6 +198,21 @@ def unpack(archive, target, expected):
     return listing["strict"]
 
 
+def check_lanes(reviews):
+    """A fresh launch per job, one set of link inputs per approved stack."""
+    by_stack = {}
+    challenges, streams = set(), set()
+    for row in reviews.values():
+        stack = row["assignment"]["stack"]
+        links = row["layouts"]["libraries"]
+        require(by_stack.setdefault(stack, links) == links, "same-stack library drift")
+        direct = row["fixtures"]["direct"]
+        challenge, stream = direct["challenge"], direct["process"]["result"]
+        require(challenge not in challenges and stream not in streams, "reused direct launch or stream")
+        challenges.add(challenge)
+        streams.add(stream)
+
+
 def replay(root, outputs, ctx):
     from layout import verify
     require(set(outputs) == set(inv.LANES), "missing controls allocation")
@@ -197,11 +223,12 @@ def replay(root, outputs, ctx):
             "artifact identity reused or missing")
     result = inv.compare(root, {lane: row["inventory"] for lane, row in outputs.items()}, ctx)
     # Each record is a separate experiment. Never union coverage across stacks.
+    pins = json.loads(PINS.read_bytes())
     profiles = {}
     reviews = {}
     for lane in inv.LANES:
         record = result["observations"][lane]
-        assignment = admit(record, ctx, lane)
+        assignment = admit(record, ctx, lane, pins)
         require(digest(encode(assignment)) == outputs[lane]["controls"]["assignment"],
                 "wrong pre-observation assignment")
         profiles.setdefault(assignment["stack"], []).append(lane)
@@ -217,12 +244,16 @@ def replay(root, outputs, ctx):
                 all(summary["tools"][name]["sha256"] == stack[name.removesuffix(".exe")+"_sha256"]
                     for name in ("clang","llvm-objdump","cl.exe","link.exe")),
                 "strict inventory on different stack")
-        groups = fixtures(dest, record, assignment["standalone"], replay=True)
+        links = libraries.strict(pins, assignment["profile"], root / ("review-" + lane))
+        groups = fixtures(dest, record, assignment, replay=True,
+                          direct_plan=outputs[lane]["controls"].get("direct_plan"))
         require(encode(groups) == (dest / "fixtures.json").read_bytes(), "standalone controls drift")
         layouts = verify(dest / "layouts", stack=stack)
+        require(layouts["libraries"] == links, "W4 and strict library identities differ")
         require(set(layouts["images"]) == set(assignment["layouts"]), "missing native build")
         reviews[lane] = dict(assignment=assignment, producer=outputs[lane]["controls"],
                              strict=proof, fixtures=groups, layouts=layouts)
+    check_lanes(reviews)
     require((len(profiles)>1) == bool(result["stack_differences"]), "profile grouping")
     result.update(stage="awaiting native layout review", reviews=reviews,
                   separate_experiments=profiles, qualification_credit=False)
@@ -244,7 +275,8 @@ def main():
         row = json.loads(os.environ[lane.upper()])
         outputs[lane] = {role:{key:row[prefix+key] for key in ("listing", "artifact", "digest")}
                          for role,prefix in (("inventory", ""), ("controls", "controls_"))}
-        outputs[lane]["controls"]["assignment"] = row["assignment"]
+        for name in ("assignment", "direct_plan"):
+            outputs[lane]["controls"][name] = row[name]
     result = replay(args.folder, outputs, inv.actions_context())
     with (args.folder / "w4_layouts.json").open("xb") as stream:
         stream.write(encode(result))

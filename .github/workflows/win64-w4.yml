@@ -21,6 +21,7 @@ jobs:
       controls_artifact: ${{ steps.collect.outputs.controls_artifact }}
       controls_digest: ${{ steps.collect.outputs.controls_digest }}
       assignment: ${{ steps.collect.outputs.assignment }}
+      direct_plan: ${{ steps.collect.outputs.direct_plan }}
       controls_listing: ${{ steps.collect.outputs.controls_listing }}
     steps:
       - uses: actions/checkout@v7
@@ -42,6 +43,7 @@ jobs:
       controls_artifact: ${{ steps.collect.outputs.controls_artifact }}
       controls_digest: ${{ steps.collect.outputs.controls_digest }}
       assignment: ${{ steps.collect.outputs.assignment }}
+      direct_plan: ${{ steps.collect.outputs.direct_plan }}
       controls_listing: ${{ steps.collect.outputs.controls_listing }}
     steps:
       - uses: actions/checkout@v7

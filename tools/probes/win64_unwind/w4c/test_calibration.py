@@ -84,7 +84,7 @@ class CalibrationTests(unittest.TestCase):
     def test_link_rejections(self):
         sec = calibration_section()
         image, public = mapped(sec)
-        loc, live = c._bind(image, public, {"calibration":sec})
+        loc, live = c.bind(image, public, {"calibration":sec})
         self.assertEqual(len(live), 13)
         self.assertEqual(loc["w4_tail_late"]["pdata"], 0x300c)
         for section, at, message in ((1, 16, "changed linked code"), (1, 93, "external relocation"),
@@ -93,7 +93,7 @@ class CalibrationTests(unittest.TestCase):
                 image, public = mapped(sec)
                 image.sections[section].data[at] ^= 2
                 with self.assertRaisesRegex(ValueError, message):
-                    c._bind(image, public, {"calibration":sec})
+                    c.bind(image, public, {"calibration":sec})
 
     def test_incomplete_assignment(self):
         with self.assertRaisesRegex(ValueError, "Gate B states"):
