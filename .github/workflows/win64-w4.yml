@@ -73,7 +73,7 @@ jobs:
           python -I -B -m unittest discover -v -s tools/probes/win64_unwind/w4c
           test "$FIRST_RESULT" = success
           test "$REPEAT_RESULT" = success
-      - name: Bind artifacts to Windows job outputs and recompute capabilities
+      - name: Verify provenance, capabilities, control observations and both consumer layouts
         env:
           GH_TOKEN: ${{ github.token }}
           FIRST: ${{ toJSON(needs.first.outputs) }}

@@ -264,11 +264,8 @@ def _capture(folder, role, mode, stack):
                       objects=len(objects),entry=entry,frames=len(image.frames),bodies=bodies)
 
 
-def verify(root: Path, *, stack=None):
+def verify(root: Path, *, stack):
     """Replay all 14 layout captures. The caller checks transport and job identity."""
-    if stack is None:
-        import json
-        stack = json.loads((HERE/"w4_manifest.json").read_bytes())["stack"]
     require(not root.is_symlink() and not any(p.is_symlink() for p in root.rglob("*")),
             "unexpected link in layout archive")
     require({p.name for p in root.iterdir()}==set(ROLES) and

@@ -32,7 +32,7 @@ runs:
     - name: Install the same decoder as the offline harness
       shell: pwsh
       run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
-    - name: Verify the stack, run W3 strict and build W4 layouts
+    - name: Verify the stack, run strict and standalone controls, build W4 layouts
       id: inventory
       shell: pwsh
       run: ./tools/probes/win64_unwind/w4_windows.ps1

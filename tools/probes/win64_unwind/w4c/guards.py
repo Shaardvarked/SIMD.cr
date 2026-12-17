@@ -1,0 +1,157 @@
+"""Two supervised Windows guard calibrations. No public or direct SIMD calls."""
+import json
+import os
+from pathlib import Path, PureWindowsPath as Win
+import re
+import shutil
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE),str(HERE.parent)]
+from cpu import validate as validate_cpu
+from inventory import ROOT, decode, digest, encode, require
+from w1a_binary import Image
+from w1a_build import clean_env
+
+BOUNDARIES = ("start","end")
+SOURCE = "tools/probes/win64_unwind/w4c/guards.cr"
+SUPPORT = "spec/support/guard_page.cr"
+BINARY = "guards.exe"
+
+
+def _sources():
+    # Compile these exact LF bytes in an isolated source tree. The public
+    # dispatch probe and library sources are deliberately outside this tree.
+    return {s:(ROOT/s).read_bytes().replace(b"\r\n",b"\n") for s in (SOURCE,SUPPORT)}
+
+
+def _compiler():
+    profiles = json.loads((HERE/"w4_manifest.json").read_bytes())["profiles"]
+    compiler, = {v["stack"]["crystal_sha256"] for v in profiles.values()}
+    return compiler
+
+
+def _command(compiler, image):
+    return [str(compiler),"build",SOURCE,"--release","--no-debug","-o",str(image)]
+
+
+def _build(image, sources):
+    compiler = Path(shutil.which("crystal.exe")).resolve(strict=True)
+    require(digest(compiler.read_bytes())==_compiler(),"unreviewed guard compiler")
+    cmd = _command(compiler,image)
+    with TemporaryDirectory(prefix="w4-guards-") as tmp:
+        work = Path(tmp)
+        for name,content in sources.items():
+            path = work/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(content)
+        env = dict(clean_env(),CRYSTAL_CACHE_DIR=str(work/"cache"))
+        subprocess.run(cmd,cwd=work,env=env,check=True,timeout=600)
+    return cmd
+
+
+def _creation(proc):
+    """Ask the same process handle the supervisor used to wait, even on PID reuse."""
+    import ctypes
+    from ctypes import wintypes as wt
+    times = ctypes.WinDLL("kernel32",use_last_error=True).GetProcessTimes
+    times.argtypes = [wt.HANDLE]+[ctypes.POINTER(wt.FILETIME)]*4
+    times.restype = wt.BOOL
+    fields = [wt.FILETIME() for _ in range(4)]
+    if not times(int(proc._handle),*(ctypes.byref(t) for t in fields)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return fields[0].dwHighDateTime << 32 | fields[0].dwLowDateTime
+
+
+def _launch(image, boundary, nonce):
+    args = [str(image),"--calibrate-"+boundary]
+    env = dict(clean_env(),W4_PUBLIC_LAUNCH=nonce)
+    with subprocess.Popen(args,cwd=image.parent,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE,env=env) as proc:
+        timeout = False
+        try:
+            stdout,stderr = proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            timeout = True
+            proc.kill()
+            stdout,stderr = proc.communicate()
+        return dict(command=args,pid=proc.pid,creation=_creation(proc),exit=proc.returncode,
+                    timeout=timeout,stdout=stdout.hex(),stderr=stderr.hex())
+
+
+def _grade(row, image, boundary, nonce, cpu):
+    require(set(row)=={"command","pid","creation","exit","timeout","stdout","stderr"} and
+            row["command"]==[image,"--calibrate-"+boundary] and row["timeout"] is False and
+            type(row["exit"]) is int and row["exit"]==86 and row["stderr"]=="","guard child status")
+    require(type(row["pid"]) is int and 0<row["pid"]<2**32 and
+            type(row["creation"]) is int and 0<row["creation"]<2**64,"guard child identity")
+    vendor = struct.unpack("<3I",cpu["vendor"].encode("ascii"))
+    raw = ",".join(map(str,[*vendor,cpu["signature"],*cpu["cpuid"]]))
+    header = f"W4GUARD1\t{raw}\t-\tfalse\t{row['pid']}\t{row['creation']}\twin32\t{nonce}"
+    stdout = bytes.fromhex(row["stdout"])
+    require(stdout.hex()==row["stdout"],"noncanonical guard output")
+    first, sep, content = stdout.partition(b"\n")
+    eol = b"\r\n" if first.endswith(b"\r") else b"\n"
+    require(first+sep==header.encode()+eol,"guard child header")
+    hit = re.fullmatch(rb"CALIBRATE\t"+boundary.encode()+rb"\tread\t([1-9]\d{0,19})\t([1-9]\d{0,19})"+eol,
+                       content)
+    require(hit,"guard direction or access")
+    edge,fault = map(int,hit.groups())
+    require(edge<2**64 and edge%4096==0 and fault==edge-int(boundary=="start"),"guard fault address")
+    return dict(boundary=boundary,access="read",edge=edge,fault=fault,exit=row["exit"],
+                pid=row["pid"],creation=row["creation"],launch=nonce,platform="win32")
+
+
+def _identity(cmd, binary, launches, cpu):
+    return dict(schema="w4-guard-control-1",command=cmd,compiler=_compiler(),image=binary,
+                sources={s:digest(b) for s,b in _sources().items()},launches=launches,
+                cpu=cpu,mask=None,trace=False,boundaries=list(BOUNDARIES))
+
+
+def run(root: Path, cpu: dict):
+    require(sys.platform=="win32","guard controls require Windows")
+    validate_cpu(cpu)
+    root = root.resolve()
+    root.mkdir()
+    image = root/BINARY
+    cmd = _build(image,_sources())
+    binary = digest(Image(image).data)
+    launches = [os.urandom(32).hex() for _ in BOUNDARIES]
+    manifest = _identity(cmd,binary,launches,cpu)
+    (root/"manifest.json").write_bytes(encode(manifest))
+    for boundary,nonce in zip(BOUNDARIES,launches,strict=True):
+        require(digest(image.read_bytes())==binary,"guard executable changed")
+        row = _launch(image,boundary,nonce)
+        (root/(boundary+".json")).write_bytes(encode(row))
+        _grade(row,str(image),boundary,nonce,cpu)
+    return verify(root,cpu)
+
+
+def verify(root: Path, cpu: dict):
+    """Recheck archived output against the separately supplied CPU inventory."""
+    validate_cpu(cpu)
+    require(not root.is_symlink() and {p.name for p in root.iterdir()}==
+            {BINARY,"manifest.json","start.json","end.json"} and
+            all(p.is_file() and not p.is_symlink() and p.stat().st_size>0 for p in root.iterdir()),
+            "guard file set")
+    raw = (root/"manifest.json").read_bytes()
+    data = decode(raw)
+    cmd, launches = data["command"], data["launches"]
+    compiler, image = Win(cmd[0]), Win(cmd[-1])
+    require(compiler.is_absolute() and compiler.name.lower()=="crystal.exe" and
+            image.is_absolute() and image.name==BINARY and cmd==_command(compiler,image),
+            "guard build command")
+    require(type(launches) is list and len(launches)==len(set(launches))==2 and
+            all(re.fullmatch("[0-9a-f]{64}",n) for n in launches),"guard launch assignment")
+    binary = digest(Image(root/BINARY).data)
+    require(encode(_identity(cmd,binary,launches,cpu))==raw,"guard build identity")
+    reports = []
+    for boundary,nonce in zip(BOUNDARIES,launches,strict=True):
+        row = decode((root/(boundary+".json")).read_bytes())
+        reports.append(_grade(row,str(image),boundary,nonce,cpu))
+    a,b = reports
+    require(a["pid"]!=b["pid"] or a["creation"]<b["creation"],"reused guard process")
+    return dict(manifest=digest(raw),image=binary,calibrations=reports)

@@ -1,5 +1,5 @@
 """W4 controls commissioning. W3 strict recovery runs independently.
-W4 images are NEW layouts held for review, never launched by this script.
+Only isolated fixtures are executed for W4. H1 images are held for review.
 """
 import argparse
 import hashlib
@@ -31,17 +31,26 @@ def sha(path):
 def admit(record, ctx, lane):
     inv.validate(record, ctx, lane)
     pins = json.loads(PINS.read_bytes())
-    require(pins["source"] == inv.SOURCE and pins["stage"] == "controls-layout-only"
+    require(pins["source"] == inv.SOURCE and pins["stage"] == "isolated-controls-and-layouts"
             and pins["lanes"] == list(inv.LANES), "unexpected controls assignment")
-    inv.stack.validate(pins["stack"])
-    drift = sorted(k for k, v in record["stack"].items() if pins["stack"][k] != v)
+    version = record["stack"]["image_version"]
+    require(version in pins["profiles"], "unreviewed Windows stack " + version)
+    profile = pins["profiles"][version]
+    inv.stack.validate(profile["stack"])
+    drift = sorted(k for k, v in record["stack"].items() if profile["stack"][k] != v)
     require(not drift, "unreviewed Windows stack " + str(drift))
     require(not {"W2_LANE", "W3_SIDE"} & os.environ.keys(), "unexpected paired environment")
-    return dict(schema="w4-controls-layout-1", context=ctx, job=lane,
+    return dict(schema="w4-controls-layout-2", context=ctx, job=lane,
+                profile=version, stack=digest(encode(profile["stack"])),
                 inventory=digest(encode(record)), manifest=digest(encode(pins)),
                 allocation=record["allocation"], strict=dict(codegen=215, adjacent=17, distances=26),
                 layouts=[f"{role}/{mode}" for role in ("ordinary", "startup") for mode in MODES],
-                w4_execution=False)
+                standalone={"frames": {"calibration":290, "legacy":41, "seeds":2,
+                                       "masks":["plain","masked"]},
+                            "direct":{"sequences":104, "calls_per_sequence":16, "echoes":64,
+                                      "aliases":32, "status":1},
+                            "guards":{"boundaries":["start","end"], "exit":86}},
+                h1_execution=False)
 
 
 def python(script, *args, capture=False):
@@ -64,6 +73,47 @@ def strict(out, archive):
     return dict(zip=sha(archive), listing=sha(out / "files.json"))
 
 
+def check_counts(expected, results):
+    require(set(results) == set(expected), "missing fixture group")
+    frame = results["frames"]
+    direct = results["direct"]
+    guard = results["guards"]["calibrations"]
+    require(encode(dict(calibration=frame["states"]["calibration"], legacy=frame["states"]["legacy"],
+                        seeds=frame["seeds"], masks=frame["masks"])) == encode(expected["frames"])
+            and frame["launches"] == 4 and frame["isolated_fields"] == 20, "frame control counts")
+    workload = expected["direct"]
+    require(all(direct[key] == workload[key] for key in ("sequences","status","echoes","aliases"))
+            and direct["calls"] == workload["sequences"] * workload["calls_per_sequence"],
+            "direct control counts")
+    require([item["boundary"] for item in guard] == expected["guards"]["boundaries"]
+            and all(item["exit"] == expected["guards"]["exit"] for item in guard),
+            "guard control counts")
+
+
+def fixtures(dest, record, expected, *, replay):
+    """Separate processes. Each verifier must reconstruct its own exact assignment."""
+    import frames
+    import direct
+    import guards
+    tests = ((frames, ()), (direct, ()), (guards, (record["cpu"],)))
+    results = {}
+    errors = []
+    for module, args in tests:
+        name = module.__name__
+        folder = dest / name
+        print("Verifying" if replay else "Running", name, flush=True)
+        try:
+            check = module.verify if replay else module.run
+            results[name] = check(folder, *args)
+            require(isinstance(results[name], dict) and results[name], "empty control group")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            errors.append(error)
+    if errors:
+        raise ExceptionGroup("standalone control failures", errors)
+    check_counts(expected, results)
+    return results
+
+
 def collect(dest, inventory):
     from capture import build
     ctx = inv.actions_context()
@@ -75,14 +125,27 @@ def collect(dest, inventory):
     print("Assigned before controls", lane, digest(encode(assignment)), flush=True)
     proof = strict(dest.parent / "w3-strict", dest / "strict.zip")
     print("Independent strict inventory passed", proof, flush=True)
-    build(dest / "layouts")
+    failures = []
+    try:
+        groups = fixtures(dest, record, assignment["standalone"], replay=False)
+        (dest / "fixtures.json").write_bytes(encode(groups))
+    except ExceptionGroup as error:
+        failures.append(error)
+    # Compilation remains useful after an isolated fixture failure. The H1
+    # images are data only. Never seal a success if either step failed.
+    try:
+        build(dest / "layouts")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        failures.append(error)
+    if failures:
+        raise ExceptionGroup("controls or layout capture failed", failures)
     require(ctx == inv.actions_context(), "producer checkout changed")
     files = {p.relative_to(dest).as_posix(): sha(p) for p in sorted(dest.rglob("*")) if p.is_file()}
     raw = encode(dict(strict=proof, files=files))
     (dest / "files.json").write_bytes(raw)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         print("controls_listing=" + digest(raw), file=out)
-    print("Captured W4 layouts for review only", len(files), digest(raw))
+    print("Standalone controls passed. W4 layouts for review only", len(files), digest(raw))
 
 
 def unpack(archive, target, expected):
@@ -101,7 +164,7 @@ def unpack(archive, target, expected):
                 and all((i.external_attr >> 28) in (0, 8) and i.file_size > 0 for i in members),
                 "unexpected archive sizes or types")
         names = {i.filename for i in members}
-        require(len(names) == len(members) and {"files.json","strict.zip","assignment.json"} <= names,
+        require(len(names) == len(members) and {"files.json","strict.zip","assignment.json","fixtures.json"} <= names,
                 "duplicate or missing controls")
         raw = z.read("files.json")
         require(digest(raw) == expected["listing"], "control listing digest")
@@ -110,8 +173,8 @@ def unpack(archive, target, expected):
                 "control member set")
         for name, signature in listing["files"].items():
             p = PurePosixPath(name)
-            require(name in ("strict.zip", "assignment.json") or (
-                re.fullmatch(r"layouts/[A-Za-z0-9_./-]+",name) and p.as_posix()==name
+            require(name in ("strict.zip", "assignment.json", "fixtures.json") or (
+                re.fullmatch(r"(?:layouts|frames|direct|guards)/[A-Za-z0-9_./-]+",name) and p.as_posix()==name
                 and ".." not in p.parts), "unexpected control member")
             out = target / p
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -130,11 +193,13 @@ def replay(root, outputs, ctx):
     require(len(set(ids)) == 4 and all(re.fullmatch("[1-9][0-9]*", i) for i in ids),
             "artifact identity reused or missing")
     result = inv.compare(root, {lane: row["inventory"] for lane, row in outputs.items()}, ctx)
-    require(not result["stack_differences"], "mixed stack")
+    # Each record is a separate experiment. Never union coverage across stacks.
+    profiles = {}
     reviews = {}
     for lane in inv.LANES:
         record = result["observations"][lane]
         assignment = admit(record, ctx, lane)
+        profiles.setdefault(assignment["stack"], []).append(lane)
         dest = root / lane
         proof = unpack(root / (lane + "-controls.zip"), dest, outputs[lane]["controls"])
         require((dest / "assignment.json").read_bytes() == encode(assignment), "wrong assignment")
@@ -147,11 +212,16 @@ def replay(root, outputs, ctx):
                 all(summary["tools"][name]["sha256"] == stack[name.removesuffix(".exe")+"_sha256"]
                     for name in ("clang","llvm-objdump","cl.exe","link.exe")),
                 "strict inventory on different stack")
+        groups = fixtures(dest, record, assignment["standalone"], replay=True)
+        require(encode(groups) == (dest / "fixtures.json").read_bytes(), "standalone controls drift")
         layouts = verify(dest / "layouts", stack=stack)
         require(set(layouts["images"]) == set(assignment["layouts"]), "missing native build")
         reviews[lane] = dict(assignment=assignment, producer=outputs[lane]["controls"],
-                             strict=proof, layouts=layouts)
-    result.update(stage="awaiting native layout review", reviews=reviews)
+                             strict=proof, fixtures=groups, layouts=layouts)
+    require((len(profiles)>1) == bool(result["stack_differences"]), "profile grouping")
+    result.update(stage="awaiting native layout review", reviews=reviews,
+                  separate_experiments=profiles, qualification_credit=False)
+    print("Separate discovery experiments by exact stack", profiles)
     return result
 
 
@@ -172,7 +242,7 @@ def main():
     result = replay(args.folder, outputs, inv.actions_context())
     with (args.folder / "w4_layouts.json").open("xb") as stream:
         stream.write(encode(result))
-    print("W3 strict replay complete. W4 layouts captured for review. W4 execution remains disabled.")
+    print("W3 strict replay complete. W4 layouts captured for review. Standalone controls replayed. H1 execution remains disabled.")
 
 
 if __name__ == "__main__":
