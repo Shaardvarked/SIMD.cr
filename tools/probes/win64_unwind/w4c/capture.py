@@ -32,10 +32,13 @@ def _options(mode):
     return ["/OPT:REF", "/OPT:ICF"] if mode == "M3" else []
 
 
-def commands(work, mode, role, crystal, clang, source=HARNESS):
+def commands(work, mode, role, crystal, clang, source=HARNESS, *, baseline=False):
     helpers = []
     if role == "startup":
+        replacements = {"w1c_check.c":"w4c/baseline_early.c", "w4b/startup.c":"w4c/baseline_startup.c"}
         for name, target in zip(SOURCES, HELPERS, strict=True):
+            if baseline:
+                name = replacements.get(name,name)
             cmd = [str(clang), "--target=" + TARGET, "-c", str(source / name),
                    "-o", str(work / target)]
             if name.endswith(".c"):
@@ -97,16 +100,23 @@ def audit(link, inputs, image, map_file, mode, role):
     require(libraries == library_paths(vc, sdk, crystal_lib, startup)
             and libraries == [Win(r["path"]) for r in link["library_files"]],
             "link library or order drift")
-    flags = ["/nologo", *(p.name for p in objects[:count]), "/Fe" + image["path"], "/link",
+    support = [*map(str, helpers), *PINS] if startup else []
+    check_driver(link, mode, objects[:count], support, image, map_file)
+
+
+def check_driver(link, mode, objects, support, image, map_file):
+    """Compare the expanded Crystal 1.22.3 argument vector for either probe family."""
+    vc = Win(link["driver"]).parents[3]
+    sdk = Win(link["sdk_paths"][0]).parents[1]
+    crystal_lib = Win(link["libraries"][0]).parent
+    flags = ["/nologo", *(p.name for p in objects), "/Fe" + image["path"], "/link",
              *("/LIBPATH:" + str(p) for p in (vc / "atlmfc/lib/x64", vc / "lib/x64",
                                              sdk / "ucrt/x64", sdk / "um/x64"))]
     if mode not in ("S1", "M3"):
         flags.extend(["/DEBUG:FULL", "/PDBALTPATH:%_PDB%"])
     flags.extend(["/INCREMENTAL:NO", "/STACK:0x800000", "/LIBPATH:" + str(crystal_lib),
                   "/ENTRY:wmainCRTStartup"])
-    if startup:
-        flags.extend([*map(str, helpers), *PINS])
-    flags.extend(["/MAP:" + map_file["path"], *_options(mode), *link["libraries"]])
+    flags.extend([*support, "/MAP:" + map_file["path"], *_options(mode), *link["libraries"]])
     require(link["options"] == _options(mode) and link["args"] == flags,
             "unexpected Crystal driver options or link order")
 
@@ -139,11 +149,11 @@ def _diagnostics(root, work, role):
             _save(root, work, f"unordered/{i:04d}{path.suffix}", record(path))
 
 
-def _capture(root, work, mode, role, crystal, clang):
+def _capture(root, work, mode, role, crystal, clang, runtime=None):
     cache = work / "cache"
     cache.mkdir()
     env = dict(clean_env(), CRYSTAL_CACHE_DIR=str(cache))
-    command, helper_commands = commands(work, mode, role, crystal, clang)
+    command, helper_commands = commands(work, mode, role, crystal, clang, baseline=runtime is not None)
     helpers = [work / name for name in HELPERS] if helper_commands else []
     for cmd in helper_commands:
         subprocess.run(cmd, cwd=work, env=env, timeout=60, check=True)
@@ -174,9 +184,17 @@ def _capture(root, work, mode, role, crystal, clang):
     for i, response in enumerate(link["responses"]):
         _save(root, work, f"responses/{i:04d}.rsp", response)
     (root / "inputs.json").write_bytes(encode(receipt))
+    if runtime is not None and role == "startup":
+        for name in ("gc.dll","iconv-2.dll"):
+            lib = work/name
+            target = runtime/name
+            require(lib.is_file() and not lib.is_symlink(), "missing runtime "+name)
+            if not target.exists():
+                shutil.copyfile(lib,target)
+            require(digest(lib)==digest(target), "runtime changed "+name)
 
 
-def build(dest: Path):
+def build(dest: Path, *, runtime=None):
     """Called only after the workflow has matched the approved stack and checkout."""
     require(sys.platform == "win32", "native layout capture requires Windows")
     dest.mkdir(parents=True, exist_ok=True)
@@ -189,7 +207,7 @@ def build(dest: Path):
             with TemporaryDirectory(prefix="w4-") as temp:
                 root, work = dest / role / mode, Path(temp).resolve()
                 try:
-                    _capture(root, work, mode, role, crystal, clang)
+                    _capture(root, work, mode, role, crystal, clang, runtime)
                 except Exception:
                     _diagnostics(root, work, role)
                     raise

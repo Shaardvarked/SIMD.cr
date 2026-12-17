@@ -9,8 +9,9 @@ HERE = Path(__file__).resolve().parent
 B = HERE.parent / "w4b"
 sys.path[:0] = [str(HERE), str(HERE.parent), str(B)]
 from inventory import decode, digest, encode, require
+import calibration
 import direct_process
-from image_reloc import check_relocations
+import launcher
 from w1a_binary import EXECUTE, Image, PublicMap, read_coff, i32
 from w1a_build import clean_env
 from w1a_map import unwind_record
@@ -81,41 +82,28 @@ def _header(raw, table):
 def _mapping(root, sec):
     image = Image(root / "direct.exe")
     public = PublicMap(root / "direct.map", image, include_static=True)
-    entries = {s.name: public.address(s) for s in sec.symbols}
-    base = entries["w4_sequence"]
-    require(all(entries[s.name] == base + s.offset for s in sec.symbols)
-            and image.read(base, sec.size, code=True) == sec.data, "linked shim bytes or offsets")
-    live = [(base, "code", sec.size)]
-    require({r for r, (end, _, _) in image.frames.items() if r < base + sec.size and end > base}
-            == {base + o for o in sec.frames}, "unexpected linked shim frame")
-    for off, (end, xdata, pos) in sec.frames.items():
-        limit, unwind, pdata = image.frames[base + off]
-        raw = unwind_record(xdata.data[pos:])[0]
-        require(limit == base + end and unwind % 4 == 0 and image.read(unwind, len(raw)) == raw,
-                "linked shim unwind")
-        live.extend([(unwind, "unwind", len(raw)), (pdata, "pdata", 12)])
-    # The two C paths must reach the named sequence and status entries.
     driver = _section(root / "abi_driver.obj")
-    starts = {s.name: public.address(s) for s in driver.symbols if s.storage == 2 and s.function}
-    require(set(starts) == {"w4_sample", "w4_observe"}, "unexpected driver endpoints")
-    origin, = {starts[s.name] - s.offset for s in driver.symbols if s.name in starts}
-    data = bytearray(image.read(origin, driver.size, code=True))
-    live.append((origin, "driver", driver.size))
-    calls = []
-    for pos, (kind, dest) in driver.relocs.items():
-        require(kind == 4 and i32(driver.data, pos) == 0, "unexpected driver relocation")
-        address = origin + pos + 4 + i32(data, pos)
-        if dest.section is driver:
-            require(address == origin + dest.offset, "driver internal target")
-        else:
-            require(dest.name in ("w4_sequence", "w4_status") and address == entries[dest.name],
-                    "driver shim target")
-            calls.append(dest.name)
-        data[pos:pos+4] = bytes(4)
-    require(data == driver.data and sorted(calls) == ["w4_sequence", "w4_status"], "driver code")
-    check_relocations(image, live)
-    import launcher
-    return {**entries, **starts, **launcher.verify(root, image, public, sec, FIXTURES)}
+    endpoints = {"w4_sample": "w4_status", "w4_observe": "w4_sequence"}
+    require({s.name for s in driver.symbols if s.storage == 2} == endpoints.keys()
+            and all(s.function for s in driver.symbols)
+            and set(driver.frames) == {s.offset for s in driver.symbols}, "unexpected driver endpoints or frames")
+    # The common binder checks linked targets and unwind data, including
+    # private prepare. The specific caller-to-shim contract comes from abi_driver.c.
+    calibration.bind(image, public, {"abi_shim": sec, "abi_driver": driver})
+    for sym in driver.symbols:
+        calls = []
+        end = driver.frames[sym.offset][0]
+        for pos, (kind, dest) in driver.relocs.items():
+            if not sym.offset <= pos < end:
+                continue
+            require(kind == 4 and i32(driver.data, pos) == 0, "unexpected driver relocation")
+            if dest.section is not driver:
+                require(dest.section is None and pos > sym.offset and driver.data[pos-1] == 0xe8,
+                        "driver shim call")
+                calls.append(dest.name)
+        require(calls == ([endpoints[sym.name]] if sym.name in endpoints else []), "driver shim targets")
+    entries = {s.name: public.address(s) for text in (sec, driver) for s in text.symbols if s.storage == 2}
+    return {**entries, **launcher.verify(root, image, public, sec, FIXTURES)}
 
 
 def expected(name, seed, csr, i, after):
@@ -155,15 +143,21 @@ def _expectations(case, count):
     return b"".join(expected(*case, i, after) for i in range(count) for after in (False, True))
 
 
+def check_mxcsr_mask(mask, required):
+    """AMD64 APM Vol. 1 allows bit 17. A zero mask has a defined fallback for admission only."""
+    require(not mask & ~0x2ffff, "reserved MXCSR mask")
+    require(not required & ~(mask or 0xffbf), "unsupported MXCSR state")
+
+
 def _samples(data, case, count, mask):
     require(len(data) == count*2*SNAP, "incomplete sequence")
+    check_mxcsr_mask(mask,case[2])
     rsp, = struct.unpack_from("<Q", data, 576)
     require(rsp and not rsp % 16, "invalid raw RSP")
     for k in range(count*2):
         row = bytearray(data[k*SNAP:(k+1)*SNAP])
         require(struct.unpack_from("<Q", row, 576)[0] == rsp, "RSP change")
-        require(struct.unpack_from("<I", row, 28)[0] == mask and not case[2] & ~(mask or 0xffbf),
-                "MXCSR capability")
+        require(struct.unpack_from("<I", row, 28)[0] == mask, "MXCSR capability")
         row[576:584], row[28:32] = bytes(8), bytes(4)
         # Preserve the sticky invalid bit, stack fault and TOP. C0..C3 are
         # unassigned on these x87 operations.
@@ -203,8 +197,7 @@ def _results(blob, table):
     # Independent preflight FXSAVE64. AMD64 APM Vol. 1 (24592) defines
     # MXCSR.MM at bit 17. Compare every complete dword, including this bit.
     mask, = struct.unpack_from("<I", blob, len(blob)-4)
-    require(not mask & ~0x2ffff, "reserved MXCSR mask")
-    require(not (0x5f80 | 0x1fa0 | 0x1f81) & ~(mask or 0xffbf), "unsupported MXCSR state")
+    check_mxcsr_mask(mask,0x5f80 | 0x1fa0 | 0x1f81)
     _samples(blob[pos:pos+2*SNAP], STATUS, 1, mask)
     pos += 2*SNAP
     prefix = _prefix()

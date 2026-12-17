@@ -8,6 +8,7 @@ import iced_x86 as ix
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "w4b"), str(HERE.parent)]
 import layout
+import helper_imports
 import w1c_frames as frames
 from image_reloc import check_relocations
 from inventory import decode, digest, encode, require
@@ -98,6 +99,7 @@ def bind(image, public, sections):
             require(sec.data and not sec.relocs, "unsupported observer literal")
             live[base, "literal"] = sec.data
     check_relocations(image, [(a, k, len(v)) for (a, k), v in live.items()])
+    helper_imports.verify(public, {s: bases[s] for s in sections.values()}, startup=False)
     return locations, [[a, k, v.hex()] for (a, k), v in sorted(live.items())]
 
 
@@ -184,13 +186,18 @@ def predict(root: Path):
     else:
         sections["w1a_check"] = _text(reader)
     locations, live = bind(image, PublicMap(mp, image), sections)
-    index = {sym.name:sym for s in sections.values() for sym in s.symbols}
-    cases = {s.name:_calibration(s, index) for s in sections["calibration"].symbols}
-    cases.update({name:_shim(index[name]) for name in SHIMS})
     proof = dict(schema="w4-standalone-calibration-1", image=digest(image.data),
                  map=digest(mp.read_bytes()), objects={s.path.name:digest(s.path.read_bytes())
                                                        for s in sections.values()},
-                 locations=locations, live=live, cases=cases,
-                 fixtures={k:locations["w1c_" + k] for k in frames.FIXTURES},
-                 legacy=decode(encode(frames.controls())))
+                 live=live, **assignments(sections, locations))
     return proof, _batches(proof)
+
+
+def assignments(sections, locations):
+    """Apply the same control inventory to standalone and embedded fixtures."""
+    index = {sym.name:sym for s in sections.values() for sym in s.symbols}
+    cases = {s.name:_calibration(s, index) for s in sections["calibration"].symbols}
+    cases.update({name:_shim(index[name]) for name in SHIMS})
+    return dict(locations=locations, cases=cases,
+                fixtures={k:locations["w1c_" + k] for k in frames.FIXTURES},
+                legacy=decode(encode(frames.controls())))

@@ -166,7 +166,8 @@ class Replay(unittest.TestCase):
                 for role in layout.ROLES:
                     (root/role/mode).mkdir(parents=True)
 
-            def fixture(folder,role,mode,stack):
+            def fixture(folder,role,mode,stack,*,baseline):
+                self.assertIs(baseline,False)
                 bodies = {k:dict(shape=k) for k in layout.TARGETS}
                 if role=="startup" and mode=="M3" and stack.get("changed"):
                     bodies["probe_fp16_add"]["shape"]="different"

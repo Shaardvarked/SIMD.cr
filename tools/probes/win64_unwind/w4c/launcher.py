@@ -48,9 +48,6 @@ def _references(image, public, sec):
             linked = image.read(base + at, 4, code=True)
             rva = base + at + kind + i32(linked, 0) - i32(sec.data, at)
             require(public.address(dest) == rva, "launcher placement " + dest.name)
-        elif dest.name.startswith("__imp_"):
-            slot, _ = public.public_row(dest.name)
-            require(image.import_name(slot)[1] == dest.name[6:], "launcher import " + dest.name)
 
 
 def _measurement(image, public, locations):
@@ -77,7 +74,9 @@ def _measurement(image, public, locations):
     for name in ("w4_sample", "w4_observe", "w4_sequence"):
         rva, _ = public.public_row(name)
         sites = [at for at, target in calls if target == rva]
-        require(sites and min(sites) > load.ip, "launcher calls " + name)
+        # alias_fixture and echo_fixture each call the shim directly.
+        require(sites and min(sites) > load.ip and (name != "w4_sequence" or len(sites) == 2),
+                "launcher calls " + name)
 
 
 def verify(root, image, public, shim, fixtures):

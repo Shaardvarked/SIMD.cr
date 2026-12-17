@@ -8,6 +8,7 @@ import json
 from pathlib import Path, PureWindowsPath as Win
 import re
 import shutil
+import subprocess
 
 import capture
 from inventory import decode, require
@@ -69,25 +70,83 @@ def _links(row, startup):
     return result
 
 
+def _strict_tools(link, tools, stack):
+    """Bind this link and the job inventory to the same selected MSVC binaries."""
+    driver = Win(link["driver"])
+    require(driver == driver.parents[3] / "bin/Hostx64/x64/cl.exe", "strict MSVC driver path")
+    # Different updates can share a VCToolsVersion directory. Check both records
+    # against the pinned digests even when every receipt agrees with the summary.
+    for key, path, digest in (("cl", driver, stack["cl_sha256"]),
+                              ("linker", driver.with_name("link.exe"), stack["link_sha256"])):
+        for ref in (link.get(key), tools.get(path.name.lower())):
+            require(isinstance(ref, dict) and ref.keys() == {"path", "sha256"}
+                    and isinstance(ref["path"], str) and Win(ref["path"]) == path
+                    and ref["sha256"] == digest, "strict MSVC tool drift " + key)
+    require(link.get("linker_version") == "Microsoft (R) Incremental Linker Version " + stack["link"]
+            and type(link.get("linker_help_exit")) is int
+            and str(link["linker_help_exit"]) == stack["link_help_exit"], "strict LINK identity drift")
+
+
+def _strict_recipe(row):
+    """Reconcile W3's two observer objects with the requested and expanded S1 commands."""
+    probe, link, cmd = row["probe"], row["link"], row["command"]
+    work = Win(row["image"]["path"]).parent
+    cwd = Win(link["cwd"])
+    require(work.is_absolute() and ".." not in cwd.parts and cwd.parent == work / "cache"
+            and work.parts[-2:] == ("S1", probe) and row["image"]["path"] == str(work / "probe.exe")
+            and row["map"]["path"] == str(work / "probe.map"), "unexpected strict working paths")
+    # link_manifest appends Windows Kits entries from ambient LIB after the
+    # two actual SDK /LIBPATH switches. The job inventory pins LIB separately.
+    sdk = Win(link["sdk_paths"][0]).parents[1]
+    require(link["sdk_paths"][:2] == [str(sdk / "ucrt/x64"), str(sdk / "um/x64")],
+            "unexpected strict SDK search")
+    observer = work.with_name(probe + "-observer")
+    helpers = [str(observer / name) for name in ("w1a_check.obj", "controls.obj")]
+    obj = cwd / "_main.o3.obj"
+    objects = [str(obj), *helpers]
+    inputs = row["inputs"][:len(objects)]
+    require(type(link["crystal_objects"]) is int and link["crystal_objects"] == 1
+            and type(link["helpers"]) is int and link["helpers"] == len(helpers)
+            and row["objects"] == [r["path"] for r in inputs] == objects
+            and all(_sha(r["sha256"]) for r in inputs) and link["responses"] == [],
+            "unexpected strict link inputs")
+    require(row["inputs"][len(objects):] == link["library_files"], "strict library inputs")
+    source = Win(cmd[2])
+    flags = subprocess.list2cmdline([*helpers, "bcrypt.lib", "/MAP:" + row["map"]["path"]])
+    require(source.is_absolute() and ".." not in source.parts
+            and source.parts[-4:] == ("tools", "probes", "win64_unwind", "w1c_probe.cr")
+            and cmd == [str(Win(cmd[0])), "build", str(source), "-Dw1b_" + probe, "--verbose",
+                        *capture.MODES["S1"], "--link-flags", flags, "-o", row["image"]["path"]],
+            "unexpected strict Crystal command")
+    capture.check_driver(link, "S1", [obj], helpers, row["image"], row["map"])
+
+
 def strict(pins, profile, strict_dir):
     """Read W3's already validated JSON, including its separate input list."""
     stack = pins["profiles"][profile]["stack"]
     imports = approved(pins, profile)
-    compiler = json.loads((strict_dir / "summary.json").read_bytes())["compiler"]
+    summary = json.loads((strict_dir / "summary.json").read_bytes())
+    compiler = summary["compiler"]
     require(compiler["sha256"] == stack["crystal_sha256"], "strict compiler drift")
+    tools = summary.get("tools")
+    require(isinstance(tools, dict), "missing strict tools")
+    for name in ("clang", "llvm-objdump"):
+        tool = tools.get(name)
+        require(isinstance(tool, dict) and tool.get("sha256") == stack[name+"_sha256"],
+                "strict LLVM tool drift " + name)
     common = None
     for probe in ("adjacent", "codegen", "distances"):
         path = strict_dir / "S1" / probe / "inputs.json"
         row = json.loads(path.read_bytes())
         require(row["native"] is True and row["probe"] == probe and row["mode"] == "S1"
                 and Win(row["command"][0]) == Win(compiler["path"]), "strict link identity")
-        refs = [r for r in row["inputs"] if r["path"].lower().endswith(".lib")]
         link = row["link"]
-        require(refs == link["library_files"], "strict library inputs")
         links = _links(row, True)
         require(Win(link["driver"]).parents[3].name == stack["msvc"]
                 and Win(link["sdk_paths"][0]).parents[1].name == stack["sdk"],
                 "strict MSVC or SDK drift")
+        _strict_tools(link, tools, stack)
+        _strict_recipe(row)
         require(all(links[name] == digest for name, digest in imports.items()),
                 "strict Crystal import library drift")
         require(common is None or links == common, "conflicting strict libraries")

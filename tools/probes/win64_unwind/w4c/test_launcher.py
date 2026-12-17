@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import launcher
+import helper_imports
 from w1a_binary import EXECUTE, READ, Image, PublicMap, Section, Symbol
 
 
@@ -33,10 +34,11 @@ def fixture():
         code += bytes.fromhex("488d0d00000000")
         text.relocs[len(code)-4] = (4, sym)
         public.rows[sym.name] = [(2, 8+sym.offset, 0x2008+sym.offset, "direct.obj")]
-    for i, name in enumerate(("w4_sample", "w4_observe", "w4_sequence")):
+    for i, name in enumerate(("w4_sample", "w4_observe", "w4_sequence", "w4_sequence")):
         code += bytes.fromhex("e800000000")
         text.relocs[len(code)-4] = (4, Symbol(name, None, 0, 2, True))
-        public.rows[name] = [(1, 256+i, 0x1100+i, "f driver.obj")]
+        owner = "abi_shim.obj" if name == "w4_sequence" else "abi_driver.obj"
+        public.rows.setdefault(name, [(1, 256+i, 0x1100+i, "f " + owner)])
     code += bytes.fromhex("4881c428020000c3")
     text.data, text.size = code, len(code)
     info = Section(path, 3, ".xdata", READ, 8, bytes.fromhex("0107020007014500"))
@@ -80,6 +82,45 @@ class LauncherTests(unittest.TestCase):
                 image.sections[1].data[at] = text.data[at]
                 with self.assertRaisesRegex(ValueError, reason):
                     verify(text, image, public, shim)
+
+    def test_each_sequence_call_must_reach_the_entry(self):
+        for index in (0, 1):
+            text, image, public, shim = fixture()
+            verify(text, image, public, shim)
+            fields = [f for f, (_, dest) in text.relocs.items() if dest.name == "w4_sequence"]
+            self.assertEqual(len(fields), 2)
+            field = fields[index]
+            text.data[field] += 1
+            image.sections[1].data[field] += 1
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, "helper addend"):
+                verify(text, image, public, shim)
+
+    def test_shim_offsets_only_for_address_taking(self):
+        for offset in (4, 7, 5):
+            text, image, public, shim = fixture()
+            # Replace a sequence call with LEA in this focused operand test.
+            entry = public.public_row("w4_sequence")[0]
+            for name, delta in (("w4_status",4),("w4_echo",7)):
+                public.rows[name] = [(1, entry+delta-0x1000, entry+delta, "f abi_shim.obj")]
+            dest = next(d for _,d in text.relocs.values() if d.name == "w4_sequence")
+            text.data = bytes.fromhex("488d05")+struct.pack("<i", offset)+b"\xc3"
+            text.frames, text.size, text.relocs = {}, len(text.data), {3:(4,dest)}
+            image.sections[1].data[:8] = text.data
+            struct.pack_into("<i", image.sections[1].data, 3, entry+offset-0x1007)
+            check = helper_imports.verify
+            if offset in (4, 7):
+                check(public, {text:0x1000}, startup=False)
+            else:
+                with self.assertRaisesRegex(ValueError, "shim address"):
+                    check(public, {text:0x1000}, startup=False)
+
+    def test_missing_sequence_call(self):
+        text, image, public, shim = fixture()
+        # One remaining correct call does not cover the other fixture.
+        field = next(f for f, (_,d) in text.relocs.items() if d.name == "w4_sequence")
+        text.data[field-1] = image.sections[1].data[field-1] = 0xe9
+        with self.assertRaisesRegex(ValueError, "launcher calls w4_sequence"):
+            verify(text, image, public, shim)
 
     def test_missing_sample_call(self):
         text, image, public, shim = fixture()

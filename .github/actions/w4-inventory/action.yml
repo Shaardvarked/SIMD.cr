@@ -1,6 +1,16 @@
 name: Inventory a Windows x64 allocation
 description: Record the Windows toolchain and raw SIMD capability data before controls
+inputs:
+  build-only:
+    description: Capture linked code for review without running controls or measurements
+    required: true
 outputs:
+  w4_listing:
+    description: Build-only file listing digest
+    value: ${{ steps.build.outputs.w4_listing }}
+  w4_inventory:
+    description: Windows allocation record for independent replay
+    value: ${{ steps.build.outputs.w4_inventory }}
   artifact:
     description: Uploaded artifact ID
     value: ${{ steps.upload.outputs.artifact-id }}
@@ -38,22 +48,28 @@ runs:
     - name: Install the same decoder as the offline harness
       shell: pwsh
       run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
+    - name: Build all observers and startup layouts without running them
+      if: inputs.build-only == 'true'
+      id: build
+      shell: pwsh
+      run: ./tools/probes/win64_unwind/w4_windows.ps1 -Stage build
     - name: Verify the stack, run strict and standalone controls, build W4 layouts
+      if: inputs.build-only == 'false'
       id: inventory
       shell: pwsh
       run: ./tools/probes/win64_unwind/w4_windows.ps1
-    - name: Preserve the inventory
+    - name: Preserve build evidence or standalone inventory
       id: upload
       if: always()
       uses: actions/upload-artifact@v7
       with:
-        name: w4-inventory-${{ github.job }}-${{ github.run_attempt }}
+        name: w4-${{ inputs.build-only == 'true' && 'build' || 'inventory' }}-${{ github.job }}-${{ github.run_attempt }}
         if-no-files-found: error
         retention-days: 7
-        path: ${{ runner.temp }}/w4-inventory/inventory.json
+        path: ${{ runner.temp }}/${{ inputs.build-only == 'true' && 'w4-build' || 'w4-inventory/inventory.json' }}
     - name: Preserve controls and any partial layouts for diagnosis
       id: controls
-      if: always()
+      if: always() && inputs.build-only == 'false'
       uses: actions/upload-artifact@v7
       with:
         name: w4-controls-${{ github.job }}-${{ github.run_attempt }}

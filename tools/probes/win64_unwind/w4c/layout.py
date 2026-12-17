@@ -11,6 +11,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent/"w4b")]
 import iced_x86 as ix
+import helper_imports
 from image_reloc import check_relocations
 from inventory import decode, digest, encode, require
 from w1a_binary import COMDAT, EXECUTE, READ, WRITE, Image, PublicMap, i32, read_coff, span, unpack
@@ -265,10 +266,23 @@ def inspect(image, public, objects, startup, debug):
     require(all(functions[k].offset in functions[k].section.frames for k in TARGETS),
             "missing half-float unwind record")
     records = {k:_body(public,bases,s) for k,s in sorted(functions.items())}
+    if startup:
+        placements = {s.section: bases[s.section] for k, s in functions.items() if "/" in k}
+        helper_imports.verify(public, placements, startup=True)
     positions = sorted((v["start"],v["start"]+v["length"]) for v in records.values())
     require(all(x[1]<=y[0] for x,y in zip(positions,positions[1:])),"overlapping mapped bodies")
-    check_relocations(image, [(r["rva"], "switch" if "targets" in r else "literal", r["size"])
-                              for rec in records.values() for r in rec["data"]])
+    ranges = [(r["rva"], "switch" if "targets" in r else "literal", r["size"])
+              for rec in records.values() for r in rec["data"]]
+    for key, rec in records.items():
+        start = rec["start"]
+        ranges.append((start, "code", rec["length"]))
+        sym = functions[key]
+        if sym.offset in sym.section.frames:
+            _, info, offset = sym.section.frames[sym.offset]
+            _, xdata, pdata = image.frames[start]
+            ranges.extend(((xdata, "xdata", len(unwind_record(info.data[offset:])[0])),
+                           (pdata, "pdata", 12)))
+    check_relocations(image, ranges)
     return records
 
 
@@ -300,7 +314,7 @@ def _driver(log, link, responses):
     require(used==len(responses) and args==link["args"],"verbose link order or flags")
 
 
-def _commands(row, mode, role, stack):
+def _commands(row, mode, role, stack, *, baseline=False):
     import capture
     cmd, helpers, link = row["command"], row["helper_commands"], row["link"]
     crystal, source, work = Win(cmd[0]), Win(cmd[2]), Win(row["image"]["path"]).parent
@@ -314,7 +328,7 @@ def _commands(row, mode, role, stack):
             and Win(row["log"]["path"])==work/"build.log" and
             Win(link["libraries"][0]).parent==crystal.parent/"lib",
             "unexpected build paths")
-    require(capture.commands(work,mode,role,crystal,clang,base)==(cmd,helpers)
+    require(capture.commands(work,mode,role,crystal,clang,base,baseline=baseline)==(cmd,helpers)
             and cmd[3:5+len(MODES[mode])]==["-Dw1b_half_float","--verbose",*MODES[mode]],
             "command or mode mismatch")
     capture.audit(link,row["inputs"],row["image"],row["map"],mode,role)
@@ -331,7 +345,7 @@ def _commands(row, mode, role, stack):
             "MSVC or SDK drift")
 
 
-def _capture(folder, role, mode, stack):
+def _capture(folder, role, mode, stack, *, baseline=False):
     data = (folder/"inputs.json").read_bytes()
     row = decode(data)
     fixed = dict(schema="w4-layout-1",probe="half_float",mode=mode,role=role,native=True,executed=False)
@@ -341,7 +355,7 @@ def _capture(folder, role, mode, stack):
     require(set(link)=={"args","cl","crystal_objects","cwd","driver","helpers","libraries","library_files",
                         "linker","linker_help_exit","linker_version","options","responses","sdk_paths"},
             "unknown link schema")
-    _commands(row,mode,role,stack)
+    _commands(row,mode,role,stack,baseline=baseline)
     objects = [folder/f"objects/{i:04d}.obj" for i in range(len(row["inputs"]))]
     responses = [folder/f"responses/{i:04d}.rsp" for i in range(len(link["responses"]))]
     files = {folder/"inputs.json",*objects,*responses,folder/"probe.exe",folder/"probe.map",folder/"build.log"}
@@ -364,7 +378,7 @@ def _capture(folder, role, mode, stack):
                       objects=len(objects),entry=entry,frames=len(image.frames),bodies=bodies)
 
 
-def verify(root: Path, *, stack):
+def verify(root: Path, *, stack, baseline=False):
     """Replay all 14 layout captures. The caller checks transport and job identity."""
     require(not root.is_symlink() and not any(p.is_symlink() for p in root.rglob("*")),
             "unexpected link in layout archive")
@@ -374,7 +388,7 @@ def verify(root: Path, *, stack):
     images, libraries, caches = {}, {}, set()
     for mode in MODES:
         for role in ROLES:
-            link, item = _capture(root/role/mode,role,mode,stack)
+            link, item = _capture(root/role/mode,role,mode,stack,baseline=baseline)
             cache = Win(link["cwd"]).parent
             require(cache not in caches,"reused Crystal cache")
             caches.add(cache)

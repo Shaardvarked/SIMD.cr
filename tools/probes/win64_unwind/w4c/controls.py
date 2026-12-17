@@ -54,9 +54,9 @@ def admit(record, ctx, lane, pins):
                 h1_execution=False)
 
 
-def python(script, *args, capture=False):
+def python(script, *args, capture=False, env=None):
     return subprocess.run([sys.executable, "-I", "-B", str(script), *args],
-                          cwd=inv.ROOT, check=True, stdout=subprocess.PIPE if capture else None,
+                          cwd=inv.ROOT, env=env, check=True, stdout=subprocess.PIPE if capture else None,
                           text=True).stdout
 
 
@@ -120,7 +120,7 @@ def fixtures(dest, record, assignment, *, replay, direct_plan=None):
     return results
 
 
-def collect(dest, inventory):
+def collect(dest, inventory, *, runtime=None, strict_dir=None):
     from capture import build
     ctx = inv.actions_context()
     lane = os.environ["GITHUB_JOB"]
@@ -134,7 +134,7 @@ def collect(dest, inventory):
         print("assignment=" + assignment_id, file=out)
     print("Assigned before controls", lane, assignment_id, flush=True)
     libraries.preflight(pins, assignment["profile"])
-    strict_dir = dest.parent / "w3-strict"
+    strict_dir = strict_dir or dest.parent / "w3-strict"
     proof = strict(strict_dir, dest / "strict.zip")
     links = libraries.strict(pins, assignment["profile"], strict_dir)
     print("Independent strict inventory passed", proof, flush=True)
@@ -147,7 +147,11 @@ def collect(dest, inventory):
     # Compilation remains useful after an isolated fixture failure. The H1
     # images are data only. Never seal a success if either step failed.
     try:
-        build(dest / "layouts")
+        if runtime is None:
+            build(dest / "layouts")
+        else:
+            require(not failures, "controls failed before baseline build")
+            build(dest / "layouts",runtime=runtime)
         libraries.layouts(links, dest / "layouts")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         failures.append(error)
@@ -160,6 +164,7 @@ def collect(dest, inventory):
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         print("controls_listing=" + digest(raw), file=out)
     print("Standalone controls passed. W4 layouts for review only", len(files), digest(raw))
+    return links
 
 
 def unpack(archive, target, expected):
@@ -238,12 +243,7 @@ def replay(root, outputs, ctx):
         python(PROBE / "validate.py", root / ("review-" + lane), "--archive", dest / "strict.zip",
                "--expect", "strict", "--digest", proof["zip"], "--listing", proof["listing"],
                "--job", lane)
-        summary = json.loads((root / ("review-" + lane) / "summary.json").read_bytes())
         stack = record["stack"]
-        require(summary["compiler"]["sha256"] == stack["crystal_sha256"] and
-                all(summary["tools"][name]["sha256"] == stack[name.removesuffix(".exe")+"_sha256"]
-                    for name in ("clang","llvm-objdump","cl.exe","link.exe")),
-                "strict inventory on different stack")
         links = libraries.strict(pins, assignment["profile"], root / ("review-" + lane))
         groups = fixtures(dest, record, assignment, replay=True,
                           direct_plan=outputs[lane]["controls"].get("direct_plan"))

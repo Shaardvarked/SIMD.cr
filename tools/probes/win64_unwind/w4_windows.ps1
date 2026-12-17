@@ -1,4 +1,8 @@
-# Inventory first. The controls lane may run W3 strict and build W4 images as data.
+# The workflow invokes this without arguments and remains controls-only.
+param(
+    [ValidateSet('controls', 'build', 'stage', 'baseline', 'h0-p', 'p-g')][string]$Stage = 'controls',
+    [string]$Inventory, [string]$Policy, [string]$Roster, [string]$GateB, [string]$GateA, [string]$H1
+)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows -or $env:RUNNER_ARCH -ne 'X64') { throw 'Windows x64 required' }
@@ -16,6 +20,40 @@ foreach ($key in @('CL', '_CL_', 'LINK', '_LINK_', 'CC', 'CFLAGS', 'LDFLAGS',
     if (Test-Path "Env:$key") { Remove-Item -LiteralPath "Env:$key" }
 }
 Write-Host "Inventory image $env:ImageOS $env:ImageVersion"
+if ($Stage -eq 'build') {
+    python -I -B "$PSScriptRoot/w4c/commission.py" build (Join-Path $env:RUNNER_TEMP 'w4-build')
+    exit $LASTEXITCODE
+}
+if ($Stage -ne 'controls') {
+    if (!$GateB) { throw 'Missing Gate B' }
+    if ($Stage -ne 'stage' -and (!$Policy -or !$Roster -or !$env:W4_POLICY_SHA256 -or !$env:W4_ROSTER_SHA256)) {
+        throw 'Missing reviewed policy or run roster'
+    }
+    $staged = Join-Path $env:RUNNER_TEMP 'w4-private-observers'
+    if (!$Inventory) {
+        $folder = Join-Path $env:RUNNER_TEMP "w4-inventory-$Stage"
+        python -I -B "$PSScriptRoot/w4c/inventory.py" collect $folder
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $Inventory = Join-Path $folder 'inventory.json'
+    }
+    $options = @('--lane', $env:GITHUB_JOB, '--inventory', $Inventory, '--gate-b', $GateB)
+    if ($Stage -eq 'stage' -or ($Stage -eq 'baseline' -and !(Test-Path -LiteralPath $staged))) {
+        python -I -B "$PSScriptRoot/w4_pair.py" stage $staged @options
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($Stage -eq 'stage') { return }
+    }
+    $out = Join-Path $env:RUNNER_TEMP "w4-$Stage"
+    $options += @('--policy', $Policy, '--roster', $Roster)
+    if ($Stage -eq 'baseline') {
+        if (!$H1) { throw 'Missing H1' }
+        $options += @('--h1', $H1, '--staged', $staged)
+    } else {
+        if (!$GateA) { throw 'Missing Gate A' }
+        $options += @('--gate-a', $GateA, '--experiment', $Stage)
+    }
+    & "$PSScriptRoot/w4_measure.ps1" -Experiment $Stage -Destination $out -Arguments $options
+    exit $LASTEXITCODE
+}
 $dest = Join-Path $env:RUNNER_TEMP 'w4-inventory'
 python -I -B "$PSScriptRoot/w4c/inventory.py" collect $dest
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

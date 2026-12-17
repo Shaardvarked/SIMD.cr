@@ -1,4 +1,4 @@
-name: W4 Windows controls and layout discovery
+name: W4 Windows build discovery and controls
 on:
   push:
     branches: ['qualification/win64-w4-controls']
@@ -11,10 +11,12 @@ permissions:
 jobs:
   first:
     if: github.ref == 'refs/heads/qualification/win64-w4-controls'
-    name: First Windows x64 controls
+    name: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') && 'W4 build first' || 'First Windows x64 controls' }}
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
+      w4_inventory: ${{ steps.collect.outputs.w4_inventory }}
+      w4_listing: ${{ steps.collect.outputs.w4_listing }}
       artifact: ${{ steps.collect.outputs.artifact }}
       digest: ${{ steps.collect.outputs.digest }}
       listing: ${{ steps.collect.outputs.listing }}
@@ -30,13 +32,17 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/w4-inventory
         id: collect
+        with:
+          build-only: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') }}
 
   repeat:
     if: github.ref == 'refs/heads/qualification/win64-w4-controls'
-    name: Second Windows x64 controls
+    name: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') && 'W4 build repeat' || 'Second Windows x64 controls' }}
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
+      w4_inventory: ${{ steps.collect.outputs.w4_inventory }}
+      w4_listing: ${{ steps.collect.outputs.w4_listing }}
       artifact: ${{ steps.collect.outputs.artifact }}
       digest: ${{ steps.collect.outputs.digest }}
       listing: ${{ steps.collect.outputs.listing }}
@@ -52,9 +58,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/w4-inventory
         id: collect
+        with:
+          build-only: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') }}
 
   aggregate:
-    name: Linux controls and layout replay
+    name: Linux artifact replay and comparison
     needs: [first, repeat]
     if: always() && github.ref == 'refs/heads/qualification/win64-w4-controls'
     runs-on: ubuntu-24.04
@@ -77,7 +85,23 @@ jobs:
           python -I -B -m unittest discover -v -s tools/probes/win64_unwind/w4c
           test "$FIRST_RESULT" = success
           test "$REPEAT_RESULT" = success
+      - name: Compare independent build-only jobs against the attempt and archived bytes
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRST: ${{ toJSON(needs.first.outputs) }}
+          REPEAT: ${{ toJSON(needs.repeat.outputs) }}
+        run: python -I -B tools/probes/win64_unwind/w4c/commission.py replay "$RUNNER_TEMP/w4-build-review"
+      - name: Preserve the comparison even on a mismatch
+        if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]')
+        uses: actions/upload-artifact@v7
+        with:
+          name: w4-comparison-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/w4-build-review/review.json
       - name: Verify provenance, capabilities, control observations and both consumer layouts
+        if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]')) }}
         env:
           GH_TOKEN: ${{ github.token }}
           FIRST: ${{ toJSON(needs.first.outputs) }}
@@ -106,6 +130,7 @@ jobs:
           done
           python -I -B tools/probes/win64_unwind/w4c/controls.py replay "$dest"
       - name: Preserve pending layout review
+        if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]')) }}
         uses: actions/upload-artifact@v7
         with:
           name: w4-layouts-${{ github.run_attempt }}

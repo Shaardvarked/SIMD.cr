@@ -50,17 +50,21 @@ def git(*args):
     return subprocess.check_output(["git",*args],cwd=ROOT,text=True).strip()
 
 
-def context(head, run, attempt, event):
+def checkout(head, event):
     """Resolve source and instrumentation from the independently chosen checkout."""
     require(re.fullmatch("[a-f0-9]{40}",head) and head==git("rev-parse","HEAD"),"checkout SHA")
-    require(type(run) is int and run>0 and type(attempt) is int and attempt>0,"run identity")
     require(event in ("push","workflow_dispatch"),"unexpected event")
     require(git("rev-parse","HEAD:src")==SOURCE and not git("status","--porcelain","--untracked-files=all"),
             "unreviewed checkout")
     wf = subprocess.check_output(["git","show","HEAD:"+WORKFLOW],cwd=ROOT)
     return dict(repository=REPOSITORY,branch=BRANCH,head=head,source=SOURCE,
                 tree=git("rev-parse","HEAD^{tree}"),workflow=digest(wf),
-                event=event,run=run,attempt=attempt)
+                event=event)
+
+
+def context(head, run, attempt, event):
+    require(type(run) is int and run>0 and type(attempt) is int and attempt>0,"run identity")
+    return dict(checkout(head,event),run=run,attempt=attempt)
 
 
 def actions_context():
