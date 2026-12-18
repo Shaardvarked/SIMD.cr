@@ -49,7 +49,7 @@ def prepare(folder,public_plan,record):
     return public.observer_layout(folder,assignment,prepared=True)
 
 
-def run(root,plan,gate_b,binding,*,prepared=None):
+def run(root,plan,gate_b,binding,*,prepared=None,diagnostics=None):
     assignment,_ = assignment_for(plan)
     catalog = numerical_plan.load(gate_b)
     images = root/"layouts"
@@ -64,6 +64,7 @@ def run(root,plan,gate_b,binding,*,prepared=None):
     require(public.observer_layout(prepared,assignment,prepared=collect) == binding and
             public.observer_layout(images,assignment,prepared=False) == binding, "unreviewed numerical images")
     reports, parity, pids = {}, {}, {}
+    measured = {}
     for mode,row,name,group,launch in _program(root,plan,binding,collect):
         key = mode+"-"+name.replace("/","-")
         folder = root/key
@@ -79,16 +80,19 @@ def run(root,plan,gate_b,binding,*,prepared=None):
         require(encode(info)==encode(dict(token=token,pid=pid,created=created,status=0,
                                           output=digest(raw),error=digest(b""))), "value process")
         grades = wire.grade(BytesIO(raw),catalog,row,name,launch=launch,pid=pid,created=created,
-                            exit_status=0,stderr=b"")
+                            exit_status=0,stderr=b"",diagnostics=measured)
         require(created > pids.get(pid,0), "reused value process")
         pids[pid] = created
         for uid,stream in group["streams"]:
-            value = grades[uid]
+            value = measured[uid]
             plain = (mode,stream)
-            require(parity.setdefault(plain,value["raw"]) == value["raw"], "plain/trace value divergence")
+            require(parity.setdefault(plain,value) == value, "plain/trace value or MXCSR divergence")
         reports[key] = grades
     require(public.observer_layout(prepared,assignment,prepared=collect) == binding, "changed numerical builds")
     save(root/"summary.json",encode(reports),not collect)
     require({f.name for f in root.iterdir()} == reports.keys()|{"layouts","prelaunch.json","summary.json"},
             "numerical members")
+    if diagnostics is not None:
+        require(not diagnostics.keys() & measured.keys(), "duplicate numerical observations")
+        diagnostics.update(measured)
     return digest(encode(reports))

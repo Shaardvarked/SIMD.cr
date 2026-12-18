@@ -128,7 +128,7 @@ def replay(root, policy, roster):
         require(result["status"] == "held" and result["holds"] and not result["complete"]
                 and result["qualification_credit"] is False, "baseline requires independent witnesses")
         print("Baseline comparison", gate_policy.seal(result), "held", result["checked"],
-              {k:len(result[k]) for k in ("pending_witness", "unobservable", "held_host_cap")},
+              {k:len(result[k]) for k in ("pending_witness", "unobservable", "held_host_cap", "diagnostic_only", "pending_exclusions")},
               "diagnostics only, Gate C open")
         return 3
     print("Pair comparison", gate_policy.seal(result), result["status"], result["holds"],

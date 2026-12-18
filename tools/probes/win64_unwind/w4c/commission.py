@@ -17,10 +17,20 @@ import inventory as inv
 import layout
 import public_process
 import commission_pairs
+import commission_observers
 from inventory import decode, digest, encode, require
 
 
-def build(out):
+def observer_campaign(message):
+    tags = message.casefold()
+    if "[w4-observers]" not in tags:
+        return False
+    require("[w4-build-only]" in tags and "[w4-pair]" not in tags and "[w4-baseline]" not in tags,
+            "observers require a dedicated build-only push")
+    return True
+
+
+def build(out, *, observers=False):
     """Only the CPU inventory helper executes. Keep DLLs and private schedules off the wire."""
     inv.collect(out)
     record = decode((out/inv.MEMBER).read_bytes())
@@ -30,14 +40,17 @@ def build(out):
     require(record["stack"]["crystal_sha256"] in pins["crystal_imports"], "unknown Crystal installation")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
         print("w4_inventory="+encode(record).decode().strip(), file=stream)
-    public_process.commission(out/"observers", record)
-    commission_pairs.build(out/"pairs", record)
-    # A private runtime directory selects the same helper sources as an H1 build.
-    with TemporaryDirectory(prefix="w4-build-runtime-") as temp:
-        runtime = Path(temp)
-        capture.build(out/"layouts", runtime=runtime)
-        require({p.name:controls.sha(p) for p in runtime.iterdir()} == pins["guard_runtime"],
-                "startup DLL drift")
+    if observers:
+        commission_observers.build(out, record, pins)
+    else:
+        public_process.commission(out/"observers", record)
+        commission_pairs.build(out/"pairs", record)
+        # A private runtime directory selects the same helper sources as an H1 build.
+        with TemporaryDirectory(prefix="w4-build-runtime-") as temp:
+            runtime = Path(temp)
+            capture.build(out/"layouts", runtime=runtime)
+            require({p.name:controls.sha(p) for p in runtime.iterdir()} == pins["guard_runtime"],
+                    "startup DLL drift")
     require(ctx == inv.actions_context(), "changed producer checkout")
     files = {p.relative_to(out).as_posix():controls.sha(p) for p in out.rglob("*") if p.is_file()}
     require(all(Path(name).suffix.lower() in {".json",".exe",".map",".obj",".rsp",".log"}
@@ -49,17 +62,20 @@ def build(out):
     print("Build-only files", len(files), digest(receipt), flush=True)
 
 
-def inspect(root, record):
-    require({p.name for p in root.iterdir()} ==
-            {inv.MEMBER, "files.json", "observers", "pairs", "layouts"}, "build members")
+def inspect(root, record, *, observers=False):
+    families = {"status","paths"} if observers else {"observers","pairs","layouts"}
+    require({p.name for p in root.iterdir()} == {inv.MEMBER, "files.json"} | families, "build members")
     require((root/inv.MEMBER).read_bytes() == encode(record), "changed inventory")
     pins = json.loads(controls.PINS.read_bytes())
     stack = record["stack"]
     profile = stack["image_version"]
     # A new hosted image can supply discovery data, never measurement permission.
     matched = pins["profiles"].get(profile, {}).get("stack") == stack
-    observers = public_process.review_builds(root/"observers")
-    print("Exact observer image sets", {k:digest(encode(v)) for k,v in observers.items()}, flush=True)
+    if observers:
+        require(stack["crystal_sha256"] in pins["crystal_imports"], "unknown observer compiler")
+        return dict(inventory=record, matched_profile=matched, **commission_observers.inspect(root))
+    images = public_process.review_builds(root/"observers")
+    print("Exact observer image sets", {k:digest(encode(v)) for k,v in images.items()}, flush=True)
     pairs = commission_pairs.review(root/"pairs", record)
     layouts = layout.verify(root/"layouts", stack=stack, baseline=True)
     libraries = layouts["libraries"]
@@ -68,7 +84,7 @@ def inspect(root, record):
             all(proof["build"]["libraries"] == libraries for proof in pairs.values()),
             "inconsistent compiler or import libraries")
     return dict(inventory=record, matched_profile=matched, layouts=layouts,
-                helpers=gate_driver.helper_fingerprint(layouts), pairs=pairs, **observers)
+                helpers=gate_driver.helper_fingerprint(layouts), pairs=pairs, **images)
 
 
 def compare(reviews):
@@ -78,6 +94,13 @@ def compare(reviews):
         equal = first["inventory"][field] == repeat["inventory"][field]
         if equal != (field == "stack"):
             differences.append(field)
+    if "observer_images" in first or "observer_images" in repeat:
+        for field in ("status_source","path_fixture"):
+            if first[field] != repeat[field]:
+                differences.append(field)
+        left, right = first["observer_images"], repeat["observer_images"]
+        return differences + [key for key in sorted(left.keys() | right.keys())
+                              if left.get(key)!=right.get(key)]
     if first["layouts"]["libraries"] != repeat["layouts"]["libraries"]:
         differences.append("libraries")
     if first["helpers"] != repeat["helpers"]:
@@ -95,7 +118,7 @@ def compare(reviews):
     return differences
 
 
-def replay(folder, ctx, outputs):
+def replay(folder, ctx, outputs, *, observers=False):
     require(set(outputs) == set(inv.LANES), "missing Windows producer")
     producers, reviews = {}, {}
     for lane in inv.LANES:
@@ -119,10 +142,11 @@ def replay(folder, ctx, outputs):
             root = Path(tmp)/"checked"
             gate_archive.extract(archive, root, row["digest"].removeprefix("sha256:"), row["w4_listing"])
             record = decode((row["w4_inventory"]+"\n").encode())
-            reviews[lane] = inspect(root, record)
+            reviews[lane] = inspect(root, record, observers=observers)
             print(lane, record["stack"]["image_version"], record["cpu"]["features"],
                   "matched stack", reviews[lane]["matched_profile"], flush=True)
-    return dict(schema="w4-build-only-1", context=ctx, producers=producers, reviews=reviews,
+    schema = "w4-observer-build-1" if observers else "w4-build-only-1"
+    return dict(schema=schema, context=ctx, producers=producers, reviews=reviews,
                 differences=compare(reviews), executed=False, qualification_credit=False)
 
 
@@ -131,17 +155,20 @@ def main():
     p.add_argument("command", choices=("build","replay"))
     p.add_argument("out", type=Path)
     args = p.parse_args()
+    # Both jobs verify the same checked-out HEAD against the workflow context.
+    observers = observer_campaign(inv.git("log","-1","--format=%B","HEAD"))
     if args.command == "build":
-        build(args.out)
+        build(args.out, observers=observers)
         return
     outputs = {lane:json.loads(os.environ[lane.upper()]) for lane in inv.LANES}
     args.out.mkdir()
-    result = replay(args.out, inv.actions_context(), outputs)
+    result = replay(args.out, inv.actions_context(), outputs, observers=observers)
     with (args.out/"review.json").open("xb") as stream:
         stream.write(encode(result))
     require(not result["differences"], "build differences "+str(result["differences"]))
-    print("14 identical observer images, 28 matched pair fingerprints and matching startup helpers. "
-          "Build evidence only. Gate C open.")
+    family = ("21 identical supplemental observer images" if observers else
+              "14 identical observer images, 28 matched pair fingerprints and matching startup helpers")
+    print(family + ". Build evidence only. Gate C open.")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import baseline_plan
 import cpu
 from inventory import digest, encode, require
 import numerical_plan
+import numerical_flags
 import numerical_samples as samples
 
 
@@ -19,9 +20,12 @@ def reply(out, catalog, plan, key, reference, launch, pid, created):
     batch = plan["batches"][key]
     out.write(samples._header(plan,key,launch,pid,created))
     words = iter(reference["bf16_dot_f32_avx512bf16/vdp/vdp_calibration/64"]["words"])
-    for _,_,query,route,want in samples._requests(catalog,plan,key):
+    for _,row,query,route,want in samples._requests(catalog,plan,key):
         out.write(query)
-        out.write(samples.STATUS.pack(route,0x1f80,0x1f80))
+        n = int.from_bytes(query[6:10],"little")
+        suffix = row.get("last_route") if n == row.get("last_n") else row["route"]
+        flags = numerical_flags.expected(row,suffix,batch["active"],query)
+        out.write(samples.STATUS.pack(route,0x1f80,0x1f80 | (flags or 0)))
         out.write(want if want is not None else pack("<I",next(words)))
 
 

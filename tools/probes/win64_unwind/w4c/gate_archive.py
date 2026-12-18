@@ -15,6 +15,9 @@ import prerequisites
 import positions
 import baseline_plan
 import baseline_results
+import baseline_capabilities
+import correspondence
+from baseline_evidence import Evidence
 from controls import sha
 from inventory import LANES, decode, digest, encode, require
 from recovery_plan import save
@@ -135,16 +138,20 @@ def replay(out, archive, expected, listing, lane, producer, ticket, h1, gate_b, 
     with TemporaryDirectory(prefix="w4-replay-") as temp:
         root = Path(temp)/"job"
         extract(archive,root,expected,listing)
+        diagnostics = None
+        if ticket["experiment"] == "baseline":
+            scopes = baseline_plan.manifest(gate_b)
+            diagnostics = Evidence(scopes,ticket["inventory"]["cpu"])
         result = gate_driver.verify(root,ticket,lane,producer["summary"],h1,gate_b,gate_a,
-                                    policy=policy,roster=roster,slot=slot)
+                                    policy=policy,roster=roster,slot=slot,diagnostics=diagnostics)
         job = decode((root/"assignment.json").read_bytes())
         direct = decode((root/"controls/fixtures.json").read_bytes())["direct"]
         out.mkdir()
         reports = {}
         if ticket["experiment"] == "baseline":
-            # Only the complete observer-backed recovery vectors may enter the
-            # rehearsal coverage count. Public markers and ABI paths are outstanding.
-            scopes = baseline_plan.manifest(gate_b)
+            images = decode((root/"preflight.json").read_bytes())["images"]["modes"]
+            reports["diagnostics"] = diagnostics.finish(job,images,direct)
+            reports["correspondence"] = correspondence.verify(root)
             # Keep source identities for fixed controls. Bind each body to the
             # actual ordered two-seed response vector as well.
             values = {uid:r["expected"] for rows in scopes.values() for uid,r in rows.items()
@@ -218,11 +225,22 @@ def aggregate(out,receipts,admissions,h1,gate_b,gate_a,*,policy,roster):
         _collect(rows,outcomes,errors,out,receipts,admissions,h1,gate_b,gate_a,policy,roster)
     except Exception as error:
         errors["ledger"] = f"{type(error).__name__}: {error}"
-    result = gate_coverage.compare(rows,expected,slots)
+    contributors, capability_hash = set(), None
+    if not errors and policy["experiment"] == "baseline" and rows and rows.keys() == slots:
+        try:
+            coverage = baseline_capabilities.reconcile(gate_b,expected,rows,admissions["tickets"])
+            capability_hash = save(out/"capabilities.json",encode(coverage),False)
+            contributors = baseline_capabilities.contributors(coverage,gate_coverage.order)
+        except (KeyError,TypeError,ValueError) as error:
+            errors["capabilities"] = str(error)
+    result = gate_coverage.compare(rows,expected,slots,interval_contributors=contributors)
+    if capability_hash:
+        result["capabilities"] = capability_hash
     result.update(admissions=digest(encode(admissions)), outcomes=outcomes, errors=errors,
                   missing_jobs=sorted(slots-rows.keys()))
     failures = any(result[k] for k in ("errors","missing_jobs","missing","extra","duplicated","conflicting"))
-    holds = [k for k in ("unobservable","pending_witness","held_host_cap") if result[k]]
+    holds = [k for k in ("unobservable","pending_witness","held_host_cap","pending_exclusions",
+                          "diagnostic_only") if result.get(k)]
     if not failures and policy["experiment"]=="baseline" and not holds:
         holds.append("independent path and numerical witnesses")
     result.update(status="failed" if failures else "held" if holds else "measured", holds=holds)

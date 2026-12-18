@@ -1,5 +1,6 @@
 """Gate B exact direct fixtures, bound to the sealed startup image for each mode."""
 import gzip
+from hashlib import sha256
 import json
 from pathlib import Path
 import struct
@@ -62,6 +63,8 @@ def state(raw, expected, csr, host_mask):
     require(fcw == 0x37f, "x87 control word")
     require(not fsw & 0x40, "x87 stack fault")
     require(not fsw & 0x3800, "x87 TOP")
+    # W4 direct fixtures start with FNINIT and use no x87 arithmetic.
+    require(fsw == 0, "unexpected x87 status")
     require(not ftw, "x87 tags")
     require(mask == host_mask, "MXCSR capability")
     require(mxcsr & ~63 == csr, "MXCSR control")
@@ -293,10 +296,11 @@ def payload(prefix,cases):
     return bytes(packet)
 
 
-def grade(blob,cases,seed_control):
+def grade(blob,cases,seed_control,*,host_mask):
     """Every descriptor has separate storage. Check the physical aliases and all guard bytes."""
     require(cases and len(blob) >= 4, "missing direct host mask")
-    host_mask, = struct.unpack_from("<I",blob)
+    require(struct.unpack_from("<I",blob)[0] == host_mask, "standalone MXCSR capability")
+    observed = sha256()
     pos = 4
     for j, case in cases:
         v = layout(case)
@@ -308,6 +312,15 @@ def grade(blob,cases,seed_control):
         result = v["result"]
         canonical_samples(normalize_rsp(raw,COUNT),*seed_control,host_mask,
                           results=None if result is None else [result]*COUNT)
+        # Compare only assigned physical fields. Exclude addresses, FXSAVE
+        # padding, volatile registers and the machine-specific capability mask.
+        observed.update(struct.pack("<I", j))
+        for offset in range(0,len(raw),SNAP):
+            observed.update(raw[offset:offset+5] + raw[offset+24:offset+28])
+            observed.update(raw[offset+256:offset+416] + raw[offset+512:offset+576])
+            observed.update(raw[offset+584:offset+592])
+            if result is not None and offset % (2*SNAP):
+                observed.update(raw[offset+160:offset+164])
         for i in range(COUNT):
             require(len(blob) >= pos+32, "direct pointer count")
             ptrs = struct.unpack_from("<4Q",blob,pos)
@@ -321,10 +334,12 @@ def grade(blob,cases,seed_control):
                     continue
                 cell = bytes.fromhex(v["cells"][str(k)]["after"])
                 require(blob[pos:pos+len(cell)] == cell, "direct operands, output or guard bytes")
+                observed.update(blob[pos:pos+len(cell)])
                 spans.append((p-16,p-16+len(cell)))
                 pos += len(cell)
         spans.sort()
         require(all(a[1] <= b[0] for a,b in zip(spans,spans[1:])) and spans[-1][1] < 2**64,
                 "overlap between independent direct cells")
     require(pos == len(blob), "trailing direct results")
-    return dict(sequences=len(cases),calls=len(cases)*COUNT, path_witness=False)
+    return dict(sequences=len(cases),calls=len(cases)*COUNT, path_witness=False,
+                observed=observed.hexdigest())

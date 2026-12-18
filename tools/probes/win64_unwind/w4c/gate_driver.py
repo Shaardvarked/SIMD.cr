@@ -77,7 +77,8 @@ def _review(record, public, values):
                 public_images=digest(encode(public["images"])), value_images=digest(encode(values["images"])))
 
 
-def _baseline(root, layouts, assignment, scopes, record, approved, h1, gate_b, runtime, staged=None):
+def _baseline(root, layouts, assignment, scopes, record, approved, h1, gate_b, runtime, staged=None,
+              *, host_mask, diagnostics=None):
     collect = runtime is not None
     prepared = root/"sealed"
     mapping = root/"controls/layouts"
@@ -115,12 +116,15 @@ def _baseline(root, layouts, assignment, scopes, record, approved, h1, gate_b, r
                 shutil.copyfile(src/mode/public_process.EXE,folder/public_process.EXE)
     require(reviewed, "unreviewed baseline helpers or observer images")
     result = baseline_observe.observe(root/"observations",prepared,plan,gate_b,scopes,assignment,
-                                      runtime=runtime,layouts=mapping)
+                                      runtime=runtime,layouts=mapping,host_mask=host_mask,diagnostics=diagnostics)
     approval = dict(prepared=str(candidate), assignment=public_layout["assignment"],
                     seal=digest(encode(public_layout)))
-    run = public_process.collect if collect else public_process.replay
-    public = run(root/"public",gate_b,record,approval)
-    values = value_process.run(root/"values",plan,gate_b,numeric,prepared=companion if collect else None)
+    if collect:
+        public = public_process.collect(root/"public",gate_b,record,approval)
+    else:
+        public = public_process.replay(root/"public",gate_b,record,approval,diagnostics=diagnostics)
+    values = value_process.run(root/"values",plan,gate_b,numeric,prepared=companion if collect else None,
+                               diagnostics=diagnostics.numerical if diagnostics else None)
     require(controls.sha(path) == preflight, "modified native preflight")
     return dict(preflight=preflight, launches=result["seal"], modes=result["modes"],
                 public=digest(encode(public)), values=values, held=public["held"]+[
@@ -128,7 +132,7 @@ def _baseline(root, layouts, assignment, scopes, record, approved, h1, gate_b, r
                 qualification_credit=False)
 
 
-def _job(root,ticket,verified,h1,gate_b,gate_a,*,producer=None,staged=None):
+def _job(root,ticket,verified,h1,gate_b,gate_a,*,producer=None,staged=None,diagnostics=None):
     collect = producer is None
     record,original,pins = verified
     experiment = ticket["experiment"]
@@ -163,7 +167,10 @@ def _job(root,ticket,verified,h1,gate_b,gate_a,*,producer=None,staged=None):
         layouts = layout.verify(folder/"layouts",stack=record["stack"],baseline=main)
         require(links == layouts["libraries"], "strict/control library mismatch")
         if main:
-            result = _baseline(root,layouts,assignment,scopes,record,ticket["approval"],h1,gate_b,runtime,staged)
+            # Both paths independently verified the standalone FXSAVE trailer.
+            direct = decode((folder/"fixtures.json").read_bytes())["direct"]
+            result = _baseline(root,layouts,assignment,scopes,record,ticket["approval"],h1,gate_b,runtime,staged,
+                               host_mask=direct["mask"],diagnostics=diagnostics)
         else:
             run = pairs.collect if collect else pairs.replay
             result = run(root/"pair",gate_b,record,experiment,gate_a=gate_a,links=links)
@@ -207,11 +214,11 @@ def collect(out, policy, roster, record, lane, experiment, h1, gate_b, gate_a, *
     return summary
 
 
-def verify(root,ticket,lane,producer,h1,gate_b,gate_a,*,policy,roster,slot):
+def verify(root,ticket,lane,producer,h1,gate_b,gate_a,*,policy,roster,slot,diagnostics=None):
     ctx = gate_policy.context(policy,roster["slots"][slot])
     rebuilt,verified = gate_policy.bind(policy,roster,ticket["inventory"],lane,
                                        producer["experiment"],ctx,slot=slot)
     require(encode(rebuilt)==encode(ticket), "wrong pre-observation binding")
-    result = _job(root,ticket,verified,h1,gate_b,gate_a,producer=producer)
+    result = _job(root,ticket,verified,h1,gate_b,gate_a,producer=producer,diagnostics=diagnostics)
     require(encode(producer) == encode(result), "producer preflight or job identity changed")
     return result

@@ -98,7 +98,7 @@ def read(folder):
     return decode((folder/"process.json").read_bytes()),raw
 
 
-def grade(child,token,record,raw,proof,detail):
+def grade(child,token,record,raw,proof,detail,*,host_mask=None):
     require(len(raw) >= IDENTITY.size, "short process record")
     pid,phase,created,base,echo = IDENTITY.unpack_from(raw)
     require(phase == child["phase"] and pid and created and base and not base%65536 and
@@ -115,9 +115,12 @@ def grade(child,token,record,raw,proof,detail):
                             traced=child["trace"],raw=child["raw"],effective=child["effective"])
     if phase == 3:
         require(len(data) == 2*n, "trailing initializer data")
-        return dict(initialization=digest(encode(live)))
+        # Remove process-local addresses after live_image.check has validated them.
+        tables = [{name:v["sha256"] for name,v in live[phase]["tables"].items()}
+                  for phase in ("post_init","post_batch")]
+        return dict(initialization=digest(encode([child["trace"],tables])))
     require(phase == 4 and not child["trace"], "unexpected direct role")
-    return dict(runtime=digest(encode(live)),**abi.grade(data[n:-n],*detail))
+    return dict(runtime=digest(encode(live)),**abi.grade(data[n:-n],*detail,host_mask=host_mask))
 
 
 def _launches(path,programs,preflight,collect):
@@ -138,7 +141,8 @@ def _launches(path,programs,preflight,collect):
     return seal,challenges
 
 
-def observe(out, prepared, plan, gate_b, scopes, assignment, *, runtime=None, layouts=None):
+def observe(out, prepared, plan, gate_b, scopes, assignment, *, host_mask, runtime=None, layouts=None,
+            diagnostics=None):
     """The native caller supplies only the private runtime of this job's fresh build."""
     collect = runtime is not None
     programs = plan["programs"]
@@ -172,7 +176,9 @@ def observe(out, prepared, plan, gate_b, scopes, assignment, *, runtime=None, la
                     args.append(child["image"])
                 launch(exe,root,child,token,packet,args,"W4_BASELINE_LAUNCH",180)
             record,raw = read(root)
-            checked = grade(child,token,record,raw,proof,detail)
+            checked = grade(child,token,record,raw,proof,detail,host_mask=host_mask)
+            if diagnostics is not None and child["phase"] >= 3:
+                diagnostics.child(mode,child,checked)
             require(record["created"] > last.get(record["pid"],0), "reused observer process")
             last[record["pid"]] = record["created"]
             summary.update(calls=checked.get("calls",0), launches=1)

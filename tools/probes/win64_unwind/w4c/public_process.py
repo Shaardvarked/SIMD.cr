@@ -308,9 +308,10 @@ def collect(out, gate_b, inventory, approved=None):
     return result
 
 
-def replay(out, gate_b, inventory, approved=None):
+def replay(out, gate_b, inventory, approved=None, *, diagnostics=None):
     """Reconstruct the frozen schedule and grade every archived process without native execution."""
     from public_capture import execute
     assignment, table = _assignment(gate_b, inventory)
     layout = _admit(out/"layouts", assignment, approved)
-    return execute(out, layout, assignment, table, inventory["cpu"], _cases(), _input())
+    return execute(out, layout, assignment, table, inventory["cpu"], _cases(), _input(),
+                   diagnostics=diagnostics)

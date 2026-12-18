@@ -706,6 +706,7 @@ end
 
 private def half_rows : Array(ExplicitTier::OpRow)
   avx512 = half_rung("avx512", 4, 16, -> { SIMD::CPU.avx512? })
+  avx512_fma = half_rung("avx512", 4, 16, -> { SIMD::CPU.avx512? && SIMD::CPU.fma? })
   fp16_ext = half_rung("avx512fp16", 4, 32, -> { SIMD::CPU.avx512_fp16? })
   bf16_ext = half_rung("avx512bf16", 4, 16, -> { SIMD::CPU.avx512_bf16? })
   bf16_dot = half_rung("avx512bf16", 4, 32, -> { SIMD::CPU.avx512_bf16? })
@@ -719,11 +720,11 @@ private def half_rows : Array(ExplicitTier::OpRow)
     SIMD::FP16.from_f32(Slice(UInt16).new(n, 0_u16), half_input_f32(n), backend: b)
     nil
   }, selects_empty: false)
-  rows << ExplicitTier::OpRow.new("FP16.dot_f32", fp16_rungs(avx512, fma: true, narrow: false), ->(n : Int32, b : SIMD::Backend) {
+  rows << ExplicitTier::OpRow.new("FP16.dot_f32", fp16_rungs(avx512_fma, fma: true, narrow: false), ->(n : Int32, b : SIMD::Backend) {
     SIMD::FP16.dot_f32(fp16_input(n), fp16_input(n), backend: b)
     nil
   }, selects_empty: false)
-  rows << ExplicitTier::OpRow.new("FP16.l2_squared_f32", fp16_rungs(avx512, fma: true, narrow: false), ->(n : Int32, b : SIMD::Backend) {
+  rows << ExplicitTier::OpRow.new("FP16.l2_squared_f32", fp16_rungs(avx512_fma, fma: true, narrow: false), ->(n : Int32, b : SIMD::Backend) {
     SIMD::FP16.l2_squared_f32(fp16_input(n), fp16_input(n), backend: b)
     nil
   }, selects_empty: false)
@@ -750,7 +751,7 @@ private def half_rows : Array(ExplicitTier::OpRow)
     SIMD::BF16.dot_f32(bf16_input(n), bf16_input(n), backend: b)
     nil
   }, selects_empty: false)
-  rows << ExplicitTier::OpRow.new("BF16.l2_squared_f32", bf16_rungs(avx512, fma: true, arm_bf16: false), ->(n : Int32, b : SIMD::Backend) {
+  rows << ExplicitTier::OpRow.new("BF16.l2_squared_f32", bf16_rungs(avx512_fma, fma: true, arm_bf16: false), ->(n : Int32, b : SIMD::Backend) {
     SIMD::BF16.l2_squared_f32(bf16_input(n), bf16_input(n), backend: b)
     nil
   }, selects_empty: false)

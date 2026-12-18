@@ -149,4 +149,4 @@ class Samples(unittest.TestCase):
                 samples._value(dict(op="FP16.to_f32"),want,word(inf|quiet|1))
         with self.assertRaisesRegex(ValueError,"paired"):
             samples._read(BytesIO(samples.STATUS.pack(0,0x1f80,0x1f81)+b"\x01\x7e"),
-                          dict(op="FP16.mul"),b"",0,b"\x00\x7e",BytesIO(b"\x00\x7e"))
+                          dict(op="FP16.mul"),b"",0,b"\x00\x7e",BytesIO(b"\x00\x7e"),flags=1)

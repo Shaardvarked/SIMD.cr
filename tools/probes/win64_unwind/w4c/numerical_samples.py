@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inventory import digest, encode, require
 import numerical_plan
+import numerical_flags
 from numerical_vectors import vectors
 from public_observer import OPS
 
@@ -94,13 +95,17 @@ def _value(row, want, data):
             require(x == y, f"wrong numerical result lane {j} expected {x:#x} observed {y:#x}")
 
 
-def _read(stream, row, query, route, want, paired):
+def _read(stream, row, query, route, want, paired, *, flags, status=None):
     require(stream.read(len(query)) == query, "numerical coordinates or operands")
     data = stream.read(STATUS.size)
     require(len(data) == STATUS.size, "short numerical status")
     observed, before, after = STATUS.unpack(data)
     require(observed == route and before == CLEAN and after & 0xffffffc0 == CLEAN,
             "numerical route or MXCSR controls")
+    require(flags is None or after == CLEAN | flags,
+            f"numerical sticky flags {after & 63:#x} expected {flags!r}")
+    if status is not None:
+        status.update(data[1:])
     count = 4 if want is None else len(want)
     actual = stream.read(count)
     if paired is not None:
@@ -108,20 +113,37 @@ def _read(stream, row, query, route, want, paired):
     return actual, _value(row,want,actual)
 
 
-def grade(stream, catalog, plan, batch, *, launch, pid, created, exit_status, stderr, paired=None):
+def grade(stream, catalog, plan, batch, *, launch, pid, created, exit_status, stderr, paired=None,
+          diagnostics=None):
     """Optional paired input contains previously graded result bytes in exact call order."""
     require(type(exit_status) is int and exit_status == 0 and stderr == b"", "numerical process failure")
     header = _header(plan,batch,launch,pid,created)
     require(stream.readline(len(header)+1) in (header,header[:-1]+b"\r\n"), "numerical header")
     reports = {}
+    active = plan["batches"][batch]["active"]
     for uid,row,query,route,want in _requests(catalog,plan,batch):
         if uid not in reports:
             reports[uid] = dict(calls=0)
             raw = sha256()
+            status, operands, routes = sha256(), sha256(), sha256()
+            checked = 0
+            delegation = None
             calibration = []
         state = reports[uid]
         try:
-            data,word = _read(stream,row,query,route,want,paired)
+            n, = unpack("<I", query[6:10])
+            suffix = row["last_route"] if n == row.get("last_n") else row["route"]
+            if (suffix == "avx512" and row["op"] in ("FP16.from_f32","FP16.to_f32")
+                    and n%16 >= 8):
+                mask = numerical_flags.F16C_AVX2
+                delegation = "avx2_f16c" if active & mask == mask else "integer"
+            flags = numerical_flags.expected(row,suffix,active,query)
+            data,word = _read(stream,row,query,route,want,paired,flags=flags,status=status)
+            # Ordinals have already been checked. Other eligible streams can
+            # shift the first ordinal on a different host.
+            operands.update(query[4:])
+            routes.update(bytes([ROUTES.index(suffix)]))
+            checked += flags is not None
         except ValueError as exc:
             raise ValueError(f"{row['id']} call {state['calls']}: {exc}") from exc
         raw.update(data)
@@ -135,5 +157,9 @@ def grade(stream, catalog, plan, batch, *, launch, pid, created, exit_status, st
                 matches = [name for name,words in hypotheses.items() if words == calibration]
                 require(len(matches) == 1, "unresolved VDP calibration")
                 state.update(held=True,hypothesis=matches[0],words=calibration)
+            if diagnostics is not None:
+                require(uid not in diagnostics, "duplicate numerical observation")
+                diagnostics[uid] = dict(state, status=status.hexdigest(), operands=operands.hexdigest(),
+                                        routes=routes.hexdigest(), flag_checks=checked, delegation=delegation)
     require(stream.read(1) == b"" and (paired is None or paired.read(1) == b""), "extra numerical output")
     return reports

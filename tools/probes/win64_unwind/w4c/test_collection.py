@@ -128,7 +128,7 @@ class Collection(unittest.TestCase):
              patch.object(supervisor,"creation_time",return_value=45), \
              patch.object(supervisor.subprocess,"Popen",side_effect=self._child):
             return supervisor.observe(self.base/"results",self.prepared,self.plan,self.base,
-                                      self.scopes,self.assignment,**args)
+                                      self.scopes,self.assignment,host_mask=0,**args)
 
     def test_all_phases_collect_then_replay(self):
         result = self.observe(True)

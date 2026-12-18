@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import re
 
 from inventory import LANES, digest, encode, require
+from baseline_evidence import classification
 
 
 def order(name):
@@ -47,11 +48,41 @@ def _campaign(row):
 
 def baseline_observable(row):
     """Replay currently compares complete recovery, legacy and object vectors."""
-    return row["key"][6] == "synthetic" or row["key"][5] in ("legacy","object")
+    return classification(row) == "checked"
 
 
-def compare(rows, expected, declared):
+def _observed(row, categories, slot, conflict):
+    """Replayed payloads and intervals have separate ownership and scope."""
+    data = row.get("diagnostics", {})
+    if data.get("qualification_credit") is not False:
+        conflict.append([slot,"missing diagnostic replay or invalid credit"])
+        return {}
+    held = set(row["held_host_cap"])
+    result = {}
+    for field, category in (("values","diagnostic"), ("intervals","interval")):
+        expected = {uid for uid,c in categories.items() if c == category} - held
+        actual = data.get(field,{})
+        if actual.keys() != expected:
+            conflict.extend([slot,uid,field+" membership"] for uid in sorted(actual.keys() ^ expected))
+        for uid in sorted(actual.keys() & expected):
+            value = actual[uid]
+            if field == "intervals":
+                result[uid] = (value["route"], (value["records"], value["output"]))
+            elif uid in data["vdp"]:
+                scope = data["vdp"][uid]
+                result[uid] = ((scope["vendor"],scope["signature"]), value)
+            elif uid in data.get("sinks",{}):
+                result[uid] = (data["sinks"][uid], value)
+            else:
+                result[uid] = (None,value)
+    return result
+
+
+def compare(rows, expected, declared, *, interval_contributors=()):
     owners = defaultdict(set)
+    diagnostic_values = {}
+    flag_values = {}
+    categories = {k:classification(r) for k,r in expected.items() if r["key"][0] == "baseline"}
     seen, values = {}, {}
     extra, duplicate, conflict = [], [], []
     first = rows.get(LANES[0]) or rows.get(LANES[1])
@@ -82,16 +113,44 @@ def compare(rows, expected, declared):
         for uid in sorted(checked & row["values"].keys()):
             if uid in values and values[uid] != row["values"][uid]:
                 conflict.append([slot,uid])
-        if not initial and not any(
+        additional = {}
+        if categories:
+            additional = _observed(row,categories,slot,conflict)
+            diagnostics = row.get("diagnostics",{})
+            expected_vdp = {k for k in additional if expected[k]["key"][5] == "vdp"}
+            if set(diagnostics.get("vdp",{})) != expected_vdp:
+                conflict.append([slot,"VDP scope membership"])
+            sinks = {k for k in additional if expected[k]["key"][5] == "stderr"}
+            if set(diagnostics.get("sinks",{})) != sinks:
+                conflict.append([slot,"trace sink membership"])
+            flags = diagnostics.get("statuses",{})
+            if set(flags) != expected_vdp | {k for k in additional if expected[k]["key"][6]=="numerical"}:
+                conflict.append([slot,"numerical status membership"])
+            for uid,(branch,status) in flags.items():
+                if flag_values.get((uid,branch),status) != status:
+                    conflict.append([slot,uid,"status mismatch"])
+            for uid in sorted(checked & categories.keys()):
+                if categories[uid] != "checked":
+                    conflict.append([slot,uid,"invalid qualification promotion"])
+            for uid,(scope,value) in additional.items():
+                if diagnostic_values.get((uid,scope),value) != value:
+                    conflict.append([slot,uid,"diagnostic mismatch"])
+        if not initial and slot not in interval_contributors and not any(
                 type(needed[uid]) is int and len(owners[uid]) < needed[uid] and
                 any(uid in r["held_host_cap"] for name,r in rows.items() if name in LANES)
-                for uid in checked & expected.keys()):
+                for uid in (checked | additional.keys()) & expected.keys()):
             conflict.append([slot,"no outstanding hardware obligation"])
         if issues == len(duplicate)+len(conflict)+len(extra):
             values.update(row["values"])
-            for uid in checked:
+            for uid,(scope,value) in additional.items():
+                diagnostic_values[uid,scope] = value
+            if categories:
+                for uid,(branch,status) in flags.items():
+                    flag_values[uid,branch] = status
+            for uid in checked | additional.keys():
                 owners[uid].add(slot)
     missing, intervals, witnesses, capacity = [], [], [], []
+    diagnostic, exclusions = [], []
     for uid in sorted(needed):
         n = needed[uid]
         row = expected[uid]
@@ -99,14 +158,14 @@ def compare(rows, expected, declared):
             intervals.append(uid)
         elif type(n) is not int or n < 1:
             conflict.append([uid,"unknown host obligation"])
-        elif row["key"][0] == "baseline" and not baseline_observable(row):
-            witnesses.append(uid)
-            # A missing path witness and a missing capable host can apply to
-            # the same case. An eligible VM supplies capacity, never evidence.
-            if rows.keys() == set(declared):
-                available = sum(uid not in r["held_host_cap"] for r in rows.values())
-                if available < n and available < len(rows):
-                    capacity.append(uid)
+        elif categories.get(uid) in ("witness","exclusions"):
+            available = sum(uid not in r["held_host_cap"] for r in rows.values())
+            if rows.keys() == set(declared) and available < n and available < len(rows):
+                capacity.append(uid)
+            elif categories[uid] == "witness":
+                witnesses.append(uid)
+            else:
+                exclusions.append(uid)
         elif len(owners[uid]) < n:
             # Missing evidence from an eligible host remains a failure.
             if (rows.keys() == set(declared) and row["key"][6] not in ("static","synthetic")
@@ -115,6 +174,10 @@ def compare(rows, expected, declared):
                 capacity.append(uid)
             else:
                 missing.append(uid)
+        elif categories.get(uid) == "diagnostic":
+            diagnostic.append(uid)
     return dict(checked=len(values), missing=missing, extra=extra, duplicated=duplicate,
+                diagnostic_only=diagnostic, pending_exclusions=exclusions,
+                diagnostic_owners={k:sorted(owners[k]) for k in diagnostic},
                 unobservable=intervals, pending_witness=witnesses, held_host_cap=capacity,
                 conflicting=conflict, lanes=rows, qualification_credit=False, complete=False)

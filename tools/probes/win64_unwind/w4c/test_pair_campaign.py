@@ -76,7 +76,7 @@ class Approval(unittest.TestCase):
     def test_baseline_replay_is_diagnostic_only(self):
         result = dict(status="held", holds=["pending_witness"], complete=False,
                       qualification_credit=False, checked=1, pending_witness=["case"],
-                      unobservable=[], held_host_cap=[])
+                      unobservable=[], held_host_cap=[], diagnostic_only=[], pending_exclusions=[])
         policy = {"experiment":"baseline"}
         with patch.dict(os.environ,FIRST="{}",REPEAT="{}"), \
              patch.object(pc.gate_archive,"admissions",return_value={"producers":{}}), \

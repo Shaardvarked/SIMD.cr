@@ -35,6 +35,8 @@ class Lifecycle(Campaign):
         self.enterContext(patch.object(driver,"_strict",return_value={}))
         self.enterContext(patch.object(driver.layout,"verify",return_value={"libraries":{}}))
         self.enterContext(patch.object(driver,"_baseline",side_effect=self.baseline))
+        self.enterContext(patch.object(archive.correspondence,"verify",return_value={"complete":False}))
+        self.enterContext(patch.object(archive.baseline_capabilities,"reconcile",return_value={"groups":{}}))
         self.enterContext(patch.object(archive.baseline_results,"write",return_value={}))
         self.enterContext(patch.object(driver.baseline,"manifest",side_effect=self.scopes))
         self.enterContext(patch.object(driver.pairs,"plan",side_effect=self.plan))
@@ -69,7 +71,7 @@ class Lifecycle(Campaign):
                         mask=None,needs=[],hardware=[],without=[],count=1,hosts=hosts)
         rows = {"id":row("object","static",1)}
         if self.experiment=="baseline":
-            rows.update(interval=row("path","public","per dispatch interval"),
+            rows.update(interval=row("matrix","public","per dispatch interval"),
                         path=row("direct","witness",1))
         else:
             rows.update(direct=row("direct-sweep","numerical",2))
@@ -87,15 +89,19 @@ class Lifecycle(Campaign):
         (folder/"files.json").write_bytes(b"{}")
         (folder/"assignment.json").write_bytes(encode(dict(manifest=self.policy["manifest"])))
         value = rec["allocation"]*2
-        fixtures = dict(direct=dict(challenge=value,process=dict(result=value)))
+        fixtures = dict(direct=dict(mask=0xffff,challenge=value,process=dict(result=value)))
         (folder/"fixtures.json").write_bytes(encode(fixtures))
         return {}
 
-    def baseline(self,root,*args):
+    def baseline(self,root,*args,host_mask,diagnostics=None):
+        self.assertEqual(host_mask,0xffff)
+        if diagnostics is not None:
+            diagnostics.initial["S1"]={"plain":"x","trace":"y"}
+            diagnostics.intervals["interval"]=dict(route="s",records=1,output="x")
         for name in ("sealed","observations","public","values"):
             (root/name).mkdir(exist_ok=True)
             (root/name/"fixture").write_bytes(b"synthetic")
-        (root/"preflight.json").write_bytes(b"{}")
+        (root/"preflight.json").write_bytes(encode(dict(images=dict(modes={"S1":{}}))))
         lane = decode((root/"assignment.json").read_bytes())["job"]
         seals = {key:digest(encode([key,lane])) for key in ("preflight","launches")}
         if self.env["GITHUB_JOB"] != "aggregate":

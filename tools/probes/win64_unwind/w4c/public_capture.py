@@ -85,7 +85,7 @@ def _matches(exe,image):
     return exe.is_file() and not exe.is_symlink() and digest(exe.read_bytes()) == image
 
 
-def execute(out, layout, assignment, table, cpu, cases, stream, *, prepared=None):
+def execute(out, layout, assignment, table, cpu, cases, stream, *, prepared=None, diagnostics=None):
     capture = prepared is not None
     require(digest(stream) == assignment["stdin"] and digest(encode(assignment)) == layout["assignment"],
             "public input stream")
@@ -116,6 +116,8 @@ def execute(out, layout, assignment, table, cpu, cases, stream, *, prepared=None
             command = [str(root/mode/"public.exe"), *spec["arguments"]]
             row = _grade(receipt, raw, command=command, packet=packet, spec=spec, table=table,
                          cases=cases, challenge=token, cpu=cpu)
+            if diagnostics is not None:
+                diagnostics.public(mode,spec,row,_text(raw).partition("\n")[2],table)
             if capture:
                 require(unchanged, "public image changed during launch")
             pid = row["pid"]

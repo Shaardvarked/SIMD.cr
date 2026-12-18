@@ -101,17 +101,31 @@ class Gate(unittest.TestCase):
                 for cell in scheme["cells"].values():
                     data += bytes.fromhex(cell["after"])
             cases = [(7,case)]
-            self.assertEqual(abi.grade(data,cases,(0,0x1f80))["calls"],16)
+            def check(stream, mask=0):
+                return abi.grade(stream,cases,(0,0x1f80),host_mask=mask)
+            observed = check(data)
+            self.assertEqual(observed["calls"],16)
+            changed = data.copy()
+            struct.pack_into("<I", changed, 0, 0xffff)
+            for i in range(32):
+                struct.pack_into("<I", changed, 8 + i*abi.SNAP + 28, 0xffff)
+            self.assertEqual(check(changed,0xffff), observed)
+            with self.assertRaisesRegex(ValueError,"standalone MXCSR"):
+                check(changed)
+            wrong = data.copy()
+            wrong[8+abi.SNAP+2] = 1
+            with self.assertRaisesRegex(ValueError,"x87 status"):
+                check(wrong)
             # A disjoint cell can move by 64 bytes. Explicitly create or break an alias.
             wrong = data.copy()
             wrong[arg+8:arg+16] = data[arg:arg+8] if not alias else data[arg+16:arg+24]
             with self.assertRaisesRegex(ValueError,"overlap|pointer"):
-                abi.grade(wrong,cases,(0,0x1f80))
+                check(wrong)
             for off in (-1,8+abi.SNAP+576,arg,8+abi.SNAP+160 if scheme["result"] else arg+48):
                 damaged = data.copy()
                 damaged[off] ^= 1
                 with self.assertRaises(ValueError):
-                    abi.grade(damaged,cases,(0,0x1f80))
+                    check(damaged)
 
     def test_zip_and_listing(self):
         def check(key, content, listing=None):
@@ -202,7 +216,7 @@ class Gate(unittest.TestCase):
         def run(name,approved):
             dest = root/name
             dest.mkdir()
-            gate_driver._baseline(dest,{},None,{},record,approved,None,None,runtime,staged)
+            gate_driver._baseline(dest,{},None,{},record,approved,None,None,runtime,staged,host_mask=0)
         with patch.object(observer,"observe",side_effect=RuntimeError("boundary")) as observe:
             with self.assertRaisesRegex(ValueError,"unreviewed"):
                 run("bad-review",dict(approval,value_images="c"*64))

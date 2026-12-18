@@ -7,6 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from baseline_capabilities import eligibility, validate
 import baseline_observe
 import baseline_static_fixture
 import inventory as inv
@@ -42,18 +43,6 @@ def manifest(gate_b):
                     prerequisites._seal(key) == uid and type(v["count"]) is int and v["count"] > 0,
                     "baseline key or count")
     return scopes
-
-
-def _names(word):
-    return {k.lower() for i,k in enumerate(live_image.FLAGS) if word & (1 << i)}
-
-
-def eligibility(case, words):
-    raw, active = map(_names, words[case["mask"]])
-    missing = set(case["needs"])-active
-    missing.update("hardware-"+k for k in set(case["hardware"])-raw)
-    missing.update("without-"+k for k in set(case["without"]) & active)
-    return sorted(missing)
 
 
 def assign(scopes, record, assignment):
@@ -109,6 +98,7 @@ def preflight(folder, images, gate_b, scopes, assignment, record):
     programs = baseline_observe.prepare(folder,images["modes"],gate_b,scopes,assignment)
     public = public_process.plan(gate_b,record)
     catalog = numerical_plan.load(gate_b)
+    validate(scopes,catalog["table"],record["cpu"])
     observer = (inv.ROOT/"tools/probes/win64_unwind/w4c/numeric_calls.cr").read_bytes()
     require(digest(observer.replace(b"\r\n",b"\n")) == catalog["observer"], "numerical observer source")
     numerical = {}

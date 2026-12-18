@@ -36,7 +36,8 @@ class Commission(Campaign):
         self.assertEqual((ctx,experiment),(self.ctx,"build"))
         return dict(conclusion="success",vm=lane,job_id=row["artifact"])
 
-    def checked(self, root, record):
+    def checked(self, root, record, *, observers=False):
+        self.assertFalse(observers)
         self.assertEqual((root/"inventory.json").read_bytes(),encode(record))
         return dict(inventory=record,matched_profile=False,layouts=dict(libraries={"a":"b"}),
                     helpers="helper", public_images={"S1":"a"},value_images={"M3":"b"},

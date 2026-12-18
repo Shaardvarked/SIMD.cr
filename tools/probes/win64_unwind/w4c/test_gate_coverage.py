@@ -107,17 +107,59 @@ class Coverage(unittest.TestCase):
         for job in jobs.values():
             job["held_host_cap"] = {"key":["without-fma"]}
             job["summary"]["experiment"] = "baseline"
+            job["diagnostics"] = dict(values={},intervals={},vdp={},qualification_credit=False)
         def check(capacity):
             result = coverage.compare(jobs,expected,jobs)
-            self.assertEqual(result["pending_witness"],["key"])
+            self.assertEqual(result["pending_witness"],[])
+            self.assertEqual(result["diagnostic_only"],[] if capacity else ["key"])
             self.assertEqual(result["held_host_cap"],capacity)
             self.assertEqual(result["checked"],1)
             self.assertFalse(result["missing"] or result["conflicting"] or result["qualification_credit"])
         check(["key"])
         jobs["repeat"]["held_host_cap"] = {}
+        jobs["repeat"]["diagnostics"]["values"]["key"] = "a"*64
         check([])
         row["hosts"] = 2
         check(["key"])
+
+    def test_diagnostics_are_not_witnesses_or_qualification(self):
+        rows = {"number":case("conversion","numerical"),"static":case("object","static"),
+                "missing":case("work","witness"),"abi":case("ordinary","direct_abi"),
+                "matrix":case("matrix","public","per dispatch interval"),
+                "exclusions":case("exclusions","static"),"sink":case("stderr","public")}
+        for row in rows.values():
+            row["key"][0] = "baseline"
+        jobs = {s:lane(s,held=True) for s in self.rows}
+        for job in jobs.values():
+            job["summary"]["experiment"] = "baseline"
+            job["held_host_cap"].clear()
+            job["diagnostics"] = dict(values=dict(number="n",abi="a",sink="e"),
+                intervals=dict(matrix=dict(route="avx2",records=12,output="ok")),
+                statuses=dict(number=["integer","status"]),vdp={},sinks=dict(sink="avx2"),
+                qualification_credit=False)
+
+        result = coverage.compare(jobs,rows,jobs)
+        self.assertEqual(result["pending_witness"],["missing"])
+        self.assertEqual(result["diagnostic_only"],["abi","number","sink"])
+        self.assertEqual(result["pending_exclusions"],["exclusions"])
+        self.assertEqual(result["unobservable"],["matrix"])
+        self.assertEqual(result["checked"],1)
+        self.assertFalse(result["conflicting"] or result["qualification_credit"])
+        for change in (lambda d:d["values"].pop("number"),lambda d:d["values"].update(abi="bad"),
+                       lambda d:d["values"].update(missing="manufactured"),
+                       lambda d:d["statuses"].update(number=["integer","bad"]),
+                       lambda d:d["intervals"].clear(),lambda d:d.update(qualification_credit=True),
+                       lambda d:d["intervals"]["matrix"].update(output="bad")):
+            variant = deepcopy(jobs)
+            change(variant["repeat"]["diagnostics"])
+            self.assertTrue(coverage.compare(variant,rows,variant)["conflicting"])
+        other = jobs["repeat"]["diagnostics"]
+        other["statuses"]["number"] = ["avx2_f16c","different"]
+        other["sinks"]["sink"] = "avx512fp16"
+        other["values"]["sink"] = "different"
+        self.assertFalse(coverage.compare(jobs,rows,jobs)["conflicting"])
+        other["values"]["number"] = "corrupt result"
+        self.assertTrue(coverage.compare(jobs,rows,jobs)["conflicting"])
 
     def test_successful_producer_required(self):
         ticket = dict(experiment="baseline")
