@@ -14,9 +14,9 @@ import path_sites
 from w1a_binary import Image
 
 PATH = Path(__file__).with_name("supplement.json.xz")
-SHA = "ca8c3b0f5d62767525efc89bdbf33b4d2e71e1e38831fa3f8ea34ca88b8610d6"
-CANDIDATES = "76ee7d21d19d36cfa1dc8a6ef2130de33da06927021cd8710c1a147857d92b78"
-REVIEW = "e1fd897f5437a0a44b18ccdb73d7ddef4c4957cb067239ae5d38e228c1381593"
+SHA = "de92d68ca36ed936584f7e651d7ed274eb5e5363caaf8ea0931ac2e6c7b05f33"
+CANDIDATES = "fcc2b1128933b0285f7b30ed66dc23f0a657888c4e329e9447eda2ba4f9294f5"
+REVIEW = "adfd00f37a72fef1e725093f36ac7be43aa254e2d16b4eea7382ea4495edea23"
 
 
 def _bound(archive, mode, sites, plan):
