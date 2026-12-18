@@ -14,6 +14,7 @@ import pair_sources
 import path_instrument
 import path_linked
 import path_sites
+import process_times
 import public_process
 from w1a_build import clean_env, link_manifest, record
 from w1a_binary import Image
@@ -131,8 +132,11 @@ def _status_sites(image, mode):
 
 def inspect(out):
     images = {"status/"+mode:value for mode,value in public_process._images(out/"status",{}).items()}
-    status = {mode:_status_sites(Image(out/"status"/mode/public_process.EXE),mode)
-              for mode in capture.MODES}
+    status, times = {}, {}
+    for mode in capture.MODES:
+        image = Image(out/"status"/mode/public_process.EXE)
+        status[mode] = _status_sites(image,mode)
+        times["status/"+mode] = process_times.verify(image)
     paths = out/"paths"
     plans = path_sites.manifest()
     require(not paths.is_symlink() and {p.name for p in paths.iterdir()}==plans.keys(),"path modes")
@@ -148,6 +152,7 @@ def inspect(out):
         proofs[mode] = dict(proof,mapping=digest(encode(mapping)),module=controls.sha(folder/"crystal.obj"))
         for role in ROLES:
             images[role+"/"+mode] = proof["roles"][role]["image"]
+            times[role+"/"+mode] = process_times.verify(Image(folder/(role+".exe")))
     require(len(set(images.values()))==len(images),"shared observer executable")
     return dict(observer_images=images,path_proofs=proofs,status_source=numerical_status.SHA,
-                status_sites=status,path_fixture=path_sites.SHA)
+                status_sites=status,path_fixture=path_sites.SHA,process_times=times)

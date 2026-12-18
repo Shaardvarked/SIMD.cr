@@ -41,7 +41,16 @@ module PathCalls
   def run
     launch = ENV["W4_PATH_LAUNCH"]
     raise "launch" unless launch.matches?(/\A[a-f0-9]{64}\z/)
-    raise "identity" unless LibC.GetProcessTimes(LibC.GetCurrentProcess, out created, out finished, out kernel, out user) != 0
+    # Separate out locals shared a slot in optimized builds. Use one aligned
+    # buffer of four FILETIMEs. UInt64[4] preserves the S4 kernel type IDs.
+    raise "unexpected FILETIME size" unless sizeof(LibC::FILETIME) == sizeof(UInt64)
+    times = uninitialized UInt64[4]
+    first = times.to_unsafe.as(LibC::FILETIME*)
+    # Int64 offsets use Crystal's pointer primitive even in unoptimized builds.
+    if LibC.GetProcessTimes(LibC.GetCurrentProcess, first, first + 1_i64, first + 2_i64, first + 3_i64) == 0
+      raise "GetProcessTimes failed"
+    end
+    created = first.value
     creation = (created.dwHighDateTime.to_u64 << 32) | created.dwLowDateTime.to_u64
     mask = ENV["SIMD_DISABLE_FEATURES"]? || "-"
     trace = CPU.trace?

@@ -14,7 +14,7 @@ import path_instrument as probe
 
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE/"path-sites.json.xz"
-SHA = "22887536683b79f6115ebea16e02560819e23058fa472854be44a238bfed9e32"
+SHA = "9f7efced3175ea97c27aff64b375c7c0d241992afd1b0328999fe1ec56599de1"
 ENTRY = "tools/probes/win64_unwind/w4c/path_calls.cr"
 
 

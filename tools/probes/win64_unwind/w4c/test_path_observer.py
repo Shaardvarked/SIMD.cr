@@ -100,6 +100,16 @@ class Paths(unittest.TestCase):
             responses[role] = buf
             children[role] = dict(child,stdout=digest(buf))
         self.assertFalse(obs.grade(t,children,responses)["qualification_credit"])
+        # Decision 109: a valid payload and matching stdout hash cannot make a
+        # child-supplied zero or stale creation time match the supervisor.
+        for role in ("plain","marked"):
+            for wrong in (0,1337):
+                response = responses[role].split(b"\t",4)
+                response[3] = str(wrong).encode()
+                bad = b"\t".join(response)
+                refreshed = dict(children[role],stdout=digest(bad))
+                with self.subTest(role=role,created=wrong), self.assertRaisesRegex(ValueError,"path header"):
+                    obs.grade(t,{**children, role:refreshed},{**responses, role:bad})
         for swap in [dict(created=1),dict(image="0"*64),dict(launch="2"*64),dict(status=1)]:
             with self.assertRaises(ValueError):
                 obs.grade(t,dict(children,marked=dict(children["marked"],**swap)),responses)
