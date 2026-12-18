@@ -14,9 +14,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      experiment: ${{ steps.register.outputs.experiment }}
-      policy_sha256: ${{ steps.register.outputs.policy_sha256 }}
-      roster_sha256: ${{ steps.register.outputs.roster_sha256 }}
+      experiment: ${{ steps.diagnostic.outputs.experiment || steps.register.outputs.experiment }}
+      policy_sha256: ${{ steps.diagnostic.outputs.policy_sha256 || steps.register.outputs.policy_sha256 }}
+      roster_sha256: ${{ steps.diagnostic.outputs.roster_sha256 || steps.register.outputs.roster_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,6 +28,12 @@ jobs:
       - name: Reject ambiguous observer commissioning requests
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-observers]') && (!contains(github.event.head_commit.message, '[w4-build-only]') || contains(github.event.head_commit.message, '[w4-pair]') || contains(github.event.head_commit.message, '[w4-baseline]'))
         run: exit 1
+      - name: Register the approved diagnostic pair before allocation
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-diagnostic]')
+        id: diagnostic
+        run: |
+          python -m pip install --only-binary=:all: iced-x86==1.21.0
+          python -IB tools/probes/win64_unwind/w4c/diagnostic.py register
       - name: Register both producers before measurement
         if: github.event_name == 'push' && (contains(github.event.head_commit.message, '[w4-pair]') || contains(github.event.head_commit.message, '[w4-baseline]'))
         id: register
@@ -35,7 +41,7 @@ jobs:
           python -m pip install --only-binary=:all: iced-x86==1.21.0
           python -IB tools/probes/win64_unwind/w4c/pair_campaign.py prepare "$RUNNER_TEMP/w4-registration"
       - name: Retain the original registration
-        if: steps.register.outputs.roster_sha256 != ''
+        if: steps.diagnostic.outputs.roster_sha256 != '' || steps.register.outputs.roster_sha256 != ''
         uses: actions/upload-artifact@v7
         with:
           name: w4-registration-${{ github.run_attempt }}
@@ -43,8 +49,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Keep both jobs explicit. Provider admission checks named top-level steps on each VM.
   first:
     needs: prepare
+    if: needs.prepare.outputs.experiment == 'diagnostic' || !(github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-diagnostic]'))
     name: ${{ needs.prepare.outputs.experiment && format('W4 {0} first', needs.prepare.outputs.experiment) || github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') && 'W4 build first' || 'First Windows x64 controls' }}
     runs-on: windows-2025
     timeout-minutes: 90
@@ -53,6 +61,19 @@ jobs:
       W4_POLICY_SHA256: ${{ needs.prepare.outputs.policy_sha256 }}
       W4_ROSTER_SHA256: ${{ needs.prepare.outputs.roster_sha256 }}
     outputs:
+      diagnostic_assignment: ${{ steps.native.outputs.assignment }}
+      diagnostic_direct_plan: ${{ steps.native.outputs.direct_plan }}
+      diagnostic_controls_listing: ${{ steps.native.outputs.controls_listing }}
+      preflight_id: ${{ steps.before.outputs.artifact-id }}
+      preflight_digest: ${{ steps.before.outputs.artifact-digest }}
+      diagnostic_id: ${{ steps.results.outputs.artifact-id }}
+      diagnostic_digest: ${{ steps.results.outputs.artifact-digest }}
+      sealed: ${{ steps.seal.outputs.sealed }}
+      published: ${{ steps.retrieve.outputs.published }}
+      diagnostic_listing: ${{ steps.observe.outputs.listing }}
+      diagnostic_summary: ${{ steps.observe.outputs.summary }}
+      diagnostic_preflight: ${{ steps.observe.outputs.preflight }}
+      diagnostic_challenge: ${{ steps.observe.outputs.challenge }}
       w4_admission: ${{ steps.collect.outputs.w4_admission }}
       baseline_preflight: ${{ steps.collect.outputs.baseline_preflight }}
       baseline_launches: ${{ steps.collect.outputs.baseline_launches }}
@@ -76,11 +97,78 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/w4-inventory
         id: collect
+        if: env.W4_EXPERIMENT != 'diagnostic'
         with:
           build-only: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') }}
+      - uses: crystal-lang/install-crystal@v1
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        with:
+          crystal: '1.22.3'
+          arch: x86_64
+      - uses: actions/setup-python@v6
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        with:
+          python-version: '3.12'
+      - name: Install the diagnostic decoder
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
+      - name: Run diagnostic controls and build
+        id: native
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        shell: pwsh
+        run: ./tools/probes/win64_unwind/w4_windows.ps1 -Stage diagnostic-prepare
+      - name: Seal diagnostic preflight
+        id: seal
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        env:
+          W4_ASSIGNMENT: ${{ steps.native.outputs.assignment }}
+          W4_DIRECT_PLAN: ${{ steps.native.outputs.direct_plan }}
+          W4_CONTROLS_LISTING: ${{ steps.native.outputs.controls_listing }}
+        shell: pwsh
+        run: ./tools/probes/win64_unwind/w4_windows.ps1 -Stage diagnostic-seal
+      - name: Publish diagnostic preflight
+        id: before
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        uses: actions/upload-artifact@v7
+        with:
+          name: w4-preflight-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/w4-diagnostic/preflight.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retrieve diagnostic preflight
+        id: retrieve
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          W4_PREFLIGHT_ID: ${{ steps.before.outputs.artifact-id }}
+          W4_PREFLIGHT_DIGEST: ${{ steps.before.outputs.artifact-digest }}
+          W4_SEALED: ${{ steps.seal.outputs.sealed }}
+        run: python -IB tools/probes/win64_unwind/w4c/diagnostic.py fetch
+      - name: Run diagnostic observers
+        id: observe
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        env:
+          W4_ASSIGNMENT: ${{ steps.native.outputs.assignment }}
+          W4_DIRECT_PLAN: ${{ steps.native.outputs.direct_plan }}
+          W4_CONTROLS_LISTING: ${{ steps.native.outputs.controls_listing }}
+          W4_SEALED: ${{ steps.seal.outputs.sealed }}
+          W4_PUBLISHED: ${{ steps.retrieve.outputs.published }}
+        shell: pwsh
+        run: ./tools/probes/win64_unwind/w4_windows.ps1 -Stage diagnostic-observe
+      - name: Publish diagnostic results
+        id: results
+        if: always() && env.W4_EXPERIMENT == 'diagnostic'
+        uses: actions/upload-artifact@v7
+        with:
+          name: w4-diagnostic-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/w4-diagnostic/
+          if-no-files-found: error
+          retention-days: 7
 
   repeat:
     needs: prepare
+    if: needs.prepare.outputs.experiment == 'diagnostic' || !(github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-diagnostic]'))
     name: ${{ needs.prepare.outputs.experiment && format('W4 {0} repeat', needs.prepare.outputs.experiment) || github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') && 'W4 build repeat' || 'Second Windows x64 controls' }}
     runs-on: windows-2025
     timeout-minutes: 90
@@ -89,6 +177,19 @@ jobs:
       W4_POLICY_SHA256: ${{ needs.prepare.outputs.policy_sha256 }}
       W4_ROSTER_SHA256: ${{ needs.prepare.outputs.roster_sha256 }}
     outputs:
+      diagnostic_assignment: ${{ steps.native.outputs.assignment }}
+      diagnostic_direct_plan: ${{ steps.native.outputs.direct_plan }}
+      diagnostic_controls_listing: ${{ steps.native.outputs.controls_listing }}
+      preflight_id: ${{ steps.before.outputs.artifact-id }}
+      preflight_digest: ${{ steps.before.outputs.artifact-digest }}
+      diagnostic_id: ${{ steps.results.outputs.artifact-id }}
+      diagnostic_digest: ${{ steps.results.outputs.artifact-digest }}
+      sealed: ${{ steps.seal.outputs.sealed }}
+      published: ${{ steps.retrieve.outputs.published }}
+      diagnostic_listing: ${{ steps.observe.outputs.listing }}
+      diagnostic_summary: ${{ steps.observe.outputs.summary }}
+      diagnostic_preflight: ${{ steps.observe.outputs.preflight }}
+      diagnostic_challenge: ${{ steps.observe.outputs.challenge }}
       w4_admission: ${{ steps.collect.outputs.w4_admission }}
       baseline_preflight: ${{ steps.collect.outputs.baseline_preflight }}
       baseline_launches: ${{ steps.collect.outputs.baseline_launches }}
@@ -112,8 +213,74 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/w4-inventory
         id: collect
+        if: env.W4_EXPERIMENT != 'diagnostic'
         with:
           build-only: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') }}
+      - uses: crystal-lang/install-crystal@v1
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        with:
+          crystal: '1.22.3'
+          arch: x86_64
+      - uses: actions/setup-python@v6
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        with:
+          python-version: '3.12'
+      - name: Install the diagnostic decoder
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
+      - name: Run diagnostic controls and build
+        id: native
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        shell: pwsh
+        run: ./tools/probes/win64_unwind/w4_windows.ps1 -Stage diagnostic-prepare
+      - name: Seal diagnostic preflight
+        id: seal
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        env:
+          W4_ASSIGNMENT: ${{ steps.native.outputs.assignment }}
+          W4_DIRECT_PLAN: ${{ steps.native.outputs.direct_plan }}
+          W4_CONTROLS_LISTING: ${{ steps.native.outputs.controls_listing }}
+        shell: pwsh
+        run: ./tools/probes/win64_unwind/w4_windows.ps1 -Stage diagnostic-seal
+      - name: Publish diagnostic preflight
+        id: before
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        uses: actions/upload-artifact@v7
+        with:
+          name: w4-preflight-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/w4-diagnostic/preflight.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retrieve diagnostic preflight
+        id: retrieve
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          W4_PREFLIGHT_ID: ${{ steps.before.outputs.artifact-id }}
+          W4_PREFLIGHT_DIGEST: ${{ steps.before.outputs.artifact-digest }}
+          W4_SEALED: ${{ steps.seal.outputs.sealed }}
+        run: python -IB tools/probes/win64_unwind/w4c/diagnostic.py fetch
+      - name: Run diagnostic observers
+        id: observe
+        if: env.W4_EXPERIMENT == 'diagnostic'
+        env:
+          W4_ASSIGNMENT: ${{ steps.native.outputs.assignment }}
+          W4_DIRECT_PLAN: ${{ steps.native.outputs.direct_plan }}
+          W4_CONTROLS_LISTING: ${{ steps.native.outputs.controls_listing }}
+          W4_SEALED: ${{ steps.seal.outputs.sealed }}
+          W4_PUBLISHED: ${{ steps.retrieve.outputs.published }}
+        shell: pwsh
+        run: ./tools/probes/win64_unwind/w4_windows.ps1 -Stage diagnostic-observe
+      - name: Publish diagnostic results
+        id: results
+        if: always() && env.W4_EXPERIMENT == 'diagnostic'
+        uses: actions/upload-artifact@v7
+        with:
+          name: w4-diagnostic-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/w4-diagnostic/
+          if-no-files-found: error
+          retention-days: 7
 
   aggregate:
     name: Linux artifact replay and comparison
@@ -134,7 +301,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Provide the H1 startup decoder
-        if: env.W4_EXPERIMENT == 'baseline'
+        if: env.W4_EXPERIMENT == 'baseline' || env.W4_EXPERIMENT == 'diagnostic'
         run: |
           set -euo pipefail
           if ! command -v llvm-objdump; then
@@ -154,15 +321,32 @@ jobs:
             test "$FIRST_RESULT" = success
             test "$REPEAT_RESULT" = success
           fi
+      - name: Replay diagnostics by independent attempt and upload identity
+        if: always() && env.W4_EXPERIMENT == 'diagnostic'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRST: ${{ toJSON(needs.first.outputs) }}
+          REPEAT: ${{ toJSON(needs.repeat.outputs) }}
+          FIRST_RESULT: ${{ needs.first.result }}
+          REPEAT_RESULT: ${{ needs.repeat.result }}
+        run: python -IB tools/probes/win64_unwind/w4c/diagnostic.py replay
+      - name: Preserve the diagnostic ledger including partial outcomes
+        if: always() && env.W4_EXPERIMENT == 'diagnostic'
+        uses: actions/upload-artifact@v7
+        with:
+          name: w4-diagnostic-review-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/w4-diagnostic-review/
+          if-no-files-found: error
+          retention-days: 7
       - name: Check the roster against GitHub and replay every successful producer
-        if: always() && env.W4_EXPERIMENT != ''
+        if: always() && env.W4_EXPERIMENT != '' && env.W4_EXPERIMENT != 'diagnostic'
         env:
           GH_TOKEN: ${{ github.token }}
           FIRST: ${{ toJSON(needs.first.outputs) }}
           REPEAT: ${{ toJSON(needs.repeat.outputs) }}
         run: python -IB tools/probes/win64_unwind/w4c/pair_campaign.py replay "$RUNNER_TEMP/w4-pair-review"
       - name: Preserve the measurement ledger and any partial comparisons
-        if: always() && env.W4_EXPERIMENT != ''
+        if: always() && env.W4_EXPERIMENT != '' && env.W4_EXPERIMENT != 'diagnostic'
         uses: actions/upload-artifact@v7
         with:
           name: w4-${{ env.W4_EXPERIMENT == 'baseline' && 'baseline' || 'pair' }}-review-${{ github.run_attempt }}

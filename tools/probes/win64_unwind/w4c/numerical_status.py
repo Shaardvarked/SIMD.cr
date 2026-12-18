@@ -120,7 +120,7 @@ def request(catalog, schedule, batch):
     return b"W4N3"+pack("<I",group["count"])+payload
 
 
-def grade(catalog, schedule, batch, launch, record, raw):
+def grade(catalog, schedule, batch, launch, record, raw, *, rows=None):
     """Read one supervisor-bound response against the independently sealed plan."""
     token = wire.token(schedule,batch,launch)
     require(encode(record) == encode(dict(token=token,pid=record["pid"],created=record["created"],
@@ -141,13 +141,16 @@ def grade(catalog, schedule, batch, launch, record, raw):
         # Keep the actual payload in the independent trace parity check.
         observations.update(bytes((route,flags))+want)
         bits_seen.update(output)
+        if rows is not None:
+            # The ordinal shifts when a second VM schedules additional CPU-specific cases.
+            rows.setdefault(sha256(query[4:]).digest(),[]).append(sha256(output).digest())
         count += 1
     require(not stream.read(1) and count == group["count"] and inputs.hexdigest() == group["queries"]
             and observations.hexdigest() == group["expected"], "pre-trace response extent or digest")
     return bits_seen.hexdigest()
 
 
-def observe(catalog, schedule, launch, root, pids, *, executable=None):
+def observe(catalog, schedule, launch, root, pids, *, executable=None, observed=None):
     """Replay the entire batch set. A prepared supervisor may also collect it."""
     import baseline_observe as supervisor
     if executable is not None:
@@ -160,11 +163,14 @@ def observe(catalog, schedule, launch, root, pids, *, executable=None):
             supervisor.launch(executable,folder,child,wire.token(schedule,key,launch),
                               request(catalog,schedule,key),[],"W4_NUMERIC_LAUNCH",600)
         record,raw = supervisor.read(folder)
-        observed = grade(catalog,schedule,key,launch,record,raw)
+        mask = group["mask"] or "unset"
+        rows = {} if observed is not None and not group["trace"] else None
+        result = grade(catalog,schedule,key,launch,record,raw,rows=rows)
+        if rows is not None:
+            observed[mask] = rows
         require(record["created"] > pids.get(record["pid"],0), "pre-trace process reuse")
         pids[record["pid"]] = record["created"]
-        mask = group["mask"] or "unset"
-        require(values.setdefault(mask,observed) == observed, "pre-trace parity")
+        require(values.setdefault(mask,result)==result,"pre-trace parity")
     require({p.name for p in root.iterdir()} == {k.replace("/","-") for k in schedule["batches"]},
             "pre-trace process set")
     return dict(plan=digest(encode(schedule)), values=values, qualification_credit=False)

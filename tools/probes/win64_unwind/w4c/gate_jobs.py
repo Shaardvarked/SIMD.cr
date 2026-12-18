@@ -56,7 +56,7 @@ def _attempt(ctx):
 
 
 def _find(ctx, lane, experiment):
-    require(lane in inv.LANES and experiment in ("build","baseline",*PAIRS), "unknown producer")
+    require(lane in inv.LANES and experiment in ("build","baseline","diagnostic",*PAIRS), "unknown producer")
     path,repo_id = _attempt(ctx)
     pages = _get(path+"/jobs?per_page=100", pages=True)
     jobs = {}
@@ -93,6 +93,7 @@ def _find(ctx, lane, experiment):
 
 def outcome(ctx, lane, experiment, outputs):
     """Failed jobs can have no upload, summary or inventory at all."""
+    require(experiment!="diagnostic","diagnostics require both artifact receipts")
     job,repo_id = _find(ctx,lane,experiment)
     if job is None:
         return dict(conclusion="missing")
@@ -103,7 +104,7 @@ def outcome(ctx, lane, experiment, outputs):
                      job,repo_id)
 
 
-def _artifact(ctx,lane,experiment,artifact,archive,job,repo_id):
+def _artifact_info(ctx,lane,experiment,artifact,archive,repo_id):
     require(type(artifact) is str and re.fullmatch("[1-9][0-9]*",artifact)
             and type(archive) is str and re.fullmatch("[0-9a-f]{64}",archive), "artifact identity")
     info = _get("artifacts/"+artifact)
@@ -115,7 +116,64 @@ def _artifact(ctx,lane,experiment,artifact,archive,job,repo_id):
             and run.get("head_sha")==ctx["head"] and run.get("head_branch")==inv.BRANCH
             and all(_positive(run.get(k)) and run[k]==repo_id for k in ("repository_id","head_repository_id")),
             "artifact metadata mismatch")
+    return info
+
+
+def _artifact(ctx,lane,experiment,artifact,archive,job,repo_id):
+    _artifact_info(ctx,lane,experiment,artifact,archive,repo_id)
     # The hosted-job policy supplies VM isolation. runner_id is an independent
     # allocation discriminator, not hardware attestation or a producer nonce.
     vm = digest(encode(["github.com","runner",job["runner_id"]]))
     return dict(job_id=str(job["id"]), vm=vm, conclusion=job["conclusion"])
+
+
+def _publication(ctx,lane,artifact,archive,repo_id):
+    info = _artifact_info(ctx,lane,"preflight",artifact,archive,repo_id)
+    return dict(id=info["id"],run=ctx["run"],attempt=ctx["attempt"],job=lane,name=info["name"],
+                head=ctx["head"],repository=ctx["repository"],sha256=archive)
+
+
+def published(ctx,lane,artifact,archive):
+    """Authenticate the separate preflight upload before launch."""
+    require(lane in inv.LANES,"unknown preflight lane")
+    _,repo_id = _attempt(ctx)
+    return _publication(ctx,lane,artifact,archive,repo_id)
+
+
+DIAGNOSTIC_STEPS = ("Run diagnostic controls and build", "Seal diagnostic preflight",
+                    "Publish diagnostic preflight", "Retrieve diagnostic preflight",
+                    "Run diagnostic observers", "Publish diagnostic results")
+
+
+class Unavailable(ValueError):
+    """A producer without a successful completion may have no outputs at all."""
+    def __init__(self, job):
+        self.conclusion = "missing" if job is None else job.get("conclusion") or "incomplete"
+        self.job_id = None if job is None else job["id"]
+        super().__init__("diagnostic producer "+self.conclusion)
+
+
+def diagnostic_job(ctx,lane):
+    """Read the outcome before interpreting potentially missing step outputs."""
+    job,repo_id = _find(ctx,lane,"diagnostic")
+    if job is None or job.get("conclusion")!="success":
+        raise Unavailable(job)
+    return job,repo_id
+
+
+def diagnostic_uploads(ctx,lane,job,repo_id,preflight,results):
+    """Bind both immutable uploads to this producer's ordered steps."""
+    steps = job.get("steps",[])
+    order = []
+    for name in DIAGNOSTIC_STEPS:
+        matching = [s for s in steps if s.get("name")==name]
+        require(len(matching)==1 and matching[0].get("conclusion")=="success"
+                and _positive(matching[0].get("number")),"missing diagnostic step")
+        order.append(matching[0]["number"])
+    require(order==sorted(set(order)),"diagnostic publication order")
+    receipt = _publication(ctx,lane,preflight["id"],preflight["digest"],repo_id)
+    require(preflight["id"]!=results["id"],"reused diagnostic upload")
+    _artifact_info(ctx,lane,"diagnostic",results["id"],results["digest"],repo_id)
+    identity = dict(job_id=job["id"],runner_id=job["runner_id"],job=lane,context=ctx,
+                    artifact_id=receipt["id"],conclusion=job["conclusion"])
+    return receipt,identity

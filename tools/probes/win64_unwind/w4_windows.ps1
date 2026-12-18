@@ -1,6 +1,7 @@
 # Without a stage this collects standalone controls. Paired jobs require a policy and roster.
 param(
-    [ValidateSet('controls', 'build', 'stage', 'baseline', 'h0-p', 'p-g')][string]$Stage = 'controls',
+    [ValidateSet('controls', 'build', 'stage', 'baseline', 'h0-p', 'p-g',
+        'diagnostic-prepare', 'diagnostic-seal', 'diagnostic-observe')][string]$Stage = 'controls',
     [string]$Inventory, [string]$Policy, [string]$Roster, [string]$GateB, [string]$GateA, [string]$H1
 )
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,10 @@ foreach ($key in @('CL', '_CL_', 'LINK', '_LINK_', 'CC', 'CFLAGS', 'LDFLAGS',
     if (Test-Path "Env:$key") { Remove-Item -LiteralPath "Env:$key" }
 }
 Write-Host "Inventory image $env:ImageOS $env:ImageVersion"
+if ($Stage.StartsWith('diagnostic-')) {
+    python -I -B "$PSScriptRoot/w4c/diagnostic.py" ($Stage.Substring(11))
+    exit $LASTEXITCODE
+}
 if ($Stage -eq 'build') {
     python -I -B "$PSScriptRoot/w4c/commission.py" build (Join-Path $env:RUNNER_TEMP 'w4-build')
     exit $LASTEXITCODE
