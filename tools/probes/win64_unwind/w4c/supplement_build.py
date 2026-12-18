@@ -77,11 +77,19 @@ def check_products(folder):
 
 def verify(folder):
     """Reconstruct all proofs from bytes, including code outside the marker projection."""
-    import status_linked
     check_products(folder)
     reference,_ = supplement_inputs.load()
     pins = json.loads(controls.PINS.read_bytes())
     built = commission_observers.inspect(folder)
+    proofs = observer_proofs(folder,built,reference,pins)
+    check_products(folder)
+    return dict(products=PRODUCTS,commission=digest(encode(built)),modes=proofs,
+                runtime=runtime("marked",pins),executed=False,qualification_credit=False)
+
+
+def observer_proofs(folder, built, reference, pins):
+    """Shared structural proofs. Each campaign separately pins its complete product set."""
+    import status_linked
     numerical_status.source()
     require(digest(encode(reference["status_images"]))==reference["status_set"] and
             built["status_source"]==reference["status_source"] and
@@ -102,9 +110,7 @@ def verify(folder):
         proofs[mode] = dict(imports=dependencies,
             wrappers=path_wrappers.verify(folder/"paths"/mode,entry),
             status=status_linked.verify(_location(folder,mode,"status"),mode,built["status_sites"][mode]))
-    check_products(folder)
-    return dict(products=PRODUCTS,commission=digest(encode(built)),modes=proofs,
-                runtime=runtime("marked",pins),executed=False,qualification_credit=False)
+    return proofs
 
 
 def _files(reference, mode, role, pins):
@@ -128,6 +134,10 @@ def check_stage(root, reference, pins):
 
 def stage(folder, root, distribution, reference, pins):
     check_products(folder)
+    stage_observers(folder,root,distribution,reference,pins)
+
+
+def stage_observers(folder, root, distribution, reference, pins):
     root.mkdir()
     for mode in controls.MODES:
         for role,exe in FILES.items():

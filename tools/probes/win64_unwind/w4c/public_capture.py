@@ -58,13 +58,15 @@ def _grade(receipt, stdout, *, command, packet, spec, table, cases, challenge, c
     return row
 
 
-def _seal(out, layout, prepared):
+def _seal(out, layout, prepared, challenge=None):
     path = out/"prelaunch.json"
     if prepared is not None:
-        path.write_bytes(encode(dict(layout=layout, root=str(prepared), nonce=os.urandom(32).hex())))
+        nonce = os.urandom(32).hex() if challenge is None else challenge
+        path.write_bytes(encode(dict(layout=layout, root=str(prepared), nonce=nonce)))
     raw = path.read_bytes()
     record = decode(raw)
     require(set(record) == {"layout","root","nonce"} and record["layout"] == layout
+            and (challenge is None or record["nonce"] == challenge)
             and re.fullmatch("[a-f0-9]{64}",record["nonce"]), "public prelaunch seal")
     root = PureWindowsPath(record["root"])
     require(root.is_absolute() and str(root) == record["root"] and ".." not in root.parts,
@@ -85,12 +87,13 @@ def _matches(exe,image):
     return exe.is_file() and not exe.is_symlink() and digest(exe.read_bytes()) == image
 
 
-def execute(out, layout, assignment, table, cpu, cases, stream, *, prepared=None, diagnostics=None):
+def execute(out, layout, assignment, table, cpu, cases, stream, *, prepared=None, diagnostics=None,
+            challenge=None, pids=None):
     capture = prepared is not None
     require(digest(stream) == assignment["stdin"] and digest(encode(assignment)) == layout["assignment"],
             "public input stream")
-    seal, root = _seal(out, layout, prepared)
-    processes, rows = {}, {}
+    seal, root = _seal(out, layout, prepared, challenge)
+    processes, rows = {} if pids is None else pids, {}
     for mode, plan in assignment["modes"].items():
         folder = out/mode
         if capture:

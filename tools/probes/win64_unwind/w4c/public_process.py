@@ -288,7 +288,7 @@ def _admit(root, assignment, approved, *, prepared=False):
     return layout
 
 
-def collect(out, gate_b, inventory, approved=None):
+def collect(out, gate_b, inventory, approved=None, *, diagnostics=None, challenge=None, pids=None):
     """Capture only after approval of this assignment and these exact seven images."""
     from public_capture import execute
     assignment, table = _assignment(gate_b, inventory)
@@ -302,16 +302,17 @@ def collect(out, gate_b, inventory, approved=None):
         (out/"layouts"/mode).mkdir(parents=True)
         shutil.copyfile(prepared/mode/EXE, out/"layouts"/mode/EXE)
     layout = _admit(out/"layouts", assignment, approved)
-    result = execute(out, layout, assignment, table, inventory["cpu"], _cases(), _input(), prepared=prepared)
+    result = execute(out, layout, assignment, table, inventory["cpu"], _cases(), _input(),
+                     prepared=prepared, diagnostics=diagnostics, challenge=challenge, pids=pids)
     _admit(prepared, assignment, approved, prepared=True)
     _admit(out/"layouts", assignment, approved)
     return result
 
 
-def replay(out, gate_b, inventory, approved=None, *, diagnostics=None):
+def replay(out, gate_b, inventory, approved=None, *, diagnostics=None, challenge=None, pids=None):
     """Reconstruct the frozen schedule and grade every archived process without native execution."""
     from public_capture import execute
     assignment, table = _assignment(gate_b, inventory)
     layout = _admit(out/"layouts", assignment, approved)
     return execute(out, layout, assignment, table, inventory["cpu"], _cases(), _input(),
-                   diagnostics=diagnostics)
+                   diagnostics=diagnostics, challenge=challenge, pids=pids)

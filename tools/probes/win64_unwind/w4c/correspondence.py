@@ -248,10 +248,11 @@ def _compare(original, proof, image, mode, role, startup=None):
                 sites=digest(encode(checked)), entries=entries, tables=tables)
 
 
-def verify(root):
-    """Compare one already admitted, replayed lane (directory or open ZIP)."""
+def verify(root, *, plan=None, products=""):
+    """Compare an authenticated lane or its prelaunch builds against sealed predictions."""
     read = root.read if isinstance(root,ZipFile) else lambda key:(root/key).read_bytes()
-    plan = decode(read("preflight.json"))
+    if plan is None:
+        plan = decode(read("preflight.json"))
     images = {}
     with TemporaryDirectory(prefix="w4-pe-") as tmp:
         def load(name, expected):
@@ -273,6 +274,7 @@ def verify(root):
             startup,receipt = pair["startup"]
             images[mode] = {"startup":_compare(ordinary,proof,startup,mode,"startup",receipt)}
             for role,label in (("public","public_images"),("values","value_images")):
-                image = load(f"{role}/layouts/{mode}/public.exe",plan[label][mode])
+                folder = f"{products}/{role}" if products else f"{role}/layouts"
+                image = load(f"{folder}/{mode}/public.exe",plan[label][mode])
                 images[mode][role] = _compare(ordinary,proof,image,mode,role)
     return dict(images=images,qualification_credit=False,complete=False)

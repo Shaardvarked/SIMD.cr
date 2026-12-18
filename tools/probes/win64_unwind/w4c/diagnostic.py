@@ -1,4 +1,4 @@
-"""Workflow boundary for the bounded W4 diagnostic. No approval or native credit."""
+"""Shared hosted transport. Each campaign owns admission, observation and comparison."""
 import argparse
 import json
 import os
@@ -7,6 +7,8 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import ModuleType
+from typing import NamedTuple
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import controls
@@ -21,6 +23,17 @@ import supplement_compare
 
 CONTROL_KEYS = ("assignment","direct_plan","controls_listing")
 RECEIPT_KEYS = ("listing","summary","preflight","challenge")
+
+
+class Protocol(NamedTuple):
+    name: str
+    admission: ModuleType
+    campaign: ModuleType
+    comparison: ModuleType
+    status: str
+
+
+DIAGNOSTIC = Protocol("diagnostic",admission,campaign,supplement_compare,"held")
 
 
 def _outputs(values):
@@ -53,18 +66,18 @@ def _download(folder, name, upload):
     return path
 
 
-def _registration(context, job, stage, temp):
+def _registration(context, job, stage, temp, protocol=DIAGNOSTIC):
     linux = stage in ("register","replay")
     expected = ("prepare",) if stage=="register" else ("aggregate",) if linux else inv.LANES
     require(job in expected and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
             and os.environ["RUNNER_OS"]==("Linux" if linux else "Windows")
-            and os.environ["RUNNER_ARCH"]=="X64","wrong diagnostic job")
+            and os.environ["RUNNER_ARCH"]=="X64","wrong "+protocol.name+" job")
     if stage in ("prepare","seal","observe"):
         require(not any(os.environ.get(key) for key in ("GH_TOKEN","GITHUB_TOKEN")),
-                "unexpected API credentials in native diagnostic step")
-    registered = admission.registration(context)
-    admission.check_approval(registered,context)
-    facts = dict(experiment="diagnostic",policy_sha256=seal(registered["policy"]),
+                "unexpected API credentials in native step")
+    registered = protocol.admission.registration(context)
+    protocol.admission.check_approval(registered,context)
+    facts = dict(experiment=protocol.name,policy_sha256=seal(registered["policy"]),
                  roster_sha256=seal(registered["roster"]))
     if stage=="register":
         root = temp/"w4-registration"
@@ -74,7 +87,7 @@ def _registration(context, job, stage, temp):
         _outputs(facts)
     else:
         require(all(os.environ.get("W4_"+key.upper())==value for key,value in facts.items()),
-                "changed external diagnostic registration")
+                "changed external campaign registration")
     return registered
 
 
@@ -82,7 +95,7 @@ def _inputs():
     return {key:_sha(os.environ["W4_"+key.upper()]) for key in CONTROL_KEYS}
 
 
-def _published(root, temp, context, lane):
+def _published(root, temp, context, lane, protocol=DIAGNOSTIC):
     """Credentialed retrieval has its own step and never invokes any observer."""
     upload = _upload(os.environ["W4_PREFLIGHT_ID"],os.environ["W4_PREFLIGHT_DIGEST"])
     meta = gate_jobs.published(context,lane,upload["id"],upload["digest"])
@@ -91,46 +104,57 @@ def _published(root, temp, context, lane):
     archive = _download(private,"preflight",upload)
     raw = (root/"preflight.json").read_bytes()
     require(inv.digest(raw)==_sha(os.environ["W4_SEALED"]),"changed preflight before download")
-    challenge = admission.publication(archive,meta,decode(raw))
+    challenge = protocol.admission.publication(archive,meta,decode(raw))
     save(private/"metadata.json",encode(meta),False)
     _outputs(dict(published=challenge))
 
 
-def _observe(root, temp, registered, lane):
+def _observe(root, temp, registered, lane, protocol=DIAGNOSTIC):
     private = temp/"w4-publication"
     archive = private/"preflight.zip"
     meta = decode((private/"metadata.json").read_bytes())
     raw = (root/"preflight.json").read_bytes()
     require(inv.digest(raw)==_sha(os.environ["W4_SEALED"]) and
-            admission.publication(archive,meta,decode(raw))==_sha(os.environ["W4_PUBLISHED"]),
+            protocol.admission.publication(archive,meta,decode(raw))==_sha(os.environ["W4_PUBLISHED"]),
             "publication changed before observation")
-    receipt = campaign.collect(root,registered,lane,archive,meta,_inputs())
+    receipt = protocol.campaign.collect(root,registered,lane,archive,meta,_inputs())
     require(receipt["preflight"]==os.environ["W4_SEALED"]
             and receipt["challenge"]==os.environ["W4_PUBLISHED"],"wrong collection commitment")
     _outputs(receipt)
 
 
-def _producer(context, registered, lane, entry, folder):
+def _producer(context, registered, lane, entry, folder, protocol=DIAGNOSTIC):
     """Preserve the job result even when there are no successful step outputs."""
-    source,repo_id = gate_jobs.diagnostic_job(context,lane)
+    name = protocol.name
+    entry["stage"] = "producer identity"
+    source,repo_id = gate_jobs.diagnostic_job(context,lane,name)
     entry.update(provider=source["conclusion"],job_id=source["id"])
     require(entry["result"]=="success","job result disagrees with provider")
+    entry["stage"] = "upload identity"
     outputs = json.loads(os.environ.get(lane.upper()) or "{}")
     require(type(outputs) is dict,"invalid producer outputs")
+    if name=="entry":
+        valid = {"entry_"+key for key in CONTROL_KEYS+RECEIPT_KEYS}
+        valid.update(("entry_id","entry_digest","preflight_id","preflight_digest","sealed","published"))
+        require(all(k in valid or v in (None,"") for k,v in outputs.items()),"mixed producer outputs")
     before = _upload(outputs.get("preflight_id"),outputs.get("preflight_digest"))
-    result = _upload(outputs.get("diagnostic_id"),outputs.get("diagnostic_digest"))
+    result = _upload(outputs.get(name+"_id"),outputs.get(name+"_digest"))
     entry.update(uploads=dict(preflight=before,results=result))
-    meta,job = gate_jobs.diagnostic_uploads(context,lane,source,repo_id,before,result)
+    meta,job = gate_jobs.diagnostic_uploads(context,lane,source,repo_id,before,result,name)
     entry["identity"] = job
-    earlier = {k:_sha(outputs.get("diagnostic_"+k)) for k in CONTROL_KEYS}
-    producer = {k:_sha(outputs.get("diagnostic_"+k)) for k in RECEIPT_KEYS}
+    entry["stage"] = "pre-observation commitments"
+    earlier = {k:_sha(outputs.get(name+"_"+k)) for k in CONTROL_KEYS}
+    producer = {k:_sha(outputs.get(name+"_"+k)) for k in RECEIPT_KEYS}
     require(producer["preflight"]==outputs.get("sealed") and producer["challenge"]==outputs.get("published"),
             "producer changed the independent commitments")
     entry.update(controls=earlier,receipt=producer)
+    entry["stage"] = "archive download"
     preflight = _download(folder,"preflight",before)
     archive = _download(folder,"results",result)
-    replay = campaign.replay_lane(folder/"checked",registered,context,lane,preflight,meta,
-                                  archive,result["digest"],producer,earlier)
+    entry["stage"] = "archive replay"
+    replay = protocol.campaign.replay_lane(folder/"checked",registered,context,lane,preflight,meta,
+                                           archive,result["digest"],producer,earlier)
+    del entry["stage"]
     entry["replayed"] = True
     return job,replay
 
@@ -142,66 +166,90 @@ def _ledger(root, data):
     pending.replace(path)
 
 
-def replay(root, registered, context):
-    """Reconstruct each producer independently, including when its peer failed."""
-    root.mkdir()
+def _pending(protocol, context):
     lanes = {lane:dict(result=os.environ.get(lane.upper()+"_RESULT","missing"),
                        provider="unverified",replayed=False) for lane in inv.LANES}
-    ledger = dict(schema="w4-diagnostic-ledger-1",context=context,registration=seal(registered),
-                  producers=lanes,status="incomplete",qualification_credit=False)
+    return dict(schema=f"w4-{protocol.name}-ledger-1",context=context,registration=None,
+                producers=lanes,status="incomplete",qualification_credit=False)
+
+
+def replay(root, registered, context, protocol=DIAGNOSTIC):
+    """Reconstruct each producer independently, including when its peer failed."""
+    root.mkdir()
+    name = protocol.name
+    ledger = _pending(protocol,context)
+    ledger["registration"] = seal(registered)
+    lanes = ledger["producers"]
     _ledger(root,ledger)
     jobs,replays,errors = {},{},[]
     for lane,row in lanes.items():
         try:
-            with TemporaryDirectory(prefix="w4-diagnostic-") as scratch:
-                job,replayed = _producer(context,registered,lane,row,Path(scratch))
+            with TemporaryDirectory(prefix=f"w4-{name}-") as scratch:
+                job,replayed = _producer(context,registered,lane,row,Path(scratch),protocol)
                 jobs[lane],replays[lane] = job,replayed
         except Exception as error:
             if isinstance(error,gate_jobs.Unavailable):
                 row.update(provider=error.conclusion,job_id=error.job_id)
             row["error"] = type(error).__name__
-            error.add_note("diagnostic lane "+lane)
+            phase = row.setdefault("stage","replay workspace")
+            error.add_note(f"{name} lane {lane} during {phase}")
             errors.append(error)
         finally:
             _ledger(root,ledger)
     if errors:
-        raise ExceptionGroup("incomplete Windows diagnostic",errors)
+        raise ExceptionGroup("incomplete Windows "+name,errors)
     try:
-        result = supplement_compare.compare(registered,replays,jobs)
-        require(result["status"]=="held" and result["qualification_credit"] is False,
-                "diagnostic qualification is prohibited")
+        if name=="entry":
+            # still replay a valid peer even if the readers or another producer failed
+            require(os.environ.get("W4_READERS")=="success","Linux reader prerequisite failed")
+            for key in ("job_id","runner_id"):
+                require(len({j[key] for j in jobs.values()})==len(inv.LANES),"reused "+key)
+            uploads = {j[k] for j in jobs.values() for k in ("artifact_id","result_id")}
+            require(len(uploads)==2*len(inv.LANES),"reused producer upload")
+        result = protocol.comparison.compare(registered,replays,jobs)
+        require(result["status"]==protocol.status and result["qualification_credit"] is False,
+                "automatic qualification is prohibited")
     except Exception as error:
         ledger["comparison_error"] = type(error).__name__
         _ledger(root,ledger)
         raise
-    ledger.update(status="held",comparison=save(root/"comparison.json",encode(result),False))
+    ledger.update(status=protocol.status,comparison=save(root/"comparison.json",encode(result),False))
     _ledger(root,ledger)
-    print("Both diagnostic producers replayed. Gate C remains open.",ledger["comparison"])
-    return 3
+    print(f"Both {name} producers replayed. Gate C remains open.",ledger["comparison"])
+    return 3 if protocol.status=="held" else 0
 
 
-def main():
+def main(protocol=DIAGNOSTIC):
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     parser.add_argument("stage",choices=("register","prepare","seal","fetch","observe","replay"))
     stage = parser.parse_args().stage
-    context = inv.actions_context()
-    job = os.environ["GITHUB_JOB"]
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-    registered = _registration(context,job,stage,temp)
-    dest = temp/"w4-diagnostic"
+    review = temp/f"w4-{protocol.name}-review"
+    context = None
+    try:
+        context = inv.actions_context()
+        job = os.environ["GITHUB_JOB"]
+        registered = _registration(context,job,stage,temp,protocol)
+    except Exception as error:
+        if stage=="replay":
+            # Preserve reported outcomes even when no registration can be trusted.
+            review.mkdir()
+            _ledger(review,dict(_pending(protocol,context),registration_error=type(error).__name__))
+        raise
+    dest = temp/f"w4-{protocol.name}"
     if stage=="prepare":
-        inventory = temp/"w4-diagnostic-inventory"
+        inventory = temp/f"w4-{protocol.name}-inventory"
         inv.collect(inventory)
-        campaign.prepare(dest,registered,inventory,job)
+        protocol.campaign.prepare(dest,registered,inventory,job)
     elif stage=="seal":
-        path = campaign.seal(dest,registered,job,_inputs())
+        path = protocol.campaign.seal(dest,registered,job,_inputs())
         _outputs(dict(sealed=controls.sha(path)))
     elif stage=="fetch":
-        _published(dest,temp,context,job)
+        _published(dest,temp,context,job,protocol)
     elif stage=="observe":
-        _observe(dest,temp,registered,job)
+        _observe(dest,temp,registered,job,protocol)
     elif stage=="replay":
-        return replay(temp/"w4-diagnostic-review",registered,context)
+        return replay(review,registered,context,protocol)
 
 
 if __name__=="__main__":

@@ -1,9 +1,9 @@
-"""Typed W4N2 request writer and grader. No process launch or qualification credit.
+"""Typed W4N2 and W4N3 request writer and grader. No process launch or qualification credit.
 
 The supervisor owns the child, its image, PID and creation time. Pass the
 result of token() as W4_NUMERIC_LAUNCH and use the same independent launch
 challenge when grading. The W4N2 observer reports values and MXCSR controls.
-Exception flags and path witnesses belong to separate observers.
+Only W4N3 establishes pre-trace status. Neither proves internal path execution.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -67,8 +67,8 @@ def _requests(catalog, plan, batch):
     require(ordinal == b["count"], "numerical request count")
 
 
-def write(stream, catalog, plan, batch):
-    stream.write(b"W4N2"+pack("<I",plan["batches"][batch]["count"]))
+def write(stream, catalog, plan, batch, *, pre_trace=False):
+    stream.write((b"W4N3" if pre_trace else b"W4N2")+pack("<I",plan["batches"][batch]["count"]))
     for _,_,query,_,_ in _requests(catalog,plan,batch):
         stream.write(query)
 
@@ -121,10 +121,13 @@ def _read_w4n2(stream, row, query, route, want, paired, *, flags, status):
 
 
 def grade(stream, catalog, plan, batch, *, launch, pid, created, exit_status, stderr, paired=None,
-          diagnostics=None):
+          diagnostics=None, pre_trace=False):
     """Optional paired input contains previously graded result bytes in exact call order."""
     require(type(exit_status) is int and exit_status == 0 and stderr == b"", "numerical process failure")
     header = _header(plan,batch,launch,pid,created)
+    if pre_trace:
+        header = b"W4N3"+header[4:]
+    read = _read if pre_trace else _read_w4n2
     require(stream.readline(len(header)+1) in (header,header[:-1]+b"\r\n"), "numerical header")
     reports = {}
     active = plan["batches"][batch]["active"]
@@ -145,7 +148,7 @@ def grade(stream, catalog, plan, batch, *, launch, pid, created, exit_status, st
                 mask = numerical_flags.F16C_AVX2
                 delegation = "avx2_f16c" if active & mask == mask else "integer"
             flags = numerical_flags.expected(row,suffix,active,query)
-            data,word = _read_w4n2(stream,row,query,route,want,paired,flags=flags,status=status)
+            data,word = read(stream,row,query,route,want,paired,flags=flags,status=status)
             # Ordinals have already been checked. Other eligible streams can
             # shift the first ordinal on a different host.
             operands.update(query[4:])

@@ -89,7 +89,9 @@ def launch(exe, root, child, token, packet, args, variable, timeout):
 
 
 def read(folder):
-    require({p.name for p in folder.iterdir()} == {"process.json","stream.gz"}, "observer files")
+    require(folder.is_dir() and not folder.is_symlink() and
+            {p.name for p in folder.iterdir()} == {"process.json","stream.gz"} and
+            all(p.is_file() and not p.is_symlink() for p in folder.iterdir()), "observer files")
     path = folder/"stream.gz"
     require(path.stat().st_size <= LIMIT, "oversize response")
     reader = zlib.decompressobj(31)
@@ -123,8 +125,12 @@ def grade(child,token,record,raw,proof,detail,*,host_mask=None):
     return dict(runtime=digest(encode(live)),**abi.grade(data[n:-n],*detail,host_mask=host_mask))
 
 
-def _launches(path,programs,preflight,collect):
-    if collect:
+def _launches(path,programs,preflight,collect,challenge=None):
+    if challenge is not None:
+        require(re.fullmatch("[0-9a-f]{64}",challenge), "invalid published launch challenge")
+        challenges = {m:[digest(encode([challenge,preflight,m,j])) for j in range(len(group))]
+                      for m,group in programs.items()}
+    elif collect:
         challenges = {m:[secrets.token_hex(32) for _ in group] for m,group in programs.items()}
     else:
         challenges = decode(path.read_bytes())["challenges"]
@@ -135,21 +141,22 @@ def _launches(path,programs,preflight,collect):
         "launch challenge inventory")
     serialized = encode(dict(preflight=preflight,programs=programs,challenges=challenges))
     seal = save(path,serialized,not collect)
-    if collect:
+    if collect and challenge is None:
         with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as f:
             print("baseline_launches="+seal,file=f)
     return seal,challenges
 
 
 def observe(out, prepared, plan, gate_b, scopes, assignment, *, host_mask, runtime=None, layouts=None,
-            diagnostics=None):
+            diagnostics=None, challenge=None, pids=None):
     """The native caller supplies only the private runtime of this job's fresh build."""
     collect = runtime is not None
     programs = plan["programs"]
     if collect:
         out.mkdir()
-    seal,challenges = _launches(out/"launches.json",programs,digest(encode(plan)),collect)
-    last, results = {}, {}
+    require(out.is_dir() and not out.is_symlink(), "observer directory")
+    seal,challenges = _launches(out/"launches.json",programs,digest(encode(plan)),collect,challenge)
+    last, results = {} if pids is None else pids, {}
     def check_runtime():
         if collect:
             for name,sha in plan["public"]["runtime"].items():
@@ -162,7 +169,9 @@ def observe(out, prepared, plan, gate_b, scopes, assignment, *, host_mask, runti
         if collect:
             folder.mkdir()
             exe = runtime/(mode+".exe")
+            require(not exe.exists() and not exe.is_symlink(), "unexpected runtime member")
             shutil.copyfile(layouts/"startup"/mode/"probe.exe",exe)
+        require(folder.is_dir() and not folder.is_symlink(), "observer mode directory")
         actual = program(prepared/mode,mode,row,gate_b,scopes[mode],assignment)
         summary = Counter()
         for (child,packet,proof,detail), expected, nonce in zip(
@@ -186,6 +195,10 @@ def observe(out, prepared, plan, gate_b, scopes, assignment, *, host_mask, runti
                 summary.update(checked)
         require({p.name for p in folder.iterdir()} == {d["key"] for d in programs[mode]},
                 "observer membership")
+        if collect and challenge is not None:
+            require(not exe.is_symlink() and digest(exe.read_bytes()) == row["image"],
+                    "startup runtime changed during entry")
+            exe.unlink()
         check_runtime()
         results[mode] = dict(summary)
     require({p.name for p in out.iterdir()} == set(programs)|{"launches.json"} and

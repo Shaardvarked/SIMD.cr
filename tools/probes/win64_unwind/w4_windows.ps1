@@ -1,12 +1,16 @@
 # Without a stage this collects standalone controls. Paired jobs require a policy and roster.
 param(
     [ValidateSet('controls', 'build', 'stage', 'baseline', 'h0-p', 'p-g',
+        'entry-prepare', 'entry-seal', 'entry-observe',
         'diagnostic-prepare', 'diagnostic-seal', 'diagnostic-observe')][string]$Stage = 'controls',
     [string]$Inventory, [string]$Policy, [string]$Roster, [string]$GateB, [string]$GateA, [string]$H1
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows -or $env:RUNNER_ARCH -ne 'X64') { throw 'Windows x64 required' }
+if (($env:W4_EXPERIMENT -eq 'entry') -ne $Stage.StartsWith('entry-')) {
+    throw 'Entry experiment and stage must match'
+}
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $installations = & $vswhere -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json |
     ConvertFrom-Json
@@ -21,6 +25,10 @@ foreach ($key in @('CL', '_CL_', 'LINK', '_LINK_', 'CC', 'CFLAGS', 'LDFLAGS',
     if (Test-Path "Env:$key") { Remove-Item -LiteralPath "Env:$key" }
 }
 Write-Host "Inventory image $env:ImageOS $env:ImageVersion"
+if ($Stage.StartsWith('entry-')) {
+    python -I -B "$PSScriptRoot/w4c/entry_adapter.py" ($Stage.Substring(6))
+    exit $LASTEXITCODE
+}
 if ($Stage.StartsWith('diagnostic-')) {
     python -I -B "$PSScriptRoot/w4c/diagnostic.py" ($Stage.Substring(11))
     exit $LASTEXITCODE

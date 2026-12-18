@@ -136,6 +136,25 @@ def _obligation(catalog, mode, row, trace, witness):
     return _seal(key),v
 
 
+def entry_streams(catalog, *, controls=False):
+    """Project the original wire order to R9 targets and any scheduled VDP controls."""
+    from path_plan import PILOTS, SIBLING
+    targets = (*PILOTS,SIBLING)
+    return {ident:row for ident,row in catalog["streams"].items()
+            if row["target"] in targets or (controls and row["kind"] == "vdp")}
+
+
+def subset(catalog, scope, mode):
+    assigned = {uid:v for uid,v in scope.items() if v["source"] == CALLS}
+    controls = any(v["key"][6] == "control" for v in assigned.values())
+    streams = entry_streams(catalog,controls=controls)
+    expected = dict(_obligation(catalog,mode,row,trace,False)
+                    for row in streams.values() for trace in (False,True))
+    require(len(expected) == 2*len(streams) == (82 if controls else 80)
+            and encode(assigned) == encode(expected), "wrong entry numerical scope")
+    return dict(catalog,streams=streams)
+
+
 def plan(catalog, scope, proof, assignment):
     mode = proof["mode"]
     subject = digest(encode(assignment))

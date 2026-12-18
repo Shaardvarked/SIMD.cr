@@ -1,4 +1,4 @@
-"""H1 field-level tables for already authenticated, successfully replayed jobs.
+"""H1 field-level tables from supervised observations and archived replay.
 
 Only the startup image receives OS queries. Keep addresses in the CSV, but
 compare observations across VMs using source identities and relative offsets.
@@ -49,21 +49,24 @@ def vectors(proof, seal, response):
     require(not samples, "unmapped recovery result")
 
 
-def write(out,root,job,scopes,values):
-    """Publish only after replay. Include every clean body and each wrong state."""
+def write(out,root,job,scopes,values,*,preflight=None,observations=None,replay=False,on_vector=None):
+    """Write or verify the table of every clean body and each wrong state."""
     baseline, failures = StringIO(), StringIO()
     summary, detail = (csv.writer(stream,lineterminator="\n") for stream in (baseline,failures))
     identity = "run attempt lane mode startup_sha256 seal symbol body_key start_rva".split()
     summary.writerow(identity+"cases late_cleanups wrong_pcs wrong_states status observed_sha256".split())
     detail.writerow(identity+"case_index pc_rva offset bytes kind state parent outgoing expected seed_a seed_b fields".split())
-    preflight = decode((root/"preflight.json").read_bytes())
+    if preflight is None:
+        preflight = decode((root/"preflight.json").read_bytes())
+    if observations is None:
+        observations = root/"observations"
     require(preflight["images"]["modes"].keys() == scopes.keys(), "recovery mode set")
     for mode, scope in scopes.items():
         row = preflight["images"]["modes"][mode]
         raw = gzip.decompress((root/"sealed"/mode/"startup.json.gz").read_bytes())
         require(digest(raw) == row["predictions"]["startup"], "changed startup predictions")
         proof = decode(raw)
-        record, stream = baseline_observe.read(root/"observations"/mode/"recovery")
+        record, stream = baseline_observe.read(observations/mode/"recovery")
         require(digest(stream)==record["output"], "changed OS response")
         payload = stream[baseline_observe.IDENTITY.size:]
         groups = {v["key"][4]:uid for uid,v in scope.items() if v["key"][5:] == ["recovery","synthetic","cases"]}
@@ -71,6 +74,8 @@ def write(out,root,job,scopes,values):
         for name,body,observed,wrong in vectors(proof,row["seal"],payload):
             uid = groups[name]
             require(scope[uid]["count"] == len(body["cases"]), "recovery group length")
+            if on_vector is not None:
+                on_vector(mode,name,body,wrong)
             values[uid] = digest(encode([scope[uid]["expected"],observed]))
             base = body["linked"]["start"]
             ctx = job["context"]
@@ -83,5 +88,5 @@ def write(out,root,job,scopes,values):
             for index,pc,kind,sid,parent,extent,want,a,b in wrong:
                 detail.writerow(prefix+[index,hex(pc),hex(pc-base),code[pc],kind,sid,parent,extent,
                                         hex(want),hex(a),hex(b),_fields(want)])
-    return {name:save(out/name,stream.getvalue().encode(),False)
+    return {name:save(out/name,stream.getvalue().encode(),replay)
             for name,stream in (("w4-baseline.csv",baseline),("w4-failures.csv",failures))}

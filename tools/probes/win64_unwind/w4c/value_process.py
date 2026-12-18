@@ -31,9 +31,11 @@ def assignment_for(plan):
     return assignment, data
 
 
-def _program(root,plan,images,collect):
+def _program(root,plan,images,collect,challenge=None):
     path = root/"prelaunch.json"
-    nonce = secrets.token_hex(32) if collect else decode(path.read_bytes())["nonce"]
+    nonce = challenge
+    if nonce is None:
+        nonce = secrets.token_hex(32) if collect else decode(path.read_bytes())["nonce"]
     require(type(nonce) is str and len(nonce) == 64 and bytes.fromhex(nonce).hex() == nonce,
             "numerical nonce")
     seal = save(path,encode(dict(nonce=nonce,images=images,preflight=digest(encode(plan)))),not collect)
@@ -49,7 +51,7 @@ def prepare(folder,public_plan,record):
     return public.observer_layout(folder,assignment,prepared=True)
 
 
-def run(root,plan,gate_b,binding,*,prepared=None,diagnostics=None):
+def run(root,plan,gate_b,binding,*,prepared=None,diagnostics=None,challenge=None,pids=None,scopes=None):
     assignment,_ = assignment_for(plan)
     catalog = numerical_plan.load(gate_b)
     images = root/"layouts"
@@ -63,15 +65,21 @@ def run(root,plan,gate_b,binding,*,prepared=None,diagnostics=None):
             shutil.copyfile(prepared/mode/public.EXE,images/mode/public.EXE)
     require(public.observer_layout(prepared,assignment,prepared=collect) == binding and
             public.observer_layout(images,assignment,prepared=False) == binding, "unreviewed numerical images")
-    reports, parity, pids = {}, {}, {}
+    reports, parity = {}, {}
+    if pids is None:
+        pids = {}
     measured = {}
-    for mode,row,name,group,launch in _program(root,plan,binding,collect):
+    previous = None
+    for mode,row,name,group,launch in _program(root,plan,binding,collect,challenge):
+        if previous != mode:
+            inputs = catalog if scopes is None else numerical_plan.subset(catalog,scopes[mode],mode)
+            previous = mode
         key = mode+"-"+name.replace("/","-")
         folder = root/key
         token = wire.token(row,name,launch)
         if collect:
             packet = BytesIO()
-            wire.write(packet,catalog,row,name)
+            wire.write(packet,inputs,row,name)
             spec = dict(image=binding["images"][mode],mask=group["mask"],trace=group["trace"],key=key)
             supervisor.launch(prepared/mode/public.EXE,folder,spec,token,packet.getvalue(),
                               [],"W4_NUMERIC_LAUNCH",600)
@@ -79,7 +87,7 @@ def run(root,plan,gate_b,binding,*,prepared=None,diagnostics=None):
         pid,created = info["pid"],info["created"]
         require(encode(info)==encode(dict(token=token,pid=pid,created=created,status=0,
                                           output=digest(raw),error=digest(b""))), "value process")
-        grades = wire.grade(BytesIO(raw),catalog,row,name,launch=launch,pid=pid,created=created,
+        grades = wire.grade(BytesIO(raw),inputs,row,name,launch=launch,pid=pid,created=created,
                             exit_status=0,stderr=b"",diagnostics=measured)
         require(created > pids.get(pid,0), "reused value process")
         pids[pid] = created

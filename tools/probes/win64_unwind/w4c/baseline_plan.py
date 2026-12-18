@@ -94,8 +94,10 @@ def seal(out, root, layouts, h1, gate_b, scopes, assignment, replay=False):
     return dict(assignment=subject, layouts=digest(encode(layouts)), modes=modes)
 
 
-def preflight(folder, images, gate_b, scopes, assignment, record):
-    programs = baseline_observe.prepare(folder,images["modes"],gate_b,scopes,assignment)
+def preflight(folder, images, gate_b, scopes, assignment, record, *, targeted=False):
+    # ABI groups check every frozen ordinal even if the assignment selects only a subset.
+    abi_scopes = manifest(gate_b) if targeted else scopes
+    programs = baseline_observe.prepare(folder,images["modes"],gate_b,abi_scopes,assignment)
     public = public_process.plan(gate_b,record)
     catalog = numerical_plan.load(gate_b)
     validate(scopes,catalog["table"],record["cpu"])
@@ -105,7 +107,8 @@ def preflight(folder, images, gate_b, scopes, assignment, record):
     for mode in layout.MODES:
         raw = gzip.decompress((folder/mode/"startup.json.gz").read_bytes())
         require(digest(raw) == images["modes"][mode]["predictions"]["startup"], "numerical image")
-        numerical[mode] = numerical_plan.plan(catalog,scopes[mode],inv.decode(raw),assignment)
+        inputs = numerical_plan.subset(catalog,scopes[mode],mode) if targeted else catalog
+        numerical[mode] = numerical_plan.plan(inputs,scopes[mode],inv.decode(raw),assignment)
     return dict(images=images, programs=programs, public=public, numerical=numerical,
                 missing_fp16=assignment["missing_fp16"], qualification_credit=False)
 

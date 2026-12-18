@@ -91,7 +91,7 @@ def check_counts(expected, results):
             "guard control counts")
 
 
-def fixtures(dest, record, assignment, *, replay, direct_plan=None):
+def fixtures(dest, record, assignment, *, replay, direct_plan=None, guard_image=None):
     """Separate processes. Each verifier must reconstruct its own exact assignment."""
     import frames
     import direct
@@ -110,7 +110,11 @@ def fixtures(dest, record, assignment, *, replay, direct_plan=None):
         print("Verifying" if replay else "Running", name, flush=True)
         try:
             check = module.verify if replay else module.run
-            results[name] = check(folder, *args)
+            if module is guards and guard_image is not None:
+                require(not replay, "unexpected guard build on replay")
+                results[name] = check(folder, *args, expected_image=guard_image)
+            else:
+                results[name] = check(folder, *args)
             require(isinstance(results[name], dict) and results[name], "empty control group")
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             errors.append(error)
@@ -120,7 +124,7 @@ def fixtures(dest, record, assignment, *, replay, direct_plan=None):
     return results
 
 
-def collect(dest, inventory, *, runtime=None, strict_dir=None):
+def collect(dest, inventory, *, runtime=None, strict_dir=None, guard_image=None):
     from capture import build
     ctx = inv.actions_context()
     lane = os.environ["GITHUB_JOB"]
@@ -140,7 +144,8 @@ def collect(dest, inventory, *, runtime=None, strict_dir=None):
     print("Independent strict inventory passed", proof, flush=True)
     failures = []
     try:
-        groups = fixtures(dest, record, assignment, replay=False)
+        extra = {} if guard_image is None else {"guard_image":guard_image}
+        groups = fixtures(dest, record, assignment, replay=False, **extra)
         (dest / "fixtures.json").write_bytes(encode(groups))
     except (ExceptionGroup, ValueError) as error:
         failures.append(error)

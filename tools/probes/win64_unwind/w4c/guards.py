@@ -128,7 +128,7 @@ def _identity(cmd, binary, launches, cpu):
                 cpu=cpu,mask=None,trace=False,boundaries=list(BOUNDARIES))
 
 
-def run(root: Path, cpu: dict):
+def run(root: Path, cpu: dict, *, expected_image=None):
     require(sys.platform=="win32","guard controls require Windows")
     validate_cpu(cpu)
     root = root.resolve()
@@ -137,6 +137,8 @@ def run(root: Path, cpu: dict):
         image = Path(tmp)/BINARY
         cmd = _build(image,_sources())
         binary = digest(Image(image).data)
+        if expected_image is not None:
+            require(binary==expected_image, "uncommissioned guard image")
         launches = [os.urandom(32).hex() for _ in BOUNDARIES]
         manifest = _identity(cmd,binary,launches,cpu)
         (root/"manifest.json").write_bytes(encode(manifest))

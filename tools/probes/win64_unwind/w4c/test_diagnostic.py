@@ -94,6 +94,7 @@ class Workflow(unittest.TestCase):
             with self.subTest(lane=lane):
                 self.assertIn("needs: prepare",body)
                 self.assertIn("if: env.W4_EXPERIMENT != 'diagnostic'",body)
+                body = body.replace("${{ env.W4_EXPERIMENT }}","diagnostic")
                 sections = body.split("      - name: ")
                 steps = {s.splitlines()[0]:s for s in sections[1:]}
                 self.assertEqual([s.splitlines()[0] for s in sections[1:] if s.splitlines()[0] in
