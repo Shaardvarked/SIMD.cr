@@ -31,6 +31,21 @@ def pair(marked, *, extra=0, landing=0, constant=b"abcd", opcode=0x8b, literal=0
 
 
 class Wrappers(unittest.TestCase):
+    def test_address_only_crystal_string(self):
+        literal = pack("<III",1,22,22)+b"GetProcessTimes failed\0"
+        def project(left,right):
+            a,l = pair(False,opcode=0x8d,constant=left)
+            b,r = pair(True,opcode=0x8d,constant=right)
+            move = wrappers._Projection(a,b,dict(plain=l,companion=r))
+            return wrappers._project_code(a,b,move,{},{})
+        self.assertEqual(project(literal,literal)["string_addresses"],1)
+        for index in (0,4,8,12,len(literal)-1):
+            other = bytearray(literal)
+            other[index] ^= 1
+            for left,right in ((literal,other),(other,literal)):
+                with self.subTest(index=index),self.assertRaisesRegex(ValueError,"observer string"):
+                    project(left,right)
+
     def test_relocated_callees_and_literal(self):
         def verify(**changes):
             a,l = pair(False)

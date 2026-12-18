@@ -1,4 +1,4 @@
-"""Commission W4N3 and paired path observers. No launches, runtime DLLs or measurement."""
+"""Build and check Windows observers without executing them or archiving DLLs."""
 import os
 from pathlib import Path
 import shutil
@@ -8,6 +8,7 @@ import iced_x86 as ix
 
 import capture
 import controls
+import guards
 from inventory import digest, encode, require
 import numerical_status
 import pair_sources
@@ -156,3 +157,30 @@ def inspect(out):
     require(len(set(images.values()))==len(images),"shared observer executable")
     return dict(observer_images=images,path_proofs=proofs,status_source=numerical_status.SHA,
                 status_sites=status,path_fixture=path_sites.SHA,process_times=times)
+
+
+def inspect_build(out):
+    """Build-only extension. Never change the approved diagnostic product set."""
+    report = inspect(out)
+    images, times = report["observer_images"], report["process_times"]
+    families = public_process.review_builds(out/"observers")
+    for family, key in (("public","public_images"), ("values","value_images")):
+        for mode in capture.MODES:
+            name = family+"/"+mode
+            image = Image(out/"observers"/family/mode/public_process.EXE)
+            images[name] = families[key][mode]
+            times[name] = process_times.verify(image)
+    folder = out/"guard"
+    guard = folder/guards.BINARY
+    require(folder.is_dir() and not folder.is_symlink() and set(folder.iterdir())=={guard}
+            and guard.is_file() and not guard.is_symlink(), "guard build members")
+    image = Image(guard)
+    images["guard/S1"] = digest(image.data)
+    times["guard/S1"] = process_times.verify(image)
+    require(len(set(images.values()))==len(images)==5*len(capture.MODES)+1
+            and images.keys()==times.keys(), "incomplete or shared observer set")
+    for name,site in times.items():
+        offsets = site["offsets"]
+        require(len(offsets)==4 and offsets==[offsets[0]+8*i for i in range(4)],
+                "unexpected FILETIME array "+name)
+    return report

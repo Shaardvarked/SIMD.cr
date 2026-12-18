@@ -50,22 +50,36 @@ def _compiler():
 
 
 def _command(compiler, image):
-    return [str(compiler),"build",SOURCE,"--release","--no-debug","-o",str(image)]
+    return [str(compiler),"build",SOURCE,"--release","--no-debug","--link-flags","/Brepro","-o",str(image)]
 
 
 def _build(image, sources):
     compiler = Path(shutil.which("crystal.exe")).resolve(strict=True)
     require(digest(compiler.read_bytes())==_compiler(),"unreviewed guard compiler")
     cmd = _command(compiler,image)
-    with TemporaryDirectory(prefix="w4-guards-") as tmp:
-        work = Path(tmp)
+    # The compiler embeds cache paths. Reuse the recipe, never a prior cache.
+    work = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)/"w4-guards"
+    work.mkdir()
+    try:
         for name,content in sources.items():
             path = work/name
             path.parent.mkdir(parents=True,exist_ok=True)
             path.write_bytes(content)
         env = dict(clean_env(),CRYSTAL_CACHE_DIR=str(work/"cache"))
         subprocess.run(cmd,cwd=work,env=env,check=True,timeout=600)
+    finally:
+        shutil.rmtree(work)
     return cmd
+
+
+def commission(root):
+    """Retain the guard image alone, without launching the fault controls."""
+    root.mkdir()
+    with TemporaryDirectory(prefix="w4-guard-runtime-") as tmp:
+        image = Path(tmp)/BINARY
+        _build(image,_sources())
+        _runtime(image)
+        shutil.copyfile(image,root/BINARY)
 
 
 def _launch(image, boundary, nonce):

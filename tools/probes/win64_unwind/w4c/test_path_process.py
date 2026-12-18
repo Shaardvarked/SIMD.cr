@@ -47,9 +47,10 @@ class Projection(unittest.TestCase):
                         self.assertEqual(phases.count("scalar"),15-8*generated)
                         if t.key not in seal["grid"]:
                             counts["frozen_generated"] += generated
-            self.assertEqual((counts["grid"],counts["frozen_generated"]),(952,8))
+            # Include n=8 narrowing, both masks and traces, across seven modes.
+            self.assertEqual((counts["grid"],counts["frozen_generated"]),(980,8))
             totals = counts["assigned"],counts["held"],counts["trials"]
-            self.assertEqual(totals,(260,175,1212) if d7==16 else (435,0,1821))
+            self.assertEqual(totals,(260,175,1240) if d7==16 else (435,0,1849))
             for path in ("fast","slow"):
                 self.assertEqual(counts[path]>0,d7!=16)
 

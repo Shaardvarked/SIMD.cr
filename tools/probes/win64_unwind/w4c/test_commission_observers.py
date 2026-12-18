@@ -109,12 +109,45 @@ class Projection(unittest.TestCase):
         msg = "[w4-build-only] [w4-observers]"
         self.assertTrue(commission.observer_campaign(msg))
         self.assertFalse(commission.observer_campaign("[w4-build-only]"))
-        for wrong in ("[w4-observers]",msg+" [w4-pair]",msg+" [W4-BASELINE]"):
+        for wrong in ("[w4-observers]",msg+" [w4-pair]",msg+" [W4-BASELINE]",msg+" [w4-diagnostic]"):
             with self.assertRaisesRegex(ValueError,"dedicated"):
                 commission.observer_campaign(wrong)
 
 
 class ObserverBuild(Campaign):
+    def test_extended_readback_checks_each_clock_and_isolates_guard(self):
+        roles = ("plain","companion","status")
+        hashes = {role+"/"+m:role+"-"+m for role in roles for m in build.capture.MODES}
+        def original(out):
+            return dict(observer_images=hashes.copy(),process_times=dict.fromkeys(hashes,dict(offsets=[0,8,16,24])))
+        extra = {family+"_images":{m:family+"-"+m for m in build.capture.MODES}
+                 for family in ("public","value")}
+        guard = self.root/"guard"
+        guard.mkdir()
+        (guard/"guards.exe").write_bytes(b"fixture")
+        with patch.object(build,"inspect",side_effect=original), \
+                patch.object(build.public_process,"review_builds",return_value=extra), \
+                patch.object(build,"Image") as image, patch.object(build.process_times,"verify") as check:
+            image.return_value.data = b"guard"
+            check.return_value = dict(offsets=[-8,0,8,16])
+            result = build.inspect_build(self.root)
+            self.assertEqual(set(result["process_times"]),set(result["observer_images"]))
+            self.assertEqual(len(result["observer_images"]),36)
+            self.assertEqual(check.call_count,15)
+            check.side_effect = ValueError("bad clock")
+            with self.assertRaisesRegex(ValueError,"bad clock"):
+                build.inspect_build(self.root)
+            check.side_effect = None
+            check.return_value = dict(offsets=[0,8,24,16])
+            with self.assertRaisesRegex(ValueError,"unexpected FILETIME array"):
+                build.inspect_build(self.root)
+            extra["value_images"]["M3"] = hashes["status/M3"]
+            with self.assertRaisesRegex(ValueError,"shared observer set"):
+                build.inspect_build(self.root)
+            (guard/"extra.dll").touch()
+            with self.assertRaisesRegex(ValueError,"guard build members"):
+                build.inspect_build(self.root)
+
     def test_approved_build_family_cannot_fall_through_on_failure(self):
         def inventory(out):
             out.mkdir()
@@ -134,9 +167,13 @@ class ObserverBuild(Campaign):
 
     def test_readback_requires_every_role_and_mode_on_both_allocations(self):
         reviews = {lane:dict(inventory=self.inventory(lane),status_source="a",path_fixture="b",
+                             products={"paths/S1/plain.map":"hash"},
                              observer_images={k:k for k in ("plain/S1","companion/S1","status/M2")})
                    for lane in ("first","repeat")}
         self.assertEqual(commission.compare(reviews),[])
+        rows = deepcopy(reviews)
+        rows["repeat"]["products"]["paths/S1/plain.map"] = "different"
+        self.assertEqual(commission.compare(rows),["products"])
         for field in reviews["first"]["observer_images"]:
             rows = deepcopy(reviews)
             rows["repeat"]["observer_images"][field] = "other"

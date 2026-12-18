@@ -20,7 +20,7 @@ class GuardReplay(unittest.TestCase):
         self.cpu = cpu.inventory("GenuineIntel",12,FULL.copy())
         self.image = r"D:\work\guards.exe"
         cmd = [r"C:\bin\crystal.exe","build","tools/probes/win64_unwind/w4c/guards.cr",
-               "--release","--no-debug","-o",self.image]
+               "--release","--no-debug","--link-flags","/Brepro","-o",self.image]
         self.launches = ["a"*64,"b"*64]
         fake = self.root/"guards.exe"
         fake.write_bytes(b"fixture")
@@ -46,6 +46,23 @@ class GuardReplay(unittest.TestCase):
         content += f"CALIBRATE\t{direction}\tread\t{address}"+eol
         return dict(command=[self.image,"--calibrate-"+direction],pid=pid,creation=creation,
                     exit=86,timeout=False,stdout=content.encode().hex(),stderr="")
+
+    def test_commission_checks_runtime_without_launch_or_publication_of_dlls(self):
+        def build(image,sources):
+            self.assertEqual(sources,g._sources())
+            image.write_bytes(b"guard-only")
+            (image.parent/"gc.dll").write_bytes(b"private")
+        with patch.object(g,"_build",side_effect=build), patch.object(g,"_runtime") as runtime, \
+                patch.object(g,"_launch",side_effect=AssertionError("guard execution")):
+            dest = self.root/"commission"
+            g.commission(dest)
+            runtime.assert_called_once()
+            self.assertEqual(list(dest.iterdir()),[dest/g.BINARY])
+            self.assertEqual((dest/g.BINARY).read_bytes(),b"guard-only")
+            runtime.side_effect = ValueError("runtime drift")
+            with self.assertRaisesRegex(ValueError,"runtime drift"):
+                g.commission(self.root/"other")
+            self.assertEqual(list((self.root/"other").iterdir()),[])
 
     def test_guard_runtime(self):
         image = self.root/"runtime"/g.BINARY

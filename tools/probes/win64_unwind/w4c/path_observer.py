@@ -57,7 +57,10 @@ def _sample(op,n):
         return pack(f"<{2*n}e",*a,*([1]*n)),pack("<f",sum(a))
     require(op in ("FP16.add","FP16.div"),"path arithmetic")
     if op=="FP16.add":
-        return pack("<e",1.)*(2*n),pack("<e",2.)*n
+        # Every sum is a distinct even integer, exact through n=1119.
+        a = [(-1)**i*(i+1) for i in range(n)]
+        b = [(-1)**i*(i+3) for i in range(n)]
+        return pack(f"<{2*n}e",*a,*b),pack(f"<{n}e",*(x+y for x,y in zip(a,b)))
     values = [4+4*(i%2) for i in range(n)]
     return pack(f"<{2*n}e",*values,*([2]*n)),pack(f"<{n}e",*(x/2 for x in values))
 
@@ -100,19 +103,37 @@ def plan(bound,catalog,scope,cpu):
     return rows,held
 
 
+def _narrow_grid(n):
+    # The first eight *remainder* lanes take the generated or delegated path.
+    # Label every other lane with an exact integer. Keep frozen trials separate.
+    start = n - n%16
+    values = [(-1)**i*(i+1) for i in range(n)]
+    data = pack(f"<{n}f",*values)
+    want = pack(f"<{n}e",*values)
+    # Above a tie, negative tie, subnormal, underflow tie, negative zero,
+    # both overflow signs and a signaling NaN. All eight half words differ.
+    edge = pack("<8I",0x3f801001,0xbf803000,0x33800000,0x33000000,
+                0x80000000,0x477ff000,0xc77ff000,0x7f800001)
+    result = pack("<8H",0x3c01,0xbc02,1,0,0x8000,0x7c00,0xfc00,0x7e00)
+    return (data[:4*start]+edge+data[4*(start+8):],
+            want[:2*start]+result+want[2*(start+8):])
+
+
 def pilot_grid(bound,catalog,cpu):
     """Supplement the fixed cases. These cases are never credited to existing IDs."""
     for trace in (False,True):
         for name,tier,mask,lengths in (
             (ROOTS[0],"Auto",None,(4,5,6,7)), (ROOTS[0],"Auto","avx2",(8,9)),
-            *((name,"AVX512",mask,(9,16,17,23,24,25,31,33,527))
-              for name in ROOTS[1:3] for mask in (None,"f16c")),
+            *((ROOTS[1],"AVX512",mask,(9,16,17,23,24,25,31,33,527)) for mask in (None,"f16c")),
+            *((ROOTS[2],"AVX512",mask,(8,9,16,17,23,24,25,31,33,527)) for mask in (None,"f16c")),
             *((name,"AVX2",mask,(7,8,9,63,64,65,72,73,80,81,88,89,129))
               for name,mask in ((ROOTS[3],None),(SIBLING,"fma")))):
             pair = features(cpu,mask)
             for n in lengths:
                 sample = None
-                if n==64:
+                if name=="fp16_from_f32_avx512" and n%16>=8:
+                    sample = _narrow_grid(n)
+                elif n==64:
                     stream = catalog["streams"][name+"/reduction/four-accumulators/64"]
                     (length,data,want), = vectors(catalog,stream)
                     require(length==64 and stream["mask"]==mask,"dot discriminator")

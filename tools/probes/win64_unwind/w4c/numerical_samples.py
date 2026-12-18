@@ -96,6 +96,13 @@ def _value(row, want, data):
 
 
 def _read(stream, row, query, route, want, paired, *, flags, status=None):
+    """A status observation always has an exact six-bit prediction."""
+    require(type(flags) is int and 0 <= flags < 64, "missing or invalid numerical sticky flags")
+    return _read_w4n2(stream,row,query,route,want,paired,flags=flags,status=status)
+
+
+def _read_w4n2(stream, row, query, route, want, paired, *, flags, status):
+    """Only the legacy value observer may have unmodelled exception flags."""
     require(stream.read(len(query)) == query, "numerical coordinates or operands")
     data = stream.read(STATUS.size)
     require(len(data) == STATUS.size, "short numerical status")
@@ -138,7 +145,7 @@ def grade(stream, catalog, plan, batch, *, launch, pid, created, exit_status, st
                 mask = numerical_flags.F16C_AVX2
                 delegation = "avx2_f16c" if active & mask == mask else "integer"
             flags = numerical_flags.expected(row,suffix,active,query)
-            data,word = _read(stream,row,query,route,want,paired,flags=flags,status=status)
+            data,word = _read_w4n2(stream,row,query,route,want,paired,flags=flags,status=status)
             # Ordinals have already been checked. Other eligible streams can
             # shift the first ordinal on a different host.
             operands.update(query[4:])

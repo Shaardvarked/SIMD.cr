@@ -4,6 +4,7 @@ Linux replay supplies the reviewed inventory.context() and the trusted outputs
 of the named workflow job. The artifact API identifies the run, not the job.
 The workflow must bind each artifact ID and archive digest to its producer.
 """
+from datetime import datetime, timedelta
 import json
 import re
 import subprocess
@@ -127,22 +128,33 @@ def _artifact(ctx,lane,experiment,artifact,archive,job,repo_id):
     return dict(job_id=str(job["id"]), vm=vm, conclusion=job["conclusion"])
 
 
+def _provider_time(record,key):
+    value = record.get(key)
+    utc = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z"
+    require(type(value) is str and re.fullmatch(utc,value),
+            "invalid provider timestamp "+key)
+    return datetime.fromisoformat(value)
+
+
 def _publication(ctx,lane,artifact,archive,repo_id):
     info = _artifact_info(ctx,lane,"preflight",artifact,archive,repo_id)
-    return dict(id=info["id"],run=ctx["run"],attempt=ctx["attempt"],job=lane,name=info["name"],
-                head=ctx["head"],repository=ctx["repository"],sha256=archive)
+    receipt = dict(id=info["id"],run=ctx["run"],attempt=ctx["attempt"],job=lane,name=info["name"],
+                   head=ctx["head"],repository=ctx["repository"],sha256=archive)
+    return receipt,_provider_time(info,"created_at")
 
 
 def published(ctx,lane,artifact,archive):
     """Authenticate the separate preflight upload before launch."""
     require(lane in inv.LANES,"unknown preflight lane")
     _,repo_id = _attempt(ctx)
-    return _publication(ctx,lane,artifact,archive,repo_id)
+    receipt,_ = _publication(ctx,lane,artifact,archive,repo_id)
+    return receipt
 
 
+_OBSERVE = "Run diagnostic observers"
 DIAGNOSTIC_STEPS = ("Run diagnostic controls and build", "Seal diagnostic preflight",
                     "Publish diagnostic preflight", "Retrieve diagnostic preflight",
-                    "Run diagnostic observers", "Publish diagnostic results")
+                    _OBSERVE, "Publish diagnostic results")
 
 
 class Unavailable(ValueError):
@@ -164,16 +176,25 @@ def diagnostic_job(ctx,lane):
 def diagnostic_uploads(ctx,lane,job,repo_id,preflight,results):
     """Bind both immutable uploads to this producer's ordered steps."""
     steps = job.get("steps",[])
-    order = []
+    phases = {}
     for name in DIAGNOSTIC_STEPS:
         matching = [s for s in steps if s.get("name")==name]
         require(len(matching)==1 and matching[0].get("conclusion")=="success"
                 and _positive(matching[0].get("number")),"missing diagnostic step")
-        order.append(matching[0]["number"])
+        phases[name] = matching[0]
+    order = [step["number"] for step in phases.values()]
     require(order==sorted(set(order)),"diagnostic publication order")
-    receipt = _publication(ctx,lane,preflight["id"],preflight["digest"],repo_id)
+    started = _provider_time(phases[_OBSERVE],"started_at")
+    finished = _provider_time(phases[_OBSERVE],"completed_at")
+    receipt,before = _publication(ctx,lane,preflight["id"],preflight["digest"],repo_id)
     require(preflight["id"]!=results["id"],"reused diagnostic upload")
-    _artifact_info(ctx,lane,"diagnostic",results["id"],results["digest"],repo_id)
+    result = _artifact_info(ctx,lane,"diagnostic",results["id"],results["digest"],repo_id)
+    after = _provider_time(result,"created_at")
+    # Upload IDs are not chronological. Allow one tick of rounding between
+    # artifact and step clocks, but no inversions within either source.
+    tick = timedelta(seconds=1)
+    require(started<=finished and before<=after and before-started<=tick and finished-after<=tick,
+            "diagnostic publication chronology")
     identity = dict(job_id=job["id"],runner_id=job["runner_id"],job=lane,context=ctx,
                     artifact_id=receipt["id"],conclusion=job["conclusion"])
     return receipt,identity

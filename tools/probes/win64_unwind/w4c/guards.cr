@@ -39,9 +39,14 @@ module GuardCalibration
   private def header
     raise "Unexpected mask or trace" if ENV["SIMD_DISABLE_FEATURES"]? || ENV["SIMD_TRACE_DISPATCH"]?
     launch = ENV["W4_PUBLIC_LAUNCH"]
-    if LibC.GetProcessTimes(LibC.GetCurrentProcess, out created, out finished, out kernel, out user) == 0
+    raise "unexpected FILETIME size" unless sizeof(LibC::FILETIME) == sizeof(UInt64)
+    times = uninitialized UInt64[4]
+    first = times.to_unsafe.as(LibC::FILETIME*)
+    # Int64 offsets use Crystal's pointer primitive even in unoptimized builds.
+    if LibC.GetProcessTimes(LibC.GetCurrentProcess, first, first + 1_i64, first + 2_i64, first + 3_i64) == 0
       raise "GetProcessTimes failed"
     end
+    created = first.value
     creation = (created.dwHighDateTime.to_u64 << 32) | created.dwLowDateTime.to_u64
     puts "W4GUARD1\t#{raw_cpu}\t-\tfalse\t#{Process.pid}\t#{creation}\twin32\t#{launch}"
   end

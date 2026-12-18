@@ -4,6 +4,7 @@ Prepare the source via build_observers, then bind plans to approved image
 digests. Requests include only operation coordinates and inputs. The extra
 rows never replace a frozen obligation or attest to internal path execution.
 """
+from collections import Counter
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -17,8 +18,9 @@ import numerical_samples as wire
 from public_observer import bits, select
 
 SOURCE = "tools/probes/win64_unwind/w4c/numeric_status.cr"
-SHA = "bd366482304310dc99c974521f6b3347b5dd683493e738a1c062d392bfd3d425"
-LENGTHS = (9,16,17,24,25,31,33,527)
+SHA = "57ce40650616f20059e675d24b138798fdaa6d788193649cc98d7b32b4addae3"
+LENGTHS = (8,9,16,17,24,25,31,33,527)
+MASKS = (None,"f16c","avx2")
 
 
 def source():
@@ -88,26 +90,40 @@ def _rows(catalog, active):
                 yield cmd+pack("<34H",*inputs),wire.ROUTES.index(route),flags,want
 
 
+def occurrence_digest(counts):
+    """Commit to each ordinal-free input and its complete multiplicity."""
+    seal = sha256()
+    for key,count in sorted(counts.items()):
+        require(type(key) is bytes and len(key)==32 and 0<count<=1_000_000,
+                "invalid status occurrence")
+        seal.update(key+pack("<I",count))
+    return seal.hexdigest()
+
+
 def plan(catalog, cpu, mode, image):
     require(mode in catalog["refs"] and re.fullmatch("[a-f0-9]{64}",image), "status image")
     batches = {}
-    for mask in (None,"f16c","avx2"):
+    for mask in MASKS:
         raw,active = features(cpu,mask)
         if mask == "f16c" and raw & bits("AVX2 AVX512 F16C") != bits("AVX2 AVX512 F16C"):
             continue
         if mask == "avx2" and not raw & bits("AVX2"):
             continue
         queries, expected = sha256(), sha256()
+        occurrences = Counter()
         count = 0
         for query,route,flags,want in _rows(catalog,active):
             queries.update(query)
+            occurrences[sha256(query[4:]).digest()] += 1
             expected.update(bytes((route,flags)) + want)
             count += 1
         require(0 < count <= 1_000_000, "status row count")
+        occurrence_seal = occurrence_digest(occurrences)
         for trace in (False,True):
             name = f"{mask or 'unset'}/{int(trace)}"
             batches[name] = dict(trace=trace,mask=mask,hardware=raw,active=active,count=count,
-                                 queries=queries.hexdigest(),expected=expected.hexdigest())
+                                 queries=queries.hexdigest(),expected=expected.hexdigest(),
+                                 occurrences=occurrence_seal)
     return dict(schema="w4-status-3", batches=batches, observer=SHA, image=image,
                 cpu=cpu, mode=mode, manifest=catalog["checks"]["manifest"],
                 qualification_credit=False)
@@ -156,7 +172,14 @@ def observe(catalog, schedule, launch, root, pids, *, executable=None, observed=
     if executable is not None:
         root.mkdir()
     values = {}
-    for key,group in schedule["batches"].items():
+    # JSON object order is not process chronology. Recycled PIDs must be
+    # checked in the original unmasked, F16C-masked, AVX2-masked order.
+    order = [f"{mask or 'unset'}/{trace}" for mask in MASKS for trace in (0,1)]
+    require(schedule["batches"].keys() <= set(order), "unknown pre-trace batch")
+    for key in order:
+        if key not in schedule["batches"]:
+            continue
+        group = schedule["batches"][key]
         folder = root/key.replace("/","-")
         if executable is not None:
             child = dict(key=key,image=schedule["image"],mask=group["mask"],trace=group["trace"])

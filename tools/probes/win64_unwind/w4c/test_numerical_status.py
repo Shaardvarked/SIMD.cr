@@ -101,7 +101,7 @@ class Status(unittest.TestCase):
                     j = n-n%16
                     self.assertEqual(len({data[4*k:4*k+4] for k in range(j,j+8)}),8)
                 found.add(n)
-        self.assertEqual(found,{9,16,17,24,25,31,33,527})
+        self.assertEqual(found,{8,9,16,17,24,25,31,33,527})
 
     def test_flags_and_identity(self):
         launch = "a"*64

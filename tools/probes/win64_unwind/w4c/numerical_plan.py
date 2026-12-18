@@ -15,7 +15,7 @@ CALLS = "numeric/calls.json"
 # Gate B froze W4N1 and its unchanged per-call stream. Gate C requires the
 # W4N2 process header with a second, child-side FILETIME measurement.
 GATE_B_OBSERVER = "9caa9e6d28ea459f944df3eb5169f6de1d5081d272d21237853d65909abe19cc"
-W4N2_OBSERVER = "4cb00d5e5daf502bb1d7d6b913c778b3af202da4403965f8193bcfd96a0b0e5d"
+W4N2_OBSERVER = "59788d6b81a99f1b7ef39265b3ef58f0c0858d8218727a2d472742e15db7fffc"
 
 
 def _references(objects):

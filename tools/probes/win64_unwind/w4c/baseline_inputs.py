@@ -17,7 +17,7 @@ from positions import INDEX
 from capture import MODES
 
 PATH = Path(__file__).with_name("baseline-inputs.json.xz")
-SHA256 = "02ed9ec85add891b31bae2aef81fb4e270847860e26aa4a124b43f79a5957ff9"
+SHA256 = "ef288daa7ec3b688f3ed844f51e451b8ccc63a6488c766382e4d77934a5fc529"
 
 
 def _direct(data):

@@ -4,6 +4,7 @@ from collections import Counter
 from inventory import LANES, decode, digest, encode, require
 import controls
 import gate_policy
+import numerical_status
 import path_plan
 import supplement_admission as admission
 import supplement_inputs
@@ -23,8 +24,13 @@ def _lane(registered, lane, plan, summary, job):
     return receipt,preflight
 
 
-def shared_rows(first, repeat):
-    """Match repeated inputs in occurrence order. No ordinal or stream-wide shortcut."""
+def shared_rows(first, repeat, first_batch, repeat_batch):
+    """Check both graded input multisets before comparing their intersection."""
+    for rows,batch in ((first,first_batch),(repeat,repeat_batch)):
+        counts = {key:len(outputs) for key,outputs in rows.items()}
+        require(sum(counts.values())==batch["count"] and
+                numerical_status.occurrence_digest(counts)==batch["occurrences"],
+                "wrong status input occurrences")
     count = 0
     for key in first.keys() & repeat.keys():
         a,b = first[key],repeat[key]
@@ -65,22 +71,25 @@ def _mode(bound, plans, outcomes, observed):
                 pilots[root] += 1
             events = [bound["sites"][i]["phase"] for i in reply["order"]]
             phases.update(events)
-            if t["op"]=="FP16.from_f32" and t["n"]==527 and t["mask"]=="f16c":
-                generated = int(bound["mode"] in ("S1","S2"))
-                require(events.count("generated")==generated and events.count("scalar")==15-8*generated,
+            if t["op"]=="FP16.from_f32" and t["mask"]=="f16c":
+                remainder = t["n"]%16
+                generated = int(bound["mode"] in ("S1","S2") and remainder>=8)
+                tail = [phase for phase in events if phase in ("generated","scalar")]
+                require(tail==["generated"]*generated+["scalar"]*(remainder-8*generated),
                         "wrong generated narrowing remainder")
                 if generated and key in paths["assigned"]:
                     checks["generated_frozen"] += 1
         require(pilots.keys()==set(path_plan.PILOTS),"untested pilot")
         masks = {g["mask"] or "unset" for g in batches.values()}
         require(status["values"].keys()==masks==observed[lane].keys(),"unmeasured status mask")
+        if lane!=LANES[0]:
+            require(masks==values.keys(),"cross-host status mask disagreement")
         for mask,value in status["values"].items():
             batch = batches[mask+"/0"]
-            require(sum(map(len,observed[lane][mask].values()))==batch["count"],"status row extent")
             if mask in values:
-                common = shared_rows(observed[LANES[0]][mask],observed[lane][mask])
-                checks["shared_status_rows"] += common
                 other = entries[mask]
+                common = shared_rows(observed[LANES[0]][mask],observed[lane][mask],other,batch)
+                checks["shared_status_rows"] += common
                 # Compare like inputs. Grading independently checks routes and
                 # every flag, including legitimate differences between tiers.
                 if batch["queries"]==other["queries"]:

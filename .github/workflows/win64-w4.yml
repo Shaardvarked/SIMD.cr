@@ -18,31 +18,31 @@ jobs:
       policy_sha256: ${{ steps.diagnostic.outputs.policy_sha256 || steps.register.outputs.policy_sha256 }}
       roster_sha256: ${{ steps.diagnostic.outputs.roster_sha256 || steps.register.outputs.roster_sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - name: Reject ambiguous observer commissioning requests
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-observers]') && (!contains(github.event.head_commit.message, '[w4-build-only]') || contains(github.event.head_commit.message, '[w4-pair]') || contains(github.event.head_commit.message, '[w4-baseline]'))
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-observers]') && (!contains(github.event.head_commit.message, '[w4-build-only]') || contains(github.event.head_commit.message, '[w4-pair]') || contains(github.event.head_commit.message, '[w4-baseline]') || contains(github.event.head_commit.message, '[w4-diagnostic]'))
         run: exit 1
       - name: Register the approved diagnostic pair before allocation
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-diagnostic]')
         id: diagnostic
         run: |
-          python -m pip install --only-binary=:all: iced-x86==1.21.0
+          python -m pip install --require-hashes --only-binary=:all: -r tools/probes/win64_unwind/w4c/requirements-ci.txt
           python -IB tools/probes/win64_unwind/w4c/diagnostic.py register
       - name: Register both producers before measurement
         if: github.event_name == 'push' && (contains(github.event.head_commit.message, '[w4-pair]') || contains(github.event.head_commit.message, '[w4-baseline]'))
         id: register
         run: |
-          python -m pip install --only-binary=:all: iced-x86==1.21.0
+          python -m pip install --require-hashes --only-binary=:all: -r tools/probes/win64_unwind/w4c/requirements-ci.txt
           python -IB tools/probes/win64_unwind/w4c/pair_campaign.py prepare "$RUNNER_TEMP/w4-registration"
       - name: Retain the original registration
         if: steps.diagnostic.outputs.roster_sha256 != '' || steps.register.outputs.roster_sha256 != ''
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: w4-registration-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w4-registration/
@@ -91,7 +91,7 @@ jobs:
       direct_plan: ${{ steps.collect.outputs.direct_plan }}
       controls_listing: ${{ steps.collect.outputs.controls_listing }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -100,18 +100,18 @@ jobs:
         if: env.W4_EXPERIMENT != 'diagnostic'
         with:
           build-only: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') }}
-      - uses: crystal-lang/install-crystal@v1
+      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1
         if: env.W4_EXPERIMENT == 'diagnostic'
         with:
           crystal: '1.22.3'
           arch: x86_64
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: env.W4_EXPERIMENT == 'diagnostic'
         with:
           python-version: '3.12'
       - name: Install the diagnostic decoder
         if: env.W4_EXPERIMENT == 'diagnostic'
-        run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
+        run: 'python -m pip install --require-hashes --only-binary=:all: -r tools/probes/win64_unwind/w4c/requirements-ci.txt'
       - name: Run diagnostic controls and build
         id: native
         if: env.W4_EXPERIMENT == 'diagnostic'
@@ -129,7 +129,7 @@ jobs:
       - name: Publish diagnostic preflight
         id: before
         if: env.W4_EXPERIMENT == 'diagnostic'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: w4-preflight-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w4-diagnostic/preflight.json
@@ -159,7 +159,7 @@ jobs:
       - name: Publish diagnostic results
         id: results
         if: always() && env.W4_EXPERIMENT == 'diagnostic'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: w4-diagnostic-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w4-diagnostic/
@@ -207,7 +207,7 @@ jobs:
       direct_plan: ${{ steps.collect.outputs.direct_plan }}
       controls_listing: ${{ steps.collect.outputs.controls_listing }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -216,18 +216,18 @@ jobs:
         if: env.W4_EXPERIMENT != 'diagnostic'
         with:
           build-only: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') }}
-      - uses: crystal-lang/install-crystal@v1
+      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1
         if: env.W4_EXPERIMENT == 'diagnostic'
         with:
           crystal: '1.22.3'
           arch: x86_64
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: env.W4_EXPERIMENT == 'diagnostic'
         with:
           python-version: '3.12'
       - name: Install the diagnostic decoder
         if: env.W4_EXPERIMENT == 'diagnostic'
-        run: 'python -m pip install --only-binary=:all: iced-x86==1.21.0'
+        run: 'python -m pip install --require-hashes --only-binary=:all: -r tools/probes/win64_unwind/w4c/requirements-ci.txt'
       - name: Run diagnostic controls and build
         id: native
         if: env.W4_EXPERIMENT == 'diagnostic'
@@ -245,7 +245,7 @@ jobs:
       - name: Publish diagnostic preflight
         id: before
         if: env.W4_EXPERIMENT == 'diagnostic'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: w4-preflight-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w4-diagnostic/preflight.json
@@ -275,7 +275,7 @@ jobs:
       - name: Publish diagnostic results
         id: results
         if: always() && env.W4_EXPERIMENT == 'diagnostic'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: w4-diagnostic-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w4-diagnostic/
@@ -293,11 +293,11 @@ jobs:
       W4_POLICY_SHA256: ${{ needs.prepare.outputs.policy_sha256 }}
       W4_ROSTER_SHA256: ${{ needs.prepare.outputs.roster_sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - name: Provide the H1 startup decoder
@@ -315,7 +315,7 @@ jobs:
           REPEAT_RESULT: ${{ needs.repeat.result }}
         run: |
           set -euo pipefail
-          python -m pip install --only-binary=:all: iced-x86==1.21.0
+          python -m pip install --require-hashes --only-binary=:all: -r tools/probes/win64_unwind/w4c/requirements-ci.txt
           python -I -B -m unittest discover -v -s tools/probes/win64_unwind/w4c
           if [[ -z "$W4_EXPERIMENT" ]]; then
             test "$FIRST_RESULT" = success
@@ -332,7 +332,7 @@ jobs:
         run: python -IB tools/probes/win64_unwind/w4c/diagnostic.py replay
       - name: Preserve the diagnostic ledger including partial outcomes
         if: always() && env.W4_EXPERIMENT == 'diagnostic'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: w4-diagnostic-review-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w4-diagnostic-review/
@@ -347,7 +347,7 @@ jobs:
         run: python -IB tools/probes/win64_unwind/w4c/pair_campaign.py replay "$RUNNER_TEMP/w4-pair-review"
       - name: Preserve the measurement ledger and any partial comparisons
         if: always() && env.W4_EXPERIMENT != '' && env.W4_EXPERIMENT != 'diagnostic'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: w4-${{ env.W4_EXPERIMENT == 'baseline' && 'baseline' || 'pair' }}-review-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w4-pair-review/
@@ -362,7 +362,7 @@ jobs:
         run: python -I -B tools/probes/win64_unwind/w4c/commission.py replay "$RUNNER_TEMP/w4-build-review"
       - name: Preserve the comparison even on a mismatch
         if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]')
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: w4-comparison-${{ github.run_attempt }}
           if-no-files-found: error
@@ -399,7 +399,7 @@ jobs:
           python -I -B tools/probes/win64_unwind/w4c/controls.py replay "$dest"
       - name: Preserve pending layout review
         if: ${{ env.W4_EXPERIMENT == '' && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]')) }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: w4-layouts-${{ github.run_attempt }}
           if-no-files-found: error

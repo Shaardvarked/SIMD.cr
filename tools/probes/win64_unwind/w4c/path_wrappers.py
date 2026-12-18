@@ -98,6 +98,19 @@ def _imports(public):
     return slots
 
 
+def _string_width(section, at):
+    # LEA has no memory operand width. A Crystal String literal in these
+    # observers is a type word, bytesize, character count, payload and NUL.
+    # Do not infer an extent for switch tables, pointers or arbitrary blobs.
+    offset = at-section.rva
+    available = len(section.data)-offset
+    if available >= 13:
+        tag, size, chars = struct.unpack_from("<III", section.data, offset)
+        if tag == 1 and chars <= size <= available-13 and section.data[offset+12+size] == 0:
+            return 13+size
+    return 0
+
+
 def _project_code(a, b, move, pointers, imports):
     stats = Counter()
     for start,end,target in move.text:
@@ -112,12 +125,17 @@ def _project_code(a, b, move, pointers, imports):
                 stats["rip_operands"] += 1
                 data = a.sections[2]
                 width = ix.MemorySizeExt.size(op.memory_size)
-                if width and data.rva<=at<data.rva+data.size:
+                if data.rva<=at<data.rva+data.size:
                     if at in pointers or at in imports:
-                        require(width==8,"partial observer pointer")
-                    else:
+                        require(width==8 or op.mnemonic==ix.Mnemonic.LEA,"partial observer pointer")
+                    elif width:
                         require(a.read(at,width)==b.read(move(at),width),"path observer literal")
                         stats["literal_reads"] += 1
+                    elif op.mnemonic==ix.Mnemonic.LEA:
+                        extent = max(_string_width(data,at),_string_width(b.sections[2],move(at)))
+                        if extent:
+                            require(a.read(at,extent)==b.read(move(at),extent),"path observer string")
+                            stats["string_addresses"] += 1
             elif op.op0_kind==ix.OpKind.NEAR_BRANCH64:
                 fields = decoder.get_constant_offsets(op)
                 offset,size = fields.immediate_offset,fields.immediate_size

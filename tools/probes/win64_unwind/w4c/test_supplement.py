@@ -96,25 +96,28 @@ class Admission(unittest.TestCase):
         phase = ["Run diagnostic controls and build","Seal diagnostic preflight","Publish diagnostic preflight",
                  "Retrieve diagnostic preflight","Run diagnostic observers","Publish diagnostic results"]
         steps = [dict(number=i+1,name=name,conclusion="success") for i,name in enumerate(phase)]
+        steps[4].update(started_at="2026-12-18T16:14:37Z",completed_at="2026-12-18T16:16:41Z")
         job = dict(id=101,conclusion="success",runner_id=42,steps=steps)
         run = dict(id=41,repository_id=7,head_repository_id=7,head_sha=ctx["head"],head_branch=inv.BRANCH)
         def upload(role,n):
             return dict(id=n,name=f"w4-{role}-first-1",digest="sha256:"+str(n)*64,expired=False,
+                        created_at=steps[4]["started_at" if role=="preflight" else "completed_at"],
                         workflow_run=run)
-        receipts = {"artifacts/2":upload("preflight",2),"artifacts/3":upload("diagnostic",3)}
-        before = dict(id="2",digest="2"*64)
-        after = dict(id="3",digest="3"*64)
+        # Both actual D113 preflight IDs are higher than their results IDs.
+        receipts = {"artifacts/3":upload("preflight",3),"artifacts/2":upload("diagnostic",2)}
+        before = dict(id="3",digest="3"*64)
+        after = dict(id="2",digest="2"*64)
         call = lambda:gate_jobs.diagnostic_uploads(ctx,"first",*gate_jobs.diagnostic_job(ctx,"first"),before,after)
         with patch.object(gate_jobs,"_find",return_value=(job,7)), \
              patch.object(gate_jobs,"_attempt",return_value=("url",7)), \
              patch.object(gate_jobs,"_get",side_effect=receipts.__getitem__):
             metadata,seat = call()
-            self.assertEqual(gate_jobs.published(ctx,"first","2","2"*64),metadata)
-            self.assertEqual(seat["artifact_id"],2)
+            self.assertEqual(gate_jobs.published(ctx,"first","3","3"*64),metadata)
+            self.assertEqual(seat["artifact_id"],3)
             for target,mutation in [(job,dict(conclusion="failure")),(steps[0],dict(number=3)),
-                                    (steps[1],dict(conclusion="skipped")),(before,dict(digest="3"*64)),
-                                    (after,dict(id="2")),(run,dict(id=40)),
-                                    (receipts["artifacts/3"],dict(expired=True))]:
+                                    (steps[1],dict(conclusion="skipped")),(before,dict(digest="2"*64)),
+                                    (after,dict(id="3")),(run,dict(id=40)),
+                                    (receipts["artifacts/2"],dict(expired=True))]:
                 with patch.dict(target,mutation), self.assertRaises(ValueError):
                     call()
 
@@ -171,23 +174,27 @@ class Comparison(unittest.TestCase):
                             output=digest(data),error=digest(b""),status=0)
                 rows[key] = {}
                 status.grade(catalog,plan,key,launch,info,data,rows=rows[key])
-            return rows
-        first,repeat = samples(32),samples(0)
-        for k,n in [("unset/0",2597),("f16c/0",2181)]:
+            return rows,plan["batches"]
+        (first,a),(repeat,b) = samples(32),samples(0)
+        # n=8 adds one untouched vector and 19 edge words in each lane.
+        for k,n in [("unset/0",2750),("f16c/0",2334)]:
             self.assertEqual(sum(map(len,first[k].values())),n+128)
-            self.assertEqual(comparison.shared_rows(first[k],repeat[k]),n)
+            self.assertEqual(comparison.shared_rows(first[k],repeat[k],a[k],b[k]),n)
             common = next(reversed(repeat[k]))
             repeat[k][common][-1] = b"changed"
             with self.assertRaisesRegex(ValueError,"payload disagreement"):
-                comparison.shared_rows(first[k],repeat[k])
+                comparison.shared_rows(first[k],repeat[k],a[k],b[k])
 
     def test_no_lost_duplicate(self):
-        left = {"a":[1,2],"b":[3]}
-        self.assertEqual(comparison.shared_rows(left,{"a":[1,2],"c":[4]}),2)
+        a,b,c = b"a"*32,b"b"*32,b"c"*32
+        left,right = {a:[1,2],b:[3]},{a:[1,2],c:[4]}
+        first = dict(count=3,occurrences=status.occurrence_digest({a:2,b:1}))
+        repeat = dict(count=3,occurrences=status.occurrence_digest({a:2,c:1}))
+        self.assertEqual(comparison.shared_rows(left,right,first,repeat),2)
         with self.assertRaises(ValueError):
-            comparison.shared_rows(left,{"a":[1,3]})
+            comparison.shared_rows(left,{a:[1,3],c:[4]},first,repeat)
         with self.assertRaises(ValueError):
-            comparison.shared_rows(left,{"d":[2]})
+            comparison.shared_rows(left,{c:[2]},first,dict(count=1,occurrences=status.occurrence_digest({c:1})))
 
 
 if __name__=="__main__":

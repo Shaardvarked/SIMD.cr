@@ -115,6 +115,9 @@ class Replay(unittest.TestCase):
         for i,lane in enumerate(inv.LANES):
             steps = [dict(number=n,name=name,conclusion="success")
                      for n,name in enumerate(gate_jobs.DIAGNOSTIC_STEPS,1)]
+            # Times from the first successful producer in run 50334678349.
+            observe, = (s for s in steps if s["name"]=="Run diagnostic observers")
+            observe.update(started_at="2026-12-18T16:14:37Z",completed_at="2026-12-18T16:16:41Z")
             self.jobs.append(dict(id=100+i,runner_id=200+i,runner_name=lane,labels=["windows-2025"],
                              name="W4 diagnostic "+lane,run_id=17,head_sha=self.ctx["head"],
                              conclusion="success",status="completed",steps=steps))
@@ -128,6 +131,8 @@ class Replay(unittest.TestCase):
                 run = dict(id=17,repository_id=37,head_repository_id=37,
                            head_branch=inv.BRANCH,head_sha=self.ctx["head"])
                 self.uploads[uid] = dict(id=uid,name=f"w4-{kind}-{lane}-1",digest=signature,
+                                         created_at=("2026-12-18T16:14:31Z" if kind=="preflight"
+                                                     else "2026-12-18T16:16:49Z"),
                                          expired=False,workflow_run=run)
                 out[kind+"_id"],out[kind+"_digest"] = str(uid),signature
             self.outputs[lane] = out
@@ -184,6 +189,28 @@ class Replay(unittest.TestCase):
     def test_both_receipts_can_only_hold(self):
         rows = self.run_pair()
         self.assertTrue(all(v["replayed"] for v in rows.values()))
+
+    def test_upload_times_must_bracket_observation(self):
+        observe, = (s for s in self.jobs[0]["steps"] if s["name"]=="Run diagnostic observers")
+        before,after = self.uploads[1],self.uploads[2]
+        for row,field,value in (
+                (before,"created_at","2026-12-18T16:16:59Z"),  # Review 114, F1e
+                (before,"created_at","2026-12-18T16:14:39Z"),
+                (after,"created_at","2026-12-18T16:16:39Z"),
+                (observe,"completed_at","2026-12-18T16:14:36Z"),
+                (observe,"started_at",None),
+                (observe,"completed_at","2026-12-18T16:16:41"),
+                (before,"created_at","2026-02-30T16:14:31Z"),
+                (after,"created_at",False)):
+            with self.subTest(field=field,value=value),patch.dict(row,{field:value}):
+                rows = self.run_pair(failure=True)
+                self.assertFalse(rows["first"]["replayed"])
+                self.assertTrue(rows["repeat"]["replayed"])
+
+    def test_upload_and_step_clocks_can_round_to_adjacent_seconds(self):
+        self.uploads[1]["created_at"] = "2026-12-18T16:14:38Z"
+        self.uploads[2]["created_at"] = "2026-12-18T16:16:40Z"
+        self.assertTrue(self.run_pair()["first"]["replayed"])
 
     def test_no_credit_even_if_comparison_claims_it(self):
         self.compare.return_value = dict(status="held",qualification_credit=True)

@@ -1,0 +1,4 @@
+# CPython abi3 wheels for the Linux x86-64 replay and the Windows x64 producers.
+iced-x86==1.21.0 \
+    --hash=sha256:489789377bfc1fe432bd2a8a5780c9f3e7c35be2e6133b0de5432cd901cad32c \
+    --hash=sha256:04e04a8cc49ca7d89448fb78e3bab4ae364cf1fc888c996540a791c9999077c1
