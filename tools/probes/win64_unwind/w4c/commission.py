@@ -33,7 +33,22 @@ def observer_campaign(message):
     return True
 
 
-def build(out, *, observers=False, paired=False):
+def timing_request(message):
+    if "[w4-time-build]" not in message.casefold():
+        return False
+    require(message == "[w4-build-only] [w4-time-build]", "expected dedicated timing build")
+    return True
+
+
+def inspect_timing(root, record):
+    import pilot_timing_build
+    require({p.name for p in root.iterdir()} == {inv.MEMBER, "files.json", "timing"}, "timing build members")
+    require((root/inv.MEMBER).read_bytes() == encode(record), "timing inventory mismatch")
+    pilot.admit(record, json.loads(controls.PINS.read_bytes()))
+    return dict(inventory=record, matched_profile=True, timing=pilot_timing_build.verify(root/"timing"))
+
+
+def build(out, *, observers=False, paired=False, timing=False):
     """Only the CPU inventory helper executes. Keep DLLs and private schedules off the wire."""
     inv.collect(out)
     record = decode((out/inv.MEMBER).read_bytes())
@@ -43,7 +58,12 @@ def build(out, *, observers=False, paired=False):
     require(record["stack"]["crystal_sha256"] in pins["crystal_imports"], "unknown Crystal installation")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
         print("w4_inventory="+encode(record).decode().strip(), file=stream)
-    if paired:
+    if timing:
+        import pilot_timing_build
+        require(not (paired or observers), "mixed builds")
+        pilot.admit(record, pins)
+        pilot_timing_build.build(out/"timing")
+    elif paired:
         require(observers, 'paired builds require observers')
         pilot.build(out,record,pins)
     elif observers:
@@ -105,6 +125,10 @@ def compare(reviews):
         equal = first["inventory"][field] == repeat["inventory"][field]
         if equal != (field == "stack"):
             differences.append(field)
+    if "timing" in first or "timing" in repeat:
+        if first["timing"] != repeat["timing"]:
+            differences.append("timing executable hashes")
+        return differences
     if "sides" in first or "sides" in repeat:
         return differences + pilot.differences(first,repeat)
     if "observer_images" in first or "observer_images" in repeat:
@@ -131,7 +155,8 @@ def compare(reviews):
     return differences
 
 
-def replay(folder, ctx, outputs, *, observers=False, paired=False):
+def replay(folder, ctx, outputs, *, observers=False, paired=False, timing=False):
+    require(not timing or not (paired or observers), "mixed builds")
     require(not paired or observers,"paired builds require observers")
     require(set(outputs) == set(inv.LANES), "missing Windows producer")
     producers, reviews = {}, {}
@@ -156,12 +181,17 @@ def replay(folder, ctx, outputs, *, observers=False, paired=False):
             root = Path(tmp)/"checked"
             gate_archive.extract(archive, root, row["digest"].removeprefix("sha256:"), row["w4_listing"])
             record = decode((row["w4_inventory"]+"\n").encode())
-            reviews[lane] = pilot.inspect(root, record) if paired else inspect(root, record, observers=observers)
+            if timing:
+                reviews[lane] = inspect_timing(root, record)
+            else:
+                reviews[lane] = pilot.inspect(root, record) if paired else inspect(root, record, observers=observers)
             print(lane, record["stack"]["image_version"], record["cpu"]["features"],
                   "matched stack", reviews[lane]["matched_profile"], flush=True)
     schema = "w4-observer-build-2" if observers else "w4-build-only-1"
     if paired:
         schema = pilot.SCHEMA
+    if timing:
+        schema = "w4-timing-commission-1"
     return dict(schema=schema, context=ctx, producers=producers, reviews=reviews,
                 differences=compare(reviews), executed=False, qualification_credit=False)
 
@@ -173,14 +203,15 @@ def main():
     args = p.parse_args()
     # Both jobs verify the same checked-out HEAD against the workflow context.
     message = inv.git("log","-1","--format=%B","HEAD")
+    timing = timing_request(message)
     paired = pilot.requested(message)
     observers = observer_campaign(message)
     if args.command == "build":
-        build(args.out, observers=observers, paired=paired)
+        build(args.out, observers=observers, paired=paired, timing=timing)
         return
     outputs = {lane:json.loads(os.environ[lane.upper()]) for lane in inv.LANES}
     args.out.mkdir()
-    result = replay(args.out, inv.actions_context(), outputs, observers=observers, paired=paired)
+    result = replay(args.out, inv.actions_context(), outputs, observers=observers, paired=paired, timing=timing)
     with (args.out/"review.json").open("xb") as stream:
         stream.write(encode(result))
     require(not result["differences"], "build differences "+str(result["differences"]))
@@ -188,6 +219,8 @@ def main():
               "14 identical observer images, 28 matched pair fingerprints and matching startup helpers")
     if paired:
         family = "Matched both 78-file observer sets and 28 layout projections per VM"
+    if timing:
+        family = "Matched 14 timing executables per VM"
     print(family + ". Build evidence only. Gate C open.")
 
 
