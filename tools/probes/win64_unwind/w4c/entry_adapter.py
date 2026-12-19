@@ -15,6 +15,10 @@ ENTRY = diagnostic.Protocol("entry",entry_admission,entry_campaign,entry_compare
 def protocol(message):
     # Reuse the two named producer jobs and publication steps. The contracts,
     # parent-bound markers, result schemas and approval digests are disjoint.
+    if "[w4-time]" in message.casefold():
+        import timing_admission
+        import timing_campaign
+        return diagnostic.Protocol("entry",timing_admission,timing_campaign,timing_campaign,"pending_review")
     if "[w4-pilot]" in message.casefold():
         import pilot_admission
         import pilot_campaign
