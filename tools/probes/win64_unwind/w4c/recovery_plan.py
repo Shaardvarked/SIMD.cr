@@ -152,6 +152,8 @@ def derive(folder, reviewed, h1, gate_b, mode, rows, index, assignment):
                      inventory=production.INVENTORY, mode=mode, role=role, image=receipt["image"],
                      map=receipt["map"], inputs=receipt["receipt"], objects=objects,
                      runtime=live, live=live_ranges(public.image,ranges), helpers=helpers)
+        if "pilot" in fixed:
+            proof["pilot"] = fixed["pilot"]
         pending[role] = public.image, symbols, bodies, proof
 
     if projected is None:

@@ -3,3 +3,4 @@ tools/source_commit.mjs export-subst
 
 # The W4 entry reader verifies the exact published bytes on Windows and Linux.
 tools/probes/win64_unwind/w4c/entry-products.json text eol=lf
+tools/probes/win64_unwind/w4c/pilot_products.json text eol=lf

@@ -124,8 +124,8 @@ def fixtures(dest, record, assignment, *, replay, direct_plan=None, guard_image=
     return results
 
 
-def collect(dest, inventory, *, runtime=None, strict_dir=None, guard_image=None):
-    from capture import build
+def collect(dest, inventory, *, runtime=None, strict_dir=None, guard_image=None, source=None):
+    from capture import HARNESS, build
     ctx = inv.actions_context()
     lane = os.environ["GITHUB_JOB"]
     record = decode((inventory / inv.MEMBER).read_bytes())
@@ -156,7 +156,7 @@ def collect(dest, inventory, *, runtime=None, strict_dir=None, guard_image=None)
             build(dest / "layouts")
         else:
             require(not failures, "controls failed before baseline build")
-            build(dest / "layouts",runtime=runtime)
+            build(dest / "layouts",runtime=runtime,source=source or HARNESS)
         libraries.layouts(links, dest / "layouts")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         failures.append(error)

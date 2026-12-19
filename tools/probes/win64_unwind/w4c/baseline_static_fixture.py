@@ -75,16 +75,27 @@ def _load(raw):
     return data["tables"]
 
 
+def _tables(path):
+    if path.name == PATH.name:
+        return _load(path.read_bytes())
+
+    import pilot_static
+    if path.name != pilot_static.PATH.name:
+        return _load(path.read_bytes())
+    original = _load(PATH.read_bytes())
+    return pilot_static.overlay(path, original, PREFIX, SHA256)
+
+
 def inventory(path):
     if not path.is_file():
         return positions.index(path, production.INVENTORY), production._inventory(path)
-    tables = _load(path.read_bytes())
+    tables = _tables(path)
     return ({k: deepcopy(t["item"]) for k,t in tables.items()},
             {m: deepcopy(tables[PREFIX+m]["rows"]) for m in layout.MODES})
 
 
 def mode(path, label, item, rows):
-    table = _load(path.read_bytes())[PREFIX+label]
+    table = _tables(path)[PREFIX+label]
     require(table["item"] == item and table["rows"] == rows and table["facts"].keys() == rows.keys(),
             "changed H1 identity")
     return deepcopy(table["facts"])

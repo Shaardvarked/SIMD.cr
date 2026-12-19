@@ -32,10 +32,19 @@ jobs:
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-observers]') && (!contains(github.event.head_commit.message, '[w4-build-only]') || contains(github.event.head_commit.message, '[w4-pair]') || contains(github.event.head_commit.message, '[w4-baseline]') || contains(github.event.head_commit.message, '[w4-diagnostic]'))
         run: exit 1
       - name: Reject mixed entry requests and retries
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-entry]') && (github.run_attempt != '1' || contains(github.event.head_commit.message, '[w4-build-only]') || contains(github.event.head_commit.message, '[w4-observers]') || contains(github.event.head_commit.message, '[w4-pair]') || contains(github.event.head_commit.message, '[w4-baseline]') || contains(github.event.head_commit.message, '[w4-diagnostic]'))
+        if: >-
+          github.event_name == 'push' &&
+          (contains(github.event.head_commit.message, '[w4-entry]') || contains(github.event.head_commit.message, '[w4-pilot]')) &&
+          (github.run_attempt != '1' ||
+           (contains(github.event.head_commit.message, '[w4-entry]') && contains(github.event.head_commit.message, '[w4-pilot]')) ||
+           contains(github.event.head_commit.message, '[w4-build-only]') ||
+           contains(github.event.head_commit.message, '[w4-observers]') ||
+           contains(github.event.head_commit.message, '[w4-pair]') ||
+           contains(github.event.head_commit.message, '[w4-baseline]') ||
+           contains(github.event.head_commit.message, '[w4-diagnostic]'))
         run: exit 1
       - name: Register the approved entry pair before allocation
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-entry]')
+        if: github.event_name == 'push' && (contains(github.event.head_commit.message, '[w4-entry]') || contains(github.event.head_commit.message, '[w4-pilot]'))
         id: entry
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r tools/probes/win64_unwind/w4c/requirements-ci.txt
@@ -65,7 +74,7 @@ jobs:
   first:
     needs: prepare
     if: |
-      (needs.prepare.outputs.experiment == 'entry' || !(github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-entry]'))) &&
+      (needs.prepare.outputs.experiment == 'entry' || !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[w4-entry]') || contains(github.event.head_commit.message, '[w4-pilot]')))) &&
       (needs.prepare.outputs.experiment == 'diagnostic' || !(github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-diagnostic]')))
     name: ${{ needs.prepare.outputs.experiment && format('W4 {0} first', needs.prepare.outputs.experiment) || github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') && 'W4 build first' || 'First Windows x64 controls' }}
     runs-on: windows-2025
@@ -195,7 +204,7 @@ jobs:
   repeat:
     needs: prepare
     if: |
-      (needs.prepare.outputs.experiment == 'entry' || !(github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-entry]'))) &&
+      (needs.prepare.outputs.experiment == 'entry' || !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[w4-entry]') || contains(github.event.head_commit.message, '[w4-pilot]')))) &&
       (needs.prepare.outputs.experiment == 'diagnostic' || !(github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-diagnostic]')))
     name: ${{ needs.prepare.outputs.experiment && format('W4 {0} repeat', needs.prepare.outputs.experiment) || github.event_name == 'push' && contains(github.event.head_commit.message, '[w4-build-only]') && 'W4 build repeat' || 'Second Windows x64 controls' }}
     runs-on: windows-2025

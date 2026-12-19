@@ -1,5 +1,6 @@
 """Reproducible H1 and pilot builds. Only the inventory helper may run on Windows."""
 
+from contextlib import contextmanager
 import json
 from pathlib import Path, PureWindowsPath
 import shutil
@@ -42,6 +43,40 @@ def admit(record, pins):
     return ref
 
 
+@contextmanager
+def isolated_layout(side):
+    # Keep each source export and its runtime outside the public artifact.
+    with TemporaryDirectory(prefix="wd-") as scratch:
+        temp = Path(scratch).resolve()
+        require(sources.export(temp / side, side=side) == sources.SIDES[side], "layout source")
+        harness = temp / side / "p-g/G/tools/probes/win64_unwind"
+        shutil.copytree(capture.HARNESS, harness)
+        runtime = temp / "runtime"
+        runtime.mkdir()
+        yield harness, runtime
+
+
+def check_paths(folder, layouts, side, caches):
+    for key in layouts["images"]:
+        command = json.loads((folder / key / "inputs.json").read_bytes())
+        cache = PureWindowsPath(command["link"]["cwd"]).parent
+        path = PureWindowsPath(command["command"][2])
+        expected = (
+            side,
+            "p-g",
+            "G",
+            "tools",
+            "probes",
+            "win64_unwind",
+            *Path(capture.ROLES[key.split("/")[0]]).parts,
+        )
+        require(
+            cache not in caches and path.parts[-len(expected) :] == expected,
+            "source or cache " + key,
+        )
+        caches.add(cache)
+
+
 def build(out, record, pins):
     admit(record, pins)
     for side in sources.SIDES:
@@ -52,14 +87,7 @@ def build(out, record, pins):
         observers.build(images, record, pins, side=side)
         public_process.commission(images / "observers", record, side=side)
         guards.commission(images / "guard")
-        # Keep each source export and its runtime outside the public artifact.
-        with TemporaryDirectory(prefix="wd-") as scratch:
-            temp = Path(scratch).resolve()
-            require(sources.export(temp / side, side=side) == sources.SIDES[side], "layout source")
-            harness = temp / side / "p-g/G/tools/probes/win64_unwind"
-            shutil.copytree(capture.HARNESS, harness)
-            runtime = temp / "runtime"
-            runtime.mkdir()
+        with isolated_layout(side) as (harness, runtime):
             capture.build(folder / "layouts", runtime=runtime, source=harness)
             require(products.members(runtime) == pins["guard_runtime"], "layout runtime drift")
 
@@ -143,24 +171,7 @@ def inspect(root, record):
         require({p.name for p in folder.iterdir()} == {"images", "layouts"}, "paired side members")
         images = _observers(folder / "images", side, fixture, ref, pins)
         layouts = layout.verify(folder / "layouts", stack=record["stack"], baseline=True)
-        for key in layouts["images"]:
-            command = json.loads((folder / "layouts" / key / "inputs.json").read_bytes())
-            cache = PureWindowsPath(command["link"]["cwd"]).parent
-            path = PureWindowsPath(command["command"][2])
-            expected = (
-                side,
-                "p-g",
-                "G",
-                "tools",
-                "probes",
-                "win64_unwind",
-                *Path(capture.ROLES[key.split("/")[0]]).parts,
-            )
-            require(
-                cache not in caches and path.parts[-len(expected) :] == expected,
-                "source or cache " + key,
-            )
-            caches.add(cache)
+        check_paths(folder / "layouts", layouts, side, caches)
         contract = check_layouts(layouts, side, fixture, pins["profiles"][ref["profile"]])
         require(
             all(

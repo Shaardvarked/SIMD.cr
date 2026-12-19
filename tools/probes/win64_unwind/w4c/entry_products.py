@@ -33,10 +33,10 @@ def reference():
     return ref
 
 
-def build(folder, record, pins):
+def build(folder, record, pins, *, side=None):
     folder.mkdir()
-    commission_observers.build(folder,record,pins)
-    public_process.commission(folder/"observers",record)
+    commission_observers.build(folder,record,pins,side=side)
+    public_process.commission(folder/"observers",record,side=side)
     (folder/"guard").mkdir()
     shutil.copyfile(folder.parent/"controls/guards"/guards.BINARY,folder/"guard"/guards.BINARY)
 
@@ -48,9 +48,9 @@ def check_products(folder, ref):
             digest(encode(short))==ref["supplemental"], "changed entry products")
 
 
-def verify(folder, ref, pins):
+def verify(folder, ref, pins, *, trial=None):
     check_products(folder,ref)
-    report = commission_observers.inspect_build(folder)
+    report = commission_observers.inspect_build(folder,trial=trial)
     require(report["observer_images"]==ref["all_images"] and
             controls.sha(folder.parent/"controls/guards"/guards.BINARY)==ref["all_images"]["guard/S1"],
             "uncommissioned observer or guard control")
@@ -66,7 +66,7 @@ def verify(folder, ref, pins):
         require(names==system|pins["guard_runtime"].keys(),"entry observer dependencies "+name)
         modes[mode]["imports"][role] = sorted(names)
     check_products(folder,ref)
-    return dict(reference=REFERENCE,products=ref["build_products"],commission=digest(encode(report)),
+    return dict(reference=digest(encode(ref)),products=ref["build_products"],commission=digest(encode(report)),
                 modes=modes,runtime=images.runtime("marked",pins))
 
 
@@ -106,10 +106,18 @@ def _work(mode, bound, proof, pe, expected):
 def bind_paths(root, ref):
     """Use only the original site descriptors. Never inherit a previous observation."""
     _,bounds = supplement_inputs.load()
+    return check_work(root,ref,bounds)
+
+
+def check_work(root, ref, bounds):
+    """Check transfers, exits and all marker instructions against the current startup images."""
+    require(bounds.keys()==ref["work"].keys()==set(controls.MODES), "work mode set")
     for mode,bound in bounds.items():
         path = root/"controls/layouts/startup"/mode/"probe.exe"
         proof = decode(gzip.decompress((root/"sealed"/mode/"startup.json.gz").read_bytes()))
-        require(proof["image"]==controls.sha(path),"work image identity")
+        source = proof["pilot"]["source"] if "pilot" in proof else inv.SOURCE
+        require(source==ref["source"] and proof["role"]=="startup" and
+                proof["image"]==controls.sha(path),"work image identity")
         _work(mode,bound,proof,Image(path),ref["work"][mode])
     return bounds
 

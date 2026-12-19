@@ -33,11 +33,12 @@ class Schedule:
     paths: dict
 
 
-def schedule(registered, record, original, nonce, checks, proofs, baseline, bounds, ref):
+def schedule(registered, record, original, nonce, checks, proofs, baseline, bounds, ref, *, scopes=None):
     """Seal the whole linked baseline as well as every new status and path input."""
     require(type(nonce) is str and re.fullmatch("[a-f0-9]{64}",nonce),"entry nonce")
     catalog = numerical_plan.load(baseline_inputs.PATH)
-    scopes = entry_scope.scopes()
+    if scopes is None:
+        scopes = entry_scope.scopes()
     cpu = record["cpu"]
     baseline_capabilities.validate(scopes,catalog["table"],cpu)
     paths,status = {},{}
@@ -107,17 +108,20 @@ def seal(root, registered, lane, outputs):
     return file
 
 
-def _observe(root, plan, sealed, challenge, stage, observed):
+def _observe(root, plan, sealed, challenge, stage, observed, *, pids=None, ref=None, scopes=None, edited=False):
     """Enforce chronological PID reuse across all H1, path and status observers."""
     collecting = stage is not None
     require(encode({k:p.seal for k,p in plan.paths.items()})==encode(sealed["paths"]),
             "entry path schedule drift")
-    pids,results = {},{}
+    if pids is None:
+        pids = {}
+    results = {}
     baseline = entry_baseline.observe(root,sealed["baseline"],sealed["inventory"],challenge,
-                stage=stage/"baseline" if collecting else None,pids=pids)
+                stage=stage/"baseline" if collecting else None,pids=pids,scopes=scopes,edited=edited)
     responses = root/"responses"
     if collecting:
-        ref = products.reference()
+        if ref is None:
+            ref = products.reference()
         pins = admission.manifest()
         responses.mkdir()
     for mode in controls.MODES:

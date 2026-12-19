@@ -37,15 +37,16 @@ def _held(rows, host):
             if row["key"][5] == "vdp" and "avx512bf16" not in flags}
 
 
-def seal(root, layouts, record, original, images, *, replay):
+def seal(root, layouts, record, original, images, *, replay, scopes=None, fixture=baseline_static_fixture.PATH):
     """Derive all state vectors from the verified ordinary and startup products."""
-    scopes = entry_scope.scopes()
+    if scopes is None:
+        scopes = entry_scope.scopes()
     assignment = baseline_plan.assign(scopes,record,original)
     for mode, scope in scopes.items():
         require(_held(scope,record["cpu"]) == assignment["modes"][mode]["held_host_cap"],
                 "missing eligible H1 assignment")
     folder = root/"sealed"
-    predictions = baseline_plan.seal(folder,root/"controls/layouts",layouts,baseline_static_fixture.PATH,
+    predictions = baseline_plan.seal(folder,root/"controls/layouts",layouts,fixture,
                                      INPUT,scopes,assignment,replay=replay)
     plan = baseline_plan.preflight(folder,predictions,INPUT,scopes,assignment,record,targeted=True)
     for mode in MODES:
@@ -114,15 +115,19 @@ class _Recovery:
             self.pilots[mode][target] = dict(exits=[pc-base for pc in body["exits"]],
                 late=[pc-base for pc in body["late"]],wrong_states=len(wrong))
 
-    def finish(self, modes):
+    def finish(self, modes, *, edited=False):
         for mode, counts in self.counts.items():
             counts["os_requests"] = counts["framed"]+counts["perturbations"]
             require(self.pilots[mode].keys() == set(path_plan.PILOTS) and
                     counts["os_requests"]+counts["simulated"] == modes[mode]["rows"] and
                     counts["wrong_states"] == modes[mode]["wrong"], "incomplete native recovery")
         for target in path_plan.PILOTS:
-            require(any(p[target]["wrong_states"] for p in self.pilots.values()),
-                    "no native reproduction for "+target)
+            if edited:
+                require(all(not p[target]["wrong_states"] and not p[target]["late"]
+                            for p in self.pilots.values()), "uncorrected pilot "+target)
+            else:
+                require(any(p[target]["wrong_states"] for p in self.pilots.values()),
+                        "no native reproduction for "+target)
         return dict(counts=self.counts,pilots=self.pilots,affected=self.affected)
 
 
@@ -199,12 +204,13 @@ def _account(evidence, assignment, modes, direct, rows):
                 standalone=standalone,matrix=evidence.matrix)
 
 
-def observe(root, plan, record, challenge, *, stage=None, pids=None):
+def observe(root, plan, record, challenge, *, stage=None, pids=None, scopes=None, edited=False):
     """Use a private prepared stage only on Windows. Replay never launches executables."""
     require(re.fullmatch("[0-9a-f]{64}",challenge) and
             (root/"sealed/assignment.json").read_bytes() == encode(plan["assignment"]) and
             plan["assignment"]["inventory"] == digest(encode(record)), "unbound entry launch")
-    scopes = entry_scope.scopes()
+    if scopes is None:
+        scopes = entry_scope.scopes()
     evidence = _Evidence(scopes,record["cpu"])
     direct = decode((root/"controls/fixtures.json").read_bytes())["direct"]
     replies = _children(root,plan,record,challenge,stage,{} if pids is None else pids,evidence,direct)
@@ -217,7 +223,7 @@ def observe(root, plan, record, challenge, *, stage=None, pids=None):
     require(not out.is_symlink() and all(not p.is_symlink() for p in out.iterdir()) and
             {p.name for p in out.iterdir()} == tables.keys()|{"observations","public","values"},
             "unexpected baseline evidence")
-    result.update(recovery=recovery.finish(replies["modes"]),tables=tables,launches=replies)
+    result.update(recovery=recovery.finish(replies["modes"],edited=edited),tables=tables,launches=replies)
     _validate(result,rows)
     return result
 
@@ -251,10 +257,12 @@ def _validate(result, rows):
     return entry_public.check(rows,result)
 
 
-def compare(results):
+def compare(results, *, scopes=None):
     """Check the two complete replays before comparing any common occurrences."""
     require(results.keys() == set(LANES), "entry requires both producers")
-    rows = {uid:row for scope in entry_scope.scopes().values() for uid,row in scope.items()}
+    if scopes is None:
+        scopes = entry_scope.scopes()
+    rows = {uid:row for scope in scopes.values() for uid,row in scope.items()}
     public = [_validate(results[lane],rows) for lane in LANES]
     a,b = (results[lane] for lane in LANES)
     require(a["launches"]["seal"] != b["launches"]["seal"], "shared baseline challenge")

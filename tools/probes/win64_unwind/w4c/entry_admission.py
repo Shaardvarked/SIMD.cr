@@ -30,18 +30,25 @@ def contract(pins):
 
 
 def registration(context):
+    return register(context,contract)
+
+
+def register(context,build_contract):
     require(context["event"]=="push" and type(context["attempt"]) is int and context["attempt"]==1
             and type(context["run"]) is int and context["run"]>0 and context["source"]==inv.SOURCE and
             context["branch"]==inv.BRANCH and context["repository"]==inv.REPOSITORY,"initial entry push only")
     pins = manifest()
     checkout = {k:v for k,v in context.items() if k not in ("run","attempt")}
-    policy = dict(checkout=checkout,contract=contract(pins),manifest=gate_policy.seal(pins))
+    policy = dict(checkout=checkout,contract=build_contract(pins),manifest=gate_policy.seal(pins))
     return dict(policy=policy,roster=gate_policy.register(policy,context))
 
 
 def admit(registered, context, lane, record):
     require(encode(registered)==encode(registration(context)),"changed entry registration")
-    policy = registered["policy"]
+    return admit_host(registered["policy"],context,lane,record)
+
+
+def admit_host(policy, context, lane, record):
     pins = manifest()
     original = controls.admit(record,context,lane,pins)
     require(original["manifest"]==policy["manifest"] and original["profile"]==policy["contract"]["profile"]
