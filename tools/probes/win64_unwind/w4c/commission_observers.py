@@ -11,7 +11,6 @@ import controls
 import guards
 from inventory import digest, encode, require
 import numerical_status
-import pair_sources
 import path_instrument
 import path_linked
 import path_sites
@@ -77,11 +76,11 @@ def _mode(folder, mode, plan, work, tools, pins):
         subprocess.run([tools["cl"],"@"+str(rsp)],cwd=link["cwd"],env=env,timeout=180,check=True)
 
 
-def build(out, inventory, pins):
+def build(out, inventory, pins, *, side=None):
     sources = numerical_status.source()
     assignment = public_process._build_plan(inventory,sources,pins)
     public_process.build_observers(out/"status",inventory,assignment,sources,numerical_status.SOURCE,
-                                   prepared=False)
+                                   prepared=False, side=side)
     public_process.verify_host(inventory)
     tools = {n:Path(shutil.which(n+".exe")).resolve(strict=True) for n in ("crystal","cl","clang")}
     require(all(controls.sha(p)==inventory["stack"][n+"_sha256"] for n,p in tools.items()),
@@ -89,12 +88,16 @@ def build(out, inventory, pins):
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)/"w4-path_calls"
     root.mkdir()
     try:
-        pair_sources.exports(root)
-        work = root/"p-g/G"
+        work = public_process.export_observer(root,side)
         entry = work/path_sites.ENTRY
         entry.parent.mkdir(parents=True)
         entry.write_bytes(path_sites.sources()["path_calls.cr"])
-        for mode,plan in path_sites.manifest().items():
+        if side == "pilot":
+            import pilot_sources
+            plans = pilot_sources.fixture()["paths"]["modes"]
+        else:
+            plans = path_sites.manifest()
+        for mode,plan in plans.items():
             print("Linking unmarked and marked path images",mode,flush=True)
             folder = root/mode
             _mode(folder,mode,plan,work,tools,pins)
@@ -131,7 +134,7 @@ def _status_sites(image, mode):
     return dict(outer=outer[0],samples=samples,storage=targets.pop(),qualification_credit=False)
 
 
-def inspect(out):
+def inspect(out, *, trial=None):
     images = {"status/"+mode:value for mode,value in public_process._images(out/"status",{}).items()}
     status, times = {}, {}
     for mode in capture.MODES:
@@ -139,7 +142,7 @@ def inspect(out):
         status[mode] = _status_sites(image,mode)
         times["status/"+mode] = process_times.verify(image)
     paths = out/"paths"
-    plans = path_sites.manifest()
+    plans = path_sites.manifest() if trial is None else trial["modes"]
     require(not paths.is_symlink() and {p.name for p in paths.iterdir()}==plans.keys(),"path modes")
     proofs = {}
     for mode,plan in plans.items():
@@ -155,13 +158,14 @@ def inspect(out):
             images[role+"/"+mode] = proof["roles"][role]["image"]
             times[role+"/"+mode] = process_times.verify(Image(folder/(role+".exe")))
     require(len(set(images.values()))==len(images),"shared observer executable")
+    fixture = path_sites.SHA if trial is None else digest(encode(trial))
     return dict(observer_images=images,path_proofs=proofs,status_source=numerical_status.SHA,
-                status_sites=status,path_fixture=path_sites.SHA,process_times=times)
+                status_sites=status,path_fixture=fixture,process_times=times)
 
 
-def inspect_build(out):
+def inspect_build(out, *, trial=None):
     """Build-only extension. Never change the approved diagnostic product set."""
-    report = inspect(out)
+    report = inspect(out) if trial is None else inspect(out, trial=trial)
     images, times = report["observer_images"], report["process_times"]
     families = public_process.review_builds(out/"observers")
     for family, key in (("public","public_images"), ("values","value_images")):

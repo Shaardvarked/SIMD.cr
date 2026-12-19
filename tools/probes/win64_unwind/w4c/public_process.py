@@ -214,14 +214,14 @@ def review_builds(out):
     return dict(public_images=public, value_images=values)
 
 
-def commission(out, record):
+def commission(out, record, *, side=None):
     """Build with the staging recipe. Never copy runtime libraries to the build-only archive."""
     pins = json.loads(controls.PINS.read_bytes())
     require(record["stack"]["crystal_sha256"] in pins["crystal_imports"], "unknown H1 compiler")
     out.mkdir(parents=True)
     for family, sources, entry in (("public", _sources(), SOURCE),
                                     ("values", {VALUE_SOURCE:value_source()}, VALUE_SOURCE)):
-        build_observers(out/family, record, _build_plan(record, sources, pins), sources, entry, prepared=False)
+        build_observers(out/family, record, _build_plan(record, sources, pins), sources, entry, prepared=False, side=side)
     return review_builds(out)
 
 
@@ -243,8 +243,18 @@ def _command(compiler, entry, flags, target):
     return [str(compiler), "build", entry, *args, "-o", str(target)]
 
 
-def build_observers(out, inventory, assignment, sources, entry, *, prepared=True):
-    """Build one family of public Crystal observers from the exact exported G tree."""
+def export_observer(root,side):
+    if side is None:
+        pair_sources.exports(root)
+    else:
+        import pilot_sources
+        pilot_sources.export(root,side=side)
+    return root/"p-g/G"
+
+
+def build_observers(out, inventory, assignment, sources, entry, *, prepared=True, side=None):
+    """Build one family of public Crystal observers from a checked source export."""
+    require(not prepared or side is None,"pilot export is build-only")
     verify_host(inventory)
     compiler = Path(shutil.which("crystal.exe")).resolve(strict=True)
     require(digest(compiler.read_bytes()) == assignment["compiler"], "public compiler")
@@ -255,14 +265,13 @@ def build_observers(out, inventory, assignment, sources, entry, *, prepared=True
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)/("w4-"+Path(entry).stem)
     root.mkdir()
     try:
-        pair_sources.exports(root)
-        work = root/"p-g/G"
+        work = export_observer(root,side)
         for name, data in sources.items():
             require(digest(data) == assignment["sources"][name], "public source drift")
             (work/name).parent.mkdir(parents=True, exist_ok=True)
             (work/name).write_bytes(data)
         for mode, spec in assignment["modes"].items():
-            print("Building H1 observer", entry, mode, flush=True)
+            print("Building observer", entry, mode, flush=True)
             folder = root/mode
             folder.mkdir()
             env = dict(clean_env(), CRYSTAL_CACHE_DIR=str(root/"cache"/mode))

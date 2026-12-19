@@ -19,6 +19,7 @@ import layout
 import public_process
 import commission_pairs
 import commission_observers
+import pilot_commission as pilot
 from inventory import decode, digest, encode, require
 
 
@@ -32,7 +33,7 @@ def observer_campaign(message):
     return True
 
 
-def build(out, *, observers=False):
+def build(out, *, observers=False, paired=False):
     """Only the CPU inventory helper executes. Keep DLLs and private schedules off the wire."""
     inv.collect(out)
     record = decode((out/inv.MEMBER).read_bytes())
@@ -42,7 +43,10 @@ def build(out, *, observers=False):
     require(record["stack"]["crystal_sha256"] in pins["crystal_imports"], "unknown Crystal installation")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
         print("w4_inventory="+encode(record).decode().strip(), file=stream)
-    if observers:
+    if paired:
+        require(observers, 'paired builds require observers')
+        pilot.build(out,record,pins)
+    elif observers:
         commission_observers.build(out, record, pins)
         public_process.commission(out/"observers", record)
         guards.commission(out/"guard")
@@ -101,6 +105,8 @@ def compare(reviews):
         equal = first["inventory"][field] == repeat["inventory"][field]
         if equal != (field == "stack"):
             differences.append(field)
+    if "sides" in first or "sides" in repeat:
+        return differences + pilot.differences(first,repeat)
     if "observer_images" in first or "observer_images" in repeat:
         for field in ("status_source","path_fixture","products"):
             if first[field] != repeat[field]:
@@ -125,7 +131,8 @@ def compare(reviews):
     return differences
 
 
-def replay(folder, ctx, outputs, *, observers=False):
+def replay(folder, ctx, outputs, *, observers=False, paired=False):
+    require(not paired or observers,"paired builds require observers")
     require(set(outputs) == set(inv.LANES), "missing Windows producer")
     producers, reviews = {}, {}
     for lane in inv.LANES:
@@ -149,10 +156,12 @@ def replay(folder, ctx, outputs, *, observers=False):
             root = Path(tmp)/"checked"
             gate_archive.extract(archive, root, row["digest"].removeprefix("sha256:"), row["w4_listing"])
             record = decode((row["w4_inventory"]+"\n").encode())
-            reviews[lane] = inspect(root, record, observers=observers)
+            reviews[lane] = pilot.inspect(root, record) if paired else inspect(root, record, observers=observers)
             print(lane, record["stack"]["image_version"], record["cpu"]["features"],
                   "matched stack", reviews[lane]["matched_profile"], flush=True)
     schema = "w4-observer-build-2" if observers else "w4-build-only-1"
+    if paired:
+        schema = pilot.SCHEMA
     return dict(schema=schema, context=ctx, producers=producers, reviews=reviews,
                 differences=compare(reviews), executed=False, qualification_credit=False)
 
@@ -163,18 +172,22 @@ def main():
     p.add_argument("out", type=Path)
     args = p.parse_args()
     # Both jobs verify the same checked-out HEAD against the workflow context.
-    observers = observer_campaign(inv.git("log","-1","--format=%B","HEAD"))
+    message = inv.git("log","-1","--format=%B","HEAD")
+    paired = pilot.requested(message)
+    observers = observer_campaign(message)
     if args.command == "build":
-        build(args.out, observers=observers)
+        build(args.out, observers=observers, paired=paired)
         return
     outputs = {lane:json.loads(os.environ[lane.upper()]) for lane in inv.LANES}
     args.out.mkdir()
-    result = replay(args.out, inv.actions_context(), outputs, observers=observers)
+    result = replay(args.out, inv.actions_context(), outputs, observers=observers, paired=paired)
     with (args.out/"review.json").open("xb") as stream:
         stream.write(encode(result))
     require(not result["differences"], "build differences "+str(result["differences"]))
     family = ("36 identical observer and guard images" if observers else
               "14 identical observer images, 28 matched pair fingerprints and matching startup helpers")
+    if paired:
+        family = "Matched both 78-file observer sets and 28 layout projections per VM"
     print(family + ". Build evidence only. Gate C open.")
 
 

@@ -149,11 +149,11 @@ def _diagnostics(root, work, role):
             _save(root, work, f"unordered/{i:04d}{path.suffix}", record(path))
 
 
-def _capture(root, work, mode, role, crystal, clang, runtime=None):
+def _capture(root, work, mode, role, crystal, clang, runtime=None, source=HARNESS):
     cache = work / "cache"
     cache.mkdir()
     env = dict(clean_env(), CRYSTAL_CACHE_DIR=str(cache))
-    command, helper_commands = commands(work, mode, role, crystal, clang, baseline=runtime is not None)
+    command, helper_commands = commands(work, mode, role, crystal, clang, source, baseline=runtime is not None)
     helpers = [work / name for name in HELPERS] if helper_commands else []
     for cmd in helper_commands:
         subprocess.run(cmd, cwd=work, env=env, timeout=60, check=True)
@@ -194,7 +194,7 @@ def _capture(root, work, mode, role, crystal, clang, runtime=None):
             require(digest(lib)==digest(target), "runtime changed "+name)
 
 
-def build(dest: Path, *, runtime=None):
+def build(dest: Path, *, runtime=None, source=HARNESS):
     """Called only after the workflow has matched the approved stack and checkout."""
     require(sys.platform == "win32", "native layout capture requires Windows")
     dest.mkdir(parents=True, exist_ok=True)
@@ -207,7 +207,7 @@ def build(dest: Path, *, runtime=None):
             with TemporaryDirectory(prefix="w4-") as temp:
                 root, work = dest / role / mode, Path(temp).resolve()
                 try:
-                    _capture(root, work, mode, role, crystal, clang, runtime)
+                    _capture(root, work, mode, role, crystal, clang, runtime, source)
                 except Exception:
                     _diagnostics(root, work, role)
                     raise

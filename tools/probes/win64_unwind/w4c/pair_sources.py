@@ -1,4 +1,5 @@
 """Reconstruct the two reviewed W4 prerequisite source changes, offline."""
+from contextlib import contextmanager
 from hashlib import sha1
 from io import BytesIO
 import os
@@ -64,7 +65,8 @@ def _export(git, tree, destinations):
     require(files and not raw.read(1), "source export extent")
 
 
-def _reconstruct(parent):
+@contextmanager
+def repository():
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="",
                GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
@@ -79,6 +81,11 @@ def _reconstruct(parent):
 
         git("init", "--bare", "--quiet", "--object-format=sha1", "--template=")
         env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects
+        yield git, head
+
+
+def _reconstruct(parent):
+    with repository() as (git, head):
         trees = _trees(git, head)
         if parent is not None:
             for experiment in PAIRS:
