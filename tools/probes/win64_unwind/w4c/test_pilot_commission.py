@@ -16,7 +16,7 @@ import pair_sources
 import path_plan
 import path_sites
 import pilot_commission as pc
-import pilot_sources as sources
+from pilot_sources import commissioning as sources
 from test_gate_policy import Campaign
 
 
@@ -50,6 +50,20 @@ class PilotBuild(Campaign):
         )
         with self.assertRaisesRegex(ValueError, "profile"):
             pc.admit(other, self.pins)
+
+    def test_old_pilot_cannot_substitute_for_candidate(self):
+        from pilot_sources import current
+
+        self.assertEqual(current.SIDES["H1"], sources.SIDES["H1"])
+        self.assertNotEqual(current.PILOT, sources.PILOT)
+        with pair_sources.repository() as (git, head), self.assertRaisesRegex(
+            ValueError, "pilot source mismatch"
+        ):
+            sources._trees(git, head, current.fixture()["patch"].encode())
+        with patch.object(sources, "FIXTURE", current.FIXTURE), self.assertRaisesRegex(
+            ValueError, "unreviewed"
+        ):
+            sources.fixture()
 
     def test_private_exports(self):
         self.assertEqual(sources.verify(), sources.SIDES)
@@ -110,7 +124,7 @@ class PilotBuild(Campaign):
                 count += 1
                 moved += site != other
             self.assertNotEqual(fixture["shapes"]["H1"][mode], fixture["shapes"]["pilot"][mode])
-        self.assertEqual((count, moved), (450, 26))
+        self.assertEqual((count, moved), (450, 23))
 
     def test_build_uses_both_trees_and_removes_private_copies(self):
         roots = []

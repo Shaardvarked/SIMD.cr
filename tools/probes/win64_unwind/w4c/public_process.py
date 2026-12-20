@@ -247,8 +247,8 @@ def export_observer(root,side):
     if side is None:
         pair_sources.exports(root)
     else:
-        import pilot_sources
-        pilot_sources.export(root,side=side)
+        from pilot_sources import commissioning
+        commissioning.export(root,side=side)
     return root/"p-g/G"
 
 
