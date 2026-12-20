@@ -30,13 +30,44 @@ class ObserverPair(unittest.TestCase):
         for field in ("build_products", "supplemental", "status_set", "commission", "fixture"):
             self.assertNotEqual(left[field], right[field])
         for side, ref in zip(("H1", "pilot"), (left, right)):
-            self.assertEqual(ref["build"]["run"], 50437554950)
+            self.assertEqual(ref["build"]["run"], 50570550451)
             self.assertEqual(ref["source"], pilot_sources.SIDES[side])
             self.assertEqual(digest(encode(ref["status_images"])), ref["status_set"])
             for mode,pair in ref["path_pairs"].items():
                 self.assertEqual(pair["plain"], ref["all_images"]["plain/" + mode])
                 self.assertEqual(pair["marked"], ref["all_images"]["companion/" + mode])
                 self.assertEqual(ref["status_images"][mode], ref["all_images"]["status/" + mode])
+
+    def test_linked_entries_preserve_exact_workloads(self):
+        from copy import deepcopy
+
+        pair = products._commission("H1")["numerical_entries"]["M1"]
+        left = dict(image="a", assignment="first", entries=pair["H1"], batches=[1, 2])
+        right = dict(image="b", assignment="second", entries=pair["pilot"], batches=[1, 2])
+        check = products.check_numerical_inputs
+        check("M1", left, right)
+        check("S1", left, dict(right, entries=left["entries"]))
+        for mode, a, b in (
+            ("M2", left, right),
+            ("M1", right, left),
+            ("M1", left, left),
+            ("M1", left, dict(right, batches=[2, 1])),
+            ("M1", left, dict(right, entries={})),
+        ):
+            with self.assertRaises(ValueError):
+                check(mode, a, b)
+        for side in (0, 1):
+            for name in pair["H1"]:
+                for lane in ("plain", "trace"):
+                    a, b = deepcopy((left, right))
+                    (a, b)[side]["entries"][name][lane]["rva"] += 1
+                    with self.assertRaisesRegex(ValueError, "uncommissioned"):
+                        check("M1", a, b)
+        a, b = deepcopy((left, right))
+        for row in (a, b):
+            row["entries"]["bf16_dot_f32_avx512bf16"]["traced_sites"][0] += 16
+        with self.assertRaisesRegex(ValueError, "uncommissioned"):
+            check("M1", a, b)
 
     def test_unreviewed_reference(self):
         raw = products.FILE.read_bytes()
@@ -85,7 +116,7 @@ class ObserverPair(unittest.TestCase):
                 else:
                     self.assertIsNone(trial)
                 verify.return_value = dict(commission="a"*64)
-                with self.assertRaisesRegex(ValueError, "different D131 observer proof"):
+                with self.assertRaisesRegex(ValueError, "different commissioned observer proof"):
                     products.verify(None, ref, {})
 
     def test_marker_ids_survive_distinct_ordinal_and_offset_changes(self):
@@ -107,7 +138,7 @@ class ObserverPair(unittest.TestCase):
                 total += 1
                 shifted += marker != old_marker
                 changed += new != row
-        self.assertEqual((total, shifted, changed), (450, 26, 18))
+        self.assertEqual((total, shifted, changed), (450, 23, 15))
         self.assertEqual(supplement_inputs.load()[1], left)
         for mode in ("S1", "S2"):
             k = right[mode]["kernels"]["fp16_from_f32_avx512"]

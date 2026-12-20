@@ -16,7 +16,7 @@ import pair_sources
 import path_plan
 import path_sites
 import pilot_commission as pc
-from pilot_sources import commissioning as sources
+import pilot_sources as sources
 from test_gate_policy import Campaign
 
 
@@ -51,19 +51,16 @@ class PilotBuild(Campaign):
         with self.assertRaisesRegex(ValueError, "profile"):
             pc.admit(other, self.pins)
 
-    def test_old_pilot_cannot_substitute_for_candidate(self):
-        from pilot_sources import current
-
-        self.assertEqual(current.SIDES["H1"], sources.SIDES["H1"])
-        self.assertNotEqual(current.PILOT, sources.PILOT)
-        with pair_sources.repository() as (git, head), self.assertRaisesRegex(
-            ValueError, "pilot source mismatch"
-        ):
-            sources._trees(git, head, current.fixture()["patch"].encode())
-        with patch.object(sources, "FIXTURE", current.FIXTURE), self.assertRaisesRegex(
-            ValueError, "unreviewed"
-        ):
-            sources.fixture()
+    def test_reject_prior_widening_placement(self):
+        current = sources.fixture()["patch"]
+        old = current.replace(
+            "+      fp16_to_f32_avx2_f16c(dst + done, (SIMD::X86.finish_win64_avx; src + done), rem)",
+            "+      SIMD::X86.finish_win64_avx\n+      fp16_to_f32_avx2_f16c(dst + done, src + done, rem)",
+        )
+        old = old.replace("+30,14", "+30,15").replace("+65,7", "+66,7").replace("+73,7", "+74,7")
+        self.assertNotEqual(current, old)
+        with pair_sources.repository() as (git, head), self.assertRaisesRegex(ValueError, "pilot source mismatch"):
+            sources._trees(git, head, old.encode())
 
     def test_private_exports(self):
         self.assertEqual(sources.verify(), sources.SIDES)

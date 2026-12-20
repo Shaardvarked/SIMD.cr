@@ -46,7 +46,7 @@ def recovery(left, right):
             total["wrong_states"],
         )
         expected = (
-            (1128, 588, 799, 208229, 321, 2717) if side == "H1" else (1128, 588, 799, 208256, 294, 2586)
+            (1128, 588, 799, 208229, 321, 2717) if side == "H1" else (1128, 588, 799, 208259, 294, 2586)
         )
         require(projected == expected, "unexpected linked recovery total " + side)
         counts[side] = dict(total)

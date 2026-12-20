@@ -15,7 +15,7 @@ import guards
 from inventory import MEMBER, digest, encode, require
 import layout
 import path_wrappers
-from pilot_sources import commissioning as sources
+import pilot_sources as sources
 import public_process
 import status_linked
 import supplement_build as products

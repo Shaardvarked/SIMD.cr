@@ -1,4 +1,4 @@
-"""D131 observer products and side-specific startup work offsets for the paired pilot."""
+"""Commissioned observer products and side-specific startup work offsets for the paired pilot."""
 
 from pathlib import Path
 
@@ -9,7 +9,7 @@ import pilot_sources
 import supplement_inputs
 
 FILE = Path(__file__).with_name("pilot_products.json")
-REFERENCE = "775bc1416c3bb5d24be2a6c6779c0880b1696a67541ec75d20c6610eb4afcdb7"
+REFERENCE = "3c0950c6914228f8733b63529df83b43c5dac3c4107b314839f7d38a668a60f6"
 
 
 def _commission(side):
@@ -59,12 +59,23 @@ def verify(folder, ref, pins):
     side = _check(ref)
     trial = pilot_sources.fixture()["paths"] if side == "pilot" else None
     proof = entry_products.verify(folder, ref, pins, trial=trial)
-    require(proof["commission"] == ref["commission"], "different D131 observer proof")
+    require(proof["commission"] == ref["commission"], "different commissioned observer proof")
     return proof
 
 
+def check_numerical_inputs(mode, left, right):
+    """Check the full M1 entry maps from both linked images before comparing the workloads."""
+    expected = _commission("H1")["numerical_entries"].get(mode)
+    common = dict(left, assignment=right["assignment"], image=right["image"])
+    if expected is not None:
+        actual = {"H1": left.get("entries"), "pilot": right.get("entries")}
+        require(encode(actual) == encode(expected), "uncommissioned numerical entries " + mode)
+        common["entries"] = right["entries"]
+    require(encode(common) == encode(right), "different value inputs " + mode)
+
+
 def bounds(side):
-    """Apply only reviewed D125 byte offsets. Assembly ordinals belong to the path fixture."""
+    """Apply only reviewed work instruction byte offsets. Assembly ordinals belong to the path fixture."""
     data = _commission(side)
     _, work = supplement_inputs.load()
     if side == "pilot":

@@ -58,13 +58,21 @@ class PilotStatic(unittest.TestCase):
     def test_stable_support_ids_with_side_specific_case_counts(self):
         base = entry_scope.scopes()
         trial = pilot.scopes()
-        deltas = {"S1":10, "S2":10, "S3":3, "S4":0, "M1":0, "M2":2, "M3":2}
+        # Case deltas from the independent COFF inventory. Moving the cleanup
+        # to the source argument adds one widening case in S3, S4 and M1.
+        deltas = {
+            "S1": (1, 1, 7, 1), "S2": (1, 1, 7, 1), "S3": (1, 2, 1, 0),
+            "S4": (0, 1, 0, 0), "M1": (0, 1, 0, 0),
+            "M2": (0, 1, 1, 0), "M3": (0, 1, 1, 0),
+        }
+        kernels = ("fp16_to_f32_f16c_128", "fp16_to_f32_avx512",
+                   "fp16_from_f32_avx512", "fp16_dot_f32_avx2_f16c_fma")
         self.assertEqual(trial.keys(), deltas.keys())
         self.assertEqual(sum(map(len, trial.values())), 4140)
         changes = 0
         for mode, rows in trial.items():
             self.assertEqual(rows.keys(), base[mode].keys())
-            count = 0
+            counts = {}
             different = set()
             for uid, row in rows.items():
                 old = base[mode][uid]
@@ -77,10 +85,13 @@ class PilotStatic(unittest.TestCase):
                 if row["count"] != old["count"]:
                     self.assertEqual(kind, "synthetic")
                     changes += 1
-                    count += row["count"]-old["count"]
+                if kind == "synthetic":
+                    method = name.split("<", 1)[0].split("::")[-1]
+                    self.assertNotIn(method, counts)
+                    counts[method] = row["count"] - old["count"]
             self.assertEqual(different, {(n,k) for n in pilot.EDITED for k in ("static","synthetic")})
-            self.assertEqual(count, deltas[mode])
-        self.assertEqual(changes, 15)
+            self.assertEqual(counts, dict(zip(kernels, deltas[mode], strict=True)), mode)
+        self.assertEqual(changes, 17)
         self.assertEqual(base, entry_scope.scopes())
 
     def test_residual_field_change_despite_identical_mismatch_indices(self):

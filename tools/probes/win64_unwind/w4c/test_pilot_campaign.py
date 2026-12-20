@@ -151,7 +151,7 @@ class Observations(unittest.TestCase):
                 bodies=1128,
                 simulated=588,
                 perturbations=799,
-                os_requests=208256 if edited else 208229,
+                os_requests=208259 if edited else 208229,
                 late=294 if edited else 321,
                 wrong_states=2586 if edited else 2717,
             )

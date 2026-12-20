@@ -93,8 +93,8 @@ def build(out, inventory, pins, *, side=None):
         entry.parent.mkdir(parents=True)
         entry.write_bytes(path_sites.sources()["path_calls.cr"])
         if side == "pilot":
-            from pilot_sources import commissioning
-            plans = commissioning.fixture()["paths"]["modes"]
+            import pilot_sources
+            plans = pilot_sources.fixture()["paths"]["modes"]
         else:
             plans = path_sites.manifest()
         for mode,plan in plans.items():

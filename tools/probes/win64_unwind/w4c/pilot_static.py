@@ -14,8 +14,8 @@ from path_plan import PILOTS
 import pilot_sources
 
 PATH = Path(__file__).with_name("pilot-static.json.xz")
-SHA256 = "3a307912f5db5c831a227cbcaeb0b5504a55d3098722c0ab4fec2f8e836e9c28"
-INPUTS = "b2caae5a65be68d648c43e42b7035519b5f9c262055c52e28de42ab6c9330ffb"
+SHA256 = "786dcb8314ce9b8fd8dbd4478f026f91e8e0b78ba90563045aaf536324578f69"
+INPUTS = "db22da6fa8cbfb9cc4a1fdb49bd735b55ed8e6fe097bcc77ff6d98dd907e7376"
 EDITED = {name for name in layout.TARGETS if name.split("<", 1)[0].split("::")[-1] in PILOTS}
 
 

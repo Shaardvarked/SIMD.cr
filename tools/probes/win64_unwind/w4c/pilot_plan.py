@@ -87,10 +87,7 @@ def _same_inputs(mode, left, right):
     require(x["image"] != y["image"] and x["seal"] != y["seal"], "shared startup " + mode)
     x, y = left["baseline"], right["baseline"]
     num, other = x["numerical"][mode], y["numerical"][mode]
-    require(
-        encode(dict(num, assignment=other["assignment"], image=other["image"])) == encode(other),
-        "different value inputs " + mode,
-    )
+    pilot_products.check_numerical_inputs(mode, num, other)
     # The packet hash binds a side-specific instruction address or live-table request.
     # Compare the complete child roster independently of these three physical fields.
     for child, trial in zip(x["programs"][mode], y["programs"][mode], strict=True):
