@@ -11,6 +11,7 @@ from inventory import decode, encode, require
 import pilot_sources
 import pilot_timing as timing
 import prerequisites
+import timing_calibration
 from supplement_admission import publication as publication
 import supplement_build
 
@@ -48,7 +49,8 @@ def contract(pins):
     code = [line for line in paths if line.split("\t", 1)[1] != manifest]
     require(len(code) + 1 == len(paths), "missing approval file")
     return dict(
-        schema="w4-cost-contract-1",
+        schema="w4-calibration-contract-1",
+        calibration=timing_calibration.protocol(),
         profile=timing.PROFILE,
         stack=seal(pins["profiles"][timing.PROFILE]["stack"]),
         trees=pilot_sources.SIDES,

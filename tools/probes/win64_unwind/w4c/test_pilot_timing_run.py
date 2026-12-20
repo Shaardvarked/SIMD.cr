@@ -15,6 +15,8 @@ from inventory import decode, digest
 import pilot_timing as timing
 import pilot_timing_result as result
 import pilot_timing_run as driver
+import timing_calibration as lab
+import timing_calibration_result as grade
 from test_pilot_timing import context
 
 # The child converts the actual operands without access to the schedule or
@@ -125,6 +127,35 @@ class SupervisorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stale"):
             self.collect()
         self.assertEqual(len(self.processes), 4)
+
+    def test_calibration_uses_both_real_child_slots(self):
+        self.session()
+        masks = {}
+
+        def mask(proc, target=None):
+            if target is not None:
+                masks[proc.pid] = target
+            return masks.get(proc.pid, 15)
+
+        with (
+            patch.object(timing, "PAIRS", 4),
+            patch.object(lab, "TARGETS", ("S1/fp16_to_f32_avx512/-/1024/1",)),
+            patch.object(driver.timing_affinity, "mask", side_effect=mask),
+        ):
+            self.plan = lab.schedule(**self.ctx)
+            (self.root / "preflight.json").write_bytes(self.plan.preflight)
+            births = self.collect()
+            self.assertEqual(len(births), 16)
+            files = {f: (self.root / f).read_bytes() for f in ("children.json", "preflight.json", "samples.tsv")}
+            result = grade.replay(self.ctx, files, grade.seal(files))
+            self.assertEqual(result["observations"], 128)
+            self.assertEqual(result["alerts"], [])
+            children = decode(files["children.json"])
+            for key in children:
+                label, mode, _ = key.split("/")
+                arm, seat = label.split("-")[1:]
+                binary = lab.IMAGES[arm["LR".index(seat)]]
+                self.assertEqual(children[key]["image"], self.ctx["images"][binary][mode])
 
     def test_wrong_inputs_never_launch(self):
         self.session()

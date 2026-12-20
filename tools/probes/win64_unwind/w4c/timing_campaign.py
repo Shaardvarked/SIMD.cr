@@ -10,9 +10,9 @@ import gate_archive
 from gate_policy import seal as digest
 import inventory as inv
 from inventory import decode, encode, require
-import pilot_timing as timing
+import timing_calibration as timing
 import pilot_timing_build as build
-import pilot_timing_result as reader
+import timing_calibration_result as reader
 import pilot_timing_run as supervisor
 import public_process
 from recovery_plan import save
@@ -69,7 +69,7 @@ def _preflight(root, registered, context, lane, outputs, nonce):
         nonce=nonce,
     )
     return dict(
-        schema="w4-cost-preflight-1",
+        schema="w4-calibration-preflight-1",
         registration=digest(registered),
         inventory=record,
         commitments=outputs,
@@ -90,12 +90,7 @@ def seal(root, registered, lane, outputs):
 
 def _births(plan, children, births):
     # Use actual launch order, never JSON sort order. PIDs can be recycled.
-    expected = [
-        timing.slot(side, mode, mask)
-        for mode in timing.capture.MODES
-        for mask in sorted({c.mask for c in plan.cases})
-        for side in timing.SIDES
-    ]
+    expected = [key for seats in plan.groups().values() for key in seats]
     require(set(expected) == children.keys() == births.keys(), "timing birth roster")
     seen = {}
     for key in expected:
@@ -125,7 +120,7 @@ def _run(root, schedule):
     destination = root / "session"
     destination.mkdir()
     save(destination / "preflight.json", schedule.preflight, False)
-    with TemporaryDirectory(prefix="w4-cost-") as tmp:
+    with TemporaryDirectory(prefix="w4-calibration-") as tmp:
         rt = Path(tmp) / "bin"
         images = build.stage(root / "timing", rt)
         staged = members(rt)
@@ -158,7 +153,7 @@ def _finish(root, registered, context, lane, archive, meta, outputs, *, replay):
     _births(schedule, decode(files["children.json"]), births)
     result = reader.replay(ctx, files, seal)
     summary = dict(
-        schema="w4-cost-result-1",
+        schema="w4-calibration-result-1",
         preflight=sealed,
         challenge=challenge,
         births=digest(births),
@@ -237,7 +232,7 @@ def compare(registered, replays, jobs):
         sessions.append(session)
     supplement_admission.pair(registered, receipts)
     return dict(
-        schema="w4-cost-review-1",
+        schema="w4-calibration-review-1",
         registration=digest(registered),
         receipts=receipts,
         status="pending_review",

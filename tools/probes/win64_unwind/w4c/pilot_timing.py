@@ -138,10 +138,11 @@ class Request:
     side: str
     pair: int
     challenge: str
+    leg: str = ""
 
     @property
     def child(self):
-        return slot(self.side, self.mode, self.case.mask)
+        return slot(self.leg + self.side, self.mode, self.case.mask)
 
     def packet(self):
         c = self.case
@@ -162,6 +163,14 @@ class Schedule:
                     for side in SIDES[::-1] if p % 2 else SIDES:
                         token = digest(encode([seal, mode, c.key, p, side]))
                         yield Request(mode, c, side, p, token)
+
+    def groups(self):
+        """Map concurrent process slots to the actual binary, in creation order."""
+        return {
+            (m, mask, ""): {slot(s, m, mask): s for s in SIDES}
+            for m in capture.MODES
+            for mask in sorted({c.mask for c in self.cases})
+        }
 
     def launches(self):
         seal = digest(self.preflight)

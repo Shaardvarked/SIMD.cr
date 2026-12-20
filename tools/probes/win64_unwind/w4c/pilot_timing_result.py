@@ -7,6 +7,7 @@ from statistics import median, quantiles
 from inventory import decode, digest, encode, require
 from live_image import features
 import pilot_timing as timing
+import timing_affinity
 
 
 def seal(files):
@@ -18,19 +19,22 @@ def seal(files):
 def _processes(plan, children, images):
     launches = plan.launches()
     require(children.keys() == launches.keys(), "timing launch coverage")
-    for key, token in launches.items():
-        s, m, mask = key.split("/")
-        child = children[key]
-        pid = child["pid"]
-        require(
-            type(pid) is int
-            and 0 < pid < 2**32
-            and encode(child)
-            == encode(dict(launch=token, image=images[s][m], pid=pid, status=0, stderr="")),
-            "timing child",
-        )
-        if s == "pilot":
-            require(pid != children[timing.slot("H1", m, mask)]["pid"], "same timing process")
+    original = None
+    for (mode, _, leg), seats in plan.groups().items():
+        for key, side in seats.items():
+            child = children[key]
+            pid = child["pid"]
+            expected = dict(launch=launches[key], image=images[side][mode], pid=pid, status=0, stderr="")
+            if leg:
+                if original is None:
+                    original = child["affinity"]["original"]
+                active = timing_affinity.selected(original, leg.startswith("fixed-"))
+                expected["affinity"] = dict(original=original, before=active, after=active)
+            require(
+                type(pid) is int and 0 < pid < 2**32 and encode(child) == encode(expected),
+                "timing child",
+            )
+        require(len({children[k]["pid"] for k in seats}) == 2, "same timing process")
 
 
 def _sample(request, raw, child, hardware):

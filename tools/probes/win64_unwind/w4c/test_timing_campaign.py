@@ -15,6 +15,8 @@ from inventory import decode, digest, encode
 import pilot_timing as timing
 import test_pilot_timing as fixture
 import timing_admission as admission
+import timing_calibration as cal
+import test_timing_calibration as lab
 import timing_campaign as campaign
 
 
@@ -95,7 +97,7 @@ class CostCampaign(unittest.TestCase):
                 check(bad)
 
     def test_publication_binds_launches_and_processes(self):
-        original = timing.schedule(**self.vm)
+        original = cal.schedule(**self.vm)
         plan = decode(original.preflight)
         before = dict(schedule=plan)
         _, a = campaign._session(before, "a" * 64)
@@ -130,7 +132,7 @@ class CostCampaign(unittest.TestCase):
                     campaign._checks(Path("."), self.reg, self.record)
         jobs, replays = {}, {}
         with patch.object(
-            timing, "_cases", return_value=timing.schedule(**self.vm).cases[:1]
+            cal, "TARGETS", (cal.HELD[0],)
         ):
             for i, lane in enumerate(inv.LANES, 1):
                 jobs[lane] = dict(
@@ -144,11 +146,12 @@ class CostCampaign(unittest.TestCase):
                 )
                 replays[lane] = (
                     {"challenge": digest(encode(i))},
-                    fixture.synthetic(i, delta=i - 1),
+                    lab.synthetic(fixture.context(i), penalty=9+i),
                 )
             review = campaign.compare(self.reg, replays, jobs)
             self.assertFalse(review["qualification_credit"])
-            self.assertEqual(review["cost"]["status"], "repeat")
+            self.assertEqual(review["cost"]["status"], "calibration_only")
+            self.assertEqual(review["cost"]["repeat_required"], [cal.HELD[0]])
             jobs["repeat"]["runner_id"] = jobs["first"]["runner_id"]
             with self.assertRaisesRegex(ValueError, "runner_id"):
                 campaign.compare(self.reg, replays, jobs)

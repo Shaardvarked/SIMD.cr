@@ -16,6 +16,8 @@ from inventory import decode, digest, encode, require
 from live_image import features
 import pilot_timing as timing
 import pilot_timing_result as result
+import timing_affinity
+import timing_calibration
 from process_identity import creation_time
 from w1a_build import clean_env
 
@@ -66,12 +68,12 @@ def _collect(plan, images, approved, stream):
     # A bounded wait on the complete binary exchange includes backpressure
     # from writes larger than a Windows pipe buffer. No packet is prefetched.
     with ThreadPoolExecutor(max_workers=1) as io:
-        groups = groupby(plan.requests(), key=lambda r: (r.mode, r.case.mask))
-        for (mode, mask), requests in groups:
+        roster = plan.groups()
+        groups = groupby(plan.requests(), key=lambda r: (r.mode, r.case.mask, r.leg))
+        for (mode, mask, leg), requests in groups:
             with ExitStack() as group:
                 live = {}
-                for side in timing.SIDES:
-                    key = timing.slot(side, mode, mask)
+                for key, side in roster[mode, mask, leg].items():
                     require(key not in children, "noncontiguous timing mask")
                     expected = approved["images"][side][mode]
                     proc = group.enter_context(_child(images[side][mode], expected, mask, tokens[key]))
@@ -82,6 +84,8 @@ def _collect(plan, images, approved, stream):
                     )
                     last_pid[proc.pid] = births[key] = created
                     children[key] = dict(launch=tokens[key], image=expected, pid=proc.pid)
+                    if leg:
+                        children[key]["affinity"] = timing_affinity.begin(proc, leg.startswith("fixed-"))
                     live[key] = proc
                 require(len({p.pid for p in live.values()}) == 2, "same timing process")
                 for req in requests:
@@ -94,13 +98,16 @@ def _collect(plan, images, approved, stream):
                     except Exception as exc:
                         exc.add_note(f"{req.child} {req.case.key} pair {req.pair}")
                         raise
+                if leg:
+                    for key, proc in live.items():
+                        timing_affinity.finish(proc, children[key]["affinity"])
             for key, proc in live.items():
                 children[key].update(status=proc.returncode, stderr="")
     result._processes(plan, children, approved["images"])
     return children, births
 
 
-def run(plan: timing.Schedule, images: dict[str, dict[str, Path]], root: Path) -> dict[str, int]:
+def run(plan: timing.Schedule | timing_calibration.Plan, images: dict[str, dict[str, Path]], root: Path) -> dict[str, int]:
     """Return per-launch Windows FILETIMEs for the enclosing provider receipt."""
     require(sys.platform == "win32" and sys.flags.isolated and __debug__, "isolated Windows timing only")
     preflight = root / "preflight.json"
@@ -114,9 +121,10 @@ def run(plan: timing.Schedule, images: dict[str, dict[str, Path]], root: Path) -
         "stale timing directory or preflight",
     )
     approved = decode(plan.preflight)
+    rebuild = {timing.Schedule: timing.schedule, timing_calibration.Plan: timing_calibration.schedule}
     require(
         plan
-        == timing.schedule(
+        == rebuild[type(plan)](
             **{k: approved[k] for k in ("cpu", "stack", "images", "allocation", "nonce")}
         ),
         "timing schedule drift",
