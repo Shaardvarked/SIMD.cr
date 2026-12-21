@@ -75,8 +75,8 @@ record a new environment header when you do.
   `gemv_u8_i8_i32` at six shapes (64 rows by 15, 24, 64, 127, 1,024 and 16,384
   columns); that table keeps the same four sizes plus 16 and 128 elements,
   either side of where `Auto` switches kernels, and four of the gemv shapes.
-- `tools/bench_vs_autovec.cr` reports nanoseconds per element for a 4 KiB and a
-  1 MiB buffer.
+- `tools/bench_vs_autovec.cr` reports nanoseconds per element for 4,096 and
+  1,048,576 elements per input.
 - No CPU frequency pinning, no core isolation, no thread pinning: treat small
   differences as noise. Only large ratios are meaningful.
 
@@ -376,14 +376,20 @@ The N2 ranges span its five jobs.
 
 ## Kernels vs LLVM auto-vectorization (`tools/bench_vs_autovec.cr`)
 
-The baseline is a plain `while` loop over the same buffers, written so LLVM is
-free to vectorize it (no virtual dispatch, no bounds checks). `add_u8` writes a
-`Bytes` destination; `count_byte` returns a count; `dot_f32` accumulates into a
-`Float64`. Lower is better, ns per element. The medians of three runs,
-measured again with Homebrew Crystal 1.22.1 (LLVM 23.1.4) after NEON's
-`count_byte` took 64 bytes a step and its `dot_f32` eight accumulators; with
-Crystal 1.22.2 and LLVM 15.0.7, before both, the ratios were 6.0x and 6.8x
-for `count_byte` and 5.5x and 5.2x for `dot_f32`.
+The baseline is a plain `while` loop over the same buffers. LLVM decides
+whether to vectorize it. For `add_u8` the harness compares the entire
+destination before timing. Each timed path stores the wrapping sums, passes
+the destination to the same compiler barrier and reads the last byte.
+
+**Historical results.** The `add_u8` rows here and in the x86-64 table
+predate that correction. Only the plain loop also summed every byte into
+an `Int64`. Those ratios cannot tell us whether to keep an addition kernel.
+
+The table gives medians of three runs in ns per element with Homebrew
+Crystal 1.22.1 (LLVM 23.1.4). NEON's `count_byte` processed 64 bytes per step
+and `dot_f32` used eight accumulators. Before those changes, with Crystal
+1.22.2 and LLVM 15.0.7, the ratios were 6.0x and 6.8x for `count_byte` and
+5.5x and 5.2x for `dot_f32`.
 
 | Buffer | Workload | Auto-vec | SIMD | Ratio |
 | --- | --- | ---: | ---: | ---: |
@@ -394,28 +400,13 @@ for `count_byte` and 5.5x and 5.2x for `dot_f32`.
 | 1 Mi elements | `add_u8` | 0.05 | 0.02 | 2.7x |
 | 1 Mi elements | `dot_f32` | 0.57 | 0.12 | 4.6x |
 
-Read these ratios with the caveat that they are **not** equally hard baselines:
-
-- `add_u8` compares two vectorized loops, but not equal work. LLVM does
-  vectorize the baseline, which also adds every stored byte into the `Int64`
-  total it returns; the timed `SIMD.add` block only stores the sums and reads
-  back one element. The ~2.6x includes the cost of that widening sum, which
-  the kernel side does not do.
-- `count_byte` is also fair: the loop is vectorizable but LLVM emits a wider
-  compare-and-accumulate sequence than the kernel's, which subtracts each
+- For `count_byte` LLVM emitted a wider compare-and-accumulate sequence
+  than the kernel's, which subtracts each
   `cmeq` mask into byte-lane counters, 64 bytes per step, and widens them
   (`uaddlp`/`uadalp`) once per 16,320 bytes.
-- `dot_f32` is **not** a fair fight. LLVM may not reassociate a floating-point
-  reduction without `-ffast-math`, so the baseline stays scalar; most of the
-  5.2x is vectorization itself, not kernel quality. Use `SIMD.dot_f32` for the
-  ordering contract it documents, not for this ratio.
-- `add_u8` at 0.02 ns/element is memory-bound on a 1 MiB buffer; expect the
-  ratio to shrink on parts with more write bandwidth or larger vectors.
-
-The general rule from the README still holds: explicit SIMD wins on long,
-regular, reduction-shaped or byte-scanning loops, and loses on short inputs and
-memory-bound copies. Measure on the CPU and payload size that you actually
-ship.
+- The plain `dot_f32` loop accumulates in order in `Float64`. The kernel
+  reduces `Float32` lanes in a different order. Its ratio includes the
+  effects of precision and evaluation order.
 
 ## SVE `exp_f32` and softmax on CI's Neoverse runners (S1)
 
@@ -3507,8 +3498,10 @@ lower is better.
 | Xeon | 64 x 1,024 | `gemv_u8_i8_i32` | 452.7 | 7,324 | 2,747 | 2,727 | 613.4 | 459.9 |
 | Xeon | 64 x 16,384 | `gemv_u8_i8_i32` | 7,945 | 117,205 | 42,493 | 42,414 | 10,723 | 7,442 |
 
-`tools/bench_vs_autovec.cr`, kernel speedup over a plain loop LLVM
-vectorizes itself (medians of three runs):
+Historical `tools/bench_vs_autovec.cr` ratios (plain loop time divided by
+SIMD time, medians of three runs). The old `add_u8` loop also computed a
+widening sum. Exclude that column from kernel decisions. The two `dot_f32`
+paths use different accumulation precision.
 
 | CPU | Elements | `count_byte` | `add_u8` | `dot_f32` |
 | --- | ---: | ---: | ---: | ---: |

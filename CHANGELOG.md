@@ -206,6 +206,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - The half-float dispatcher macro now rejects unknown formats at compile time. A typo could silently select only scalar code on x86-64.
+- `tools/bench_vs_autovec.cr` now observes byte addition the same way on both paths. The old plain loop also summed every output byte, which inflated the reported speedup.
 - **Windows x64 unwinding in elementwise and related AVX kernels.** LLVM could emit `vzeroupper` between stack restoration and return. Windows could then recover the wrong caller when unwinding through that sequence. The affected AVX2 and AVX-512 kernels now signal cleanup to LLVM before stack teardown. The Windows CI job checks linked code with `RtlVirtualUnwind`.
 - Mixed-width multiplication and narrowing, UInt16 packed masks, floating sums and widened Int16 sums now handle odd byte offsets in Scalar code, validation and kernel tails. The affected AVX2 kernels and byte scans pin their target CPU, including the AVX-512 scanners reached by `find_byte`, `count_byte` and `first_non_ascii`.
 - AVX-512 float division now masks inactive tail lanes during arithmetic so they cannot set the invalid-operation flag through 0/0.

@@ -1,6 +1,6 @@
 require "../src/simd"
 
-# Compares the ready-made kernels against the equivalent plain Crystal loop
+# Compares the ready-made kernels against a plain Crystal loop
 # that LLVM is free to auto-vectorize. Each case reports the median of five
 # warm samples. Before timing, both sides of every case are checked: the
 # counts against SIMD::Scalar.count_byte, SIMD.add's destination byte for byte
@@ -36,17 +36,19 @@ private def autovec_count_byte(hay : Bytes, needle : UInt8) : Int64
   count
 end
 
-private def autovec_add_u8(dst : Bytes, a : Bytes, b : Bytes) : Int64
-  acc = 0_i64
+private def autovec_add_u8(dst : Bytes, a : Bytes, b : Bytes) : Nil
   i = 0
   size = dst.size
   while i < size
-    value = a.unsafe_fetch(i) &+ b.unsafe_fetch(i)
-    dst.unsafe_put(i, value)
-    acc &+= value
+    dst.unsafe_put(i, a.unsafe_fetch(i) &+ b.unsafe_fetch(i))
     i &+= 1
   end
-  acc
+end
+
+private def observe_add_u8(dst : Bytes) : Int64
+  # Keep every store visible to the compiler without summing the whole buffer.
+  asm("" :: "r"(dst.to_unsafe) : "memory" : "volatile")
+  dst.last.to_i64
 end
 
 private def autovec_dot_f32(a : Slice(Float32), b : Slice(Float32)) : Float64
@@ -96,11 +98,13 @@ puts "  ns per element, median of 5 samples, results verified first"
   autovec_add_u8(expected_dst, a, b)
   SIMD.add(dst, a, b)
   raise "SIMD add mismatch" unless dst == expected_dst
-  iterations = size >= 1_048_576 ? 40 : 4000
-  auto_ns = median_ns(iterations) { autovec_add_u8(dst, a, b) }
+  auto_ns = median_ns(iterations) do
+    autovec_add_u8(dst, a, b)
+    observe_add_u8(dst)
+  end
   simd_ns = median_ns(iterations) do
     SIMD.add(dst, a, b)
-    dst.unsafe_fetch(size // 2).to_i64
+    observe_add_u8(dst)
   end
   row("add_u8", size, auto_ns, simd_ns)
 
@@ -127,5 +131,5 @@ puts "  ns per element, median of 5 samples, results verified first"
 end
 
 puts ""
-puts "Autovec column is a plain while loop over the same buffers, built with"
-puts "the same release-mode LLVM pipeline; it is what -O3 decides to vectorize."
+puts "Autovec uses plain loops over the same buffers. LLVM decides what to vectorize."
+puts "The plain dot_f32 loop accumulates in Float64. SIMD.dot_f32 uses Float32 lanes."
