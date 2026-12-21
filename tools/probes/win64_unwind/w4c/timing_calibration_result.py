@@ -1,6 +1,6 @@
 """Independent session grading for the cost calibration. No prior holds can be cleared."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from fractions import Fraction
 from io import BytesIO
 from statistics import median
@@ -56,6 +56,40 @@ def classify(arms, contrast):
     return "within_band"
 
 
+def _period(name, selected, arms, ticks):
+    cases, flags, alerts = {}, [], []
+    contrasts = [k for k in cal.CONTRASTS if k in arms]
+    for mode, case in selected:
+        key = mode + "/" + case.key
+        series = {
+            stage: {
+                arm: score(case.n, arm, *(ticks.pop((name, key, stage, arm, seat)) for seat in "LR"))
+                for arm in arms
+            }
+            for stage in ("free", "fixed", "prime", "steady")
+        }
+        verdict = {
+            stage: {k: classify(measured, k) for k in contrasts}
+            for stage, measured in series.items()
+        }
+        for k, state in verdict["steady"].items():
+            if any(series["steady"][arm]["flagged"] for arm in (k, k[::-1])):
+                flags.append([name, k, key])
+            if state != "within_band":
+                alerts.append([name, k, key])
+        cases[key] = dict(n=case.n, count=case.count, series=series, verdict=verdict)
+    return cases, flags, alerts
+
+
+def _agreement(periods, treatment):
+    """Both repeats must be clean and agree for a within-host conclusion."""
+    values = [periods[treatment + n][cal.PRIMARY]["verdict"]["steady"]["HO"] for n in "12"]
+    for uncertain in ("noisy_control", "seat_sensitive"):
+        if uncertain in values:
+            return uncertain
+    return values[0] if values[0] == values[1] else "inconsistent"
+
+
 def replay(context, files, expected):
     require(seal(files) == expected, "calibration archive")
     plan = cal.schedule(**context)
@@ -70,32 +104,17 @@ def replay(context, files, expected):
         freq, first, last = wire._sample(r, stream.readline(16384), children[r.child], hardware)
         require(first >= end and hz in (None, freq), "nonsequential timing clock")
         hz, end = freq, last
-        arm = r.leg.split("-")[1]
-        samples = ticks[r.mode + "/" + r.case.key, r.stage, arm, r.side]
+        samples = ticks[r.period, r.mode + "/" + r.case.key, r.stage, r.arm, r.side]
         require(len(samples) == r.pair, "timing order")
         samples.append(last - first)
         count += 1
     require(not stream.read(1), "trailing timing samples")
-    cases, flags, alerts = {}, [], []
-    for mode, case in plan.cases:
-        key = mode + "/" + case.key
-        series = {
-            stage: {
-                arm: score(case.n, arm, *(ticks.pop((key, stage, arm, seat)) for seat in "LR"))
-                for arm in cal.ARMS
-            }
-            for stage in ("free", "fixed", "prime", "steady")
-        }
-        verdict = {
-            stage: {k: classify(arms, k) for k in cal.CONTRASTS}
-            for stage, arms in series.items()
-        }
-        if any(series["steady"][arm]["flagged"] for arm in ("HP", "PH")):
-            flags.append(key)
-        if any(value != "within_band" for value in verdict["steady"].values()):
-            alerts.append(key)
-        cases[key] = dict(n=case.n, count=case.count, series=series, verdict=verdict)
-    require(not ticks and set(cases) == set(cal.TARGETS), "calibration coverage")
+    periods, flags, alerts = {}, [], []
+    for name, selected, arms in plan.periods():
+        periods[name], flagged, triggered = _period(name, selected, arms, ticks)
+        flags.extend(flagged)
+        alerts.extend(triggered)
+    require(not ticks and tuple(periods) == plan.order, "calibration coverage")
     return dict(
         allocation=context["allocation"],
         cpu={k: context["cpu"][k] for k in cal.ZEN4},
@@ -104,17 +123,19 @@ def replay(context, files, expected):
         preflight=digest(plan.preflight),
         observations=count,
         qpc_hz=hz,
-        cases=cases,
+        order=list(plan.order),
+        periods=periods,
+        primary={t: _agreement(periods, t) for t in "AB"},
         flagged=flags,
         alerts=alerts,
         qualification_credit=False,
     )
 
 
-def _direction(reports, contrast):
+def _direction(reports, period, targets, contrast):
     repeated, faster, pending, noisy = [], [], [], []
-    for key in cal.TARGETS:
-        rows = [r["cases"][key] for r in reports]
+    for key in targets:
+        rows = [r["periods"][period][key] for r in reports]
         states = [row["verdict"]["steady"][contrast] for row in rows]
         if "noisy_control" in states or "seat_sensitive" in states:
             noisy.append(key)
@@ -146,14 +167,23 @@ def compare(sessions):
     # Keep every complete allocation. Other CPU signatures cannot corroborate
     # or contradict the original Zen 4 measurement.
     target = [r for r in reports if r["cpu"] == cal.ZEN4]
-    decisions = {k: _direction(target, k) for k in cal.CONTRASTS}
+    decisions = {}
+    schedules = cal.treatments()
+    for period in cal.ORDERS[0]:
+        targets, arms = schedules[period[0]]
+        decisions[period] = {
+            k: _direction(target, period, targets, k) for k in cal.CONTRASTS if k in arms
+        }
+    patterns = Counter(r["primary"]["A"] + "/" + r["primary"]["B"] for r in target)
     return dict(
         status="calibration_only",
         previous_holds=cal.HELD,
         previous_pending=cal.PENDING,
+        prior_calibration_hold=cal.PRIMARY,
         zen4_sessions=len(target),
         zen4_ready=len(target) >= cal.MINIMUM,
-        comparisons=decisions,
+        primary_patterns=dict(patterns),
+        period_comparisons=decisions,
         sessions=reports,
         qualification_credit=False,
         cross_only_llvm15_cost="unmeasured",

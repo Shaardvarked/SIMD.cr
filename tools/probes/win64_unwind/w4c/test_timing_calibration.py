@@ -42,7 +42,14 @@ def synthetic(ctx, *, penalty=0, old=0, defect=""):
     for r in plan.requests():
         child, c = children[r.child], r.case
         arm = r.leg.split("-")[1]
-        extra = {"H": 0, "P": penalty, "O": old}[arm["LR".index(r.side)]]
+        cost = old
+        if defect == "classic" and r.period.startswith("B"):
+            cost = 0
+        if defect == "first_only" and r.period.endswith("2"):
+            cost = 0
+        if defect == "one_order" and arm == "OH":
+            cost = 0
+        extra = {"H": 0, "P": penalty, "O": cost}[arm["LR".index(r.side)]]
         second = r.side == ("L" if r.pair % 2 else "R")
         # A 2x second-batch delay that disappears after the matched conditioning request.
         duration = (100 + extra) * (2 if second and r.stage != "steady" else 1)
@@ -85,8 +92,8 @@ class Scope(unittest.TestCase):
         ctx = context(1)
         plan = cal.schedule(**ctx)
         self.assertEqual(len(plan.cases), 11)
-        self.assertEqual(len(plan.launches()), 108)
-        self.assertEqual(len({r.challenge for r in plan.requests()}), 15840)
+        self.assertEqual(len(plan.launches()), 312)
+        self.assertEqual(len({r.challenge for r in plan.requests()}), 40640)
         self.assertEqual(set(cal.ARMS), {x + y for x in "HOP" for y in "HOP"})
         self.assertEqual({m for m, _ in plan.cases}, {"M1"})
         self.assertEqual(
@@ -105,7 +112,8 @@ class Scope(unittest.TestCase):
 class CalibrationTests(unittest.TestCase):
     def setUp(self):
         self.ctx = context(1)
-        self.enterContext(patch.object(cal, "TARGETS", (cal.TARGETS[2], cal.TARGETS[7])))
+        self.enterContext(patch.object(cal, "TARGETS", (cal.TARGETS[2], cal.TARGETS[7], cal.PRIMARY)))
+        self.enterContext(patch.object(cal, "CLASSIC", (cal.PRIMARY,)))
 
     def test_reciprocal_and_injected_thresholds(self):
         for n, boundary in ((63, 110), (64, 105)):
@@ -122,7 +130,7 @@ class CalibrationTests(unittest.TestCase):
             result.score(64, "HP", a[:-1], b[:-1])
 
     def test_self_pair_order_and_crossover(self):
-        cases = result.replay(*synthetic(self.ctx))["cases"]
+        cases = result.replay(*synthetic(self.ctx))["periods"]["B1"]
         for case in cases.values():
             for arm in cal.ARMS:
                 free = case["series"]["free"][arm]
@@ -136,7 +144,7 @@ class CalibrationTests(unittest.TestCase):
             (0, "control", "noisy_control"),
             (0, "seat", "seat_sensitive"),
         ):
-            cases = result.replay(*synthetic(self.ctx, penalty=penalty, defect=defect))["cases"]
+            cases = result.replay(*synthetic(self.ctx, penalty=penalty, defect=defect))["periods"]["B1"]
             self.assertEqual({c["verdict"]["steady"]["HP"] for c in cases.values()}, {want})
 
     def test_contrasts_require_two_distinct_zen4_sessions(self):
@@ -144,18 +152,20 @@ class CalibrationTests(unittest.TestCase):
         mixed = [one, synthetic(context(2, 0xB00F21), old=20)]
         cost = result.compare(mixed)
         self.assertFalse(cost["zen4_ready"])
-        self.assertEqual(cost["comparisons"]["HO"]["repeated"], [])
-        self.assertEqual(cost["comparisons"]["OP"]["faster"], [])
+        self.assertEqual(cost["period_comparisons"]["B1"]["HO"]["repeated"], [])
+        self.assertEqual(cost["period_comparisons"]["B1"]["OP"]["faster"], [])
         cost = result.compare(mixed + [synthetic(context(3), old=20)])
         self.assertTrue(cost["zen4_ready"])
         self.assertEqual(cost["zen4_sessions"], 2)
         self.assertEqual(len(cost["sessions"]), 3)
         self.assertFalse(cost["qualification_credit"])
-        self.assertEqual(cost["comparisons"]["HP"]["repeated"], [])
-        self.assertEqual(cost["comparisons"]["HO"]["repeated"], list(cal.TARGETS))
-        self.assertEqual(cost["comparisons"]["OP"]["faster"], list(cal.TARGETS))
+        for name in ("B1", "B2"):
+            comparisons = cost["period_comparisons"][name]
+            self.assertEqual(comparisons["HP"]["repeated"], [])
+            self.assertEqual(comparisons["HO"]["repeated"], list(cal.TARGETS))
+            self.assertEqual(comparisons["OP"]["faster"], list(cal.TARGETS))
         noisy = result.replay(*synthetic(self.ctx, old=20, defect="original"))
-        for row in noisy["cases"].values():
+        for row in noisy["periods"]["B1"].values():
             self.assertEqual(row["verdict"]["steady"], {
                 "HP": "within_band", "HO": "noisy_control", "OP": "noisy_control",
             })
@@ -174,7 +184,7 @@ class CalibrationTests(unittest.TestCase):
             reject(**{"samples.tsv": b"".join(rows)})
         for field in ("original", "before", "after", "pid", "image", "launch"):
             children = decode(files["children.json"])
-            key = next(k for k in children if k.startswith("fixed-HH-R"))
+            key = next(k for k in children if k.startswith("fixed-HH-B1-R"))
             row = children[key]
             peer = children[key.replace("-R/", "-L/")]
             if field in row["affinity"]:

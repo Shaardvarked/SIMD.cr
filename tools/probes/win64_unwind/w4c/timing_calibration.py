@@ -1,4 +1,4 @@
-"""Prospective self-comparisons and seat crossover using the commissioned W4TIME1 images."""
+"""Counterbalanced M1 schedules on the same three commissioned W4TIME1 images."""
 
 from dataclasses import dataclass
 from itertools import groupby
@@ -32,6 +32,19 @@ TARGETS = tuple(
     for mask in ("-", "f16c")
     for n in (16, 17, 24, 32, 64)
 ) + ("M1/fp16_dot_f32_avx2_f16c/fma/16/3",)
+PRIMARY = "M1/fp16_to_f32_avx512/f16c/64/1"
+# D139 ran these seven cases first. O was then called "pilot".
+CLASSIC = (
+    "M1/fp16_to_f32_avx512/-/16/1",
+    "M1/fp16_to_f32_avx512/-/32/1",
+    "M1/fp16_to_f32_avx512/f16c/16/1",
+    "M1/fp16_to_f32_avx512/f16c/17/1",
+    "M1/fp16_to_f32_avx512/f16c/32/1",
+    PRIMARY,
+    "M1/fp16_dot_f32_avx2_f16c/fma/16/3",
+)
+CLASSIC_ARMS = ("HO", "HH", "OO", "OH")
+ORDERS = (("A1", "B1", "B2", "A2"), ("B1", "A1", "A2", "B2"))
 # H1, original placement, new arg-src placement. For every contrast repeat
 # with both seat assignments. Keep each identical-image control separate.
 IMAGES = {"H": "H1", "O": "original", "P": "pilot"}
@@ -42,11 +55,19 @@ MINIMUM = 2
 STAGES = {"free": (("free",),), "fixed": (("fixed",), ("prime", "steady"))}
 
 
+def treatments():
+    return {"A": (CLASSIC, CLASSIC_ARMS), "B": (TARGETS, ARMS)}
+
+
 def protocol():
     return dict(
-        targets=list(TARGETS),
+        treatments={
+            key: dict(targets=list(targets), arms=list(arms))
+            for key, (targets, arms) in treatments().items()
+        },
+        orders_by_allocation_parity=[list(order) for order in ORDERS],
+        endpoint=dict(key=PRIMARY, contrast="HO", repeats=2),
         placements=decode(encode(STAGES)),
-        arms=list(ARMS),
         seats="LR then RL, repeat",
         pin="highest allowed logical processor on fixed runs",
         score="geometric median of adjacent opposite-order blocks, exact thresholds",
@@ -63,18 +84,35 @@ def protocol():
 class Trial(timing.Request):
     stage: str = ""
 
+    @property
+    def period(self):
+        return self.leg.split("-")[2]
+
+    @property
+    def arm(self):
+        return self.leg.split("-")[1]
+
 
 @dataclass(frozen=True)
 class Plan:
     preflight: bytes
     cases: tuple[tuple[str, timing.Case], ...]
+    order: tuple[str, ...]
+
+    def periods(self):
+        catalog = {m + "/" + c.key: (m, c) for m, c in self.cases}
+        schedules = treatments()
+        for name in self.order:
+            targets, arms = schedules[name[0]]
+            yield name, tuple(catalog[k] for k in targets), arms
 
     def _runs(self):
-        for (mode, mask), rows in groupby(self.cases, lambda row: (row[0], row[1].mask)):
-            cases = [case for _, case in rows]
-            for placement, stages in STAGES.items():
-                for arm in ARMS:
-                    yield mode, mask, placement + "-" + arm + "-", cases, stages
+        for period, selected, arms in self.periods():
+            for (mode, mask), rows in groupby(selected, lambda row: (row[0], row[1].mask)):
+                cases = [case for _, case in rows]
+                for placement, stages in STAGES.items():
+                    for arm in arms:
+                        yield mode, mask, f"{placement}-{arm}-{period}-", cases, stages
 
     def groups(self):
         return {
@@ -115,14 +153,19 @@ def schedule(**ctx):
         if m + "/" + c.key in TARGETS
     )
     require(len(rows) == len(set(TARGETS)) == len(TARGETS), "calibration workload coverage")
-    plan.pop("order")
+    require(set(CLASSIC) <= set(TARGETS) and len(set(CLASSIC)) == len(CLASSIC), "classic coverage")
+    require(PRIMARY in CLASSIC, "missing primary case")
+    # Derive the crossover order from the published inventory, before any
+    # measurement. The publication challenge can only change the nonce.
+    order = ORDERS[int(ctx["allocation"][-1], 16) % 2]
     plan["kernels"]["original"] = digest(encode(timing._reviewed("original")))
     plan.update(
         protocol(),
-        schema="W4CAL2",
+        schema="W4CAL3",
+        order=list(order),
         trees=sources.TREES,
         images=images,
         calibration=digest(Path(__file__).read_bytes().replace(b"\r\n", b"\n")),
         cases=[[m, *c.manifest()] for m, c in rows],
     )
-    return Plan(encode(plan), rows)
+    return Plan(encode(plan), rows, order)

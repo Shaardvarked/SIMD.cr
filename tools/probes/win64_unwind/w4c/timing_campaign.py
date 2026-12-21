@@ -93,12 +93,17 @@ def _births(plan, children, births):
     expected = [key for seats in plan.groups().values() for key in seats]
     require(set(expected) == children.keys() == births.keys(), "timing birth roster")
     seen = {}
+    previous = 0
     for key in expected:
         pid, instant = children[key]["pid"], births[key]
         require(
             type(instant) is int and seen.get(pid, 0) < instant < 2**64,
             "timing creation time",
         )
+        # Distinct PIDs may share a clock tick. The supervisor starts each
+        # child synchronously, so a reversal leaves the launch order unproven.
+        require(instant >= previous, "timing launch order")
+        previous = instant
         seen[pid] = instant
 
 

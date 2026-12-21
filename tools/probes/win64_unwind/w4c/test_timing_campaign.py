@@ -109,11 +109,15 @@ class CostCampaign(unittest.TestCase):
         children = {k: dict(pid=i + 1) for i, k in enumerate(a.launches())}
         births = dict.fromkeys(children, 77)
         campaign._births(a, children, births)
-        x, y = list(children)[:2]
+        x, y, *rest = children
+        for earlier in (x, y):
+            with self.assertRaisesRegex(ValueError, "launch order"):
+                campaign._births(a, children, {**births, earlier: 78})
         children[y] = children[x]
         with self.assertRaisesRegex(ValueError, "creation time"):
             campaign._births(a, children, births)
         births[y] = 78
+        births.update(dict.fromkeys(rest, 78))
         campaign._births(a, children, births)
         del births[x]
         with self.assertRaisesRegex(ValueError, "birth roster"):
@@ -130,8 +134,10 @@ class CostCampaign(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "uncommissioned"):
                     campaign._checks(Path("."), self.reg, self.record)
         jobs, replays = {}, {}
-        with patch.object(
-            cal, "TARGETS", (cal.HELD[0],)
+        with (
+            patch.object(cal, "TARGETS", (cal.HELD[0],)),
+            patch.object(cal, "CLASSIC", (cal.HELD[0],)),
+            patch.object(cal, "PRIMARY", cal.HELD[0]),
         ):
             for i, lane in enumerate(inv.LANES, 1):
                 jobs[lane] = dict(
@@ -150,7 +156,8 @@ class CostCampaign(unittest.TestCase):
             review = campaign.compare(self.reg, replays, jobs)
             self.assertFalse(review["qualification_credit"])
             self.assertEqual(review["cost"]["status"], "calibration_only")
-            self.assertEqual(review["cost"]["comparisons"]["HP"]["repeat_required"], [cal.HELD[0]])
+            for label in ("B1", "B2"):
+                self.assertEqual(review["cost"]["period_comparisons"][label]["HP"]["repeat_required"], [cal.HELD[0]])
             jobs["repeat"]["runner_id"] = jobs["first"]["runner_id"]
             with self.assertRaisesRegex(ValueError, "runner_id"):
                 campaign.compare(self.reg, replays, jobs)
