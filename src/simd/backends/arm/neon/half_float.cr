@@ -760,145 +760,42 @@ module SIMD::HalfFloatDetail
   # AArch64 baseline NEON FP16 arithmetic kernels
   # -------------------------------------------------------------------------
 
-  def self.fp16_add_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("cbz $3, 2f
-         1:
-         ldr q0, [$1]
-         ldr q1, [$2]
-         fcvtl v2.4s, v0.4h
-         fcvtl v3.4s, v1.4h
-         fadd v2.4s, v2.4s, v3.4s
-         fcvtl2 v4.4s, v0.8h
-         fcvtl2 v5.4s, v1.8h
-         fadd v4.4s, v4.4s, v5.4s
-         fcvtn v6.4h, v2.4s
-         fcvtn2 v6.8h, v4.4s
-         str q6, [$0]
-         add $1, $1, #16
-         add $2, $2, #16
-         add $0, $0, #16
-         subs $3, $3, #1
-         b.ne 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 8
-    while i < n
-      dst[i] = fp16_from_f32_fcvt(fp16_to_f32_fcvt(a[i]) + fp16_to_f32_fcvt(b[i]))
-      i += 1
+  {% for op, token in BINARY_OPS %}
+    def self.fp16_{{op.id}}_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
+      blocks = (n // 8).to_u64
+      d = dst
+      pa = a
+      pb = b
+      c = blocks
+      asm("cbz $3, 2f
+           1:
+           ldr q0, [$1]
+           ldr q1, [$2]
+           fcvtl v2.4s, v0.4h
+           fcvtl v3.4s, v1.4h
+           f{{op.id}} v2.4s, v2.4s, v3.4s
+           fcvtl2 v4.4s, v0.8h
+           fcvtl2 v5.4s, v1.8h
+           f{{op.id}} v4.4s, v4.4s, v5.4s
+           fcvtn v6.4h, v2.4s
+           fcvtn2 v6.8h, v4.4s
+           str q6, [$0]
+           add $1, $1, #16
+           add $2, $2, #16
+           add $0, $0, #16
+           subs $3, $3, #1
+           b.ne 1b
+           2:"
+              : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
+              : "0"(dst), "1"(a), "2"(b), "3"(blocks)
+              : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "cc", "memory" : "volatile")
+      i = (blocks.to_i32) * 8
+      while i < n
+        dst[i] = fp16_from_f32_fcvt(fp16_to_f32_fcvt(a[i]) {{token.id}} fp16_to_f32_fcvt(b[i]))
+        i += 1
+      end
     end
-  end
-
-  def self.fp16_sub_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("cbz $3, 2f
-         1:
-         ldr q0, [$1]
-         ldr q1, [$2]
-         fcvtl v2.4s, v0.4h
-         fcvtl v3.4s, v1.4h
-         fsub v2.4s, v2.4s, v3.4s
-         fcvtl2 v4.4s, v0.8h
-         fcvtl2 v5.4s, v1.8h
-         fsub v4.4s, v4.4s, v5.4s
-         fcvtn v6.4h, v2.4s
-         fcvtn2 v6.8h, v4.4s
-         str q6, [$0]
-         add $1, $1, #16
-         add $2, $2, #16
-         add $0, $0, #16
-         subs $3, $3, #1
-         b.ne 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 8
-    while i < n
-      dst[i] = fp16_from_f32_fcvt(fp16_to_f32_fcvt(a[i]) - fp16_to_f32_fcvt(b[i]))
-      i += 1
-    end
-  end
-
-  def self.fp16_mul_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("cbz $3, 2f
-         1:
-         ldr q0, [$1]
-         ldr q1, [$2]
-         fcvtl v2.4s, v0.4h
-         fcvtl v3.4s, v1.4h
-         fmul v2.4s, v2.4s, v3.4s
-         fcvtl2 v4.4s, v0.8h
-         fcvtl2 v5.4s, v1.8h
-         fmul v4.4s, v4.4s, v5.4s
-         fcvtn v6.4h, v2.4s
-         fcvtn2 v6.8h, v4.4s
-         str q6, [$0]
-         add $1, $1, #16
-         add $2, $2, #16
-         add $0, $0, #16
-         subs $3, $3, #1
-         b.ne 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 8
-    while i < n
-      dst[i] = fp16_from_f32_fcvt(fp16_to_f32_fcvt(a[i]) * fp16_to_f32_fcvt(b[i]))
-      i += 1
-    end
-  end
-
-  def self.fp16_div_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("cbz $3, 2f
-         1:
-         ldr q0, [$1]
-         ldr q1, [$2]
-         fcvtl v2.4s, v0.4h
-         fcvtl v3.4s, v1.4h
-         fdiv v2.4s, v2.4s, v3.4s
-         fcvtl2 v4.4s, v0.8h
-         fcvtl2 v5.4s, v1.8h
-         fdiv v4.4s, v4.4s, v5.4s
-         fcvtn v6.4h, v2.4s
-         fcvtn2 v6.8h, v4.4s
-         str q6, [$0]
-         add $1, $1, #16
-         add $2, $2, #16
-         add $0, $0, #16
-         subs $3, $3, #1
-         b.ne 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 8
-    while i < n
-      dst[i] = fp16_from_f32_fcvt(fp16_to_f32_fcvt(a[i]) / fp16_to_f32_fcvt(b[i]))
-      i += 1
-    end
-  end
+  {% end %}
 
   def self.fp16_fma_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), c : Pointer(UInt16), n : Int32) : Nil
     blocks = (n // 8).to_u64
@@ -987,7 +884,7 @@ module SIMD::HalfFloatDetail
   # AArch64 baseline NEON BF16 arithmetic kernels
   # -------------------------------------------------------------------------
 
-  {% for op, token in BF16_BINARY_OPS %}
+  {% for op, token in BINARY_OPS %}
     def self.bf16_{{op.id}}_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
       blocks = (n // 8).to_u64
       consts = BF16_CONSTS_NEON.to_unsafe

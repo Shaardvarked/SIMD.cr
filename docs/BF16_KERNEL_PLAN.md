@@ -6,6 +6,7 @@ Four backend loops and one private operation table now generate the 16
 BFloat16 `add`, `sub`, `mul` and `div` methods. The five source files have
 **715 fewer lines** after accounting for the comment on require order.
 All [six release probe objects](#local-results) matched the baseline byte for byte.
+The [FP16 follow-up](#fp16-follow-up) reuses the same operation table.
 
 ## Why this family
 
@@ -43,8 +44,8 @@ requires. All four files reopen this module. Keep the existing require order.
 ```crystal
 # :nodoc:
 module SIMD::HalfFloatDetail
-  # Define this before requiring the backends that expand it.
-  private BF16_BINARY_OPS = {add: "+", sub: "-", mul: "*", div: "/"}
+  # The FP16 and BF16 backends expand this table when required.
+  private BINARY_OPS = {add: "+", sub: "-", mul: "*", div: "/"}
 end
 ```
 
@@ -58,7 +59,7 @@ already use Crystal expansion for related operations.
 ### Keep one loop in each backend
 
 Replace the four consecutive definitions in place. Wrap the current `add`
-definition, including its annotation, in `{% for op, token in BF16_BINARY_OPS %}`
+definition, including its annotation, in `{% for op, token in BINARY_OPS %}`
 and `{% end %}`. Make only the substitutions below, then remove the three
 duplicate definitions. **No operation-specific branches or handwritten
 overrides.** The SSE2 feature guard applies uniformly to all four operations.
@@ -319,11 +320,42 @@ its scan stayed clean. On LLVM 15 `v3` the same removal added eight BF16
 violations, one in each SSE2 and AVX2 binary operation. The known
 whole-program `v3` issue remains outside this change.
 
+## FP16 follow-up
+
+The FP16 change starts at `9b07f0e`. The private table is now called
+`BINARY_OPS` because both formats use it. Three loops generate 15 methods
+from four bodies, removing 407 more lines. The SSE2 file only changes
+the table name in its BF16 loop.
+
+| Backend | Generated methods | Arithmetic |
+| --- | --- | --- |
+| [AVX2 and F16C](../src/simd/backends/x86/avx2/half_float.cr) | 8 | All four operations on 8 or 4 Float32 lanes |
+| [NEON](../src/simd/backends/arm/neon/half_float.cr) | 4 | All four operations on two groups of 4 Float32 lanes |
+| [AVX-512 FP16](../src/simd/backends/x86/avx512/half_float.cr) | 3 | Add, subtract and multiply on 32 FP16 lanes |
+
+The AVX2 loop keeps the two F16C widths together. An 8-lane kernel hands
+4–7 remaining elements to its 4-lane counterpart when F16C is available.
+The AVX-512 loop lists its three keys explicitly and looks up their scalar
+operators in the table. The handwritten `fp16_div_avx512fp16` still uses
+a reciprocal estimate and FMA correction, falling back to `vdivph` for
+special inputs. Expanding the templates reproduced all 15 original methods
+apart from indentation. The division method was byte-for-byte unchanged.
+
+All six FP16 release objects matched `9b07f0e`. The six BF16 builds also
+matched the previous archive. Both default Win64 FP16 probes passed.
+The identical FP16 `v3` builds retained 36 findings on LLVM 23 and 32 on
+LLVM 15. No finding was in a converted kernel.
+
+The full Arm64 macOS suite passed again. The FP16, BF16 and explicit-tier
+specs passed on Linux Arm64, an emulated Cortex-A72, Rosetta with and
+without F16C, and emulated Linux x86-64 on Crystal 1.20.0. Native x86-64,
+AVX-512 FP16 execution and Windows caller recovery remain untested.
+The sibling archive `SIMD.cr-archive/2026-12-21-fp16-implementation.tar.gz`
+contains the FP16 probe, comparisons, dispatch traces and test logs.
+
 ## Boundary for later work
 
-For FP16, 15 of 16 binary methods fit their respective families. Keep
-`fp16_div_avx512fp16` handwritten because its reciprocal and fallback
-algorithm differs. Evaluate dispatcher duplication separately. Keep the
-scalar reference and test expectations independent of any generated table.
+Evaluate dispatcher duplication separately. Keep scalar references and test
+expectations independent of any generated table.
 Consider complex arithmetic or reductions only where signs, unrolling and
 reduction order already match.

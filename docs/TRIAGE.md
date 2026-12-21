@@ -112,11 +112,11 @@ only from 4 MiB.
 ## P3 — Trigger-based, do not start early
 
 - **Reduce repeated kernels within a tier** ([debt item 2](TECH_DEBT.md#2-handwritten-assembly-across-isa-tiers)).
-  BF16 binary arithmetic is complete. When another family needs the same
-  edit across several operations, compare the bodies first. FP16 is a
-  candidate. Keep `fp16_div_avx512fp16` separate because its algorithm differs.
-  Locate the definitions with
-  `git grep -nE 'def self\.fp16_(add|sub|mul|div)_' -- src/simd/backends`.
+  BF16 and FP16 binary arithmetic are complete. Revisit this when another
+  family needs the same edit across several operations. Compare the bodies
+  and keep distinct algorithms separate, as with AVX-512 FP16 division.
+  See the existing cases with
+  `git grep -nE 'BINARY_OPS|def self\.fp16_div_avx512fp16' -- src/simd`.
 
 The `.crfrag` pipeline is deliberately *not* listed here. It has no exit path,
 and its legibility work (contract headers, `--interfaces`, the parse probe in

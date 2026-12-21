@@ -239,7 +239,7 @@ module SIMD::HalfFloatDetail
     acc
   end
 
-  {% for op, token in BF16_BINARY_OPS %}
+  {% for op, token in BINARY_OPS %}
     {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
     def self.bf16_{{op.id}}_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
       blocks = (n // 4).to_u64

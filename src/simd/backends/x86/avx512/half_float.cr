@@ -461,131 +461,50 @@ module SIMD::HalfFloatDetail
   # x86-64 FP16 arithmetic kernels
   # -------------------------------------------------------------------------
 
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512fp16")]
-  def self.fp16_add_avx512fp16(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 32).to_u64
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         1:
-         vmovdqu16 ($1), %zmm0
-         vmovdqu16 ($2), %zmm1
-         vaddph %zmm1, %zmm0, %zmm0
-         vmovdqu16 %zmm0, ($0)
-         addq $$64, $1
-         addq $$64, $2
-         addq $$64, $0
-         decq $3
-         jnz 1b
-         2:
-         vzeroupper"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks)
-            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
-    done = (blocks.to_i32) * 32
-    rem = n - done
-    if rem >= 8 && CPU.f16c_avx2?
-      SIMD::X86.finish_win64_avx
-      fp16_add_avx2_f16c(dst + done, a + done, b + done, rem)
-    elsif rem >= 4 && CPU.f16c?
-      SIMD::X86.finish_win64_avx
-      fp16_add_f16c_128(dst + done, a + done, b + done, rem)
-    else
-      i = done
-      while i < n
-        dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) + SIMD::FP16.to_f32_scalar(b[i]))
-        i += 1
+  # Division has its own reciprocal and fallback paths below.
+  {% for op in [:add, :sub, :mul] %}
+    @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512fp16")]
+    def self.fp16_{{op.id}}_avx512fp16(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
+      blocks = (n // 32).to_u64
+      d = dst
+      pa = a
+      pb = b
+      c = blocks
+      asm("testq $3, $3
+           jz 2f
+           1:
+           vmovdqu16 ($1), %zmm0
+           vmovdqu16 ($2), %zmm1
+           v{{op.id}}ph %zmm1, %zmm0, %zmm0
+           vmovdqu16 %zmm0, ($0)
+           addq $$64, $1
+           addq $$64, $2
+           addq $$64, $0
+           decq $3
+           jnz 1b
+           2:
+           vzeroupper"
+              : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
+              : "0"(dst), "1"(a), "2"(b), "3"(blocks)
+              : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+      done = (blocks.to_i32) * 32
+      rem = n - done
+      if rem >= 8 && CPU.f16c_avx2?
+        SIMD::X86.finish_win64_avx
+        fp16_{{op.id}}_avx2_f16c(dst + done, a + done, b + done, rem)
+      elsif rem >= 4 && CPU.f16c?
+        SIMD::X86.finish_win64_avx
+        fp16_{{op.id}}_f16c_128(dst + done, a + done, b + done, rem)
+      else
+        i = done
+        while i < n
+          dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) {{BINARY_OPS[op].id}} SIMD::FP16.to_f32_scalar(b[i]))
+          i += 1
+        end
+        SIMD::X86.finish_win64_avx
       end
-      SIMD::X86.finish_win64_avx
     end
-  end
-
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512fp16")]
-  def self.fp16_sub_avx512fp16(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 32).to_u64
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         1:
-         vmovdqu16 ($1), %zmm0
-         vmovdqu16 ($2), %zmm1
-         vsubph %zmm1, %zmm0, %zmm0
-         vmovdqu16 %zmm0, ($0)
-         addq $$64, $1
-         addq $$64, $2
-         addq $$64, $0
-         decq $3
-         jnz 1b
-         2:
-         vzeroupper"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks)
-            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
-    done = (blocks.to_i32) * 32
-    rem = n - done
-    if rem >= 8 && CPU.f16c_avx2?
-      SIMD::X86.finish_win64_avx
-      fp16_sub_avx2_f16c(dst + done, a + done, b + done, rem)
-    elsif rem >= 4 && CPU.f16c?
-      SIMD::X86.finish_win64_avx
-      fp16_sub_f16c_128(dst + done, a + done, b + done, rem)
-    else
-      i = done
-      while i < n
-        dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) - SIMD::FP16.to_f32_scalar(b[i]))
-        i += 1
-      end
-      SIMD::X86.finish_win64_avx
-    end
-  end
-
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512fp16")]
-  def self.fp16_mul_avx512fp16(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 32).to_u64
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         1:
-         vmovdqu16 ($1), %zmm0
-         vmovdqu16 ($2), %zmm1
-         vmulph %zmm1, %zmm0, %zmm0
-         vmovdqu16 %zmm0, ($0)
-         addq $$64, $1
-         addq $$64, $2
-         addq $$64, $0
-         decq $3
-         jnz 1b
-         2:
-         vzeroupper"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks)
-            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
-    done = (blocks.to_i32) * 32
-    rem = n - done
-    if rem >= 8 && CPU.f16c_avx2?
-      SIMD::X86.finish_win64_avx
-      fp16_mul_avx2_f16c(dst + done, a + done, b + done, rem)
-    elsif rem >= 4 && CPU.f16c?
-      SIMD::X86.finish_win64_avx
-      fp16_mul_f16c_128(dst + done, a + done, b + done, rem)
-    else
-      i = done
-      while i < n
-        dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) * SIMD::FP16.to_f32_scalar(b[i]))
-        i += 1
-      end
-      SIMD::X86.finish_win64_avx
-    end
-  end
+  {% end %}
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512fp16")]
   def self.fp16_div_avx512fp16(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
@@ -696,7 +615,7 @@ module SIMD::HalfFloatDetail
   # x86-64 BF16 arithmetic kernels
   # -------------------------------------------------------------------------
 
-  {% for op, token in BF16_BINARY_OPS %}
+  {% for op, token in BINARY_OPS %}
     @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512bf16")]
     def self.bf16_{{op.id}}_avx512bf16(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
       blocks = (n // 16).to_u64

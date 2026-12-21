@@ -27,8 +27,8 @@ require "./core"
 
 # :nodoc:
 module SIMD::HalfFloatDetail
-  # Define this before requiring the backends that expand it.
-  private BF16_BINARY_OPS = {add: "+", sub: "-", mul: "*", div: "/"}
+  # The FP16 and BF16 backends expand this table when required.
+  private BINARY_OPS = {add: "+", sub: "-", mul: "*", div: "/"}
 end
 
 {% if flag?(:x86_64) %}

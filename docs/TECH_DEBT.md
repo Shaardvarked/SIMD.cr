@@ -78,9 +78,9 @@ all, because the entire point is that it runs during macro expansion.
 
 ## 2. Handwritten assembly across ISA tiers
 
-**Open.** After the BF16 refactor, `src/simd/backends/` contains 97 Crystal
-files, 41,383 lines and 668 literal `asm(` sites. These counts measure source
-before macro expansion. Register widths, masks, instruction schedules and
+**Open.** After the BF16 and FP16 refactors, `src/simd/backends/` contains 97
+Crystal files, 40,976 lines and 657 literal `asm(` sites before macro
+expansion. Register widths, masks, instruction schedules and
 tail handling differ by tier. Within a tier, copying the same body for
 several operations multiplies the edits needed for a fix.
 
@@ -91,6 +91,13 @@ lines and 12 literal assembly sites. The shared declaration adds six lines,
 for **715 fewer lines overall**. The AVX templates contain five
 `finish_win64_avx` calls, down from 20. The [Win64 scanner](../tools/check_win64_epilogues.py)
 still checks the exits in emitted code.
+
+**FP16 binary arithmetic (2026-12-21).** The [same table](BF16_KERNEL_PLAN.md#fp16-follow-up)
+now drives both F16C widths, NEON and the three direct AVX-512 FP16
+operations. Four bodies replace 15 definitions, saving another 407 lines
+and 11 assembly sites compared with `9b07f0e`. The converted methods share
+six `finish_win64_avx` calls, down from 21. AVX-512 FP16 division retains
+its separate reciprocal correction and hardware fallback.
 
 **When to extend this.** Share a body within a tier when only names,
 instruction stems and scalar operators change. Keep distinct algorithms,
