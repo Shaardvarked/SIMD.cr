@@ -99,6 +99,12 @@ and 11 assembly sites compared with `9b07f0e`. The converted methods share
 six `finish_win64_avx` calls, down from 21. AVX-512 FP16 division retains
 its separate reciprocal correction and hardware fallback.
 
+**Half-precision dispatch (2026-12-21).** The [binary dispatch macro](BF16_KERNEL_PLAN.md#public-binary-dispatch)
+uses the operation names to generate eight public methods and their trace
+and tier helpers. This removes another 352 lines from `src/simd/half_float.cr`.
+The scalar loops remain handwritten so a wrong operator in the backend
+table cannot change the reference result.
+
 **When to extend this.** Share a body within a tier when only names,
 instruction stems and scalar operators change. Keep distinct algorithms,
 such as AVX-512 FP16 division, handwritten. Preserve independent scalar

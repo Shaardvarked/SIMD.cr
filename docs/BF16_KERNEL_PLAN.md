@@ -6,7 +6,8 @@ Four backend loops and one private operation table now generate the 16
 BFloat16 `add`, `sub`, `mul` and `div` methods. The five source files have
 **715 fewer lines** after accounting for the comment on require order.
 All [six release probe objects](#local-results) matched the baseline byte for byte.
-The [FP16 follow-up](#fp16-follow-up) reuses the same operation table.
+The [FP16 kernels](#fp16-follow-up) and [public dispatchers](#public-binary-dispatch)
+now share the same operation table.
 
 ## Why this family
 
@@ -353,9 +354,38 @@ AVX-512 FP16 execution and Windows caller recovery remain untested.
 The sibling archive `SIMD.cr-archive/2026-12-21-fp16-implementation.tar.gz`
 contains the FP16 probe, comparisons, dispatch traces and test logs.
 
+## Public binary dispatch
+
+At `3fc49b6`, each format repeated the same 53 lines for each of four
+operations. [`HalfFloatDetail.define_binary_dispatch`](../src/simd/half_float.cr)
+now generates each public method, its out-of-line trace helper and its
+tier selector. The file shrank from 1,398 to 1,046 lines.
+
+The macro reads only the keys of the private `BINARY_OPS` table. Each
+format still owns its validation and handwritten scalar loops. Validation
+precedes the empty return, and only valid, nonempty calls can emit an event.
+The two x86 branches keep their different feature checks and block sizes.
+At four elements, `Auto` can select F16C for FP16 and SSE2 for BF16.
+On Arm64, both formats select NEON from eight elements. Explicit requests
+retain their tier cap.
+
+All 12 FP16 and BF16 release objects matched the previous builds. The
+eight documented methods changed only in source location. A comparison
+with `3fc49b6` matched 3,048 records across native Arm64 and Rosetta,
+including 168 empty calls and 192 validation failures. The full default
+Win64 scan passed.
+
+An extra i386 cross-compile emitted identical objects but failed on both
+revisions under `--error-on-warnings` due to two deprecations in Crystal
+1.22.3's `libunwind.cr`. A second baseline build crashed in LLVM 23's
+register allocator. The cause of that crash remains unknown.
+
+The sibling archive `SIMD.cr-archive/2026-12-21-half-dispatch.tar.gz`
+contains the comparison commands, dispatch records and test logs.
+
 ## Boundary for later work
 
-Evaluate dispatcher duplication separately. Keep scalar references and test
-expectations independent of any generated table.
+Keep scalar references and test expectations independent of the table.
+FMA, conversions and reductions have distinct arguments or feature checks.
 Consider complex arithmetic or reductions only where signs, unrolling and
 reduction order already match.

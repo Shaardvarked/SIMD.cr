@@ -112,6 +112,13 @@ ready-made domain runs per-call tiers ([PLAN.md](PLAN.md) Phase B, B3 to B14);
 before Phase B most gated them inside their `when .auto?` branch, so explicit
 `AVX512` ran AVX2's kernels.
 
+**Half-precision binary dispatch.** In [half_float.cr](../src/simd/half_float.cr),
+`HalfFloatDetail.define_binary_dispatch` expands once per format. The public
+methods, trace helpers and tier selectors use the names in `BINARY_OPS`.
+The x86 selectors keep FP16's F16C requirements and BF16's SSE2 fallback
+separate. Both formats use baseline NEON on Arm64. The handwritten scalar
+loops supply an independent arithmetic reference.
+
 **Track 1 has AVX-512 for four byte scans and the common elementwise
 operations.** `find_byte`, `count_byte`, `first_non_ascii` and
 `first_mismatch` have AVX-512 kernels (`backends/x86/avx512/byte_search.cr`,

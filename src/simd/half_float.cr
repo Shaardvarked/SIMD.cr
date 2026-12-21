@@ -27,8 +27,76 @@ require "./core"
 
 # :nodoc:
 module SIMD::HalfFloatDetail
-  # The FP16 and BF16 backends expand this table when required.
+  # The backends expand the operators at require time. Dispatch only needs the names.
   private BINARY_OPS = {add: "+", sub: "-", mul: "*", div: "/"}
+
+  macro define_binary_dispatch(format)
+    {% for op in BINARY_OPS.keys %}
+      def self.{{op.id}}(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
+        validate_binary!(dst, a, b, backend)
+        n = dst.size
+        return if n == 0
+
+        dptr = dst.to_unsafe
+        aptr = a.to_unsafe
+        bptr = b.to_unsafe
+
+        return {{op.id}}_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
+        {{op.id}}_by_tier(dptr, aptr, bptr, n, backend) { }
+      end
+
+      # Keep dispatch tracing out of the untraced path (docs/PLAN.md D8).
+      @[NoInline]
+      private def self.{{op.id}}_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
+        ran = "scalar"
+        {{op.id}}_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
+        CPU.trace_dispatch("{{format.id.upcase}}.{{op.id}}", n, backend, ran)
+      end
+
+      # Auto needs a full block. Explicit requests use the best supported
+      # kernel at or below their tier at any nonzero length (docs/PLAN.md D4).
+      private def self.{{op.id}}_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
+        t = CPU.tier(backend)
+        exact = !backend.auto?
+        {% if flag?(:x86_64) && format == :fp16 %}
+          if t >= 4 && CPU.avx512_fp16? && (exact || n >= 32)
+            yield "avx512fp16"
+            SIMD::HalfFloatDetail.fp16_{{op.id}}_avx512fp16(dptr, aptr, bptr, n)
+          elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
+            yield "avx2_f16c"
+            SIMD::HalfFloatDetail.fp16_{{op.id}}_avx2_f16c(dptr, aptr, bptr, n)
+          elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
+            yield "f16c_128"
+            SIMD::HalfFloatDetail.fp16_{{op.id}}_f16c_128(dptr, aptr, bptr, n)
+          else
+            {{op.id}}_scalar_loop(dptr, aptr, bptr, n)
+          end
+        {% elsif flag?(:x86_64) && format == :bf16 %}
+          if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
+            yield "avx512bf16"
+            SIMD::HalfFloatDetail.bf16_{{op.id}}_avx512bf16(dptr, aptr, bptr, n)
+          elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
+            yield "avx2"
+            SIMD::HalfFloatDetail.bf16_{{op.id}}_avx2(dptr, aptr, bptr, n)
+          elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
+            yield "sse2"
+            SIMD::HalfFloatDetail.bf16_{{op.id}}_sse2(dptr, aptr, bptr, n)
+          else
+            {{op.id}}_scalar_loop(dptr, aptr, bptr, n)
+          end
+        {% elsif flag?(:aarch64) %}
+          if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
+            yield "neon"
+            SIMD::HalfFloatDetail.{{format.id}}_{{op.id}}_neon(dptr, aptr, bptr, n)
+          else
+            {{op.id}}_scalar_loop(dptr, aptr, bptr, n)
+          end
+        {% else %}
+          {{op.id}}_scalar_loop(dptr, aptr, bptr, n)
+        {% end %}
+      end
+    {% end %}
+  end
 end
 
 {% if flag?(:x86_64) %}
@@ -392,217 +460,7 @@ module SIMD::FP16
     end
   end
 
-  def self.add(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    n = dst.size
-    return if n == 0
-
-    dptr = dst.to_unsafe
-    aptr = a.to_unsafe
-    bptr = b.to_unsafe
-
-    return add_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
-    add_by_tier(dptr, aptr, bptr, n, backend) { }
-  end
-
-  # `add` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.add_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    add_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch("FP16.add", n, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
-  # of the kernel's width, explicit backends at every length (docs/PLAN.md
-  # D4). Yields the kernel's suffix first.
-  private def self.add_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
-    t = CPU.tier(backend)
-    exact = !backend.auto?
-    {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512_fp16? && (exact || n >= 32)
-        yield "avx512fp16"
-        SIMD::HalfFloatDetail.fp16_add_avx512fp16(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
-        yield "avx2_f16c"
-        SIMD::HalfFloatDetail.fp16_add_avx2_f16c(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
-        yield "f16c_128"
-        SIMD::HalfFloatDetail.fp16_add_f16c_128(dptr, aptr, bptr, n)
-      else
-        add_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
-        yield "neon"
-        SIMD::HalfFloatDetail.fp16_add_neon(dptr, aptr, bptr, n)
-      else
-        add_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% else %}
-      add_scalar_loop(dptr, aptr, bptr, n)
-    {% end %}
-  end
-
-  def self.sub(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    n = dst.size
-    return if n == 0
-
-    dptr = dst.to_unsafe
-    aptr = a.to_unsafe
-    bptr = b.to_unsafe
-
-    return sub_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
-    sub_by_tier(dptr, aptr, bptr, n, backend) { }
-  end
-
-  # `sub` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.sub_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    sub_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch("FP16.sub", n, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
-  # of the kernel's width, explicit backends at every length (docs/PLAN.md
-  # D4). Yields the kernel's suffix first.
-  private def self.sub_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
-    t = CPU.tier(backend)
-    exact = !backend.auto?
-    {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512_fp16? && (exact || n >= 32)
-        yield "avx512fp16"
-        SIMD::HalfFloatDetail.fp16_sub_avx512fp16(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
-        yield "avx2_f16c"
-        SIMD::HalfFloatDetail.fp16_sub_avx2_f16c(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
-        yield "f16c_128"
-        SIMD::HalfFloatDetail.fp16_sub_f16c_128(dptr, aptr, bptr, n)
-      else
-        sub_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
-        yield "neon"
-        SIMD::HalfFloatDetail.fp16_sub_neon(dptr, aptr, bptr, n)
-      else
-        sub_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% else %}
-      sub_scalar_loop(dptr, aptr, bptr, n)
-    {% end %}
-  end
-
-  def self.mul(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    n = dst.size
-    return if n == 0
-
-    dptr = dst.to_unsafe
-    aptr = a.to_unsafe
-    bptr = b.to_unsafe
-
-    return mul_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
-    mul_by_tier(dptr, aptr, bptr, n, backend) { }
-  end
-
-  # `mul` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.mul_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    mul_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch("FP16.mul", n, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
-  # of the kernel's width, explicit backends at every length (docs/PLAN.md
-  # D4). Yields the kernel's suffix first.
-  private def self.mul_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
-    t = CPU.tier(backend)
-    exact = !backend.auto?
-    {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512_fp16? && (exact || n >= 32)
-        yield "avx512fp16"
-        SIMD::HalfFloatDetail.fp16_mul_avx512fp16(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
-        yield "avx2_f16c"
-        SIMD::HalfFloatDetail.fp16_mul_avx2_f16c(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
-        yield "f16c_128"
-        SIMD::HalfFloatDetail.fp16_mul_f16c_128(dptr, aptr, bptr, n)
-      else
-        mul_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
-        yield "neon"
-        SIMD::HalfFloatDetail.fp16_mul_neon(dptr, aptr, bptr, n)
-      else
-        mul_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% else %}
-      mul_scalar_loop(dptr, aptr, bptr, n)
-    {% end %}
-  end
-
-  def self.div(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    n = dst.size
-    return if n == 0
-
-    dptr = dst.to_unsafe
-    aptr = a.to_unsafe
-    bptr = b.to_unsafe
-
-    return div_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
-    div_by_tier(dptr, aptr, bptr, n, backend) { }
-  end
-
-  # `div` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.div_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    div_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch("FP16.div", n, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
-  # of the kernel's width, explicit backends at every length (docs/PLAN.md
-  # D4). Yields the kernel's suffix first.
-  private def self.div_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
-    t = CPU.tier(backend)
-    exact = !backend.auto?
-    {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512_fp16? && (exact || n >= 32)
-        yield "avx512fp16"
-        SIMD::HalfFloatDetail.fp16_div_avx512fp16(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.f16c_avx2? && (exact || n >= 8)
-        yield "avx2_f16c"
-        SIMD::HalfFloatDetail.fp16_div_avx2_f16c(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.f16c? && (exact || n >= 4)
-        yield "f16c_128"
-        SIMD::HalfFloatDetail.fp16_div_f16c_128(dptr, aptr, bptr, n)
-      else
-        div_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
-        yield "neon"
-        SIMD::HalfFloatDetail.fp16_div_neon(dptr, aptr, bptr, n)
-      else
-        div_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% else %}
-      div_scalar_loop(dptr, aptr, bptr, n)
-    {% end %}
-  end
+  SIMD::HalfFloatDetail.define_binary_dispatch(:fp16)
 
   def self.fma(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), c : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
     validate_ternary!(dst, a, b, c, backend)
@@ -1087,217 +945,7 @@ module SIMD::BF16
     end
   end
 
-  def self.add(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    n = dst.size
-    return if n == 0
-
-    dptr = dst.to_unsafe
-    aptr = a.to_unsafe
-    bptr = b.to_unsafe
-
-    return add_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
-    add_by_tier(dptr, aptr, bptr, n, backend) { }
-  end
-
-  # `add` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.add_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    add_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch("BF16.add", n, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
-  # of the kernel's width, explicit backends at every length (docs/PLAN.md
-  # D4). Yields the kernel's suffix first.
-  private def self.add_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
-    t = CPU.tier(backend)
-    exact = !backend.auto?
-    {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
-        yield "avx512bf16"
-        SIMD::HalfFloatDetail.bf16_add_avx512bf16(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
-        yield "avx2"
-        SIMD::HalfFloatDetail.bf16_add_avx2(dptr, aptr, bptr, n)
-      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
-        yield "sse2"
-        SIMD::HalfFloatDetail.bf16_add_sse2(dptr, aptr, bptr, n)
-      else
-        add_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
-        yield "neon"
-        SIMD::HalfFloatDetail.bf16_add_neon(dptr, aptr, bptr, n)
-      else
-        add_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% else %}
-      add_scalar_loop(dptr, aptr, bptr, n)
-    {% end %}
-  end
-
-  def self.sub(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    n = dst.size
-    return if n == 0
-
-    dptr = dst.to_unsafe
-    aptr = a.to_unsafe
-    bptr = b.to_unsafe
-
-    return sub_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
-    sub_by_tier(dptr, aptr, bptr, n, backend) { }
-  end
-
-  # `sub` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.sub_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    sub_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch("BF16.sub", n, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
-  # of the kernel's width, explicit backends at every length (docs/PLAN.md
-  # D4). Yields the kernel's suffix first.
-  private def self.sub_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
-    t = CPU.tier(backend)
-    exact = !backend.auto?
-    {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
-        yield "avx512bf16"
-        SIMD::HalfFloatDetail.bf16_sub_avx512bf16(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
-        yield "avx2"
-        SIMD::HalfFloatDetail.bf16_sub_avx2(dptr, aptr, bptr, n)
-      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
-        yield "sse2"
-        SIMD::HalfFloatDetail.bf16_sub_sse2(dptr, aptr, bptr, n)
-      else
-        sub_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
-        yield "neon"
-        SIMD::HalfFloatDetail.bf16_sub_neon(dptr, aptr, bptr, n)
-      else
-        sub_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% else %}
-      sub_scalar_loop(dptr, aptr, bptr, n)
-    {% end %}
-  end
-
-  def self.mul(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    n = dst.size
-    return if n == 0
-
-    dptr = dst.to_unsafe
-    aptr = a.to_unsafe
-    bptr = b.to_unsafe
-
-    return mul_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
-    mul_by_tier(dptr, aptr, bptr, n, backend) { }
-  end
-
-  # `mul` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.mul_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    mul_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch("BF16.mul", n, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
-  # of the kernel's width, explicit backends at every length (docs/PLAN.md
-  # D4). Yields the kernel's suffix first.
-  private def self.mul_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
-    t = CPU.tier(backend)
-    exact = !backend.auto?
-    {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
-        yield "avx512bf16"
-        SIMD::HalfFloatDetail.bf16_mul_avx512bf16(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
-        yield "avx2"
-        SIMD::HalfFloatDetail.bf16_mul_avx2(dptr, aptr, bptr, n)
-      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
-        yield "sse2"
-        SIMD::HalfFloatDetail.bf16_mul_sse2(dptr, aptr, bptr, n)
-      else
-        mul_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
-        yield "neon"
-        SIMD::HalfFloatDetail.bf16_mul_neon(dptr, aptr, bptr, n)
-      else
-        mul_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% else %}
-      mul_scalar_loop(dptr, aptr, bptr, n)
-    {% end %}
-  end
-
-  def self.div(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    n = dst.size
-    return if n == 0
-
-    dptr = dst.to_unsafe
-    aptr = a.to_unsafe
-    bptr = b.to_unsafe
-
-    return div_traced(dptr, aptr, bptr, n, backend) if CPU.trace?
-    div_by_tier(dptr, aptr, bptr, n, backend) { }
-  end
-
-  # `div` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.div_traced(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    div_by_tier(dptr, aptr, bptr, n, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch("BF16.div", n, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier: `Auto` from one block
-  # of the kernel's width, explicit backends at every length (docs/PLAN.md
-  # D4). Yields the kernel's suffix first.
-  private def self.div_by_tier(dptr : Pointer(UInt16), aptr : Pointer(UInt16), bptr : Pointer(UInt16), n : Int32, backend : SIMD::Backend, &) : Nil
-    t = CPU.tier(backend)
-    exact = !backend.auto?
-    {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512_bf16? && (exact || n >= 16)
-        yield "avx512bf16"
-        SIMD::HalfFloatDetail.bf16_div_avx512bf16(dptr, aptr, bptr, n)
-      elsif t >= 3 && CPU.supported?(SIMD::Backend::AVX2) && (exact || n >= 8)
-        yield "avx2"
-        SIMD::HalfFloatDetail.bf16_div_avx2(dptr, aptr, bptr, n)
-      elsif t >= 1 && CPU.supported?(SIMD::Backend::SSE2) && (exact || n >= 4)
-        yield "sse2"
-        SIMD::HalfFloatDetail.bf16_div_sse2(dptr, aptr, bptr, n)
-      else
-        div_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.supported?(SIMD::Backend::NEON) && (exact || n >= 8)
-        yield "neon"
-        SIMD::HalfFloatDetail.bf16_div_neon(dptr, aptr, bptr, n)
-      else
-        div_scalar_loop(dptr, aptr, bptr, n)
-      end
-    {% else %}
-      div_scalar_loop(dptr, aptr, bptr, n)
-    {% end %}
-  end
+  SIMD::HalfFloatDetail.define_binary_dispatch(:bf16)
 
   def self.fma(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), c : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
     validate_ternary!(dst, a, b, c, backend)
