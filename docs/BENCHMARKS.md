@@ -43,6 +43,77 @@ regressed all twelve cases at lengths 1–3 in both runs. One control missed
 parity. The library retains checked Scalar for both 32-bit integer types
 on ARM64.
 
+## AVX2 addition through the public API
+
+**Keep both handwritten kernels.** Replacing one `SIMD.add` body with a
+Crystal loop increased the cost of many short calls. With 63 bytes the
+loop saved 0.34 ns, but with 64 bytes it cost 2.20 ns extra. At 4,096
+elements both types were close to parity. Neither replacement delivered a
+consistent public benefit. The measurements show no common crossover at
+256 elements.
+
+[Run 50888012416](https://github.com/Shaardvarked/SIMD.cr/actions/runs/50888012416)
+used three native Linux x86-64 jobs. All reported AMD EPYC 7763 on Azure,
+Ubuntu 26.04.1, Crystal 1.22.3 and LLVM 22.1.3. The workers ran on logical
+CPU 0 with `SIMD_DISABLE_FEATURES=avx512`. They reused disjoint buffers
+with destination offsets of 0 and 8 bytes. The builds used
+`--release --no-debug --single-module --mcpu=x86-64`. Each trial retained
+the AVX2 feature annotation, pointer signature, validation and dispatch.
+
+The times are ns per public `SIMD.add(dst, a, b)` call. Ratios divide the
+Crystal loop time by the handwritten time within each pair. **Above 1 means
+the loop was slower.** The direct ratio times the selected implementation
+without the public call. Ratios and times were summarized separately.
+
+| Type | Elements | Hand ns | Loop ns | Public ratio | Direct ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| UInt8 | 32 | 7.23 | 8.50 | 1.175 | 1.448 |
+| UInt8 | 63 | 12.94 | 12.60 | 0.974 | 0.891 |
+| UInt8 | 64 | 7.55 | 9.75 | 1.293 | 1.549 |
+| UInt8 | 65 | 8.19 | 10.69 | 1.306 | 1.588 |
+| UInt8 | 256 | 9.42 | 9.74 | 1.033 | 1.000 |
+| UInt8 | 257 | 9.75 | 10.69 | 1.097 | 1.198 |
+| UInt8 | 4,096 | 56.96 | 56.90 | 0.998 | 0.997 |
+| Float32 | 8 | 7.24 | 7.87 | 1.088 | 1.224 |
+| Float32 | 31 | 8.49 | 10.38 | 1.226 | 1.814 |
+| Float32 | 32 | 8.17 | 8.49 | 1.038 | 1.100 |
+| Float32 | 256 | 17.21 | 17.35 | 1.013 | 1.041 |
+| Float32 | 257 | 17.33 | 17.99 | 1.044 | 1.033 |
+| Float32 | 4,096 | 466.04 | 469.27 | 1.001 | 1.003 |
+
+**Where the code differs.** LLVM vectorized both replacement loops. The
+linked code checks the distance between pointers and enters a four-vector
+loop at 128 bytes for disjoint buffers. The hand kernels also handle
+one 32-byte vector at a time, starting at 32 bytes or eight floats.
+The timings include these different tail strategies.
+
+**Repeatability.** A case is one job, type, length and destination offset.
+Only calls traced to AVX2 in both variants counted. A win or loss required
+the same direction in both run orders across two fresh builds. The loop
+was slower in 42 of 54 byte cases, faster in seven and mixed in five.
+Six wins were at 63 bytes. For Float32 it was slower in 84 of 90 cases
+and mixed in six. These are descriptive counts. The rebuilds reproduced
+the same binary hashes, so they did not vary code placement.
+
+**Call overhead.** Subtracting direct from public time gave 58–64% of the
+handwritten public time for the tested AVX2 cases below 33 elements. This
+estimate depends on the call site. At eight floats the paired worker gave
+61%, while the separate [wrapper probe](../tools/elementwise/overhead.cr)
+gave 48%. Even the unchanged Scalar and SSE2 control cases ranged from
+0.918 to 1.243 on direct calls, versus 0.996 to 1.005 on public calls.
+There is no general 33-element cutoff here.
+
+**Reproduction.** On an AVX2 Linux host, run
+`python3 -I tools/elementwise/compare_add.py OUT` in a checkout of the
+[benchmark commit](https://github.com/Shaardvarked/SIMD.cr/tree/5eb0473dfd91ace779aba4ca11cb02878ada2063).
+Its [workflow](https://github.com/Shaardvarked/SIMD.cr/blob/5eb0473dfd91ace779aba4ca11cb02878ada2063/.github/workflows/bench.yml)
+also ran the independent benchmarks and 60 release examples per variant
+on each host. The [paired results](reviews/elementwise-add/timings.csv)
+cover 30,720 pairs. AB ran the hand kernel first and BA the loop first.
+Each row takes the median of five worker restart medians, each based on
+four pairs in that order. The table takes the median across both orders
+and builds per case, then across the six cases per type and length.
+
 ## Environment Recorded Here
 
 | Field | Value |

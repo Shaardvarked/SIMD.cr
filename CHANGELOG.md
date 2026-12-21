@@ -206,6 +206,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - The half-float dispatcher macro now rejects unknown formats at compile time. A typo could silently select only scalar code on x86-64.
+- The elementwise benchmark arena now reserves alignment space in bytes and uses a guard value that fits in `UInt8`.
 - `tools/bench_vs_autovec.cr` now observes byte addition the same way on both paths. The old plain loop also summed every output byte, which inflated the reported speedup.
 - **Windows x64 unwinding in elementwise and related AVX kernels.** LLVM could emit `vzeroupper` between stack restoration and return. Windows could then recover the wrong caller when unwinding through that sequence. The affected AVX2 and AVX-512 kernels now signal cleanup to LLVM before stack teardown. The Windows CI job checks linked code with `RtlVirtualUnwind`.
 - Mixed-width multiplication and narrowing, UInt16 packed masks, floating sums and widened Int16 sums now handle odd byte offsets in Scalar code, validation and kernel tails. The affected AVX2 kernels and byte scans pin their target CPU, including the AVX-512 scanners reached by `find_byte`, `count_byte` and `first_non_ascii`.
@@ -242,7 +243,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Documented the exact-tier contract in `README.md`, `docs/API.md`, and `docs/OPS.md`.
 - `docs/ARCHITECTURE.md` gained a "Fragment Contracts: What Each Phase Reads and Emits" section covering the header format, how the scan derives it, and why over-declaring warns instead of failing.
 - `docs/ARCHITECTURE.md` describes the backend directories and the distinction between per-domain kernels and Track 1 modules.
-- Retired the completed BF16 plan. [The current plan](docs/PLAN.md) describes how to compare AVX2 and compiler-generated addition through the public API for `UInt8` and `Float32`. It retains the tier decisions referenced by source comments and tests. The [completion report](docs/reports/2026-12-x86-tiers.md) records the earlier rollout.
+- [Native x86-64 measurements](docs/BENCHMARKS.md#avx2-addition-through-the-public-api) support keeping the existing AVX2 addition kernels for `UInt8` and `Float32`.
+- Retired the completed BF16 plan. [The tier reference](docs/PLAN.md) retains the decisions used by source comments and tests. The [completion report](docs/reports/2026-12-x86-tiers.md) records the earlier rollout.
 - Added measurement notes in `docs/BENCHMARKS.md`, maintenance criteria in `docs/TECH_DEBT.md` and the work queue and verification commands in `docs/TRIAGE.md`.
 
 ## [0.2.0] - 2026-12-03

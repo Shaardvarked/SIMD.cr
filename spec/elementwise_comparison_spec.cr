@@ -1,5 +1,25 @@
 require "./spec_helper"
+require "../tools/elementwise/arena"
 require "../tools/elementwise/comparison"
+
+describe "elementwise benchmark buffers" do
+  it "keeps byte buffers at the requested offsets with intact guards" do
+    # Two 16-byte guards and the 8-byte displacement just fit at 16,344.
+    {16344, 16345}.each do |n|
+      arena = Pilot::Arena(UInt8).new(n, 3)
+      left, dst, right = arena.buffer(0), arena.buffer(1, 8), arena.buffer(2)
+      {left, dst, right}.each_with_index do |buffer, i|
+        (buffer.data.to_unsafe.address % 16384).should eq(i == 1 ? 8 : 0)
+        buffer.data.fill(i.to_u8)
+      end
+      (right.data.to_unsafe - dst.data.to_unsafe).should be >= n + 32
+      {left, dst, right}.each(&.check_guards)
+      # An overlapping view of the same slot reaches the leading guard.
+      arena.buffer(1).data[7] = 0_u8
+      expect_raises(Exception, "overrun") { dst.check_guards }
+    end
+  end
+end
 
 describe ElementwiseComparison do
   {% for row in [{Float32, 0x7f80_002a_u32, 0xffc0_0001_u32}, {Float64, 0x7ff0_0000_0000_002a_u64, 0xfff8_0000_0000_0001_u64}] %}

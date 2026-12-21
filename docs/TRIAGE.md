@@ -2,14 +2,7 @@
 
 ## Work queue
 
-There are no open P0 or P1 items. Priority sets the order of work.
-
-**P2 · Compare AVX2 addition on native x86-64.** Start with
-`SIMD_DISABLE_FEATURES=avx512 crystal run --release tools/bench_vs_autovec.cr`.
-This checks large byte buffers. Follow the [comparison plan](PLAN.md#what-to-measure)
-for the matched public calls. Record a keep or replace decision separately
-for `UInt8` and `Float32`. Keep the current body unless a gain survives
-reversing the run order and rebuilding.
+There are no open P0, P1 or P2 items. Priority sets the order of work.
 
 Keep one item per PR. Split work that spans domains or file families.
 Include a reproducer and a stopping condition for each item. When an item

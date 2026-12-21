@@ -7,7 +7,8 @@ The [inventory](../tools/elementwise/inventory.cr) drives the consumer
 and compile-only probes. Widening, narrowing, reductions, packed operations
 and the kernel compiler are outside this change.
 
-For the current AVX2 addition comparison, see [the measurement plan](PLAN.md#what-to-measure).
+The [AVX2 measurements](BENCHMARKS.md#avx2-addition-through-the-public-api)
+support keeping the handwritten `UInt8` and `Float32` addition kernels.
 The [qualification report](reviews/elementwise-followups/README.md) records
 the earlier Windows fix and the decisions on NEON multiplication and Win64
 register saves.
