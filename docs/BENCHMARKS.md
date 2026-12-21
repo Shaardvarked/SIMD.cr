@@ -439,8 +439,23 @@ there (up to 0.7 ns) is the added length test and code placement. On a V3
 At 1 to 15 elements, the SVE kernel alone beat NEON at most lengths, but
 softmax, which runs it between NEON passes over the same freshly written
 elements, slowed by up to 1.9 times (21.1 to 40.0 ns at 3 elements on a V3),
-hence the 16-element threshold. S1 also measured SVE kernels for softmax's
-other four passes; none beat NEON, and PLAN.md D12 records the numbers.
+hence the 16-element threshold.
+
+S1 retained the other four NEON passes. At 4,096 elements on N2 the
+trial compared predicating every iteration (A) with a two-vector loop
+and a predicated tail (B). Times are ns per call.
+
+| Pass | SVE A | SVE B | NEON |
+| --- | ---: | ---: | ---: |
+| Sum | 924 | 964 | 609 |
+| Subtract | 472 | 383 | 309 |
+| Scale | 477 | 346 | 368 |
+| Maximum | 599 | 309 | 602 |
+
+The largest gain, for maximum, used a second accumulator that NEON
+could also use. The [tier decision](PLAN.md#d12-sve-and-sve2) kept SVE
+for the exponential pass. The S1 trials used runs 47953759340,
+47958399039, 47959195016 and 47959838850.
 
 ## SVE2 `MATCH` byte-set search on CI's Neoverse runners (B15)
 
@@ -513,10 +528,11 @@ still runs NEON's verified kernel, read 0.98-1.01.
 The windows come from a run at finer lengths (run 48230811917). From 16 bytes
 to the upper bound, NEON's inlined loop, one to a few 16-byte vectors per
 call, beat the out-of-line SVE2 call; below 6 bytes the scalar loop did.
-Earlier versions of the change, each measured against `main` the same way,
-are in PLAN.md D12: a needle table built in memory per call, and the SVE2
-test placed ahead of the family switch, each cost more than the kernel
-gained at short lengths. Alone, timed with the needle table built once
+In earlier trials a per-call needle table cost up to 3.5 times `main`'s
+time at one byte. Passing the needles in two registers reduced that to
+1.7 times. Testing SVE2 before the family switch also slowed NEON calls
+outside the windows by 10–20% on N2. The test now sits inside the
+relevant branches. Alone, timed with the needle table built once
 (`tools/probes/sve/byte_search_spike.cr`, run 48229027330), the kernels beat
 the NEON kernels at every length from 1 byte to 64 KiB and every needle
 count from 2 to 16 on both CPUs.
@@ -1441,8 +1457,8 @@ after).
 
 ## AVX-512 byte scans: `find_byte`, `count_byte`, `first_non_ascii`, `first_mismatch`
 
-Track 1 had no AVX-512 kernel; [PLAN.md](PLAN.md) left them out of scope
-because nothing measured a need. A spike of an AVX-512 `find_byte` (scratch branch, CI run
+Track 1 had no AVX-512 kernel at the end of the
+[tier rollout](reports/2026-12-x86-tiers.md). A spike of an AVX-512 `find_byte` (scratch branch, CI run
 48247575896) took 0.56-0.84 of the AVX2 kernel's time from 256 bytes on CI's
 Xeon 6975P-C and Platinum 8573C runners and 0.92-1.10 on the EPYC 9V74 and
 9V45. These four scans now have AVX-512 kernels: 256 bytes per step, the

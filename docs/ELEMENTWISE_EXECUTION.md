@@ -1,17 +1,14 @@
-# Elementwise execution plan after IA1.12
+# Elementwise qualification procedure after IA1.12
 
 **Starting revision** `6c19427e5876ed7c00a54367d3919d7b0e4eb896` · 2026-12-12
 
-The [qualification report](reviews/elementwise-followups/README.md)
-records the Windows unwind fix and why the NEON and register-save
-experiments remain on hold. The steps below describe the original plan.
-
-IA1.12 passed [hosted verification](https://github.com/Shaardvarked/SIMD.cr/actions/runs/49057512244).
-Keep that change. The two open decisions are whether to use NEON for
-32-bit integer multiplication and whether to reduce Win64 register saves.
-[Revision 5](ELEMENTWISE_FOLLOWUPS.md) defines acceptance. The
-[baseline checks](reviews/2026-12-12-elementwise-preflight.md) give
-reproduction commands and the starting counts.
+**Historical procedure.** IA1.12 passed [hosted verification](https://github.com/Shaardvarked/SIMD.cr/actions/runs/49057512244).
+The [qualification report](reviews/elementwise-followups/README.md) records
+the integrated Windows unwind fix and the holds on NEON multiplication and
+reduced Win64 register saves. The steps below reproduce the original
+[revision 5](ELEMENTWISE_FOLLOWUPS.md) trials from the
+[baseline checks](reviews/2026-12-12-elementwise-preflight.md).
+See the [work queue](TRIAGE.md) for current priorities.
 
 ## Work order
 

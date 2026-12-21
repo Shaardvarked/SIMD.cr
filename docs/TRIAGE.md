@@ -1,128 +1,30 @@
-# Triage Plan
+# Triage and verification
 
-An ordered work queue for `simd`. Unlike [TECH_DEBT.md](TECH_DEBT.md), which
-records *why* structural compromises exist and what would retire them, this file
-sequences the concrete next actions: what to fix first, what evidence justifies
-the priority, and what "done" means for each item.
+## Work queue
 
-Each block of work gets a decision-complete implementation plan in [PLAN.md](PLAN.md) — exact edits, exact assembly, verification commands, and commit boundaries — which is rewritten when the next block starts. Items move here first, get pulled into a plan when work starts, and are deleted from this queue when they land.
+There are no open P0 or P1 items. Priority sets the order of work.
 
-**Rules for this queue**
+**P2 · Measure elementwise addition.** Start with
+`crystal run --release tools/bench_vs_autovec.cr`. Follow the
+[comparison plan](PLAN.md#what-to-measure) before drawing conclusions about
+AVX2 or changing dispatch. Close this item with a decision for the measured
+operation and tier, including a decision to keep the current code.
 
-1. One item per PR. If a fix grows past one domain or one file family, split it
-   into sub-items here first.
-2. Every item carries a **reproduction command**. An item without one is a
-   suspicion, not a triage entry — go find the evidence first.
-3. Priority means order of work, not severity. P0 items are ordered first
-   because they block trustworthy signal from everything else.
-4. When an item lands, delete it from this file and record the outcome in
-   `CHANGELOG.md`. This queue should stay short enough to read in one sitting.
+Keep one item per PR. Split work that spans domains or file families.
+Include a reproducer and a stopping condition for each item. When an item
+lands, remove it here and record the outcome in
+[the changelog](../CHANGELOG.md). Apply the [kernel sharing rule](TECH_DEBT.md#2-handwritten-assembly-across-isa-tiers)
+during maintenance. No further family conversions are queued.
 
-## Known-red baseline
+## P2-B2. SME integration reference
 
-The suite is green on aarch64 in both the masked and unmasked runs, and every
-CI job passes as of run 47734628416: x86-64 Linux (one `verify` job on an
-AVX-512 machine, the other and `checkpoint` on AVX2 only), macOS on Apple
-Silicon (M1) and Intel, Windows x86-64, and AArch64 Linux.
-
-On a dedicated AVX-512 machine (AMD EPYC 9B45, Zen 5, with VBMI2, VNNI,
-BF16 and VP2INTERSECT; Crystal 1.22.3, LLVM 22.1.3), `tools/remote_check.mjs`
-at 61c1187 plus the r18 fix (0c52b0e) also passes: `avx512` with both
-register sets (495 examples each), and the checkpoint's `release` (all 19
-feature masks), `debug:high-registers`, `fuzz:random-dags-high-reg` and every
-`guards:*` step.
-
----
-
-## P0 — Restore trustworthy signal
-
-No P0 items are open.
-
----
-
-## P1 — Make the tier interface honest
-
-No P1 items are open: per-call tiers for every explicit backend (P1-1) and the
-dispatch trace (P1-2) landed in Phase B (B0 to B17), recorded in `CHANGELOG.md`.
-
----
-
-## P2 — Consistency and release hygiene
-
-No P2 items are open.
-
-## P2-B — AArch64 extensions the hardware has but the library does not use
-
-### P2-B2. SME for matrix-shaped operations: gemm and gemv_u8_i8_i32 done
-
-**Built (2026-12-09).** `gemm_f32` and `gemm_f64` run SME `fmopa` panels
-(`src/simd/backends/arm/sme/linalg.cr`) as an extension of NEON's tier, as
-DotProd and I8MM are (docs/PLAN.md D4): `SIMD::CPU.sme?` and
-`sme_f64f64?` detect FEAT_SME and FEAT_SME_F64F64 on Linux (HWCAP2), macOS
-(`hw.optional.arm.FEAT_*`) and Windows (`PF_ARM_SME*`), `sme_vector_bytes`
-reads the streaming vector length, `SIMD_DISABLE_FEATURES` masks them with
-`sme`, `sme_f64f64` or `neon`, and the dispatch trace names the set
-`neon_sme`. `Auto` runs it on the shapes where it measured faster than
-NEON's kernels on the M5 Pro, explicit `NEON` at every shape. On the M5 Pro
-it took 0.12-0.27 of NEON's time for f32 from 64 x 64 x 64 and 0.19-0.43
-for f64 (`docs/BENCHMARKS.md`). The kernels are vector-length agnostic and
-predicated at every edge. AArch64 builds need LLVM 16 or later
-(`src/simd/core.cr`), so the kernels use f64's LLVM 16 feature name,
-`sme-f64f64`.
-
-**Verification.** No GitHub-hosted runner has SME. The suite runs the
-kernels on the M5 Pro (explicit `NEON` at every gemm shape, guard pages
-included) and in CI's `sve` job under QEMU's `-cpu max`, which exposes SME
-and which the job now requires; elsewhere CI only compiles them. Under QEMU
-the linalg and tier specs also passed at streaming vector lengths of 128,
-256, 512 and 2,048 bits.
-
-**`Quant.gemv_u8_i8_i32` on SME2: built (2026-12-10).** Outer products waste
-a gemv (one useful column of each tile), and streaming SVE `sdot` ran at
-0.07-0.58 of NEON in the spike (`tools/probes/sme/gemv_u8_i8_spike.cr`).
-SME2's multi-vector `usdot` into ZA vector groups, with the row sums reduced
-inside ZA, is what the library runs (`src/simd/backends/arm/sme/quant.cr`):
-two vector-length-agnostic layouts with a predicated last step of k, the
-rows past the last whole pass on NEON, `SIMD::CPU.sme2?` on Linux (HWCAP2),
-macOS (`hw.optional.arm.FEAT_SME2`) and Windows (`PF_ARM_SME2_*`), and the
-`sme2` mask. On the M5 Pro `Auto` runs it from k = 1,024 at any m with a
-pass, and otherwise from 64 rows, 64 columns and 16 KiB of A. At the shapes
-it takes, `Auto` ran 1.0-4.1x as fast as NEON's I8MM kernels, except at
-64 x 512 in runs slowed by other load (0.56). Explicit `NEON` runs it
-wherever a pass fits (`docs/BENCHMARKS.md`). CI runs it in the `sve` job under QEMU
-10.2 (FEAT_SME2 needs 10.1; Ubuntu 24.04 has 8.2) at streaming vector
-lengths of 128 to 2,048 bits.
-
-**`Quant.dot_u8_i8` and `dot_i8_i8` on SME2: built (2026-12-10).** The same
-streaming loads with `usdot`/`sdot` into eight ZA vector groups in turn
-(`SIMD::ARM::SMEQuant`), summed once at the end. On the M5 Pro they matched
-NEON at 6 KiB and ran 1.2-1.3x as fast at 8 KiB, where `Auto` starts them,
-and 6.2-7.8x from 256 KiB to 1 MiB (`docs/BENCHMARKS.md`).
-
-**`SIMD.dot_f32` and `dot_f64` on SME2: built (2026-12-10).** The same loop
-with `fmla` into the ZA groups (`SIMD::ARM::SMEDistances`; FEAT_SME_F64F64
-for Float64). Against NEON's eight-accumulator kernels on the M5 Pro they
-ran 1.12-1.14x as fast at 12 KiB of each input and 1.24-1.28x at 14 KiB,
-where `Auto` starts them, and 6.9-7.8x at 1 MiB (`docs/BENCHMARKS.md`).
-`l2_squared` stays on NEON: in a scratch spike that subtracts in streaming
-mode before each `fmla`, SME2 took 1.5-3.2x NEON's time below 64 KiB,
-matched it from 256 KiB to 1 MiB (0.96-1.07x as fast) and gained 1.18-1.24x
-only from 4 MiB.
-
-## P3 — Trigger-based, do not start early
-
-- **Reduce repeated kernels within a tier** ([debt item 2](TECH_DEBT.md#2-handwritten-assembly-across-isa-tiers)).
-  BF16 and FP16 binary arithmetic are complete. Revisit this when another
-  family needs the same edit across several operations. Compare the bodies
-  and keep distinct algorithms separate, as with AVX-512 FP16 division.
-  See the existing cases with
-  `git grep -nE 'BINARY_OPS|def self\.fp16_div_avx512fp16' -- src/simd`.
-
-The `.crfrag` pipeline is deliberately *not* listed here. It has no exit path,
-and its legibility work (contract headers, `--interfaces`, the parse probe in
-`--check`) is done; `TECH_DEBT.md` item 1 records it.
-
----
+The [SME kernels](../src/simd/backends/arm/sme) extend the NEON tier for
+GEMM, quantized GEMV and dot products. Check each required feature and
+streaming vector length. Declare every Z and P register clobbered at mode
+changes, predicate edges and retain the NEON fallback. Check lengths under emulation
+and measure on hardware. The [GEMM](BENCHMARKS.md#sme-gemm-on-the-m5-pro-fmopa-panels-in-neons-tier)
+and [GEMV](BENCHMARKS.md#sme2-gemv-in-the-library-gemv_u8_i8_i32-toolsbench_gemv_sme2cr)
+results explain the dispatch choices.
 
 ## Verification ladder
 
@@ -135,10 +37,12 @@ Linux ones, so on other hosts they are covered at push time.
 | Fast | `crystal build --no-codegen examples/demo.cr` | Any edit to `src/` |
 | Cross-arch | `crystal build --no-codegen --target x86_64-unknown-linux-gnu examples/demo.cr` | Any edit to x86 backends or compiler fragments — an aarch64 host never compiles them |
 | Format | `crystal tool format --check src spec examples tools` | Always |
+| x86 layout | `crystal run tools/x86_backend_layout.cr -- --lint` | After moving or generating x86 backend methods |
+| Win64 epilogues | `python3 -I tools/check_win64_epilogues.py` | After changing AVX exit paths. Scans a cross-compiled x64 spec object. Native caller recovery is a separate test. |
 | Asm clobbers | `python3 tools/check_vzeroupper_clobbers.py` | Any x86 inline-asm edit: an asm block that ends in `vzeroupper` must clobber every one of ymm0-ymm15 (zmm0-zmm15 in AVX-512 code), since it zeroes their upper halves; CI's `verify` job runs it |
 | Fragments | `node tools/kernel_compiler_fragments.mjs --check` | Any `.crfrag` edit |
 | Inventory | `bash tools/verify_spec_inventory.sh` | Adding or removing a spec file |
-| Suite | `SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings` | Any behavior change; compare against the known-red baseline above |
+| Suite | `SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings` | Any behavior change. Compare failures with the starting revision. |
 | Consumer | `bash tools/verify_consumer.sh` | Any `require` path or public API change |
 | Docs | Relative-link and anchor check from `.github/workflows/ci.yml` | Any `*.md` edit |
 | Full | `bash tools/verify.sh` | Before push or release, on any host |
@@ -150,8 +54,8 @@ Linux ones, so on other hosts they are covered at push time.
 
 ## Definition of done for any change here
 
-- The relevant ladder rungs pass, and the suite shows no *new* failures relative
-  to the known-red baseline.
+- The relevant checks pass and the suite has no new failures relative to the
+  starting revision.
 - New behavior has a spec, and new specs are added to `tools/spec-partitions.txt`
   (`verify_spec_inventory.sh` enforces exact coverage).
 - `CHANGELOG.md` `[Unreleased]` gains an entry; user-visible contracts also
