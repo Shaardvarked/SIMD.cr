@@ -62,7 +62,7 @@ if fault == "exit":
 class SupervisorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.enterClassContext(patch.dict(timing.capture.MODES, {"S1": []}, clear=True))
+        cls.enterClassContext(patch.dict(timing.capture.MODES, {"M1": []}, clear=True))
         cls.enterClassContext(patch.object(timing, "PAIRS", 2))
         cases = [
             c
@@ -98,8 +98,8 @@ class SupervisorTests(unittest.TestCase):
             image = self.root / f"{side}.py"
             mode = fault if side == "H1" else ""
             image.write_text(f"# {side}\nfault = {mode!r}\n" + CHILD, encoding="utf-8")
-            self.images[side] = {"S1": image}
-            self.ctx["images"][side]["S1"] = digest(image.read_bytes())
+            self.images[side] = {"M1": image}
+            self.ctx["images"][side]["M1"] = digest(image.read_bytes())
         self.plan = timing.schedule(**self.ctx)
         (self.root / "preflight.json").write_bytes(self.plan.preflight)
 
@@ -114,7 +114,7 @@ class SupervisorTests(unittest.TestCase):
         self.session()
         with patch.dict(os.environ, SIMD_TRACE_DISPATCH="1", SIMD_DISABLE_FEATURES="all"):
             births = self.collect()
-        self.assertEqual(births, {"H1/S1/-": 1, "pilot/S1/-": 2, "H1/S1/avx2": 3, "pilot/S1/avx2": 4})
+        self.assertEqual(births, {"H1/M1/-": 1, "pilot/M1/-": 2, "H1/M1/avx2": 3, "pilot/M1/avx2": 4})
         self.assertEqual(len(self.processes), 4)
         files = {
             f: (self.root / f).read_bytes() for f in ("children.json", "preflight.json", "samples.tsv")
@@ -130,6 +130,10 @@ class SupervisorTests(unittest.TestCase):
 
     def test_calibration_uses_both_real_child_slots(self):
         self.session()
+        path = self.root / "original.py"
+        path.write_text("# original\nfault = ''\n" + CHILD, encoding="utf-8")
+        self.images["original"] = {"M1": path}
+        self.ctx["images"]["original"] = {"M1": digest(path.read_bytes())}
         masks = {}
 
         def mask(proc, target=None):
@@ -139,16 +143,16 @@ class SupervisorTests(unittest.TestCase):
 
         with (
             patch.object(timing, "PAIRS", 4),
-            patch.object(lab, "TARGETS", ("S1/fp16_to_f32_avx512/-/1024/1",)),
+            patch.object(lab, "TARGETS", ("M1/fp16_to_f32_avx512/-/1024/1",)),
             patch.object(driver.timing_affinity, "mask", side_effect=mask),
         ):
             self.plan = lab.schedule(**self.ctx)
             (self.root / "preflight.json").write_bytes(self.plan.preflight)
             births = self.collect()
-            self.assertEqual(len(births), 16)
+            self.assertEqual(len(births), 36)
             files = {f: (self.root / f).read_bytes() for f in ("children.json", "preflight.json", "samples.tsv")}
             result = grade.replay(self.ctx, files, grade.seal(files))
-            self.assertEqual(result["observations"], 128)
+            self.assertEqual(result["observations"], 288)
             self.assertEqual(result["alerts"], [])
             children = decode(files["children.json"])
             for key in children:
@@ -166,7 +170,7 @@ class SupervisorTests(unittest.TestCase):
         preflight.write_bytes(self.plan.preflight)
         with self.assertRaisesRegex(ValueError, "schedule drift"):
             driver.run(replace(self.plan, cases=()), self.images, self.root)
-        self.images["pilot"]["S1"].write_bytes(b"")
+        self.images["pilot"]["M1"].write_bytes(b"")
         with self.assertRaisesRegex(ValueError, "image drift"):
             self.collect()
         self.assertFalse(self.processes)

@@ -220,7 +220,7 @@ def main():
     if paired:
         family = "Matched both 78-file observer sets and 28 layout projections per VM"
     if timing:
-        family = "Matched 14 timing executables per VM"
+        family = "Matched 15 timing executables per VM"
     print(family + ". Build evidence only. Gate C open.")
 
 

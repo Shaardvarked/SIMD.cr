@@ -10,6 +10,7 @@ import capture
 import controls
 from inventory import require
 import pilot_sources
+import timing_sources as sources
 import pilot_timing as timing
 import supplement_build as products
 from w1a_build import clean_env, link_manifest, record
@@ -29,7 +30,7 @@ def modules(mode):
 
 
 def images(root):
-    return {s: {m: root / s / m / EXE for m in capture.MODES} for s in timing.SIDES}
+    return {s: {m: root / s / m / EXE for m in sources.modes(s)} for s in sources.TREES}
 
 
 def _command(compiler, mode, folder):
@@ -91,17 +92,23 @@ def build(root):
     pins = json.loads(controls.PINS.read_bytes())
     compiler = products.installed(pins, timing.PROFILE) / "crystal.exe"
     root.mkdir(parents=True)
-    for side in timing.SIDES:
+    for side in sources.TREES:
         # A fixed, fresh directory is needed because Crystal embeds cache paths in .rdata.
-        scratch = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / ("w4-time-" + side)
+        # Reuse the original pilot path only after removing its predecessor.
+        stem = "pilot" if side == "original" else side
+        scratch = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / ("w4-time-" + stem)
         scratch.mkdir()
         try:
-            require(pilot_sources.export(scratch, side=side) == pilot_sources.SIDES[side], "timing source")
+            tree = (
+                sources.original(scratch) if side == "original"
+                else pilot_sources.export(scratch, side=side)
+            )
+            require(tree == sources.TREES[side], "timing source")
             work = scratch / "p-g/G"
             entry = work / ENTRY
             entry.parent.mkdir(parents=True)
             entry.write_bytes(timing.OBSERVER.read_bytes().replace(b"\r\n", b"\n"))
-            for mode in capture.MODES:
+            for mode in sources.modes(side):
                 print("Building timing observer", side, mode, flush=True)
                 _mode(side, mode, work, scratch / mode, root / side / mode, compiler, pins)
         finally:
@@ -114,8 +121,8 @@ def verify(root):
     listing = products.members(root)
     expected = {
         f"{side}/{mode}/{name}"
-        for side in timing.SIDES
-        for mode in capture.MODES
+        for side in sources.TREES
+        for mode in sources.modes(side)
         for name in (EXE, MAP, *modules(mode))
     }
     require(listing.keys() == expected, "timing product roster")
@@ -128,8 +135,7 @@ def verify(root):
             timing.check_module(objs[-1], side, mode)
             inspect(image, image.parent / MAP, objs, mode, pins)
             result[side][mode] = listing[f"{side}/{mode}/{EXE}"]
-    hashes = [v for modes in result.values() for v in modes.values()]
-    require(len(set(hashes)) == len(hashes), "shared timing images")
+    sources.verify(result)
     return result
 
 

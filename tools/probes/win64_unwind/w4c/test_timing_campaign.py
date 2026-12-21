@@ -13,7 +13,6 @@ from gate_policy import seal
 import inventory as inv
 from inventory import decode, digest, encode
 import pilot_timing as timing
-import test_pilot_timing as fixture
 import timing_admission as admission
 import timing_calibration as cal
 import test_timing_calibration as lab
@@ -33,7 +32,7 @@ class CostCampaign(unittest.TestCase):
             attempt=1,
             run=99,
         )
-        self.vm = fixture.context(1)
+        self.vm = lab.context(1)
         self.record = dict(
             inv.header(self.ctx, "first"),
             **{k: self.vm[k] for k in ("cpu", "stack", "allocation")},
@@ -146,12 +145,12 @@ class CostCampaign(unittest.TestCase):
                 )
                 replays[lane] = (
                     {"challenge": digest(encode(i))},
-                    lab.synthetic(fixture.context(i), penalty=9+i),
+                    lab.synthetic(lab.context(i), penalty=9+i),
                 )
             review = campaign.compare(self.reg, replays, jobs)
             self.assertFalse(review["qualification_credit"])
             self.assertEqual(review["cost"]["status"], "calibration_only")
-            self.assertEqual(review["cost"]["repeat_required"], [cal.HELD[0]])
+            self.assertEqual(review["cost"]["comparisons"]["HP"]["repeat_required"], [cal.HELD[0]])
             jobs["repeat"]["runner_id"] = jobs["first"]["runner_id"]
             with self.assertRaisesRegex(ValueError, "runner_id"):
                 campaign.compare(self.reg, replays, jobs)

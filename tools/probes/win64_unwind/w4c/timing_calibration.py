@@ -6,6 +6,7 @@ from pathlib import Path
 
 from inventory import decode, digest, encode, require
 import pilot_timing as timing
+import timing_sources as sources
 
 
 # Exactly the repeated and last-session flags from the original cost review.
@@ -26,20 +27,18 @@ PENDING = (
     "S4/fp16_from_f32_avx512/-/64/2",
     "S4/fp16_from_f32_avx512/f16c/64/2",
 )
-CONTROLS = (
-    "M1/fp16_to_f32_avx512/-/16/1",
-    "M1/fp16_to_f32_avx512/f16c/17/1",
-    "M1/fp16_to_f32_avx512/-/32/1",
-    "M1/fp16_to_f32_avx512/f16c/32/1",
-    "M1/fp16_to_f32_avx512/f16c/64/1",
-    "S3/fp16_dot_f32_avx2_f16c/fma/7/3",
-    "M1/fp16_dot_f32_avx2_f16c/fma/16/3",
-    "S1/fp16_dot_f32_avx2_f16c/fma/64/3",
-    "S2/fp16_dot_f32_avx2_f16c/fma/1024/3",
-)
-TARGETS = HELD + PENDING + CONTROLS
-ARMS = ("HP", "HH", "PP", "PH")
-IMAGES = {"H": "H1", "P": "pilot"}
+TARGETS = tuple(
+    f"M1/fp16_to_f32_avx512/{mask}/{n}/1"
+    for mask in ("-", "f16c")
+    for n in (16, 17, 24, 32, 64)
+) + ("M1/fp16_dot_f32_avx2_f16c/fma/16/3",)
+# H1, original placement, new arg-src placement. For every contrast repeat
+# with both seat assignments. Keep each identical-image control separate.
+IMAGES = {"H": "H1", "O": "original", "P": "pilot"}
+CONTRASTS = ("HP", "HO", "OP")
+ARMS = CONTRASTS + ("HH", "OO", "PP") + tuple(k[::-1] for k in reversed(CONTRASTS))
+ZEN4 = {"vendor": "AuthenticAMD", "signature": 0xA10F11}
+MINIMUM = 2
 STAGES = {"free": (("free",),), "fixed": (("fixed",), ("prime", "steady"))}
 
 
@@ -52,7 +51,10 @@ def protocol():
         pin="highest allowed logical processor on fixed runs",
         score="geometric median of adjacent opposite-order blocks, exact thresholds",
         primary="steady",
-        minimum_sessions=3,
+        labels=IMAGES,
+        contrasts=list(CONTRASTS),
+        directional_cpu=ZEN4,
+        minimum_directional_sessions=MINIMUM,
         credit=False,
     )
 
@@ -101,7 +103,10 @@ class Plan:
 
 def schedule(**ctx):
     # Reuse the exact identity, route, vector and work-count checks of the original schedule.
-    base = timing.schedule(**ctx)
+    images = ctx["images"]
+    sources.matrix(images)
+    pair = {side: images[side] for side in timing.SIDES}
+    base = timing.schedule(**dict(ctx, images=pair))
     plan = decode(base.preflight)
     rows = tuple(
         (m, c)
@@ -111,9 +116,12 @@ def schedule(**ctx):
     )
     require(len(rows) == len(set(TARGETS)) == len(TARGETS), "calibration workload coverage")
     plan.pop("order")
+    plan["kernels"]["original"] = digest(encode(timing._reviewed("original")))
     plan.update(
         protocol(),
-        schema="W4CAL1",
+        schema="W4CAL2",
+        trees=sources.TREES,
+        images=images,
         calibration=digest(Path(__file__).read_bytes().replace(b"\r\n", b"\n")),
         cases=[[m, *c.manifest()] for m, c in rows],
     )

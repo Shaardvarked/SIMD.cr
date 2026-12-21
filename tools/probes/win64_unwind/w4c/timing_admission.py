@@ -12,11 +12,12 @@ import pilot_sources
 import pilot_timing as timing
 import prerequisites
 import timing_calibration
+import timing_sources as sources
 from supplement_admission import publication as publication
 import supplement_build
 
 REFERENCE = Path(__file__).with_name("timing_products.json")
-CORRECTNESS = "92695b2fa864626761d87c97ff0e4b6a110bd2e50b404ab94d697d12c90ee515"
+CORRECTNESS = "223a429957f64a741ef107761082f94bb942925768d7db453615b025210c4625"
 
 
 def products():
@@ -27,21 +28,16 @@ def products():
         and re.fullmatch("[a-f0-9]{40}", ref["build"])
         and type(ref["run"]) is int
         and ref["run"] > 0
-        and timing.sha(ref["review"])
-        and images.keys() == pilot_sources.SIDES.keys()
-        and all(row.keys() == timing.capture.MODES.keys() for row in images.values()),
+        and timing.sha(ref["review"]),
         "timing commissioning receipt",
     )
-    hashes = {h for side in images.values() for h in side.values()}
-    require(
-        len(hashes) == 14 and all(map(timing.sha, hashes)),
-        "timing commissioning images",
-    )
+    sources.verify(images)
     return ref
 
 
 def contract(pins):
     require(pilot_sources.verify() == pilot_sources.SIDES, "timing source pair")
+    sources.original()
     # Bind every tracked file except the approvals file. The policy covers that
     # file independently and binds the complete checkout again after approval.
     paths = inv.git("ls-tree", "-r", "HEAD").splitlines()
@@ -49,11 +45,12 @@ def contract(pins):
     code = [line for line in paths if line.split("\t", 1)[1] != manifest]
     require(len(code) + 1 == len(paths), "missing approval file")
     return dict(
-        schema="w4-calibration-contract-1",
+        schema="w4-calibration-contract-2",
         calibration=timing_calibration.protocol(),
         profile=timing.PROFILE,
         stack=seal(pins["profiles"][timing.PROFILE]["stack"]),
-        trees=pilot_sources.SIDES,
+        trees=sources.TREES,
+        historical=dict(head=sources.COMMIT, fixture=sources.FIXTURE, products=sources.PRODUCTS),
         fixture=pilot_sources.SHA,
         exceptions=pilot_sources.REVIEW,
         correctness=CORRECTNESS,

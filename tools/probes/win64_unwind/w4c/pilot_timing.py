@@ -23,6 +23,7 @@ from pair_campaign import PROFILE
 from path_observer import _narrow_grid, _sample
 from path_plan import PILOTS, SIBLING
 import pilot_sources
+import timing_sources
 import path_sites
 from public_observer import select
 
@@ -36,11 +37,15 @@ OBSERVER = Path(__file__).with_suffix(".cr")
 KERNELS = (*PILOTS, SIBLING, "fp16_from_f32_avx2_f16c", "fp16_to_f32_avx2_f16c")
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=3)
 def _reviewed(side):
-    require(side in SIDES, "unknown timing side")
-    plans = path_sites.manifest() if side == "H1" else pilot_sources.fixture()["paths"]["modes"]
-    return {m: {k: plans[m]["kernels"][k] for k in KERNELS} for m in capture.MODES}
+    require(side in timing_sources.TREES, "unknown timing side")
+    if side == "H1":
+        plans = path_sites.manifest()
+    else:
+        inputs = timing_sources.history()[0] if side == "original" else pilot_sources.fixture()
+        plans = inputs["paths"]["modes"]
+    return {m: {k: plans[m]["kernels"][k] for k in KERNELS} for m in plans}
 
 
 def check_module(obj, side, mode):

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from inventory import decode, encode
+from inventory import decode, digest, encode
 from live_image import features
 import test_pilot_timing as fixture
 import timing_affinity as affinity
@@ -15,7 +15,14 @@ import timing_calibration as cal
 import timing_calibration_result as result
 
 
-def synthetic(ctx, *, penalty=0, defect=""):
+def context(vm, signature=0xA10F11):
+    ctx = fixture.context(vm)
+    ctx["cpu"]["signature"] = signature
+    ctx["images"]["original"] = {"M1": digest(b"original")}
+    return ctx
+
+
+def synthetic(ctx, *, penalty=0, old=0, defect=""):
     plan = cal.schedule(**ctx)
     tokens = plan.launches()
     children = {}
@@ -35,13 +42,14 @@ def synthetic(ctx, *, penalty=0, defect=""):
     for r in plan.requests():
         child, c = children[r.child], r.case
         arm = r.leg.split("-")[1]
-        pilot = arm["LR".index(r.side)] == "P"
+        extra = {"H": 0, "P": penalty, "O": old}[arm["LR".index(r.side)]]
         second = r.side == ("L" if r.pair % 2 else "R")
         # A 2x second-batch delay that disappears after the matched conditioning request.
-        duration = (100 + penalty * pilot) * (2 if second and r.stage != "steady" else 1)
+        duration = (100 + extra) * (2 if second and r.stage != "steady" else 1)
         if defect == "seat" and arm == "PH" and r.side == "R":
             duration *= 2
-        if defect == "control" and arm == "HH" and r.side == "L":
+        control = {"control": "HH", "original": "OO"}.get(defect)
+        if control == arm and r.side == "L":
             duration *= 2
         fields = [
             "W4TIME1",
@@ -72,10 +80,32 @@ def synthetic(ctx, *, penalty=0, defect=""):
     return ctx, files, result.seal(files)
 
 
+class Scope(unittest.TestCase):
+    def test_exact_trials_and_fresh_products(self):
+        ctx = context(1)
+        plan = cal.schedule(**ctx)
+        self.assertEqual(len(plan.cases), 11)
+        self.assertEqual(len(plan.launches()), 108)
+        self.assertEqual(len({r.challenge for r in plan.requests()}), 15840)
+        self.assertEqual(set(cal.ARMS), {x + y for x in "HOP" for y in "HOP"})
+        self.assertEqual({m for m, _ in plan.cases}, {"M1"})
+        self.assertEqual(
+            {(c.mask, c.n) for _, c in plan.cases if c.code == 1},
+            {(mask, n) for n in (16, 17, 24, 32, 64) for mask in ("-", "f16c")},
+        )
+        self.assertEqual([c.name for _, c in plan.cases if c.code == 3], ["fp16_dot_f32_avx2_f16c"])
+        ctx["images"]["original"] = {"M1": ctx["images"]["pilot"]["M1"]}
+        with self.assertRaisesRegex(ValueError, "shared"):
+            cal.schedule(**ctx)
+        del ctx["images"]["original"]
+        with self.assertRaisesRegex(ValueError, "matrix"):
+            cal.schedule(**ctx)
+
+
 class CalibrationTests(unittest.TestCase):
     def setUp(self):
-        self.ctx = fixture.context(1)
-        self.enterContext(patch.object(cal, "TARGETS", (cal.HELD[0], cal.HELD[1])))
+        self.ctx = context(1)
+        self.enterContext(patch.object(cal, "TARGETS", (cal.TARGETS[2], cal.TARGETS[7])))
 
     def test_reciprocal_and_injected_thresholds(self):
         for n, boundary in ((63, 110), (64, 105)):
@@ -107,7 +137,28 @@ class CalibrationTests(unittest.TestCase):
             (0, "seat", "seat_sensitive"),
         ):
             cases = result.replay(*synthetic(self.ctx, penalty=penalty, defect=defect))["cases"]
-            self.assertEqual({c["verdict"]["steady"] for c in cases.values()}, {want})
+            self.assertEqual({c["verdict"]["steady"]["HP"] for c in cases.values()}, {want})
+
+    def test_contrasts_require_two_distinct_zen4_sessions(self):
+        one = synthetic(self.ctx, old=20)
+        mixed = [one, synthetic(context(2, 0xB00F21), old=20)]
+        cost = result.compare(mixed)
+        self.assertFalse(cost["zen4_ready"])
+        self.assertEqual(cost["comparisons"]["HO"]["repeated"], [])
+        self.assertEqual(cost["comparisons"]["OP"]["faster"], [])
+        cost = result.compare(mixed + [synthetic(context(3), old=20)])
+        self.assertTrue(cost["zen4_ready"])
+        self.assertEqual(cost["zen4_sessions"], 2)
+        self.assertEqual(len(cost["sessions"]), 3)
+        self.assertFalse(cost["qualification_credit"])
+        self.assertEqual(cost["comparisons"]["HP"]["repeated"], [])
+        self.assertEqual(cost["comparisons"]["HO"]["repeated"], list(cal.TARGETS))
+        self.assertEqual(cost["comparisons"]["OP"]["faster"], list(cal.TARGETS))
+        noisy = result.replay(*synthetic(self.ctx, old=20, defect="original"))
+        for row in noisy["cases"].values():
+            self.assertEqual(row["verdict"]["steady"], {
+                "HP": "within_band", "HO": "noisy_control", "OP": "noisy_control",
+            })
 
     def test_refreshed_archive_cannot_substitute_placement_or_observation(self):
         ctx, files, _ = synthetic(self.ctx)

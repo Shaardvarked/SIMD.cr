@@ -1,6 +1,7 @@
 """Portable checks for the product boundary and linked branches. Never launch observers."""
 
 import os
+from copy import deepcopy
 from pathlib import Path
 import struct
 import sys
@@ -13,10 +14,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inventory import digest
 import pilot_timing_build as products
 import pilot_timing_link as linked
+import timing_sources as sources
 from w1a_binary import Section, Symbol
 
 
 class TimingProducts(unittest.TestCase):
+    def test_original_rebuild_and_product_identity(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(sources.original(root), sources.ORIGINAL)
+            self.assertNotEqual(sources.ORIGINAL, sources.TREES["pilot"])
+            self.assertTrue((root / "p-g/G/src/simd/backends/x86/avx512/half_float.cr").is_file())
+            with self.assertRaises(FileExistsError):
+                sources.original(root)
+        with self.assertRaisesRegex(ValueError, "historical"):
+            sources._blob(lambda *a: b"wrong fixture", "pilot-commission.json.xz", sources.FIXTURE)
+        prior = sources.history()[1]
+        rows = dict(H1=prior["H1"], original={"M1": prior["pilot"]["M1"]},
+                    pilot={k: digest(k.encode()) for k in prior["pilot"]})
+        sources.verify(rows)
+        for side, mode in (("original", "M1"), ("H1", "S2")):
+            changed = deepcopy(rows)
+            changed[side][mode] = digest(b"drift")
+            with self.assertRaisesRegex(ValueError, "drift"):
+                sources.verify(changed)
+        with self.assertRaisesRegex(ValueError, "matrix"):
+            sources.verify(prior)
+        with self.assertRaisesRegex(ValueError, "matrix"):
+            sources.verify(dict(rows, original=prior["pilot"]))
+
     def test_image_manifest(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "timing"
@@ -26,10 +52,17 @@ class TimingProducts(unittest.TestCase):
                     image.write_bytes((side + mode).encode())
                     for name in (*products.modules(mode), products.MAP):
                         (image.parent / name).touch()
-            with patch.object(products.timing, "check_module") as coff, patch.object(linked, "inspect") as pe:
+            fake = {k: digest(("H1" + k).encode()) for k in products.capture.MODES}
+            prior = dict(H1=fake, pilot={"M1": digest(b"originalM1")})
+            with (
+                patch.object(products.timing, "check_module") as coff,
+                patch.object(linked, "inspect") as pe,
+                patch.object(sources, "history", return_value=(None, prior)),
+            ):
                 hashes = products.verify(root)
-                self.assertEqual(14, coff.call_count)
-                self.assertEqual(14, pe.call_count)
+                self.assertEqual(15, coff.call_count)
+                self.assertEqual(15, pe.call_count)
+                self.assertEqual(hashes["original"], prior["pilot"])
                 self.assertEqual(hashes["pilot"]["M2"], digest(b"pilotM2"))
                 unexpected = root / "gc.dll"
                 unexpected.touch()
