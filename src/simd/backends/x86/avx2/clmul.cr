@@ -23,6 +23,7 @@ module SIMD::X86::CLMUL
               : "=&r"(idx)
               : "r"(dst), "r"(src), "r"(limit_i64)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = vec_limit
     while i < len
@@ -114,6 +115,7 @@ module SIMD::X86::CLMUL
             : "=&r"(crc_out), "=&r"(off)
             : "r"(data), "r"(crc_in), "r"(k512), "r"(k128), "r"(k64_mu), "r"(poly_mask), "r"(limit64), "r"(limit16)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
 
     rem = len - limit16.to_i32
     return crc_out ^ 0xFFFF_FFFF_u32 if rem == 0
@@ -144,6 +146,7 @@ module SIMD::X86::CLMUL
               : "=&r"(idx)
               : "r"(dst), "r"(src), "r"(matrix), "r"(imm_u32), "r"(limit_i64)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     rem = len - vec_limit
     if rem > 0
@@ -180,6 +183,7 @@ module SIMD::X86::CLMUL
               : "=&r"(idx)
               : "r"(dst), "r"(src), "r"(lo_lut), "r"(hi_lut), "r"(mask_0f), "r"(limit_i64)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = vec_limit
     while i < len

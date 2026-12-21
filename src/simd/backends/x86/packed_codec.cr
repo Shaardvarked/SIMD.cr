@@ -84,6 +84,7 @@ module SIMD::X86::AVX2
       i += 32
     end
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile") if limit > 0
+    SIMD::X86.finish_win64_avx
     tail = 0_u8
     while i < lanes.size
       tail |= 1_u8 << (i & 7) if lanes[i] == 0xff_u8
@@ -183,11 +184,13 @@ module SIMD::X86::AVX2
               : "=&r"(valid) : "r"(pointer) : "ymm0", "ymm1", "ymm2", "memory" : "volatile")
       if valid != 0xffffffff_u32
         asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
+        SIMD::X86.finish_win64_avx
         raise ArgumentError.new("noncanonical lane mask")
       end
       i += 32
     end
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile") if limit > 0
+    SIMD::X86.finish_win64_avx
     while i < lanes.size
       value = lanes[i]
       raise ArgumentError.new("noncanonical lane mask") unless value == 0_u8 || value == 0xff_u8

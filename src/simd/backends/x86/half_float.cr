@@ -4,6 +4,15 @@
 
 # :nodoc:
 module SIMD::HalfFloatDetail
+  # With a v3 CPU, LLVM 15 vectorizes the SSE2 arithmetic tails and emits
+  # a late vzeroupper in both the SSE2 kernel and its AVX2 caller. Keep
+  # these tails on SSE2 without requiring AVX on the fallback path.
+  {% if flag?(:win32) && Crystal::LLVM_VERSION.starts_with?("15.") %}
+    private KEEP_BF16_SSE2 = true
+  {% else %}
+    private KEEP_BF16_SSE2 = false
+  {% end %}
+
   # Module-level constant tables (no runtime heap allocation).
   # Layout for 8xUInt32 (32-byte AVX2) / 4xUInt32 (16-byte SSE2) blocks:
   #   offset 0:   0x7F80_0000_u32 (F32 exponent mask)

@@ -31,6 +31,7 @@ module SIMD::X86::Complex
     if vec_limit < len
       SIMD::Scalar::Complex.mul_f32(dst + vec_limit, a + vec_limit, b + vec_limit, len - vec_limit)
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl")]
@@ -63,6 +64,7 @@ module SIMD::X86::Complex
     if vec_limit < len
       SIMD::Scalar::Complex.mul_conj_f32(dst + vec_limit, a + vec_limit, b + vec_limit, len - vec_limit)
     end
+    SIMD::X86.finish_win64_avx
   end
 
   # --- mul_f64 / mul_conj_f64 ---
@@ -117,6 +119,7 @@ module SIMD::X86::Complex
     if vec_limit < len
       SIMD::Scalar::Complex.mul_f64(dst + vec_limit, a + vec_limit, b + vec_limit, len - vec_limit)
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl")]
@@ -171,6 +174,7 @@ module SIMD::X86::Complex
     if vec_limit < len
       SIMD::Scalar::Complex.mul_conj_f64(dst + vec_limit, a + vec_limit, b + vec_limit, len - vec_limit)
     end
+    SIMD::X86.finish_win64_avx
   end
 
   # --- magnitude_sq_f32 / magnitude_sq_f64 ---
@@ -208,6 +212,7 @@ module SIMD::X86::Complex
     if vec_pairs < pairs
       SIMD::Scalar::Complex.magnitude_sq_f32(dst + vec_pairs, a + vec_pairs * 2, pairs - vec_pairs)
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl")]
@@ -246,5 +251,6 @@ module SIMD::X86::Complex
     if vec_pairs < pairs
       SIMD::Scalar::Complex.magnitude_sq_f64(dst + vec_pairs, a + vec_pairs * 2, pairs - vec_pairs)
     end
+    SIMD::X86.finish_win64_avx
   end
 end

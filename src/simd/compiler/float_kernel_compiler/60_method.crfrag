@@ -1,7 +1,7 @@
     # reads: avx512, bits_type, block_lanes, body, chunks, clobbers, declared, element_bytes,
-    #   f64, isa, isa_label, neon, nodes, operands, order, output_input, output_kind,
+    #   early_match, f64, isa, isa_label, neon, nodes, operands, order, output_input, output_kind,
     #   ppar_items, ptypes, sources, store_op, stype, summing, tail_min, tail_mode, type_name,
-    #   uses_fma, vector_bytes
+    #   uses_fma, vector_bytes, vex
     # emits: (none)
 
     # 6. Method. The remaining elements and the fold are the same Crystal
@@ -45,6 +45,10 @@
           asm({{body}} : {% for operand, i in operands.select { |o| o[1].starts_with?("=") } %}{{",".id if i > 0}}{{operand[1]}}({{operand[2].id}}){% end %}
             : {% for operand, i in operands.select { |o| !o[1].starts_with?("=") } %}{{",".id if i > 0}}{{operand[1]}}({{operand[2].id}}){% end %}
             : {% for clobber, i in clobbers %}{{",".id if i > 0}}{{clobber}}{% end %} : "volatile")
+          # Match reductions can return here or from the scalar search below.
+          {% if vex && early_match %}
+            SIMD::X86.finish_win64_avx
+          {% end %}
           {% if output_kind == "any" %}return true if _simd_found != 0{% end %}
           {% if output_kind == "all" %}return false if _simd_mismatch != 0{% end %}
           {% if output_kind == "first" %}return _simd_first.to_i32 if _simd_first != UInt64::MAX{% end %}
@@ -143,13 +147,6 @@
         {% for j in 0...block_lanes %}
           _simd_count += _simd_pp[{{j}}].to_i64
         {% end %}
-        _simd_count.to_i32
-      {% elsif output_kind == "any" %}
-        false
-      {% elsif output_kind == "all" %}
-        true
-      {% elsif output_kind == "first" %}
-        nil
       {% elsif summing %}
         {% h = block_lanes // 2 %}
         {% for level in 0...6 %}
@@ -160,6 +157,20 @@
             {% h = h // 2 %}
           {% end %}
         {% end %}
+      {% end %}
+      # Leave LLVM's tail and fold free to use wide registers before cleanup.
+      {% if vex && !scalar_only && !early_match %}
+        SIMD::X86.finish_win64_avx
+      {% end %}
+      {% if output_kind == "count" %}
+        _simd_count.to_i32
+      {% elsif output_kind == "any" %}
+        false
+      {% elsif output_kind == "all" %}
+        true
+      {% elsif output_kind == "first" %}
+        nil
+      {% elsif summing %}
         _simd_pp[0]
       {% else %}
         nil

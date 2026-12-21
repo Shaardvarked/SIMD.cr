@@ -558,7 +558,8 @@ needs `.git-blame-ignore-revs` (GitHub honours it) or `-C -C`. ARCHITECTURE's
 
 ### D2. Which folder an item goes in
 
-Apply in order; the first rule that matches decides.
+Apply these rules in order. Only enabled features count toward the tier.
+For example, `-avx` alone leaves an SSE2 kernel in `sse2/`.
 
 1. Its `@[TargetFeature]` string names any `avx512*` feature → `avx512/`.
 2. Its string names `avx`, `avx2`, `fma`, `f16c` or `avxvnni` (VEX encoding,

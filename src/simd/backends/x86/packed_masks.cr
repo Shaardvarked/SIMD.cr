@@ -109,6 +109,7 @@ module SIMD::X86::AVX2
               : "=&r"(offset), "=&r"(packed_offset), "=&r"(first), "=&r"(bits)
               : "r"(src), "r"(dest), "r"(lower), "r"(upper), "r"(limit)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = offset.to_i
     mask_byte = 0_u8

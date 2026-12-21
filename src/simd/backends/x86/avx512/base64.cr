@@ -46,6 +46,7 @@ module SIMD::X86::Base64
             : "=&r"(s_idx), "=&r"(d_idx)
             : "r"(dst), "r"(src), "r"(alpha_ptr), "r"(shuf_ptr), "r"(limit)
             : "rax", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     {s_idx.to_i32, d_idx.to_i32}
   end
 
@@ -99,6 +100,7 @@ module SIMD::X86::Base64
             : "=&r"(s_idx), "=&r"(d_idx), "=&r"(err)
             : "r"(dst), "r"(src), "r"(lo_ptr), "r"(hi_ptr), "r"(pack_ptr), "r"(limit)
             : "rax", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     {s_idx.to_i32, d_idx.to_i32, err == 0}
   end
 end

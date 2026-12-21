@@ -46,6 +46,7 @@ module SIMD::X86::Compress
               : "=&r"(src_idx), "=&r"(dst_idx), "=&r"(mask_off)
               : "r"(dst), "r"(src), "r"(mask), "r"(vec_limit), "r"(safe_dst_limit)
               : "rax", "rcx", "rdx", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = src_idx.to_i32
     d = dst_idx.to_i32
@@ -102,6 +103,7 @@ module SIMD::X86::Compress
               : "=&r"(dst_idx), "=&r"(src_idx), "=&r"(mask_off)
               : "r"(dst), "r"(src), "r"(mask), "r"(vec_limit), "r"(safe_src_limit)
               : "rax", "rcx", "rdx", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = dst_idx.to_i32
     s = src_idx.to_i32
@@ -157,6 +159,7 @@ module SIMD::X86::Compress
               : "=&r"(src_idx), "=&r"(dst_idx), "=&r"(mask_off)
               : "r"(dst), "r"(src), "r"(mask), "r"(vec_limit), "r"(safe_dst_limit)
               : "rax", "rcx", "rdx", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = src_idx.to_i32
     d = dst_idx.to_i32
@@ -213,6 +216,7 @@ module SIMD::X86::Compress
               : "=&r"(dst_idx), "=&r"(src_idx), "=&r"(mask_off)
               : "r"(dst), "r"(src), "r"(mask), "r"(vec_limit), "r"(safe_src_limit)
               : "rax", "rcx", "rdx", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = dst_idx.to_i32
     s = src_idx.to_i32
@@ -268,6 +272,7 @@ module SIMD::X86::Compress
               : "=&r"(src_idx), "=&r"(dst_idx), "=&r"(mask_off)
               : "r"(dst), "r"(src), "r"(mask), "r"(vec_limit), "r"(safe_dst_limit)
               : "rax", "rcx", "rdx", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = src_idx.to_i32
     d = dst_idx.to_i32
@@ -324,6 +329,7 @@ module SIMD::X86::Compress
               : "=&r"(dst_idx), "=&r"(src_idx), "=&r"(mask_off)
               : "r"(dst), "r"(src), "r"(mask), "r"(vec_limit), "r"(safe_src_limit)
               : "rax", "rcx", "rdx", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = dst_idx.to_i32
     s = src_idx.to_i32
@@ -379,6 +385,7 @@ module SIMD::X86::Compress
               : "=&r"(src_idx), "=&r"(dst_idx), "=&r"(mask_off)
               : "r"(dst), "r"(src), "r"(mask), "r"(vec_limit), "r"(safe_dst_limit)
               : "rax", "rcx", "rdx", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = src_idx.to_i32
     d = dst_idx.to_i32
@@ -435,6 +442,7 @@ module SIMD::X86::Compress
               : "=&r"(dst_idx), "=&r"(src_idx), "=&r"(mask_off)
               : "r"(dst), "r"(src), "r"(mask), "r"(vec_limit), "r"(safe_src_limit)
               : "rax", "rcx", "rdx", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = dst_idx.to_i32
     s = src_idx.to_i32

@@ -22,6 +22,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(y), "r"(x), "r"(a_ptr), "r"(vec_limit)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -45,6 +46,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(y), "r"(x), "r"(a_ptr), "r"(vec_limit)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -68,6 +70,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(y), "r"(x), "r"(a_ptr), "r"(vec_limit)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -91,6 +94,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(y), "r"(x), "r"(a_ptr), "r"(vec_limit)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -152,6 +156,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2")]
@@ -216,6 +221,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2,+fma")]
@@ -268,6 +274,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2")]
@@ -324,6 +331,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2,+fma")]
@@ -351,6 +359,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     out_val
   end
 
@@ -380,6 +389,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     out_val
   end
 
@@ -406,6 +416,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     out_val
   end
 
@@ -433,6 +444,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     out_val
   end
 
@@ -543,6 +555,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2,+fma")]
@@ -579,6 +592,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 64 columns in 8 accumulators, so 8 FMA chains run at
@@ -650,6 +664,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 32 columns in 4 accumulators, so 4 FMA chains run at
@@ -701,6 +716,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 16 columns in 2 accumulators, so 2 FMA chains run at
@@ -742,6 +758,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by up to 8 columns under the lane mask at `params[8]`.
@@ -781,6 +798,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # Four rows by up to 8 columns under a lane mask: `params[8]` points at
@@ -866,6 +884,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ld), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2,+fma")]
@@ -975,6 +994,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2,+fma")]
@@ -1011,6 +1031,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 32 columns in 8 accumulators, so 8 FMA chains run at
@@ -1082,6 +1103,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 16 columns in 4 accumulators, so 4 FMA chains run at
@@ -1133,6 +1155,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 8 columns in 2 accumulators, so 2 FMA chains run at
@@ -1174,6 +1197,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by up to 4 columns under the lane mask at `params[8]`.
@@ -1213,6 +1237,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # Four rows by up to 4 columns under a lane mask: `params[8]` points at
@@ -1298,6 +1323,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ld), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2")]
@@ -1415,6 +1441,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2")]
@@ -1452,6 +1479,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2")]
@@ -1569,6 +1597,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2")]
@@ -1606,5 +1635,6 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 end

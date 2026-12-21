@@ -160,6 +160,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(first.to_u64), "r"(second.to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
@@ -355,6 +356,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(first.to_u64), "r"(second.to_u64), "r"(third.to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
@@ -576,6 +578,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(n0.to_u64), "r"(n1.to_u64), "r"(n2.to_u64), "r"(n3.to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
@@ -799,6 +802,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(lo_lut), "r"(hi_lut), "r"(mask_0f)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
@@ -850,6 +854,7 @@ module SIMD::X86::AVX2
               : "r"(base), "r"(last), "r"(lo_lut), "r"(hi_lut), "r"(mask_0f), "r"(start)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
               : "volatile")
+      SIMD::X86.finish_win64_avx
       return nil if bits == 0_u32
 
       while bits != 0_u32
@@ -1023,6 +1028,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(other)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
@@ -1184,6 +1190,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(low.to_u64), "r"((high &- low).to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
@@ -1287,6 +1294,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(COUNT_TAIL_MASK.to_unsafe), "r"(low.to_u64), "r"((high &- low).to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     total.to_i
   end
 end
@@ -1575,6 +1583,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(fold.to_u64), "r"(r1_low_minus.to_u64), "r"(r1_high_plus.to_u64), "r"(r2_low_minus.to_u64), "r"(r2_high_plus.to_u64), "r"(equal.to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
@@ -1744,6 +1753,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(COUNT_TAIL_MASK.to_unsafe), "r"(fold.to_u64), "r"(r1_low_minus.to_u64), "r"(r1_high_plus.to_u64), "r"(r2_low_minus.to_u64), "r"(r2_high_plus.to_u64), "r"(equal.to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
+    SIMD::X86.finish_win64_avx
     total.to_i
   end
 
@@ -1797,6 +1807,7 @@ module SIMD::X86::AVX2
             : "r10", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "cc", "memory"
             : "volatile")
     asm("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15" : "volatile")
+    SIMD::X86.finish_win64_avx
     count = total.to_i
     # The scalar tail depends on the processed-byte asm output, not LLVM's
     # recollection of branch flags across the opaque assembly region.

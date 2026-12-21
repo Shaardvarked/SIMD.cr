@@ -173,7 +173,9 @@ module X86Layout
 
   # D2 rules 1-3: a TargetFeature string's tier.
   def self.feature_tier(feature : String) : String
-    names = feature.split(',').map { |f| f.strip.lchop('+').lchop('-') }
+    # Only enabled features raise the tier. For example, -avx keeps a
+    # baseline SSE2 tail from being vectorized with YMM registers.
+    names = feature.split(',').map { |f| f.strip.lchop('+') }
     return "avx512" if names.any?(&.starts_with?("avx512"))
     return "avx2" if names.any? { |f| {"avx", "avx2", "fma", "f16c", "avxvnni"}.includes?(f) }
     "sse2"

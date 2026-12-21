@@ -26,6 +26,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(y), "r"(x), "r"(a_ptr), "r"(vec_limit)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -49,6 +50,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(y), "r"(x), "r"(a_ptr), "r"(vec_limit)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -122,6 +124,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx512f,+avx512dq,+fma")]
@@ -182,6 +185,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # =========================================================================
@@ -215,6 +219,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     out_val
   end
 
@@ -243,6 +248,7 @@ module SIMD::X86::LinAlg
             : "=&r"(idx)
             : "r"(a), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     out_val
   end
 
@@ -369,6 +375,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx512f,+avx512dq,+fma")]
@@ -405,6 +412,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 128 columns in 8 accumulators, so 8 FMA chains run at
@@ -476,6 +484,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 64 columns in 4 accumulators, so 4 FMA chains run at
@@ -527,6 +536,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 32 columns in 2 accumulators, so 2 FMA chains run at
@@ -568,6 +578,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by up to 16 columns, under the column mask in params[8].
@@ -606,6 +617,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # Four rows by up to 16 columns, under the column mask in params[8]: the
@@ -691,6 +703,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ld), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx512f,+avx512dq,+fma")]
@@ -800,6 +813,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx512f,+avx512dq,+fma")]
@@ -836,6 +850,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 64 columns in 8 accumulators, so 8 FMA chains run at
@@ -907,6 +922,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 32 columns in 4 accumulators, so 4 FMA chains run at
@@ -958,6 +974,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by 16 columns in 2 accumulators, so 2 FMA chains run at
@@ -999,6 +1016,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # One row by up to 8 columns, under the column mask in params[8].
@@ -1037,6 +1055,7 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(bptr), "=&r"(ldb), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # Four rows by up to 8 columns, under the column mask in params[8]: the
@@ -1122,5 +1141,6 @@ module SIMD::X86::LinAlg
             : "=&r"(a0), "=&r"(a1), "=&r"(a2), "=&r"(a3), "=&r"(bptr), "=&r"(ld), "=&r"(pcnt)
             : "r"(params), "r"(ab_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 end

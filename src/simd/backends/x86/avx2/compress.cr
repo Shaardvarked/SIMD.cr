@@ -36,6 +36,7 @@ module SIMD::X86::Compress
               : "=&r"(src_idx), "=&r"(dst_idx)
               : "r"(dst), "r"(src), "r"(mask), "r"(LUT_COMPRESS_32_AVX2.to_unsafe), "r"(LUT_POPCNT_8.to_unsafe), "r"(vec_limit), "r"(safe_dst_limit)
               : "rax", "rdx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = src_idx.to_i32
     d = dst_idx.to_i32
@@ -80,6 +81,7 @@ module SIMD::X86::Compress
               : "=&r"(dst_idx), "=&r"(src_idx)
               : "r"(dst), "r"(src), "r"(mask), "r"(LUT_EXPAND_32_AVX2.to_unsafe), "r"(LUT_EXPAND_32_MASK_AVX2.to_unsafe), "r"(LUT_POPCNT_8.to_unsafe), "r"(vec_limit), "r"(safe_src_limit)
               : "rax", "rdx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = dst_idx.to_i32
     s = src_idx.to_i32
@@ -131,6 +133,7 @@ module SIMD::X86::Compress
               : "=&r"(src_idx), "=&r"(dst_idx)
               : "r"(dst), "r"(src), "r"(mask), "r"(LUT_COMPRESS_64_AVX2.to_unsafe), "r"(LUT_POPCNT_8.to_unsafe), "r"(vec_limit), "r"(safe_dst_limit)
               : "rax", "rdx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = src_idx.to_i32
     d = dst_idx.to_i32
@@ -182,6 +185,7 @@ module SIMD::X86::Compress
               : "=&r"(dst_idx), "=&r"(src_idx)
               : "r"(dst), "r"(src), "r"(mask), "r"(LUT_EXPAND_64_AVX2.to_unsafe), "r"(LUT_EXPAND_64_MASK_AVX2.to_unsafe), "r"(LUT_POPCNT_8.to_unsafe), "r"(vec_limit), "r"(safe_src_limit)
               : "rax", "rdx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = dst_idx.to_i32
     s = src_idx.to_i32
@@ -228,6 +232,7 @@ module SIMD::X86::Compress
               : "=&r"(src_idx), "=&r"(dst_idx)
               : "r"(dst), "r"(src), "r"(mask), "r"(LUT_COMPRESS_16.to_unsafe), "r"(LUT_POPCNT_8.to_unsafe), "r"(vec_limit), "r"(safe_dst_limit)
               : "rax", "rdx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = src_idx.to_i32
     d = dst_idx.to_i32
@@ -272,6 +277,7 @@ module SIMD::X86::Compress
               : "=&r"(dst_idx), "=&r"(src_idx)
               : "r"(dst), "r"(src), "r"(mask), "r"(LUT_EXPAND_16.to_unsafe), "r"(LUT_POPCNT_8.to_unsafe), "r"(vec_limit), "r"(safe_src_limit)
               : "rax", "rdx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = dst_idx.to_i32
     s = src_idx.to_i32
@@ -323,6 +329,7 @@ module SIMD::X86::Compress
               : "=&r"(src_idx), "=&r"(dst_idx)
               : "r"(dst), "r"(src), "r"(mask), "r"(LUT_POPCNT_8.to_unsafe), "r"(vec_limit), "r"(safe_dst_limit)
               : "rax", "rcx", "rdx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = src_idx.to_i32
     d = dst_idx.to_i32
@@ -365,6 +372,7 @@ module SIMD::X86::Compress
               : "=&r"(src_idx), "=&r"(dst_idx)
               : "r"(dst), "r"(src), "r"(mask), "r"(LUT_COMPRESS_8.to_unsafe), "r"(LUT_POPCNT_8.to_unsafe), "r"(vec_limit), "r"(safe_dst_limit)
               : "rax", "rdx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = src_idx.to_i32
     d = dst_idx.to_i32
@@ -407,6 +415,7 @@ module SIMD::X86::Compress
               : "=&r"(dst_idx), "=&r"(src_idx)
               : "r"(dst), "r"(src), "r"(mask), "r"(LUT_EXPAND_8.to_unsafe), "r"(LUT_POPCNT_8.to_unsafe), "r"(vec_limit), "r"(safe_src_limit)
               : "rax", "rdx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = dst_idx.to_i32
     s = src_idx.to_i32

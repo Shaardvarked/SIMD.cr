@@ -89,6 +89,7 @@ module SIMD::Math
               : "=&r"(idx), "=&r"(mask_tmp)
               : "r"({% if mode == 2 %}sin_dst{% else %}dst{% end %}), "r"(src), "r"(limit_i64), "r"(lut), "r"(start_i64){% if mode == 2 %}, "r"(cos_dst){% end %}
               : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
       idx.to_i32
     end
   end
@@ -159,6 +160,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(lut)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -236,6 +238,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(lut)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -308,6 +311,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(lut)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -397,6 +401,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(lut)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -466,6 +471,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(lut)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -541,6 +547,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(lut)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -602,6 +609,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(lut)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -683,6 +691,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(lut)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -769,6 +778,7 @@ module SIMD::Math
               : "=&r"(idx), "=&r"(mask_tmp)
               : "r"({% if mode == 2 %}sin_dst{% else %}dst{% end %}), "r"(src), "r"(limit_i64), "r"(lut), "r"(start_i64){% if mode == 2 %}, "r"(cos_dst){% end %}
               : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
       idx.to_i32
     end
   end
@@ -860,6 +870,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(lut)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -938,6 +949,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(lut)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -980,6 +992,7 @@ module SIMD::Math
             : "=&r"(idx), "=&r"(nan_mask)
             : "r"(src), "r"(vec_limit), "r"(out_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     nan_mask != 0_u32 ? Float32::NAN : out_val
   end
 
@@ -1003,6 +1016,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(v_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -1038,6 +1052,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(src), "r"(vec_limit), "r"(out_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     out_val
   end
 
@@ -1061,6 +1076,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(vec_limit), "r"(sc_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -1099,6 +1115,7 @@ module SIMD::Math
             : "=&r"(idx), "=&r"(nan_mask)
             : "r"(src), "r"(vec_limit), "r"(out_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     nan_mask != 0_u32 ? Float64::NAN : out_val
   end
 
@@ -1122,6 +1139,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(v_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -1150,6 +1168,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(src), "r"(vec_limit), "r"(out_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     out_val
   end
 
@@ -1173,6 +1192,7 @@ module SIMD::Math
             : "=&r"(idx)
             : "r"(dst), "r"(vec_limit), "r"(sc_ptr)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 end

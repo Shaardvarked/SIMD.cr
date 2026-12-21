@@ -25,6 +25,7 @@ module SIMD::X86::CLMUL
               : "=&r"(idx)
               : "r"(dst), "r"(src), "r"(limit_i64)
               : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+      SIMD::X86.finish_win64_avx
     end
     i = vec_limit
     while i < len
@@ -114,6 +115,7 @@ module SIMD::X86::CLMUL
             : "=&r"(crc_out), "=&r"(off)
             : "r"(data), "r"(crc_in), "r"(k512), "r"(k128), "r"(k64_mu), "r"(poly_mask), "r"(limit64), "r"(limit16)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
 
     rem = len - limit16.to_i32
     return crc_out ^ 0xFFFF_FFFF_u32 if rem == 0
@@ -156,5 +158,6 @@ module SIMD::X86::CLMUL
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(matrix), "r"(imm_u32), "r"(vec_limit), "r"(tail_mask)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 end

@@ -77,6 +77,7 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(a), "r"(b), "r"(vec_limit64), "r"(vec_limit32), "r"(out_ptr), "r"(wide)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     {out_val, vec_limit32.to_i32}
   end
 
@@ -125,6 +126,7 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(a), "r"(b), "r"(vec_limit32), "r"(vec_limit16), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     {out_val, vec_limit16.to_i32}
   end
 
@@ -219,6 +221,7 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(a), "r"(b), "r"(vec_limit64), "r"(vec_limit32), "r"(out_ptr), "r"(bias_ptr), "r"(wide)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     {out_val, vec_limit32.to_i32}
   end
 
@@ -267,6 +270,7 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(a), "r"(b), "r"(vec_limit32), "r"(vec_limit16), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     {out_val, vec_limit16.to_i32}
   end
 
@@ -300,6 +304,7 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(src), "r"(vec_limit), "r"(mask_ptr), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     {out_val, vec_limit.to_i32}
   end
 
@@ -341,6 +346,7 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(inv_s_ptr), "r"(lo_ptr), "r"(hi_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -365,6 +371,7 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(dst), "r"(src), "r"(vec_limit), "r"(s_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     vec_limit.to_i32
   end
 
@@ -430,6 +437,7 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # `gemv4_u8_i8_avx_vnni` followed by one 32-column block per row that ends
@@ -512,6 +520,7 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr), "r"(tail_off), "r"(mask)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2")]
@@ -580,6 +589,7 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 
   # `gemv4_u8_i8_avx2` followed by one 16-column block per row that ends at
@@ -669,5 +679,6 @@ module SIMD::X86::Quant
             : "=&r"(idx)
             : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(x), "r"(vec_limit), "r"(out_ptr), "r"(tail_off), "r"(mask)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
   end
 end

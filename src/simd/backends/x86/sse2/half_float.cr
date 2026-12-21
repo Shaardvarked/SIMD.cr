@@ -239,6 +239,7 @@ module SIMD::HalfFloatDetail
     acc
   end
 
+  {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
   def self.bf16_add_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
     blocks = (n // 4).to_u64
     consts = BF16_CONSTS_AVX2.to_unsafe
@@ -308,6 +309,7 @@ module SIMD::HalfFloatDetail
     end
   end
 
+  {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
   def self.bf16_sub_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
     blocks = (n // 4).to_u64
     consts = BF16_CONSTS_AVX2.to_unsafe
@@ -377,6 +379,7 @@ module SIMD::HalfFloatDetail
     end
   end
 
+  {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
   def self.bf16_mul_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
     blocks = (n // 4).to_u64
     consts = BF16_CONSTS_AVX2.to_unsafe
@@ -446,6 +449,7 @@ module SIMD::HalfFloatDetail
     end
   end
 
+  {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
   def self.bf16_div_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
     blocks = (n // 4).to_u64
     consts = BF16_CONSTS_AVX2.to_unsafe
@@ -515,6 +519,7 @@ module SIMD::HalfFloatDetail
     end
   end
 
+  {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
   def self.bf16_fma_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), c : Pointer(UInt16), n : Int32) : Nil
     blocks = (n // 4).to_u64
     consts = BF16_CONSTS_AVX2.to_unsafe

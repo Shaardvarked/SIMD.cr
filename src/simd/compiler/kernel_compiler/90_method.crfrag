@@ -399,6 +399,10 @@
       {% end %}
       {% end %}
       {% if packed %}_simd_dest[_simd_n >> 3] = _simd_mask_byte if (_simd_n & 7) != 0{% end %}
+      # LLVM can vectorize the scalar tail. Both AVX tiers use :avx2 here.
+      {% if isa == :avx2 && !scalar_only %}
+        SIMD::X86.finish_win64_avx
+      {% end %}
       {% if terminal == "first_match" %}
         _simd_first == UInt64::MAX ? nil : _simd_first.to_i
       {% elsif terminal == "count_match" %}

@@ -28,6 +28,7 @@ module SIMD::HalfFloatDetail
       dst[i] = SIMD::FP16.to_f32_scalar(src[i])
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+f16c,+avx2")]
@@ -56,6 +57,7 @@ module SIMD::HalfFloatDetail
       dst[i] = SIMD::FP16.from_f32_scalar(src[i])
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+f16c,+avx")]
@@ -84,6 +86,7 @@ module SIMD::HalfFloatDetail
       dst[i] = SIMD::FP16.to_f32_scalar(src[i])
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+f16c,+avx")]
@@ -112,6 +115,7 @@ module SIMD::HalfFloatDetail
       dst[i] = SIMD::FP16.from_f32_scalar(src[i])
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+f16c,+avx2,+fma")]
@@ -174,6 +178,7 @@ module SIMD::HalfFloatDetail
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
             : "1"(a), "2"(b), "3"(blocks), "r"(wide)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
     while i < n
@@ -248,6 +253,7 @@ module SIMD::HalfFloatDetail
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
             : "1"(a), "2"(b), "3"(blocks), "r"(wide)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
     while i < n
@@ -322,6 +328,7 @@ module SIMD::HalfFloatDetail
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
             : "1"(a), "2"(b), "3"(blocks), "r"(wide)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
     while i < n
@@ -402,6 +409,7 @@ module SIMD::HalfFloatDetail
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
             : "1"(a), "2"(b), "3"(blocks), "r"(wide)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
     while i < n
@@ -438,6 +446,7 @@ module SIMD::HalfFloatDetail
       dst[i] = SIMD::BF16.to_f32_scalar(src[i])
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2")]
@@ -487,6 +496,7 @@ module SIMD::HalfFloatDetail
       dst[i] = SIMD::BF16.from_f32_scalar(src[i])
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2,+fma")]
@@ -592,6 +602,7 @@ module SIMD::HalfFloatDetail
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
             : "1"(a), "2"(b), "3"(blocks), "r"(consts), "r"(wide)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
     while i < n
@@ -643,6 +654,7 @@ module SIMD::HalfFloatDetail
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
             : "1"(a), "2"(b), "3"(blocks), "r"(consts)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
     while i < n
@@ -727,6 +739,7 @@ module SIMD::HalfFloatDetail
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
             : "1"(a), "2"(b), "3"(blocks), "r"(wide)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
     while i < n
@@ -771,6 +784,7 @@ module SIMD::HalfFloatDetail
             : "=&r"(bits), "=r"(pa), "=r"(pb), "=r"(c)
             : "1"(a), "2"(b), "3"(blocks)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
     acc = bits.unsafe_as(Float32)
     i = (blocks.to_i32) * 8
     while i < n
@@ -809,6 +823,7 @@ module SIMD::HalfFloatDetail
     done = (blocks.to_i32) * 8
     rem = n - done
     if rem >= 4 && CPU.f16c?
+      SIMD::X86.finish_win64_avx
       fp16_add_f16c_128(dst + done, a + done, b + done, rem)
     else
       i = done
@@ -816,6 +831,7 @@ module SIMD::HalfFloatDetail
         dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) + SIMD::FP16.to_f32_scalar(b[i]))
         i += 1
       end
+      SIMD::X86.finish_win64_avx
     end
   end
 
@@ -851,6 +867,7 @@ module SIMD::HalfFloatDetail
       dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) + SIMD::FP16.to_f32_scalar(b[i]))
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+f16c,+avx2")]
@@ -881,6 +898,7 @@ module SIMD::HalfFloatDetail
     done = (blocks.to_i32) * 8
     rem = n - done
     if rem >= 4 && CPU.f16c?
+      SIMD::X86.finish_win64_avx
       fp16_sub_f16c_128(dst + done, a + done, b + done, rem)
     else
       i = done
@@ -888,6 +906,7 @@ module SIMD::HalfFloatDetail
         dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) - SIMD::FP16.to_f32_scalar(b[i]))
         i += 1
       end
+      SIMD::X86.finish_win64_avx
     end
   end
 
@@ -923,6 +942,7 @@ module SIMD::HalfFloatDetail
       dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) - SIMD::FP16.to_f32_scalar(b[i]))
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+f16c,+avx2")]
@@ -953,6 +973,7 @@ module SIMD::HalfFloatDetail
     done = (blocks.to_i32) * 8
     rem = n - done
     if rem >= 4 && CPU.f16c?
+      SIMD::X86.finish_win64_avx
       fp16_mul_f16c_128(dst + done, a + done, b + done, rem)
     else
       i = done
@@ -960,6 +981,7 @@ module SIMD::HalfFloatDetail
         dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) * SIMD::FP16.to_f32_scalar(b[i]))
         i += 1
       end
+      SIMD::X86.finish_win64_avx
     end
   end
 
@@ -995,6 +1017,7 @@ module SIMD::HalfFloatDetail
       dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) * SIMD::FP16.to_f32_scalar(b[i]))
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+f16c,+avx2")]
@@ -1025,6 +1048,7 @@ module SIMD::HalfFloatDetail
     done = (blocks.to_i32) * 8
     rem = n - done
     if rem >= 4 && CPU.f16c?
+      SIMD::X86.finish_win64_avx
       fp16_div_f16c_128(dst + done, a + done, b + done, rem)
     else
       i = done
@@ -1032,6 +1056,7 @@ module SIMD::HalfFloatDetail
         dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) / SIMD::FP16.to_f32_scalar(b[i]))
         i += 1
       end
+      SIMD::X86.finish_win64_avx
     end
   end
 
@@ -1067,6 +1092,7 @@ module SIMD::HalfFloatDetail
       dst[i] = SIMD::FP16.from_f32_scalar(SIMD::FP16.to_f32_scalar(a[i]) / SIMD::FP16.to_f32_scalar(b[i]))
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+f16c,+avx2,+fma")]
@@ -1135,6 +1161,7 @@ module SIMD::HalfFloatDetail
       dst[i] = fp16_fma_scalar(a[i], b[i], c[i])
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+f16c,+avx2")]
@@ -1205,6 +1232,7 @@ module SIMD::HalfFloatDetail
       dst[i] = fp16_fma_scalar(a[i], b[i], c[i])
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+f16c,+avx")]
@@ -1272,6 +1300,7 @@ module SIMD::HalfFloatDetail
       dst[i] = fp16_fma_scalar(a[i], b[i], c[i])
       i += 1
     end
+    SIMD::X86.finish_win64_avx
   end
 
   @[TargetFeature("+avx2")]
@@ -1325,6 +1354,7 @@ module SIMD::HalfFloatDetail
     done = (blocks.to_i32) * 8
     rem = n - done
     if rem >= 4
+      SIMD::X86.finish_win64_avx
       bf16_add_sse2(dst + done, a + done, b + done, rem)
     else
       i = done
@@ -1332,6 +1362,7 @@ module SIMD::HalfFloatDetail
         dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) + SIMD::BF16.to_f32_scalar(b[i]))
         i += 1
       end
+      SIMD::X86.finish_win64_avx
     end
   end
 
@@ -1386,6 +1417,7 @@ module SIMD::HalfFloatDetail
     done = (blocks.to_i32) * 8
     rem = n - done
     if rem >= 4
+      SIMD::X86.finish_win64_avx
       bf16_sub_sse2(dst + done, a + done, b + done, rem)
     else
       i = done
@@ -1393,6 +1425,7 @@ module SIMD::HalfFloatDetail
         dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) - SIMD::BF16.to_f32_scalar(b[i]))
         i += 1
       end
+      SIMD::X86.finish_win64_avx
     end
   end
 
@@ -1447,6 +1480,7 @@ module SIMD::HalfFloatDetail
     done = (blocks.to_i32) * 8
     rem = n - done
     if rem >= 4
+      SIMD::X86.finish_win64_avx
       bf16_mul_sse2(dst + done, a + done, b + done, rem)
     else
       i = done
@@ -1454,6 +1488,7 @@ module SIMD::HalfFloatDetail
         dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) * SIMD::BF16.to_f32_scalar(b[i]))
         i += 1
       end
+      SIMD::X86.finish_win64_avx
     end
   end
 
@@ -1508,6 +1543,7 @@ module SIMD::HalfFloatDetail
     done = (blocks.to_i32) * 8
     rem = n - done
     if rem >= 4
+      SIMD::X86.finish_win64_avx
       bf16_div_sse2(dst + done, a + done, b + done, rem)
     else
       i = done
@@ -1515,6 +1551,7 @@ module SIMD::HalfFloatDetail
         dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) / SIMD::BF16.to_f32_scalar(b[i]))
         i += 1
       end
+      SIMD::X86.finish_win64_avx
     end
   end
 
@@ -1573,6 +1610,7 @@ module SIMD::HalfFloatDetail
     done = (blocks.to_i32) * 8
     rem = n - done
     if rem >= 4
+      SIMD::X86.finish_win64_avx
       bf16_fma_sse2(dst + done, a + done, b + done, c + done, rem)
     else
       i = done
@@ -1580,6 +1618,7 @@ module SIMD::HalfFloatDetail
         dst[i] = bf16_fma_scalar(a[i], b[i], c[i])
         i += 1
       end
+      SIMD::X86.finish_win64_avx
     end
   end
 
@@ -1653,6 +1692,7 @@ module SIMD::HalfFloatDetail
     done = (blocks.to_i32) * 8
     rem = n - done
     if rem >= 4
+      SIMD::X86.finish_win64_avx
       bf16_fma_sse2(dst + done, a + done, b + done, c + done, rem)
     else
       i = done
@@ -1660,6 +1700,7 @@ module SIMD::HalfFloatDetail
         dst[i] = bf16_fma_scalar(a[i], b[i], c[i])
         i += 1
       end
+      SIMD::X86.finish_win64_avx
     end
   end
 end
