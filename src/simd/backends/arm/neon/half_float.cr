@@ -987,265 +987,72 @@ module SIMD::HalfFloatDetail
   # AArch64 baseline NEON BF16 arithmetic kernels
   # -------------------------------------------------------------------------
 
-  def self.bf16_add_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    consts = BF16_CONSTS_NEON.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("cbz $3, 2f
-         ldr q16, [$8, #0]
-         ldr q17, [$8, #16]
-         ldr q18, [$8, #32]
-         ldr q19, [$8, #48]
-         ldr q20, [$8, #64]
-         1:
-         ldr q0, [$1]
-         ldr q1, [$2]
-         shll v2.4s, v0.4h, #16
-         shll v3.4s, v1.4h, #16
-         fadd v2.4s, v2.4s, v3.4s
-         and v3.16b, v2.16b, v16.16b
-         cmeq v3.4s, v3.4s, #0
-         and v4.16b, v2.16b, v17.16b
-         bsl v3.16b, v4.16b, v2.16b
-         ushr v4.4s, v3.4s, #16
-         and v4.16b, v4.16b, v19.16b
-         add v4.4s, v4.4s, v18.4s
-         add v4.4s, v3.4s, v4.4s
-         fcmeq v5.4s, v2.4s, v2.4s
-         orr v7.16b, v2.16b, v20.16b
-         bsl v5.16b, v4.16b, v7.16b
-         shrn v6.4h, v5.4s, #16
-         shll2 v2.4s, v0.8h, #16
-         shll2 v3.4s, v1.8h, #16
-         fadd v2.4s, v2.4s, v3.4s
-         and v3.16b, v2.16b, v16.16b
-         cmeq v3.4s, v3.4s, #0
-         and v4.16b, v2.16b, v17.16b
-         bsl v3.16b, v4.16b, v2.16b
-         ushr v4.4s, v3.4s, #16
-         and v4.16b, v4.16b, v19.16b
-         add v4.4s, v4.4s, v18.4s
-         add v4.4s, v3.4s, v4.4s
-         fcmeq v5.4s, v2.4s, v2.4s
-         orr v7.16b, v2.16b, v20.16b
-         bsl v5.16b, v4.16b, v7.16b
-         shrn2 v6.8h, v5.4s, #16
-         str q6, [$0]
-         add $1, $1, #16
-         add $2, $2, #16
-         add $0, $0, #16
-         subs $3, $3, #1
-         b.ne 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
-              "v16", "v17", "v18", "v19", "v20",
-              "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 8
-    while i < n
-      dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) + SIMD::BF16.to_f32_scalar(b[i]))
-      i += 1
+  {% for op, token in BF16_BINARY_OPS %}
+    def self.bf16_{{op.id}}_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
+      blocks = (n // 8).to_u64
+      consts = BF16_CONSTS_NEON.to_unsafe
+      d = dst
+      pa = a
+      pb = b
+      c = blocks
+      asm("cbz $3, 2f
+           ldr q16, [$8, #0]
+           ldr q17, [$8, #16]
+           ldr q18, [$8, #32]
+           ldr q19, [$8, #48]
+           ldr q20, [$8, #64]
+           1:
+           ldr q0, [$1]
+           ldr q1, [$2]
+           shll v2.4s, v0.4h, #16
+           shll v3.4s, v1.4h, #16
+           f{{op.id}} v2.4s, v2.4s, v3.4s
+           and v3.16b, v2.16b, v16.16b
+           cmeq v3.4s, v3.4s, #0
+           and v4.16b, v2.16b, v17.16b
+           bsl v3.16b, v4.16b, v2.16b
+           ushr v4.4s, v3.4s, #16
+           and v4.16b, v4.16b, v19.16b
+           add v4.4s, v4.4s, v18.4s
+           add v4.4s, v3.4s, v4.4s
+           fcmeq v5.4s, v2.4s, v2.4s
+           orr v7.16b, v2.16b, v20.16b
+           bsl v5.16b, v4.16b, v7.16b
+           shrn v6.4h, v5.4s, #16
+           shll2 v2.4s, v0.8h, #16
+           shll2 v3.4s, v1.8h, #16
+           f{{op.id}} v2.4s, v2.4s, v3.4s
+           and v3.16b, v2.16b, v16.16b
+           cmeq v3.4s, v3.4s, #0
+           and v4.16b, v2.16b, v17.16b
+           bsl v3.16b, v4.16b, v2.16b
+           ushr v4.4s, v3.4s, #16
+           and v4.16b, v4.16b, v19.16b
+           add v4.4s, v4.4s, v18.4s
+           add v4.4s, v3.4s, v4.4s
+           fcmeq v5.4s, v2.4s, v2.4s
+           orr v7.16b, v2.16b, v20.16b
+           bsl v5.16b, v4.16b, v7.16b
+           shrn2 v6.8h, v5.4s, #16
+           str q6, [$0]
+           add $1, $1, #16
+           add $2, $2, #16
+           add $0, $0, #16
+           subs $3, $3, #1
+           b.ne 1b
+           2:"
+              : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
+              : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
+              : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+                "v16", "v17", "v18", "v19", "v20",
+                "cc", "memory" : "volatile")
+      i = (blocks.to_i32) * 8
+      while i < n
+        dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) {{token.id}} SIMD::BF16.to_f32_scalar(b[i]))
+        i += 1
+      end
     end
-  end
-
-  def self.bf16_sub_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    consts = BF16_CONSTS_NEON.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("cbz $3, 2f
-         ldr q16, [$8, #0]
-         ldr q17, [$8, #16]
-         ldr q18, [$8, #32]
-         ldr q19, [$8, #48]
-         ldr q20, [$8, #64]
-         1:
-         ldr q0, [$1]
-         ldr q1, [$2]
-         shll v2.4s, v0.4h, #16
-         shll v3.4s, v1.4h, #16
-         fsub v2.4s, v2.4s, v3.4s
-         and v3.16b, v2.16b, v16.16b
-         cmeq v3.4s, v3.4s, #0
-         and v4.16b, v2.16b, v17.16b
-         bsl v3.16b, v4.16b, v2.16b
-         ushr v4.4s, v3.4s, #16
-         and v4.16b, v4.16b, v19.16b
-         add v4.4s, v4.4s, v18.4s
-         add v4.4s, v3.4s, v4.4s
-         fcmeq v5.4s, v2.4s, v2.4s
-         orr v7.16b, v2.16b, v20.16b
-         bsl v5.16b, v4.16b, v7.16b
-         shrn v6.4h, v5.4s, #16
-         shll2 v2.4s, v0.8h, #16
-         shll2 v3.4s, v1.8h, #16
-         fsub v2.4s, v2.4s, v3.4s
-         and v3.16b, v2.16b, v16.16b
-         cmeq v3.4s, v3.4s, #0
-         and v4.16b, v2.16b, v17.16b
-         bsl v3.16b, v4.16b, v2.16b
-         ushr v4.4s, v3.4s, #16
-         and v4.16b, v4.16b, v19.16b
-         add v4.4s, v4.4s, v18.4s
-         add v4.4s, v3.4s, v4.4s
-         fcmeq v5.4s, v2.4s, v2.4s
-         orr v7.16b, v2.16b, v20.16b
-         bsl v5.16b, v4.16b, v7.16b
-         shrn2 v6.8h, v5.4s, #16
-         str q6, [$0]
-         add $1, $1, #16
-         add $2, $2, #16
-         add $0, $0, #16
-         subs $3, $3, #1
-         b.ne 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
-              "v16", "v17", "v18", "v19", "v20",
-              "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 8
-    while i < n
-      dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) - SIMD::BF16.to_f32_scalar(b[i]))
-      i += 1
-    end
-  end
-
-  def self.bf16_mul_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    consts = BF16_CONSTS_NEON.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("cbz $3, 2f
-         ldr q16, [$8, #0]
-         ldr q17, [$8, #16]
-         ldr q18, [$8, #32]
-         ldr q19, [$8, #48]
-         ldr q20, [$8, #64]
-         1:
-         ldr q0, [$1]
-         ldr q1, [$2]
-         shll v2.4s, v0.4h, #16
-         shll v3.4s, v1.4h, #16
-         fmul v2.4s, v2.4s, v3.4s
-         and v3.16b, v2.16b, v16.16b
-         cmeq v3.4s, v3.4s, #0
-         and v4.16b, v2.16b, v17.16b
-         bsl v3.16b, v4.16b, v2.16b
-         ushr v4.4s, v3.4s, #16
-         and v4.16b, v4.16b, v19.16b
-         add v4.4s, v4.4s, v18.4s
-         add v4.4s, v3.4s, v4.4s
-         fcmeq v5.4s, v2.4s, v2.4s
-         orr v7.16b, v2.16b, v20.16b
-         bsl v5.16b, v4.16b, v7.16b
-         shrn v6.4h, v5.4s, #16
-         shll2 v2.4s, v0.8h, #16
-         shll2 v3.4s, v1.8h, #16
-         fmul v2.4s, v2.4s, v3.4s
-         and v3.16b, v2.16b, v16.16b
-         cmeq v3.4s, v3.4s, #0
-         and v4.16b, v2.16b, v17.16b
-         bsl v3.16b, v4.16b, v2.16b
-         ushr v4.4s, v3.4s, #16
-         and v4.16b, v4.16b, v19.16b
-         add v4.4s, v4.4s, v18.4s
-         add v4.4s, v3.4s, v4.4s
-         fcmeq v5.4s, v2.4s, v2.4s
-         orr v7.16b, v2.16b, v20.16b
-         bsl v5.16b, v4.16b, v7.16b
-         shrn2 v6.8h, v5.4s, #16
-         str q6, [$0]
-         add $1, $1, #16
-         add $2, $2, #16
-         add $0, $0, #16
-         subs $3, $3, #1
-         b.ne 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
-              "v16", "v17", "v18", "v19", "v20",
-              "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 8
-    while i < n
-      dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) * SIMD::BF16.to_f32_scalar(b[i]))
-      i += 1
-    end
-  end
-
-  def self.bf16_div_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    consts = BF16_CONSTS_NEON.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("cbz $3, 2f
-         ldr q16, [$8, #0]
-         ldr q17, [$8, #16]
-         ldr q18, [$8, #32]
-         ldr q19, [$8, #48]
-         ldr q20, [$8, #64]
-         1:
-         ldr q0, [$1]
-         ldr q1, [$2]
-         shll v2.4s, v0.4h, #16
-         shll v3.4s, v1.4h, #16
-         fdiv v2.4s, v2.4s, v3.4s
-         and v3.16b, v2.16b, v16.16b
-         cmeq v3.4s, v3.4s, #0
-         and v4.16b, v2.16b, v17.16b
-         bsl v3.16b, v4.16b, v2.16b
-         ushr v4.4s, v3.4s, #16
-         and v4.16b, v4.16b, v19.16b
-         add v4.4s, v4.4s, v18.4s
-         add v4.4s, v3.4s, v4.4s
-         fcmeq v5.4s, v2.4s, v2.4s
-         orr v7.16b, v2.16b, v20.16b
-         bsl v5.16b, v4.16b, v7.16b
-         shrn v6.4h, v5.4s, #16
-         shll2 v2.4s, v0.8h, #16
-         shll2 v3.4s, v1.8h, #16
-         fdiv v2.4s, v2.4s, v3.4s
-         and v3.16b, v2.16b, v16.16b
-         cmeq v3.4s, v3.4s, #0
-         and v4.16b, v2.16b, v17.16b
-         bsl v3.16b, v4.16b, v2.16b
-         ushr v4.4s, v3.4s, #16
-         and v4.16b, v4.16b, v19.16b
-         add v4.4s, v4.4s, v18.4s
-         add v4.4s, v3.4s, v4.4s
-         fcmeq v5.4s, v2.4s, v2.4s
-         orr v7.16b, v2.16b, v20.16b
-         bsl v5.16b, v4.16b, v7.16b
-         shrn2 v6.8h, v5.4s, #16
-         str q6, [$0]
-         add $1, $1, #16
-         add $2, $2, #16
-         add $0, $0, #16
-         subs $3, $3, #1
-         b.ne 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
-              "v16", "v17", "v18", "v19", "v20",
-              "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 8
-    while i < n
-      dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) / SIMD::BF16.to_f32_scalar(b[i]))
-      i += 1
-    end
-  end
+  {% end %}
 
   def self.bf16_fma_neon(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), c : Pointer(UInt16), n : Int32) : Nil
     blocks = (n // 8).to_u64

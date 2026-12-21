@@ -1303,257 +1303,70 @@ module SIMD::HalfFloatDetail
     SIMD::X86.finish_win64_avx
   end
 
-  @[TargetFeature("+avx2")]
-  def self.bf16_add_avx2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    consts = BF16_CONSTS_AVX2.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         vmovdqu 0($8), %ymm8
-         vmovdqu 32($8), %ymm9
-         vmovdqu 64($8), %ymm10
-         vmovdqu 96($8), %ymm11
-         vmovdqu 128($8), %ymm12
-         vpxor %ymm13, %ymm13, %ymm13
-         1:
-         vpmovzxwd ($1), %ymm0
-         vpslld $$16, %ymm0, %ymm0
-         vpmovzxwd ($2), %ymm1
-         vpslld $$16, %ymm1, %ymm1
-         vaddps %ymm1, %ymm0, %ymm0
-         vpand %ymm8, %ymm0, %ymm1
-         vpcmpeqd %ymm13, %ymm1, %ymm1
-         vpand %ymm9, %ymm0, %ymm2
-         vblendvps %ymm1, %ymm2, %ymm0, %ymm3
-         vpsrld $$16, %ymm3, %ymm4
-         vpand %ymm11, %ymm4, %ymm4
-         vpaddd %ymm10, %ymm4, %ymm4
-         vpaddd %ymm3, %ymm4, %ymm4
-         vpsrld $$16, %ymm4, %ymm4
-         vcmpunordps %ymm0, %ymm0, %ymm5
-         vpsrld $$16, %ymm0, %ymm6
-         vpor %ymm12, %ymm6, %ymm6
-         vblendvps %ymm5, %ymm6, %ymm4, %ymm0
-         vpackusdw %ymm0, %ymm0, %ymm0
-         vpermq $$0xD8, %ymm0, %ymm0
-         vmovdqu %xmm0, ($0)
-         addq $$16, $1
-         addq $$16, $2
-         addq $$16, $0
-         decq $3
-         jnz 1b
-         2:
-         vzeroupper"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
-    done = (blocks.to_i32) * 8
-    rem = n - done
-    if rem >= 4
-      SIMD::X86.finish_win64_avx
-      bf16_add_sse2(dst + done, a + done, b + done, rem)
-    else
-      i = done
-      while i < n
-        dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) + SIMD::BF16.to_f32_scalar(b[i]))
-        i += 1
+  {% for op, token in BF16_BINARY_OPS %}
+    @[TargetFeature("+avx2")]
+    def self.bf16_{{op.id}}_avx2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
+      blocks = (n // 8).to_u64
+      consts = BF16_CONSTS_AVX2.to_unsafe
+      d = dst
+      pa = a
+      pb = b
+      c = blocks
+      asm("testq $3, $3
+           jz 2f
+           vmovdqu 0($8), %ymm8
+           vmovdqu 32($8), %ymm9
+           vmovdqu 64($8), %ymm10
+           vmovdqu 96($8), %ymm11
+           vmovdqu 128($8), %ymm12
+           vpxor %ymm13, %ymm13, %ymm13
+           1:
+           vpmovzxwd ($1), %ymm0
+           vpslld $$16, %ymm0, %ymm0
+           vpmovzxwd ($2), %ymm1
+           vpslld $$16, %ymm1, %ymm1
+           v{{op.id}}ps %ymm1, %ymm0, %ymm0
+           vpand %ymm8, %ymm0, %ymm1
+           vpcmpeqd %ymm13, %ymm1, %ymm1
+           vpand %ymm9, %ymm0, %ymm2
+           vblendvps %ymm1, %ymm2, %ymm0, %ymm3
+           vpsrld $$16, %ymm3, %ymm4
+           vpand %ymm11, %ymm4, %ymm4
+           vpaddd %ymm10, %ymm4, %ymm4
+           vpaddd %ymm3, %ymm4, %ymm4
+           vpsrld $$16, %ymm4, %ymm4
+           vcmpunordps %ymm0, %ymm0, %ymm5
+           vpsrld $$16, %ymm0, %ymm6
+           vpor %ymm12, %ymm6, %ymm6
+           vblendvps %ymm5, %ymm6, %ymm4, %ymm0
+           vpackusdw %ymm0, %ymm0, %ymm0
+           vpermq $$0xD8, %ymm0, %ymm0
+           vmovdqu %xmm0, ($0)
+           addq $$16, $1
+           addq $$16, $2
+           addq $$16, $0
+           decq $3
+           jnz 1b
+           2:
+           vzeroupper"
+              : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
+              : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
+              : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+      done = (blocks.to_i32) * 8
+      rem = n - done
+      if rem >= 4
+        SIMD::X86.finish_win64_avx
+        bf16_{{op.id}}_sse2(dst + done, a + done, b + done, rem)
+      else
+        i = done
+        while i < n
+          dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) {{token.id}} SIMD::BF16.to_f32_scalar(b[i]))
+          i += 1
+        end
+        SIMD::X86.finish_win64_avx
       end
-      SIMD::X86.finish_win64_avx
     end
-  end
-
-  @[TargetFeature("+avx2")]
-  def self.bf16_sub_avx2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    consts = BF16_CONSTS_AVX2.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         vmovdqu 0($8), %ymm8
-         vmovdqu 32($8), %ymm9
-         vmovdqu 64($8), %ymm10
-         vmovdqu 96($8), %ymm11
-         vmovdqu 128($8), %ymm12
-         vpxor %ymm13, %ymm13, %ymm13
-         1:
-         vpmovzxwd ($1), %ymm0
-         vpslld $$16, %ymm0, %ymm0
-         vpmovzxwd ($2), %ymm1
-         vpslld $$16, %ymm1, %ymm1
-         vsubps %ymm1, %ymm0, %ymm0
-         vpand %ymm8, %ymm0, %ymm1
-         vpcmpeqd %ymm13, %ymm1, %ymm1
-         vpand %ymm9, %ymm0, %ymm2
-         vblendvps %ymm1, %ymm2, %ymm0, %ymm3
-         vpsrld $$16, %ymm3, %ymm4
-         vpand %ymm11, %ymm4, %ymm4
-         vpaddd %ymm10, %ymm4, %ymm4
-         vpaddd %ymm3, %ymm4, %ymm4
-         vpsrld $$16, %ymm4, %ymm4
-         vcmpunordps %ymm0, %ymm0, %ymm5
-         vpsrld $$16, %ymm0, %ymm6
-         vpor %ymm12, %ymm6, %ymm6
-         vblendvps %ymm5, %ymm6, %ymm4, %ymm0
-         vpackusdw %ymm0, %ymm0, %ymm0
-         vpermq $$0xD8, %ymm0, %ymm0
-         vmovdqu %xmm0, ($0)
-         addq $$16, $1
-         addq $$16, $2
-         addq $$16, $0
-         decq $3
-         jnz 1b
-         2:
-         vzeroupper"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
-    done = (blocks.to_i32) * 8
-    rem = n - done
-    if rem >= 4
-      SIMD::X86.finish_win64_avx
-      bf16_sub_sse2(dst + done, a + done, b + done, rem)
-    else
-      i = done
-      while i < n
-        dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) - SIMD::BF16.to_f32_scalar(b[i]))
-        i += 1
-      end
-      SIMD::X86.finish_win64_avx
-    end
-  end
-
-  @[TargetFeature("+avx2")]
-  def self.bf16_mul_avx2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    consts = BF16_CONSTS_AVX2.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         vmovdqu 0($8), %ymm8
-         vmovdqu 32($8), %ymm9
-         vmovdqu 64($8), %ymm10
-         vmovdqu 96($8), %ymm11
-         vmovdqu 128($8), %ymm12
-         vpxor %ymm13, %ymm13, %ymm13
-         1:
-         vpmovzxwd ($1), %ymm0
-         vpslld $$16, %ymm0, %ymm0
-         vpmovzxwd ($2), %ymm1
-         vpslld $$16, %ymm1, %ymm1
-         vmulps %ymm1, %ymm0, %ymm0
-         vpand %ymm8, %ymm0, %ymm1
-         vpcmpeqd %ymm13, %ymm1, %ymm1
-         vpand %ymm9, %ymm0, %ymm2
-         vblendvps %ymm1, %ymm2, %ymm0, %ymm3
-         vpsrld $$16, %ymm3, %ymm4
-         vpand %ymm11, %ymm4, %ymm4
-         vpaddd %ymm10, %ymm4, %ymm4
-         vpaddd %ymm3, %ymm4, %ymm4
-         vpsrld $$16, %ymm4, %ymm4
-         vcmpunordps %ymm0, %ymm0, %ymm5
-         vpsrld $$16, %ymm0, %ymm6
-         vpor %ymm12, %ymm6, %ymm6
-         vblendvps %ymm5, %ymm6, %ymm4, %ymm0
-         vpackusdw %ymm0, %ymm0, %ymm0
-         vpermq $$0xD8, %ymm0, %ymm0
-         vmovdqu %xmm0, ($0)
-         addq $$16, $1
-         addq $$16, $2
-         addq $$16, $0
-         decq $3
-         jnz 1b
-         2:
-         vzeroupper"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
-    done = (blocks.to_i32) * 8
-    rem = n - done
-    if rem >= 4
-      SIMD::X86.finish_win64_avx
-      bf16_mul_sse2(dst + done, a + done, b + done, rem)
-    else
-      i = done
-      while i < n
-        dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) * SIMD::BF16.to_f32_scalar(b[i]))
-        i += 1
-      end
-      SIMD::X86.finish_win64_avx
-    end
-  end
-
-  @[TargetFeature("+avx2")]
-  def self.bf16_div_avx2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 8).to_u64
-    consts = BF16_CONSTS_AVX2.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         vmovdqu 0($8), %ymm8
-         vmovdqu 32($8), %ymm9
-         vmovdqu 64($8), %ymm10
-         vmovdqu 96($8), %ymm11
-         vmovdqu 128($8), %ymm12
-         vpxor %ymm13, %ymm13, %ymm13
-         1:
-         vpmovzxwd ($1), %ymm0
-         vpslld $$16, %ymm0, %ymm0
-         vpmovzxwd ($2), %ymm1
-         vpslld $$16, %ymm1, %ymm1
-         vdivps %ymm1, %ymm0, %ymm0
-         vpand %ymm8, %ymm0, %ymm1
-         vpcmpeqd %ymm13, %ymm1, %ymm1
-         vpand %ymm9, %ymm0, %ymm2
-         vblendvps %ymm1, %ymm2, %ymm0, %ymm3
-         vpsrld $$16, %ymm3, %ymm4
-         vpand %ymm11, %ymm4, %ymm4
-         vpaddd %ymm10, %ymm4, %ymm4
-         vpaddd %ymm3, %ymm4, %ymm4
-         vpsrld $$16, %ymm4, %ymm4
-         vcmpunordps %ymm0, %ymm0, %ymm5
-         vpsrld $$16, %ymm0, %ymm6
-         vpor %ymm12, %ymm6, %ymm6
-         vblendvps %ymm5, %ymm6, %ymm4, %ymm0
-         vpackusdw %ymm0, %ymm0, %ymm0
-         vpermq $$0xD8, %ymm0, %ymm0
-         vmovdqu %xmm0, ($0)
-         addq $$16, $1
-         addq $$16, $2
-         addq $$16, $0
-         decq $3
-         jnz 1b
-         2:
-         vzeroupper"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
-    done = (blocks.to_i32) * 8
-    rem = n - done
-    if rem >= 4
-      SIMD::X86.finish_win64_avx
-      bf16_div_sse2(dst + done, a + done, b + done, rem)
-    else
-      i = done
-      while i < n
-        dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) / SIMD::BF16.to_f32_scalar(b[i]))
-        i += 1
-      end
-      SIMD::X86.finish_win64_avx
-    end
-  end
+  {% end %}
 
   @[TargetFeature("+avx2,+fma")]
   def self.bf16_fma_avx2_fma(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), c : Pointer(UInt16), n : Int32) : Nil

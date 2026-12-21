@@ -76,25 +76,27 @@ traces would point at generated files instead of authored ones: strictly worse
 than today. Reimplementing the IR as ordinary runtime Crystal cannot work at
 all, because the entire point is that it runs during macro expansion.
 
-## 2. Every operation is written by hand once per ISA tier
+## 2. Handwritten assembly across ISA tiers
 
-**What.** ~30.5k lines in `src/simd/backends/**` with 679 inline-`asm(` blocks.
-The x86 math backend alone is 4,283 lines (split by tier across `src/simd/backends/x86/{sse2,avx2,avx512}/math.cr` since Phase A).
+**Open.** After the BF16 refactor, `src/simd/backends/` contains 97 Crystal
+files, 41,383 lines and 668 literal `asm(` sites. These counts measure source
+before macro expansion. Register widths, masks, instruction schedules and
+tail handling differ by tier. Within a tier, copying the same body for
+several operations multiplies the edits needed for a fix.
 
-**Why.** Intrinsics are not available; each tier's register widths, masking,
-and tail handling differ, and the kernels are the product.
+**BF16 binary arithmetic (2026-12-21).** The [operation table](../src/simd/half_float.cr)
+drives one loop each in SSE2, AVX2, AVX-512 BF16 and NEON. The 16 methods
+now share four bodies. Compared with `a5beb5c`, this removes 721 backend
+lines and 12 literal assembly sites. The shared declaration adds six lines,
+for **715 fewer lines overall**. The AVX templates contain five
+`finish_win64_avx` calls, down from 20. The [Win64 scanner](../tools/check_win64_epilogues.py)
+still checks the exits in emitted code.
 
-**What it costs.** Every new op multiplies across Scalar/SSE2/SSSE3/SSE4.1/
-AVX2/AVX-512/NEON, and every LLVM or encoding change lands on all of them.
-The guard-page, register-poison, and feature-mask suites catch regressions but
-do not make new code cheap.
-
-**Exit path.** Template-generate per-tier kernels from one operation spec, the
-same way the dispatch layer is already macro-generated (`define_numeric_operation`
-in `src/simd/ops/numeric.cr` is the seam). Start with the Track 3/4 domains
-that share a shape (hamming, distance, complex); leave the hand-tuned byte
-search alone. Trigger: adding AVX10/SVE2, or the second time an LLVM update
-invalidates a hand-written block.
+**When to extend this.** Share a body within a tier when only names,
+instruction stems and scalar operators change. Keep distinct algorithms,
+such as AVX-512 FP16 division, handwritten. Preserve independent scalar
+references and tests. Compare emitted objects because the source checks
+cannot see every method a loop expands into.
 
 **SME (TRIAGE P2-B2, decided 2026-12-08).** An SME `fmopa` f32 gemm spike
 (`tools/probes/sme/gemm_f32_spike.cr`) ran 2.1-3.0x as fast as the 4 x 4 NEON

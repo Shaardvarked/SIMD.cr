@@ -111,9 +111,12 @@ only from 4 MiB.
 
 ## P3 — Trigger-based, do not start early
 
-- **Generate per-tier kernels from one op spec** instead of hand-writing each
-  (`TECH_DEBT.md` item 2). Trigger: adding AVX10 or SVE2, or a second LLVM
-  encoding regression.
+- **Reduce repeated kernels within a tier** ([debt item 2](TECH_DEBT.md#2-handwritten-assembly-across-isa-tiers)).
+  BF16 binary arithmetic is complete. When another family needs the same
+  edit across several operations, compare the bodies first. FP16 is a
+  candidate. Keep `fp16_div_avx512fp16` separate because its algorithm differs.
+  Locate the definitions with
+  `git grep -nE 'def self\.fp16_(add|sub|mul|div)_' -- src/simd/backends`.
 
 The `.crfrag` pipeline is deliberately *not* listed here. It has no exit path,
 and its legibility work (contract headers, `--interfaces`, the parse probe in

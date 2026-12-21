@@ -25,6 +25,12 @@
 
 require "./core"
 
+# :nodoc:
+module SIMD::HalfFloatDetail
+  # Define this before requiring the backends that expand it.
+  private BF16_BINARY_OPS = {add: "+", sub: "-", mul: "*", div: "/"}
+end
+
 {% if flag?(:x86_64) %}
   require "./backends/x86/half_float"
   require "./backends/x86/sse2/half_float"

@@ -239,285 +239,77 @@ module SIMD::HalfFloatDetail
     acc
   end
 
-  {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
-  def self.bf16_add_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 4).to_u64
-    consts = BF16_CONSTS_AVX2.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         movdqu 0($8), %xmm8
-         movdqu 32($8), %xmm9
-         movdqu 64($8), %xmm10
-         movdqu 96($8), %xmm11
-         movdqu 128($8), %xmm12
-         pxor %xmm13, %xmm13
-         1:
-         movq ($1), %xmm1
-         movdqa %xmm13, %xmm0
-         punpcklwd %xmm1, %xmm0
-         movq ($2), %xmm2
-         movdqa %xmm13, %xmm1
-         punpcklwd %xmm2, %xmm1
-         addps %xmm1, %xmm0
-         movdqa %xmm0, %xmm1
-         pand %xmm8, %xmm1
-         pcmpeqd %xmm13, %xmm1
-         movdqa %xmm0, %xmm2
-         pand %xmm9, %xmm2
-         movdqa %xmm1, %xmm3
-         pandn %xmm0, %xmm3
-         pand %xmm1, %xmm2
-         por %xmm2, %xmm3
-         movdqa %xmm3, %xmm4
-         psrld $$16, %xmm4
-         pand %xmm11, %xmm4
-         paddd %xmm10, %xmm4
-         paddd %xmm3, %xmm4
-         psrld $$16, %xmm4
-         movaps %xmm0, %xmm5
-         cmpunordps %xmm0, %xmm5
-         movdqa %xmm0, %xmm6
-         psrld $$16, %xmm6
-         por %xmm12, %xmm6
-         movdqa %xmm5, %xmm7
-         pandn %xmm4, %xmm7
-         pand %xmm5, %xmm6
-         por %xmm6, %xmm7
-         pshuflw $$0xD8, %xmm7, %xmm7
-         pshufhw $$0xD8, %xmm7, %xmm7
-         pshufd $$0xD8, %xmm7, %xmm7
-         movq %xmm7, ($0)
-         addq $$8, $1
-         addq $$8, $2
-         addq $$8, $0
-         decq $3
-         jnz 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
-              "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13",
-              "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 4
-    while i < n
-      dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) + SIMD::BF16.to_f32_scalar(b[i]))
-      i += 1
+  {% for op, token in BF16_BINARY_OPS %}
+    {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
+    def self.bf16_{{op.id}}_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
+      blocks = (n // 4).to_u64
+      consts = BF16_CONSTS_AVX2.to_unsafe
+      d = dst
+      pa = a
+      pb = b
+      c = blocks
+      asm("testq $3, $3
+           jz 2f
+           movdqu 0($8), %xmm8
+           movdqu 32($8), %xmm9
+           movdqu 64($8), %xmm10
+           movdqu 96($8), %xmm11
+           movdqu 128($8), %xmm12
+           pxor %xmm13, %xmm13
+           1:
+           movq ($1), %xmm1
+           movdqa %xmm13, %xmm0
+           punpcklwd %xmm1, %xmm0
+           movq ($2), %xmm2
+           movdqa %xmm13, %xmm1
+           punpcklwd %xmm2, %xmm1
+           {{op.id}}ps %xmm1, %xmm0
+           movdqa %xmm0, %xmm1
+           pand %xmm8, %xmm1
+           pcmpeqd %xmm13, %xmm1
+           movdqa %xmm0, %xmm2
+           pand %xmm9, %xmm2
+           movdqa %xmm1, %xmm3
+           pandn %xmm0, %xmm3
+           pand %xmm1, %xmm2
+           por %xmm2, %xmm3
+           movdqa %xmm3, %xmm4
+           psrld $$16, %xmm4
+           pand %xmm11, %xmm4
+           paddd %xmm10, %xmm4
+           paddd %xmm3, %xmm4
+           psrld $$16, %xmm4
+           movaps %xmm0, %xmm5
+           cmpunordps %xmm0, %xmm5
+           movdqa %xmm0, %xmm6
+           psrld $$16, %xmm6
+           por %xmm12, %xmm6
+           movdqa %xmm5, %xmm7
+           pandn %xmm4, %xmm7
+           pand %xmm5, %xmm6
+           por %xmm6, %xmm7
+           pshuflw $$0xD8, %xmm7, %xmm7
+           pshufhw $$0xD8, %xmm7, %xmm7
+           pshufd $$0xD8, %xmm7, %xmm7
+           movq %xmm7, ($0)
+           addq $$8, $1
+           addq $$8, $2
+           addq $$8, $0
+           decq $3
+           jnz 1b
+           2:"
+              : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
+              : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+                "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13",
+                "cc", "memory" : "volatile")
+      i = (blocks.to_i32) * 4
+      while i < n
+        dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) {{token.id}} SIMD::BF16.to_f32_scalar(b[i]))
+        i += 1
+      end
     end
-  end
-
-  {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
-  def self.bf16_sub_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 4).to_u64
-    consts = BF16_CONSTS_AVX2.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         movdqu 0($8), %xmm8
-         movdqu 32($8), %xmm9
-         movdqu 64($8), %xmm10
-         movdqu 96($8), %xmm11
-         movdqu 128($8), %xmm12
-         pxor %xmm13, %xmm13
-         1:
-         movq ($1), %xmm1
-         movdqa %xmm13, %xmm0
-         punpcklwd %xmm1, %xmm0
-         movq ($2), %xmm2
-         movdqa %xmm13, %xmm1
-         punpcklwd %xmm2, %xmm1
-         subps %xmm1, %xmm0
-         movdqa %xmm0, %xmm1
-         pand %xmm8, %xmm1
-         pcmpeqd %xmm13, %xmm1
-         movdqa %xmm0, %xmm2
-         pand %xmm9, %xmm2
-         movdqa %xmm1, %xmm3
-         pandn %xmm0, %xmm3
-         pand %xmm1, %xmm2
-         por %xmm2, %xmm3
-         movdqa %xmm3, %xmm4
-         psrld $$16, %xmm4
-         pand %xmm11, %xmm4
-         paddd %xmm10, %xmm4
-         paddd %xmm3, %xmm4
-         psrld $$16, %xmm4
-         movaps %xmm0, %xmm5
-         cmpunordps %xmm0, %xmm5
-         movdqa %xmm0, %xmm6
-         psrld $$16, %xmm6
-         por %xmm12, %xmm6
-         movdqa %xmm5, %xmm7
-         pandn %xmm4, %xmm7
-         pand %xmm5, %xmm6
-         por %xmm6, %xmm7
-         pshuflw $$0xD8, %xmm7, %xmm7
-         pshufhw $$0xD8, %xmm7, %xmm7
-         pshufd $$0xD8, %xmm7, %xmm7
-         movq %xmm7, ($0)
-         addq $$8, $1
-         addq $$8, $2
-         addq $$8, $0
-         decq $3
-         jnz 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
-              "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13",
-              "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 4
-    while i < n
-      dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) - SIMD::BF16.to_f32_scalar(b[i]))
-      i += 1
-    end
-  end
-
-  {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
-  def self.bf16_mul_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 4).to_u64
-    consts = BF16_CONSTS_AVX2.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         movdqu 0($8), %xmm8
-         movdqu 32($8), %xmm9
-         movdqu 64($8), %xmm10
-         movdqu 96($8), %xmm11
-         movdqu 128($8), %xmm12
-         pxor %xmm13, %xmm13
-         1:
-         movq ($1), %xmm1
-         movdqa %xmm13, %xmm0
-         punpcklwd %xmm1, %xmm0
-         movq ($2), %xmm2
-         movdqa %xmm13, %xmm1
-         punpcklwd %xmm2, %xmm1
-         mulps %xmm1, %xmm0
-         movdqa %xmm0, %xmm1
-         pand %xmm8, %xmm1
-         pcmpeqd %xmm13, %xmm1
-         movdqa %xmm0, %xmm2
-         pand %xmm9, %xmm2
-         movdqa %xmm1, %xmm3
-         pandn %xmm0, %xmm3
-         pand %xmm1, %xmm2
-         por %xmm2, %xmm3
-         movdqa %xmm3, %xmm4
-         psrld $$16, %xmm4
-         pand %xmm11, %xmm4
-         paddd %xmm10, %xmm4
-         paddd %xmm3, %xmm4
-         psrld $$16, %xmm4
-         movaps %xmm0, %xmm5
-         cmpunordps %xmm0, %xmm5
-         movdqa %xmm0, %xmm6
-         psrld $$16, %xmm6
-         por %xmm12, %xmm6
-         movdqa %xmm5, %xmm7
-         pandn %xmm4, %xmm7
-         pand %xmm5, %xmm6
-         por %xmm6, %xmm7
-         pshuflw $$0xD8, %xmm7, %xmm7
-         pshufhw $$0xD8, %xmm7, %xmm7
-         pshufd $$0xD8, %xmm7, %xmm7
-         movq %xmm7, ($0)
-         addq $$8, $1
-         addq $$8, $2
-         addq $$8, $0
-         decq $3
-         jnz 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
-              "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13",
-              "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 4
-    while i < n
-      dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) * SIMD::BF16.to_f32_scalar(b[i]))
-      i += 1
-    end
-  end
-
-  {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
-  def self.bf16_div_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), n : Int32) : Nil
-    blocks = (n // 4).to_u64
-    consts = BF16_CONSTS_AVX2.to_unsafe
-    d = dst
-    pa = a
-    pb = b
-    c = blocks
-    asm("testq $3, $3
-         jz 2f
-         movdqu 0($8), %xmm8
-         movdqu 32($8), %xmm9
-         movdqu 64($8), %xmm10
-         movdqu 96($8), %xmm11
-         movdqu 128($8), %xmm12
-         pxor %xmm13, %xmm13
-         1:
-         movq ($1), %xmm1
-         movdqa %xmm13, %xmm0
-         punpcklwd %xmm1, %xmm0
-         movq ($2), %xmm2
-         movdqa %xmm13, %xmm1
-         punpcklwd %xmm2, %xmm1
-         divps %xmm1, %xmm0
-         movdqa %xmm0, %xmm1
-         pand %xmm8, %xmm1
-         pcmpeqd %xmm13, %xmm1
-         movdqa %xmm0, %xmm2
-         pand %xmm9, %xmm2
-         movdqa %xmm1, %xmm3
-         pandn %xmm0, %xmm3
-         pand %xmm1, %xmm2
-         por %xmm2, %xmm3
-         movdqa %xmm3, %xmm4
-         psrld $$16, %xmm4
-         pand %xmm11, %xmm4
-         paddd %xmm10, %xmm4
-         paddd %xmm3, %xmm4
-         psrld $$16, %xmm4
-         movaps %xmm0, %xmm5
-         cmpunordps %xmm0, %xmm5
-         movdqa %xmm0, %xmm6
-         psrld $$16, %xmm6
-         por %xmm12, %xmm6
-         movdqa %xmm5, %xmm7
-         pandn %xmm4, %xmm7
-         pand %xmm5, %xmm6
-         por %xmm6, %xmm7
-         pshuflw $$0xD8, %xmm7, %xmm7
-         pshufhw $$0xD8, %xmm7, %xmm7
-         pshufd $$0xD8, %xmm7, %xmm7
-         movq %xmm7, ($0)
-         addq $$8, $1
-         addq $$8, $2
-         addq $$8, $0
-         decq $3
-         jnz 1b
-         2:"
-            : "=r"(d), "=r"(pa), "=r"(pb), "=r"(c)
-            : "0"(dst), "1"(a), "2"(b), "3"(blocks), "r"(consts)
-            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
-              "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13",
-              "cc", "memory" : "volatile")
-    i = (blocks.to_i32) * 4
-    while i < n
-      dst[i] = SIMD::BF16.from_f32_scalar(SIMD::BF16.to_f32_scalar(a[i]) / SIMD::BF16.to_f32_scalar(b[i]))
-      i += 1
-    end
-  end
+  {% end %}
 
   {% if KEEP_BF16_SSE2 %}@[TargetFeature("-avx")]{% end %}
   def self.bf16_fma_sse2(dst : Pointer(UInt16), a : Pointer(UInt16), b : Pointer(UInt16), c : Pointer(UInt16), n : Int32) : Nil
