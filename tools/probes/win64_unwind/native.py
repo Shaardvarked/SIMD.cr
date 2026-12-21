@@ -7,7 +7,7 @@ import subprocess
 HERE = Path(__file__).resolve().parent
 
 
-def build(crystal, prefix, anchor):
+def build(crystal, prefix, anchor, entry=HERE / "probe.cr"):
     objects = []
     for source in ("controls.s", "check.c"):
         obj = prefix.parent / (source + ".obj")
@@ -17,7 +17,7 @@ def build(crystal, prefix, anchor):
                           if source.endswith(".c") else [])],
                        cwd=prefix.parent, check=True)
     # Crystal invokes the linker from its cache directory.
-    subprocess.run([crystal, "build", HERE / "probe.cr", "--release", "--no-debug",
+    subprocess.run([crystal, "build", entry, "--release", "--no-debug",
                     "--single-module", "--emit", "obj", "--link-flags",
                     subprocess.list2cmdline(objects + ["/OPT:NOICF", "/OPT:NOREF"]),
                     *(["-Dadjacent_probe"] if prefix.name == "adjacent" else []),
