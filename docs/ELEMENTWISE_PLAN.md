@@ -7,8 +7,10 @@ The [inventory](../tools/elementwise/inventory.cr) drives the consumer
 and compile-only probes. Widening, narrowing, reductions, packed operations
 and the kernel compiler are outside this change.
 
-The [follow-up designs](ELEMENTWISE_FOLLOWUPS.md) cover adjacent operations,
-Win64 register saves and a possible NEON kernel for 32-bit multiplication.
+For the current AVX2 addition comparison, see [the measurement plan](PLAN.md#what-to-measure).
+The [qualification report](reviews/elementwise-followups/README.md) records
+the earlier Windows fix and the decisions on NEON multiplication and Win64
+register saves.
 
 ## Dispatch
 
@@ -76,7 +78,8 @@ Native tests remain necessary.
 
 ## Reproducing measurements
 
-Start with the [control setup](reviews/elementwise-p0/README.md).
+To reproduce the original dispatch measurements, start with the
+[control setup](reviews/elementwise-p0/README.md).
 Use the same host, compiler, worker, placement, schedules and masks
 for both trees. Compare three independently built pairs. Keep the
 two orders and durations together inside each worker restart. The

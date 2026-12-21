@@ -1,41 +1,85 @@
 # Elementwise performance check
 
-**Proposed next step.** Does a handwritten kernel save time over a plain
-Crystal loop once the caller pays for validation and dispatch? Start with
-`UInt8` and `Float32` addition. Leave the production kernels and thresholds
-in place while measuring.
+**Pending native x86-64 measurements.** Would replacing the AVX2 body of
+`SIMD.add` with a Crystal loop make the checked public call faster? Decide
+separately for `UInt8` and `Float32`. Leave dispatch thresholds unchanged.
+The [NEON timings](reviews/elementwise-p2/README.md#public-call-overhead)
+and local Arm64 command checks give no x86 cutoff.
 
 ## What to measure
 
-1. Run these checks in release mode on a native AVX2 host. Record the CPU,
-   enabled features, Crystal and LLVM versions, flags and revision. Report
-   Arm results separately. The [NEON measurements](reviews/elementwise-p2/README.md#public-call-overhead)
-   cover two operations on one machine. They establish no x86 cutoff.
-   On a host with AVX-512, repeat with `SIMD_DISABLE_FEATURES=avx512` to
-   isolate AVX2. Distinguish an `Auto` call that chose Scalar or SSE2.
+Test whether call overhead dominates below 33 elements and whether LLVM
+matches the AVX2 kernel by 256. Both are hypotheses. The first eligible
+`Auto` lengths in **elements** follow from the [byte](../src/simd/ops/numeric.cr)
+and [float](../src/simd.cr) overloads and the [resolver](../src/simd/runtime/cpu.cr).
 
-   ```sh
-   crystal run --release tools/bench_vs_autovec.cr
-   LENS=8,16,32,33,256,4096 crystal run --release tools/bench_elementwise.cr
-   crystal run --release tools/elementwise/overhead.cr -- 8 16 32 33 256 4096
-   ```
+| Addition | SSE2 | AVX2 | AVX-512 if eligible |
+| --- | ---: | ---: | ---: |
+| `UInt8` | 16 | 32 | 256 |
+| `Float32` | 4 | 8 | 64 |
 
-2. Read each result within its scope. The first tool compares byte addition
-   with a plain loop at two large sizes. Discard the
-   [old ratios](BENCHMARKS.md#kernels-vs-llvm-auto-vectorization-toolsbench_vs_autoveccr)
-   that included an extra sum. The second times public calls. The third pairs
-   Float32 addition and UInt32 selection with the implementation selected by
-   `Auto`, and with a plain loop only through 16 elements.
-3. For a suspected crossover, compare the public call, its selected kernel
-   and the plain loop in the same build at lengths on both sides. Trace once
-   outside timing. Confirm the actual tier and inspect the emitted loop.
-   Match inputs, offsets and observed stores. Check every output and alternate
-   run order. Compare a proposed replacement through the same checked API.
+AVX-512 starts at **256 bytes** per input when the
+[feature policy](ELEMENTWISE_PLAN.md#dispatch) allows it. At 256 elements
+an unmasked run could therefore time AVX-512 for either type.
 
-**Stop** if the result depends on order or lacks a repeatable public benefit.
-A win supports a change for that operation and tier only. Preserve explicit
-backend behavior, validation, aliasing, tracing and tails. Run the
-[relevant checks](TRIAGE.md#verification-ladder) for any candidate.
+### Initial checks
+
+Run from the repository root on a native AVX2 host. Record the revision,
+CPU, OS, enabled features, Crystal and LLVM versions and build flags.
+Keep unmasked timings separate.
+
+```sh
+(
+  set -e
+  unset SIMD_TRACE_DISPATCH
+  export SIMD_DISABLE_FEATURES=avx512
+  crystal run --release tools/bench_vs_autovec.cr
+  GROUP=core BACKEND=Auto OFFSET=0 LENS=7,8,9,15,16,17,31,32,33,63,64,65,255,256,257,4096 \
+    crystal run --release tools/bench_elementwise.cr
+  crystal run --release tools/elementwise/overhead.cr -- 1 2 4 8 16 33 16384
+)
+```
+
+- `bench_vs_autovec` compares byte addition at 4,096 and 1,048,576 elements
+  in a fixed order. Use `6b60169` or later. The
+  [old ratios](BENCHMARKS.md#kernels-vs-llvm-auto-vectorization-toolsbench_vs_autoveccr)
+  included an extra sum in the plain loop.
+- `bench_elementwise` times public calls with `backend: Auto`. Read `add_u8`
+  and `add_f32` in ns/call. It has no plain-loop comparison.
+- `overhead.cr` pairs Float32 addition with the selected implementation
+  and, only through 16 elements, a plain loop. Use the `add` rows.
+  Save only this command's stdout when collecting CSV.
+  [The summary script](../tools/elementwise/overhead.py) expects the exact
+  lengths in the last command from three independent builds.
+
+### Decide per type
+
+The missing comparison is a matched pair of **checked public calls**.
+
+1. In an isolated build, substitute a Crystal loop for one AVX2 body.
+   Retain the [pointer signature and target features](../src/simd/backends/x86/avx2/numeric.cr).
+   Inspect the generated loop. A runtime mask leaves LLVM's target unchanged.
+2. Time `SIMD.add(dst, a, b)` with the backend omitted in both builds.
+   Use the same mask and capture the route once outside timing with
+   `SIMD::CPU.capture_dispatch`. Estimate call overhead by subtracting
+   direct kernel time from public time in each pair. Use only rows that
+   selected AVX2 in both builds to judge the replacement.
+3. Use the `LENS` values above, identical inputs and matching byte offsets.
+   Make the same stores observable on both sides. Check every lane against
+   independent wrapping byte sums or Float32 sums using the
+   [comparison rules](../tools/elementwise/comparison.cr). If adapting the
+   [arena](../tools/elementwise/arena.cr), replace `999` with a guard that
+   fits in `UInt8` for both initialization and checking.
+4. Alternate which build runs first and repeat promising pairs after a
+   fresh build. Record ns/call by type, length, route and order with the
+   commands and environment in [BENCHMARKS.md](BENCHMARKS.md).
+
+**Keep the kernel** for a tie, a gain confined to direct calls, a result
+that reverses with run order or a win that fails to reproduce. Report
+regressions by length. A repeatable public win without offsetting losses
+justifies a separate change for that type. Check explicit backends, tracing,
+tails, exact aliases, odd addresses and rejected overlap with the
+[regression checks](ELEMENTWISE_PLAN.md#regression-checks) before landing.
 
 ## Tier layout and dispatch decisions
 

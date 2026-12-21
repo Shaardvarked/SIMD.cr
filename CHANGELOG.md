@@ -242,7 +242,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Documented the exact-tier contract in `README.md`, `docs/API.md`, and `docs/OPS.md`.
 - `docs/ARCHITECTURE.md` gained a "Fragment Contracts: What Each Phase Reads and Emits" section covering the header format, how the scan derives it, and why over-declaring warns instead of failing.
 - `docs/ARCHITECTURE.md` describes the backend directories and the distinction between per-domain kernels and Track 1 modules.
-- Retired the completed BF16 plan. [The current plan](docs/PLAN.md) outlines an elementwise performance comparison and keeps the tier decisions referenced by source comments and tests. The [completion report](docs/reports/2026-12-x86-tiers.md) records the earlier rollout.
+- Retired the completed BF16 plan. [The current plan](docs/PLAN.md) describes how to compare AVX2 and compiler-generated addition through the public API for `UInt8` and `Float32`. It retains the tier decisions referenced by source comments and tests. The [completion report](docs/reports/2026-12-x86-tiers.md) records the earlier rollout.
 - Added measurement notes in `docs/BENCHMARKS.md`, maintenance criteria in `docs/TECH_DEBT.md` and the work queue and verification commands in `docs/TRIAGE.md`.
 
 ## [0.2.0] - 2026-12-03
