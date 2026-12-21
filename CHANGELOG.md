@@ -1,9 +1,11 @@
 # Changelog
 
-All notable changes to `crystal-simd-native` are documented in this file.
+All notable changes to the `simd` shard are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+The next release is planned for `0.3.0`.
 
 ### Breaking Changes
 - **Building for AArch64 needs LLVM 16 or later** (`src/simd/core.cr` stops the build with a message saying so). AArch64 kernels may now use anything LLVM 16 assembles, SME2 included, and the LLVM 15 gate on the SME f64 gemm's target feature is gone. The official macOS Crystal bundles LLVM 15, so Apple silicon needs a Crystal built on a newer LLVM, such as Homebrew's; CI's `verify` and `native-arm64` jobs on `macos-15` now install Homebrew's Crystal, and Crystal 1.20.0 is tested on Linux only. x86-64 has no LLVM floor: Intel Macs keep the official build, and CI's `native-macos-x64` job still runs it, reporting its AArch64 cross-compile specs as pending.

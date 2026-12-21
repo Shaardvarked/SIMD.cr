@@ -12,7 +12,7 @@ require **LLVM 16 or later**. On Apple silicon, use a compatible Crystal
 build such as Homebrew's `crystal`. The official macOS build with LLVM 15
 works on Intel Macs.
 
-The source declares `SIMD::VERSION = "0.2.0"`. See the [changelog](CHANGELOG.md)
+The source declares `SIMD::VERSION = "0.3.0"`. See the [changelog](CHANGELOG.md)
 for unreleased changes and [installation instructions](#installation--granular-imports)
 for the development version.
 
