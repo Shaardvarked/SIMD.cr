@@ -148,128 +148,75 @@ module SIMD::Complex
     end
   end
 
+  private macro define_complex_product(name, type)
+    def self.{{name.id}}(dst : Slice({{type}}), a : Slice({{type}}), b : Slice({{type}}), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
+      validate_binary!(dst, a, b, backend)
+      return if dst.empty?
+
+      dst_ptr = dst.to_unsafe
+      a_ptr = a.to_unsafe
+      b_ptr = b.to_unsafe
+      len = dst.size
+
+      return {{name.id}}_traced(dst_ptr, a_ptr, b_ptr, len, backend) if SIMD::CPU.trace?
+      {{name.id}}_by_tier(dst_ptr, a_ptr, b_ptr, len, backend) { }
+    end
+
+    # Keep tracing off the ordinary path (docs/PLAN.md D8).
+    @[NoInline]
+    private def self.{{name.id}}_traced(dst_ptr : Pointer({{type}}), a_ptr : Pointer({{type}}), b_ptr : Pointer({{type}}), len : Int32, backend : SIMD::Backend) : Nil
+      ran = "scalar"
+      {{name.id}}_by_tier(dst_ptr, a_ptr, b_ptr, len, backend) { |kernel| ran = kernel }
+      SIMD::CPU.trace_dispatch("Complex.{{name.id}}", len, backend, ran)
+    end
+
+    # Multiplication has no size thresholds. Explicit backends cap the tier.
+    private def self.{{name.id}}_by_tier(dst_ptr : Pointer({{type}}), a_ptr : Pointer({{type}}), b_ptr : Pointer({{type}}), len : Int32, backend : SIMD::Backend, &) : Nil
+      t = SIMD::CPU.tier(backend)
+      {% if flag?(:x86_64) %}
+        if t >= 4 && SIMD::CPU.avx512?
+          yield "avx512"
+          SIMD::X86::Complex.{{name.id}}_avx512(dst_ptr, a_ptr, b_ptr, len)
+        elsif t >= 3 && SIMD::CPU.fma?
+          yield "avx2_fma"
+          SIMD::X86::Complex.{{name.id}}_avx2_fma(dst_ptr, a_ptr, b_ptr, len)
+        elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2)
+          yield "avx2"
+          SIMD::X86::Complex.{{name.id}}_avx2(dst_ptr, a_ptr, b_ptr, len)
+        elsif t >= 2 && SIMD::CPU.ssse3?
+          yield "sse3"
+          SIMD::X86::Complex.{{name.id}}_sse3(dst_ptr, a_ptr, b_ptr, len)
+        elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2)
+          yield "sse2"
+          SIMD::X86::Complex.{{name.id}}_sse2(dst_ptr, a_ptr, b_ptr, len)
+        else
+          SIMD::Scalar::Complex.{{name.id}}(dst_ptr, a_ptr, b_ptr, len)
+        end
+      {% elsif flag?(:aarch64) %}
+        if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON)
+          yield "neon"
+          SIMD::ARM::NEONComplex.{{name.id}}_neon(dst_ptr, a_ptr, b_ptr, len)
+        else
+          SIMD::Scalar::Complex.{{name.id}}(dst_ptr, a_ptr, b_ptr, len)
+        end
+      {% else %}
+        SIMD::Scalar::Complex.{{name.id}}(dst_ptr, a_ptr, b_ptr, len)
+      {% end %}
+    end
+  end
+
   # Interleaved complex multiplication:
   # `(a_r + i a_i) * (b_r + i b_i) = (a_r b_r - a_i b_i) + i(a_r b_i + a_i b_r)`.
   # FMA tiers (`AVX2+FMA`, `AVX-512`, `NEON`) contract multiply-add/sub, so
   # overflow-canceling inputs (e.g. `1e20_f32`) may return `±Inf` instead of `NaN`.
-  def self.mul_f32(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    return if dst.empty?
-
-    dst_ptr = dst.to_unsafe
-    a_ptr = a.to_unsafe
-    b_ptr = b.to_unsafe
-    len = dst.size
-
-    return mul_f32_traced(dst_ptr, a_ptr, b_ptr, len, backend) if SIMD::CPU.trace?
-    mul_f32_by_tier(dst_ptr, a_ptr, b_ptr, len, backend) { }
-  end
-
-  # `mul_f32` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.mul_f32_traced(dst_ptr : Pointer(Float32), a_ptr : Pointer(Float32), b_ptr : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    mul_f32_by_tier(dst_ptr, a_ptr, b_ptr, len, backend) { |kernel| ran = kernel }
-    SIMD::CPU.trace_dispatch("Complex.mul_f32", len, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier, at every length
-  # (docs/PLAN.md D4). Yields the kernel's suffix first.
-  private def self.mul_f32_by_tier(dst_ptr : Pointer(Float32), a_ptr : Pointer(Float32), b_ptr : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Nil
-    t = SIMD::CPU.tier(backend)
-    {% if flag?(:x86_64) %}
-      if t >= 4 && SIMD::CPU.avx512?
-        yield "avx512"
-        SIMD::X86::Complex.mul_f32_avx512(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 3 && SIMD::CPU.fma?
-        yield "avx2_fma"
-        SIMD::X86::Complex.mul_f32_avx2_fma(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2)
-        yield "avx2"
-        SIMD::X86::Complex.mul_f32_avx2(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 2 && SIMD::CPU.ssse3?
-        yield "sse3"
-        SIMD::X86::Complex.mul_f32_sse3(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2)
-        yield "sse2"
-        SIMD::X86::Complex.mul_f32_sse2(dst_ptr, a_ptr, b_ptr, len)
-      else
-        SIMD::Scalar::Complex.mul_f32(dst_ptr, a_ptr, b_ptr, len)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON)
-        yield "neon"
-        SIMD::ARM::NEONComplex.mul_f32_neon(dst_ptr, a_ptr, b_ptr, len)
-      else
-        SIMD::Scalar::Complex.mul_f32(dst_ptr, a_ptr, b_ptr, len)
-      end
-    {% else %}
-      SIMD::Scalar::Complex.mul_f32(dst_ptr, a_ptr, b_ptr, len)
-    {% end %}
-  end
+  define_complex_product mul_f32, Float32
 
   # Interleaved complex conjugate multiplication:
   # `(a_r + i a_i) * (b_r - i b_i) = (a_r b_r + a_i b_i) + i(a_i b_r - a_r b_i)`.
   # FMA tiers (`AVX2+FMA`, `AVX-512`, `NEON`) contract multiply-add/sub, so
   # overflow-canceling inputs (e.g. `1e20_f32`) may return `±Inf` instead of `NaN`
   # and exact subnormal cancellation in `mul_conj` may return `-0.0` instead of `+0.0`.
-  def self.mul_conj_f32(dst : Slice(Float32), a : Slice(Float32), b : Slice(Float32), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    return if dst.empty?
-
-    dst_ptr = dst.to_unsafe
-    a_ptr = a.to_unsafe
-    b_ptr = b.to_unsafe
-    len = dst.size
-
-    return mul_conj_f32_traced(dst_ptr, a_ptr, b_ptr, len, backend) if SIMD::CPU.trace?
-    mul_conj_f32_by_tier(dst_ptr, a_ptr, b_ptr, len, backend) { }
-  end
-
-  # `mul_conj_f32` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.mul_conj_f32_traced(dst_ptr : Pointer(Float32), a_ptr : Pointer(Float32), b_ptr : Pointer(Float32), len : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    mul_conj_f32_by_tier(dst_ptr, a_ptr, b_ptr, len, backend) { |kernel| ran = kernel }
-    SIMD::CPU.trace_dispatch("Complex.mul_conj_f32", len, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier, at every length
-  # (docs/PLAN.md D4). Yields the kernel's suffix first.
-  private def self.mul_conj_f32_by_tier(dst_ptr : Pointer(Float32), a_ptr : Pointer(Float32), b_ptr : Pointer(Float32), len : Int32, backend : SIMD::Backend, &) : Nil
-    t = SIMD::CPU.tier(backend)
-    {% if flag?(:x86_64) %}
-      if t >= 4 && SIMD::CPU.avx512?
-        yield "avx512"
-        SIMD::X86::Complex.mul_conj_f32_avx512(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 3 && SIMD::CPU.fma?
-        yield "avx2_fma"
-        SIMD::X86::Complex.mul_conj_f32_avx2_fma(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2)
-        yield "avx2"
-        SIMD::X86::Complex.mul_conj_f32_avx2(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 2 && SIMD::CPU.ssse3?
-        yield "sse3"
-        SIMD::X86::Complex.mul_conj_f32_sse3(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2)
-        yield "sse2"
-        SIMD::X86::Complex.mul_conj_f32_sse2(dst_ptr, a_ptr, b_ptr, len)
-      else
-        SIMD::Scalar::Complex.mul_conj_f32(dst_ptr, a_ptr, b_ptr, len)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON)
-        yield "neon"
-        SIMD::ARM::NEONComplex.mul_conj_f32_neon(dst_ptr, a_ptr, b_ptr, len)
-      else
-        SIMD::Scalar::Complex.mul_conj_f32(dst_ptr, a_ptr, b_ptr, len)
-      end
-    {% else %}
-      SIMD::Scalar::Complex.mul_conj_f32(dst_ptr, a_ptr, b_ptr, len)
-    {% end %}
-  end
+  define_complex_product mul_conj_f32, Float32
 
   # Computes squared magnitudes `dst[k] = re_k^2 + im_k^2` where `dst.size == a.size // 2`.
   def self.magnitude_sq_f32(dst : Slice(Float32), a : Slice(Float32), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
@@ -325,123 +272,13 @@ module SIMD::Complex
   # Interleaved Float64 complex multiplication.
   # FMA tiers (`AVX2+FMA`, `AVX-512`, `NEON`) contract multiply-add/sub, so
   # overflow-canceling inputs (e.g. `1e160_f64`) may return `±Inf` instead of `NaN`.
-  def self.mul_f64(dst : Slice(Float64), a : Slice(Float64), b : Slice(Float64), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    return if dst.empty?
-
-    dst_ptr = dst.to_unsafe
-    a_ptr = a.to_unsafe
-    b_ptr = b.to_unsafe
-    len = dst.size
-
-    return mul_f64_traced(dst_ptr, a_ptr, b_ptr, len, backend) if SIMD::CPU.trace?
-    mul_f64_by_tier(dst_ptr, a_ptr, b_ptr, len, backend) { }
-  end
-
-  # `mul_f64` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.mul_f64_traced(dst_ptr : Pointer(Float64), a_ptr : Pointer(Float64), b_ptr : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    mul_f64_by_tier(dst_ptr, a_ptr, b_ptr, len, backend) { |kernel| ran = kernel }
-    SIMD::CPU.trace_dispatch("Complex.mul_f64", len, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier, at every length
-  # (docs/PLAN.md D4). Yields the kernel's suffix first.
-  private def self.mul_f64_by_tier(dst_ptr : Pointer(Float64), a_ptr : Pointer(Float64), b_ptr : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Nil
-    t = SIMD::CPU.tier(backend)
-    {% if flag?(:x86_64) %}
-      if t >= 4 && SIMD::CPU.avx512?
-        yield "avx512"
-        SIMD::X86::Complex.mul_f64_avx512(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 3 && SIMD::CPU.fma?
-        yield "avx2_fma"
-        SIMD::X86::Complex.mul_f64_avx2_fma(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2)
-        yield "avx2"
-        SIMD::X86::Complex.mul_f64_avx2(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 2 && SIMD::CPU.ssse3?
-        yield "sse3"
-        SIMD::X86::Complex.mul_f64_sse3(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2)
-        yield "sse2"
-        SIMD::X86::Complex.mul_f64_sse2(dst_ptr, a_ptr, b_ptr, len)
-      else
-        SIMD::Scalar::Complex.mul_f64(dst_ptr, a_ptr, b_ptr, len)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON)
-        yield "neon"
-        SIMD::ARM::NEONComplex.mul_f64_neon(dst_ptr, a_ptr, b_ptr, len)
-      else
-        SIMD::Scalar::Complex.mul_f64(dst_ptr, a_ptr, b_ptr, len)
-      end
-    {% else %}
-      SIMD::Scalar::Complex.mul_f64(dst_ptr, a_ptr, b_ptr, len)
-    {% end %}
-  end
+  define_complex_product mul_f64, Float64
 
   # Interleaved Float64 complex conjugate multiplication.
   # FMA tiers (`AVX2+FMA`, `AVX-512`, `NEON`) contract multiply-add/sub, so
   # overflow-canceling inputs (e.g. `1e160_f64`) may return `±Inf` instead of `NaN`
   # and exact subnormal cancellation in `mul_conj` may return `-0.0` instead of `+0.0`.
-  def self.mul_conj_f64(dst : Slice(Float64), a : Slice(Float64), b : Slice(Float64), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
-    validate_binary!(dst, a, b, backend)
-    return if dst.empty?
-
-    dst_ptr = dst.to_unsafe
-    a_ptr = a.to_unsafe
-    b_ptr = b.to_unsafe
-    len = dst.size
-
-    return mul_conj_f64_traced(dst_ptr, a_ptr, b_ptr, len, backend) if SIMD::CPU.trace?
-    mul_conj_f64_by_tier(dst_ptr, a_ptr, b_ptr, len, backend) { }
-  end
-
-  # `mul_conj_f64` while a dispatch sink is installed: reports the kernel it ran
-  # (docs/PLAN.md D8). Out of line, so the untraced path stays as it was.
-  @[NoInline]
-  private def self.mul_conj_f64_traced(dst_ptr : Pointer(Float64), a_ptr : Pointer(Float64), b_ptr : Pointer(Float64), len : Int32, backend : SIMD::Backend) : Nil
-    ran = "scalar"
-    mul_conj_f64_by_tier(dst_ptr, a_ptr, b_ptr, len, backend) { |kernel| ran = kernel }
-    SIMD::CPU.trace_dispatch("Complex.mul_conj_f64", len, backend, ran)
-  end
-
-  # Runs the best kernel at or below `backend`'s tier, at every length
-  # (docs/PLAN.md D4). Yields the kernel's suffix first.
-  private def self.mul_conj_f64_by_tier(dst_ptr : Pointer(Float64), a_ptr : Pointer(Float64), b_ptr : Pointer(Float64), len : Int32, backend : SIMD::Backend, &) : Nil
-    t = SIMD::CPU.tier(backend)
-    {% if flag?(:x86_64) %}
-      if t >= 4 && SIMD::CPU.avx512?
-        yield "avx512"
-        SIMD::X86::Complex.mul_conj_f64_avx512(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 3 && SIMD::CPU.fma?
-        yield "avx2_fma"
-        SIMD::X86::Complex.mul_conj_f64_avx2_fma(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 3 && SIMD::CPU.supported?(SIMD::Backend::AVX2)
-        yield "avx2"
-        SIMD::X86::Complex.mul_conj_f64_avx2(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 2 && SIMD::CPU.ssse3?
-        yield "sse3"
-        SIMD::X86::Complex.mul_conj_f64_sse3(dst_ptr, a_ptr, b_ptr, len)
-      elsif t >= 1 && SIMD::CPU.supported?(SIMD::Backend::SSE2)
-        yield "sse2"
-        SIMD::X86::Complex.mul_conj_f64_sse2(dst_ptr, a_ptr, b_ptr, len)
-      else
-        SIMD::Scalar::Complex.mul_conj_f64(dst_ptr, a_ptr, b_ptr, len)
-      end
-    {% elsif flag?(:aarch64) %}
-      if t >= 1 && SIMD::CPU.supported?(SIMD::Backend::NEON)
-        yield "neon"
-        SIMD::ARM::NEONComplex.mul_conj_f64_neon(dst_ptr, a_ptr, b_ptr, len)
-      else
-        SIMD::Scalar::Complex.mul_conj_f64(dst_ptr, a_ptr, b_ptr, len)
-      end
-    {% else %}
-      SIMD::Scalar::Complex.mul_conj_f64(dst_ptr, a_ptr, b_ptr, len)
-    {% end %}
-  end
+  define_complex_product mul_conj_f64, Float64
 
   # Computes squared magnitudes `dst[k] = re_k^2 + im_k^2` where `dst.size == a.size // 2`.
   def self.magnitude_sq_f64(dst : Slice(Float64), a : Slice(Float64), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil

@@ -105,6 +105,26 @@ and tier helpers. This removes another 352 lines from `src/simd/half_float.cr`.
 The scalar loops remain handwritten so a wrong operator in the backend
 table cannot change the reference result.
 
+**Complex multiplication (2026-12-21).** The four public `mul` and `mul_conj`
+methods share the same validation, tracing and tier selection. The private
+[`define_complex_product` macro](../src/simd/complex.cr) generates those
+methods and their helpers, removing 163 lines. All six release probe objects
+matched `fd6814d` byte for byte.
+
+Keep the 12 pairs of assembly kernels separate. Conjugation adds a sign
+mask input on x86 and changes the SSE clobber lists. The Float64
+AVX2+FMA kernels also unroll by four vectors for `mul` and two for `mul_conj`.
+On NEON, the imaginary part starts with the rounded product `ar * bi`
+for `mul` and `ai * br` for `mul_conj`. The fused step uses the other product.
+
+Three isolated experiments reproduced the original object for their target.
+The Float32 SSE2 pair needed five compile-time conditions and the layout
+lint classified its loop as shared. The Float32 AVX2+FMA pair needed
+four conditions to save 22 lines. The two NEON pairs saved 54 lines but
+still needed separate arithmetic sequences. The sibling archive
+`SIMD.cr-archive/2026-12-21-complex-mul.tar.gz` contains the comparison
+scripts, trial patches and results.
+
 **When to extend this.** Share a body within a tier when only names,
 instruction stems and scalar operators change. Keep distinct algorithms,
 such as AVX-512 FP16 division, handwritten. Preserve independent scalar

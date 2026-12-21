@@ -119,6 +119,12 @@ The x86 selectors keep FP16's F16C requirements and BF16's SSE2 fallback
 separate. Both formats use baseline NEON on Arm64. The handwritten scalar
 loops supply an independent arithmetic reference.
 
+**Complex multiplication.** In [complex.cr](../src/simd/complex.cr),
+`define_complex_product` generates the public method, trace helper and
+tier selector for each operation and precision. The caller supplies the
+method name and float type. Selection starts at one complex value. Each
+kernel owns its scalar tail and the order of its arithmetic.
+
 **Track 1 has AVX-512 for four byte scans and the common elementwise
 operations.** `find_byte`, `count_byte`, `first_non_ascii` and
 `first_mismatch` have AVX-512 kernels (`backends/x86/avx512/byte_search.cr`,
