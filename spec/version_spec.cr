@@ -19,12 +19,14 @@ describe SIMD::VERSION do
   it "points the README dependency at this repository's main branch" do
     installation = repo_file("README.md").partition("## Installation & Granular Imports")[2]
     snippet = installation.partition("```yaml\n")[2].partition("\n```")[0]
-    snippet.should eq(<<-YAML)
+    expected = <<-YAML
       dependencies:
         simd:
           github: Shaardvarked/SIMD.cr
           branch: main
       YAML
+    # Crystal preserves the spec file's line endings in the heredoc.
+    snippet.should eq(expected.gsub("\r\n", "\n"))
   end
 
   it "matches docs/API.md's header and SIMD::VERSION row" do
