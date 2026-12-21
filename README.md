@@ -289,6 +289,7 @@ simd: Math.exp_f32 n=1000 backend=AVX2 ran=avx2_fma done=992
 ```sh
 crystal spec --warnings all --error-on-warnings                  # full spec suite
 bash tools/verify.sh                                             # format, fragments, debug/release specs, consumer
+python3 -I tools/check_win64_epilogues.py                         # cross-compile all specs and scan with llvm-objdump
 node tools/migrate_private_kernels.mjs --check                   # audit direct per-tier calls for v0.2.0 private_kernels: true default
 crystal run --release tools/bench_vs_autovec.cr                  # kernels vs LLVM auto-vectorization
 crystal run --release examples/benchmark_x86.cr                  # Scalar/SSE2/AVX2 timings; only Scalar runs off x86-64
@@ -310,6 +311,13 @@ SIMD_SVE_VL="256 2048" tools/sve_spec.sh spec/explicit_tier_spec.cr  # vector le
 # On a machine you choose, e.g. one with AVX-512 (CI's runners mostly lack it and emulate it with Intel SDE); paste back its report:
 node tools/remote_check.mjs avx512 'checkpoint:guards:*'         # checks are listed by --list
 ```
+
+For Win64, keep the default x86-64 target and let SIMD dispatch AVX at runtime.
+With a whole-program target such as `--mcpu=x86-64-v3`, LLVM can also emit
+`vzeroupper` after stack teardown in callers and the Crystal standard library.
+Pass one or more x64 COFF `.obj` files to `tools/check_win64_epilogues.py` to
+check the code emitted for a particular consumer. The scanner checks instruction
+placement. The native Windows probe separately checks caller recovery.
 
 Compile probes — specs that spawn a nested `crystal build --no-codegen` and
 assert a compiler diagnostic — run in `crystal spec` and `tools/verify.sh` on

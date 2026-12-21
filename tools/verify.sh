@@ -11,6 +11,7 @@ shards check
 crystal tool format --check src spec tools examples
 printf '\n[verify] elementwise tools and compiler output\n'
 python3 -I tools/test_check_vzeroupper_clobbers.py
+python3 -I tools/test_check_win64_epilogues.py
 python3 -I tools/check_vzeroupper_clobbers.py
 python3 -I -m unittest discover -s tools/elementwise
 python3 -I tools/elementwise/check_codegen.py

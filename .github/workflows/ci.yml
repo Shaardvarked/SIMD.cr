@@ -264,7 +264,7 @@ jobs:
         env:
           NUMERIC_GUARDS_OUT: ${{ runner.temp }}/numeric-guards
         run: node tools/run_numeric_guards.mjs --release
-      - name: Check x86-64 & ARM64 disassembly of the half-float, math, distance, complex and quant kernels (fail-closed)
+      - name: Check Win64 epilogues and x86-64 & ARM64 numeric disassembly
         if: runner.os == 'Linux' && matrix.crystal == 'latest'
         run: |
           set -euo pipefail
@@ -279,6 +279,7 @@ jobs:
             echo "ERROR: llvm-objdump (or llvm-objdump-*) is required for the half-float, math, distance and quant x86-64/ARM64 --mattr=+bf16,+dotprod,+i8mm disassembly and was not found in PATH" >&2
             exit 1
           fi
+          python3 -I tools/check_win64_epilogues.py --objdump "$LLVM_OBJDUMP"
           X86_DISASM="${{ runner.temp }}/numeric-guards/guards.disasm"
           "$LLVM_OBJDUMP" -d "${{ runner.temp }}/numeric-guards/guards" > "$X86_DISASM"
           for insn in vcvtph2ps vdpbf16ps vpopcntq vpopcntb vfmaddsub231ps vpdpbusd vzeroupper; do
