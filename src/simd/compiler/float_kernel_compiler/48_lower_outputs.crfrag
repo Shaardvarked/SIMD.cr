@@ -10,13 +10,14 @@
             {% acc_op = output_kind == "count" ? "psub#{lane_suffix.id}" : "add#{ps.id}" %}
             {% if output_kind == "store" && store_op == "store" %}
               {% if neon %}
-                {% insns << "str q#{value}, [@dst@, @offset@, lsl #4]" %}
+                {% insns << "str q#{value}, [@dst@, #@OFF#{element_bytes}@]" %}
               {% else %}
                 {% insns << "#{v.id}movu#{ps.id} #{prefix.id}#{value}, @OFF#{element_bytes}@(@dst@,@offset@,#{element_bytes})" %}
               {% end %}
             {% elsif output_kind == "store" %}
               {% if neon %}
                 {% dt = stype["dst"] %}
+                {% mem = "[@dst@, #@OFF#{storage_bytes[dt]}@]" %}
                 {% if store_op == "store_round" && dt == "Float32" %}
                   {% r = value %}
                   {% if nodes[output_input][:op] == "param" %}
@@ -29,7 +30,7 @@
                   {% if ok %}
                     {% used << r unless used.includes?(r) %}
                     {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
-                    {% insns << "fcvtn v#{r}.2s, v#{value}.2d\nstr d#{r}, [@dst@, @offset@, lsl #3]" %}
+                    {% insns << "fcvtn v#{r}.2s, v#{value}.2d\nstr d#{r}, #{mem.id}" %}
                   {% end %}
                 {% elsif store_op == "store_sat" %}
                   {% if free.size < 2 %}
@@ -42,7 +43,7 @@
                     {% lo = hregs[dt == "UInt8" ? "zero" : "i16_min"] %}
                     {% hi = hregs[dt == "UInt8" ? "u8_max" : "i16_max"] %}
                     {% text = "fcmgt v#{t1}.4s, v#{value}.4s, v#{lo}.4s\nbsl v#{t1}.16b, v#{value}.16b, v#{lo}.16b\nfcmgt v#{t2}.4s, v#{hi}.4s, v#{t1}.4s\nbsl v#{t2}.16b, v#{t1}.16b, v#{hi}.16b\nfcvtns v#{t2}.4s, v#{t2}.4s\nsqxtn v#{t2}.4h, v#{t2}.4s" %}
-                    {% text += (dt == "UInt8" ? "\nsqxtun v#{t2}.8b, v#{t2}.8h\nstr s#{t2}, [@dst@, @offset@, lsl #2]" : "\nstr d#{t2}, [@dst@, @offset@, lsl #3]") %}
+                    {% text += (dt == "UInt8" ? "\nsqxtun v#{t2}.8b, v#{t2}.8h\nstr s#{t2}, #{mem.id}" : "\nstr d#{t2}, #{mem.id}") %}
                     {% insns << text %}
                   {% end %}
                 {% elsif f64 && store_op == "store_round" %}
@@ -63,7 +64,7 @@
                     {% used << t2 unless used.includes?(t2) %}
                     {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
                     {% lo = hregs["i32_lo"] %}{% hi = hregs["i32_hi"] %}{% min_bits = hregs["i32_min_bits"] %}
-                    {% insns << "frintn v#{r}.2d, v#{value}.2d\nfcmge v#{t1}.2d, v#{r}.2d, v#{lo}.2d\nfcmgt v#{t2}.2d, v#{hi}.2d, v#{r}.2d\nand v#{t1}.16b, v#{t1}.16b, v#{t2}.16b\nfcvtns v#{t2}.2d, v#{r}.2d\nbsl v#{t1}.16b, v#{t2}.16b, v#{min_bits}.16b\nxtn v#{t1}.2s, v#{t1}.2d\nstr d#{t1}, [@dst@, @offset@, lsl #3]" %}
+                    {% insns << "frintn v#{r}.2d, v#{value}.2d\nfcmge v#{t1}.2d, v#{r}.2d, v#{lo}.2d\nfcmgt v#{t2}.2d, v#{hi}.2d, v#{r}.2d\nand v#{t1}.16b, v#{t1}.16b, v#{t2}.16b\nfcvtns v#{t2}.2d, v#{r}.2d\nbsl v#{t1}.16b, v#{t2}.16b, v#{min_bits}.16b\nxtn v#{t1}.2s, v#{t1}.2d\nstr d#{t1}, #{mem.id}" %}
                   {% end %}
                 {% elsif f64 %}
                   {% if free.size < 2 %}
@@ -74,7 +75,7 @@
                     {% used << t2 unless used.includes?(t2) %}
                     {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
                     {% lo = hregs["i32_lo"] %}{% hi = hregs["i32_hi"] %}{% min_bits = hregs["i32_min_bits"] %}
-                    {% insns << "fcmgt v#{t1}.2d, v#{value}.2d, v#{lo}.2d\nfcmgt v#{t2}.2d, v#{hi}.2d, v#{value}.2d\nand v#{t1}.16b, v#{t1}.16b, v#{t2}.16b\nfcvtzs v#{t2}.2d, v#{value}.2d\nbsl v#{t1}.16b, v#{t2}.16b, v#{min_bits}.16b\nxtn v#{t1}.2s, v#{t1}.2d\nstr d#{t1}, [@dst@, @offset@, lsl #3]" %}
+                    {% insns << "fcmgt v#{t1}.2d, v#{value}.2d, v#{lo}.2d\nfcmgt v#{t2}.2d, v#{hi}.2d, v#{value}.2d\nand v#{t1}.16b, v#{t1}.16b, v#{t2}.16b\nfcvtzs v#{t2}.2d, v#{value}.2d\nbsl v#{t1}.16b, v#{t2}.16b, v#{min_bits}.16b\nxtn v#{t1}.2s, v#{t1}.2d\nstr d#{t1}, #{mem.id}" %}
                   {% end %}
                 {% else %}
                   {% if free.size < 2 %}
@@ -86,7 +87,7 @@
                     {% peak = nregs - accs - free.size if nregs - accs - free.size > peak %}
                     {% lo = hregs["i32_lo"] %}{% hi = hregs["i32_hi"] %}{% min_bits = hregs["i32_min_bits"] %}
                     {% cvt_op = store_op == "store_trunc" ? "fcvtzs" : "fcvtns" %}
-                    {% insns << "fcmge v#{t1}.4s, v#{value}.4s, v#{lo}.4s\nfcmgt v#{t2}.4s, v#{hi}.4s, v#{value}.4s\nand v#{t1}.16b, v#{t1}.16b, v#{t2}.16b\n#{cvt_op.id} v#{t2}.4s, v#{value}.4s\nbsl v#{t1}.16b, v#{t2}.16b, v#{min_bits}.16b\nstr q#{t1}, [@dst@, @offset@, lsl #4]" %}
+                    {% insns << "fcmge v#{t1}.4s, v#{value}.4s, v#{lo}.4s\nfcmgt v#{t2}.4s, v#{hi}.4s, v#{value}.4s\nand v#{t1}.16b, v#{t1}.16b, v#{t2}.16b\n#{cvt_op.id} v#{t2}.4s, v#{value}.4s\nbsl v#{t1}.16b, v#{t2}.16b, v#{min_bits}.16b\nstr q#{t1}, #{mem.id}" %}
                   {% end %}
                 {% end %}
               {% else %}
@@ -156,9 +157,9 @@
                 {% elsif output_kind == "all" %}
                   {% insns << "uminv s#{value}, v#{value}.4s\nfmov @mismatch:w@, s#{value}\nmvn @mismatch:w@, @mismatch:w@\ncbnz @mismatch:w@, 7f" %}
                 {% elsif f64 %}
-                  {% insns << "shrn v#{value}.2s, v#{value}.2d, #32\nfmov @bits@, d#{value}\ncbz @bits@, 8f\nrbit @bits@, @bits@\nclz @bits@, @bits@\nlsr @bits@, @bits@, #5\nadd @first@, @bits@, @offset@, lsl #1\nb 7f\n8:" %}
+                  {% insns << "shrn v#{value}.2s, v#{value}.2d, #32\nfmov @bits@, d#{value}\ncbz @bits@, 8f\nrbit @bits@, @bits@\nclz @bits@, @bits@\nadd @first@, @offset@, @bits@, lsr #5\nadd @first@, @first@, #@CHUNK_OFF@\nb 7f\n8:" %}
                 {% else %}
-                  {% insns << "shrn v#{value}.4h, v#{value}.4s, #16\nfmov @bits@, d#{value}\ncbz @bits@, 8f\nrbit @bits@, @bits@\nclz @bits@, @bits@\nlsr @bits@, @bits@, #4\nadd @first@, @bits@, @offset@, lsl #2\nb 7f\n8:" %}
+                  {% insns << "shrn v#{value}.4h, v#{value}.4s, #16\nfmov @bits@, d#{value}\ncbz @bits@, 8f\nrbit @bits@, @bits@\nclz @bits@, @bits@\nadd @first@, @offset@, @bits@, lsr #4\nadd @first@, @first@, #@CHUNK_OFF@\nb 7f\n8:" %}
                 {% end %}
               {% else %}
                 {% chunk_lanes = vector_bytes // element_bytes %}

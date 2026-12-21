@@ -579,6 +579,29 @@ describe "ARM64 NEON float kernel compiler" do
       end
     end
 
+    it "returns the first matching index in every vector, later block and scalar tail" do
+      x32 = Slice(Float32).new(73, 0.0_f32)
+      x64 = Slice(Float64).new(73, 0.0)
+      ARM64FloatNeonSpecKernels.first_f32_neon(x32, 0.0_f32).should be_nil
+      ARM64FloatNeonSpecKernels.first_f64_neon(x64, 0.0).should be_nil
+
+      # Leave later matches in place so the first matching lane must win.
+      (x32.size - 1).downto(0) do |i|
+        x32[i] = 1.0_f32
+        x64[i] = 1.0
+        ARM64FloatNeonSpecKernels.first_f32_neon(x32, 0.0_f32).should eq(i)
+        ARM64FloatNeonSpecKernels.first_f64_neon(x64, 0.0).should eq(i)
+      end
+    end
+
+    it "advances aliased sources and destination independently across blocks and a tail" do
+      data = Slice(Float32).new(73) { |i| i.to_f32 - 31.0_f32 }
+      expected = Slice(Float32).new(data.size)
+      ARM64FloatNeonSpecKernels.arith_f32_scalar(expected, data, data, 0.75_f32)
+      ARM64FloatNeonSpecKernels.arith_f32_neon(data, data, data, 0.75_f32)
+      data.should eq(expected)
+    end
+
     it "matches scalar on 128-byte sum_float/dot_float, reductions, and high-pressure >24-reg graphs" do
       n = 73
       a32 = Slice(Float32).new(n) { |i| (i - 20).to_f32 * 0.5_f32 }

@@ -17,21 +17,21 @@
                   {% else %}
                     {% d = free[0] %}{% free = free[1..-1] %}
                     {% st = stype[node[:role]] %}
-                    {% role = node[:role] %}
+                    {% mem = "[@#{node[:role].id}@, #@OFF#{storage_bytes[st]}@]" %}
                     {% if st == type_name %}
-                      {% insns << "ldr q#{d}, [@#{role.id}@, @offset@, lsl #4]" %}
+                      {% insns << "ldr q#{d}, #{mem.id}" %}
                     {% elsif f64 && st == "Float32" %}
-                      {% insns << "ldr d#{d}, [@#{role.id}@, @offset@, lsl #3]\nfcvtl v#{d}.2d, v#{d}.2s" %}
+                      {% insns << "ldr d#{d}, #{mem.id}\nfcvtl v#{d}.2d, v#{d}.2s" %}
                     {% elsif f64 %}
-                      {% insns << "ldr d#{d}, [@#{role.id}@, @offset@, lsl #3]\nsshll v#{d}.2d, v#{d}.2s, #0\nscvtf v#{d}.2d, v#{d}.2d" %}
+                      {% insns << "ldr d#{d}, #{mem.id}\nsshll v#{d}.2d, v#{d}.2s, #0\nscvtf v#{d}.2d, v#{d}.2d" %}
                     {% elsif st == "Int32" %}
-                      {% insns << "ldr q#{d}, [@#{role.id}@, @offset@, lsl #4]\nscvtf v#{d}.4s, v#{d}.4s" %}
+                      {% insns << "ldr q#{d}, #{mem.id}\nscvtf v#{d}.4s, v#{d}.4s" %}
                     {% elsif st == "Int16" %}
-                      {% insns << "ldr d#{d}, [@#{role.id}@, @offset@, lsl #3]\nsshll v#{d}.4s, v#{d}.4h, #0\nscvtf v#{d}.4s, v#{d}.4s" %}
+                      {% insns << "ldr d#{d}, #{mem.id}\nsshll v#{d}.4s, v#{d}.4h, #0\nscvtf v#{d}.4s, v#{d}.4s" %}
                     {% elsif st == "UInt16" %}
-                      {% insns << "ldr d#{d}, [@#{role.id}@, @offset@, lsl #3]\nushll v#{d}.4s, v#{d}.4h, #0\nscvtf v#{d}.4s, v#{d}.4s" %}
+                      {% insns << "ldr d#{d}, #{mem.id}\nushll v#{d}.4s, v#{d}.4h, #0\nscvtf v#{d}.4s, v#{d}.4s" %}
                     {% else %}
-                      {% insns << "ldr s#{d}, [@#{role.id}@, @offset@, lsl #2]\nushll v#{d}.8h, v#{d}.8b, #0\nushll v#{d}.4s, v#{d}.4h, #0\nscvtf v#{d}.4s, v#{d}.4s" %}
+                      {% insns << "ldr s#{d}, #{mem.id}\nushll v#{d}.8h, v#{d}.8b, #0\nushll v#{d}.4s, v#{d}.4h, #0\nscvtf v#{d}.4s, v#{d}.4s" %}
                     {% end %}
                   {% end %}
                 {% elsif iop == "choose" %}

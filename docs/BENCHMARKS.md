@@ -3278,6 +3278,35 @@ SSE2, though, issues eight loads and eight additions per block, against
 AVX2's four additions with their loads folded in, so it reaches the issue
 limit first.
 
+### Generated NEON float sums
+
+The float compiler used to advance a shared index after each of eight NEON
+vectors. It now addresses each vector at a fixed byte offset and advances
+each slice pointer once per block. The eight partial sums and the order of
+the final fold stay the same.
+
+Median nanoseconds per call on an Apple M5 Pro, Crystal 1.22.3 with LLVM
+23.1.7. Both builds used the same `tools/bench_float_sum.cr` with
+`--release --no-debug` and `LENS=32,1024,1031,65536`. The table summarizes
+12 paired runs with alternating build order. Each run checks the result
+against the scalar implementation and reports the median of seven batches.
+
+| Type | Elements | `sum_float` at `d5dc058` | `sum_float` now | `SIMD.sum` Auto |
+| --- | ---: | ---: | ---: | ---: |
+| Float32 | 32 | 4.1 | 3.9 | 2.3 |
+| Float32 | 1,024 | 61.2 | 31.2 | 32.6 |
+| Float32 | 1,031 | 64.0 | 34.0 | 34.3 |
+| Float32 | 65,536 | 4,005.8 | 2,355.9 | 2,537.9 |
+| Float64 | 32 | 4.7 | 4.1 | 2.9 |
+| Float64 | 1,024 | 123.6 | 61.0 | 61.6 |
+| Float64 | 1,031 | 124.9 | 63.0 | 47.6 |
+| Float64 | 65,536 | 8,140.1 | 4,712.1 | 5,128.5 |
+
+At 1,024 elements the generated loop takes about as long as `SIMD.sum`.
+The hand-written sum is still faster at 32 elements and for the Float64
+case with seven elements left over. These timings cover this CPU and
+compiler build only.
+
 ## SME2 float dot products (`dot_f32`, `dot_f64`, `tools/bench_float_dot_sme2.cr`)
 
 `SIMD::ARM::SMEDistances.dot_f32` and `dot_f64` run the 8-bit dots' SME2
