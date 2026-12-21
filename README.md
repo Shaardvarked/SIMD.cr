@@ -7,7 +7,14 @@ Pure Crystal SIMD kernels written directly with inline assembly: **zero C, zero 
 1. **Ready-made operations (`require "simd"` or granular domain imports):** Checked, allocation-free operations on caller-owned `Slice`s and UTF-8 `String`s—byte search, multi-needle scanning, numeric arithmetic, packed masks, masked `compress`/`expand`, carry-less/GF(2)/CRC32C, `SIMD::UTF8`, `SIMD::Base64`, `SIMD::JSON`, `SIMD::FP16`/`SIMD::BF16`, `SIMD::Math`, bit/byte distances, and `SIMD::Complex`—with runtime CPU dispatch across Scalar, SSE2, SSSE3/SSE4.1, AVX2, AVX-512, and AArch64 NEON.
 2. **Compile-time macro kernel compiler (`require "simd/compiler"`):** Write a fused multi-op graph using explicit ops or Crystal expression sugar inside `SIMD::KernelCompiler.compile_family`, and the macro emits one specialized inline-assembly kernel per supported ISA tier plus a checked runtime dispatcher. Supports 8-, 16-, 32-, and 64-bit signed/unsigned integers (`UInt8`–`Int64`) as well as `Float32` and `Float64`.
 
-Requires **Crystal `>= 1.20.0`** (for `@[TargetFeature]`), and to build for AArch64 a Crystal on **LLVM 16 or later**. The official macOS Crystal bundles LLVM 15, so on Apple silicon use one built on a newer LLVM, such as Homebrew's `crystal`; on Intel Macs the official build works. Current release: **v0.2.0** ([CHANGELOG.md](CHANGELOG.md)).
+Requires **Crystal `>= 1.20.0`** for `@[TargetFeature]`. AArch64 builds also
+require **LLVM 16 or later**. On Apple silicon, use a compatible Crystal
+build such as Homebrew's `crystal`. The official macOS build with LLVM 15
+works on Intel Macs.
+
+The source declares `SIMD::VERSION = "0.2.0"`. See the [changelog](CHANGELOG.md)
+for unreleased changes and [installation instructions](#installation--granular-imports)
+for the development version.
 
 ---
 
@@ -42,24 +49,26 @@ Kernels.affine_clamp(dst, src, 2.0_f32, 0.1_f32)
 
 ## Installation & Granular Imports
 
-Add `simd` to your `shard.yml`:
+The repository has no version tags yet. To install the development version,
+add this dependency to `shard.yml`.
 
 ```yaml
 dependencies:
   simd:
-    github: crystal-simd/crystal-simd-native
-    version: ~> 0.2.0
+    github: Shaardvarked/SIMD.cr
+    branch: main
 ```
 
-Or point to a local checkout:
+To use a local checkout, specify its path instead.
 
 ```yaml
 dependencies:
   simd:
-    path: /path/to/crystal-simd-native
+    path: /path/to/SIMD.cr
 ```
 
-Then run `shards install`.
+Run `shards install`. For an application using the GitHub dependency,
+commit `shard.lock` so subsequent installs use the same revision.
 
 ### Granular Imports & Compile-Time Trade-offs
 
@@ -279,7 +288,14 @@ simd: Math.exp_f32 n=1000 backend=AVX2 ran=avx2_fma done=992
 
 - **Bounds, writability & aliasing:** Length mismatches raise `ArgumentError` before any write. Read-only destinations are rejected. Where in-place operation is supported, `dst` may alias an input **exactly** or be disjoint; *partial* destination/input overlap is rejected before writing. Inputs may overlap each other freely.
 - **Unaligned-safe loads & CPU gating:** All x86-64 SSE2/AVX2/AVX-512 and AArch64 NEON kernels use unaligned-safe loads and never read past slice bounds (verified with `PROT_NONE` guard pages). An explicit `backend:` is a tier ceiling (`SIMD::CPU.tier`: `Scalar` 0; `SSE2` 1, `SSE41` 2, `AVX2` 3, `AVX512` 4; `NEON` 1, `SVE` 2): every operation, `compile_family` dispatchers included, runs its best kernel at or below that tier whose CPU features are present, at every length. It bypasses `Auto`'s size thresholds but never CPU/OS feature validation ([docs/API.md](docs/API.md#backend-tiers--the-explicit-backend-rule) has the rule and the tier table). Most of Track 1's x86 kernels (`src/simd/ops/`, `src/simd.cr`) stop at AVX2, so `AVX512` runs AVX2's there. Two groups have AVX-512 kernels: `find_byte`, `count_byte`, `first_non_ascii` and `first_mismatch` (and `equal_bytes?`), which `Auto` also takes from 512 bytes, and the elementwise operations listed under [Numeric Arithmetic](#numeric-arithmetic-extrema-shifts--packed-masks), which `Auto` takes from 256 bytes on CPUs with AVX-VNNI or AVX512-FP16. `SIMD.supported_backends` lists every explicit backend the CPU accepts, in tier order. `SVE` is AArch64's second tier, accepted where Linux or Windows reports SVE; `SIMD::Math.exp_f32` has a vector-length-agnostic SVE kernel, which `Auto` also takes from 16 elements; `find_any2`, `find_any3` and `find_any_of` (up to 16 unique needles) have an SVE2 `MATCH` kernel, which `Auto` takes at the lengths where it measured faster; other operations run NEON's for it.
-- **Arithmetic & NaN contracts:** Integer `add`/`sub`/`mul` wrap modulo `2^bits`; saturating ops clamp to representable bounds. Non-NaN IEEE-754 float results match the scalar oracle bit-for-bit (including signed zero); NaN remains NaN.
+- **Integer arithmetic.** Integer `add`, `sub` and `mul` wrap modulo `2^bits`.
+  Saturating operations clamp to the representable bounds.
+- **[Floating-point results](docs/API.md#floating-point-reproducibility).**
+  For `Float32` and `Float64`, element-wise `SIMD.add`, `sub`, `mul`, `div` and
+  `sqrt` match non-NaN scalar results bit for bit, including signed zero.
+  NaN results remain NaN. `SIMD.sum` uses a fixed reduction order. Splitting
+  inputs into chunks can change results for `SIMD::Math`, `axpy` and `gemv`
+  even on the same CPU.
 - **Internal namespaces:** `SIMD::X86::*`, `SIMD::ARM::*`, `SIMD::Scalar::*`, and `SIMD::HalfFloatDetail` are `# :nodoc:` internal details and must not be called directly without public CPU gates.
 
 ---

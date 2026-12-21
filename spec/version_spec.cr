@@ -6,20 +6,25 @@ private def repo_file(path : String) : String
   File.read(File.join(__DIR__, "..", path)).gsub("\r\n", "\n")
 end
 
-# Every place that states the current release must move with SIMD::VERSION, so
-# a release cannot ship with stale docs. Historical mentions (e.g. "the v0.2.0
-# private_kernels default") are deliberately not checked.
+# The source version and the Git revision used for installation are independent.
 describe SIMD::VERSION do
-  it "matches the published shard version" do
+  it "matches the shard manifest" do
     repo_file("shard.yml").lines.should contain("version: #{SIMD::VERSION}")
   end
 
-  it "matches the README's current-release line and install snippet" do
-    readme = repo_file("README.md")
-    readme.should contain("Current release: **v#{SIMD::VERSION}**")
-    # The dependency snippet pins the current minor series (`~> 0.2.0` allows 0.2.x).
-    major, minor = SIMD::VERSION.split('.')
-    readme.should match(/^\s+version: ~> #{major}\.#{minor}\.\d+$/m)
+  it "matches the source version in the README" do
+    repo_file("README.md").should contain(%(`SIMD::VERSION = "#{SIMD::VERSION}"`))
+  end
+
+  it "points the README dependency at this repository's main branch" do
+    installation = repo_file("README.md").partition("## Installation & Granular Imports")[2]
+    snippet = installation.partition("```yaml\n")[2].partition("\n```")[0]
+    snippet.should eq(<<-YAML)
+      dependencies:
+        simd:
+          github: Shaardvarked/SIMD.cr
+          branch: main
+      YAML
   end
 
   it "matches docs/API.md's header and SIMD::VERSION row" do

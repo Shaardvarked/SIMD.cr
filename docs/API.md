@@ -1,6 +1,6 @@
 # API Reference
 
-Complete, source-verified public API reference for `crystal-simd-native` (`SIMD::VERSION = "0.2.0"`).
+Public API reference for the `simd` shard (`SIMD::VERSION = "0.2.0"`).
 
 Require the full library with:
 
@@ -149,6 +149,20 @@ All public APIs perform **atomic pre-write validation** before mutating any dest
   - `SIMD.min_num` / `SIMD.max_num` follow IEEE-754 `minNum`/`maxNum`: if one operand is `NaN`, return the numeric operand; if both are `NaN`, return the **left** operand's exact bit pattern (payload preserved, not quieted); for signed-zero ties, `min_num` returns `-0.0` if either input is `-0.0`, and `max_num` returns `+0.0` if either input is `+0.0`.
   - In contrast, the kernel compiler's `min_float(a, b)` / `max_float(a, b)` implement hardware `a < b ? a : b` and `a > b ? a : b` (matching x86 `minps`/`maxps`: if either operand is `NaN`, or on a `±0.0` tie, the **second** operand `b` is returned).
 - **Scalar helper visibility:** Single-value pure converters (`SIMD::FP16.{to,from}_f32_scalar`, `SIMD::BF16.{to,from}_f32_scalar`) are public API, whereas raw-pointer scalar fallbacks (`SIMD::UTF8.valid_scalar`, etc.) are `# :nodoc:` internal details.
+
+### Floating-point reproducibility
+
+For the same inputs and floating-point environment, the element-wise
+`Float32` and `Float64` operations `SIMD.add`, `SIMD.sub`, `SIMD.mul`,
+`SIMD.div` and `SIMD.sqrt` match the scalar result bit for bit, including
+the sign of zero. If the scalar result is NaN, the result is NaN and
+its payload can vary.
+
+For a given slice, floating-point `SIMD.sum` uses the same 128-byte
+reduction order across backends, with the same exception for NaNs.
+Summing chunks separately and then adding those sums changes the order.
+Transcendentals and linear algebra have their own accuracy and rounding
+rules below.
 
 ---
 
@@ -327,7 +341,7 @@ Error type: `SIMD::JSON::Error < ArgumentError`.
 | Signature                                                                                                                                                                                                                                                             | Semantics & Error Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Accelerated ISA Tiers                                                                                                       |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
 | `SIMD::JSON.index_structural(dst : Slice(UInt32), src : Bytes, *, validate_utf8 : Bool = true, backend = Backend::Auto) : Int32`<br>`SIMD::JSON.index_structural(dst : Slice(UInt32), src : String, *, validate_utf8 : Bool = true, backend = Backend::Auto) : Int32` | Writes sorted 0-based byte offsets of structural chars (`{`, `}`, `[`, `]`, `:`, `,`), string opening `"`, and primitive token starts (`true`, `false`, `null`, numbers); returns count written. **Disjoint output.** Raises `ArgumentError` on read-only/overlapping/undersized `dst`; raises `SIMD::JSON::Error` on invalid UTF-8 (when `validate_utf8: true`), unescaped control char `< 0x20` inside a string, or unclosed string at EOF. When mid-stream validation or destination-capacity overflow errors are raised, `dst` contents are unspecified. | Classifier, selected once per call: `Auto`: AVX-512BW, AVX2, SSSE3 or NEON at every length, else Scalar. Explicit, at every length: `AVX512` AVX-512BW, `AVX2` AVX2, `SSE41` SSSE3, `NEON` and `SVE` NEON; `SSE2` and `Scalar` run Scalar. The call passes its backend to `SIMD::UTF8.valid?`, and selects once per call the kernel of the one-word `SIMD.prefix_xor` (PCLMULQDQ/PMULL) that each 64-byte block runs, by that row's rules. |
-| `SIMD::JSON.index_structural_copy(src : Bytes \| String, *, validate_utf8 : Bool = true, backend = Backend::Auto) : Slice(UInt32)`                                                                                                                                    | Allocating convenience wrapper returning a tight `Slice(UInt32)` of offsets.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Same as `index_structural`.                                                                                                 |
+| `SIMD::JSON.index_structural_copy(src : Bytes \| String, *, validate_utf8 : Bool = true, backend = Backend::Auto) : Slice(UInt32)`                                                                                                                                    | Returns a view of exactly the written offsets. The view retains a buffer of one `UInt32` per input byte. Use `index_structural` to supply reusable storage or `.dup` to keep a compact copy.                                                                                                                                                                                                                                                                                                                                                                 | Same as `index_structural`.                                                                                                 |
 
 ---
 
@@ -354,11 +368,17 @@ Every operation here runs an explicit backend's own tier at every length: `AVX51
 
 ### Vectorized Float32 & Float64 Transcendentals (`require "simd/math"` or `require "simd"`)
 
+Vector kernels and scalar tails can use different approximations. An
+element at the end of a slice can therefore round differently from the
+same value in a full vector. Splitting a slice can move elements between
+these paths even with an explicit backend. The ULP bounds below describe
+accuracy relative to the reference for each function.
+
 Every function here, RMSNorm and LayerNorm included, runs an explicit backend's own tier at every length: `AVX512` runs the AVX-512 kernels, `AVX2` AVX2+FMA (plain AVX2 where the CPU lacks FMA or a norm pass has no FMA kernel), `SSE41` SSE4.1 (`f32` transcendentals; SSE2 for `f64`, for softmax's own passes and for the norms), `SSE2` SSE2, `NEON` NEON, and `SVE` the SVE kernel for `exp_f32` (including softmax's exp pass) and NEON's for the rest. `Auto` takes each from the lengths listed. All unary functions support exact in-place `dst == src` and reject partial overlap. `sincos_f32` requires `sin_dst` and `cos_dst` to be strictly disjoint from each other (each may exactly alias `src`, not partially).
 
 | Signature                                                                                                                                                                                                                                        | Verified ULP Bound & Behavior                                                                                                                                                                                                                | Accelerated ISA Tiers                                                                                      |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `SIMD::Math.exp_f32(dst : Slice(Float32), src : Slice(Float32), *, backend = SIMD::Backend::Auto) : Nil`                                                                                                                                         | `<= 1 ULP` on FMA/NEON/SVE; `<= 3 ULP` on non-FMA. The SVE kernel matches NEON's bit for bit, tail included. | `Auto`: AVX-512 (`>= 16`), AVX2+FMA (`>= 8`), AVX2 (`>= 8`), SSE4.1 (`>= 4`), SSE2 (`>= 4`), SVE (`>= 16`), NEON (`>= 4`), else Scalar |
+| `SIMD::Math.exp_f32(dst : Slice(Float32), src : Slice(Float32), *, backend = SIMD::Backend::Auto) : Nil`                                                                                                                                         | `<= 1 ULP` on FMA/NEON/SVE; `<= 3 ULP` on non-FMA. SVE uses the NEON vector algorithm bit for bit, including its last partial vector. NEON itself handles the last 1–3 elements of an incomplete vector with libm. | `Auto`: AVX-512 (`>= 16`), AVX2+FMA (`>= 8`), AVX2 (`>= 8`), SSE4.1 (`>= 4`), SSE2 (`>= 4`), SVE (`>= 16`), NEON (`>= 4`), else Scalar |
 | `SIMD::Math.log_f32(dst : Slice(Float32), src : Slice(Float32), *, backend = SIMD::Backend::Auto) : Nil`                                                                                                                                         | `<= 1 ULP` on FMA/NEON; `<= 3 ULP` on non-FMA.                                                                                                                                                                                               | Same as `exp_f32` without the SVE kernel (SVE CPUs run NEON).                                              |
 | `SIMD::Math.sin_f32(dst : Slice(Float32), src : Slice(Float32), *, backend = SIMD::Backend::Auto) : Nil`<br>`SIMD::Math.cos_f32(dst : Slice(Float32), src : Slice(Float32), *, backend = SIMD::Backend::Auto) : Nil`                             | `<= 2 ULP` (4-part Cody-Waite range reduction for `\|x\| <= 16384.0`; scalar fallback for larger magnitudes).                                                                                                                                | Same as `exp_f32` without the SVE kernel (SVE CPUs run NEON).                                              |
 | `SIMD::Math.sincos_f32(sin_dst : Slice(Float32), cos_dst : Slice(Float32), src : Slice(Float32), *, backend = SIMD::Backend::Auto) : Nil`                                                                                                        | `<= 2 ULP` fused `sin`/`cos`. Rejects any overlap between `sin_dst` and `cos_dst`.                                                                                                                                                           | Same as `exp_f32` without the SVE kernel (SVE CPUs run NEON).                                              |
@@ -418,6 +438,17 @@ Complex buffers store interleaved `[re_0, im_0, re_1, im_1, ...]` pairs and **mu
 | `SIMD::Complex.magnitude_sq_f32(dst : Slice(Float32), a : Slice(Float32), *, backend = SIMD::Backend::Auto) : Nil`<br>`SIMD::Complex.magnitude_sq_f64(dst : Slice(Float64), a : Slice(Float64), *, backend = SIMD::Backend::Auto) : Nil`                                 | `dst[k] = re_k^2 + im_k^2` requiring `a.size.even?` and `dst.size == a.size // 2`. **Disjoint output:** rejects any overlap between `dst` and `a`. | `Auto`: AVX-512F, AVX2, SSE2, NEON, else Scalar                 |
 
 ### Dense Linear Algebra (`require "simd/linalg"` or `require "simd"`)
+
+Floating-point results can depend on how the work is partitioned.
+
+- `axpy_f32` and `axpy_f64` can use fused multiply-add in a vector and
+  round the multiply and add separately in the scalar tail. This can
+  affect overflow as well as rounding. For example, with `alpha = 2`,
+  `x = Float32::MAX` and `y = -Float32::MAX`, the fused result is
+  `Float32::MAX`. A separately rounded product overflows to infinity.
+- `gemv_f32` and `gemv_f64` can group products differently for blocks of
+  rows and for leftover rows. Identical rows can give different results
+  in one call. Cancellation can magnify the difference.
 
 Row-major Level 1–3 BLAS primitives with zero heap allocation and BLAS `beta == 0.0` overwrite semantics (does not read `y`/`c` when `beta == 0.0`). `gemv` and `gemm` require disjoint output (`y`/`c` must not overlap `a`, `b`, or `x`). Each call selects one kernel set, and an explicit backend runs its own tier's at every length: `AVX512` runs the AVX-512F+FMA kernels, `AVX2` AVX2+FMA (plain AVX2 where the CPU lacks FMA), `SSE41` and `SSE2` the SSE2 kernels, and `NEON` and `SVE` the NEON kernels. `Auto` selects the CPU's best set (AVX-512 only with FMA); axpy and gemv then run it from the lengths listed and Scalar below them, not a narrower set.
 

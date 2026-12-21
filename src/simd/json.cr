@@ -227,7 +227,8 @@ module SIMD::JSON
     index_structural(dst, src.to_slice, validate_utf8: validate_utf8, backend: backend)
   end
 
-  # Allocating convenience wrapper returning a tight slice of structural byte offsets.
+  # Returns a view of the written offsets. The backing buffer reserves one
+  # UInt32 per input byte. Use index_structural to reuse your own buffer.
   def self.index_structural_copy(
     src : Bytes | String,
     *,

@@ -52,6 +52,10 @@ elements both types were close to parity. Neither replacement delivered a
 consistent public benefit. The measurements show no common crossover at
 256 elements.
 
+The decision rule required a repeatable improvement in the checked public
+call without offsetting losses. A tie kept the existing kernel. The study
+left open how much performance to trade for simpler code.
+
 [Run 50888012416](https://github.com/Shaardvarked/SIMD.cr/actions/runs/50888012416)
 used three native Linux x86-64 jobs. All reported AMD EPYC 7763 on Azure,
 Ubuntu 26.04.1, Crystal 1.22.3 and LLVM 22.1.3. The workers ran on logical
@@ -85,7 +89,13 @@ without the public call. Ratios and times were summarized separately.
 linked code checks the distance between pointers and enters a four-vector
 loop at 128 bytes for disjoint buffers. The hand kernels also handle
 one 32-byte vector at a time, starting at 32 bytes or eight floats.
-The timings include these different tail strategies.
+Both 63 and 64 bytes ran AVX2. The 31-to-32-byte boundary also changed
+dispatch from SSE2 to AVX2, so it cannot isolate the cost of a tail.
+
+**In-place calls were not timed.** In both LLVM 22.1.3 replacements, the
+pointer checks send `dst == a` or `dst == b` to the scalar loop. The
+handwritten kernels can still use vectors for these exact aliases. The
+table gives no native in-place timing or estimate for other LLVM versions.
 
 **Repeatability.** A case is one job, type, length and destination offset.
 Only calls traced to AVX2 in both variants counted. A win or loss required
