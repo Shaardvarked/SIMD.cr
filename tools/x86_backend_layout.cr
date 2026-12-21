@@ -363,7 +363,7 @@ module X86Layout
 
   def self.tier_header(domain : String, folder : String) : String
     <<-TEXT
-    # x86-64 #{domain} kernels for the #{folder} tier, moved unchanged from
+    # x86-64 #{domain} kernels for the #{folder} tier, originally split from
     # backends/x86/#{domain}.cr by tools/x86_backend_layout.cr (see
     # docs/ARCHITECTURE.md, "Backend Directory Layout").
 

@@ -31,6 +31,10 @@ module SIMD::HalfFloatDetail
   private BINARY_OPS = {add: "+", sub: "-", mul: "*", div: "/"}
 
   macro define_binary_dispatch(format)
+    {% unless format == :fp16 || format == :bf16 %}
+      {% raise "define_binary_dispatch expects :fp16 or :bf16, got #{format}" %}
+    {% end %}
+
     {% for op in BINARY_OPS.keys %}
       def self.{{op.id}}(dst : Slice(UInt16), a : Slice(UInt16), b : Slice(UInt16), *, backend : SIMD::Backend = SIMD::Backend::Auto) : Nil
         validate_binary!(dst, a, b, backend)

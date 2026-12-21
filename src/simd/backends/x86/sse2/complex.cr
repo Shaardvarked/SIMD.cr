@@ -1,4 +1,4 @@
-# x86-64 complex kernels for the sse2 tier, moved unchanged from
+# x86-64 complex kernels for the sse2 tier, originally split from
 # backends/x86/complex.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::Complex

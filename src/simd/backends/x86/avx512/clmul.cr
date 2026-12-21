@@ -1,4 +1,4 @@
-# x86-64 clmul kernels for the avx512 tier, moved unchanged from
+# x86-64 clmul kernels for the avx512 tier, originally split from
 # backends/x86/clmul.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::CLMUL

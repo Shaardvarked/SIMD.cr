@@ -1,4 +1,4 @@
-# x86-64 json kernels for the avx2 tier, moved unchanged from
+# x86-64 json kernels for the avx2 tier, originally split from
 # backends/x86/json.cr by tools/x86_backend_layout.cr (see
 # docs/ARCHITECTURE.md, "Backend Directory Layout").
 module SIMD::X86::JSON
