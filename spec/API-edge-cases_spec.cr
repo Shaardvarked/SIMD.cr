@@ -246,6 +246,10 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.gather(valid_u32, valid_u32, neg_i32, backend: bk) }
         expect_raises(ArgumentError, /non-negative/) { SIMD.gather(neg_u32, valid_u32, neg_i32, backend: bk) }
         expect_raises(ArgumentError, /non-negative/) { SIMD.gather(Slice(UInt32).new(16), neg_u32, valid_i32, backend: bk) }
+        expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.scatter(valid_u32, neg_u32, valid_i32, backend: bk) }
+        expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.scatter(valid_u32, valid_u32, neg_i32, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.scatter(Slice(UInt32).new(16), neg_u32, neg_i32, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.scatter(neg_u32, valid_u32, valid_i32, backend: bk) }
       end
     end
   end

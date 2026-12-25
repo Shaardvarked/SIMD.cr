@@ -399,6 +399,54 @@ CPUs, at 0.71 and 0.75 of the time the loads took.
 The best SVE version checks with NEON and copies with `ld1w` gathers. It saved
 up to 2 ns below 64 indices and lost from 256. Checking with SVE too was slower.
 
+### Scatter, and why its writes are scalar
+
+`SIMD.scatter` checks every index, then writes in index order, so that the last
+of a repeated index stays. Timed on an Apple M5 Pro on 25 December 2026 in
+cycles per call, medians of 11 runs with nine samples each on the fast cores
+and seven with five on the slower ones. Indices are random and the destination
+is 4 KiB unless the row says otherwise. The columns are those of the gather
+table above, and the usual loop is `dst[indices[i]] = src[i]`.
+
+| Indices | Usual loop, fast | Best plain, fast | C, fast | `scatter`, fast | Usual loop, slower | Best plain, slower | C, slower | `scatter`, slower |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5.0 | 6.6 | 7.1 | 13.1 | 7.3 | 9.6 | 10.7 | 16.2 |
+| 4 | 12.1 | 9.1 | 9.2 | 9.4 | 12.2 | 12.9 | 12.0 | 12.8 |
+| 8 | 22.1 | 9.6 | 11.2 | 11.4 | 21.4 | 14.8 | 14.5 | 14.9 |
+| 16 | 39.3 | 13.1 | 15.1 | 15.1 | 39.7 | 19.0 | 19.4 | 20.5 |
+| 31 | 69.5 | 25.3 | 29.1 | 24.5 | 70.7 | 37.6 | 44.7 | 31.5 |
+| 1 to 31, mixed | 48.6 | 21.3 | 22.9 | 17.9 | 54.1 | 23.8 | 27.5 | 24.5 |
+| 64 | 154 | 46.8 | 40.5 | 44.3 | 156 | 60.5 | 56.7 | 59.4 |
+| 256 | 557 | 158 | 159 | 160 | 568 | 216 | 220 | 217 |
+| 1,000 | 2,055 | 712 | 712 | 678 | 2,099 | 904 | 916 | 881 |
+| 1,000 into 64 KiB | 2,055 | 711 | 711 | 678 | 2,181 | 1,810 | 1,835 | 1,629 |
+| 1,000 into 128 KiB | 2,066 | 1,222 | 1,233 | 1,113 | 2,780 | 2,685 | 2,732 | 2,592 |
+| 1,000 into 256 KiB | 2,170 | 2,168 | 2,199 | 2,113 | 3,015 | 2,720 | 2,747 | 2,680 |
+| 1,000 into 1 MiB | 2,186 | 2,240 | 2,235 | 2,275 | 3,174 | 2,988 | 3,031 | 2,956 |
+| 4,096 into 256 MiB, in short runs | 8,252 | 3,490 | 3,494 | 3,478 | 8,610 | 4,874 | 4,911 | 4,937 |
+
+**The writes set the pace.** Scatter needs one store per element, and AArch64
+code for it is already short: LLVM loads indices and values two at a time. With
+the NEON index check, six ways to copy took 668 to 682 cycles for 1,000
+elements on the fast cores: plain Crystal four or eight at a time, with and
+without an overlapped end, indices and values two to a general register, values
+in scalar vector registers, and lanes stored from full vectors. So `scatter`
+shares the index check with `gather` and copies in plain Crystal. The check adds
+up to 5% at 1,000 elements and up to 16% with mixed lengths.
+
+**Two values to a register** took 16% longer at 256 elements on the fast cores.
+On the slower ones it took 2% to 9% less from 64, and 14% less with sequential
+indices. Not used.
+
+**Inlining the copy** took 1 to 2 cycles off the public call from 4 to 16
+elements, which brought it level with the C there.
+
+**x86-64 has not been timed.** The AVX2 index check is the one `gather` uses. In
+the runs above, checking with it and copying in plain Crystal took 141 to 226 ns
+less per 1,000 elements than checking in plain Crystal, on six machines. Loading
+eight elements before writing them, as on AArch64, made LLVM spill six values to
+the stack each step, so x86-64 writes each element as it is read.
+
 ### Counting loops and the other `ld1` loops
 
 Ten more NEON loops loaded 64 bytes with four-register `ld1`. Changing them

@@ -1,5 +1,6 @@
-# Indexed reads. AVX2 has gather instructions, but they were slower than the
-# loads below on every AMD CPU timed (docs/history/BENCHMARKS.md).
+# Indexed reads and writes. AVX2 has gather instructions, but they were slower
+# than the loads below on every AMD CPU timed (docs/history/BENCHMARKS.md). It
+# has none for writes, so scatter only checks its indices here.
 module SIMD::X86::AVX2
   # Checks every index and then gathers. One outside `src` raises before the
   # first write. `dst` must be apart from both inputs, and there must be at
@@ -14,14 +15,32 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.gather_avx2(to : Pointer(UInt32), from : Pointer(UInt32), at : Pointer(Int32), count : Int32, size : Int32) : Nil
+    check_indices(at, count, size, "source")
+    copy_indexed(to, from, at, count.to_i64)
+    SIMD::X86.finish_win64_avx
+  end
+
+  # As `gather`, for writes: checks every index against `dst`, then copies.
+  @[AlwaysInline]
+  def self.scatter(dst : Slice(UInt32), src : Slice(UInt32), indices : Slice(Int32)) : Nil
+    scatter_avx2(dst.to_unsafe, src.to_unsafe, indices.to_unsafe, indices.size, dst.size)
+  end
+
+  @[TargetFeature("+avx2", cpu: "x86-64")]
+  def self.scatter_avx2(to : Pointer(UInt32), from : Pointer(UInt32), at : Pointer(Int32), count : Int32, size : Int32) : Nil
+    check_indices(at, count, size, "destination")
+    Scalar.scatter(Slice.new(to, size), Slice.new(from, count), Slice.new(at, count))
+    SIMD::X86.finish_win64_avx
+  end
+
+  # Raises unless every index is below `size`. There must be at least eight.
+  private macro check_indices(at, count, size, slice)
     # The largest index, read as unsigned. Two overlapped vectors cover up to
     # 16 indices and four up to 32. From 33 it takes four a step, and the last
     # four overlap the ones before.
-    max = 0_u32
-    n = count.to_i64
-    next_index = at
-    left = n
-    ending = at + n
+    %max = 0_u32
+    %at, %left = {{at}}, {{count}}.to_i64
+    %ending = %at + %left
     asm("vmovdqu ($1), %ymm0
          vmovdqu -32($3), %ymm1
          cmpq $$16, $2
@@ -62,12 +81,10 @@ module SIMD::X86::AVX2
          vpmaxud %xmm1, %xmm0, %xmm0
          vmovd %xmm0, ${0:k}
          vzeroupper"
-            : "=&r"(max), "=&r"(next_index), "=&r"(left)
-            : "r"(ending), "1"(next_index), "2"(left)
+            : "=&r"(%max), "=&r"(%at), "=&r"(%left)
+            : "r"(%ending), "1"(%at), "2"(%left)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
-    SIMD.reject_index(Slice.new(at, count), size) if max >= size.to_u32!
-    copy_indexed(to, from, at, n)
-    SIMD::X86.finish_win64_avx
+    SIMD.reject_index(Slice.new({{at}}, {{count}}), {{size}}, {{slice}}) if %max >= {{size}}.to_u32!
   end
 
   # Loads eight values into two vectors a step, so that two stores write them.

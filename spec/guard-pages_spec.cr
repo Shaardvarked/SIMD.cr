@@ -122,6 +122,9 @@ describe "guard-page boundary safety across lengths 0..130" do
           gathered.fill(1_u32)
           SIMD.gather(gathered, source, indices, backend: backend)
           n.times { |i| gathered[i].should eq((n - 1 - i).to_u32 &* 40_503) }
+          gathered.fill(1_u32)
+          SIMD.scatter(gathered, source, indices, backend: backend)
+          n.times { |i| gathered[i].should eq((n - 1 - i).to_u32 &* 40_503) }
         end
 
         src16 = Guard.slice_at(p1, n, at_end, Int16)

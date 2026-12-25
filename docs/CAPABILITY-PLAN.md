@@ -13,14 +13,12 @@ operations it already has before adding new ones.
 
 ## Next: indexed and masked access
 
-**03** (gather) is in the library with NEON and AVX2 kernels. Next build **04**
-(scatter), then **02** (masks). The
-[archived design](history/CAPABILITY-PLAN.md#memory-and-lane-order) has the test
-cases.
+**03** (gather) and **04** (scatter) are in the library. Next build **02**
+(masks). The [archived design](history/CAPABILITY-PLAN.md#memory-and-lane-order)
+has the test cases.
 
 | Proposed call | Shape | Effect, in increasing index order |
 | --- | --- | --- |
-| `SIMD.scatter(dst, src, indices)` | `src.size == indices.size` | Copy `src[i]` to `dst[indices[i]]`. The last input wins. |
 | `SIMD.masked_load(dst, src, mask: bits, fill: value)` | `dst.size == src.size` | Copy active elements and fill the others. |
 | `SIMD.masked_store(dst, src, mask: bits)` | `dst.size == src.size` | Copy active elements and keep the others. |
 | `SIMD.gather(dst, src, indices, mask: bits, fill: value)` | As for gather | Gather active elements and fill the others. |
@@ -44,7 +42,6 @@ cases.
 
 | ID | Capability | Value | Effort |
 | --- | --- | --- | --- |
-| 04 | Indexed writes | High | High |
 | 02 | Caller-controlled masked reads and writes | High | High |
 | 13 | Additional gather widths and index types | Substantial | Medium |
 | 05 | Caller-selected lane permutation | High | Medium |

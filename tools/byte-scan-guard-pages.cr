@@ -256,7 +256,7 @@ require "../spec/support/compiler-fixtures/uint16-graphs"
       end
     end
 
-    def self.verify_gather(backends : Array(SIMD::Backend)) : Nil
+    def self.verify_indexed(backends : Array(SIMD::Backend)) : Nil
       ((0..34).to_a + [63, 64, 65, 96, 97, 128, 129, 512]).each do |n|
         [:left, :right].each do |edge|
           with_slice(n * 4, edge) do |src_mem|
@@ -273,6 +273,9 @@ require "../spec/support/compiler-fixtures/uint16-graphs"
                   dst.fill(1_u32)
                   SIMD.gather(dst, src, indices, backend: backend)
                   check((0...n).all? { |i| dst[i] == src[n - 1 - i] }, "gather #{n} #{edge} #{backend}")
+                  dst.fill(1_u32)
+                  SIMD.scatter(dst, src, indices, backend: backend)
+                  check((0...n).all? { |i| dst[n - 1 - i] == src[i] }, "scatter #{n} #{edge} #{backend}")
                 end
               end
             end
@@ -1013,7 +1016,7 @@ require "../spec/support/compiler-fixtures/uint16-graphs"
       end
       verify_typed(backends)
       verify_extensions(backends)
-      verify_gather(backends)
+      verify_indexed(backends)
       verify_bitwise(backends)
       verify_float_bits(backends)
       verify_float_extrema(backends)

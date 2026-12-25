@@ -206,7 +206,7 @@ require "./probes/NEON-compiler/graphs"
       end
     end
 
-    def self.test_gather(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
+    def self.test_indexed(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
       mapped(n * 4, edge) do |raw_source|
         mapped(n * 4, edge) do |raw_indices|
           mapped(n * 4, edge) do |raw_dst|
@@ -219,6 +219,9 @@ require "./probes/NEON-compiler/graphs"
             end
             SIMD.gather(dst, source, indices, backend: backend)
             checked((0...n).all? { |i| dst[i] == source[n - 1 - i] }, "gather/#{n}/#{edge}/#{backend}")
+            dst.fill(1_u32)
+            SIMD.scatter(dst, source, indices, backend: backend)
+            checked((0...n).all? { |i| dst[n - 1 - i] == source[i] }, "scatter/#{n}/#{edge}/#{backend}")
           end
         end
       end
@@ -397,7 +400,7 @@ require "./probes/NEON-compiler/graphs"
             test_signed(n, edge, backend)
             test_manual_neon(n, edge, backend)
             test_byte_search_guards(n, edge, backend)
-            test_gather(n, edge, backend) if n * 4 <= SPACE
+            test_indexed(n, edge, backend) if n * 4 <= SPACE
           end
         end
       end
