@@ -20,7 +20,7 @@ Other CPUs will differ, so run the programs below before relying on a ratio.
 | `dot_u8_i8`, `dot_i8_i8` | **Use from 128 elements.** Below that a plain loop is up to 1.4 times as fast at multiples of 16 and up to 1.4 times as slow in between. |
 | `gemv_u8_i8_i32` | **Use from 24 columns.** |
 | `gather` | **Use from 4 indices** while the source fits in about 128 KiB or neighboring indices are close. From 16 indices a plain loop takes 2 to 4 times as long on the fast cores. With random indices into a larger source both wait for memory. On x86-64, see [below](#x86-64). |
-| `scatter` | **Use from 4 indices** while the destination fits in about 128 KiB or neighboring indices are close. From 16 indices a plain loop takes 2 to 4 times as long on the fast cores. With random indices into a larger destination both wait for memory. Not timed on x86-64. |
+| `scatter` | **Use from 4 indices** while the destination fits in about 128 KiB or neighboring indices are close. From 16 indices a plain loop takes 2 to 4 times as long on the fast cores. With random indices into a larger destination both wait for memory. On x86-64, see [below](#x86-64). |
 | `add`, `sub`, bitwise, `min`, `max` and similar | **No faster than a plain loop.** LLVM vectorizes that loop itself. Call them for the checks or for identical results on every CPU. |
 
 Several of these in a row are better as one [generated kernel](OPERATIONS.md).
@@ -145,6 +145,11 @@ since.
   indices into 64 MiB, the loop took about a quarter less time on Emerald and Granite Rapids.
   Measured on 25 December.
   [Log](history/BENCHMARKS.md#gather-on-x86-64-and-arm-servers)
+- **`scatter`** checks its indices with AVX2 from 8, and from there its method is level with or
+  faster than the usual loop on a 4 KiB destination. For 1,000 random indices it took 216 to
+  344 ns on Zen 3, Zen 5 and Ice Lake, where the loop took 492 to 938. On Ice Lake the loop won
+  from 64 KiB. That was a test kernel, without the argument checks. Measured on 25 December.
+  [Log](history/BENCHMARKS.md#scatter-on-x86-64-and-arm-servers)
 - **Plain loops** for `add` on UInt8 and Float32 matched the AVX2 kernels at longer
   lengths and lost on short calls. The kernels stay.
   [Log](history/BENCHMARKS.md#avx2-addition-through-the-public-api)
