@@ -13,7 +13,8 @@ Other CPUs will differ, so run the programs below before relying on a ratio.
 
 | Operation | Verdict on Apple silicon |
 | --- | --- |
-| Byte searches, counts and comparisons | **Use from 16 bytes.** Below that a plain loop or `memchr` is up to about 2 ns faster. |
+| Byte searches and counts | **Use from 16 bytes.** Below that a plain loop or `memchr` is up to about 2 ns faster. |
+| `first_mismatch`, `equal_bytes?` | **Use at any length.** From 4 bytes they match or beat a byte loop and `==`. Below that a byte loop is up to about 0.7 ns faster. |
 | `find_any_of` with a prepared `SIMD::Byte::Set` | **Use at any length** when the set is reused. It matches hand-written C from 4 bytes. |
 | `sum`, `dot_f32` and the other float reductions | **Use from about 32 elements.** LLVM does not vectorize a float reduction, so the gap grows with length. Only `sum` and `dot_f32` were timed here. |
 | `dot_u8_i8`, `dot_i8_i8` | **Use from 128 elements.** Below that a plain loop is up to 1.4 times as fast at multiples of 16 and up to 1.4 times as slow in between. |
@@ -89,9 +90,10 @@ core and larger sources.
 prepared-set searches against NEON C. A case counts as slower when SIMD.cr takes over 10%
 and 0.2 ns longer.
 
-On an M5 Pro none of the 117 cases counts, on its six fast cores or its twelve slower ones.
-Before the last change 22 did on the slower ones. A case at the limit can cross it in one run
-and not in the next.
+On an M5 Pro none of the 117 cases from 16 bytes up, or in a set or byte search, counts on its
+six fast cores or its twelve slower ones. Of the 18 comparisons under 16 bytes, 8 count on the
+fast cores, all of one fixed length and by up to 0.5 ns. With lengths mixed they are level. A
+case at the limit can cross it in one run and not in the next.
 
 Sets take about a quarter of the C's time at 15 bytes, and 0.89 of it at 8 KiB. [Why it matches
 C](WHY-IT-MATCHES-C.md) has the figures and the causes.

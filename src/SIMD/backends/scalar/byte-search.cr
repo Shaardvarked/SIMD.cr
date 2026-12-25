@@ -37,7 +37,58 @@ module SIMD::Scalar
     find_any_of_bitmap(haystack, bitmap.to_unsafe)
   end
 
+  # The bits that differ between two words `at` bytes into each input.
+  private macro word_difference(a, b, at, type)
+    (Unaligned.load(({{a}} + ({{at}})).as(Pointer({{type}})), {{type}}) ^ Unaligned.load(({{b}} + ({{at}})).as(Pointer({{type}})), {{type}}))
+  end
+
+  # `first_mismatch` for slices of one size under 16 bytes. Two words that can
+  # overlap cover the input. Every supported CPU is little-endian, so the
+  # lowest differing bit is in the first differing byte.
+  @[AlwaysInline]
+  def self.short_first_mismatch(left : Bytes, right : Bytes) : Int32?
+    a, b, n = left.to_unsafe, right.to_unsafe, left.size
+    if n >= 8
+      bits = word_difference(a, b, 0, UInt64)
+      return (bits.trailing_zeros_count >> 3).to_i32! unless bits == 0
+      bits = word_difference(a, b, n &- 8, UInt64)
+      return n &- 8 &+ (bits.trailing_zeros_count >> 3).to_i32! unless bits == 0
+    elsif n >= 4
+      # Bytes 4 to 7 of this word are the last four of the input.
+      bits = word_difference(a, b, 0, UInt32).to_u64! | word_difference(a, b, n &- 4, UInt32).to_u64!.unsafe_shl(32)
+      unless bits == 0
+        index = (bits.trailing_zeros_count >> 3).to_i32!
+        return index < 4 ? index : index &+ n &- 8
+      end
+    elsif n > 0
+      # The first, middle and last byte, which can be the same one, each at
+      # its own place in the word. A loop was slower when lengths vary.
+      middle, last = n >> 1, n &- 1
+      bits = (a[0] ^ b[0]).to_u32! |
+             (a[middle] ^ b[middle]).to_u32!.unsafe_shl(middle &* 8) |
+             (a[last] ^ b[last]).to_u32!.unsafe_shl(last &* 8)
+      return (bits.trailing_zeros_count >> 3).to_i32! unless bits == 0
+    end
+    nil
+  end
+
+  # As `short_first_mismatch`, without working out where the difference is.
+  @[AlwaysInline]
+  def self.short_equal_bytes?(left : Bytes, right : Bytes) : Bool
+    a, b, n = left.to_unsafe, right.to_unsafe, left.size
+    if n >= 8
+      (word_difference(a, b, 0, UInt64) | word_difference(a, b, n &- 8, UInt64)) == 0
+    elsif n >= 4
+      (word_difference(a, b, 0, UInt32) | word_difference(a, b, n &- 4, UInt32)) == 0
+    elsif n > 0
+      ((a[0] ^ b[0]) | (a[n >> 1] ^ b[n >> 1]) | (a[n &- 1] ^ b[n &- 1])) == 0
+    else
+      true
+    end
+  end
+
   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
+    return short_first_mismatch(left, right) if left.size < 16
     left.size.times do |i|
       return i if left[i] != right[i]
     end

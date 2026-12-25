@@ -105,12 +105,19 @@ module SIMD
 
   # Requires equal-length slices. Does not mutate either input.
   def self.first_mismatch(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Int32?
-    {% if flag?(:aarch64) %}
-      # `Auto`'s usual choice, tested first with one load.
-      if backend.auto? && left.size >= 16 && left.size == right.size && CPU.untraced_neon?
-        return ARM::NEON.first_mismatch(left, right)
-      end
-    {% end %}
+    # `Auto`'s usual choices, tested first. A negative size goes on to be rejected.
+    if backend.auto? && left.size == right.size
+      {% if flag?(:aarch64) %}
+        return ARM::NEON.first_mismatch(left, right) if left.size >= 16 && CPU.untraced_neon?
+      {% end %}
+      return Scalar.short_first_mismatch(left, right) if left.size.to_u32! < 16 && !CPU.trace?
+    end
+    dispatch_first_mismatch(left, right, backend)
+  end
+
+  # Out of line, so that LLVM still inlines `first_mismatch` into its callers.
+  @[NoInline]
+  private def self.dispatch_first_mismatch(left : Bytes, right : Bytes, backend : Backend) : Int32?
     # Length and backend checks here, as before; the selection follows the trace.
     CPU.resolve(backend, left.size, 16)
     raise ArgumentError.new("length mismatch") unless left.size == right.size
@@ -178,17 +185,25 @@ module SIMD
   # Length mismatch is false, unlike first_mismatch which requires equal sizes.
   # Validate explicit ISA selections even for unequal lengths.
   def self.equal_bytes?(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Bool
-    {% if flag?(:aarch64) %}
-      # As `first_mismatch`, without working out where the difference is.
-      if backend.auto? && left.size >= 16 && left.size == right.size && CPU.untraced_neon?
-        return ARM::NEON.equal_bytes?(left, right)
-      end
-    {% end %}
+    # As `first_mismatch`, without working out where the difference is.
+    if backend.auto? && left.size == right.size
+      {% if flag?(:aarch64) %}
+        return ARM::NEON.equal_bytes?(left, right) if left.size >= 16 && CPU.untraced_neon?
+      {% else %}
+        return dispatch_first_mismatch(left, right, backend).nil? if left.size >= 16
+      {% end %}
+      return Scalar.short_equal_bytes?(left, right) if left.size.to_u32! < 16 && !CPU.trace?
+    end
+    dispatch_equal_bytes?(left, right, backend)
+  end
+
+  @[NoInline]
+  private def self.dispatch_equal_bytes?(left : Bytes, right : Bytes, backend : Backend) : Bool
     CPU.validate!(backend)
     raise ArgumentError.new("SIMD length must be non-negative (got #{left.size})") if left.size < 0
     raise ArgumentError.new("SIMD length must be non-negative (got #{right.size})") if right.size < 0
     return false unless left.size == right.size
-    first_mismatch(left, right, backend: backend).nil?
+    dispatch_first_mismatch(left, right, backend).nil?
   end
 
   # Compares `left` and `right` for exact byte-wise equality over their raw

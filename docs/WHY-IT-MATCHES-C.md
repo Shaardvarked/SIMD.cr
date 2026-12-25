@@ -33,9 +33,13 @@ The C is in [`tools/versus-C`](../tools/versus-C/). It uses NEON intrinsics and 
 | First difference, 96 bytes | 2.89 | 2.24 | 0.75 | Overlapping vectors, and no function call |
 | First difference, 3,200 bytes | 32.8 | 32.9 | 1.00 | Same work on both sides |
 | 60 rows of 3,200 bytes | 47.4 | 47.2 | 1.00 | Limited by memory |
+| First difference, 1 to 15 bytes, mixed | 1.49 | 1.47 | 0.99 | [Two overlapping words](#1-short-inputs-take-one-vector) on both sides |
+| Equality, 1 to 15 bytes, mixed | 1.41 | 1.40 | 0.99 | The same |
 
-None of the 117 cases counts as slower, on either kind of core of the M5 Pro. A case counts
-when SIMD.cr takes over 10% and 0.2 ns longer.
+None of the 117 cases from 16 bytes up, or in a set or byte search, counts as slower on either
+kind of core of the M5 Pro. A case counts when SIMD.cr takes over 10% and 0.2 ns longer. The
+18 comparisons under 16 bytes came later, on 25 December, against C that already has our
+method. [Some of those are slower](#where-simdcr-is-still-slower).
 
 ## How the causes were separated
 
@@ -72,6 +76,10 @@ does the same with two 4-byte loads. `find_byte` works this way too.
 SIMD.cr had the same byte loop before and still lost to the C, probably because it had more
 dispatch code in front of it. This is the largest gain on this page.
 
+`first_mismatch` and `equal_bytes?` use ordinary 8- and 4-byte words in place of a vector, on
+every CPU. One XOR shows which bits differ, and the lowest of them is in the first differing
+byte. Comparing 15 equal bytes went from 5.2 ns to 1.0.
+
 ### 2. Leftover bytes take one overlapping vector
 
 A 24-byte input is one full vector and 8 bytes over. The C handles those 8 one by one. SIMD.cr
@@ -107,6 +115,11 @@ That is most of its lead when comparing up to 96 bytes. On long inputs it does n
 
 Inlining can also hurt. The full `find_any_of` dispatcher was once inlined as well and slowed
 its callers. Now only the usual NEON path is inlined, and the rest is a separate function.
+
+**Code added for one length can slow every other length.** The first version of the short
+comparison made `first_mismatch` too large for LLVM to inline, and rows of 16 bytes and more
+took up to 3 cycles longer. `equal_bytes?` had been too large all along. Moving the rarely used
+dispatch into its own function fixed the first and took 1 to 2.5 cycles off the second.
 
 ### 6. Few instructions around the loop
 
@@ -164,8 +177,12 @@ against 32.9 at 3,200 bytes. For searches that read one input it made no differe
 
 ## Where SIMD.cr is still slower
 
-Never by more than about a nanosecond, and only against stronger C than the one above:
+Never by more than about a nanosecond:
 
+- **Comparing inputs of one fixed length under 16 bytes.** The C takes 0.7 to 1.2 ns and SIMD.cr
+  up to 0.5 ns more, or 1 to 4 cycles on the slower cores. SIMD.cr also checks that both
+  lengths are equal and not negative, and that tracing is off. When lengths vary the two are
+  level on the fast cores, and SIMD.cr is about a cycle behind on the slower ones.
 - **C that has every method** (`IDEAS=5`) wins at a set of one member and 160 bytes, 3.5 ns
   against 4.5. SIMD.cr takes the full dispatcher there to reach `find_byte`. Using the tables
   for longer inputs instead was slower on both kinds of core.
@@ -189,8 +206,10 @@ dispatch path.
 3. Compile the same loop as C and read what Clang writes. That would have found the `ld1`.
 4. Move the method into the C before crediting the assembly.
 5. Time the public call from more than one place in a program, because inlining changes it.
-6. Count instructions as well as time. Fast cores hide waste that slower ones pay for.
-7. Read what LLVM does with the result of the `asm`, not only the `asm`.
+6. After adding a path for one length, time the others again, and check that the public method
+   is still inlined.
+7. Count instructions as well as time. Fast cores hide waste that slower ones pay for.
+8. Read what LLVM does with the result of the `asm`, not only the `asm`.
 
 ## Run it again
 
@@ -203,7 +222,7 @@ BACKGROUND=1 tools/benchmark-versus-C.sh 7      # the slower cores
 CYCLES=1 tools/benchmark-versus-C.sh 7          # cycles and instructions, both kinds of core
 ```
 
-`ROWS_C` and `SEARCH_C` name other C files to compare with. The gap was first measured against
+`ROWS_C`, `SEARCH_C` and `SHORT_C` name other C files to compare with. The gap was first measured against
 C kept outside this repository, which uses the same methods as `IDEAS=0`.
 
 The times here are medians of five to nine runs, and the cycles of seven. The

@@ -1,10 +1,10 @@
 require "../src/SIMD"
 
 # Compares SIMD.cr with hand-written NEON C for the same work: comparing rows
-# of 16-byte blocks, and byte and byte-set search. SIMD.cr should not be
-# slower. docs/WHY-IT-MATCHES-C.md explains the results.
+# of 16-byte blocks or inputs under 16 bytes, and byte and byte-set search.
+# SIMD.cr should not be slower. docs/WHY-IT-MATCHES-C.md explains the results.
 #
-# Run it with tools/benchmark-versus-C.sh, which compiles the two C files.
+# Run it with tools/benchmark-versus-C.sh, which compiles the C files.
 # This program prints one line per case, name, C ns and SIMD.cr ns, or with
 # `summary FILE...` the medians over several such runs. Both sides run in
 # this process, sample by sample, and must agree before being timed.
@@ -15,6 +15,8 @@ lib DirectC
   fun c_first_block(a : UInt8*, b : UInt8*, blocks : Int32) : Int32
   fun c_any_change(a : UInt8*, b : UInt8*, blocks : Int32) : Int32
   fun c_fill_blocks(buffer : UInt8*, block : UInt8*, blocks : Int32) : Void
+  fun c_short_first(a : UInt8*, b : UInt8*, size : Int64) : Int64
+  fun c_short_equal(a : UInt8*, b : UInt8*, size : Int64) : Int32
   fun c_find_byte(input : UInt8*, size : Int64, needle : UInt8) : Int64
   fun c_find_in_set(input : UInt8*, size : Int64, set : UInt8*) : Int64
 end
@@ -86,6 +88,7 @@ end
 
 record Rows, previous : Pointer(UInt8), current : Pointer(UInt8), width : Int32, count : Int32
 alias Work = Array(Bytes)
+alias Pairs = Array({Bytes, Bytes})
 
 # SIMD.cr's side of each comparison. LLVM inlines these into the timed loop,
 # which it cannot do with C. `-Dcalled` keeps them out of line for comparison.
@@ -104,6 +107,14 @@ end
 
 library def any_change(a : Pointer(UInt8), b : Pointer(UInt8), bytes : Int32) : Int32
   SIMD.equal_bytes?(Slice.new(a, bytes), Slice.new(b, bytes)) ? 0 : 1
+end
+
+library def short_first(a : Bytes, b : Bytes) : Int64
+  (SIMD.first_mismatch(a, b) || -1).to_i64
+end
+
+library def short_equal(a : Bytes, b : Bytes) : Int32
+  SIMD.equal_bytes?(a, b) ? 1 : 0
 end
 
 library def find_byte(input : Bytes, needle : UInt8) : Int64
@@ -136,6 +147,20 @@ rows_loop(:first_c) { DirectC.c_first_block(a, b, blocks) }
 rows_loop(:first_simd) { first_block(a, b, bytes) }
 rows_loop(:changed_c) { DirectC.c_any_change(a, b, blocks) }
 rows_loop(:changed_simd) { any_change(a, b, bytes) }
+
+macro pairs_loop(name, &call)
+  @[NoInline]
+  def {{name.id}}(pairs : Pairs, repeats : Int32) : Int64
+    total = 0_i64
+    repeats.times { pairs.each { |(a, b)| total = total &* 31 &+ ({{call.body}}) } }
+    total
+  end
+end
+
+pairs_loop(:short_first_c) { DirectC.c_short_first(a, b, a.size.to_i64) }
+pairs_loop(:short_first_simd) { short_first(a, b) }
+pairs_loop(:short_equal_c) { DirectC.c_short_equal(a, b, a.size.to_i64) }
+pairs_loop(:short_equal_simd) { short_equal(a, b) }
 
 # Counts every match in every input by searching again after each one.
 macro search_loop(name, needle_type, &call)
@@ -265,6 +290,21 @@ compare_rows.call("80 blocks, change at 0", rows(80, 4) { 0 })
 compare_rows.call("80 blocks, change at 40", rows(80, 4) { 40 })
 compare_rows.call("80 blocks, change anywhere", rows(80, 256) { random.rand(80) })
 compare_rows.call("200 blocks x 60, 1 in 10 changed", rows(200, 60) { |y| y % 10 == 3 ? random.rand(200) : nil })
+
+# 1,024 pairs, so that the CPU cannot learn random lengths by heart.
+compare_pairs = ->(name : String, differ : Bool, size : -> Int32) do
+  pairs = Array.new(1024) do
+    a = Bytes.new(size.call) { random.rand(256).to_u8! }
+    b = a.dup
+    b[random.rand(b.size)] ^= 0x20 if differ
+    {a, b}
+  end
+  compare("first difference #{name}", 1024, ->(n : Int32) { short_first_c(pairs, n) }, ->(n : Int32) { short_first_simd(pairs, n) })
+  compare("equality #{name}", 1024, ->(n : Int32) { short_equal_c(pairs, n) }, ->(n : Int32) { short_equal_simd(pairs, n) })
+end
+{1, 2, 3, 4, 8, 12, 15}.each { |size| compare_pairs.call("#{size} B, equal", false, -> { size }) }
+compare_pairs.call("1-15 B, equal", false, -> { 1 + random.rand(15) })
+compare_pairs.call("1-15 B, one byte off", true, -> { 1 + random.rand(15) })
 
 {1, 4, 10, 80, 200, 2000}.each do |blocks|
   buffer = Pointer(Block).malloc(blocks)

@@ -99,6 +99,17 @@ describe "guard-page boundary safety across lengths 0..130" do
           lookup.should eq(expected_lookup)
         end
 
+        copy = Guard.slice_at(p2, n, at_end, UInt8)
+        backends.each do |backend|
+          copy.copy_from(hay)
+          SIMD.first_mismatch(hay, copy, backend: backend).should be_nil
+          SIMD.equal_bytes?(hay, copy, backend: backend).should be_true
+          next if n == 0
+          copy[n - 1] ^= 1
+          SIMD.first_mismatch(hay, copy, backend: backend).should eq(n - 1)
+          SIMD.equal_bytes?(hay, copy, backend: backend).should be_false
+        end
+
         # The first and last elements of the source touch its guard pages too.
         source = Guard.slice_at(p1, n, at_end, UInt32)
         indices = Guard.slice_at(p2, n, at_end, Int32)

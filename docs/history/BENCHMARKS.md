@@ -232,6 +232,47 @@ position without branches, took 47.6 cycles per match in text against 38.7 on
 the fast cores. Keeping the tables for sets of one above 128 bytes was slower
 from 192 bytes on the fast cores and from 129 on the slower ones.
 
+### Comparisons under 16 bytes
+
+`first_mismatch` and `equal_bytes?` compared inputs under 16 bytes one byte at
+a time. `Auto` now does it in general registers, on every CPU: 8 to 15 bytes
+as two 8-byte words, 4 to 7 as two 4-byte words, and 1 to 3 as the first,
+middle and last byte. The C in `tools/versus-C/short.c` does the same, with a
+byte loop below 4. Timed on 25 December 2026, loop around the call included.
+Times are medians of seven alternating runs, cycles of three.
+
+| Equal inputs unless noted | C, ns | Before, ns | After, ns | Slower cores, cycles: C | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `first_mismatch`, 1 byte | 0.94 | 1.18 | 1.41 | 5.9 | 7.5 | 9.9 |
+| `first_mismatch`, 4 bytes | 0.94 | 1.89 | 1.17 | 6.2 | 10.1 | 8.1 |
+| `first_mismatch`, 8 bytes | 0.74 | 3.03 | 1.04 | 6.9 | 15.8 | 8.5 |
+| `first_mismatch`, 15 bytes | 0.75 | 5.16 | 1.04 | 6.8 | 24.0 | 7.5 |
+| `first_mismatch`, 1 to 15, mixed | 1.49 | 3.82 | 1.47 | 7.9 | 22.2 | 8.8 |
+| The same, one byte differs | 1.70 | 2.74 | 1.67 | 8.5 | 12.9 | 9.5 |
+| `equal_bytes?`, 1 byte | 0.94 | 1.86 | 1.19 | 6.8 | 10.1 | 8.9 |
+| `equal_bytes?`, 4 bytes | 0.73 | 3.07 | 1.17 | 5.9 | 15.7 | 7.6 |
+| `equal_bytes?`, 8 bytes | 0.94 | 5.12 | 1.04 | 6.3 | 24.4 | 8.5 |
+| `equal_bytes?`, 15 bytes | 0.94 | 9.00 | 1.03 | 5.9 | 41.4 | 7.4 |
+| `equal_bytes?`, 1 to 15, mixed | 1.41 | 5.89 | 1.40 | 8.2 | 29.8 | 8.1 |
+| The same, one byte differs | 1.37 | 4.05 | 1.46 | 8.0 | 20.3 | 8.5 |
+
+In a separate test on the fast cores, equal inputs of 1 to 15 bytes took 6.5
+cycles with this method, 12.3 with Crystal's `==`, 13.3 with a byte loop in C
+and 13.9 with `memcmp`. At one byte the C loop took 3.2 cycles.
+
+**The first version slowed longer inputs.** It made `first_mismatch` too large
+for LLVM to inline, and rows of 16 bytes to 1,280 took up to 3 cycles longer
+on the fast cores. With the general dispatch in a function of its own the
+public method is inlined again. `equal_bytes?` had not been inlined before
+either. Its equal rows of 16 to 320 bytes now take 1 to 2.5 cycles less.
+
+**Tried and dropped.** For 1 to 3 bytes, a byte loop took 15.0 cycles when the
+length varied, against 6.2. One byte or two overlapping pairs took 7.0. Keeping
+the short comparison in its own function cost 0.5 to 3 cycles per call.
+
+x86-64 runs the same code. Its specs passed under Rosetta, and it has not been
+timed.
+
 ### Gather, before and after writing a kernel
 
 `SIMD.gather` checks every index before it writes, so it makes two passes.

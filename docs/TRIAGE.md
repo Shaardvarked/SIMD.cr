@@ -6,7 +6,8 @@
 ## State
 
 - `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches run as fast as
-  hand-written NEON on both kinds of core of an Apple M5 Pro. [Why](WHY-IT-MATCHES-C.md)
+  hand-written NEON on both kinds of core of an Apple M5 Pro. The exception is comparing inputs
+  of one fixed length under 16 bytes, by up to 0.5 ns. [Why](WHY-IT-MATCHES-C.md)
 - The last hosted CI run was on `b5abd5a`. All 19 jobs that started passed, including AVX-512,
   Windows on x64 and Arm, and SVE. The four macOS jobs never started, because GitHub had no free
   machine. The Arm ones did not start on the four pushes before it either. Their checks pass on an
@@ -17,9 +18,7 @@
 
 1. Take the next operations from the [capability plan](CAPABILITY-PLAN.md#next-indexed-and-masked-access):
    scatter, then masked access.
-2. Compare inputs under 16 bytes as one vector in `first_mismatch` and `equal_bytes?`, as
-   `find_byte` does. They still go byte by byte.
-3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
 ## Waiting on the owner

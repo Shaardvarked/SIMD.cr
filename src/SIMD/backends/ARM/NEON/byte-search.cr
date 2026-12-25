@@ -40,7 +40,7 @@ module SIMD::ARM::NEON
 
   # Slices of equal size.
   def self.equal_bytes?(left : Bytes, right : Bytes) : Bool
-    return Scalar.first_mismatch(left, right).nil? if left.size < WIDTH
+    return Scalar.short_equal_bytes?(left, right) if left.size < WIDTH
 
     first_difference(left, right)[1] == 0_u64
   end

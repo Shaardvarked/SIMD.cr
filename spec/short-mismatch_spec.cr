@@ -5,6 +5,40 @@ require "./spec-helper"
 # Explicit AVX512 runs the AVX-512 kernel, one block loaded under a mask below
 # 64 bytes.
 describe "short first_mismatch" do
+  # Under 16 bytes the inputs are compared as words that overlap. Two
+  # differences at once show that the first is found from either word.
+  it "finds the first of any two differences under 16 bytes" do
+    backends = [SIMD::Backend::Auto] + explicit_backends
+    (0..15).each do |n|
+      {0, 1, 3, 7}.each do |offset|
+        left_raw = Bytes.new(n + 40) { |i| (i &* 37 &+ n).to_u8! }
+        left = left_raw[offset, n]
+        # The bytes around the two inputs differ everywhere.
+        right_raw = Bytes.new(n + 40) { |i| ~left_raw[i] }
+        right = right_raw[offset + 1, n]
+        right.copy_from(left)
+        backends.each do |backend|
+          SIMD.first_mismatch(left, right, backend: backend).should be_nil
+          SIMD.equal_bytes?(left, right, backend: backend).should be_true
+        end
+        n.times do |first|
+          (first...n).each do |second|
+            { {0x01_u8, 0x80_u8}, {0x80_u8, 0x01_u8}, {0xff_u8, 0xff_u8} }.each do |one, two|
+              right.copy_from(left)
+              right[second] ^= two
+              right[first] = left[first] ^ one
+              backends.each do |backend|
+                got = SIMD.first_mismatch(left, right, backend: backend)
+                fail "#{backend} n=#{n} first=#{first} second=#{second}: got #{got.inspect}" unless got == first
+                fail "#{backend} n=#{n} first=#{first} second=#{second}: equal" if SIMD.equal_bytes?(left, right, backend: backend)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
   {% if flag?(:x86_64) %}
     it "matches scalar across 32..63 lengths and unaligned offsets" do
       (32..63).each do |n|

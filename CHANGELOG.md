@@ -81,6 +81,10 @@ Homebrew's. x86-64 has no such floor.
   at the lengths tested, on its fast and its slower cores. A prepared set of
   one or two bytes takes up to 1 ns longer than before on inputs over 128
   bytes.
+- `first_mismatch` and `equal_bytes?` compare inputs under 16 bytes as one or
+  two words in place of byte by byte. On the M5 Pro, 15 equal bytes take 1 ns,
+  down from 5 and 9. `first_mismatch` takes about 0.2 ns longer at one byte.
+  x86-64 uses this too and has not been timed.
 - On NEON, `find_byte` searches 4 to 15 bytes as one vector and takes a third
   to a half of its old time. `find_any2`, `find_any3`, `find_byte_range` and
   `find_byte_class` are faster on text with many matches.
