@@ -24,6 +24,7 @@ require "./SIMD/backends/scalar/byte-search"
   require "./SIMD/backends/ARM/NEON/byte-search"
   require "./SIMD/backends/ARM/NEON/numeric"
   require "./SIMD/backends/ARM/NEON/packed-masks"
+  require "./SIMD/backends/ARM/NEON/indexed-access"
   require "./SIMD/backends/ARM/SVE/byte-search"
 {% end %}
 
@@ -434,6 +435,7 @@ require "./SIMD/operations/byte-search"
 require "./SIMD/operations/shift-reduce"
 
 require "./SIMD/operations/lookup"
+require "./SIMD/operations/indexed-access"
 require "./SIMD/operations/packed-integer"
 require "./SIMD/operations/logical"
 require "./SIMD/operations/predicates"

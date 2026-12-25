@@ -232,6 +232,57 @@ position without branches, took 47.6 cycles per match in text against 38.7 on
 the fast cores. Keeping the tables for sets of one above 128 bytes was slower
 from 192 bytes on the fast cores and from 129 on the slower ones.
 
+### Gather, before and after writing a kernel
+
+`SIMD.gather` checks every index before it writes, so it makes two passes.
+NEON has no gather instruction. Four versions were timed on 25 December 2026,
+in cycles per call, medians of five runs with nine samples each. Indices are
+random and the source is 4 KiB unless the row says otherwise.
+
+- **Usual loop:** `dst[i] = src[indices[i]]`. It checks as it goes, so it can
+  fail half done.
+- **Best plain:** Crystal that finds the largest index, then copies eight
+  elements a step from fixed offsets. No argument checks.
+- **C:** the same two passes with `restrict`, from `clang -O3`. No argument
+  checks.
+- **`gather`:** the public call with its length, overlap and write checks.
+
+| Indices | Usual loop, fast | Best plain, fast | C, fast | `gather`, fast | Usual loop, slower | Best plain, slower | C, slower | `gather`, slower |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 4.4 | 6.1 | 7.1 | 14.1 | 7.5 | 10.3 | 10.7 | 20.2 |
+| 4 | 11.6 | 10.1 | 10.1 | 11.6 | 12.2 | 15.6 | 11.6 | 16.0 |
+| 8 | 22.0 | 9.1 | 11.1 | 11.1 | 19.2 | 12.7 | 13.9 | 16.0 |
+| 16 | 38.8 | 13.2 | 15.1 | 14.9 | 39.3 | 19.0 | 19.5 | 21.4 |
+| 31 | 68.6 | 26.2 | 28.5 | 21.9 | 70.0 | 39.8 | 44.0 | 31.8 |
+| 1 to 31, mixed | 49.3 | 21.3 | 22.7 | 17.6 | 57.4 | 26.4 | 26.2 | 24.8 |
+| 64 | 149 | 47.8 | 48.8 | 40.3 | 157 | 64.8 | 66.1 | 56.6 |
+| 256 | 551 | 175 | 172 | 140 | 565 | 244 | 250 | 215 |
+| 1,000 | 2,048 | 680 | 676 | 554 | 2,105 | 979 | 1,008 | 843 |
+| 1,000 from 64 KiB | 2,050 | 720 | 718 | 557 | 2,239 | 1,414 | 1,424 | 1,221 |
+| 1,000 from 128 KiB | 2,059 | 850 | 853 | 719 | 2,461 | 2,026 | 2,037 | 1,942 |
+| 1,000 from 256 KiB | 2,061 | 1,451 | 1,409 | 1,489 | 2,429 | 2,098 | 2,106 | 2,048 |
+| 1,000 from 1 MiB | 2,066 | 1,978 | 1,981 | 2,033 | 2,544 | 2,336 | 2,325 | 2,362 |
+| 4,096 from 256 MiB, in short runs | 7,721 | 3,390 | 3,377 | 2,897 | 9,342 | 6,550 | 6,670 | 6,074 |
+
+**How the plain loop is written matters more than SIMD.** Indexing with a
+counter took 5.6 instructions per element, and unrolling that by hand still
+took 5.3. Stepping the pointers took 3.6 and ran level with C. These counts
+include the index check.
+
+**What NEON adds.** The index check takes 0.10 cycles per index against 0.11
+for the loop LLVM vectorizes, and 5 against 9 cycles at 24 indices, where
+overlapped vectors replace a scalar tail. The copy stores 32 bytes at once
+where plain code stores 8 at a time.
+
+**Where it stops helping.** From a 256 KiB source with random indices all of
+them wait for memory, and `gather` is level or up to 6% slower.
+
+**Tried and dropped.** At 1,000 indices, storing pairs from general registers
+took 15% longer on the fast cores and 8% on the slower ones. Loading each value
+into its own vector was level. Testing each block for neighboring indices, to
+copy them as whole vectors, took 22% off fully sequential indices and added 27%
+to random ones, against the same copy without the test.
+
 ### Counting loops and the other `ld1` loops
 
 Ten more NEON loops loaded 64 bytes with four-register `ld1`. Changing them

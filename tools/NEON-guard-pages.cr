@@ -206,6 +206,24 @@ require "./probes/NEON-compiler/graphs"
       end
     end
 
+    def self.test_gather(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
+      mapped(n * 4, edge) do |raw_source|
+        mapped(n * 4, edge) do |raw_indices|
+          mapped(n * 4, edge) do |raw_dst|
+            source = Slice(UInt32).new(raw_source.to_unsafe.as(Pointer(UInt32)), n)
+            indices = Slice(Int32).new(raw_indices.to_unsafe.as(Pointer(Int32)), n)
+            dst = Slice(UInt32).new(raw_dst.to_unsafe.as(Pointer(UInt32)), n)
+            n.times do |i|
+              source[i] = i.to_u32 &* 40_503
+              indices[i] = n - 1 - i
+            end
+            SIMD.gather(dst, source, indices, backend: backend)
+            checked((0...n).all? { |i| dst[i] == source[n - 1 - i] }, "gather/#{n}/#{edge}/#{backend}")
+          end
+        end
+      end
+    end
+
     # One, three, six and 26 prepared bytes: under 16 bytes `Auto` loads eight
     # or four bytes from each end, then the exact and verified nibble kernels run.
     SETS = {Bytes[0x9A], Bytes[0x5A, 0x6B, 0x9A], Bytes[0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC], Bytes.new(26) { |i| (0x90 + i).to_u8 }}.map { |bytes| SIMD::Byte::Set.new(bytes) }
@@ -379,6 +397,7 @@ require "./probes/NEON-compiler/graphs"
             test_signed(n, edge, backend)
             test_manual_neon(n, edge, backend)
             test_byte_search_guards(n, edge, backend)
+            test_gather(n, edge, backend) if n * 4 <= SPACE
           end
         end
       end

@@ -1,25 +1,28 @@
 # Current work and checks
 
-**Updated 24 December 2026.** Finished items leave this page and are recorded in the
+**Updated 25 December 2026.** Finished items leave this page and are recorded in the
 [changelog](../CHANGELOG.md).
 
 ## State
 
 - `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches run as fast as
   hand-written NEON on both kinds of core of an Apple M5 Pro. [Why](WHY-IT-MATCHES-C.md)
-- The last hosted CI run was on `62e1e28`. 21 of its 23 jobs passed, including AVX-512, Windows
-  on x64 and Arm, and SVE. The two macOS Arm jobs never started, because GitHub had no free
-  machine. Their checks pass on an Apple M5 Pro. The shared NEON search (`first_match`) and the
-  exact tables for larger sets came after that run.
+- The last hosted CI run was on `92a5891`. All 19 jobs that started passed, including AVX-512,
+  Windows on x64 and Arm, and SVE. The four macOS jobs never started, because GitHub had no free
+  machine. The Arm ones did not start on the two pushes before it either. Their checks pass on an
+  Apple M5 Pro.
+- `gather` came after that run. It has a NEON kernel, and x86-64 runs plain Crystal.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
 ## Next
 
-1. Take the next operations from the [capability plan](CAPABILITY-PLAN.md#next-indexed-and-masked-access):
-   gather, scatter, then masked access.
-2. Compare inputs under 16 bytes as one vector in `first_mismatch` and `equal_bytes?`, as
+1. Time `gather` on x86-64 and on Arm servers with `tools/benchmark-gather.cr`, next to AVX2,
+   AVX-512 and SVE gather instructions. Add a kernel only where it wins.
+2. Take the next operations from the [capability plan](CAPABILITY-PLAN.md#next-indexed-and-masked-access):
+   scatter, then masked access.
+3. Compare inputs under 16 bytes as one vector in `first_mismatch` and `equal_bytes?`, as
    `find_byte` does. They still go byte by byte.
-3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+4. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
 ## Waiting on the owner

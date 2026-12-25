@@ -33,6 +33,7 @@ ssse3-sse41-integer spec/SSSE3-SSE4.1-integer_spec.cr
 
 version spec/version_spec.cr
 lookup spec/lookup_spec.cr
+indexed-access spec/indexed-access_spec.cr
 packed-multiply spec/packed-multiply_spec.cr
 narrow spec/narrow_spec.cr
 

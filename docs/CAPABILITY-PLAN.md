@@ -13,13 +13,14 @@ operations it already has before adding new ones.
 
 ## Next: indexed and masked access
 
-Build **03** (gather), then **04** (scatter), then **02** (masks). The
+**03** (gather) is in the library with a NEON kernel. x86-64 and SVE have gather
+instructions, which still need timing on such machines. Next build **04** (scatter),
+then **02** (masks). The
 [archived design](history/CAPABILITY-PLAN.md#memory-and-lane-order) has the test
 cases.
 
 | Proposed call | Shape | Effect, in increasing index order |
 | --- | --- | --- |
-| `SIMD.gather(dst, src, indices)` | `dst.size == indices.size` | Copy `src[indices[i]]` to `dst[i]`. |
 | `SIMD.scatter(dst, src, indices)` | `src.size == indices.size` | Copy `src[i]` to `dst[indices[i]]`. The last input wins. |
 | `SIMD.masked_load(dst, src, mask: bits, fill: value)` | `dst.size == src.size` | Copy active elements and fill the others. |
 | `SIMD.masked_store(dst, src, mask: bits)` | `dst.size == src.size` | Copy active elements and keep the others. |
@@ -44,7 +45,7 @@ cases.
 
 | ID | Capability | Value | Effort |
 | --- | --- | --- | --- |
-| 03 | Checked indexed reads | High | Medium |
+| 03 | Checked indexed reads: x86-64 and SVE kernels | High | Medium |
 | 04 | Indexed writes | High | High |
 | 02 | Caller-controlled masked reads and writes | High | High |
 | 13 | Additional gather widths and index types | Substantial | Medium |

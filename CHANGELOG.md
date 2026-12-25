@@ -50,6 +50,8 @@ Homebrew's. x86-64 has no such floor.
 ### Added
 
 - `SIMD.sum` for `Float32` and `Float64`, with the same bits on every backend.
+- `SIMD.gather`, which copies `src[indices[i]]` to `dst[i]` for `UInt32` after
+  checking every index. It has a NEON kernel; x86-64 runs plain Crystal.
 - `SIMD.last_mismatch`, the last byte that differs between two inputs.
 - `SIMD::Byte::Set`, which prepares needles once for repeated `find_any_of` calls.
 - Float32 graphs can read and write FP16 and BF16 slices, and can load and

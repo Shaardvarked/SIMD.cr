@@ -222,6 +222,8 @@ private PRECEDENCE_ROWS = [
   precedence_row("bit_andnot", LENGTH) { |b| SIMD.bit_andnot(Slice(UInt32).new(4), Slice(UInt32).new(4), Slice(UInt32).new(3), backend: b) },
   # --- operations/lookup.cr ---
   precedence_row("lookup16_zero", /lookup table must contain exactly 16 bytes/) { |b| SIMD.lookup16_zero(Bytes.new(4), Bytes.new(15), Bytes.new(4), backend: b) },
+  # --- operations/indexed-access.cr ---
+  precedence_row("gather", LENGTH) { |b| SIMD.gather(Slice(UInt32).new(4), Slice(UInt32).new(4), Slice(Int32).new(3), backend: b) },
   # --- operations/numeric.cr ---
   precedence_row("abs_wrapping", LENGTH) { |b| SIMD.abs_wrapping(Slice(Int16).new(4), Slice(Int16).new(3), backend: b) },
   # extended_minmax_public is instantiated for Int32 and UInt32 (min and max).

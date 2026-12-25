@@ -240,6 +240,12 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.lookup16_zero(valid_u8, valid_table, neg_u8, backend: bk) }
         expect_raises(ArgumentError, /lookup table must contain exactly 16 bytes/) { SIMD.lookup16_zero(valid_u8, neg_u8, valid_u8, backend: bk) }
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.lookup16_zero(neg_u8, valid_table, neg_u8, backend: bk) }
+
+        # 8. Indexed access (src/SIMD/operations/indexed-access.cr)
+        expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.gather(neg_u32, valid_u32, valid_i32, backend: bk) }
+        expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.gather(valid_u32, valid_u32, neg_i32, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.gather(neg_u32, valid_u32, neg_i32, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.gather(Slice(UInt32).new(16), neg_u32, valid_i32, backend: bk) }
       end
     end
   end

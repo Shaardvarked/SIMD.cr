@@ -99,6 +99,20 @@ describe "guard-page boundary safety across lengths 0..130" do
           lookup.should eq(expected_lookup)
         end
 
+        # The first and last elements of the source touch its guard pages too.
+        source = Guard.slice_at(p1, n, at_end, UInt32)
+        indices = Guard.slice_at(p2, n, at_end, Int32)
+        gathered = Guard.slice_at(p3, n, at_end, UInt32)
+        n.times do |i|
+          source[i] = i.to_u32 &* 40_503
+          indices[i] = n - 1 - i
+        end
+        backends.each do |backend|
+          gathered.fill(1_u32)
+          SIMD.gather(gathered, source, indices, backend: backend)
+          n.times { |i| gathered[i].should eq((n - 1 - i).to_u32 &* 40_503) }
+        end
+
         src16 = Guard.slice_at(p1, n, at_end, Int16)
         n.times { |i| src16[i] = (i &* 4099 &- 30000).to_i16! }
         dst16 = Guard.slice_at(p3, n, at_end, Int16)

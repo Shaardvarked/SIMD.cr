@@ -18,6 +18,7 @@ Other CPUs will differ, so run the programs below before relying on a ratio.
 | `sum`, `dot_f32` and the other float reductions | **Use from about 32 elements.** LLVM does not vectorize a float reduction, so the gap grows with length. Only `sum` and `dot_f32` were timed here. |
 | `dot_u8_i8`, `dot_i8_i8` | **Use from 128 elements.** Below that a plain loop is up to 1.4 times as fast at multiples of 16 and up to 1.4 times as slow in between. |
 | `gemv_u8_i8_i32` | **Use from 24 columns.** |
+| `gather` | **Use from 4 indices** while the source fits in about 128 KiB or neighboring indices are close. From 16 indices a plain loop takes 2 to 4 times as long on the fast cores. With random indices into a larger source both wait for memory. |
 | `add`, `sub`, bitwise, `min`, `max` and similar | **No faster than a plain loop.** LLVM vectorizes that loop itself. Call them for the checks or for identical results on every CPU. |
 
 Several of these in a row are better as one [generated kernel](OPERATIONS.md).
@@ -53,6 +54,22 @@ The `dot_f32` loop adds in Float64, as a loop written for accuracy would. From
 `tools/benchmark-floating-point-sum.cr`, `SIMD.sum` of `Float32` took 3.5 ns against
 1.2 for `Slice#sum` at 8 elements, 2.1 against 7.4 at 64, and 23.6 against 407
 at 1,024.
+
+`gather` with random indices into a 4 KiB source, measured on 25 December 2026. The
+loop is `dst[i] = src[indices[i]]`, which can fail half done. *Checked first* is the
+fastest plain Crystal found that checks every index before it writes.
+
+| Indices | `gather` | Checked first | Loop |
+| ---: | ---: | ---: | ---: |
+| 1 | 3.3 | 1.4 | 1.0 |
+| 4 | 2.7 | 2.4 | 2.7 |
+| 16 | 3.5 | 3.1 | 9.0 |
+| 64 | 9.5 | 11.2 | 34.6 |
+| 256 | 32.8 | 40.6 | 128.1 |
+| 1,000 | 129.9 | 157.5 | 474.8 |
+
+The [log](history/BENCHMARKS.md#gather-before-and-after-writing-a-kernel) has both kinds of
+core and larger sources. x86-64 has no kernel yet and runs the plain version.
 
 8-bit dot products against the scalar version, from `examples/benchmark.cr`:
 
@@ -115,6 +132,7 @@ since.
 | Is a kernel faster than my loop here? | `crystal run --release tools/benchmark-versus-autovectorization.cr` |
 | What does each backend do per size? | `crystal run --release examples/benchmark.cr` |
 | Did a byte-search change fall behind C? | `tools/benchmark-versus-C.sh [runs]` |
+| Is `gather` faster than my loop here? | `crystal run --release tools/benchmark-gather.cr` |
 | Do elementwise dispatch and kernels still match? | `crystal run --release tools/benchmark-elementwise.cr` |
 | Does `Auto` pick the best x86-64 kernel? | `crystal run --release tools/benchmark-automatic-routing.cr` |
 | The same on GitHub's x86-64 runners | `gh workflow run benchmark.yml` |

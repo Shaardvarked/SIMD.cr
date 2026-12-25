@@ -1602,6 +1602,11 @@ private def byte_search_element_rows : Array(Test::Tier::Explicit::Operation)
     SIMD.lookup16_zero(Bytes.new(n), TRACK1_BYTES[4096, 16], Bytes.new(n) { |i| (i % 20).to_u8 }, backend: backend)
     nil
   end
+  # Only NEON has a gather kernel, which Auto runs from four indices.
+  rows << byte_search_row("SIMD.gather", [Test::Tier::Explicit::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 4, auto_min: 4)]) do |n, backend|
+    SIMD.gather(Slice(UInt32).new(n), byte_search_values(UInt32, 64), Slice(Int32).new(n) { |i| i &* 7 % 64 }, backend: backend)
+    nil
+  end
   rows << byte_search_row("SIMD.select_byte_range", byte_search_rungs(16, neon: false)) do |n, backend|
     SIMD.select_byte_range(Bytes.new(n), TRACK1_BYTES[0, n], 0x30_u8, 0x39_u8, TRACK1_BYTES[1024, n], TRACK1_BYTES[2048, n], backend: backend)
     nil

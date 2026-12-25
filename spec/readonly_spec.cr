@@ -24,6 +24,7 @@ describe "public destination write permissions" do
       expect_raises(ArgumentError) { SIMD.bit_not(dst, a, backend: backend) }
       expect_raises(ArgumentError) { SIMD.shift_left(dst, a, 1_u32, backend: backend) }
       expect_raises(ArgumentError) { SIMD.shift_right(dst, a, a, backend: backend) }
+      expect_raises(ArgumentError, "destination slice is read-only") { SIMD.gather(dst, Slice(UInt32).new(8), Slice(Int32).new(33), backend: backend) }
       a.should eq(Slice(UInt32).new(33, 7_u32))
       s = Slice(Int16).new(33, -9_i16)
       expect_raises(ArgumentError) { SIMD.abs_wrapping(readonly_view(s), s, backend: backend) }
@@ -63,6 +64,7 @@ describe "public destination write permissions" do
     expect_raises(ArgumentError, /read-only/) { SIMD.xor!(empty, 255_u8) }
     expect_raises(ArgumentError, /read-only/) { SIMD.lookup16_zero(empty, Bytes.new(16), empty) }
     expect_raises(ArgumentError, /read-only/) { SIMD.bit_not(empty, empty) }
+    expect_raises(ArgumentError, /read-only/) { SIMD.gather(readonly_view(Slice(UInt32).new(0)), input, Slice(Int32).new(0)) }
 
     ro0 = readonly_view(Bytes.new(0))
     src64 = Bytes.new(64, 1_u8)
