@@ -18,7 +18,7 @@ Other CPUs will differ, so run the programs below before relying on a ratio.
 | `sum`, `dot_f32` and the other float reductions | **Use from about 32 elements.** LLVM does not vectorize a float reduction, so the gap grows with length. Only `sum` and `dot_f32` were timed here. |
 | `dot_u8_i8`, `dot_i8_i8` | **Use from 128 elements.** Below that a plain loop is up to 1.4 times as fast at multiples of 16 and up to 1.4 times as slow in between. |
 | `gemv_u8_i8_i32` | **Use from 24 columns.** |
-| `gather` | **Use from 4 indices** while the source fits in about 128 KiB or neighboring indices are close. From 16 indices a plain loop takes 2 to 4 times as long on the fast cores. With random indices into a larger source both wait for memory. |
+| `gather` | **Use from 4 indices** while the source fits in about 128 KiB or neighboring indices are close. From 16 indices a plain loop takes 2 to 4 times as long on the fast cores. With random indices into a larger source both wait for memory. On x86-64, see [below](#x86-64). |
 | `add`, `sub`, bitwise, `min`, `max` and similar | **No faster than a plain loop.** LLVM vectorizes that loop itself. Call them for the checks or for identical results on every CPU. |
 
 Several of these in a row are better as one [generated kernel](OPERATIONS.md).
@@ -69,7 +69,7 @@ fastest plain Crystal found that checks every index before it writes.
 | 1,000 | 129.9 | 157.5 | 474.8 |
 
 The [log](history/BENCHMARKS.md#gather-before-and-after-writing-a-kernel) has both kinds of
-core and larger sources. x86-64 has no kernel yet and runs the plain version.
+core and larger sources.
 
 8-bit dot products against the scalar version, from `examples/benchmark.cr`:
 
@@ -121,6 +121,11 @@ since.
 - **AVX-512 elementwise operations** gained on Zen 5 and recent Xeons and lost on Ice
   Lake. `Auto` skips them there.
   [Log](history/BENCHMARKS.md#x86-64-elementwise-operations-on-avx-512-toolsbenchmark-elementwisecr)
+- **`gather`** uses AVX2 from 8 indices. The kernel took 208 to 296 ns for 1,000 random
+  indices into 4 KiB, where the usual loop took 385 to 939. Use it from about 16. With
+  random indices into 64 MiB, the usual loop took about a quarter less time on two Intel CPUs. These
+  times are from 25 December and leave out the argument checks.
+  [Log](history/BENCHMARKS.md#gather-on-x86-64-and-arm-servers)
 - **Plain loops** for `add` on UInt8 and Float32 matched the AVX2 kernels at longer
   lengths and lost on short calls. The kernels stay.
   [Log](history/BENCHMARKS.md#avx2-addition-through-the-public-api)

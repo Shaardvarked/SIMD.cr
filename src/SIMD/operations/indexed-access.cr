@@ -58,7 +58,8 @@ end
 
 module SIMD
   # :nodoc: The number of indices from which `Auto` gathers with NEON, which
-  # checks four at a time. It copies with NEON from eight.
+  # checks four at a time. It copies with NEON from eight. AVX2 runs from
+  # twice this number, as `CPU.resolve` selects it.
   GATHER_MIN = 4
 
   # Copies `src[indices[i]]` to `dst[i]` for every `i`. An index may repeat.
@@ -74,6 +75,11 @@ module SIMD
         reject_index(indices, src.size) if ARM::NEON.max_index(indices) >= src.size.to_u32!
         return ARM::NEON.gather(dst, src, indices)
       end
+    {% elsif flag?(:x86_64) %}
+      if backend.auto? && dst.size >= GATHER_MIN * 2 && CPU.untraced_avx2?
+        validate_gather!(dst, src, indices)
+        return X86::AVX2.gather(dst, src, indices)
+      end
     {% end %}
     gather_dispatch(dst, src, indices, backend)
   end
@@ -84,7 +90,7 @@ module SIMD
   private def self.gather_dispatch(dst : Slice(UInt32), src : Slice(UInt32), indices : Slice(Int32), backend : Backend) : Nil
     CPU.validate!(backend)
     validate_gather!(dst, src, indices)
-    trace_resolve("SIMD.gather", dst.size, backend, GATHER_MIN, "scalar", "scalar", "neon") if CPU.trace?
+    trace_resolve("SIMD.gather", dst.size, backend, GATHER_MIN, "scalar", "avx2", "neon") if CPU.trace?
     selected = CPU.resolve(backend, dst.size, GATHER_MIN)
     return if indices.empty?
     {% if flag?(:aarch64) %}
@@ -92,6 +98,8 @@ module SIMD
         reject_index(indices, src.size) if ARM::NEON.max_index(indices) >= src.size.to_u32!
         return ARM::NEON.gather(dst, src, indices)
       end
+    {% elsif flag?(:x86_64) %}
+      return X86::AVX2.gather(dst, src, indices) if selected.avx2? && dst.size >= 8
     {% end %}
     reject_index(indices, src.size) if Scalar.max_index(indices) >= src.size.to_u32!
     Scalar.gather(dst, src, indices)
@@ -105,9 +113,9 @@ module SIMD
     raise ArgumentError.new("gather destination overlaps indices") if regions_overlap?(dst, indices)
   end
 
-  # Names the first index outside a source of `size` elements.
+  # :nodoc: Names the first index outside a source of `size` elements.
   @[NoInline]
-  private def self.reject_index(indices : Slice(Int32), size : Int32) : NoReturn
+  def self.reject_index(indices : Slice(Int32), size : Int32) : NoReturn
     at = indices.to_unsafe
     position = 0
     while (index = Unaligned.load(at + position, Int32)).to_u32! < size.to_u32!
