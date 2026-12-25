@@ -1,0 +1,116 @@
+          # reads: accs, avx512, channels, free, insns, live_loads, neon, nregs, ok, output_inputs,
+          #   peak, prefix, regs, used, v, vector_bytes, vector_nodes, vex
+          # emits: free, id, node, ok, peak
+
+          # Load each interleaved source once, at its first live pick.
+          # All other live picks keep their registers until their own last
+          # use. A channel store consumes its planes after all these reads.
+          {% for node in vector_nodes %}
+            {% id = node[:id] %}
+            {% if node[:op] == "load_lane" || node[:op] == "store_lanes" %}
+              {% storing = node[:op] == "store_lanes" %}
+              {% if ok && (storing || regs[id] == nil) %}
+                {% role = node[:role] %}
+                {% width = channels[role] %}
+                {% indices = (0...width).map { |j| j } %}
+                {% picks = live_loads.select { |pick| pick[:role] == role } %}
+                {% planes = output_inputs.map { |idx| regs[idx] } if storing %}
+                {% live = nregs - accs - free.size %}
+                {% if neon %}
+                  # Structure loads and stores require consecutive registers.
+                  # Reuse a consecutive output tuple, otherwise copy it into
+                  # free registers (planes can repeat or be loop constants).
+                  {% direct = storing && indices.all? { |j| planes[j] == planes[0] + j } %}
+                  {% first = direct ? planes[0] : free.find { |r| indices.all? { |j| free.includes?(r + j) } } %}
+                  {% if first == nil %}
+                    {% ok = false %}
+                  {% else %}
+                    {% live += width unless direct %}
+                    {% group = indices.map { |j| first + j } %}
+                    {% for r, j in group %}
+                      {% used << r unless used.includes?(r) %}
+                      {% insns << "mov v#{r}.16b, v#{planes[j]}.16b" if storing && !direct %}
+                    {% end %}
+                    {% tuple = group.map { |r| "v#{r}.4s" }.join(", ") %}
+                    {% insns << "#{(storing ? "st" : "ld").id}#{width} {#{tuple.id}}, [@#{role.id}@], ##{16 * width}" %}
+                    {% unless storing %}
+                      {% for pick in picks %}{% regs[pick[:id]] = group[pick[:lane]] %}{% end %}
+                      {% free = free.reject { |r| picks.any? { |pick| regs[pick[:id]] == r } } %}
+                    {% end %}
+                  {% end %}
+                {% else %}
+                  # Each 128-bit segment transposes four groups. Assemble
+                  # wider vectors by segment so shuffles never cross lanes.
+                  {% segments = vector_bytes // 16 %}
+                  {% scratch = width == 2 ? 0 : 2 %}
+                  {% needed = storing ? 1 + scratch : width + picks.size + scratch %}
+                  {% if free.size < needed %}
+                    {% ok = false %}
+                  {% else %}
+                    {% live += needed %}
+                    {% for r in free[0...needed] %}{% used << r unless used.includes?(r) %}{% end %}
+                    {% src = storing ? planes : free[0...width] %}
+                    {% unless storing %}
+                      {% for r, j in src %}
+                        {% for seg in 0...segments %}
+                          {% addr = "#{(seg * width + j) * 16}(@#{role.id}@)" %}
+                          {% if seg == 0 %}
+                            {% insns << "#{v.id}movups #{addr.id}, %xmm#{r}" %}
+                          {% else %}
+                            {% insert = avx512 ? "vinsertf32x4" : "vinsertf128" %}
+                            {% insns << "#{insert.id} $$#{seg}, #{addr.id}, #{prefix.id}#{r}, #{prefix.id}#{r}" %}
+                          {% end %}
+                        {% end %}
+                      {% end %}
+                    {% end %}
+                    {% rows = storing ? indices : picks.map { |pick| pick[:lane] } %}
+                    {% for row, j in rows %}
+                      {% out_reg = storing ? free[0] : free[width + j] %}
+                      {% regs[picks[j][:id]] = out_reg unless storing %}
+                      {% if width == 2 && storing %}
+                        {% unpack = row == 0 ? "unpcklps" : "unpckhps" %}
+                        {% insns << "movaps %xmm#{src[0]}, %xmm#{out_reg}" unless vex %}
+                        {% insns << "#{v.id}#{unpack.id} #{prefix.id}#{src[1]}, " + (vex ? "#{prefix.id}#{src[0]}, " : "") + "#{prefix.id}#{out_reg}" %}
+                      {% else %}
+                        # Map each output word to its register and index.
+                        # SHUFPS reads its low pair from one register and
+                        # high pair from another. Gather a split pair first
+                        # into positions 0 and 2 of a temporary register.
+                        {% words = (0...4).map { |q| storing ? ((row * 4 + q) % width) * 4 + (row * 4 + q) // width : q * width + row } %}
+                        {% halves = [] of Nil %}
+                        {% imm = 0 %}
+                        {% for pair in 0...2 %}
+                          {% lo = words[2 * pair] %}{% hi = words[2 * pair + 1] %}
+                          {% left = src[lo // 4] %}{% right = src[hi // 4] %}
+                          {% if left == right %}
+                            {% halves << left %}
+                            {% selector = lo % 4 + (hi % 4) * 4 %}
+                          {% else %}
+                            {% tmp = free[needed - 2 + pair] %}
+                            {% insns << "movaps %xmm#{left}, %xmm#{tmp}" unless vex %}
+                            {% insns << "#{v.id}shufps $$#{(lo % 4) + (hi % 4) * 16}, #{prefix.id}#{right}, " + (vex ? "#{prefix.id}#{left}, " : "") + "#{prefix.id}#{tmp}" %}
+                            {% halves << tmp %}{% selector = 8 %}
+                          {% end %}
+                          {% imm += pair == 0 ? selector : selector * 16 %}
+                        {% end %}
+                        {% insns << "movaps %xmm#{halves[0]}, %xmm#{out_reg}" unless vex %}
+                        {% insns << "#{v.id}shufps $$#{imm}, #{prefix.id}#{halves[1]}, " + (vex ? "#{prefix.id}#{halves[0]}, " : "") + "#{prefix.id}#{out_reg}" %}
+                      {% end %}
+                      {% if storing %}
+                        {% for seg in 0...segments %}
+                          {% addr = "#{(seg * width + row) * 16}(@dst@)" %}
+                          {% if seg == 0 %}
+                            {% insns << "#{v.id}movups %xmm#{out_reg}, #{addr.id}" %}
+                          {% else %}
+                            {% extract = avx512 ? "vextractf32x4" : "vextractf128" %}
+                            {% insns << "#{extract.id} $$#{seg}, #{prefix.id}#{out_reg}, #{addr.id}" %}
+                          {% end %}
+                        {% end %}
+                      {% end %}
+                    {% end %}
+                    {% insns << "addq $$#{width * vector_bytes}, @#{role.id}@" %}
+                    {% free = free.reject { |r| picks.any? { |pick| regs[pick[:id]] == r } } unless storing %}
+                  {% end %}
+                {% end %}
+                {% peak = live if live > peak %}
+              {% end %}

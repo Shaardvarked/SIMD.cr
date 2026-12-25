@@ -1,4 +1,4 @@
-require "./spec_helper"
+require "./spec-helper"
 
 describe "complete integer bitwise operations" do
   {% for type in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] %}

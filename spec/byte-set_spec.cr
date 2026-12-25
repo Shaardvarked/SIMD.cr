@@ -1,0 +1,160 @@
+require "./spec-helper"
+
+# A prepared SIMD::Byte::Set must find the same position as raw needles.
+# We compare dispatch for distinct needles. Duplicates can change dispatch
+# because raw inputs of up to four bytes use their original length.
+private def reference_find_any_of(haystack : Bytes, needles : Bytes) : Int32?
+  haystack.index { |b| needles.includes?(b) }
+end
+
+# Distinct needle bytes in a deterministic shuffle, so the sets cover every
+# nibble table: low bytes, high bytes, and bytes sharing nibbles.
+private def needle_bytes(count : Int32, seed : Int32) : Bytes
+  all = (0..255).map(&.to_u8).to_a.shuffle(Random.new(seed))
+  Bytes.new(count) { |i| all[i] }
+end
+
+describe SIMD::Byte::Set do
+  it "holds the distinct bytes of its input" do
+    set = SIMD::Byte::Set.new(Bytes[7, 200, 7, 0, 255, 200])
+    set.size.should eq(4)
+    set.empty?.should be_false
+    {0_u8, 7_u8, 200_u8, 255_u8}.each { |b| set.includes?(b).should be_true }
+    {1_u8, 8_u8, 199_u8, 254_u8}.each { |b| set.includes?(b).should be_false }
+
+    empty = SIMD::Byte::Set.new(Bytes.empty)
+    empty.size.should eq(0)
+    empty.empty?.should be_true
+    256.times { |b| empty.includes?(b.to_u8).should be_false }
+
+    full = SIMD::Byte::Set.new(Bytes.new(256) { |i| i.to_u8 })
+    full.size.should eq(256)
+    256.times { |b| full.includes?(b.to_u8).should be_true }
+  end
+
+  it "takes a String's raw UTF-8 bytes, each on its own" do
+    set = SIMD::Byte::Set.new("é,")
+    set.size.should eq(3)
+    "é,".to_slice.each { |b| set.includes?(b).should be_true }
+    SIMD.find_any_of("café", set).should eq(3)
+    SIMD.find_any_of("key=value;next", SIMD::Byte::Set.new(",;\t\n")).should eq(9)
+    SIMD.find_any_of("plain", set).should be_nil
+  end
+
+  it "returns nil for an empty haystack or set" do
+    explicit_backends.each do |backend|
+      SIMD.find_any_of(Bytes.empty, SIMD::Byte::Set.new("abc"), backend: backend).should be_nil
+      SIMD.find_any_of("abc".to_slice, SIMD::Byte::Set.new(""), backend: backend).should be_nil
+    end
+    SIMD.find_any_of("abc", SIMD::Byte::Set.new(Bytes.new(256) { |i| i.to_u8 })).should eq(0)
+  end
+
+  it "matches raw needle results across explicit backends and sampled set sizes" do
+    rng = Random.new(1234)
+    counts = (1..20).to_a + [31, 64, 128, 200, 255, 256]
+    lengths = [1, 5, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 255, 256, 257, 1000]
+    counts.each do |count|
+      needles = needle_bytes(count, count)
+      set = SIMD::Byte::Set.new(needles)
+      set.size.should eq(count)
+      lengths.each do |len|
+        # Mostly bytes outside the set, so the first match lands anywhere.
+        haystack = Bytes.new(len) { rng.rand(256).to_u8 }
+        haystack.map! { |b| set.includes?(b) && rng.rand(4) != 0 ? needles[0] ^ 0x80_u8 : b } if count < 256
+        haystack.map! { |b| set.includes?(b) ? (b ^ 0x01_u8) : b } if count < 128 && rng.rand(2) == 0
+        expected = reference_find_any_of(haystack, needles)
+        explicit_backends.each do |backend|
+          SIMD.find_any_of(haystack, set, backend: backend).should eq(expected),
+            "count=#{count} len=#{len} backend=#{backend}"
+          SIMD.find_any_of(haystack, needles, backend: backend).should eq(expected)
+        end
+      end
+    end
+  end
+
+  it "finds a needle at every position of inputs up to 160 bytes" do
+    {5, 8, 9, 16, 17, 40}.each do |count|
+      needles = needle_bytes(count, 99 + count)
+      set = SIMD::Byte::Set.new(needles)
+      filler = (0..255).map(&.to_u8).find! { |b| !set.includes?(b) }
+      (1..160).each do |len|
+        len.times do |pos|
+          haystack = Bytes.new(len, filler)
+          haystack[pos] = needles[pos % count]
+          explicit_backends.each do |backend|
+            SIMD.find_any_of(haystack, set, backend: backend).should eq(pos)
+          end
+        end
+      end
+    end
+  end
+
+  # Under 16 bytes `Auto` on NEON loads eight or four bytes from each end,
+  # which overlap. Every pair of matches checks that the first one wins.
+  it "returns the first of two matches in every input under 16 bytes" do
+    backends = [SIMD::Backend::Auto] + explicit_backends
+    {1, 2, 3, 4, 8, 9, 40, 255}.each do |count|
+      # Byte 0 is a member of every other set: it fills the unused half of a
+      # four-byte load.
+      needles = needle_bytes(count, 300 + count)
+      needles[0] = 0_u8 if count.even? && !needles.includes?(0_u8)
+      set = SIMD::Byte::Set.new(needles)
+      filler = (0..255).map(&.to_u8).find! { |b| !set.includes?(b) }
+      (0..17).each do |len|
+        storage = Bytes.new(len + 32, needles[0])
+        haystack = storage[16, len]
+        haystack.fill(filler)
+        backends.each { |backend| SIMD.find_any_of(haystack, set, backend: backend).should be_nil }
+        len.times do |first|
+          (first...len).each do |second|
+            haystack[first] = needles[first % count]
+            haystack[second] = needles[second % count]
+            backends.each do |backend|
+              got = SIMD.find_any_of(haystack, set, backend: backend)
+              fail "count=#{count} len=#{len} #{first},#{second} backend=#{backend}: got #{got.inspect}" unless got == first
+            end
+            haystack[first] = haystack[second] = filler
+          end
+        end
+      end
+    end
+    (0..17).each do |len|
+      haystack = Bytes.new(len, 7_u8)
+      SIMD.find_any_of(haystack, SIMD::Byte::Set.new(Bytes.empty)).should be_nil
+      SIMD.find_any_of(haystack, SIMD::Byte::Set.new(Bytes.new(256) { |i| i.to_u8 })).should eq(len == 0 ? nil : 0)
+    end
+  end
+
+  {% if flag?(:aarch64) %}
+    it "reports the NEON search Auto runs for a prepared set" do
+      pending!("needs NEON without SVE2") if SIMD::CPU.sve2? || !SIMD::CPU.supported?(SIMD::Backend::NEON)
+      event = ->(len : Int32, count : Int32) do
+        set = SIMD::Byte::Set.new(needle_bytes(count, 11))
+        SIMD::CPU.capture_dispatch { SIMD.find_any_of(Bytes.new(len, 1_u8), set) }.map { |e| {e.op, e.n, e.ran} }
+      end
+      {1, 5, 15, 16, 128}.each do |len|
+        {1, 2, 3, 4, 8, 9, 255}.each { |count| event.call(len, count).should eq([{"SIMD.find_any_of", len, "neon"}]) }
+      end
+      event.call(129, 1).should eq([{"SIMD.find_byte", 129, "neon"}])
+      event.call(129, 2).should eq([{"SIMD.find_any2", 129, "neon"}])
+      event.call(129, 3).should eq([{"SIMD.find_any_of", 129, "neon"}])
+      event.call(0, 3).should be_empty
+      event.call(5, 0).should be_empty
+    end
+  {% end %}
+
+  it "runs the kernels find_any_of(haystack, needles) runs for the same distinct needles" do
+    [1, 2, 3, 4, 5, 8, 9, 16, 17, 255].each do |count|
+      needles = needle_bytes(count, 7 * count)
+      set = SIMD::Byte::Set.new(needles)
+      [16, 31, 32, 64, 1000].each do |len|
+        haystack = Bytes.new(len, 0_u8)
+        explicit_backends.each do |backend|
+          from_set = SIMD::CPU.capture_dispatch { SIMD.find_any_of(haystack, set, backend: backend) }
+          from_needles = SIMD::CPU.capture_dispatch { SIMD.find_any_of(haystack, needles, backend: backend) }
+          from_set.should eq(from_needles)
+        end
+      end
+    end
+  end
+end

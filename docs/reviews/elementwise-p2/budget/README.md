@@ -69,9 +69,13 @@ small compile-time gains.
 
 ## Source identity
 
-The [budget script](../../../../tools/elementwise/budget.py) fingerprints
-the Crystal files in `src`, `spec` and `tools/elementwise`. Both baselines
-have the same fingerprint after adding the common consumer and inventory.
+The fingerprints below used the original, unversioned algorithm. It
+included only `.cr` files in `src`, `spec` and `tools/elementwise`. The
+[budget script](../../../../tools/elementwise/budget.py) now includes
+`.crfrag` files and records `crystal_sources_version: 2` in `inputs.json`.
+Compare hashes generated with the same version.
+
+Both baselines have the same fingerprint after adding the common consumer and inventory.
 Commit `6acd0612caa1` preserves the measured source files. A later test
 adds edge values to the last lane and changes the spec fingerprint.
 The [timing pilot](../README.md) uses only library and worker sources,

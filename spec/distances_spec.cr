@@ -1,9 +1,9 @@
-require "./spec_helper"
-require "./support/guard_page"
+require "./spec-helper"
+require "./support/guard-page"
 
 # Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
-# included: an explicit backend runs the best kernel at or below its tier, at
-# every length (docs/PLAN.md D4).
+# included. For nonempty inputs, explicit requests select the best kernel
+# at or below the requested tier (docs/PLAN.md D4).
 private def active_distance_backends : Array(SIMD::Backend)
   [SIMD::Backend::Auto] + explicit_backends
 end
@@ -229,14 +229,14 @@ describe "bit-vector distances" do
         end
 
         if at_end
-          SIMDTestSupport.with_guarded_end do |p1|
-            SIMDTestSupport.with_guarded_end do |p2|
+          Test::Support.with_guarded_end do |p1|
+            Test::Support.with_guarded_end do |p2|
               run_pair.call(p1, p2)
             end
           end
         else
-          SIMDTestSupport.with_guarded_start do |p1|
-            SIMDTestSupport.with_guarded_start do |p2|
+          Test::Support.with_guarded_start do |p1|
+            Test::Support.with_guarded_start do |p2|
               run_pair.call(p1, p2)
             end
           end

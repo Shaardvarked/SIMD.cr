@@ -1,6 +1,6 @@
 # Signed cost of the omitted-Auto call layer. See overhead.py for the
 # paired schedule, assembly controls and aggregation across builds.
-require "../../src/simd"
+require "../../src/SIMD"
 require "./arena"
 
 module Overhead

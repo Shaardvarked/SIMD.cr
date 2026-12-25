@@ -1,0 +1,15 @@
+# Why did a 44-byte link change matter for leafin?
+
+This is a diagnostic of **one compiled object**. The main comparison already rejected the patch with forced inlining. This process cannot overturn that decision. It uses different input addresses. No current library or other kernel competes in this experiment. The names `base` and `copy` are aliases required by the shared scheduling tool. Both mean the same leafin object linked with 44 bytes in front.
+
+In the first experiment the original leafin loop started at `0x100042ff4`. Its two loads and compare precede a 4 KiB boundary, and the remaining eight instructions through the branch follow it. The shifted link placed its first load at `0x100043020`. Equal 256-byte calls showed a large difference. Possibilities include a wider alignment effect, a fetch/decode boundary, placement of other functions and overall variation. A 4 KiB code division need not be an OS page on this machine.
+
+## Intervention
+
+Relink the same frozen `leafin.o` with a total of 4160 unused bytes before and after the program's text. The prefix takes lengths 0, 4, 8, 12, 16, 44, 64, 128, 256, 512, 1024, 2048, 4096 and 4108 bytes. Link 0 and 44 twice. Inspect the linked addresses, relative instruction stream and modeled loads and counts. Check whether the 44-byte loop spans 64, 128, 4096 and 16384-byte regions. Include any added common linker displacement explicitly in the listings. Use a single data position and one repeated pair, exclusive ends `+1856/+1856`. The timing caller and measurement code come from the main study. Drivers of the native oracle use NEON enabled and masked. No change to the source or threshold is under test.
+
+* At 0, 4 and 8 the loop is expected to span a 4 KiB division. At 12 it begins exactly on the division. At 4096 the next such division is also a 16 KiB boundary. At 4108 the loop should begin on that boundary.
+* The 64 through 2048 shifts retain progressively more low bits of the original loop address. A slow position after a shift of 128 or more, with no 4 KiB split, would reject the necessity of a 4 KiB split. A shift of 64 keeps the same 64-byte residue but changes the 128-byte residue.
+* A strong effect with many passes through the loop and little change on single hits points toward repeated execution as a contributor. The timings cannot attribute the cost to a particular microarchitectural resource. The rest of the linked program moves too.
+
+Use 64 rounds of 16 links, seven samples per process, the same seed-paired schedule, load and checksum checks and exact individual percentile intervals. Compare placements to the 44-byte reference link within a round. Require intervals for both 0 and 44 duplicate ratios inside 0.95–1.05 for clear placement contrasts on each input. Mark a comparison noisy if either fails. Retain every result. Highlight equal lengths 256 and 1024 and their contrast to depth three on 256 bytes. No search for a preferred production alignment, no retry of a noisy cell and no candidate verdict.

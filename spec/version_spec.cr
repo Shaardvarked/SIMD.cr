@@ -1,4 +1,4 @@
-require "./spec_helper"
+require "./spec-helper"
 
 # A Windows checkout may convert line endings to CRLF; `$` in a multiline
 # regex does not match before "\r", so the docs are read with LF endings.
@@ -8,6 +8,14 @@ end
 
 # The source version and the Git revision used for installation are independent.
 describe SIMD::VERSION do
+  it "uses the same spelling for the shard and its source entrypoint" do
+    repo_file("shard.yml").lines.should contain("name: SIMD")
+    # Compare actual directory entries even on case-insensitive volumes.
+    entries = Dir.children(File.join(__DIR__, "..", "src"))
+    entries.should contain("SIMD.cr")
+    entries.should contain("SIMD")
+  end
+
   it "matches the shard manifest" do
     repo_file("shard.yml").lines.should contain("version: #{SIMD::VERSION}")
   end
@@ -21,7 +29,7 @@ describe SIMD::VERSION do
     snippet = installation.partition("```yaml\n")[2].partition("\n```")[0]
     expected = <<-YAML
       dependencies:
-        simd:
+        SIMD:
           github: Shaardvarked/SIMD.cr
           branch: main
       YAML

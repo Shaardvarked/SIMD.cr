@@ -1,6 +1,6 @@
 # Independent audit of the elementwise follow-ups
 
-Three reviewers each audited one section of the [design](../ELEMENTWISE_FOLLOWUPS.md).
+Three reviewers each audited one section of the [design](../ELEMENTWISE-FOLLOWUPS.md).
 The library baseline was `e47410d`. Design line numbers refer to Git blob
 `4d2e3d8836fea03aa156ea9ca0a72c419cd0fb77`.
 
@@ -23,7 +23,7 @@ same route on both sides. In a synthetic block, requesting injection added
 Declare each benchmark target by operation, type, length, offset, backend
 request and expected route on each side. Test explicit Float32 add at
 8 lanes for AVX2 and 16 for AVX-512. Verify the actual tier, since a supported
-AVX-512 request can still [fall back to AVX2](../../src/simd/runtime/cpu.cr)
+AVX-512 request can still [fall back to AVX2](../../src/SIMD/runtime/CPU.cr)
 with BMI2 or POPCNT masked. Exercise both masks separately. Exclude fallback
 timings from the AVX-512 decision. Test both ARM multiply types at four
 lanes and destination offsets +0 and +8 on Apple Silicon and Linux ARM64.
@@ -31,7 +31,7 @@ Use identical-code and injected controls on the same cases, host and schedule.
 Keep the original pilot format replayable.
 
 **High priority. A repeated bias can pass as a speedup.** Using the
-[test fixture](../../tools/elementwise/test_pilot.py) with nine restarts,
+[test fixture](../../tools/elementwise/test-pilot.py) with nine restarts,
 both controls passed `control_ok` at lines 108–116 of the pilot.
 
 | Synthetic observation | Nominal interval | Per-call interval | Current verdict |
@@ -59,25 +59,25 @@ mixed-width and packed, four reductions, three scans). Check the 14 intended
 AVX2 functions by identity separately. The public scans also instantiate
 three AVX-512 functions.
 
-The [current compiler checker](../../tools/elementwise/check_codegen.py)
+The [current compiler checker](../../tools/elementwise/check-code-generation.py)
 scans `check_*` and SIMD method bodies. In a pin-only LLVM 23 probe with
 `--mattr=+popcnt`, UInt16 pack and validation tails and an Int16 sum tail
 reached an outlined `Indexable#[]` containing `load i16, align 2`.
 Follow caller pointers across these calls or fail on unclassified access
 helpers. Test a typed read in an outlined validator. Accept a tail copy
 from an alignment-1 caller into naturally aligned local float scratch.
-In the [public packer](../../src/simd/ops/packed_masks.cr), shape, writability
+In the [public packer](../../src/SIMD/operations/packed-masks.cr), shape, writability
 and overlap checks precede tracing. A bad final lane still produces one
 trace and leaves the output intact. Unpack and select remain silent.
 
 **Clarify the ISA boundary.** The [API](../API.md#backend-tiers--the-explicit-backend-rule)
 distinguishes hand kernels from plain Crystal compiled for the build CPU.
 With `--mcpu=x86-64-v3 --mattr=-avx2`, the pins survived while some ordinary
-helpers used BMI2. In particular, [packing](../../src/simd/backends/x86/packed_codec.cr)
+helpers used BMI2. In particular, [packing](../../src/SIMD/backends/x86/packed-codec.cr)
 called integer shift helpers. Inspect hot callees recursively, distinguish
 approved SSE2 handoffs and cold errors, and test the generic build separately.
-Scope the 32–63 byte POPCNT statement to the [AVX2 path](../../src/simd/backends/x86/avx2.cr).
-The [AVX-512 scanner](../../src/simd/backends/x86/avx512/byte_search.cr)
+Scope the 32–63 byte POPCNT statement to the [AVX2 path](../../src/SIMD/backends/x86/AVX2.cr).
+The [AVX-512 scanner](../../src/SIMD/backends/x86/AVX-512/byte-search.cr)
 has its own POPCNT requirement.
 
 **Prove the guard controls entry.** Removing only `&& CPU.popcnt?` from
@@ -88,7 +88,7 @@ processes with and without `SIMD_DISABLE_FEATURES=popcnt`. Require this
 mutation to fail. Prove the guard dominates entry to the helper in IR
 or count entries in a test build.
 
-**Exercise the second accumulation block.** The [Int16 AVX2 loop](../../src/simd/backends/x86/shift_reduce.cr)
+**Exercise the second accumulation block.** The [Int16 AVX2 loop](../../src/SIMD/backends/x86/shift-reduce.cr)
 rounds its limit down to 32 lanes. At 262,145 only a scalar tail follows
 the first block. Use 262,176 for the first full restart and 262,193 to
 add 16 lanes and one scalar lane. Include odd addresses, extrema and mixed
@@ -120,7 +120,7 @@ explains why instruction position matters. This pattern already exists at
 | Crystal 1.22.2 / LLVM 15.0.7 | 2,150 → 173 | 215 → 215 |
 | Crystal 1.22.1 / LLVM 23.1.4 | 2,150 → 173 | 215 → 214 |
 
-Cross-compile [the consumer](../../tools/elementwise/codegen.cr) for
+Cross-compile [the consumer](../../tools/elementwise/code-generation.cr) for
 `x86_64-pc-windows-msvc` with `--single-module --release --no-debug`.
 Match `llvm-readobj --unwind` records to `llvm-objdump -d --no-show-raw-insn`
 by function. Count functions with a stack adjustment or pop immediately
@@ -140,7 +140,7 @@ Native latency still needs measurement.
 The prototype analyzer accepted an extra `vzeroupper` between vector loads
 and their consuming `vaddps`. The final cleanup was still present. Keep
 this as a negative test. Also keep a full-width value live across an
-expanded [shift block](../../src/simd/backends/x86/shift_reduce.cr).
+expanded [shift block](../../src/SIMD/backends/x86/shift-reduce.cr).
 On LLVM 23, removing its XMM15 clobber lost the moves protecting a YMM15
 value while the Win64 caller's XMM15 save and restore remained intact.
 Check both properties independently. Include rotates for XMM14 and shifts
@@ -172,7 +172,7 @@ set of tiers proposed for shipment.
 
 **High priority. A valid trace can accompany a missing kernel call.**
 In a scratch trial the reviewer removed only the NEON handoff from the
-[public dispatcher](../../src/simd/ops/packed_integer.cr) while retaining
+[public dispatcher](../../src/SIMD/operations/packed-integer.cr) while retaining
 the new trace label. All 67 focused examples and the ARM64 compiler check
 passed. The worker reported NEON even though Scalar ran. Check both public
 types for a reachable hand-written block or a call to its outlined kernel.
@@ -186,7 +186,7 @@ Cross-check the actual CPU features, mask, build mode and traced routes.
 Reject conflicting host or build labels. Test old/old, old/new and
 new/new pairs, masked runs and unchanged x86 dispatch.
 Test supported explicit SVE as well as NEON, including zero length, since
-[`Backend#family`](../../src/simd/core.cr) maps SVE to NEON.
+[`Backend#family`](../../src/SIMD/core.cr) maps SVE to NEON.
 
 **The reported ratios are accurate.** All 132 archived cases replayed.
 Lengths 3, 4, 1,024 and 16,384 occurred in both release runs. Lengths 1 and

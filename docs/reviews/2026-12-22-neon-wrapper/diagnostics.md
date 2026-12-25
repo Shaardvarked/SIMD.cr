@@ -1,0 +1,8 @@
+# Additional comparisons of the same observations
+
+Written during the longer calibration, before candidate measurements. The initial calibration already showed big changes in base time between fixed and spread buffers at a common interior offset. It also suggested different placement effects on repeated and fixed pairs. These questions have no role in the decision thresholds.
+
+* For each variant and placement report its paired test/base ratios on matched fixed and spread layouts. For each round compute (variant_spread / base_spread) / (variant_fixed / base_fixed). An interval below one supports a layout contribution to a relative loss. The stricter prediction from the review requires that the spread effect itself fit the original band. Compare 256 B depths 15, 16, 17 and 16 KiB depth three first. The historical +0/+0 case remains a decision input.
+* Compare the shifted test/base ratio against the unshifted test/base ratio in the same fashion. If the relative comparison changes with position, a single link is unsafe for a general claim. The whole linked program moves, including the timing code.
+* Report the relative change going from one fixed-end position to two positions one line apart. Only the 256 B experiment here matches the loop counts. Also compare the rotating and repeated pairs as whole workloads. The 256 B depth 15 to 16 comparison adds a second vector and holds the measured pair count and loop length fixed in rotating tests.
+* A reference variant with the unchanged source (copy) keeps this analysis checkable. All intervals are individual and exploratory. No guard, dispatch or adoption conclusion can follow from these contrasts alone.

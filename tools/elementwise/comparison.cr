@@ -1,6 +1,6 @@
 # Shared by benchmarks and differential specs. Only arithmetic and sqrt
 # permit an arbitrary NaN result, and only for a NaN reference lane.
-module ElementwiseComparison
+module Elementwise::Comparison
   def self.same?(op : Symbol, actual : T, expected : T) : Bool forall T
     {% if T == Float32 || T == Float64 %}
       case op

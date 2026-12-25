@@ -1,5 +1,5 @@
 # Compile-only probes for mixed widths, masks, sums and byte scans.
-require "../../src/simd"
+require "../../src/SIMD"
 
 fun check_mul_widened_Int16(d : Int32*, x : Int16*, y : Int16*, n : Int32, b : SIMD::Backend) : Void
   SIMD.mul_widened(Slice.new(d, n), Slice.new(x, n), Slice.new(y, n), backend: b)

@@ -37,7 +37,9 @@ def validate(meta, cases, data, base=None, candidate=None):
         raise ValueError("expected different inputs for candidate, identical inputs for control")
     for side, root in (("A", base), ("B", candidate)):
         files = meta[side + "_files"]
-        if ("src/simd.cr" not in files or any(not re.fullmatch("[0-9a-f]{64}", h) for h in files.values())
+        # Archived pilots hash the original spelling. Never rewrite a hashed path.
+        entries = files.keys() & {"src/SIMD.cr", "src/simd.cr"}
+        if (len(entries) != 1 or any(not re.fullmatch("[0-9a-f]{64}", h) for h in files.values())
                 or meta[side + "_sources"] != fingerprint(files)):
             raise ValueError(f"bad fingerprint for {side}")
         if root and files != manifest(root):

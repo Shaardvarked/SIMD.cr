@@ -1,9 +1,9 @@
-require "./spec_helper"
-require "./support/guard_page"
+require "./spec-helper"
+require "./support/guard-page"
 
 # Auto and every explicit backend this CPU accepts, SSE41, AVX512 and SVE
-# included: an explicit backend runs the best kernel at or below its tier, at
-# every length (docs/PLAN.md D4).
+# included. For nonempty inputs, explicit requests select the best kernel
+# at or below the requested tier (docs/PLAN.md D4).
 private def active_complex_backends : Array(SIMD::Backend)
   [SIMD::Backend::Auto] + explicit_backends
 end
@@ -235,7 +235,7 @@ describe "SIMD::Complex" do
   end
 
   describe "aliasing matrix" do
-    it "allows exact in-place dst==a, dst==b, dst==a==b, and arbitrary a/b overlap on mul and mul_conj" do
+    it "allows dst==a, dst==b, dst==a==b and overlapping inputs for mul_f32, and dst==a for mul_conj_f32" do
       n = 34
       a0 = Slice(Float32).new(n) { |i| (((i * 5 + 1) % 13) - 6).to_f32 * 0.5_f32 }
       b0 = Slice(Float32).new(n) { |i| (((i * 9 + 2) % 11) - 5).to_f32 * 0.25_f32 }
@@ -268,7 +268,7 @@ describe "SIMD::Complex" do
         SIMD::Complex.mul_conj_f32(ac_in, ac_in, b0, backend: bk)
         ac_in.should eq(exp_conj)
 
-        # arbitrary a/b overlap (both read-only)
+        # The two mul_f32 inputs overlap by all but one complex value.
         buf = Slice(Float32).new(n + 4) { |i| ((i % 9) - 4).to_f32 * 0.5_f32 }
         sub_a = buf[0, n]
         sub_b = buf[2, n]
@@ -398,17 +398,17 @@ describe "SIMD::Complex" do
         end
 
         if at_end
-          SIMDTestSupport.with_guarded_end do |pa|
-            SIMDTestSupport.with_guarded_end do |pb|
-              SIMDTestSupport.with_guarded_end do |pd|
+          Test::Support.with_guarded_end do |pa|
+            Test::Support.with_guarded_end do |pb|
+              Test::Support.with_guarded_end do |pd|
                 run.call(pa, pb, pd)
               end
             end
           end
         else
-          SIMDTestSupport.with_guarded_start do |pa|
-            SIMDTestSupport.with_guarded_start do |pb|
-              SIMDTestSupport.with_guarded_start do |pd|
+          Test::Support.with_guarded_start do |pa|
+            Test::Support.with_guarded_start do |pb|
+              Test::Support.with_guarded_start do |pd|
                 run.call(pa, pb, pd)
               end
             end

@@ -1,4 +1,4 @@
-require "./spec_helper"
+require "./spec-helper"
 
 describe "portable integer clamp and 32-bit saturation" do
   {% for type in [Int32, UInt32] %}

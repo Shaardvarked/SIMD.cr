@@ -1,4 +1,4 @@
-require "./spec_helper"
+require "./spec-helper"
 
 def readonly_view(slice : Slice(T)) : Slice(T) forall T
   Slice(T).new(slice.to_unsafe, slice.size, read_only: true)

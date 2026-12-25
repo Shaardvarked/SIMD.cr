@@ -1,0 +1,10 @@
+--- a/src/SIMD/backends/ARM/NEON/byte-search.cr
++++ b/src/SIMD/backends/ARM/NEON/byte-search.cr
+@@ -153,3 +153,6 @@
+             : "v0", "v1", "cc", "memory" : "volatile")
+-    bits.zero? ? nil : offset.to_i + ((63 - bits.leading_zeros_count) >> 2)
++    # A zero mask exits only at offset zero. Its 64 leading zeros give
++    # -1. A hit is within this block, so the result is at most size - 1.
++    index = (offset.to_i32! &+ 15) &- (bits.leading_zeros_count.to_i32! >> 2)
++    index >= 0 ? index : nil
+   end

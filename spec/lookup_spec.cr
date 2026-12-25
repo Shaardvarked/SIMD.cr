@@ -1,4 +1,4 @@
-require "./spec_helper"
+require "./spec-helper"
 
 describe "fixed-table byte lookup" do
   it "covers every byte index, both AVX2 halves, offsets, tails and exact aliases" do

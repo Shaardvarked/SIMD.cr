@@ -10,22 +10,22 @@ shards check
 # Historical review fixtures are preserved as they were measured.
 crystal tool format --check src spec tools examples
 printf '\n[verify] elementwise tools and compiler output\n'
-python3 -I tools/test_check_vzeroupper_clobbers.py
-python3 -I tools/test_check_win64_epilogues.py
-python3 -I tools/check_vzeroupper_clobbers.py
+python3 -I tools/test-check-vzeroupper-clobbers.py
+python3 -I tools/test-check-Win64-epilogues.py
+python3 -I tools/check-vzeroupper-clobbers.py
 python3 -I -m unittest discover -s tools/elementwise
-python3 -I tools/elementwise/check_codegen.py
-python3 -I tools/elementwise/check_adjacent.py
-if [ -f "$root/tools/verify_spec_inventory.sh" ]; then
-  bash "$root/tools/verify_spec_inventory.sh"
+python3 -I tools/elementwise/check-code-generation.py
+python3 -I tools/elementwise/check-adjacent.py
+if [ -f "$root/tools/verify-spec-inventory.sh" ]; then
+  bash "$root/tools/verify-spec-inventory.sh"
 fi
-crystal run "$root/tools/x86_backend_layout.cr" -- --lint
+crystal run "$root/tools/x86-backend-layout.cr" -- --lint
 if command -v node >/dev/null 2>&1; then
-  node "$root/tools/kernel_compiler_fragments.mjs" --check
+  node "$root/tools/kernel-compiler-fragments.mjs" --check
 elif [ "${SIMD_ALLOW_SKIP_NODE:-0}" = "1" ]; then
-  printf 'WARNING: node not found; skipping kernel_compiler_fragments.mjs --check (SIMD_ALLOW_SKIP_NODE=1)\n' >&2
+  printf 'WARNING: node not found; skipping kernel-compiler-fragments.mjs --check (SIMD_ALLOW_SKIP_NODE=1)\n' >&2
 else
-  printf 'ERROR: node not found in PATH; set SIMD_ALLOW_SKIP_NODE=1 to explicitly skip kernel_compiler_fragments.mjs --check\n' >&2
+  printf 'ERROR: node not found in PATH; set SIMD_ALLOW_SKIP_NODE=1 to explicitly skip kernel-compiler-fragments.mjs --check\n' >&2
   exit 1
 fi
 printf '\n[verify] debug and optimized specs (in parallel)\n'
@@ -60,5 +60,5 @@ fi
 printf '\n[verify] real consumer execution\n'
 crystal run --release --warnings all --error-on-warnings examples/smoke.cr -- 1031
 printf '\n[verify] independent path consumer\n'
-"$root/tools/verify_consumer.sh"
+"$root/tools/verify-consumer.sh"
 printf '\n[verify] PASS\n'

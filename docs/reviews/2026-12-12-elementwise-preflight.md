@@ -1,6 +1,6 @@
 # Elementwise baseline checks for the execution plan
 
-**2026-12-12** · [Execution plan](../ELEMENTWISE_EXECUTION.md) ·
+**2026-12-12** · [Execution plan](../ELEMENTWISE-EXECUTION.md) ·
 `6c19427e5876ed7c00a54367d3919d7b0e4eb896` ·
 `src` tree `f7367ac585d1dd18fea575c76c3c04b2da09ab55`
 
@@ -10,12 +10,12 @@ Both compilers emitted a stack adjustment or pop followed by
 `vzeroupper` and `retq` in every wide function inspected. Each matched
 one unwind entry by symbol. These counts cover functions with at least
 one matching return. The scan cannot establish whether Windows recovers
-the caller at each instruction. [Step 1](../ELEMENTWISE_EXECUTION.md#1-establish-windows-unwind-correctness)
+the caller at each instruction. [Step 1](../ELEMENTWISE-EXECUTION.md#1-establish-windows-unwind-correctness)
 requires per-exit analysis and native Windows testing.
 
 | Probe | Crystal 1.22.2 / LLVM 15.0.7 | Crystal 1.22.1 / LLVM 23.1.4 |
 | --- | --- | --- |
-| [Elementwise](../../tools/elementwise/codegen.cr) | 149/149 AVX2, 66/66 AVX-512 | 149/149 AVX2, 66/66 AVX-512 |
+| [Elementwise](../../tools/elementwise/code-generation.cr) | 149/149 AVX2, 66/66 AVX-512 | 149/149 AVX2, 66/66 AVX-512 |
 | [Adjacent](../../tools/elementwise/adjacent.cr) | 14/14 AVX2, 3/3 AVX-512 | 14/14 AVX2, 3/3 AVX-512 |
 
 On this ARM64 Mac, from the repo root, use the installed compilers and
@@ -77,7 +77,7 @@ one entry and a match. Neither probe was linked or run on Windows.
 ## ARM64 specs
 
 The default shell compiler uses LLVM 15. Use Homebrew Crystal for
-[ARM64 builds](../../src/simd/core.cr). A first run produced macOS
+[ARM64 builds](../../src/SIMD/core.cr). A first run produced macOS
 deployment target warnings. The following clean-cache rerun passed with
 65 examples, zero failures, zero errors and zero pending in each of
 six configurations. The production ARM64 multiply path still uses Scalar.
@@ -90,7 +90,7 @@ unset SIMD_DISABLE_FEATURES SIMD_TRACE_DISPATCH CRYSTAL_PATH
 work=$(mktemp -d)
 for mode in debug release; do
   export CRYSTAL_CACHE_DIR="$work/cache-$mode"
-  set -- spec/elementwise_direct_spec.cr spec/explicit_tier_spec.cr
+  set -- spec/elementwise-direct_spec.cr spec/explicit-tier_spec.cr
   if [ "$mode" = release ]; then set -- --release "$@"; fi
   crystal spec "$@"
   SIMD_DISABLE_FEATURES=neon crystal spec "$@"
@@ -110,11 +110,11 @@ The two Linux code generation targets each exposed 176 wrappers, with
 
 ```sh
 python3 -I -m unittest discover -s tools/elementwise
-python3 -I tools/test_check_vzeroupper_clobbers.py
-python3 -I tools/check_vzeroupper_clobbers.py
-bash tools/verify_spec_inventory.sh
-python3 -I tools/elementwise/check_codegen.py --arch aarch64
-python3 -I tools/elementwise/check_codegen.py --arch x86_64
+python3 -I tools/test-check-vzeroupper-clobbers.py
+python3 -I tools/check-vzeroupper-clobbers.py
+bash tools/verify-spec-inventory.sh
+python3 -I tools/elementwise/check-code-generation.py --arch aarch64
+python3 -I tools/elementwise/check-code-generation.py --arch x86_64
 ```
 
 The existing reader also reproduced the archived equal-work, injection

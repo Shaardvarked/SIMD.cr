@@ -1,4 +1,4 @@
-require "./spec_helper"
+require "./spec-helper"
 
 # Every example runs each explicit backend the CPU accepts, AVX512 included:
 # find_byte, count_byte and first_non_ascii have AVX-512 kernels.

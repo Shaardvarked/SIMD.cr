@@ -2,11 +2,11 @@ require "c/sys/mman"
 require "c/unistd"
 
 {% if flag?(:linux) && flag?(:x86_64) %}
-  module CompilerGuard
+  module Guard::Compiler
     PAGE = LibC.sysconf(LibC::SC_PAGESIZE).to_i
 
     # A reusable multi-page guard arena: [PROT_NONE | @usable_pages * RW | PROT_NONE].
-    struct GuardArena
+    struct Arena
       getter base : Pointer(UInt8)
       getter usable_pages : Int32
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Measure the macOS ARM64 build budgets in docs/ELEMENTWISE_PLAN.md.
+"""Measure the macOS ARM64 build budgets in docs/ELEMENTWISE-PLAN.md.
 
 Example with a candidate checkout and two baseline revisions
     python3 -I tools/elementwise/budget.py /tmp/builds --candidate . --base 835faa5
 Each input accepts a revision or checkout path. Omit --candidate for a baseline
-run. Output must be a new directory.
+run. Output must be a new directory. In inputs.json, crystal_sources_version
+2 identifies crystal_sources_sha256 over .cr and .crfrag files under src,
+spec and tools/elementwise. Unversioned fingerprints covered .cr files only.
 """
 
 import argparse
@@ -46,10 +48,12 @@ def snapshot(source, dest):
         shutil.copy(TOOLS / name, dest / "tools/elementwise")
     digest = hashlib.sha256()
     for folder in ("src", "spec", "tools/elementwise"):
-        for path in sorted((dest / folder).rglob("*.cr")):
+        for path in sorted((dest / folder).rglob("*")):
+            if path.suffix not in (".cr", ".crfrag") or not path.is_file():
+                continue
             digest.update(str(path.relative_to(dest)).encode())
             digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return {"revision": revision, "crystal_sources_sha256": digest.hexdigest()}
+    return {"revision": revision, "crystal_sources_version": 2, "crystal_sources_sha256": digest.hexdigest()}
 
 
 def object_size(path):
