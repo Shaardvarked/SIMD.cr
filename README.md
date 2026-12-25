@@ -382,7 +382,7 @@ dominate those jobs' runtime.
 | [docs/TECHNICAL-DEBT.md](docs/TECHNICAL-DEBT.md)               | Known structural debt, owner roles, and exit paths                                                       |
 | [docs/TRIAGE.md](docs/TRIAGE.md)                     | Work queue, verification commands and completion criteria                                                 |
 | [docs/PLAN.md](docs/PLAN.md)                         | Tier layout, dispatch decisions and completed elementwise comparison                                      |
-| [docs/CAPABILITY-PLAN.md](docs/CAPABILITY-PLAN.md)   | Proposed operations, SVE and SME compiler designs, implementation order and acceptance checks             |
+| docs/CAPABILITY-PLAN.md   | Proposed operations, SVE and SME compiler designs, implementation order and acceptance checks             |
 | [CHANGELOG.md](CHANGELOG.md)                         | Release history and Track 1–4 feature highlights                                                          |
 | [tools/verify.sh](tools/verify.sh)                   | Local formatting, fragment integrity, debug/release spec, and consumer verification script                |
 | [.github/workflows/CI.yml](.github/workflows/CI.yml) | Native CI matrix across x86-64 Linux/Windows/macOS and ARM64 Linux/macOS/Windows                          |

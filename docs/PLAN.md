@@ -2,30 +2,30 @@
 
 Use these decisions for tier layout, dispatch and tracing. D1–D3 here
 refer to the x86 rollout. For current work see the [implementation handoff](TRIAGE.md#work-queue)
-and [capability designs](CAPABILITY-PLAN.md#choosing-the-next-change),
-which number the [matrix fixes](CAPABILITY-PLAN.md#correctness-fixes) separately.
+and capability designs,
+which number the matrix fixes separately.
 
 ## Byte comparison
 
 **Keep the two searches, current wrapper, NEON loop and thresholds.**
 Callers needing both bounds can stop when `first_mismatch` returns `nil`.
 Otherwise they call `last_mismatch`. Each call validates its inputs and
-reports its own selection when tracing is on. The [joint prototype](BENCHMARKS.md#joint-mismatch-prototype)
+reports its own selection when tracing is on. The joint prototype
 did not justify a combined operation or another dispatch policy.
 
 On the M5 Pro, moving tracing to a separate return path reduced register
-saves and sped up standalone hits. The [caller that searched forward first](BENCHMARKS.md#reverse-search-after-a-forward-hit)
+saves and sped up standalone hits. The caller that searched forward first
 slowed down on some rotating inputs at both tested code positions. A
 guard recovered most of the cost of crossing a page but left regressions
-where neither reverse load crossed one. The [two-word candidate](BENCHMARKS.md#bounded-suffix-experiments)
+where neither reverse load crossed one. The two-word candidate
 also lost on short equal inputs and just beyond the first two words.
 
-The [matched links and traces](reviews/2026-12-23-neon-paths/README.md)
+The matched links and traces
 show that spreading the pairs across page offsets removed the observed
 conditional slowdown without changing which search instructions ran.
 Keep both layouts. Time `last_mismatch` alone and after a forward hit.
 Verify code addresses and report each caller separately. See the
-[access constraints](MISMATCH-BOUNDS.md) and [experiment plan](CAPABILITY-PLAN.md#neon-reverse-search-experiment).
+[access constraints](MISMATCH-BOUNDS.md) and experiment plan.
 
 ## AVX2 addition
 

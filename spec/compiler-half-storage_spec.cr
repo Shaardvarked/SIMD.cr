@@ -167,7 +167,9 @@ private def half_storage_probe(graph : String, arm = false)
     File.write(path, "require \"SIMD/compiler\"\nmodule Sample\n#{graph}\nend\n")
     output = IO::Memory.new
     args = ["build", "--no-codegen", "--no-color", path]
-    args += ["--target", "aarch64-unknown-linux-gnu"] if arm
+    # -Dgc_none avoids gc/boehm, whose compile-time pkg-config call fails on a
+    # Windows host.
+    args += ["--target", "aarch64-unknown-linux-gnu", "-Dgc_none"] if arm
     status = Process.run("crystal", Test::Compilation.args(args),
       env: Test::Compilation.crystal_path_env, output: output, error: output)
     {status.success?, output.to_s}

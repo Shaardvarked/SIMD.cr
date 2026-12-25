@@ -7,12 +7,12 @@ There are no open P0, P1 or P2 items. Priority sets the order of work.
 Keep one item per PR. Split work that spans domains or file families.
 Include a reproducer and a stopping condition for each item. When an item
 lands, remove it here and record the outcome in
-[the changelog](../CHANGELOG.md). Apply the [kernel sharing rule](TECH_DEBT.md#2-handwritten-assembly-across-isa-tiers)
+[the changelog](../CHANGELOG.md). Apply the kernel sharing rule
 during maintenance. No further family conversions are queued.
 
 ## P2-B2. SME integration reference
 
-The [SME kernels](../src/simd/backends/arm/sme) extend the NEON tier for
+The SME kernels extend the NEON tier for
 GEMM, quantized GEMV and dot products. Check each required feature and
 streaming vector length. Declare every Z and P register clobbered at mode
 changes, predicate edges and retain the NEON fallback. Check lengths under emulation

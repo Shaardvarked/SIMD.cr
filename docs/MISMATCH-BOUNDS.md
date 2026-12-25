@@ -11,10 +11,10 @@ That loss persisted at both code positions even though neither reverse
 load crossed a page. Repeating one pair at the same offsets gave a gain
 instead. Test both callers and both working sets from the start.
 
-[Caller measurements](BENCHMARKS.md#reverse-search-after-a-forward-hit) ·
-[Placement results](CAPABILITY-PLAN.md#isolating-the-effect-of-the-forward-search) ·
-[Acceptance checks](CAPABILITY-PLAN.md#evaluating-a-new-reverse-search) ·
-[Consumer decision](TRIAGE.md#isolated-trials)
+Caller measurements ·
+Placement results ·
+Acceptance checks ·
+Consumer decision
 
 ## Finding both ends today
 
@@ -29,7 +29,7 @@ can check each outer byte independently. If the first bytes differ, the
 lower bound is zero. If the last bytes differ, the upper bound is `n − 1`.
 Answering directly skips public validation and tracing. The outer-byte
 checks accounted for most of the immediate-hit gain in the
-[joint prototype](BENCHMARKS.md#joint-mismatch-prototype). When the outer
+joint prototype. When the outer
 bytes match, a difference just three bytes in can still make the first
 reverse load dominate. Improving that load would also help reverse-only
 callers with the same access pattern.
@@ -117,7 +117,7 @@ can have the same page residue while lying on **different pages**.
 ## The public wrapper and its caller
 
 The first [page experiment](#what-the-isolated-patch-tested) kept the
-wrapper fixed. The [follow-up](reviews/2026-12-22-neon-wrapper/README.md)
+wrapper fixed. The follow-up
 tested trace placement, kernel inlining and a page guard on the same M5 Pro.
 
 | Change | What the compiled program did | Decision |
@@ -147,7 +147,7 @@ and 133–196 on the respective starting pages. The reverse search reads
 115–130 and 117–132 on the ending pages. Both reverse loads cross the
 128-byte line boundary. Neither triggers the page guard.
 
-The [conditional caller](reviews/2026-12-22-neon-wrapper/README.md#what-can-be-attributed-to-the-compiled-caller)
+The conditional caller
 had the same 144-instruction listing after normalizing addresses. Its
 [modeled input loads](reviews/2026-12-22-neon-wrapper/paired.csv) matched
 across the baseline, `leaf` and `cut`. The model executed 131 instructions
@@ -156,7 +156,7 @@ for the baseline caller and searches and 111 for `leaf`. On hardware
 and 0.410 times as long in the separate reverse-only test. Each ratio
 uses its own baseline. Subtracting times across studies cannot isolate
 the cost of the forward search. On equality the caller skips reverse
-search entirely. [LLDB traces](reviews/2026-12-23-neon-paths/README.md#executed-instructions)
+search entirely. LLDB traces
 confirmed the 131 and 111 counts for depth-three hits on both shared
 and spread offsets. Only the wrapper changed its instruction count.
 
@@ -174,7 +174,7 @@ and spread offsets. Only the wrapper changed its instruction count.
   The OS page size was 16 KiB. Relinking also moved surrounding code.
   A duplicate at the same address measures noise and cannot test placement.
 
-The [matched builds](reviews/2026-12-23-neon-paths/README.md) held
+The matched builds held
 all 417 common function addresses fixed at each of four placements.
 The conditional caller lost at shared offsets and gained at spread
 offsets in all four comparisons. Redirecting one load destination in
@@ -235,7 +235,7 @@ both_aligned = ((left_block | right_block) & 15) == 0
 With two aligned addresses the timed binary skipped the mask load and
 entered the original vector loop. It still checked length, formed both
 addresses and branched before loading the first vector. One unaligned
-address triggered the full page check too. In the [standalone comparison](BENCHMARKS.md#alignment-shortcut-results)
+address triggered the full page check too. In the standalone comparison
 the hot aligned call took 16.8% longer and the hot unaligned call took
 24.6% longer than current code. The rotating cases passed. The hot
 regressions ruled out the shortcut.
@@ -249,7 +249,7 @@ The timed patch used a zero mask to disable the split check.
 
 ## Choosing the first load width
 
-The [follow-up experiments](BENCHMARKS.md#bounded-suffix-experiments)
+The follow-up experiments
 varied how many bytes to compare first. Arm's [AArch64 memcmp](https://github.com/ARM-software/optimized-routines/blob/68a1beed7aee8de35121dd7409b0e3108d170bf7/string/aarch64/memcmp.S#L32-L47)
 starts with integer registers. A [backwards common-suffix search](https://github.com/ulikunitz/lz/blob/ddeac1e0080b50d6221427f8539e3744fd950f2a/olz/bytes.go#L99-L126)
 shows how to recover a byte position directly from a word XOR. Arm's
@@ -287,6 +287,6 @@ Extending the word scan delayed some regressions until deeper hits.
 Waiting for four equal bytes before checking the page avoided a real
 split but slowed ordinary unaligned misses. For another design, explain
 how the continuation avoids duplicate reads or extra setup. Apply the
-[per-case checks](CAPABILITY-PLAN.md#evaluating-a-new-reverse-search)
+per-case checks
 to short calls, equal suffixes and both sides of each change in load
 width. A split-load gain cannot offset a regression elsewhere.
