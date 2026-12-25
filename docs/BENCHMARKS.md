@@ -145,10 +145,10 @@ since.
   indices into 64 MiB, the loop took about a quarter less time on Emerald and Granite Rapids.
   Measured on 25 December.
   [Log](history/BENCHMARKS.md#gather-on-x86-64-and-arm-servers)
-- **`scatter`** checks its indices with AVX2 from 8, and from there its method is level with or
-  faster than the usual loop on a 4 KiB destination. For 1,000 random indices it took 216 to
-  344 ns on Zen 3, Zen 5 and Ice Lake, where the loop took 492 to 938. On Ice Lake the loop won
-  from 64 KiB. That was a test kernel, without the argument checks. Measured on 25 December.
+- **`scatter`** checks its indices with AVX2 from 8 and beats the usual loop from 16 on a 4 KiB
+  destination. For 1,000 random indices it took 302 to 345 ns on Zen 3, Zen 4 and Emerald
+  Rapids, where the loop took 561 to 938. It is level with C for AVX2 or up to 9% faster. On two
+  Intel servers the loop won from 64 KiB. Measured on 25 December.
   [Log](history/BENCHMARKS.md#scatter-on-x86-64-and-arm-servers)
 - **Plain loops** for `add` on UInt8 and Float32 matched the AVX2 kernels at longer
   lengths and lost on short calls. The kernels stay.

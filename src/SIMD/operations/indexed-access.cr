@@ -86,20 +86,33 @@ module SIMD::Scalar
   @[AlwaysInline]
   def self.scatter(dst : Slice(UInt32), src : Slice(UInt32), indices : Slice(Int32)) : Nil
     to, from, at = dst.to_unsafe, src.to_unsafe, indices.to_unsafe
-    left = indices.size.to_i64
-    if left >= 8
-      while left > 8
+    count = indices.size.to_i64
+    if count >= 8
+      # Two forms of one loop, each the faster on its CPUs. One index for both
+      # inputs saves x86-64 four of 35 instructions a step. On AArch64 it saves
+      # one, and calls of 8 to 32 elements took longer.
+      {% if flag?(:aarch64) %}
+        while count > 8
+          scatter_block(to, from, at, 8)
+          from += 8_i64
+          at += 8_i64
+          count &-= 8
+        end
+        from += count &- 8
+        at += count &- 8
         scatter_block(to, from, at, 8)
-        from += 8_i64
-        at += 8_i64
-        left &-= 8
-      end
-      from += left &- 8
-      at += left &- 8
-      scatter_block(to, from, at, 8)
+      {% else %}
+        last = count &- 8
+        i = 0_i64
+        while i < last
+          scatter_block(to, from + i, at + i, 8)
+          i &+= 8
+        end
+        scatter_block(to, from + last, at + last, 8)
+      {% end %}
     else
       {% for width in [4, 2, 1] %}
-        if left & {{width}} != 0
+        if count & {{width}} != 0
           scatter_block(to, from, at, {{width}})
           from += {{width}}_i64
           at += {{width}}_i64

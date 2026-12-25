@@ -210,6 +210,10 @@ dispatch path.
    is still inlined.
 7. Count instructions as well as time. Fast cores hide waste that slower ones pay for.
 8. Read what LLVM does with the result of the `asm`, not only the `asm`.
+9. Count the loop's own instructions in plain Crystal too. In `scatter` on x86-64, moving two
+   pointers and a count took seven a step and one index for both took three, which was worth
+   10% on Zen 3 and Zen 4. On AArch64 the two pointers were the better form.
+   [Log](history/BENCHMARKS.md#scatter-on-x86-64-and-arm-servers)
 
 ## Run it again
 

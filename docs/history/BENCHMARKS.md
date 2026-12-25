@@ -443,52 +443,66 @@ elements, which brought it level with the C there.
 
 ### Scatter on x86-64 and Arm servers
 
-Timed on GitHub's runners on 25 December 2026, in ns per call, medians of five
-runs with 15 samples each. Indices are random and the destination is 4 KiB.
-Every version except the usual loop checks all indices first.
+Timed in three runs on GitHub's runners on 25 December 2026, in ns per call,
+medians of five runs with 15 samples each. Indices are random and the
+destination is 4 KiB. Every version except the usual loop checks all indices
+first. C is `clang -O3 -march=x86-64-v3`, the two passes of the section above.
+AVX-512 is the same check, then `vpscatterdd`, which writes in order.
 
-- **C:** `clang -O3 -march=x86-64-v3`, the two passes of the section above.
-- **One at a time:** `SIMD.scatter` as first written, which read each index and
-  value by itself.
-- **Pairs:** the same index check, then 8-byte loads that take two indices or
-  two values. `SIMD.scatter` has worked this way since. As a test kernel it had
-  no argument checks.
-- **AVX-512:** the same check, then `vpscatterdd`, which writes in order.
+| CPU | Indices | Usual loop | Best plain | C | `SIMD.scatter` | AVX-512 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zen 3 (EPYC 7763) | 8 | 13.1 | 13.9 | 13.0 | 13.0 | none |
+| | 31 | 27.9 | 25.7 | 22.1 | 20.4 | none |
+| | 256 | 186 | 134 | 106 | 94 | none |
+| | 1,000 | 685 | 514 | 378 | 343 | none |
+| Zen 4 (EPYC 9V74) | 8 | 10.6 | 11.7 | 11.0 | 10.8 | 11.9 |
+| | 31 | 22.7 | 22.5 | 18.2 | 18.2 | 21.7 |
+| | 256 | 152 | 116 | 79 | 82 | 118 |
+| | 1,000 | 561 | 453 | 304 | 302 | 449 |
+| Emerald Rapids (Xeon 8573C) | 8 | 14.4 | 13.3 | 12.6 | 12.7 | 12.8 |
+| | 31 | 37.6 | 24.3 | 23.5 | 19.9 | 20.8 |
+| | 256 | 200 | 132 | 94 | 94 | 97 |
+| | 1,000 | 809 | 529 | 341 | 345 | 357 |
 
-| CPU | Indices | Usual loop | Best plain | C | One at a time | Pairs | AVX-512 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Zen 3 (EPYC 7763) | 8 | 13.9 | 13.9 | 13.0 | 13.0 | 12.7 | none |
-| | 31 | 36.1 | 26.6 | 20.7 | 21.7 | 19.2 | none |
-| | 256 | 249 | 171 | 103 | 140 | 91 | none |
-| | 1,000 | 938 | 709 | 355 | 546 | 344 | none |
-| Zen 5 (EPYC 9V45) | 8 | 9.1 | 9.6 | 8.6 | 9.1 | 8.6 | 10.1 |
-| | 31 | 18.7 | 16.5 | 14.0 | 13.1 | 12.7 | 14.7 |
-| | 256 | 141 | 109 | 60 | 61 | 60 | 75 |
-| | 1,000 | 492 | 446 | 224 | 221 | 216 | 280 |
-| Ice Lake (Xeon 8370C) | 8 | 12.8 | 14.4 | 12.6 | 12.6 | 12.8 | 13.3 |
-| | 31 | 33.0 | 28.7 | 20.8 | 21.6 | 19.6 | 41.4 |
-| | 256 | 239 | 144 | 87 | 95 | 87 | 91 |
-| | 1,000 | 898 | 537 | 324 | 342 | 321 | 332 |
+The usual loop depends on where it lands in the program. In the two earlier
+runs, 1,000 elements took it 938 ns on Zen 3 and 822 on Zen 4.
 
-**Why pairs.** One at a time makes 24 memory accesses for eight elements, and
-pairs make 16. The gain was largest on Zen 3, where 1,000 elements took 37% less
-time. There the same one-at-a-time loop took 410 ns in one place in the
-program and 546 in another.
+**How it got there.** At 1,000 elements, in ns:
+
+| Copy | Zen 3 | Zen 4 | Zen 5 (EPYC 9V45) | Ice Lake (Xeon 8370C) |
+| --- | ---: | ---: | ---: | ---: |
+| One index and one value a load | 546 | not timed | 221 | 342 |
+| Two a load | 383 | 330 to 336 | 206 | not timed |
+| Two a load, one loop index | 343 | 302 | not timed | not timed |
+| Two a load, in assembly | 337 to 344 | 289 to 303 | 204 to 216 | 321 |
+| C, in the same runs | 355 to 378 | 293 to 304 | 214 to 224 | 324 |
+
+- **Two a load.** An 8-byte load takes two indices or two values. Eight elements
+  then make 16 memory accesses, not 24.
+- **One loop index.** Moving two pointers and counting what was left cost seven
+  instructions a step on x86-64, because LLVM kept the count twice. One index for
+  both inputs costs three. Timed side by side, that took 9% to 10% off 1,000
+  elements on Zen 3 and Zen 4 and nothing on Emerald Rapids.
+
+AArch64 keeps the two pointers. There one index saves a single instruction. The
+two forms were level from 64 elements, and at 8 to 32 one index took up to 8%
+longer on Neoverse N2 and up to 15% on V3.
 
 **What did not work.** Loading eight elements before writing them, as on
 AArch64, made LLVM spill six values to the stack each step. Taking the values
-out of a vector was level with pairs up to 64 elements and up to 8% slower from
-256. `vpscatterdd` took 27% longer than the library on Zen 5 at 1,000 elements
-and about twice as long on Ice Lake at 31 and 64.
+out of a vector was level with 8-byte loads up to 64 elements and up to 14%
+slower from 256. `vpscatterdd` took 49% longer than the library on Zen 4 at 1,000
+elements, 27% to 29% longer on Zen 5 and 4% longer on Emerald Rapids.
 
-**Larger destinations.** At 1,000 elements on Zen 3, pairs took 0.69 of the
-one-at-a-time time from 64 KiB and 1 MiB and 0.92 from 64 MiB. On Zen 5 it was
-0.88, 0.84 and 1.00. On Ice Lake the two were level, and the usual loop took 13%
-less time than either at 64 KiB.
+**Larger destinations.** At 1,000 elements into 64 KiB, `SIMD.scatter` took 0.77
+of the usual loop's time on Zen 3 and 0.79 on Zen 4. Into 1 MiB it was 0.76 and
+1.00, and into 64 MiB 0.99 and 1.05. On Emerald Rapids and Ice Lake the loop took
+3% to 13% less time at all three sizes.
 
-**Arm servers (Neoverse N2, 128-bit SVE2).** `SIMD.scatter` took 7% to 8% less
-time than C from 256 elements and 431 ns for 1,000, where the loop took 612. The
-SVE scatter instruction was level, so there is no SVE kernel.
+**Arm servers (Neoverse N2 and V3).** `SIMD.scatter` took 6% to 9% less time than
+C from 256 elements. For 1,000 it took 431 ns on N2, where the loop took 600 to
+612, and 371 on V3, where the loop took 635. The SVE scatter instruction was
+level, so there is no SVE kernel.
 
 ### Counting loops and the other `ld1` loops
 
