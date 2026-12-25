@@ -7,24 +7,19 @@
 
 - `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches run as fast as
   hand-written NEON on both kinds of core of an Apple M5 Pro. [Why](WHY-IT-MATCHES-C.md)
-- The last hosted CI run was on `11e48ea`. All 19 jobs that started passed, including AVX-512,
+- The last hosted CI run was on `b5abd5a`. All 19 jobs that started passed, including AVX-512,
   Windows on x64 and Arm, and SVE. The four macOS jobs never started, because GitHub had no free
-  machine. The Arm ones did not start on the three pushes before it either. Their checks pass on an
+  machine. The Arm ones did not start on the four pushes before it either. Their checks pass on an
   Apple M5 Pro.
-- The AVX2 kernel of `gather` came after that run.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
 ## Next
 
-1. Time the public `gather` call on x86-64. Its AVX2 kernel was chosen from
-   [test versions](history/BENCHMARKS.md#gather-on-x86-64-and-arm-servers) without the argument
-   checks. AVX2's gather instruction took a fifth less time on two recent Intel CPUs and longer on
-   AMD, so a second kernel would need `Auto` to tell them apart.
-2. Take the next operations from the [capability plan](CAPABILITY-PLAN.md#next-indexed-and-masked-access):
+1. Take the next operations from the [capability plan](CAPABILITY-PLAN.md#next-indexed-and-masked-access):
    scatter, then masked access.
-3. Compare inputs under 16 bytes as one vector in `first_mismatch` and `equal_bytes?`, as
+2. Compare inputs under 16 bytes as one vector in `first_mismatch` and `equal_bytes?`, as
    `find_byte` does. They still go byte by byte.
-4. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
 ## Waiting on the owner

@@ -121,10 +121,11 @@ since.
 - **AVX-512 elementwise operations** gained on Zen 5 and recent Xeons and lost on Ice
   Lake. `Auto` skips them there.
   [Log](history/BENCHMARKS.md#x86-64-elementwise-operations-on-avx-512-toolsbenchmark-elementwisecr)
-- **`gather`** uses AVX2 from 8 indices. The kernel took 208 to 296 ns for 1,000 random
-  indices into 4 KiB, where the usual loop took 385 to 939. Use it from about 16. With
-  random indices into 64 MiB, the usual loop took about a quarter less time on two Intel CPUs. These
-  times are from 25 December and leave out the argument checks.
+- **`gather`** uses AVX2 from 8 indices, and from there it is level with or faster than the
+  usual loop. For 1,000 random indices into 4 KiB it took 206 to 358 ns on Zen 3, 4 and 5 and
+  Ice Lake, where the loop took 382 to 938. Below 8 the loop is 2 to 7 ns faster. With random
+  indices into 64 MiB, the loop took about a quarter less time on Emerald and Granite Rapids.
+  Measured on 25 December.
   [Log](history/BENCHMARKS.md#gather-on-x86-64-and-arm-servers)
 - **Plain loops** for `add` on UInt8 and Float32 matched the AVX2 kernels at longer
   lengths and lost on short calls. The kernels stay.

@@ -313,11 +313,32 @@ None has the argument checks of the public call.
 | | 31 | 29.1 | 16.8 | 15.8 | 12.2 | 11.8 | 10.8 |
 | | 1,000 | 502 | 344 | 196 | 194 | 154 | 158 |
 
+**The finished call.** A second run the same day timed the public
+`SIMD.gather`, with its argument checks. It cost no more than the test kernel.
+
+| CPU | Indices | Usual loop | Best plain | C | `SIMD.gather` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Zen 3 (EPYC 7763) | 4 | 11.4 | 15.2 | 12.7 | 18.2 |
+| | 8 | 15.1 | 16.4 | 13.0 | 12.7 |
+| | 16 | 22.5 | 20.4 | 15.6 | 14.5 |
+| | 1,000 | 938 | 539 | 308 | 295 |
+| Zen 4 (EPYC 9V74) | 4 | 9.8 | 11.9 | 10.3 | 14.2 |
+| | 8 | 10.8 | 13.0 | 10.8 | 10.6 |
+| | 16 | 14.9 | 16.0 | 11.7 | 11.4 |
+| | 1,000 | 554 | 457 | 240 | 241 |
+| Zen 5 (EPYC 9V45) | 4 | 8.5 | 9.9 | 8.5 | 11.4 |
+| | 8 | 9.8 | 10.7 | 9.0 | 8.8 |
+| | 16 | 12.0 | 12.4 | 9.8 | 9.6 |
+| | 1,000 | 382 | 439 | 216 | 206 |
+| Ice Lake (Xeon 8370C) | 4 | 11.2 | 15.6 | 12.1 | 17.3 |
+| | 8 | 12.5 | 16.8 | 13.3 | 13.1 |
+| | 16 | 17.3 | 21.2 | 16.1 | 15.6 |
+| | 1,000 | 655 | 549 | 364 | 358 |
+
 **Why not the gather instruction.** At 1,000 indices it took 27% to 65% longer
-than the loads on the three AMD CPUs, and 19% to 21% less time on the two Intel
-ones. No runner had an older Intel CPU, where the microcode fix for Gather Data
-Sampling slows the instruction down. The loads were level with or faster than C on all
-five at 1,000 indices.
+than the loads on the three AMD CPUs, and 19% to 21% less time on Emerald and
+Granite Rapids. On Ice Lake it took 1,085 ns, three times as long as the
+finished call and longer than the usual loop.
 
 **Larger sources.** At 1,000 indices the loads took 0.52 to 0.80 of the best
 plain time from 64 KiB, 0.63 to 0.85 from 1 MiB and 0.63 to 1.01 from 64 MiB.
