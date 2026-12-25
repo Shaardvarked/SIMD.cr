@@ -29,6 +29,26 @@ alias Idx = Slice(Int32)
   require "./benchmark-scatter-arm"
 {% end %}
 
+# The loop `Scalar.scatter` had until now, which moves both pointers and counts
+# what is left.
+module SIMD::Scalar
+  @[AlwaysInline]
+  def self.scatter_counted(dst : Slice(UInt32), src : Slice(UInt32), indices : Slice(Int32)) : Nil
+    to, from, at = dst.to_unsafe, src.to_unsafe, indices.to_unsafe
+    left = indices.size.to_i64
+    return scatter(dst, src, indices) if left < 8
+    while left > 8
+      scatter_block(to, from, at, 8)
+      from += 8_i64
+      at += 8_i64
+      left &-= 8
+    end
+    from += left &- 8
+    at += left &- 8
+    scatter_block(to, from, at, 8)
+  end
+end
+
 # The sides to compare. Each returns false for a bad index and writes nothing.
 module Sides
   record Side, name : String, run : Proc(Dst, Dst, Idx, Bool)
@@ -78,6 +98,7 @@ module Sides
     side("c wide", AVX2) { C.c_wide(dst, src, dst.size.to_u32!, idx, idx.size.to_i64) != 0 }
     side("c hand", AVX2) { C.c_hand(dst, src, dst.size.to_u32!, idx, idx.size.to_i64) != 0 }
     pair("avx2 plain", AVX2, 8, Kernels.max_avx2(idx.to_unsafe, n.to_i64), SIMD::Scalar.scatter(dst, src, idx))
+    pair("avx2 counted", AVX2, 8, Kernels.max_avx2(idx.to_unsafe, n.to_i64), SIMD::Scalar.scatter_counted(dst, src, idx))
     pair("avx2 single", AVX2, 8, Kernels.max_avx2(idx.to_unsafe, n.to_i64), kernel(copy_single))
     pair("avx2 pairs", AVX2, 8, Kernels.max_avx2(idx.to_unsafe, n.to_i64), kernel(copy_pairs))
     pair("avx2 both", AVX2, 8, Kernels.max_avx2(idx.to_unsafe, n.to_i64), kernel(copy_both_pairs))
@@ -87,6 +108,8 @@ module Sides
     SVE2 = SIMD.supported_backends.includes?(SIMD::Backend::SVE)
     side("c wide", SVE2) { C.c_wide(dst, src, dst.size.to_u32!, idx, idx.size.to_i64) != 0 }
     side("c hand", SVE2) { C.c_hand(dst, src, dst.size.to_u32!, idx, idx.size.to_i64) != 0 }
+    pair("neon plain", true, 8, SIMD::ARM::NEON.max_index(idx), SIMD::Scalar.scatter(dst, src, idx))
+    pair("neon counted", true, 8, SIMD::ARM::NEON.max_index(idx), SIMD::Scalar.scatter_counted(dst, src, idx))
     pair("neon pairs", true, 8, SIMD::ARM::NEON.max_index(idx), kernel(copy_pairs))
     pair("neon sve", SVE2, 4, SIMD::ARM::NEON.max_index(idx), kernel(copy_sve))
   {% end %}
