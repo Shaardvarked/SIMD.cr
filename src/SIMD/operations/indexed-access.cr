@@ -57,9 +57,10 @@ module SIMD::Scalar
 
   # Writes `width` elements in index order, so that the last of a repeated
   # index stays. AArch64 loads them all before the first store, two to an
-  # instruction. Elsewhere that would run out of registers.
+  # instruction. Elsewhere that would run out of registers, so each 8-byte load
+  # takes two indices or two values, the first in the low half.
   private macro scatter_block(dst, src, at, width)
-    {% if flag?(:aarch64) %}
+    {% if flag?(:aarch64) || width == 1 %}
       {% for i in 0...width %}
         %index{i} = Unaligned.load({{at}} + {{i}}_i64, Int32).to_u32!.to_i64!
       {% end %}
@@ -70,8 +71,11 @@ module SIMD::Scalar
         Unaligned.store({{dst}} + %index{i}, UInt32, %value{i})
       {% end %}
     {% else %}
-      {% for i in 0...width %}
-        Unaligned.store({{dst}} + Unaligned.load({{at}} + {{i}}_i64, Int32).to_u32!.to_i64!, UInt32, Unaligned.load({{src}} + {{i}}_i64, UInt32))
+      {% for i in 0...width // 2 %}
+        %indices{i} = Unaligned.load({{at}} + {{i * 2}}_i64, UInt64)
+        %values{i} = Unaligned.load({{src}} + {{i * 2}}_i64, UInt64)
+        Unaligned.store({{dst}} + %indices{i}.to_u32!.to_i64!, UInt32, %values{i}.to_u32!)
+        Unaligned.store({{dst}} + (%indices{i} >> 32).to_i64!, UInt32, (%values{i} >> 32).to_u32!)
       {% end %}
     {% end %}
   end
