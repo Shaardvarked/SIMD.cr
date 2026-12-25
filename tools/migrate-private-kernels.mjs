@@ -588,19 +588,24 @@ function classifyCallSite(masked, matchPos) {
   return { kind: 'other' };
 }
 
+function receiverNames(fam, callSite) {
+  const normRecv = callSite.receiver.startsWith('::')
+    ? callSite.receiver.slice(2)
+    : callSite.receiver;
+  if (!fam.scope) return false;
+  return fam.scope === normRecv || fam.scope.endsWith('::' + normRecv);
+}
+
 function matchesFamilyScope(fam, callSite, callFile, callScope) {
-  if (callSite.kind === 'const') {
-    const normRecv = callSite.receiver.startsWith('::')
-      ? callSite.receiver.slice(2)
-      : callSite.receiver;
-    if (!fam.scope) return false;
-    return fam.scope === normRecv || fam.scope.endsWith('::' + normRecv);
-  }
+  const named = family => callSite.kind !== 'const' || receiverNames(family, callSite);
   if (callSite.kind === 'self') {
     if (!fam.scope) return callFile === fam.file || !callScope;
     return callScope === fam.scope || callScope.startsWith(fam.scope + '::');
   }
-  return true;
+  // `Kernels.x` can match several scopes and `variable.x` matches any. When
+  // the calling file declares the family itself, the call means that one.
+  return named(fam) && (callFile === fam.file ||
+    !families.some(other => other.name === fam.name && other.file === callFile && named(other)));
 }
 
 const crFiles = walkCrFiles(rootDir).sort();

@@ -66,7 +66,7 @@ module SIMD::ARM::NEON::Algebra::Linear
   # same register. On the M5 Pro gemv ran 1.0-2.0x as fast from 384 bytes per
   # row with up to 8 MiB of A, 0.9-1.3x on larger A, and 1.6-4.6x with fewer
   # than four rows; at 256 bytes per row or less two accumulators per row
-  # gained nothing (`docs/BENCHMARKS.md`).
+  # gained nothing (`docs/history/BENCHMARKS.md`).
   GEMV_WIDE_MIN_BYTES = 384
 
   def self.gemv4_f32_neon(

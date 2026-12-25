@@ -17,7 +17,7 @@ The [post hoc analysis](NEXT.md) separates the two quartets. Across four shifted
 ## What changes
 
 - In a two-file comparison, warm both labels before every quartet. Check chronological order, the actual file and the loop executed. There is no separate confirmation run.
-- [Candidate R is not pursued](../../CAPABILITY-PLAN.md#candidate-r-not-pursued). Its [previous pilot](../2026-12-23-neon-paths/README.md#why-there-is-no-candidate-time) already warmed one build per process. The two-file correction cannot address its missed control.
+- Candidate R is not pursued. Its [previous pilot](../2026-12-23-neon-paths/README.md#why-there-is-no-candidate-time) already warmed one build per process. The two-file correction cannot address its missed control.
 - Leave the wrapper, kernel and `Auto` unchanged. No candidate timing or new placement study is authorized here.
 
 ## Design identities

@@ -16,6 +16,15 @@ The source declares `SIMD::VERSION = "0.3.0"`. See the [changelog](CHANGELOG.md)
 for unreleased changes and [installation instructions](#installation--granular-imports)
 for the development version.
 
+SIMD is not always faster. LLVM already vectorizes simple loops, and on short
+or memory-bound inputs a plain loop can win. Measure on your own CPU and input
+sizes. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) lists results, including losses.
+
+**Where to go next:** [docs/API.md](docs/API.md) for the signature and rules of
+every ready-made operation, [docs/COOKBOOK.md](docs/COOKBOOK.md) for worked
+examples, [docs/OPERATIONS.md](docs/OPERATIONS.md) for writing a kernel, and
+[AGENTS.md](AGENTS.md) before changing this repository.
+
 ---
 
 ## 30-Second Quickstart
@@ -56,9 +65,17 @@ and keep the usual spelling of names such as `SIMD/JSON` and `SIMD/UTF-8`.
 The linear algebra entrypoint is `require "SIMD/algebra/linear"`. Call its
 operations through `SIMD::Algebra::Linear`.
 
-The GitHub example below requires a `main` revision whose `shard.yml`
-declares `name: SIMD`. If your remote still has the lowercase shard name,
-use the local checkout example instead.
+Use a local checkout:
+
+```yaml
+dependencies:
+  SIMD:
+    path: /path/to/SIMD.cr
+```
+
+The GitHub form works only once the public `main` declares `name: SIMD` in
+its `shard.yml`. It still has the older lowercase name, which `shards`
+rejects under this key.
 
 ```yaml
 dependencies:
@@ -67,16 +84,8 @@ dependencies:
     branch: main
 ```
 
-To use a local checkout, specify its path instead.
-
-```yaml
-dependencies:
-  SIMD:
-    path: /path/to/SIMD.cr
-```
-
-Run `shards install`. For an application using the GitHub dependency,
-commit `shard.lock` so subsequent installs use the same revision.
+Run `shards install`. With the GitHub form, commit `shard.lock` so later
+installs use the same revision.
 
 ### Granular Imports & Compile-Time Trade-offs
 
@@ -85,12 +94,12 @@ The three compiler imports provide macros only on x86-64 and AArch64.
 
 | Import                          | Provides                                                                                                                                                                                                  | Compile-Time Footprint                                                       |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `require "SIMD"`                | Full ready-made surface (core byte search, numeric, packed masks, Tracks 2–4); excludes macro compiler                                                                                                    | Largest ready-made import; pulls all Track 1–4 kernels                       |
+| `require "SIMD"`                | Full ready-made surface (core byte search, numeric, packed masks and every domain below); excludes macro compiler                                                                                                    | Largest ready-made import; pulls every ready-made kernel                     |
 | `require "SIMD/core"`           | `SIMD::VERSION`, `SIMD::Backend`, `SIMD::Byte::Class`, `SIMD::CPU`, `SIMD.backend`, `SIMD.supported_backends`                                                                                               | Minimal; no data kernels                                                     |
 | `require "SIMD/compiler"`       | `SIMD::Kernel::Compiler` (`compile`, `compile_float`, `compile_family`)                                                                                                                                     | Standalone on `SIMD/core`; pays only for kernels you instantiate             |
 | `require "SIMD/integer-compiler"`   | `SIMD::Kernel::Compiler.compile` (integer graphs only)                                                                                                                                                      | Standalone on `SIMD/core`; skips floating-point and family fragments   |
 | `require "SIMD/floating-point-compiler"` | `SIMD::Kernel::Compiler.compile_float` (`Float32`/`Float64` graphs only)                                                                                                                                    | Standalone on `SIMD/core`; skips integer and family fragments |
-| `require "SIMD/compress"`       | `SIMD.compress`, `SIMD.compress_copy`, `SIMD.expand`, `SIMD.expand_copy`                                                                                                                                  | Small; Track 2 compaction/expansion only                                     |
+| `require "SIMD/compress"`       | `SIMD.compress`, `SIMD.compress_copy`, `SIMD.expand`, `SIMD.expand_copy`                                                                                                                                  | Small; compaction and expansion only                                         |
 | `require "SIMD/CLMUL"`          | `SIMD.clmul64`, `SIMD.prefix_xor`, `SIMD.crc32c`, `SIMD.gf2p8affine`, `SIMD.bit_reverse_bytes`                                                                                                            | Small; carry-less, GF(2), and CRC32C only                                    |
 | `require "SIMD/UTF-8"`          | `SIMD::UTF8.valid?`, `SIMD.valid_utf8?`                                                                                                                                                                   | Small; RFC 3629 UTF-8 validator only                                         |
 | `require "SIMD/Base64"`         | `SIMD::Base64` (`encode`, `encode_urlsafe`, `decode`, `decode_urlsafe`, `encode_to_string`, `decode_to_bytes`, `encoded_size`, `max_decoded_size`)                                                        | Small; RFC 4648 Base64 codec only                                            |
@@ -109,10 +118,10 @@ The three compiler imports provide macros only on x86-64 and AArch64.
 
 | Platform & Native CI                                                  | Ready-Made (`require "SIMD"`)                                                                                                                                | Kernel Compiler (`require "SIMD/compiler"`)                                                                                                  |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| **x86-64 Linux** (`ubuntu-latest`, Crystal 1.20 & latest)             | Scalar, SSE2, SSE3, SSSE3, SSE4.1, POPCNT, BMI2, PCLMULQDQ/VPCLMULQDQ, GFNI, F16C, AVX2, FMA3, AVX-VNNI, AVX-512 (F/BW/DQ/VL, VNNI, VBMI, VBMI2, CD, BITALG/VPOPCNTDQ, BF16, FP16) | Scalar, SSE2, SSE4.1, AVX2, FMA3, AVX-512 (F/BW/DQ/VL), AVX-VNNI, AVX512-VNNI, AVX512-VBMI, AVX512-VBMI2, AVX512-CD, AVX512-BITALG/VPOPCNTDQ |
+| **x86-64 Linux** (`ubuntu-latest`, Crystal 1.20 & latest)             | Scalar, SSE2, SSE3, SSSE3, SSE4.1, POPCNT, BMI2, PCLMULQDQ/VPCLMULQDQ, GFNI, F16C, AVX2, FMA3, AVX-VNNI, AVX-512 (F/BW/DQ/VL, VNNI, VBMI, VBMI2, CD, BITALG/VPOPCNTDQ, BF16, FP16) | Scalar, SSE2, SSE4.1, AVX2, FMA3, AVX-512 (F/BW/DQ/VL), AVX-VNNI, AVX512-VNNI, AVX512-VBMI, AVX512-VBMI2, AVX512-CD, AVX512-BITALG/VPOPCNTDQ, F16C for FP16 storage |
 | **x86-64 Windows** (`windows-2025`, native CI)                        | Same x86-64 tiers with CPU and OS checks for AVX-512                                                                                            | Same x86-64 tiers with Win64 calling conventions                                                                                     |
 | **x86-64 macOS** (`macos-15-intel`, native CI)                        | Same x86-64 ISA tiers + `sysctl hw.optional.avx512f` detection fallback                                                                                      | Same x86-64 ISA tiers                                                                                                                        |
-| **AArch64 Linux & macOS** (`ubuntu-24.04-arm`, `macos-15`, native CI) | Scalar and NEON, including FP16 conversion. Optional PMULL, BF16, DotProd and I8MM. Linux also supports SVE `exp_f32` and SVE2 byte search. SME accelerates `gemm` and SME2 accelerates `gemv_u8_i8_i32`, `dot_u8_i8`, `dot_i8_i8`, `dot_f32` and `dot_f64` on eligible CPUs (including Apple M4 and M5) and under QEMU in CI. | Scalar, NEON integer (`UInt8`–`Int64`), native NEON `Float32`/`Float64`, plus DotProd (`dotprod`) and I8MM (`i8mm`) for `dot_widen`                  |
+| **AArch64 Linux & macOS** (`ubuntu-24.04-arm`, `macos-15`, native CI) | Scalar and NEON, including FP16 conversion. Optional PMULL, BF16, DotProd and I8MM. Linux also supports SVE `exp_f32` and SVE2 byte search. SME accelerates `gemm` and SME2 accelerates `gemv_u8_i8_i32`, `dot_u8_i8`, `dot_i8_i8`, `dot_f32` and `dot_f64` on eligible CPUs (including Apple M4 and M5) and under QEMU in CI. | Scalar, NEON integer (`UInt8`–`Int64`), native NEON `Float32`/`Float64`, plus DotProd (`dotprod`) and I8MM (`i8mm`) for `dot_widen`, and FP16 and BF16 storage (native BF16 rounding where available) |
 | **AArch64 Windows** (`windows-11-arm`, native CI)                     | AArch64 kernels with `IsProcessorFeaturePresent` checks for DotProd, I8MM, PMULL, FP16, BF16, SVE, SVE2, SME, SME2 and SME_F64F64. SVE, I8MM, FP16 and BF16 flags require Windows 11 24H2 or later on desktop. Unrecognized flags count as absent.        | Same AArch64 kernels                                                                                                                         |
 | **Other architectures**                                               | Checked Scalar fallback                                                                                                                                      | Unavailable                                                                                                                              |
 
@@ -133,6 +142,12 @@ module Example::Byte::Kernels
     count_match((x >= '0') & (x <= '9'))
   end
 
+  # Two inputs: the first slice is `input`, any other is `src_<name>`
+  SIMD::Kernel::Compiler.compile_family :add_with_floor,
+    params: {dst: Bytes, input: Bytes, src_b: Bytes, floor: UInt8} do
+    store(:dst, max_value(add_sat(load(:input), load(:src_b)), :floor))
+  end
+
   # Interleaved RGBA channel processing with load_lane / store_lanes + add_sat
   SIMD::Kernel::Compiler.compile_family :brighten_rgb_keep_alpha,
     params: {dst: Bytes, input: Bytes, boost: UInt8} do
@@ -145,11 +160,29 @@ module Example::Byte::Kernels
 end
 
 Example::Byte::Kernels.count_digits("a1b22".to_slice) # => 3
+
+sums = Bytes.new(3)
+Example::Byte::Kernels.add_with_floor(sums, Bytes[1, 200, 3], Bytes[4, 100, 6], 8_u8)
+sums # => Bytes[8, 255, 9]
 ```
+
+### Parameter names
+
+The compiler reads a parameter's role from its name:
+
+| Name                   | Role                                                                      |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `input`                | The first input slice. Every kernel needs it.                             |
+| `src_<name>`           | Any further input slice, such as `src_b`                                  |
+| `dst`, `dst_<name>`    | Output slices. Leave them out when the kernel returns a count or an index. |
+| Anything else          | A scalar, used in the block as a symbol: `floor: UInt8` becomes `:floor`  |
+
+A slice under any other name does not compile. The full rules, with element
+types, are in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ### Key Compiler Capabilities
 
-- **Inferred `element_type` & `Bytes` support:** Omit `element_type:` whenever all slice/scalar `params:` share one element type (`Bytes` and `Slice(UInt8)` both infer `UInt8`, supporting `UInt8`–`Int64`, `Float32`, `Float64`) or for `u8 × i8` `dot_widen`. Specify `element_type:` explicitly for mixed-width widening/narrowing graphs.
+- **`element_type:`** Leave it out when every slice and scalar in `params:` has the same element type, which can be `UInt8` to `Int64`, `Float32` or `Float64` (`Bytes` means `UInt8`). It is also inferred for `UInt8 × Int8` `dot_widen`. Give it when the types differ, as when a kernel reads `Int32` and writes `UInt8`.
 - **FP16 and BF16 storage.** In a `Float32` graph, `load_fp16` and `load_bf16` decode `Slice(UInt16)` words. `store_fp16` and `store_bf16` round back to 16-bit storage. Specify `element_type: Float32` for these graphs. Plain `load` still converts the numeric value.
 - **Unified runtime scalars & inline literals:** Pass runtime scalar parameters (`:scale`, `:lo`, `:boost`) or inline numeric / ASCII `Char` literals (`'0'`, `0x20_u8`, `1.0_f32`) directly as operands.
 - **Expression sugar (single-source desugarer, max nesting depth 8):**
@@ -157,8 +190,9 @@ Example::Byte::Kernels.count_digits("a1b22".to_slice) # => 3
   - *Bit, shift, and rotate ops:* `shl_const`/`shr_const`/`sar_const`, per-lane variable shifts (`shl_var`, `shr_var`, `sar_var`), constant/variable rotates (`rotl_const`, `rotr_const`, `rotl_var`, `rotr_var`), `lzcnt`, `tzcnt`, `popcount`, and `byte_swap`.
   - *Float graphs (`Float32`, `Float64`):* `+`, `-`, unary `-`, `*`, `/`, `==`, `!=`, `<`, `<=`, `>`, `>=`, mask `&`, `|`, `^`, `~`, `!`, and `clamp(x, lo, hi)`.
 - **Opt-in FMA contraction (`fuse_fma: true`):** Contracts `(a * b) + c`, `(a * b) - c`, `c + (a * b)`, and `c - (a * b)` into `mul_add_float` / `mul_sub_float` / `neg_mul_add_float` (FMA3 on x86-64, fused NEON `fmla`/`fmls` on AArch64, with matching fused scalar remainder). Defaults to `false` to preserve strict IEEE two-rounding behavior unless requested.
-- **Float early-exit reductions:** `any_match`, `first_match`, and `all_match` work on `Float32` and `Float64` across Scalar, SSE2, AVX2, AVX-512 (including `masked_tail:`), and NEON, alongside `count_match`, `sum_float`, and `dot_float`.
-- **Deinterleaving & interleaving:** `load_lane(:src, lane, lanes)` and `store_lanes(:dst, p0, p1[, p2[, p3]])` support 2-, 3-, and 4-channel interleaved layouts, including [Float32 channels](docs/OPERATIONS.md#interleaved-float32-channels) for complex pairs, RGB and RGBA.
+- **Float reductions:** `any_match`, `first_match`, `all_match`, `sum_float` and `dot_float` work on `Float32` and `Float64` across Scalar, SSE2, AVX2, AVX-512 and NEON. Float `count_match` has no AVX-512 kernel, so on x86-64 it stops at AVX2. Float graphs have no horizontal minimum or maximum.
+- **Deinterleaving & interleaving:** `load_lane(:input, lane, lanes)` and `store_lanes(:dst, p0, p1[, p2[, p3]])` support 2-, 3-, and 4-channel interleaved layouts, including [Float32 channels](docs/OPERATIONS.md#interleaved-float32-channels) for complex pairs, RGB and RGBA.
+- **Single-tier kernels.** `compile` (integers) and `compile_float` build one kernel for the tier in `isa:`, which is required: `:sse2`, `:sse41`, `:avx2`, `:avx512` or `:neon`. They check nothing. See [the example](docs/OPERATIONS.md#one-kernel-for-one-tier).
 - **Kernel visibility.** `private_kernels: true` (the default) exposes only the checked family dispatcher. Helpers exposed by `private_kernels: false` and single-tier kernels built with `compile` or `compile_float` are unchecked. Direct callers must satisfy buffer, range and CPU-feature requirements.
 - **Tails and tracing.** `masked_tail:` (a Boolean or positive element threshold) controls eligible AVX-512 opmask tails. Compile-time tracing defaults to `false`. `trace: :family` lists emitted tiers, while `trace: true` adds per-kernel diagnostics including IR and register allocation.
 
@@ -168,17 +202,21 @@ See [docs/OPERATIONS.md](docs/OPERATIONS.md) for the complete DSL operation matr
 
 ## Ready-Made (`require "SIMD"`) ↔ Compiler (`require "SIMD/compiler"`) Rosetta Stone
 
+Ready-made operations take the output first, `SIMD.add(dst, a, b)`, and `dst`
+must have the same length as the inputs. [docs/API.md](docs/API.md) has every
+signature.
+
 | Ready-Made API (`require "SIMD"`)                            | Compiler DSL Op (`require "SIMD/compiler"`)                                | Key Semantic / Type Notes                                                                                                                                                                                                                    |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SIMD.add` / `SIMD.sub` / `SIMD.mul`                         | `add_wrap` (`&+`) / `sub_wrap` (`&-`) / `mul_wrap` (`&*`)                  | Integer wrapping arithmetic. Floats use `add_float` (`+`), `sub_float` (`-`), `mul_float` (`*`), `div_float` (`/`).                                                                                                                          |
 | `SIMD.add_saturating` / `SIMD.sub_saturating`                | `add_sat` / `sub_sat`                                                      | Compiler supports `UInt8`, `Int8`, `UInt16`, `Int16`; ready-made `SIMD.*` also emulates 32-bit saturation.                                                                                                                                   |
-| `SIMD.bit_and` / `bit_or` / `bit_xor`                        | `bit_and` (`&`) / `bit_or` (`\|`) / `bit_xor` (`^`)                        | Vector bitwise ops; masks use `mask_and` / `mask_or` / `mask_xor` (also `&`, `\|`, `^` in sugar).                                                                                                                                            |
+| `SIMD.bit_and` / `bit_or` / `bit_xor` / `bit_not`            | `bit_and` (`&`) / `bit_or` (`\|`) / `bit_xor` (`^`) / `bit_not` (`~`)       | Vector bitwise ops; masks use `mask_and` / `mask_or` / `mask_xor` (also `&`, `\|`, `^` in sugar).                                                                                                                                            |
 | `SIMD.bit_andnot(dst, a, b)`                                 | `bit_and_not(a, b)` (`a & ~b`) / `mask_and_not(m, n)`                      | Both compute **`a & ~b`** / `m && !n` (opposite of x86 `pandn` operand order, handled internally).                                                                                                                                           |
 | `SIMD.negate_wrapping` / `SIMD.abs_wrapping`                 | `neg_wrap(a)` (`&-a`) / `abs_wrap(a)`                                      | Modular two's-complement negation/abs (`MIN` stays `MIN`).                                                                                                                                                                                   |
 | `SIMD.average_ceil`                                          | `avg_round`                                                                | `(a + b + 1) >> 1` for `UInt8`, `UInt16`.                                                                                                                                                                                                    |
 | `SIMD.min` / `SIMD.max` (integer)                            | `min_value` / `max_value` (lane); `min_reduce` / `max_reduce` (horizontal) | Lane-wise extrema and horizontal reductions are distinct ops in the compiler.                                                                                                                                                                |
 | `SIMD.min_num` / `SIMD.max_num` (float)                      | `min_float` / `max_float`                                                  | Ready-made extrema choose the number over a NaN, preserve the left operand’s bits for two NaNs and choose −0 for min or +0 for max on opposite zeros. Compiler extrema return `b` for ties or if either input is NaN. |
-| `SIMD.clamp`                                                 | `clamp_value(x, lo, hi)` / `clamp(x, lo, hi)`                              | Ready-made validates `low[i] <= high[i]` per lane; compiler `clamp` computes `min(max(x, lo), hi)` with runtime scalars or literals on integer and float graphs.                                                                             |
+| `SIMD.clamp` (integer)                                       | `clamp_value(x, lo, hi)` / `clamp(x, lo, hi)`                              | Ready-made validates `low[i] <= high[i]` per lane; compiler `clamp` computes `min(max(x, lo), hi)` with runtime scalars or literals on integer and float graphs.                                                                             |
 | `SIMD.abs_bits` / `SIMD.negate_bits` / `SIMD.sqrt`           | `abs_float` / `neg_float` / `sqrt_float`                                   | Bit-exact sign-bit ops; compiler `rsqrt_float` is exact `1.0 / sqrt(x)` (never approximate `rsqrtps`).                                                                                                                                       |
 | `SIMD.shift_left` / `shift_right` / `shift_right_arithmetic` | `shl_const` (`<<`) / `shr_const` (`>>`) / `sar_const` (`>>`)               | Compile-time immediate `0..255` (`>>` selects `sar_const` for signed, `shr_const` for unsigned); per-lane variable shifts use `shl_var`/`shr_var`/`sar_var`.                                                                                 |
 | `SIMD.sum_widened`                                           | `sum_widen`                                                                | Accumulates to `UInt64` (unsigned) or `Int64` (signed) without narrowing overflow.                                                                                                                                                           |
@@ -205,14 +243,19 @@ to locate the first matching ASCII byte.
 
 | Element Types                                                            | Operations                                                                                                                                        |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Int8`, `UInt8`, `Int16`, `UInt16`, `Int32`, `UInt32`, `Int64`, `UInt64` | Wrapping `add`, `sub`; bitwise `bit_and`, `bit_or`, `bit_xor`, `bit_andnot`, `select_bits`; signed `negate_wrapping`                              |
+| `Int8`, `UInt8`, `Int16`, `UInt16`, `Int32`, `UInt32`, `Int64`, `UInt64` | Wrapping `add`, `sub`; bitwise `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `bit_andnot`, `select_bits`; signed `negate_wrapping` |
 | `Int8`, `UInt8`, `Int16`, `UInt16`, `Int32`, `UInt32`                    | `add_saturating`, `sub_saturating`, `min`, `max`, `clamp`, and lane-wise equality/ordering masks (`equal_mask`, `less_mask`, etc.)                |
 | `Int16`, `UInt16`                                                        | Wrapping `mul`, `mul_high`, `mul_widened`, `narrow_saturating` and `abs_wrapping` (`Int16`) |
 | `UInt8`, `Int16` | `sum_widened` (`UInt8` → `UInt64`, `Int16` → `Int64`)                                                   |
 | `UInt8`, `UInt16`                                                        | `average_ceil`, `average_floor`, `abs_diff`                                                                                                       |
+| `UInt8`                                                                  | `lookup16_zero` (16-entry table lookup)                                                                                                           |
 | `UInt32`, `Int32`                                                        | Wrapping `mul`. Uniform and per-lane `shift_left` and `shift_right` (`UInt32`), `shift_right_arithmetic` (`Int32`). Uniform `rotate_left` and `rotate_right` (`UInt32`)                                 |
 | `Float32`, `Float64`                                                     | `add`, `sub`, `mul`, `div`, `min_num`/`max_num`, bit-exact `abs_bits`/`negate_bits`/`copy_sign_bits`, `sqrt`, fixed-order `sum`          |
-| **Packed Boolean Masks** (`Bytes`, bit `i & 7` in byte `i >> 3`)         | `range_mask_packed`, `pack_mask`, `pack_mask_u16`, `unpack_mask`, `select_mask_packed`, `select_mask_packed_u16`, plus bytewise packed mask logic |
+| **Packed Boolean Masks** (`Bytes`, bit `i & 7` in byte `i >> 3`)         | `range_mask_packed`, `pack_mask`, `pack_mask_u16`, `unpack_mask`, `unpack_mask_u16`, `select_mask_packed`, `select_mask_packed_u16`, plus bytewise packed mask logic |
+
+`clamp`, `min` and `max` take integers. For floats use `min_num` and `max_num`,
+or a kernel with `clamp`. No ready-made operation returns the smallest or
+largest value of a float slice.
 
 On x86-64, wrapping `add` and `sub`, `bit_and`, `bit_or`, `bit_xor`, the 8- and 16-bit saturating `add`/`sub` and `min`/`max`, 16-bit `mul`, and float `add`, `sub`, `mul` and `div` also have AVX-512 kernels. The dispatcher requires AVX-512 F, BW, DQ and VL, AVX2, BMI2 and POPCNT for these paths. Explicit `AVX512` runs them at every length when eligible. `Auto` also requires AVX-VNNI or AVX512-FP16 and at least 256 bytes. Otherwise the usual lower-tier rules apply.
 
@@ -221,25 +264,25 @@ Scalar and in kernel tails. The same dispatch policy applies in debug,
 release and `--release --debug` builds. See the [architecture notes](docs/ARCHITECTURE.md)
 and [measurements](docs/reviews/elementwise-p2/README.md).
 
-### Track 2: Masked Stream Compaction & Expansion (`require "SIMD/compress"`)
+### Masked Stream Compaction & Expansion (`require "SIMD/compress"`)
 
 - `SIMD.compress(dst, src, mask)` copies selected elements in order and returns the count written. `SIMD.compress_copy(src, mask)` returns a new slice of those elements.
 - `SIMD.expand(dst, src, mask)` consumes consecutive elements at set bits, zeroes other destinations and returns the count consumed. `SIMD.expand_copy(src, mask, size: ...)` returns a new slice. Its default size is `8 * mask.size`.
 
 Both support signed and unsigned 8-, 16-, 32- and 64-bit integers, `Float32` and `Float64`. Supply one packed bit per source lane for compression or destination lane for expansion, with unused high bits zero. Kernels include Scalar, SSSE3 (`SSE41` tier), AVX2 (optional BMI2 for byte compression), AVX-512 with POPCNT (also VBMI2 for 8- and 16-bit lanes) and NEON. An explicit `SSE2` request runs Scalar. On AVX-512, compression targets a register before storing for Zen 4 compatibility.
 
-### Track 3: CLMUL/GF(2), CRC32C, UTF-8, Base64 & JSON
+### CLMUL/GF(2), CRC32C, UTF-8, Base64 & JSON
 
 - **Carry-less, GF(2), & CRC32C (`require "SIMD/CLMUL"`):** `SIMD.clmul64(a, b)` → `{lo, hi}`, `SIMD.prefix_xor(mask)` / `SIMD.prefix_xor(dst, src)`, `SIMD.crc32c(data, init = 0_u32)` (`Bytes` & `String`), `SIMD.gf2p8affine(dst, src, matrix, imm = 0_u8)`, and `SIMD.bit_reverse_bytes(dst, src)` with PCLMULQDQ/VPCLMULQDQ, GFNI, AVX2/SSSE3, ARM64 PMULL/NEON and Scalar paths. Legacy PCLMULQDQ, GFNI and SSSE3 start at the `SSE41` tier.
 - **`SIMD::UTF8` (`require "SIMD/UTF-8"`):** Strict RFC 3629 UTF-8 validation via `SIMD::UTF8.valid?(input)` (alias `SIMD.valid_utf8?`) for `Bytes` and `String` across AVX-512, AVX2, SSSE3 (`SSE41` tier), NEON and Scalar. Explicit `SSE2` uses Scalar.
 - **`SIMD::Base64` (`require "SIMD/Base64"`):** Strict RFC 4648 standard and URL-safe `encode`, `encode_urlsafe`, `decode`, `decode_urlsafe`, `encode_to_string`, `decode_to_bytes`, `encoded_size`, and `max_decoded_size` across AVX-512VBMI, AVX2, SSSE3, NEON, and Scalar.
 - **`SIMD::JSON` (`require "SIMD/JSON"`):** Stage-1 structural indexer processing 64-byte blocks (`SIMD::JSON.index_structural`, `SIMD::JSON.index_structural_copy`) producing sorted `UInt32` byte offsets of structural tokens, string openings, and primitive starts, with upfront UTF-8 validation (`validate_utf8: true` by default) and `SIMD::JSON::Error` on unclosed strings or unescaped control characters.
 
-### Track 4: FP16/BF16, Transcendental Math, Bit/Byte Distances & Complex Arithmetic
+### FP16/BF16, Transcendental Math, Bit/Byte Distances & Complex Arithmetic
 
 - **`SIMD::FP16` & `SIMD::BF16` (`require "SIMD/half-precision"`).** Binary16 and bfloat16 conversions, arithmetic and `Float32`-accumulated `dot_f32` and `l2_squared_f32`. On AArch64, explicit NEON and SVE requests use native FP16 add, subtract, multiply, divide and FMA where available, including short tails. `Auto` uses native FP16 for FMA from eight elements. Masking `arm_fp16` retains the widened NEON fallback. FP16 conversions need only baseline NEON. Native BF16 conversion and dot paths require the BF16 extension. On x86-64, available extensions include F16C, AVX512-FP16 and AVX512-BF16.
 - **`SIMD::Mathematics` (`require "SIMD/mathematics"`).** `Float32` and `Float64` transcendentals, GELU, softmax, RMSNorm and LayerNorm. Unary functions support exact in-place use. Either `sincos` output may coincide with the input, but the outputs must be disjoint.
-- **Bit & Byte Distances (`require "SIMD/distances"`):** `SIMD.hamming_bits` (`Bytes` and `Slice(UInt64)`), `SIMD.hamming_bytes`, `SIMD.jaccard_bits`, and `SIMD.tanimoto_distance_bits` across AVX-512 VPOPCNTDQ/BITALG, AVX2/SSSE3, hardware `POPCNT`, SWAR, and ARM64 NEON `CNT`.
+- **Bit & Byte Distances (`require "SIMD/distances"`):** `SIMD.hamming_bits` (`Bytes` and `Slice(UInt64)`), `SIMD.jaccard_bits` and `SIMD.tanimoto_distance_bits` count bits, with AVX-512 VPOPCNTDQ/BITALG, AVX2, SSSE3, SWAR and NEON `CNT` kernels. `SIMD.hamming_bytes` counts differing bytes, with AVX-512BW, AVX2, SSE2 and NEON comparisons.
 - **`SIMD::Complex` (`require "SIMD/complex"`).** For interleaved `Float32` and `Float64` pairs, `mul_f32`, `mul_f64`, `mul_conj_f32` and `mul_conj_f64` allow the destination to coincide exactly with either or both inputs. `magnitude_sq_f32` and `magnitude_sq_f64` write one real value per pair and require a disjoint destination. Kernels include Scalar, SSE2, SSE3 (`SSE41` tier), AVX2, AVX-512 and NEON.
 
 ---
@@ -327,11 +370,12 @@ simd: Mathematics.exp_f32 n=999 backend=AVX2 ran=avx2_fma done=992
 crystal spec --warnings all --error-on-warnings                  # full spec suite
 bash tools/verify.sh                                             # format, fragments, debug/release specs, consumer
 python3 -I tools/check-Win64-epilogues.py                         # cross-compile all specs and scan with llvm-objdump
-node tools/migrate-private-kernels.mjs --check                   # audit direct per-tier calls for v0.2.0 private_kernels: true default
+node tools/migrate-private-kernels.mjs --check                   # find direct calls to tier helpers that private_kernels: true now hides
 crystal run --release tools/benchmark-versus-autovectorization.cr                  # kernels vs LLVM auto-vectorization
+tools/benchmark-versus-C.sh ROWS.c SEARCH.c                      # byte scans vs hand-written C you supply
 crystal run --release examples/benchmark-x86.cr                  # Scalar/SSE2/AVX2 timings; only Scalar runs off x86-64
 
-# x86-64 hosts only (CI runs these on ubuntu-latest):
+# x86-64 Linux only (CI runs these on ubuntu-latest):
 node tools/verify-checkpoint.mjs --out /tmp/simd-gate            # full multi-mask checkpoint gate
 node tools/verify-checkpoint.mjs --only 'guards:*'               # a subset of its gates; --list names them
 node tools/run-byte-scan-guards.mjs --release                         # PROT_NONE byte-search guard pages
@@ -340,7 +384,7 @@ crystal run --release tools/fuzz-macro-graphs.cr -- --seed 42    # 80-graph macr
 
 # AArch64 Linux only (CI runs them on ubuntu-24.04-arm, and under QEMU at SVE vector lengths up to 2048 bits):
 node tools/run-NEON-guards.mjs                             # PROT_NONE native NEON guard pages
-node tools/run-numeric-guards.mjs --release                       # PROT_NONE Track 4 guard pages (also on x86-64)
+node tools/run-numeric-guards.mjs --release                       # PROT_NONE numeric guard pages (also on x86-64)
 
 # Any host with Docker: specs as AArch64 Linux with SVE/SVE2 under QEMU (CI's sve job runs the suite this way):
 SIMD_SVE_VL="256 2048" tools/SVE-spec.sh spec/explicit-tier_spec.cr  # vector lengths in bits, run at once; default 128 256 512 2048
@@ -362,11 +406,10 @@ assert a compiler diagnostic — run in `crystal spec` and `tools/verify.sh` on
 every host. Probes that assert x86-64 diagnostics cross-target
 `x86_64-unknown-linux-gnu` elsewhere (`Test::Compilation.args` in
 `spec/spec-helper.cr`), so they check the same thing on every machine.
-`SIMD_SKIP_COMPILE_PROBES=1` removes them from a run; CI's feature-masked jobs
-set it because the probes do not depend on runtime CPU features and would
-dominate those jobs' runtime.
-
-> **Benchmark on target hardware:** Explicit SIMD is not universally faster than LLVM auto-vectorization for every small or memory-bound loop. Always measure on your target CPU and payload sizes. Measured numbers for one Apple Silicon configuration are recorded in [docs/BENCHMARKS.md](docs/BENCHMARKS.md), including the cases where the kernel loses.
+`SIMD_SKIP_COMPILE_PROBES=1` skips the slowest of them. CI's feature-masked
+jobs set it because diagnostics do not depend on the CPU's features. Some specs
+still start the compiler under that flag, so a masked run needs `crystal` on
+the path.
 
 ---
 
@@ -374,15 +417,18 @@ dominate those jobs' runtime.
 
 | Document                                             | Contents                                                                                                  |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| [docs/API.md](docs/API.md)                           | Complete ready-made public API reference across Core and Tracks 2–4                                       |
+| [AGENTS.md](AGENTS.md)                               | Start here to change this repository: what to read, which checks to run, what not to push                 |
+| [docs/API.md](docs/API.md)                           | Every ready-made operation: signature, rules and which kernel runs                                        |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md)                           | Complete kernel compiler DSL operation matrix, expression sugar, options, and tier rules                  |
-| [docs/COOKBOOK.md](docs/COOKBOOK.md)                 | 7 practical, copy-pasteable recipes for scanning, UTF-8/Base64, imaging, FMA, compaction, ML, and testing |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)         | Module layout, granular entrypoints, `.crfrag` macro pipeline, CPU detection, and ABI invariants          |
-| [docs/BENCHMARKS.md](docs/BENCHMARKS.md)             | Measured numbers with an environment header, methodology, and the auto-vectorization comparison          |
+| [docs/COOKBOOK.md](docs/COOKBOOK.md)                 | Eight worked recipes: scanning, UTF-8 and Base64, images, float math, compaction, filtering, ML, testing |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)         | Where the code lives, how `Auto` picks a kernel, assembly rules, the macro pipeline and CPU detection     |
+| [docs/ADDING-AN-OPERATION.md](docs/ADDING-AN-OPERATION.md) | A new operation from scalar code to documentation, step by step                                     |
+| [docs/BENCHMARKS.md](docs/BENCHMARKS.md)             | Which operations are worth calling, from what size, and how to measure them on your machine               |
 | [docs/TECHNICAL-DEBT.md](docs/TECHNICAL-DEBT.md)               | Known structural debt, owner roles, and exit paths                                                       |
-| [docs/TRIAGE.md](docs/TRIAGE.md)                     | Work queue, verification commands and completion criteria                                                 |
-| [docs/PLAN.md](docs/PLAN.md)                         | Tier layout, dispatch decisions and completed elementwise comparison                                      |
-| docs/CAPABILITY-PLAN.md   | Proposed operations, SVE and SME compiler designs, implementation order and acceptance checks             |
-| [CHANGELOG.md](CHANGELOG.md)                         | Release history and Track 1–4 feature highlights                                                          |
+| [docs/TRIAGE.md](docs/TRIAGE.md)                     | Current work, what waits on the owner, every check and the definition of done                             |
+| [docs/PLAN.md](docs/PLAN.md)                         | Decisions that still hold and the reason for each                                                         |
+| [docs/CAPABILITY-PLAN.md](docs/CAPABILITY-PLAN.md)   | Operations that could come next and what each must prove                                                  |
+| [docs/history/](docs/history/README.md)              | Archive: earlier measurements, full designs and the development log. Not current advice.                  |
+| [CHANGELOG.md](CHANGELOG.md)                         | Release history, and the renames to make when upgrading from 0.2.0                                        |
 | [tools/verify.sh](tools/verify.sh)                   | Local formatting, fragment integrity, debug/release spec, and consumer verification script                |
 | [.github/workflows/CI.yml](.github/workflows/CI.yml) | Native CI matrix across x86-64 Linux/Windows/macOS and ARM64 Linux/macOS/Windows                          |

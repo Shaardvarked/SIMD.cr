@@ -40,7 +40,7 @@
     {% end %}
     {% block_stmts = block.body.is_a?(Expressions) ? block.body.expressions : [block.body] %}
     {% unless params.keys.any? { |key| key.stringify == "input" } %}
-      {% params.raise "SIMD family: input declaration required" %}
+      {% params.raise "SIMD family: input declaration required\n  note: params declares #{params.keys.map(&.stringify).join(", ").id}\n  help: name the first slice input:, extra slice inputs src_<name>: and destinations dst: or dst_<name>:; any other name is a scalar" %}
     {% end %}
     {% param_types_norm = {} of Nil => Nil %}
     {% for key in params.keys %}

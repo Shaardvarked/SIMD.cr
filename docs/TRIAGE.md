@@ -1,58 +1,99 @@
-# Triage and verification
+# Current work and checks
 
-## Work queue
+**Updated 24 December 2026.** Finished items leave this page and are recorded in the
+[changelog](../CHANGELOG.md).
 
-There are no open P0, P1 or P2 items. Priority sets the order of work.
+## State
 
-Keep one item per PR. Split work that spans domains or file families.
-Include a reproducer and a stopping condition for each item. When an item
-lands, remove it here and record the outcome in
-[the changelog](../CHANGELOG.md). Apply the kernel sharing rule
-during maintenance. No further family conversions are queued.
+- `first_mismatch`, `equal_bytes?` and prepared-set searches run as fast as hand-written
+  NEON on an Apple M5 Pro. `tools/benchmark-versus-C.sh` reports none of its 117 cases as
+  slower.
+- The last hosted CI run used a cleaned snapshot of the work up to `8337c48`. 21 of its 23
+  jobs passed, including native AVX-512 or its emulation, native Windows on x64 and Arm,
+  and SVE. The two macOS Arm jobs never started, because GitHub had no free machine in
+  two attempts. Their checks pass on an Apple M5 Pro.
+- Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
-## P2-B2. SME integration reference
+## Next
 
-The SME kernels extend the NEON tier for
-GEMM, quantized GEMV and dot products. Check each required feature and
-streaming vector length. Declare every Z and P register clobbered at mode
-changes, predicate edges and retain the NEON fallback. Check lengths under emulation
-and measure on hardware. The [GEMM](BENCHMARKS.md#sme-gemm-on-the-m5-pro-fmopa-panels-in-neons-tier)
-and [GEMV](BENCHMARKS.md#sme2-gemv-in-the-library-gemv_u8_i8_i32-toolsbench_gemv_sme2cr)
-results explain the dispatch choices.
+1. Take the next operations from the [capability plan](CAPABILITY-PLAN.md#next-indexed-and-masked-access):
+   gather, scatter, then masked access.
+2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+   consumer has a faster version of its own.
+
+## Waiting on the owner
+
+- **Publishing.** Local `main` cannot be pushed, because older commits name private projects.
+  Publishing it needs a squashed or rewritten history.
+- **A private consumer** has a local change that waits for the owner's review.
+- **Two questions from the [x86-64 tier report](reports/2026-12-x86-tiers.md):** whether `main`
+  gets branch protection (Q7), and whether the checkpoint report keeps its `avx512` and guard
+  items (Q13).
+
+## Do not reopen
+
+- **A faster NEON loop for `last_mismatch`,** including candidate R.
+  [Why](PLAN.md#byte-comparison)
+- **A combined first and last mismatch call.** [Why](PLAN.md#byte-comparison)
+- **Loops in place of the AVX2 addition kernels.** [Why](PLAN.md#avx2-addition)
+- **The held Win64 and NEON multiply changes,** unless their stated cause is gone.
+  [Why](PLAN.md#held-and-deferred)
 
 ## Verification ladder
 
-Run the lowest rung that covers the change; before a push, run every rung your
-host can run. Rows marked "only" run only on the host named; CI runs the two
-Linux ones, so on other hosts they are covered at push time.
+Run every row that matches the change, from the SIMD.cr root. Before asking to push, run
+everything this host supports. CI covers the rest.
 
-| Rung | Command | Use when |
-| --- | --- | --- |
-| Fast | `crystal build --no-codegen examples/demo.cr` | Any edit to `src/` |
-| Cross-arch | `crystal build --no-codegen --target x86_64-unknown-linux-gnu examples/demo.cr` | Any edit to x86 backends or compiler fragments — an aarch64 host never compiles them |
-| Format | `crystal tool format --check src spec examples tools` | Always |
-| x86 layout | `crystal run tools/x86_backend_layout.cr -- --lint` | After moving or generating x86 backend methods |
-| Win64 epilogues | `python3 -I tools/check_win64_epilogues.py` | After changing AVX exit paths. Scans a cross-compiled x64 spec object. Native caller recovery is a separate test. |
-| Asm clobbers | `python3 tools/check_vzeroupper_clobbers.py` | Any x86 inline-asm edit: an asm block that ends in `vzeroupper` must clobber every one of ymm0-ymm15 (zmm0-zmm15 in AVX-512 code), since it zeroes their upper halves; CI's `verify` job runs it |
-| Fragments | `node tools/kernel_compiler_fragments.mjs --check` | Any `.crfrag` edit |
-| Inventory | `bash tools/verify_spec_inventory.sh` | Adding or removing a spec file |
-| Suite | `SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings` | Any behavior change. Compare failures with the starting revision. |
-| Consumer | `bash tools/verify_consumer.sh` | Any `require` path or public API change |
-| Docs | Relative-link and anchor check from `.github/workflows/ci.yml` | Any `*.md` edit |
-| Full | `bash tools/verify.sh` | Before push or release, on any host |
-| Full, x86-64 only | `node tools/verify_checkpoint.mjs`, which also runs the five x86 guard-page runners (`tools/run_{byte_scan,compiler,bit_ops,encoding,numeric}_guards.mjs`, built with `--mcpu x86-64`) and `tools/fuzz_macro_graphs.cr` (its SSE2/AVX2 kernels refuse to compile elsewhere) | Before a release, on an x86-64 host; CI's `checkpoint` job runs it on `ubuntu-latest` |
-| Full, AArch64 Linux only | `node tools/run_neon_guards.mjs` and `node tools/run_numeric_guards.mjs --release` | After a NEON or SVE kernel change; CI's `ubuntu-24.04-arm` job runs them, and the `sve` job runs them under QEMU at each SVE vector length |
-| SVE, any host with Docker | `tools/sve_spec.sh [SPEC...]` (`SIMD_SVE_VL` picks the vector lengths) | Any SVE kernel or AArch64 dispatch change: builds the specs once and runs them as AArch64 Linux under `qemu-aarch64 -cpu max` at 128 to 2048 bits, every length at once, in an arm64 container; CI's `sve` job runs the whole suite natively at 128 bits and under QEMU at 256, 512 and 2048 |
-| x86-64 suite, Apple silicon only | `tools/rosetta_spec.sh` (any command: `tools/rosetta_x86.sh CMD`); `SIMD_ROSETTA_MASKS="none avx2 ssse3 all"` builds once and runs every mask at once | Any x86 backend or compiler-fragment change: runs the SSE2–AVX2 code as x86-64 under Rosetta 2; failures listed in `tools/rosetta_known.txt` are reported as known, and native x86-64 remains the authority |
-| Remote | `node tools/remote_check.mjs CHECK...` on another machine | A change to code that needs hardware CI does not reliably get and your host lacks, chiefly AVX-512; paste back the report it prints |
+| When | Command |
+| --- | --- |
+| Any edit in `src/` | `crystal build --no-codegen examples/demonstration.cr` |
+| The same for x86-64 from another host | `crystal build --no-codegen --target x86_64-unknown-linux-gnu examples/demonstration.cr`. For a compiler change use `examples/vector-mathematics.cr`. |
+| Always | `crystal tool format --check src spec examples tools` |
+| Behavior changed | `SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings`. Compare failures with the starting revision. |
+| `.crfrag` edited | `node tools/kernel-compiler-fragments.mjs --check` |
+| Byte search or its dispatch changed | `tools/benchmark-versus-C.sh ROWS.c SEARCH.c` with the owner's C files |
+| `*.md` edited | `python3 tools/check-docs.py --examples`, which checks links and runs the examples |
+| `require` path or public API changed | `bash tools/verify-consumer.sh` |
+| Spec file added, removed or renamed | `bash tools/verify-spec-inventory.sh` |
+| x86 assembly edited | `python3 tools/check-vzeroupper-clobbers.py`, and `python3 -I tools/check-Win64-epilogues.py` if an AVX exit path changed |
+| x86 kernels moved | `crystal run tools/x86-backend-layout.cr -- --lint` |
+| **Before a push, any host** | `bash tools/verify.sh` |
+| x86 backend or fragment changed, on Apple silicon | `SIMD_ROSETTA_MASKS="none avx2 ssse3 all" tools/Rosetta-spec.sh`. It covers SSE2 to AVX2. Failures listed in `tools/Rosetta-known.txt` are Rosetta's own. |
+| NEON or SVE kernel changed, on AArch64 Linux | `node tools/run-NEON-guards.mjs` and `node tools/run-numeric-guards.mjs --release` |
+| SVE or SME changed, with Docker | `tools/SVE-spec.sh SPEC...`. See [below](#scalable-test-geometry). |
+| Before a release, on x86-64 Linux | `node tools/verify-checkpoint.mjs`, which includes the graph fuzzer and the five x86 guard runners |
+| Hardware this host lacks | `node tools/remote-check.mjs CHECK...` on another machine |
 
-## Definition of done for any change here
+Keep `TMPDIR` outside the checkout. A new spec goes near related ones in
+`tools/spec-partitions.txt`, because the Windows x64 job runs only the entries from
+`spec/compiler-AVX-512_spec.cr` on.
 
-- The relevant checks pass and the suite has no new failures relative to the
-  starting revision.
-- New behavior has a spec, and new specs are added to `tools/spec-partitions.txt`
-  (`verify_spec_inventory.sh` enforces exact coverage).
-- `CHANGELOG.md` `[Unreleased]` gains an entry; user-visible contracts also
-  update `README.md`, `docs/API.md`, or `docs/OPS.md`.
-- Structural changes update `docs/ARCHITECTURE.md`; retired debt updates
-  `docs/TECH_DEBT.md` and, if it was queued here, is removed from this file.
+### Scalable test geometry
+
+Run the affected specs at all five SVE widths, in bits:
+
+```sh
+SIMD_SVE_VL="128 256 512 1024 2048" tools/SVE-spec.sh spec/linear-algebra_spec.cr
+```
+
+The streaming length for SME follows the SVE length unless `SIMD_SME_VL` is set. If a change
+could confuse the two, run both unequal pairs:
+
+```sh
+SIMD_SVE_VL=128 SIMD_SME_VL=512 tools/SVE-spec.sh spec/linear-algebra_spec.cr spec/quantization_spec.cr
+SIMD_SVE_VL=512 SIMD_SME_VL=128 tools/SVE-spec.sh spec/linear-algebra_spec.cr spec/quantization_spec.cr
+```
+
+An SME change must also pass the [permanent SME checks](CAPABILITY-PLAN.md#permanent-sme-checks).
+QEMU shows that code is correct. It says nothing about speed.
+
+## Definition of done
+
+- The checks that match the change pass, with no new failures against the starting revision.
+  Say which checks failed, were skipped or could not run.
+- New behavior has a spec, listed once in `tools/spec-partitions.txt`.
+- [CHANGELOG.md](../CHANGELOG.md) has a line if a caller could notice. Public contracts are updated
+  in [README.md](../README.md), [API.md](API.md) or [OPERATIONS.md](OPERATIONS.md).
+- [ARCHITECTURE.md](ARCHITECTURE.md) and [TECHNICAL-DEBT.md](TECHNICAL-DEBT.md) match the new
+  structure.
+- `Auto` keeps the old route wherever the new one is slower or the timing is unclear.

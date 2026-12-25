@@ -1,5 +1,5 @@
 # AArch64 SME kernels for `SIMD::Algebra::Linear.gemm_f32` and `gemm_f64`
-# (docs/TRIAGE.md P2-B2): an extension of NEON's tier, as DotProd and I8MM
+# (docs/PLAN.md D4): an extension of NEON's tier, as DotProd and I8MM
 # are (docs/PLAN.md D4). They require available ZA and SME, plus
 # SME_F64F64 for Float64.
 #

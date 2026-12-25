@@ -439,8 +439,8 @@ module SIMD
 
   # Finds the earliest byte in `haystack` that is in `set`. Returns `nil` when
   # `haystack` or `set` is empty or no byte matches. Dispatch uses the
-  # distinct count and reuses the prepared tables. For example, two identical
-  # bytes trace as `find_byte` in a set and `find_any2` in a raw slice.
+  # distinct count and reuses the prepared tables, so repeated bytes in the
+  # set cost nothing. docs/API.md lists the kernel for each count and length.
   def self.find_any_of(haystack : Bytes, set : Byte::Set, *, backend : Backend = Backend::Auto) : Int32?
     {% if flag?(:aarch64) %}
       # `Auto`'s usual NEON search, tested first and small enough to inline.

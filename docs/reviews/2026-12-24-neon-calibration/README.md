@@ -4,7 +4,7 @@
 
 **This calibration applies to an inlined loop at a matched address on one Mac.** The 28 checks describe how two statistics responded to extra traversals under a particular rule. Their pass counts do not measure the instrument's resolution or establish sensitivity to a code change. Both statistics passed every case at 5% additional work. The historical decisions below are unchanged.
 
-The benchmark ran unchanged library code from `8bc5a06424cd6e72ad618321639b00bf01243148` in both arms. Adding visits changes the amount of work by a known fraction. The corresponding change in elapsed time is measured. A 5% increase in work does not establish the smallest code speedup we could detect. The [earlier wrapper decision](../2026-12-23-neon-paths/README.md) and the [requirements for a new implementation](../../CAPABILITY-PLAN.md#evaluating-a-new-reverse-search) stand.
+The benchmark ran unchanged library code from `8bc5a06424cd6e72ad618321639b00bf01243148` in both arms. Adding visits changes the amount of work by a known fraction. The corresponding change in elapsed time is measured. A 5% increase in work does not establish the smallest code speedup we could detect. The [earlier wrapper decision](../2026-12-23-neon-paths/README.md) and the requirements for a new implementation stand.
 
 ## Which instructions ran
 

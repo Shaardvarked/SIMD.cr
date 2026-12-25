@@ -8,7 +8,7 @@
 # add them into two, and finish with the two-accumulator loop, where each add
 # waits for the one before it into the same register. Below 1 KiB the new
 # loops measured up to 18% slower on CI's runners, and without FMA eight were
-# no faster than four (docs/BENCHMARKS.md, "x86-64 float dot and L2: more
+# no faster than four (docs/history/BENCHMARKS.md, "x86-64 float dot and L2: more
 # accumulators").
 module SIMD::X86::Distances
   # --- AVX2 Mula vpshufb nibble-LUT (flushing every 16 vectors <= 31 cap) ---

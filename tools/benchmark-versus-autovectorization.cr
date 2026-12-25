@@ -1,11 +1,12 @@
 require "../src/SIMD"
 
 # Compares the ready-made kernels against a plain Crystal loop
-# that LLVM is free to auto-vectorize. Each case reports the median of five
-# warm samples. Before timing, both sides of every case are checked: the
-# counts against SIMD::Scalar.count_byte, SIMD.add's destination byte for byte
-# against the plain loop's, and both dot products against a Float64 sum of
-# the exact products. A mismatch raises instead of printing a number.
+# that LLVM is free to auto-vectorize, and find_byte against memchr too. Each
+# case reports the median of five warm samples. Before timing, both sides of
+# every case are checked: the searches against the index of the one matching
+# byte, the counts against SIMD::Scalar.count_byte, SIMD.add's destination byte
+# for byte against the plain loop's, and both dot products against a Float64
+# sum of the exact products. A mismatch raises instead of printing a number.
 #
 # This is a local microbenchmark, not a release gate: it measures one machine
 # and one compiler build. Record results with docs/BENCHMARKS.md's environment
@@ -23,6 +24,26 @@ private def median_ns(iterations : Int32, samples : Int32 = 5, &block : -> Int64
   end
   puts "checksum=#{checksum}" if ENV["SIMD_BENCH_CHECKSUM"]? == "1"
   observations.sort![observations.size // 2]
+end
+
+private def plain_find_byte(hay : Bytes, needle : UInt8) : Int64
+  i = 0
+  size = hay.size
+  while i < size
+    return i.to_i64 if hay.unsafe_fetch(i) == needle
+    i &+= 1
+  end
+  -1_i64
+end
+
+private def memchr_find_byte(hay : Bytes, needle : UInt8) : Int64
+  found = LibC.memchr(hay.to_unsafe, needle.to_i32, LibC::SizeT.new(hay.size))
+  found.null? ? -1_i64 : found.address.to_i64! &- hay.to_unsafe.address.to_i64!
+end
+
+# Makes the compiler read the input again on every call.
+private def refresh(input : Void*) : Nil
+  asm("" :: "r"(input) : "memory" : "volatile")
 end
 
 private def autovec_count_byte(hay : Bytes, needle : UInt8) : Int64
@@ -62,34 +83,39 @@ private def autovec_dot_f32(a : Slice(Float32), b : Slice(Float32)) : Float64
   acc
 end
 
-private def row(label : String, size : Int32, autovec_ns : Float64, simd_ns : Float64) : Nil
-  elems = size.to_f64
-  auto_per = autovec_ns / elems
-  simd_per = simd_ns / elems
-  puts "  %-14s %9.2f %9.2f %8.2fx" % {label, auto_per, simd_per, auto_per / simd_per}
+private def row(label : String, autovec_ns : Float64, simd_ns : Float64) : Nil
+  puts "  %-14s %11.1f %11.1f %8.2fx" % {label, autovec_ns, simd_ns, autovec_ns / simd_ns}
 end
 
 puts "CPU: #{SIMD::CPU.features}"
 puts "best backend: #{SIMD.backend}"
 puts ""
-puts "  %-14s %9s %9s %9s" % {"workload", "autovec", "simd", "speedup"}
-puts "  ns per element, median of 5 samples, results verified first"
+puts "  %-14s %11s %11s %9s" % {"workload", "other", "simd", "speedup"}
+puts "  ns per call, median of 5 samples, results verified first"
 
-{4096, 1_048_576}.each do |size|
+{8, 16, 32, 64, 256, 1024, 4096, 1_048_576}.each do |size|
   puts ""
   puts "#{size} elements"
 
   hay = Bytes.new(size, 0x41_u8)
   hay[size - 1] = 0xCC_u8
-  iterations = size >= 1_048_576 ? 40 : 4000
+  iterations = size >= 1_048_576 ? 40 : size > 256 ? 4000 : 200_000
+  found = {plain_find_byte(hay, 0xCC_u8), memchr_find_byte(hay, 0xCC_u8), SIMD.find_byte(hay, 0xCC_u8).try(&.to_i64)}
+  raise "find_byte mismatch: #{found}" unless found.all?(size - 1)
+  loop_ns = median_ns(iterations) { refresh(hay.to_unsafe.as(Void*)); plain_find_byte(hay, 0xCC_u8) }
+  memchr_ns = median_ns(iterations) { refresh(hay.to_unsafe.as(Void*)); memchr_find_byte(hay, 0xCC_u8) }
+  simd_ns = median_ns(iterations) { refresh(hay.to_unsafe.as(Void*)); (SIMD.find_byte(hay, 0xCC_u8) || -1).to_i64 }
+  row("find_byte", loop_ns, simd_ns)
+  row("  and memchr", memchr_ns, simd_ns)
+
   expected_count = SIMD::Scalar.count_byte(hay, 0x41_u8)
   auto_count = autovec_count_byte(hay, 0x41_u8)
   raise "autovec count mismatch" unless auto_count == expected_count.to_i64
   simd_count = SIMD.count_byte(hay, 0x41_u8)
   raise "SIMD count_byte mismatch: #{simd_count} != #{expected_count}" unless simd_count == expected_count
-  auto_ns = median_ns(iterations) { autovec_count_byte(hay, 0x41_u8) }
-  simd_ns = median_ns(iterations) { SIMD.count_byte(hay, 0x41_u8).to_i64 }
-  row("count_byte", size, auto_ns, simd_ns)
+  auto_ns = median_ns(iterations) { refresh(hay.to_unsafe.as(Void*)); autovec_count_byte(hay, 0x41_u8) }
+  simd_ns = median_ns(iterations) { refresh(hay.to_unsafe.as(Void*)); SIMD.count_byte(hay, 0x41_u8).to_i64 }
+  row("count_byte", auto_ns, simd_ns)
 
   a = Bytes.new(size) { |i| (i & 0xFF).to_u8 }
   b = Bytes.new(size) { |i| ((i * 7) & 0xFF).to_u8 }
@@ -106,7 +132,7 @@ puts "  ns per element, median of 5 samples, results verified first"
     SIMD.add(dst, a, b)
     observe_add_u8(dst)
   end
-  row("add_u8", size, auto_ns, simd_ns)
+  row("add_u8", auto_ns, simd_ns)
 
   lhs = Slice(Float32).new(size) { |i| ((i % 97) - 48).to_f32 / 7.0_f32 }
   rhs = Slice(Float32).new(size) { |i| ((i % 89) - 44).to_f32 / 5.0_f32 }
@@ -124,12 +150,13 @@ puts "  ns per element, median of 5 samples, results verified first"
   simd_dot = SIMD.dot_f32(lhs, rhs).to_f64
   raise "autovec dot_f32 mismatch: #{auto_dot} != #{exact}" unless (auto_dot - exact).abs <= 1e-12 * magnitude
   raise "SIMD dot_f32 mismatch: #{simd_dot} != #{exact}" unless (simd_dot - exact).abs <= 1e-6 * magnitude
-  iterations = size >= 1_048_576 ? 20 : 4000
-  auto_ns = median_ns(iterations) { (autovec_dot_f32(lhs, rhs) * 1e6).to_i64 }
-  simd_ns = median_ns(iterations) { (SIMD.dot_f32(lhs, rhs) * 1e6).to_i64 }
-  row("dot_f32", size, auto_ns, simd_ns)
+  iterations = 20 if size >= 1_048_576
+  auto_ns = median_ns(iterations) { refresh(lhs.to_unsafe.as(Void*)); (autovec_dot_f32(lhs, rhs) * 1e6).to_i64 }
+  simd_ns = median_ns(iterations) { refresh(lhs.to_unsafe.as(Void*)); (SIMD.dot_f32(lhs, rhs) * 1e6).to_i64 }
+  row("dot_f32", auto_ns, simd_ns)
 end
 
 puts ""
-puts "Autovec uses plain loops over the same buffers. LLVM decides what to vectorize."
+puts "Other is a plain loop over the same buffers, or memchr where a row says so."
+puts "LLVM decides which loops to vectorize."
 puts "The plain dot_f32 loop accumulates in Float64. SIMD.dot_f32 uses Float32 lanes."

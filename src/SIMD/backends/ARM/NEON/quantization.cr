@@ -1007,7 +1007,7 @@ module SIMD::ARM::NEON::Quantization
   # it also drops out of `sum(b)`. The loads end at `len`, inside both
   # slices. One block replaces a scalar loop of up to 15 multiply-adds: on
   # CI's Neoverse N2 runners a 95- or 127-byte dot took 0.70-0.73 of its
-  # previous time (docs/BENCHMARKS.md). The callers, not the main kernels, handle
+  # previous time (docs/history/BENCHMARKS.md). The callers, not the main kernels, handle
   # the tail, so a multiple of 16 pays nothing for it: even a tail check inside
   # the main kernels cost up to 10% there.
   @[TargetFeature("+i8mm")]

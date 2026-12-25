@@ -1,6 +1,8 @@
 # `SIMD` Cookbook
 
-Seven practical, copy-pasteable recipes covering both the ready-made operations (`require "SIMD"` and granular domain imports) and the compile-time macro kernel compiler (`require "SIMD/compiler"`). Recipes 3, 4 and 7 use compiler macros available on x86-64 and AArch64 targets.
+Eight practical, copy-pasteable recipes covering both the ready-made operations (`require "SIMD"` and granular domain imports) and the compile-time macro kernel compiler (`require "SIMD/compiler"`). Recipes 3, 4, 7 and 8 use compiler macros available on x86-64 and AArch64 targets.
+
+In a kernel, the first input slice must be named `input`, further input slices `src_<name>`, and outputs `dst` or `dst_<name>`. Every other parameter is a scalar, used in the block as `:name`.
 
 - [Recipe 1: Fast ASCII & Delimiter Scanning (`SIMD.find_any_of` + `SIMD::JSON`)](#recipe-1-fast-ascii--delimiter-scanning)
 - [Recipe 2: UTF-8 Validation & Base64 Encoding/Decoding (`SIMD/UTF-8` + `SIMD/Base64`)](#recipe-2-utf-8-validation--base64-encodingdecoding)
@@ -9,6 +11,7 @@ Seven practical, copy-pasteable recipes covering both the ready-made operations 
 - [Recipe 5: Stream Compaction & Expansion (`SIMD.compress` / `SIMD.expand`)](#recipe-5-stream-compaction--expansion)
 - [Recipe 6: ML / Embedding Preprocessing (`SIMD::FP16`/`BF16`, `SIMD::Mathematics`, Bit Distances)](#recipe-6-ml--embedding-preprocessing)
 - [Recipe 7: Debugging, Tracing (`trace: :family`), and Differential Testing](#recipe-7-debugging-tracing-and-differential-testing)
+- [Recipe 8: Filter Numbers and Split Pixels by a Condition (`store_trunc` + `pack_mask` + `compress`)](#recipe-8-filter-numbers-and-split-pixels-by-a-condition)
 
 ---
 
@@ -143,12 +146,10 @@ On `Float32` and `Float64` graphs, `fuse_fma: true` contracts `x * :scale + :bia
 require "SIMD/compiler"
 
 module Example::Signal::Kernels
-  # Fuse the affine transform and clamp to [0, 1]. With masked_tail: true,
-  # this same-type store uses a scalar remainder even on AVX-512.
+  # Fuse the affine transform and clamp to [0, 1].
   SIMD::Kernel::Compiler.compile_family :normalize_clamp_f32,
     params: {dst: Slice(Float32), input: Slice(Float32), scale: Float32, bias: Float32},
-    fuse_fma: true,
-    masked_tail: true do
+    fuse_fma: true do
     x = load(:input)
     store(:dst, clamp(x * :scale + :bias, 0.0_f32, 1.0_f32))
   end
@@ -269,7 +270,7 @@ jaccard  = SIMD.jaccard_bits(hash_a, hash_b) # => Float64 in [0.0, 1.0]
 
 Use `trace: :family` to list the tiers emitted at compile time. `trace: true` adds per-kernel IR, register allocation and clobbers. Set `SIMD_TRACE_DISPATCH=1` when running the program to see the selected kernel on standard error.
 
-`SIMD.supported_backends` lists the explicit backends the host accepts. Each sets a tier ceiling, so several requests can run the same kernel. Compare integer results against `SIMD::Backend::Scalar` as below. For float graphs in the default floating-point environment, compare non-NaN results bit for bit and treat two NaNs as equivalent unless the operation specifies exact bits.
+`SIMD.supported_backends` lists the explicit backends the host accepts. Each sets a tier ceiling, so several requests can run the same kernel. Include `Auto` in the comparison, because its size thresholds pick kernels that no single explicit backend picks. Compare integer results against `SIMD::Backend::Scalar` as below. For float graphs in the default floating-point environment, compare non-NaN results bit for bit and treat two NaNs as equivalent unless the operation specifies exact bits.
 
 Keep the default `private_kernels: true` to expose just the checked dispatcher. `private_kernels: false` makes the tier helpers public. Direct calls bypass validation, so callers must check buffer lengths, writability, aliasing, `between` bounds and CPU/OS feature support.
 
@@ -293,7 +294,7 @@ end
   expected = Slice(UInt16).new(n)
   Example::Debug::Kernels.scale_bias_u16(expected, input, 3_u16, 7_u16, backend: SIMD::Backend::Scalar)
 
-  SIMD.supported_backends.each do |bk|
+  ([SIMD::Backend::Auto] + SIMD.supported_backends).each do |bk|
     actual = Slice(UInt16).new(n)
     Example::Debug::Kernels.scale_bias_u16(actual, input, 3_u16, 7_u16, backend: bk)
     raise "mismatch on #{bk} for n=#{n}" unless actual == expected
@@ -307,11 +308,77 @@ Set `SIMD_DISABLE_FEATURES` before starting the process to remove detected featu
 # Cap x86-64 dispatch at AVX2 by disabling AVX-512 and its extensions
 SIMD_DISABLE_FEATURES=avx512 crystal spec
 
-# Cap x86-64 dispatch at SSE2 by disabling AVX2, FMA3, SSSE3 and SSE4.1
+# Disable AVX2, FMA3, SSSE3 and SSE4.1. PCLMULQDQ, GFNI and POPCNT kernels can
+# still run. For exactly SSE2, pass `backend: SIMD::Backend::SSE2` in the call.
 SIMD_DISABLE_FEATURES=avx2,ssse3 crystal spec
 
 # Disable all detected features for scalar dispatch
 SIMD_DISABLE_FEATURES=all crystal spec
 ```
+
+---
+
+## Recipe 8: Filter Numbers and Split Pixels by a Condition
+
+`SIMD.compress` needs one packed bit per element. For bytes, `store_packed` in a kernel or `SIMD.range_mask_packed` writes that mask directly. For wider elements it takes two steps: a kernel writes one byte per element (`0xFF` for keep, `0` for drop), and `SIMD.pack_mask` packs those bytes.
+
+```crystal
+require "SIMD"
+require "SIMD/compiler"
+
+module Example::Filter::Kernels
+  # Int32 in, one byte out: element_type names the type the kernel works in.
+  SIMD::Kernel::Compiler.compile_family :mark_above,
+    params: {dst: Bytes, input: Slice(Int32), limit: Int32},
+    element_type: Int32 do
+    store_trunc(:dst, choose(load(:input) > :limit, -1, 0))
+  end
+end
+
+values = Slice[7, -3, 12, 5, 40]
+lanes = Bytes.new(values.size)
+Example::Filter::Kernels.mark_above(lanes, values, 6)
+
+mask = Bytes.new((values.size + 7) // 8)
+SIMD.pack_mask(mask, lanes)
+SIMD.compress_copy(values, mask) # => Slice[7, 12, 40]
+```
+
+The same split into passes handles interleaved pixels, because `store_packed` cannot share a kernel with `load_lane`. The first pass brightens RGB and also copies alpha to its own plane. The second turns that plane into a packed mask and counts the opaque pixels.
+
+```crystal
+require "SIMD/compiler"
+
+module Example::Alpha::Kernels
+  SIMD::Kernel::Compiler.compile_family :brighten_and_split,
+    params: {dst: Bytes, dst_alpha: Bytes, input: Bytes, boost: UInt8} do
+    r = add_sat(load_lane(:input, 0, 4), :boost)
+    g = add_sat(load_lane(:input, 1, 4), :boost)
+    b = add_sat(load_lane(:input, 2, 4), :boost)
+    a = load_lane(:input, 3, 4)
+    store_lanes(:dst, r, g, b, a)
+    store(:dst_alpha, a)
+  end
+
+  SIMD::Kernel::Compiler.compile_family :pack_and_count,
+    params: {dst: Bytes, input: Bytes, threshold: UInt8} do
+    selected = load(:input) >= :threshold
+    store_packed(:dst, selected)
+    count_match(selected)
+  end
+end
+
+rgba = Bytes[10, 20, 30, 255, 250, 60, 70, 0, 1, 2, 3, 128]
+pixels = rgba.size // 4
+bright = Bytes.new(rgba.size)
+alpha = Bytes.new(pixels)
+opaque = Bytes.new((pixels + 7) // 8)
+Example::Alpha::Kernels.brighten_and_split(bright, alpha, rgba, 20_u8)
+Example::Alpha::Kernels.pack_and_count(opaque, alpha, 128_u8) # => 2
+bright # => Bytes[30, 40, 50, 255, 255, 80, 90, 0, 21, 22, 23, 128]
+opaque # => Bytes[0b101]
+```
+
+---
 
 See the full `SIMD_DISABLE_FEATURES` token table in [README.md](../README.md#cpu-feature-dispatch--simd_disable_features) and the complete compiler op reference in [docs/OPERATIONS.md](OPERATIONS.md).

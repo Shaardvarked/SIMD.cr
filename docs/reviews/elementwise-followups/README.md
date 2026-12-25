@@ -1,11 +1,11 @@
 # Elementwise qualification, 2026-12-12
 
-The [execution plan](../../ELEMENTWISE-EXECUTION.md) started at
+The [execution plan](../../history/ELEMENTWISE-EXECUTION.md) started at
 [`6c19427`](https://github.com/Shaardvarked/SIMD.cr/commit/6c19427e5876ed7c00a54367d3919d7b0e4eb896).
 That revision passed [CI 436](https://github.com/Shaardvarked/SIMD.cr/actions/runs/49057512244).
 The suite then had no check for Windows recovering a caller partway through
 an AVX kernel's return sequence. This review adds that check and evaluates
-the two optimization proposals under [revision 5](../../ELEMENTWISE-FOLLOWUPS.md).
+the two optimization proposals under [revision 5](../../history/ELEMENTWISE-FOLLOWUPS.md).
 
 | Decision | Result | Evidence |
 | --- | --- | --- |
@@ -186,7 +186,7 @@ CSV columns such as `AB-2` select an order and duration, `AB` pools
 durations and `2` pools orders. Empty columns indicate an inapplicable
 grouping. Decision flags preserve overlapping reasons. A confirmed loss or
 persistent bias is a two-run result and appears on both affected rows.
-The [acceptance rules](../../ELEMENTWISE-FOLLOWUPS.md#performance-decisions)
+The [acceptance rules](../../history/ELEMENTWISE-FOLLOWUPS.md#performance-decisions)
 apply separately to each host. A failed control keeps the corresponding
 trial exploratory, even if its primary cases look faster.
 

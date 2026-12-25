@@ -56,6 +56,9 @@
         {% if _droot.is_a?(And) || _droot.is_a?(Or) %}
           {% _droot.raise "#{desugar_prefix.id}: unsupported assignment or operand shape: use & or | for lane-wise mask logic instead of && or ||" %}
         {% end %}
+        {% if _droot.is_a?(If) %}
+          {% _droot.raise "#{desugar_prefix.id}: unsupported assignment or operand shape: if and ?: cannot choose per lane\n  help: use choose(mask, yes, no), for example choose(x > :limit, x, :limit)" %}
+        {% end %}
         {% unless _droot.is_a?(Call) || _droot.is_a?(Not) %}
           {% _dstmt.raise "#{desugar_prefix.id}: only SSA assignments and operation calls are allowed" %}
         {% end %}
@@ -83,9 +86,9 @@
               {% elsif _de.is_a?(Call) %}
                 {% unless !_de.global? && _de.block.nil? && _de.block_arg.nil? && (_de.named_args.nil? || _de.named_args.empty?) %}
                   {% if desugar_mode == :float %}
-                    {% _de.raise "SIMD float kernel: receiver, block and named arguments are not supported" %}
+                    {% _de.raise "SIMD float kernel: receiver, block and named arguments are not supported\n  help: write abs_float(x) or min_float(x, y), not x.abs or x.min(y); docs/OPERATIONS.md lists the operations" %}
                   {% else %}
-                    {% _de.raise "SIMD kernel: #{_derr_shape.id}: receiver, block and named arguments are not supported" %}
+                    {% _de.raise "SIMD kernel: #{_derr_shape.id}: receiver, block and named arguments are not supported\n  help: write abs_wrap(x) or min_value(x, y), not x.abs or x.min(y); docs/OPERATIONS.md lists the operations" %}
                   {% end %}
                 {% end %}
                 {% _dcname = _de.name.stringify %}
@@ -169,7 +172,7 @@
                   {% elsif _de.args.size == 1 && _dcname == ">>" %}
                     {% _dop = signed_kind ? "sar_const" : "shr_const" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
                   {% else %}
-                    {% _de.raise "SIMD kernel: #{_derr_shape.id}: receiver, block and named arguments are not supported" %}
+                    {% _de.raise "SIMD kernel: #{_derr_shape.id}: receiver, block and named arguments are not supported\n  help: write abs_wrap(x) or min_value(x, y), not x.abs or x.min(y); docs/OPERATIONS.md lists the operations" %}
                   {% end %}
                 {% else %}
                   {% if _de.args.size == 0 && _dcname == "-" %}
@@ -221,7 +224,7 @@
                   {% elsif _de.args.size == 1 && _dcname == "^" %}
                     {% _dop = "mask_xor" %}{% _dchildren = [_de.receiver, _de.args[0]] %}
                   {% else %}
-                    {% _de.raise "SIMD float kernel: receiver, block and named arguments are not supported" %}
+                    {% _de.raise "SIMD float kernel: receiver, block and named arguments are not supported\n  help: write abs_float(x) or min_float(x, y), not x.abs or x.min(y); docs/OPERATIONS.md lists the operations" %}
                   {% end %}
                 {% end %}
               {% else %}
@@ -244,6 +247,9 @@
               {% end %}
               {% if _dchild.is_a?(And) || _dchild.is_a?(Or) %}
                 {% _dchild.raise "#{desugar_prefix.id}: unsupported assignment or operand shape: use & or | for lane-wise mask logic instead of && or ||" %}
+              {% end %}
+              {% if _dchild.is_a?(If) %}
+                {% _dchild.raise "#{desugar_prefix.id}: unsupported assignment or operand shape: if and ?: cannot choose per lane\n  help: use choose(mask, yes, no), for example choose(x > :limit, x, :limit)" %}
               {% end %}
               {% _dis_neg_lit = _dchild.is_a?(Call) && _dchild.name.stringify == "-" && _dchild.args.empty? && !_dchild.receiver.nil? && _dchild.receiver.is_a?(NumberLiteral) %}
               {% _dis_undef_var = _dchild.is_a?(Call) && _dchild.receiver.nil? && _dchild.args.empty? && !_dchild.global? && _dchild.block.nil? && _dchild.block_arg.nil? && (_dchild.named_args.nil? || _dchild.named_args.empty?) && !_dknown_ops.includes?(_dchild.name.stringify) %}

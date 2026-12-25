@@ -16,7 +16,7 @@ module SIMD::X86::Quantization
   # old kernels on CI's Zen 4, Zen 5 and Granite Rapids runners, called back
   # to back, the AVX-512 VNNI ones read 0.98-2.12x from 2,048 bytes (Zen 4
   # 0.98-1.05x) and the AVX-VNNI ones 0.99-2.85x from their floors
-  # (`docs/BENCHMARKS.md`).
+  # (`docs/history/BENCHMARKS.md`).
   private VNNI_ZMM_WIDE_MIN    = 2048
   private VNNI_YMM_U8_WIDE_MIN =  768
   private VNNI_YMM_I8_WIDE_MIN =  512

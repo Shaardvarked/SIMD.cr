@@ -130,6 +130,23 @@ describe "Compiler compile-time diagnostics coverage" do
         expected: "expression nesting exceeds maximum depth of 8",
       }
 
+      # Row 1b: the errors that a first kernel most often hits name the fix
+      {
+        {"family_input_name", "dst: Bytes, src: Bytes", "store(:dst, load(:src))", "help: name the first slice input:"},
+        {"integer_ternary", "dst: Bytes, input: Bytes", "store(:dst, load(:input) > 9_u8 ? 1_u8 : 0_u8)", "help: use choose(mask, yes, no)"},
+        {"float_ternary", "dst: Slice(Float32), input: Slice(Float32)", "store(:dst, load(:input) > 0.0_f32 ? 1.0_f32 : 0.0_f32)", "help: use choose(mask, yes, no)"},
+        {"integer_method_call", "dst: Bytes, input: Bytes", "store(:dst, load(:input).max(9_u8))", "help: write abs_wrap(x) or min_value(x, y)"},
+        {"float_method_call", "dst: Slice(Float32), input: Slice(Float32)", "store(:dst, load(:input).abs)", "help: write abs_float(x) or min_float(x, y)"},
+      }.each_with_index do |(tag, params, body, help), i|
+        cases << {tag: tag, src: <<-CR, expected: help}
+          module F#{i}
+            SIMD::Kernel::Compiler.compile_family :k, params: {#{params}} do
+              #{body}
+            end
+          end
+        CR
+      end
+
       # Row 2: Desugar depth > 8 (general expr, 15-desugar.crfrag)
       int_nested = "x"
       9.times { int_nested = "add_wrap(#{int_nested}, x)" }

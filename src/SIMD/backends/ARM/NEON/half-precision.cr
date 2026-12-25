@@ -35,7 +35,7 @@ module SIMD::Precision::Half
   # one before it. On the M5 Pro the four reductions ran 1.05-2.54x as fast
   # from their floors and 0.94-1.01 below them (medians of five runs); the
   # `bfdot` version's medians read 0.77-1.03 up to 192 elements
-  # (`docs/BENCHMARKS.md`).
+  # (`docs/history/BENCHMARKS.md`).
   private FP16_DOT_WIDE_MIN = 128
   private BF16_DOT_WIDE_MIN = 256
   private HALF_L2_WIDE_MIN  = 128
@@ -120,7 +120,7 @@ module SIMD::Precision::Half
             : "v0", "v1", "v2", "cc", "memory" : "volatile")
     # The last elements keep the scalar oracle: with `fp16_from_f32_fcvt`
     # here, `FP16.from_f32` read 0.65-0.67 of its old time at 8 elements,
-    # where this loop does not run (docs/BENCHMARKS.md).
+    # where this loop does not run (docs/history/BENCHMARKS.md).
     i = (blocks.to_i32) * 8
     while i < n
       dst[i] = SIMD::FP16.from_f32_scalar(src[i])

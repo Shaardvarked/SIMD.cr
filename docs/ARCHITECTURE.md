@@ -1,21 +1,28 @@
 # Architecture (`SIMD`)
 
-`SIMD` implements its kernels in Crystal with inline assembly (`asm(...)`) and `@[TargetFeature]`. It needs no external SIMD library. Crystal `lib` declarations bind OS APIs for CPU detection and LLVM intrinsics. For the complete compiler DSL catalog and tier-routing rules, see [OPERATIONS.md](OPERATIONS.md).
+`SIMD` implements its kernels in Crystal with inline assembly (`asm(...)`) and `@[TargetFeature]`. It needs no external SIMD library. Crystal `lib` declarations bind OS APIs for CPU detection and LLVM intrinsics. Before you change a kernel, read [how `Auto` picks one](#how-auto-picks-a-kernel) and the [assembly rules](#rules-for-hand-written-assembly). [ADDING-AN-OPERATION.md](ADDING-AN-OPERATION.md) walks through a complete change, and [OPERATIONS.md](OPERATIONS.md) covers the kernel compiler's operations.
 
 ## Table of Contents
 
 1. [Modular `require` Dependency Graph](#modular-require-dependency-graph)
-2. [`.crfrag` Compile-Time Macro Compiler Pipeline](#crfrag-compile-time-macro-compiler-pipeline)
+   - [Where the code lives](#where-the-code-lives)
+   - [Backend directories](#backend-directories)
+2. [How `Auto` picks a kernel](#how-auto-picks-a-kernel)
+   - [AVX-512](#avx-512)
+   - [Elementwise operations](#elementwise-operations)
+   - [Shared dispatcher templates](#shared-dispatcher-templates)
+3. [Rules for hand-written assembly](#rules-for-hand-written-assembly)
+4. [`.crfrag` Compile-Time Macro Compiler Pipeline](#crfrag-compile-time-macro-compiler-pipeline)
    - [Why `.crfrag` Fragments Exist](#why-crfrag-fragments-exist)
    - [Integer, Float & Family Pipelines](#integer-float--family-pipelines)
    - [Fragment Contracts: What Each Phase Reads and Emits](#fragment-contracts-what-each-phase-reads-and-emits)
    - [Debugging & Validating Fragments (`kernel-compiler-fragments.mjs`)](#debugging--validating-fragments-kernel-compiler-fragmentsmjs)
-3. [Runtime CPU Detection & `SIMD_DISABLE_FEATURES` Cascading](#runtime-cpu-detection--simd_disable_features-cascading)
-4. [ABI, Register Allocation & Memory Safety](#abi-register-allocation--memory-safety)
+5. [Runtime CPU Detection & `SIMD_DISABLE_FEATURES` Cascading](#runtime-cpu-detection--simd_disable_features-cascading)
+6. [ABI, Register Allocation & Memory Safety](#abi-register-allocation--memory-safety)
    - [x86-64 ABI, Win64 `xmm6..xmm15`, and `vzeroupper`](#x86-64-abi-win64-xmm6xmm15-and-vzeroupper)
    - [AArch64 NEON Bank-Aware 32-Register Allocator](#aarch64-neon-bank-aware-32-register-allocator)
    - [Pre-Write Atomic Validation](#pre-write-atomic-validation)
-5. [Multi-Layer Verification Strategy](#multi-layer-verification-strategy)
+7. [Multi-Layer Verification Strategy](#multi-layer-verification-strategy)
 
 ## Modular `require` Dependency Graph
 
@@ -39,7 +46,22 @@ require "SIMD"                            require "SIMD/compiler"
     └── other domains listed below
 ```
 
-### Standalone Domain Arch-Guarded Backend Layout
+### Where the code lives
+
+Paths are relative to `src/`.
+
+| Path | Contents |
+| --- | --- |
+| `SIMD.cr` | The byte scans `find_byte`, `count_byte` and `first_non_ascii`, `xor!`, the trace helpers and the `Auto` limits for AVX-512 |
+| `SIMD/operations/*.cr` | The other operations on plain slices: byte searches, arithmetic, logic, shifts, masks, lookups and `sum`. Each file holds public methods and their dispatch. |
+| `SIMD/<domain>.cr` | One file per domain that can be required alone, listed below |
+| `SIMD/backends/` | The kernels, one folder per instruction set |
+| `SIMD/runtime/CPU.cr` | CPU detection, `CPU.resolve`, tiers and tracing |
+| `SIMD/runtime/validation.cr`, `family-validation.cr` | Buffer checks for ready-made operations and generated families |
+| `SIMD/runtime/unaligned.cr`, `loops.cr`, `matrix-loops.cr` | Single-value access at any address, scalar remainders, and block loops that are safe at `Int32::MAX` |
+| `SIMD/compiler/` | The kernel compiler |
+
+### Standalone domains
 
 Each domain selects backend files for the target architecture at compile
 time. The table lists paths relative to `src/SIMD/`. The domain path also
@@ -66,7 +88,7 @@ linear algebra and quantization. A consumer can load any row directly.
 For example, `require "SIMD/algebra/linear"` loads `SIMD::Algebra::Linear`
 and the distance kernels it uses.
 
-### Backend Directory Layout: Where Each ISA Tier Lives
+### Backend directories
 
 The three backend trees are organized differently because they carry different
 numbers of tiers per file:
@@ -74,14 +96,14 @@ numbers of tiers per file:
 | Path | Organized by | Contents |
 | --- | --- | --- |
 | `backends/scalar.cr` + `backends/scalar/<area>.cr` | feature area | Trusted, architecture-independent reference oracle (`numeric.cr`, `byte-search.cr`); `scalar.cr` holds the core module. Some specs use independent oracles, such as the `Int128` reference in `spec/compiler-dot-widen_spec.cr`. |
-| `backends/ARM/NEON.cr` + `backends/ARM/NEON/<domain>.cr` | domain | AArch64's NEON family; the folder *is* the family. Optional extensions are method-level `@[TargetFeature]` tiers inside the domain files: PMULL (`+aes`) in `CLMUL.cr`, BF16 (`+bf16`) in `half-precision.cr`, DotProd/I8MM (`+dotprod`/`+i8mm`) in `quantization.cr`. `NEON.cr` holds the shared helpers. |
+| `backends/ARM/NEON.cr` + `backends/ARM/NEON/<domain>.cr` | domain | AArch64's NEON family; the folder *is* the family. Optional extensions are method-level `@[TargetFeature]` tiers inside the domain files: PMULL (`+aes`) in `CLMUL.cr`, BF16 (`+bf16`) in `half-precision.cr`, DotProd/I8MM (`+dotprod`/`+i8mm`) in `quantization.cr`. `NEON.cr` holds the shared helpers. Three files hold operations on plain slices instead of a domain: `byte-search.cr`, `numeric.cr` and `packed-masks.cr`. |
 | `backends/ARM/SME/<domain>.cr` | extension, then domain | AArch64's SME kernels, an extension of NEON's tier ([PLAN.md](PLAN.md) D4) kept apart because they run in streaming mode, where NEON instructions are illegal on CPUs without FEAT_SME_FA64: `@[TargetFeature("+sme")]` and `("+sme2")` kernels in their own modules (`SIMD::ARM::SME::Algebra::Linear`, `SIMD::ARM::SME::Quantization`, `SIMD::ARM::SME::Distances`). `algebra/linear.cr` (gemm's f32 and f64 panels), `quantization.cr` (`gemv_u8_i8_i32`, `dot_u8_i8` and `dot_i8_i8` on SME2) and `distances.cr` (`dot_f32` and `dot_f64` on SME2) so far. |
-| `backends/ARM/SVE/<domain>.cr` | tier, then domain | AArch64's SVE tier ([PLAN.md](PLAN.md) D12): vector-length-agnostic `@[TargetFeature("+sve")]` (or `"+sve2"`) kernels that reopen the domain module, like `x86/AVX-512/`; no `sve.cr` beside it. `mathematics.cr` (`exp_f32`) and `byte-search.cr` (SVE2 `MATCH` for `find_any2`, `find_any3` and `find_any_of`, in `SIMD::ARM::SVE`, as Track 1's NEON kernels are in `SIMD::ARM::NEON`). |
-| `backends/x86/SSE2.cr` + `backends/x86/SSE2/<area>.cr` | feature area | Track 1 SSE2 kernels (`numeric.cr`, `byte-search.cr`); `SSE2.cr` holds the shared module. |
-| `backends/x86/AVX2.cr` + `backends/x86/AVX2/<area>.cr` | feature area | Track 1 AVX2 kernels (`numeric.cr`, `byte-search.cr`, `short-byte-search.cr`). |
-| `backends/x86/<domain>.cr` (12 files) | domain | Tracks 2–4: `Base64`, `CLMUL`, `complex`, `compress`, `distances`, `half-precision`, `JSON`, `algebra/linear`, `mathematics`, `normalization`, `quantization`, `UTF-8`. Each opens one `SIMD::X86::<Domain>` module (`SIMD::Mathematics` for mathematics, `SIMD::Precision::Half` for half-precision). These files hold shared definitions such as constants, macros and helpers used by several tiers. |
+| `backends/ARM/SVE/<domain>.cr` | tier, then domain | AArch64's SVE tier ([PLAN.md](PLAN.md) D12): vector-length-agnostic `@[TargetFeature("+sve")]` (or `"+sve2"`) kernels that reopen the domain module, like `x86/AVX-512/`; no `sve.cr` beside it. `mathematics.cr` (`exp_f32`) and `byte-search.cr` (SVE2 `MATCH` for `find_any2`, `find_any3` and `find_any_of`, in `SIMD::ARM::SVE`). |
+| `backends/x86/SSE2.cr` + `backends/x86/SSE2/<area>.cr` | feature area | SSE2 kernels for operations on plain slices (`numeric.cr`, `byte-search.cr`); `SSE2.cr` holds the shared module. |
+| `backends/x86/AVX2.cr` + `backends/x86/AVX2/<area>.cr` | feature area | AVX2 kernels for operations on plain slices (`numeric.cr`, `byte-search.cr`, `short-byte-search.cr`). |
+| `backends/x86/<domain>.cr` (12 files) | domain | `Base64`, `CLMUL`, `complex`, `compress`, `distances`, `half-precision`, `JSON`, `algebra/linear`, `mathematics`, `normalization`, `quantization`, `UTF-8`. Each opens one `SIMD::X86::<Domain>` module (`SIMD::Mathematics` for mathematics, `SIMD::Precision::Half` for half-precision). These files hold shared definitions such as constants, macros and helpers used by several tiers. |
 | `backends/x86/{SSE2,AVX2,AVX-512}/<domain>.cr` | tier, then domain | The kernels of each of the 12 domains (`Base64`, `JSON`, `UTF-8`, `mathematics`, `half-precision`, `distances`, `algebra/linear`, `normalization`, `compress`, `complex`, `quantization`, `CLMUL`) split by tier, reopening the same module. `SSE2/` covers tiers 1–2 (baseline SSE2, then SSE3, SSSE3, SSE4.1, POPCNT and legacy PCLMULQDQ/GFNI). `AVX2/` covers tier 3 (AVX2 with optional FMA, F16C, AVX-VNNI, BMI2, POPCNT, VEX GFNI or VPCLMULQDQ). `AVX-512/` covers tier 4. Feature requirements vary by kernel. `tools/x86-backend-layout.cr` places each item and proves each split a pure move (see Multi-Layer Verification). |
-| `backends/x86/<feature-area>.cr` (16 files) | feature area, tiers inside | Track 1 extensions that reopen `SIMD::X86::SSE2`/`SSSE3`/`SSE41`/`AVX2` directly: `shift-reduce`, `predicates`, `packed-codec`, `packed-integer`, `packed-masks`, `packed-selection`, `logical`, `lookup`, `ordered-extrema`, `range-arithmetic`, `variable-shift`, `integer-helpers`, `extended-integer`, `floating-point-extensions`, `composition`, `generated-composition`. |
+| `backends/x86/<feature-area>.cr` (16 files) | feature area, tiers inside | More operations on plain slices. They reopen `SIMD::X86::SSE2`/`SSSE3`/`SSE41`/`AVX2` directly: `shift-reduce`, `predicates`, `packed-codec`, `packed-integer`, `packed-masks`, `packed-selection`, `logical`, `lookup`, `ordered-extrema`, `range-arithmetic`, `variable-shift`, `integer-helpers`, `extended-integer`, `floating-point-extensions`, `composition`, `generated-composition`. |
 
 One convention holds across all three trees: a tier's shared base module file
 sits **beside** its folder, never inside it — `scalar.cr`/`scalar/`,
@@ -91,7 +113,7 @@ and its folder never collide.
 
 **AVX-512 has a directory but no base module.** `x86/AVX-512/` holds the
 AVX-512 kernels of the 12 domains, plus `byte-search.cr` and `numeric.cr`,
-which define `SIMD::X86::AVX512` for Track 1's scans and arithmetic. It
+which define `SIMD::X86::AVX512` for byte scans and arithmetic. It
 has no `AVX-512.cr` beside it. For the domains, AVX-512 is a *method-level* tier:
 `@[TargetFeature("+avx512...")]` methods in each domain's own module, named
 with an `_avx512` suffix (`SIMD::X86::Compress.compress_8_avx512`,
@@ -100,69 +122,105 @@ feature string names the sub-extensions its kernel needs
 (`+avx512f,+avx512bw,+avx512dq,+avx512vl,+fma`,
 `+avx512vbmi2,+popcnt`, `+avx512vnni`, `+vpclmulqdq`, `+avx512bf16`,
 `+avx512fp16`, `+gfni`, ...). Call sites gate them with the matching
-`SIMD::CPU.avx512?` / `avx512_vbmi2?` / `avx512_bf16?` predicate. Both
-`Auto` and explicit `AVX512` can select eligible AVX-512 kernels. Only
-`Auto` applies size heuristics. Before Phase B ([PLAN.md](PLAN.md), B3 to B14)
-most dispatchers gated them inside their `when .auto?` branch, so explicit
-`AVX512` ran AVX2's kernels.
+`SIMD::CPU.avx512?` / `avx512_vbmi2?` / `avx512_bf16?` predicate.
 
-**Half-precision binary dispatch.** In [half-precision.cr](../src/SIMD/half-precision.cr),
-`SIMD::Precision::Half.define_binary_dispatch` expands once per format. The public
-methods, trace helpers and tier selectors use the names in `BINARY_OPS`.
-The x86 selectors keep FP16's F16C requirements and BF16's SSE2 fallback
-separate. Both formats use baseline NEON on ARM64. The handwritten scalar
-loops supply an independent arithmetic reference.
+## How `Auto` picks a kernel
 
-**Complex multiplication.** In [complex.cr](../src/SIMD/complex.cr),
-`define_complex_product` generates the public method, trace helper and
-tier selector for each operation and precision. The caller supplies the
-method name and float type. Selection starts at one complex value. Each
-kernel owns its scalar tail and the order of its arithmetic.
+Most operations call `CPU.resolve(backend, length, minimum)`. An explicit backend skips the
+size rules and runs the best kernel at or below its tier. `Auto` follows this order:
 
-**Track 1 has AVX-512 for five byte scans and the common elementwise
-operations.** `find_byte`, `count_byte`, `first_non_ascii`,
-`first_mismatch` and `last_mismatch` have AVX-512 kernels (`backends/x86/AVX-512/byte-search.cr`,
-`SIMD::X86::AVX512`). `CPU.resolve_wide` selects them for explicit `AVX512`
-at any length and for `Auto` from `SIMD::AVX512_SCAN_MIN` bytes, subject to
-the feature checks below. Wrapping `add`/`sub`, `bit_and`/`bit_or`/`bit_xor`, the 8- and 16-bit
-saturating `add`/`sub` and `min`/`max`, 16-bit `mul` and float
-`add`/`sub`/`mul`/`div` have AVX-512 kernels too
-(`backends/x86/AVX-512/numeric.cr`). Their dispatchers choose with
-`CPU.resolve_wide_inline`. Both resolvers require AVX-512, AVX2, BMI2 and
-POPCNT to select the wide path, even for explicit `AVX512`. Without BMI2 or
-POPCNT, a supported `AVX512` request falls back to AVX2. For elementwise
-operations, eligible explicit `AVX512` calls select the wide path at any length.
-`Auto` also requires AVX-VNNI or AVX512-FP16 and at least 256 bytes.
-The feature check is independent of length, including near 2 GiB.
-Ice Lake ran these kernels slower than AVX2. Shifts, the other extrema and masks, `bit_andnot`, the
-other packed-mask operations and the other byte operations top out at
-256-bit AVX2. Explicit `AVX512` selects the first eligible kernel at or
-below its tier (B15).
+1. **Scalar** below `minimum`, which is one 16-byte vector for most operations.
+2. **NEON or SSE2** from `minimum`.
+3. **AVX2** from twice `minimum`.
+4. **A faster extension** where one exists and measured faster:
 
-**Elementwise dispatch.** The Auto resolvers compile the AVX2 and SSE2
-checks on x86-64 and the NEON check on AArch64. Each elementwise trace
-uses the selection already made by its dispatcher. An unfused inverse
-predicate reports its outer selection and the two calls it delegates to.
+| Extension | Operations | `Auto` starts at |
+| --- | --- | --- |
+| AVX-512 | Byte scans | 512 bytes (`AVX512_SCAN_MIN`) |
+| AVX-512 | Elementwise operations | 256 bytes (`ELEMENTWISE_AVX512_MIN`), on CPUs that also have AVX-VNNI or AVX512-FP16 |
+| DotProd, I8MM | 8-bit dot products | 32 bytes (`NEON_DOT_EXT_MIN`) |
+| DotProd, I8MM | `gemv_u8_i8_i32` | 24 columns (`NEON_GEMV_EXT_MIN`) |
+| SVE | `exp_f32` | 16 elements |
+| SVE2 | `find_any2`, `find_any3`, `find_any_of` | 4 or 6 bytes, with a gap where NEON is faster (`SVE2_*` in `operations/byte-search.cr`) |
+| SME2 | 8-bit dot products | 8 KiB (`DOT_SME2_MIN`) |
+| SME2 | `dot_f32`, `dot_f64` | 14 KiB (`DOT_F32_SME2_MIN`, `DOT_F64_SME2_MIN`) |
+| SME2 | `gemv_u8_i8_i32` | A full pass of rows, and either 1,024 columns or 64 rows, 64 columns and 16 KiB |
+| SME | `gemm_f32`, `gemm_f64` | From 8 rows, 32 columns and enough depth. Fewer rows need more columns (`gemm_sme_auto_f32?`, `gemm_sme_auto_f64?`). |
 
-**Elementwise memory access.** A typed slice can begin at an odd byte.
-[`SIMD::Unaligned`](../src/SIMD/runtime/unaligned.cr) copies a lane
-through a local value with `LibIntrinsics.memcpy`. Optimized accesses
-to the caller's storage can then use LLVM alignment 1. Scalar checks
-all input extents and destination writability once before the transform
-loop and keeps its own arithmetic. Clamp validates
-all bounds before writing, including when the destination aliases a
-bound. Its failed-vector scan reports the first invalid lane.
+The constants are next to the dispatchers, with the measurement behind each. Operations with
+other limits, such as shifts and `count_byte_class`, are described in [API.md](API.md).
+Generated families have their own [size policy](OPERATIONS.md#1-baseline-size-policy-simdcpuresolve).
+To see the choice for a call, run the program with `SIMD_TRACE_DISPATCH=1`.
 
-[`SIMD::Loops`](../src/SIMD/runtime/loops.cr) expands primitive remainders
-inside the kernels. Each step reads all operands before the store. The
-final step size limits the remaining count. AVX-512 masks tail loads and
-stores and the floating divide itself to avoid inactive 0/0. NEON retains
-the overlapping final vector for full-vector inputs.
-Attributed x86 elementwise kernels set the baseline CPU to `x86-64`
-alongside their required features. The full vector clobbers include the
-effects of `vzeroupper`. See the [implementation checks](reviews/elementwise-p2/README.md).
+### AVX-512
 
-**The integer compiler lowers AVX-512 through a rewrite pass.**
+`find_byte`, `count_byte`, `first_non_ascii`, `first_mismatch` and `last_mismatch` choose through
+`CPU.resolve_wide`. So do wrapping `add` and `sub`, the bitwise operations, 8- and 16-bit saturating
+`add` and `sub`, 8- and 16-bit `min` and `max`, 16-bit `mul`, and float `add`, `sub`, `mul` and `div`,
+through its inlined form `CPU.resolve_wide_inline`. Both need AVX2, BMI2 and POPCNT as well, even for
+an explicit request, which otherwise runs AVX2. The other operations on plain slices stop at AVX2.
+
+### Elementwise operations
+
+Each trace uses the selection its dispatcher already made. An inverse predicate that is composed from
+two calls reports its own selection and theirs.
+
+A typed slice can begin at an odd byte. [`SIMD::Unaligned`](../src/SIMD/runtime/unaligned.cr) copies one
+value through a local with `LibIntrinsics.memcpy`, so the access is legal at alignment 1. Scalar code
+checks all input extents and destination writability once, before its loop. `clamp` checks every bound
+before it writes and reports the first invalid lane.
+
+[`SIMD::Loops`](../src/SIMD/runtime/loops.cr) expands the scalar remainder inside a kernel. Its last step
+is correct only when the loop before it leaves fewer elements than that step. AVX-512 masks tail loads,
+stores and the floating divide. NEON finishes with one overlapping vector. [PLAN.md](PLAN.md#elementwise-kernels)
+has the rules that a change must keep.
+
+### Shared dispatcher templates
+
+- **Half precision.** In [half-precision.cr](../src/SIMD/half-precision.cr), `define_binary_dispatch` expands once
+  for FP16 and once for BF16. On x86-64 FP16 needs F16C, while BF16 falls back to SSE2. On AArch64 BF16
+  uses baseline NEON. FP16 does too under `Auto`, and explicit `NEON` or `SVE` uses native FP16 where the
+  CPU has it. The scalar loops are written by hand, as an independent reference.
+- **Complex multiplication.** In [complex.cr](../src/SIMD/complex.cr), `define_complex_product` generates the
+  public method, trace helper and tier selector for each operation and precision. Each kernel owns its
+  scalar tail.
+
+## Rules for hand-written assembly
+
+**A kernel never loads or stores outside the slices it is given,** not even bytes it ignores. Guard-page
+specs place each slice against an unreadable page to check this. Finish a partial block with an
+overlapping vector, a masked access or scalar code.
+
+**Tell LLVM everything the block does.** A missing clobber can pass every test and break a caller later.
+
+| Rule | Detail |
+| --- | --- |
+| List every register written | All vector registers, plus `z` and `p` registers for SVE and SME, `k` registers for AVX-512, and `za` where SME uses it |
+| `"cc"` | If any instruction changes the flags |
+| `"memory"` | If the block reads or writes through a pointer |
+| `"=&r"` | For an output written before the last input is read |
+| `"0"(value)` | For an input that must start in output `$0` |
+| `volatile` | If the block stores, or if its loads must not be moved or removed |
+
+**NEON.** Use `v0` to `v7` and `v16` to `v31`. The caller expects `v8` to `v15` back, so using them costs saves and
+restores. Prefer fixed offsets and one pointer update per block over post-indexed loads, which were slower on
+some cores.
+
+**x86-64.** Load with `movdqu` or `vmovdqu`. End an AVX block with `vzeroupper` and clobber all of `ymm0` to `ymm15`, or
+`zmm0` to `zmm15` in AVX-512 code, because `vzeroupper` changes them all. Kernels that return through
+`SIMD::X86.finish_win64_avx` need that call for Windows unwinding, so keep it.
+
+**Features.** Give a kernel `@[TargetFeature]` with every extension it uses, and test the matching `CPU` predicate in the
+dispatcher before calling it. LLVM cannot inline such a kernel into its dispatcher, so for very short input a baseline
+kernel can win.
+
+**Aliasing.** Load all operands of a step before its first store.
+
+[ADDING-AN-OPERATION.md](ADDING-AN-OPERATION.md#2-write-the-kernel) has an annotated NEON loop.
+
+### Generated AVX-512 kernels
+
+The integer compiler lowers AVX-512 through a rewrite pass.
 `62`–`65-lower-x86-*.crfrag` emit AVX2 (VEX) asm; `75-EVEX.crfrag` rewrites
 VEX-only idioms into EVEX (`vpternlogd`, `vpcmp*` -> `k1` -> `vpmovm2*` with
 dead round-trip elimination) and fails the compile if any unmapped VEX-only
@@ -172,7 +230,7 @@ BITALG with VPOPCNTDQ, CD or VBMI2) and `_avx512_vnni`. The `Auto` size policy d
 the graph. Many stores use an L1-based upper bound, while floating-point
 `store_sat` and packed integer stores bypass it.
 
-### Namespace Isolation & Compile-Time Footprint
+### Namespace isolation and compile time
 - `src/SIMD/core.cr` declares `# :nodoc:` shells for `SIMD::Scalar`, `SIMD::X86`, and `SIMD::ARM`. Because every standalone domain loads `SIMD/core` first, reopening those internal namespaces never leaks implementation details into `crystal docs`.
 - `src/SIMD/runtime/validation.cr` houses `SIMD::Validation` (`bytesize_u64`, `regions_overlap?`, `validate_writable!`) plus the shared `packed_byte_count` and `validate_packed_mask!` helpers used by `packed-masks.cr` and standalone `compress.cr`.
 - On x86-64 and AArch64 the three macros on `SIMD::Kernel::Compiler` are opt-in. Load `SIMD/integer-compiler` for `compile`, `SIMD/floating-point-compiler` for `compile_float` or `SIMD/compiler` for both and `compile_family`.
@@ -380,7 +438,7 @@ mappings to exercise the dispatchers and final stores with bounded memory.
 - **`vzeroupper` & clobbers**: Generated AVX2 and AVX-512 vector loops end with `vzeroupper` before returning to avoid AVX-SSE transition penalties. The integer and float emitters declare `ymm0..ymm15` / `zmm0..zmm15` in the asm clobber list (plus any used `zmm16..zmm31` and opmasks `k1..k3`, `"cc"`, `"memory"`).
 - **Win64 callee-saved vector registers (`xmm6..xmm15`).** Explicit clobbers let LLVM preserve the low 128 bits. `SIMD::X86.finish_win64_avx` makes cleanup visible to LLVM so it can avoid inserting a late `vzeroupper` inside a restricted epilogue. CI scans cross-compiled x64 spec objects for epilogue violations. The separate `native-win64` job checks unwind records and caller recovery on selected probes. `--no-codegen` checks only compilation through semantic analysis.
 - **AVX-512 32-register pool**: `:avx512` expands `nregs` from `16` to `32` (`zmm0..zmm31`). Setting `SIMD_TEST_HIGH_REGISTERS=1` at compile time rotates generated vector register numbers `r -> (r + 16) % 32` in the integer `75-EVEX.crfrag` and float `50-region-tail.crfrag` passes to exercise EVEX encodings on `zmm16..zmm31`.
-- **Earlyclobber & GPR budgets**: All output GPRs written before inputs are fully consumed use `"=&r"`. The integer `80-operands.crfrag` and float `50-region-tail.crfrag` passes reject graphs exceeding 14 GPR operands on Darwin x86-64, 15 on other x86-64 targets or 26 on AArch64.
+- **Earlyclobber & GPR budgets**: All output GPRs written before inputs are fully consumed use `"=&r"`. The integer `80-operands.crfrag` and float `50-region-tail.crfrag` passes reject graphs exceeding 14 GPR operands on Darwin x86-64, 15 on other x86-64 targets or 26 on AArch64. A float graph can also read at most 12 source slices on x86-64 or 20 on NEON, counting all scalar parameters together as one.
 
 ### AArch64 NEON Bank-Aware 32-Register Allocator
 
@@ -441,7 +499,7 @@ Under SDE a part leaves out the examples tagged `no-avx512-children` (`--tag '~n
 
 A separate part runs the guards. When emulation is needed, `SIMD_GUARD_EXEC="sde64 -spr --"` runs the guard binaries under SDE after a native build. CI's `checkpoint` job splits the whole-suite release mask matrix across two runners. Use `tools/remote-check.mjs` to run checkpoint gates remotely or to check AVX-512 on real hardware. SDE results establish emulated coverage only.
 
-CI's `sve` job ([PLAN.md](PLAN.md) D12) checks that QEMU exposes SVE, SVE2, SME, SME_F64F64 and SME2. It runs the release suite natively when the ARM64 runner has SVE, otherwise under QEMU at 128 bits. It also runs release at 256, 512 and 2048 bits and debug at 2048 under QEMU, with compile probes skipped. At 512 bits it repeats the explicit-tier oracle under the `sve2` and `sve` masks. The Linux `native-arm64` job runs the suite, the Track 4 ARM64 probe, `tools/run-NEON-guards.mjs` and `tools/run-numeric-guards.mjs` natively. The `sve` job sets `SIMD_GUARD_EXEC` to the QEMU command at each emulated length.
+CI's `sve` job ([PLAN.md](PLAN.md) D12) checks that QEMU exposes SVE, SVE2, SME, SME_F64F64 and SME2. It runs the release suite natively when the ARM64 runner has SVE, otherwise under QEMU at 128 bits. It also runs release at 256, 512 and 2048 bits and debug at 2048 under QEMU, with compile probes skipped. At 512 bits it repeats the explicit-tier oracle under the `sve2` and `sve` masks. The Linux `native-arm64` job runs the suite, the conformance probes, `tools/run-NEON-guards.mjs` and `tools/run-numeric-guards.mjs` natively. The `sve` job sets `SIMD_GUARD_EXEC` to the QEMU command at each emulated length.
 
 The `sve` release run also exercises same-thread streaming length changes,
 caller ZA preservation, recovery and matrix endpoints under QEMU. The
@@ -462,11 +520,11 @@ runs or `SIMD_SME_VL` to fix the independent streaming length in bits.
 | **20 `SIMD_DISABLE_FEATURES` Masks**  | `tools/verify-checkpoint.mjs` builds the release spec binary once per run or shard (`release:build`), then runs one step per selected mask (`release:unmasked`, `release:avx2`, ...) with `SIMD_SKIP_COMPILE_PROBES=1`. The debug suite in `tools/verify.sh` runs the compile probes. The full release matrix covers 20 settings (`""`, `avx512`, `vnni`, `avx512vnni`, `avx2`, `sse41,avx2`, `ssse3,avx2`, `sse2`, `popcnt,avx2`, `sse41,popcnt,avx2`, `popcnt`, `fma`, `vbmi`, `vpopcnt`, `vbmi,vpopcnt`, `bmi2,avx512cd,avx512vbmi2`, `vpclmulqdq,gfni,avx512vbmi`, `pclmulqdq,gfni,avx2,ssse3`, `avx512bf16,avx512fp16,avx512vpopcntdq`, `f16c,fma,avx2,ssse3,popcnt`) | Mis-gated ISA dispatch, `SIGILL` on older CPUs, fallback divergence from scalar reference oracles.                            |
 | **Register Poisoning**                | `spec/support/register-poison.cr` (`poison_xmm` / `poison_ymm` / `poison_zmm` fill `xmm0..xmm15`, `ymm0..ymm15`, or `zmm0..zmm31` + `k1..k7` with all-ones / NaN without `vzeroupper` before kernel calls)                                                                                                                                                                                                                                  | Uninitialized register reads, stale upper lanes, missing opmask initialization, broken `zmm16..zmm31` clobbers.               |
 | **High-Register EVEX Stress**         | `SIMD_TEST_HIGH_REGISTERS=1` (shifts generated AVX-512 vector register numbers by `+16 mod 32`)                                                                                                                                                                                                                                                                                                                                   | VEX-only instructions accidentally emitted on `zmm16..zmm31` where only EVEX is legal.                                        |
-| **`PROT_NONE` Guard Pages**           | `mmap` + `PROT_NONE` pages at the tested edge of each guarded slice (`tools/byte-scan-guard-pages.cr`, `tools/compiler-guard-pages.cr`, `tools/NEON-guard-pages.cr`, `tools/bit-operations-guard-pages.cr`, `tools/encoding-guard-pages.cr`, `tools/numeric-guard-pages.cr`); each runs `Auto` and every explicit backend the CPU accepts, as the guarded specs do with `explicit_backends` (`spec/spec-helper.cr`); CI also runs the x86-64 runners on AVX-512, natively or under Intel SDE, and the AArch64 runners (R15 and Track 4) natively and under QEMU at 256, 512 and 2048 bits (also 128 if native SVE is unavailable) | Reads or writes crossing a guarded edge (including unaligned and masked tails).                          |
+| **`PROT_NONE` Guard Pages**           | `mmap` + `PROT_NONE` pages at the tested edge of each guarded slice (`tools/byte-scan-guard-pages.cr`, `tools/compiler-guard-pages.cr`, `tools/NEON-guard-pages.cr`, `tools/bit-operations-guard-pages.cr`, `tools/encoding-guard-pages.cr`, `tools/numeric-guard-pages.cr`); each runs `Auto` and every explicit backend the CPU accepts, as the guarded specs do with `explicit_backends` (`spec/spec-helper.cr`); CI also runs the x86-64 runners on AVX-512, natively or under Intel SDE, and the AArch64 runners natively and under QEMU at 256, 512 and 2048 bits (also 128 if native SVE is unavailable) | Reads or writes crossing a guarded edge (including unaligned and masked tails).                          |
 | **Macro & Randomized DAG Fuzzers**    | 80-graph static macro fuzzer (`tools/fuzz-macro-graphs.cr --seed 42`) + 24-graph randomized DAG fuzzer (`tools/fuzz-random-DAGs.mjs`, normal & `--high-registers`)                                                                                                                                                                                                                                            | Register-allocator bugs, CSE/linear-fold semantic drift, backend disagreement across random graph topologies and edge values. |
 | **Inline-asm Clobber Hygiene**       | `tools/check-vzeroupper-clobbers.py` (CI step "Check x86 vzeroupper and ymm clobbers"), over every `.cr` file under `src/SIMD/backends/x86`, tier folders included. Success reports counts of files and asm blocks | A `vzeroupper` block that omits `ymm0..ymm15` or `zmm0..zmm15` clobbers, or a `%ymm` block that clobbers only `xmmN`. |
 | **Pure-Move Proofs**                  | `tools/x86-backend-layout.cr --check DOMAIN [--base REV]` (partition proof: every item of the old file in exactly one new file, in order, each byte-identical or re-spaced by `crystal tool format` with the same syntax tree; placement by tier; no `flag?` or file-dependent token in a tier file; no duplicate signature; macros defined before use), `--lint` in `tools/verify.sh`, and `node tools/IR-identity.mjs COMMIT` (release x86-64 LLVM IR of the whole spec suite at the commit and its parent, built at one path, compared byte for byte) | A code move that changes, drops, duplicates or reorders code, or puts a kernel in the wrong tier folder. Identical IR covers one compiler, target and flag set, and only the methods the specs instantiate. |
 | **Explicit-Tier Oracle**              | `spec/explicit-tier_spec.cr`: for each covered operation, a ladder of its kernels written from its documented policy (never from the dispatch code); `SIMD::CPU.capture_dispatch` records the call's dispatch events, which must name the kernel the ladder predicts for that length, backend and CPU, and nothing above the requested tier | An explicit backend running a kernel above its tier (in the call or any helper), a regression to a lower tier, a kernel name with no tier, Scalar running a kernel. |
-| **Disassembly & Cross-OS ABI Audits** | `llvm-objdump` checks in `.github/workflows/CI.yml` (Zen 4 zero memory-dest `vpcompress`, Track 4 x86-64/ARM64 instructions + unsaved `v8..v15` check) plus `tools/check-Win64-epilogues.py`, native Windows unwind probes and Win64 `--no-codegen` target checks                                                                                                                                                                                                                 | Accidental LLVM regressions, Zen 4 slow-path instructions, Win64/AAPCS64 callee-saved register violations.                    |
-| **Native Multi-OS & Multi-Arch CI**   | `.github/workflows/CI.yml`: `verify` (`ubuntu-latest` × Crystal `1.20.0`/`latest`, and `macos-15` on Homebrew's Crystal, because the official macOS build's LLVM 15 cannot build for AArch64; `ubuntu-latest` hardware varies per job, sometimes with AVX-512), `native-arm64` (`ubuntu-24.04-arm` × `1.20.0`/`latest`, `macos-15` on Homebrew's Crystal; native ARM64 with DotProd/I8MM/PMULL/FP16/BF16/NEON masks), `native-win64` (`windows-2025`, unwind probes, generated family and specs from `spec/compiler-AVX-512_spec.cr` onward in `tools/spec-partitions.txt`), `native-win-arm64` (`windows-11-arm`: the suite natively, with the features `IsProcessorFeaturePresent` reports, and the Track 4 ARM64 probe under each mask), `native-macos-x64` (`macos-15-intel` on the official Crystal and its LLVM 15, two runners splitting the same manifest subset and exercising the sysctl AVX-512 detection path), `checkpoint` (`ubuntu-latest`, `tools/verify-checkpoint.mjs` sharded across four runners: two halves of the release masks, `debug`, and every other gate except `verify`, which the `verify` job runs), `avx512` (`ubuntu-latest`, natively where the runner has every feature in `NEEDED`, or all but AVX512-FP16 (whose specs then run under Intel SDE `-spr`), else wholly under SDE: the AVX-512 specs in release in two shards, release with `SIMD_TEST_HIGH_REGISTERS=1` with the `--compiler` filter, and debug in two shards, and the guard runners); a newer push to a branch cancels the run in progress, and same-repository pull requests skip these jobs | Real hardware & OS behavior across Linux, macOS (Apple Silicon & Intel), and Windows (x86-64 & ARM64).                        |
+| **Disassembly & Cross-OS ABI Audits** | `llvm-objdump` checks in `.github/workflows/CI.yml` (Zen 4 zero memory-dest `vpcompress`, half-precision, math and distance instructions on x86-64 and ARM64 + unsaved `v8..v15` check) plus `tools/check-Win64-epilogues.py`, native Windows unwind probes and Win64 `--no-codegen` target checks                                                                                                                                                                                                                 | Accidental LLVM regressions, Zen 4 slow-path instructions, Win64/AAPCS64 callee-saved register violations.                    |
+| **Native Multi-OS & Multi-Arch CI**   | `.github/workflows/CI.yml`: `verify` (`ubuntu-latest` × Crystal `1.20.0`/`latest`, and `macos-15` on Homebrew's Crystal, because the official macOS build's LLVM 15 cannot build for AArch64; `ubuntu-latest` hardware varies per job, sometimes with AVX-512), `native-arm64` (`ubuntu-24.04-arm` × `1.20.0`/`latest`, `macos-15` on Homebrew's Crystal; native ARM64 with DotProd/I8MM/PMULL/FP16/BF16/NEON masks), `native-win64` (`windows-2025`, unwind probes, generated family and specs from `spec/compiler-AVX-512_spec.cr` onward in `tools/spec-partitions.txt`), `native-win-arm64` (`windows-11-arm`: the suite natively, with the features `IsProcessorFeaturePresent` reports, and the numeric ARM64 probe under each mask), `native-macos-x64` (`macos-15-intel` on the official Crystal and its LLVM 15, two runners splitting the same manifest subset and exercising the sysctl AVX-512 detection path), `checkpoint` (`ubuntu-latest`, `tools/verify-checkpoint.mjs` sharded across four runners: two halves of the release masks, `debug`, and every other gate except `verify`, which the `verify` job runs), `avx512` (`ubuntu-latest`, natively where the runner has every feature in `NEEDED`, or all but AVX512-FP16 (whose specs then run under Intel SDE `-spr`), else wholly under SDE: the AVX-512 specs in release in two shards, release with `SIMD_TEST_HIGH_REGISTERS=1` with the `--compiler` filter, and debug in two shards, and the guard runners); a newer push to a branch cancels the run in progress, and same-repository pull requests skip these jobs | Real hardware & OS behavior across Linux, macOS (Apple Silicon & Intel), and Windows (x86-64 & ARM64).                        |
 | **Fresh Consumer & Granular Imports** | `tools/verify-consumer.sh` + standalone `--no-codegen` checks for every domain entrypoint                                                                                                                                                                                                                                                                                                                     | Accidental coupling between standalone domains or compiler leakage into `require "SIMD"`.                                     |

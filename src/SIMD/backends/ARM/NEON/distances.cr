@@ -118,7 +118,7 @@ end
 # with the 32-byte two-accumulator loop. With two accumulators alone, each
 # `fmla` waits for the one before it into the same register: on the M5 Pro
 # the eight ran 1.2-1.7x as fast at 256 elements, 1.8-2.6x from 1,024 to
-# 16,384 and 1.35-1.9x on longer inputs (`docs/BENCHMARKS.md`). Inputs under
+# 16,384 and 1.35-1.9x on longer inputs (`docs/history/BENCHMARKS.md`). Inputs under
 # 128 bytes skip the loop with one `cbz`.
 #
 # The cosine kernels sum `a·b`, `a·a` and `b·b` in Float64, two accumulators

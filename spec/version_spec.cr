@@ -24,17 +24,22 @@ describe SIMD::VERSION do
     repo_file("README.md").should contain(%(`SIMD::VERSION = "#{SIMD::VERSION}"`))
   end
 
-  it "points the README dependency at this repository's main branch" do
+  it "shows the README dependency on a checkout, then on this repository's main branch" do
     installation = repo_file("README.md").partition("## Installation & Granular Imports")[2]
-    snippet = installation.partition("```yaml\n")[2].partition("\n```")[0]
-    expected = <<-YAML
+    snippets = installation.split("```yaml\n")[1, 2].map(&.partition("\n```")[0])
+    checkout = <<-YAML
+      dependencies:
+        SIMD:
+          path: /path/to/SIMD.cr
+      YAML
+    github = <<-YAML
       dependencies:
         SIMD:
           github: Shaardvarked/SIMD.cr
           branch: main
       YAML
-    # Crystal preserves the spec file's line endings in the heredoc.
-    snippet.should eq(expected.gsub("\r\n", "\n"))
+    # Crystal preserves the spec file's line endings in the heredocs.
+    snippets.should eq([checkout, github].map(&.gsub("\r\n", "\n")))
   end
 
   it "matches docs/API.md's header and SIMD::VERSION row" do

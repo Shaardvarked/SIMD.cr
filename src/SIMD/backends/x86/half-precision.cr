@@ -66,7 +66,7 @@ module SIMD::Precision::Half
   # 0.98-3.97x as fast from these floors: up to 2.4-4.0x for the FP16 dot
   # with F16C and FMA and 2.0-3.2x for `vdpbf16ps`, but 0.99-1.02x for
   # AVX-512's squared L2s on Zen 4. The AVX2 BF16 kernels without FMA and the
-  # SSE2 BF16 dot keep one: four read 0.81-1.50x there (`docs/BENCHMARKS.md`).
+  # SSE2 BF16 dot keep one: four read 0.81-1.50x there (`docs/history/BENCHMARKS.md`).
   private HALF_WIDE_MIN         = 512
   private FP16_FMA_WIDE_MIN     =  64
   private BF16_L2_FMA_WIDE_MIN  = 128

@@ -1,5 +1,5 @@
 # AArch64 SME2 kernels for `SIMD::Quantization.gemv_u8_i8_i32`, `dot_u8_i8` and
-# `dot_i8_i8` (docs/TRIAGE.md P2-B2): an extension of NEON's tier, as
+# `dot_i8_i8` (docs/PLAN.md D4): an extension of NEON's tier, as
 # DotProd and I8MM are (docs/PLAN.md D4). They require SME2 and available ZA.
 # Streaming-mode loads, which the SME unit issues, read several times as
 # fast as NEON's on the M5 Pro, and these kernels do little but load.

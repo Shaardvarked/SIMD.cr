@@ -143,6 +143,6 @@
       {% end %}
       {% declared << pn %}
     {% end %}
-    {% unless declared.includes?("input") %}{% params.raise "SIMD float kernel: input declaration required" %}{% end %}
+    {% unless declared.includes?("input") %}{% params.raise "SIMD float kernel: input declaration required\n  help: name the first slice input:, extra slice inputs src_<name>: and destinations dst: or dst_<name>:; any other name is a scalar" %}{% end %}
     {% desugar_mode = :float %}
     {% signed_kind = false %}

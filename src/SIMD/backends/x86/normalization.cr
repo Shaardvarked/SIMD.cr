@@ -20,7 +20,7 @@ module SIMD::X86::Normalization
   # 1,024 elements at least 1.23x, except the Float32 centered sums of squares
   # without FMA on Granite Rapids (1.01-1.06x). The AVX2 Float32 sums of
   # squares without FMA start at 128: at 64 the plain one read 0.98-0.99x
-  # on Zen 3 and the centered one 0.97-0.98x on Zen 4 (`docs/BENCHMARKS.md`).
+  # on Zen 3 and the centered one 0.97-0.98x on Zen 4 (`docs/history/BENCHMARKS.md`).
   private NORM_AVX512_WIDE_MIN           = 128
   private NORM_AVX2_WIDE_MIN             =  64
   private NORM_AVX2_F32_MUL_ADD_WIDE_MIN = 128

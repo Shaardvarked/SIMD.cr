@@ -57,7 +57,7 @@ module SIMD::Quantization
   # 0.78-0.97 from 36 on V3 (0.99-1.09 at 32) and 0.83-0.99 on the Apple M5
   # Pro. Below 32 N2 still gained, but `usdot` took 1.01-1.27 of the
   # widening kernel's time on V3, and both took 1.24-1.48 at 16 bytes on the
-  # M5 Pro (docs/BENCHMARKS.md). gemv's rows past the last multiple of four
+  # M5 Pro (docs/history/BENCHMARKS.md). gemv's rows past the last multiple of four
   # use the same floor. The gemv micro-kernels, with their masked block for
   # the last `k % 16` columns, won from 24 columns on CI's Neoverse N2 and V3
   # runners with 64 rows and with 5; from 20 they lost up to 12% with 5 rows.
@@ -72,7 +72,7 @@ module SIMD::Quantization
   # block: a whole input below 64 bytes, or what is left after the 64-byte
   # blocks. Fewer bytes run the scalar loop, which on CI's Zen 4, Zen 5 and
   # Granite Rapids runners was as fast or faster below 16 bytes and slower
-  # from 16 (docs/BENCHMARKS.md). Explicit `AVX512` can select this set
+  # from 16 (docs/history/BENCHMARKS.md). Explicit `AVX512` can select this set
   # for shorter inputs, but the masked block still needs 16 bytes.
   # :nodoc:
   private DOT_MASKED_MIN = 16
@@ -81,7 +81,7 @@ module SIMD::Quantization
   # for AVX512-VNNI, 16 for the AArch64 DotProd/I8MM kernels) that its 4-row
   # `_tail` kernels sum as one masked block. The scalar column loop costs
   # about as much as the block for one column and more from two, on CI's
-  # Zen 4, Zen 5, Neoverse N2 and V3 runners (docs/BENCHMARKS.md). Below 64
+  # Zen 4, Zen 5, Neoverse N2 and V3 runners (docs/history/BENCHMARKS.md). Below 64
   # columns AVX512-VNNI starts at `DOT_MASKED_MIN`, and the one-row path
   # follows the dot products.
   # :nodoc:
@@ -100,14 +100,14 @@ module SIMD::Quantization
   # ran 1.4-2.4x as fast as NEON at k = 128 and 256 but 0.9-1.5x at k = 512,
   # 1,024 and 2,048 (1.7-3.1x at k = 300, 1,000, 1,500 and 3,000), while
   # `gemv_four_vectors` ran 1.3-1.8x at 512 and 1.4-3.9x from 1,024, apart
-  # from runs slowed by other load (docs/BENCHMARKS.md).
+  # from runs slowed by other load (docs/history/BENCHMARKS.md).
   # :nodoc:
   private GEMV_SME2_FOUR_VECTORS_K = 512
 
   # The shortest input `Auto` runs the dot products on SME2 for
   # (`SIMD::ARM::SME::Quantization`). On the M5 Pro they took about NEON's time at
   # 6 KiB and ran 1.2-1.3x as fast at 8 KiB, 1.9-2.0x at 16 KiB and
-  # 6.2-7.8x from 256 KiB to 1 MiB (docs/BENCHMARKS.md).
+  # 6.2-7.8x from 256 KiB to 1 MiB (docs/history/BENCHMARKS.md).
   # :nodoc:
   private DOT_SME2_MIN = 8192
 
@@ -262,7 +262,7 @@ module SIMD::Quantization
     end
 
     # SME2 requires a full pass of rows. `Auto` also checks the shape
-    # against thresholds measured on the M5 Pro (docs/BENCHMARKS.md).
+    # against thresholds measured on the M5 Pro (docs/history/BENCHMARKS.md).
     # For `L <= m < 4L`, explicit `NEON` and `SVE` use `gemv_four_vectors`
     # even below `GEMV_SME2_FOUR_VECTORS_K` so a full pass fits.
     private def self.gemv_sme2_layout(m : Int32, k : Int32, backend : SIMD::Backend) : Int32
@@ -275,7 +275,7 @@ module SIMD::Quantization
       four_vectors ? GEMV_SME2_FOUR_VECTORS : GEMV_SME2_FOUR_ROWS
     end
 
-    # `Auto`'s rule for SME2, from the M5 Pro (docs/BENCHMARKS.md): from
+    # `Auto`'s rule for SME2, from the M5 Pro (docs/history/BENCHMARKS.md): from
     # k = 1,024 at any m with a pass (16 rows there; 2.1-2.7x as fast as
     # NEON at 16 rows from k = 2,048); otherwise from 64 rows, 64 columns
     # and 16 KiB of A. Below that the kernels gained little or lost: 64 x 128
@@ -892,7 +892,7 @@ module SIMD::Quantization
     # callers above do the same. Otherwise LLVM saves callee-saved registers
     # in their prologue and keeps loop values there, which every call pays,
     # including the short inputs that never take these paths
-    # (docs/BENCHMARKS.md). `@[NoInline]` keeps them separate.
+    # (docs/history/BENCHMARKS.md). `@[NoInline]` keeps them separate.
     @[NoInline]
     private def self.dot_u8_i8_neon_i8mm(a_ptr : Pointer(UInt8), b_ptr : Pointer(Int8), len : Int32) : Int32
       acc, done = SIMD::ARM::NEON::Quantization.dot_u8_i8_neon_i8mm(a_ptr, b_ptr, len)
@@ -981,7 +981,7 @@ module SIMD::Quantization
         ar = a_ptr + r.to_i64 * k64
         # The dot kernels' `Auto` floor (`NEON_DOT_EXT_MIN`); shorter rows keep
         # the widening kernel. Both are NEON's tier, so this speed choice inside
-        # the I8MM path stays for explicit backends too (docs/PLAN.md, form 13:
+        # the I8MM path stays for explicit backends too (docs/PLAN.md D4:
         # a selection inside a kernel that reaches no tier above its own).
         acc, done = if k >= NEON_DOT_EXT_MIN
                       SIMD::ARM::NEON::Quantization.dot_u8_i8_neon_i8mm(ar, x_ptr, k)
@@ -1053,7 +1053,7 @@ module SIMD::Quantization
       while r < m
         ar = a_ptr + r.to_i64 * k64
         # As in the I8MM path: rows shorter than `NEON_DOT_EXT_MIN` keep the
-        # widening kernel, for explicit backends too (docs/PLAN.md form 13).
+        # widening kernel, for explicit backends too (docs/PLAN.md D4).
         acc, done = if k >= NEON_DOT_EXT_MIN
                       SIMD::ARM::NEON::Quantization.dot_u8_i8_neon_dotprod(ar, x_ptr, k)
                     else

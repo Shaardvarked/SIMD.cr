@@ -431,6 +431,99 @@ describe "Float32 and Float64 distances" do
     end
   end
 
+  # Squares leave Float64's range long before the elements do: below about
+  # 1e-162 they are zero, above about 1e154 infinite, and they lose digits before
+  # that. A power of two changes no digits, so scaling the inputs must not
+  # change one bit of the result.
+  describe "cosine_similarity_f64 beyond the range of squared Float64 values" do
+    fill_a = ->(i : Int32) { ((i % 7) - 3) * 0.125 + 0.0625 }
+    fill_b = ->(i : Int32) { ((i % 5) - 2) * 0.25 + 0.125 }
+    # The ends, both sides of the limits on the squared norms, and ordinary values.
+    exponents = [-1065, -1022, -700, -540, -500, -470, -460, -300, 0, 300, 460, 470, 511, 512, 700, 1023]
+
+    it "gives the same bits at every scale on every backend" do
+      [1, 2, 3, 5, 8, 17, 127, 128, 129, 1025].each do |n|
+        a = Slice(Float64).new(n) { |i| fill_a.call(i) }
+        b = Slice(Float64).new(n) { |i| fill_b.call(i) }
+        expected = ref_cosine_f64(a, b)
+        exponents.each do |exponent_a|
+          scaled_a = a.map { |x| Math.ldexp(x, exponent_a) }
+          [exponent_a, -exponent_a.clamp(-1023, 1065), 0].each do |exponent_b|
+            scaled_b = b.map { |x| Math.ldexp(x, exponent_b) }
+            active_float_distance_backends.each do |bk|
+              SIMD.cosine_similarity_f64(scaled_a, scaled_b, backend: bk).should eq(expected)
+              SIMD.cosine_distance_f64(scaled_a, scaled_b, backend: bk).should eq(1.0_f64 - expected)
+            end
+          end
+        end
+      end
+    end
+
+    it "handles huge and tiny elements in one vector" do
+      a = Slice[1.0e200, 1.0, 1.0e-200]
+      b = Slice[1.0e200, -1.0e200, 3.0]
+      largest = Slice(Float64).new(17, Float64::MAX)
+      smallest = Slice(Float64).new(17, 5.0e-324)
+      active_float_distance_backends.each do |bk|
+        assert_close_f64(SIMD.cosine_similarity_f64(a, b, backend: bk), Math.sqrt(0.5))
+        assert_close_f64(SIMD.cosine_similarity_f64(largest, largest, backend: bk), 1.0)
+        assert_close_f64(SIMD.cosine_similarity_f64(smallest, smallest, backend: bk), 1.0)
+        assert_close_f64(SIMD.cosine_similarity_f64(largest, smallest, backend: bk), 1.0)
+      end
+    end
+
+    it "still returns 0.0 for a zero vector and NaN for NaN or infinite elements" do
+      [1, 5, 17, 141].each do |n|
+        zero = Slice(Float64).new(n, 0.0)
+        [1.0e-200, 1.0, 1.0e200].each do |magnitude|
+          a = Slice(Float64).new(n, magnitude)
+          [0, n - 1].uniq.each do |pos|
+            {Float64::NAN, Float64::INFINITY, -Float64::INFINITY}.each do |special|
+              bad = a.dup
+              bad[pos] = special
+              active_float_distance_backends.each do |bk|
+                SIMD.cosine_similarity_f64(zero, a, backend: bk).should eq(0.0)
+                SIMD.cosine_similarity_f64(a, zero, backend: bk).should eq(0.0)
+                SIMD.cosine_similarity_f64(bad, a, backend: bk).nan?.should be_true
+                SIMD.cosine_similarity_f64(a, bad, backend: bk).nan?.should be_true
+                SIMD.cosine_similarity_f64(bad, zero, backend: bk).nan?.should be_true
+              end
+            end
+          end
+        end
+      end
+    end
+
+    it "never reads past either end of the inputs" do
+      [false, true].each do |at_end|
+        run_pair = ->(p1 : UInt8*, p2 : UInt8*) do
+          (1..35).each do |n|
+            {-700, 700}.each do |exponent|
+              a = guard_slice(p1, n, at_end, Float64)
+              b = guard_slice(p2, n, at_end, Float64)
+              n.times { |i| a[i] = fill_a.call(i); b[i] = fill_b.call(i) }
+              expected = ref_cosine_f64(a, b)
+              n.times { |i| a[i] = Math.ldexp(a[i], exponent); b[i] = Math.ldexp(b[i], exponent) }
+              active_float_distance_backends.each do |bk|
+                SIMD.cosine_similarity_f64(a, b, backend: bk).should eq(expected)
+              end
+            end
+          end
+        end
+
+        if at_end
+          Test::Support.with_guarded_end do |p1|
+            Test::Support.with_guarded_end { |p2| run_pair.call(p1, p2) }
+          end
+        else
+          Test::Support.with_guarded_start do |p1|
+            Test::Support.with_guarded_start { |p2| run_pair.call(p1, p2) }
+          end
+        end
+      end
+    end
+  end
+
   describe "Float64 widening accumulation in cosine_parts_f32 (extreme magnitude regression)" do
     it "avoids Float32 overflow to NaN on 1.0e20_f32 vectors across all backends" do
       a = Slice(Float32).new(16, 1.0e20_f32)

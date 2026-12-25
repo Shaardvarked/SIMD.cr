@@ -1,6 +1,6 @@
 # Elementwise follow-ups review, Revision 3
 
-Two reviewers checked the [design](../ELEMENTWISE-FOLLOWUPS.md) against
+Two reviewers checked the [design](../history/ELEMENTWISE-FOLLOWUPS.md) against
 `e47410d`. Line numbers refer to design blob
 `87d0efd8c56b88be27f066863bda779f8bab2637`. The
 [earlier audit](2026-12-12-elementwise-followups-audit.md) covers Revision 1.

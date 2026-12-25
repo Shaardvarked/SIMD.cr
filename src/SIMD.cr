@@ -78,7 +78,7 @@ module SIMD
   # measured faster from 512 bytes than the AVX2 kernels, or within
   # 7%, on every CI runner with AVX-512 (Xeon
   # 6975P-C and 8370C, Zen 4, Zen 5); from 256 to 511 one Zen 4 run measured
-  # up to 1.20 (docs/BENCHMARKS.md).
+  # up to 1.20 (docs/history/BENCHMARKS.md).
   AVX512_SCAN_MIN = 512
 
   # :nodoc: The input length in bytes from which `Auto` runs the AVX-512
@@ -91,7 +91,7 @@ module SIMD
   # - Zen 4 read 0.96-1.16.
   # - Ice Lake (Xeon 8370C) read a median 0.84 from 384 elements (0.62-1.26).
   # Neither of the last two has either feature. Some Emerald Rapids runners
-  # report no AVX-VNNI; AVX512-FP16 covers them (docs/BENCHMARKS.md). Explicit
+  # report no AVX-VNNI; AVX512-FP16 covers them (docs/history/BENCHMARKS.md). Explicit
   # `AVX512` needs only the shared mask and skips the length threshold.
   ELEMENTWISE_AVX512_MIN = 256
 

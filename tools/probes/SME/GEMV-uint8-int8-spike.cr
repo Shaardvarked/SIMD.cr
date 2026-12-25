@@ -1,4 +1,4 @@
-# Spike (docs/TRIAGE.md P2-B2, remaining candidates): `Quantization.gemv_u8_i8_i32` on
+# Spike: `Quantization.gemv_u8_i8_i32` on
 # SME, measured against the library's NEON kernel (`Auto`, which runs I8MM's
 # `usdot` on the M5 Pro).
 #
@@ -12,7 +12,7 @@
 # `tools/benchmark-GEMV-SME2.cr`), so `Auto` takes SME2 at most of these shapes:
 # mask it, as above, to compare the spike's kernels with NEON's. The
 # library's kernels sum ZA's slices four at a time and ran faster than `za64`
-# and `za16x4` (docs/BENCHMARKS.md).
+# and `za16x4` (docs/history/BENCHMARKS.md).
 #
 # gemv reads each byte of A once, so its speed is bounded by how fast A can be
 # loaded. NEON's kernel already reads A as fast as `SIMD.count_byte` scans it;

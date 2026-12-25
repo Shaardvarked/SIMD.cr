@@ -417,6 +417,59 @@ module SIMD::Scalar::Distances
     end
     {dot, na, nb}
   end
+
+  # Whether a squared Float64 norm is reliable, at any length: what underflow
+  # took from it is far below its last bit, and no partial sum came near
+  # overflow. False for NaN.
+  @[AlwaysInline]
+  def self.reliable_squared_norm?(norm_sq : Float64) : Bool
+    1.0e-280 <= norm_sq <= 1.0e280
+  end
+
+  # The cosine similarity when a squared norm is not reliable. Each such vector
+  # is scaled by a power of two that brings its largest element near 1. That is
+  # exact, except for elements too small to matter, and the factors cancel in
+  # the quotient.
+  @[NoInline]
+  def self.cosine_similarity_f64_rescaled(a : Pointer(Float64), b : Pointer(Float64), len : Int32, norm_a_sq : Float64, norm_b_sq : Float64) : Float64
+    scale_a = cosine_scale(a, len, norm_a_sq)
+    scale_b = cosine_scale(b, len, norm_b_sq)
+    return Float64::NAN if scale_a.nan? || scale_b.nan?
+    return 0.0_f64 if scale_a == 0.0_f64 || scale_b == 0.0_f64
+    dot = 0.0_f64
+    na = 0.0_f64
+    nb = 0.0_f64
+    i = 0
+    while i < len
+      va = a[i] * scale_a
+      vb = b[i] * scale_b
+      dot += va * vb
+      na += va * va
+      nb += vb * vb
+      i += 1
+    end
+    dot / (::Math.sqrt(na) * ::Math.sqrt(nb))
+  end
+
+  # The factor for one vector: 1 if its norm is reliable, 0 if every element is
+  # zero and NaN if one is NaN or infinite. Otherwise 2**-e for a largest
+  # magnitude in 2**e...2**(e + 1), kept between 2**-1022 and 2**1023 so that
+  # the factor is a normal number.
+  private def self.cosine_scale(values : Pointer(Float64), len : Int32, norm_sq : Float64) : Float64
+    return 1.0_f64 if reliable_squared_norm?(norm_sq)
+    # Read as integers, magnitudes keep their order, with infinity above every
+    # finite value and NaN above infinity.
+    largest = 0_u64
+    i = 0
+    while i < len
+      bits = values[i].unsafe_as(UInt64) & 0x7FFF_FFFF_FFFF_FFFF_u64
+      largest = bits if bits > largest
+      i += 1
+    end
+    return 0.0_f64 if largest == 0
+    return Float64::NAN if largest >= Float64::INFINITY.unsafe_as(UInt64)
+    (::Math.max(2046_u64 &- (largest >> 52), 1_u64) << 52).unsafe_as(Float64)
+  end
 end
 
 module SIMD
@@ -763,15 +816,20 @@ module SIMD
   end
 
   # Returns the cosine similarity `dot(a, b) / (||a|| * ||b||)` in `Float64`.
-  # Returns `0.0_f64` when either vector has zero norm (including empty slices),
-  # and propagates `Float64::NAN` if any element is `NaN`.
+  # Returns `0.0_f64` when every element of either vector is zero (including empty
+  # slices), and `Float64::NAN` if any element is `NaN` or infinite. Vectors whose
+  # squares underflow or overflow take a second, scalar pass that rescales them.
   def self.cosine_similarity_f64(a : Slice(Float64), b : Slice(Float64), *, backend : Backend = Backend::Auto) : Float64
     CPU.validate!(backend)
     raise ArgumentError.new("length must be non-negative") if a.size < 0 || b.size < 0
     raise ArgumentError.new("length mismatch") if a.size != b.size
     return 0.0_f64 if a.empty?
     dot, norm_a_sq, norm_b_sq = CPU.trace? ? cosine_parts_f64_traced(a.to_unsafe, b.to_unsafe, a.size, backend) : cosine_parts_f64_by_tier(a.to_unsafe, b.to_unsafe, a.size, backend) { }
-    finalize_cosine_similarity(dot, norm_a_sq, norm_b_sq)
+    if Scalar::Distances.reliable_squared_norm?(norm_a_sq) && Scalar::Distances.reliable_squared_norm?(norm_b_sq)
+      dot / (::Math.sqrt(norm_a_sq) * ::Math.sqrt(norm_b_sq))
+    else
+      Scalar::Distances.cosine_similarity_f64_rescaled(a.to_unsafe, b.to_unsafe, a.size, norm_a_sq, norm_b_sq)
+    end
   end
 
   # Returns the cosine distance `1.0 - cosine_similarity_f32(a, b)`.

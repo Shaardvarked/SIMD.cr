@@ -1,14 +1,16 @@
 # Elementwise qualification procedure after IA1.12
 
+> **Archived on 24 December 2026. This page is a record, not current advice.** The work is finished. The two optimizations it held back are in [PLAN.md](../PLAN.md#held-and-deferred).
+
 **Starting revision** `6c19427e5876ed7c00a54367d3919d7b0e4eb896` · 2026-12-12
 
 **Historical procedure.** IA1.12 passed [hosted verification](https://github.com/Shaardvarked/SIMD.cr/actions/runs/49057512244).
-The [qualification report](reviews/elementwise-followups/README.md) records
+The [qualification report](../reviews/elementwise-followups/README.md) records
 the integrated Windows unwind fix and the holds on NEON multiplication and
 reduced Win64 register saves. The steps below reproduce the original
 [revision 5](ELEMENTWISE-FOLLOWUPS.md) trials from the
-[baseline checks](reviews/2026-12-12-elementwise-preflight.md).
-See the [work queue](TRIAGE.md) for current priorities.
+[baseline checks](../reviews/2026-12-12-elementwise-preflight.md).
+See the work queue for current priorities.
 
 ## Work order
 
@@ -31,8 +33,8 @@ discarded without losing tests or an ABI fix.
 **First deliverable.** Add `tools/elementwise/check-Win64-unwind.py` and
 `test-Win64-unwind.py` beside the existing compiler checks. Add the
 native helper under `tools/probes/Win64-unwind/`. Start with AVX2
-Float32 add from [code-generation.cr](../tools/elementwise/code-generation.cr) and
-AVX2 `count_byte` from [adjacent.cr](../tools/elementwise/adjacent.cr).
+Float32 add from [code-generation.cr](../../tools/elementwise/code-generation.cr) and
+AVX2 `count_byte` from [adjacent.cr](../../tools/elementwise/adjacent.cr).
 Both returned through `popq %rsi`, `vzeroupper`, `retq` in the baseline
 builds. Include a valid framed return and a frameless leaf as controls.
 
@@ -59,7 +61,7 @@ builds. Include a valid framed return and a frameless leaf as controls.
 4. Expand to both inventories, keeping the 149 AVX2 and 66 AVX-512
    elementwise kernels separate from the 14 AVX2 and three AVX-512
    adjacent kernels. Reconcile every skipped or missing path. Add a
-   dedicated correctness step to [native-win64](../.github/workflows/CI.yml)
+   dedicated correctness step to [native-win64](../../.github/workflows/CI.yml)
    that publishes per-boundary results, the image hash and toolchain.
    Record actual execution of each ISA separately from context simulation.
 
@@ -73,10 +75,10 @@ as the comparison base if a fix lands.
 
 ## 2. Make the benchmark comparison reproducible
 
-Change [pilot.py](../tools/elementwise/pilot.py),
-[pilot.cr](../tools/elementwise/pilot.cr) and
-[replay.py](../tools/elementwise/replay.py) together. Version the new
-format and keep the [historical control results](reviews/elementwise-p0/README.md)
+Change [pilot.py](../../tools/elementwise/pilot.py),
+[pilot.cr](../../tools/elementwise/pilot.cr) and
+[replay.py](../../tools/elementwise/replay.py) together. Version the new
+format and keep the [historical control results](../reviews/elementwise-p0/README.md)
 replayable. The current worker assumes Auto, the driver requires equal
 routes and injection targets only `add 8 8 default`.
 
@@ -85,7 +87,7 @@ routes and injection targets only `add 8 8 default`.
   features. Identify cases by operation, type, length, offset, backend,
   call form and shift or rotate count. Check dispatch against the declaration
   before timing. On Windows build, hash and run the same `pilot.exe`.
-- Extend [test-pilot.py](../tools/elementwise/test-pilot.py) with valid
+- Extend [test-pilot.py](../../tools/elementwise/test-pilot.py) with valid
   base/base, base/candidate and candidate/candidate pairs. Accept Scalar
   to NEON only when declared. Reject wrong masks, both sides falling back
   unexpectedly, changed counts, mismatched source or schedule, missing
@@ -102,25 +104,25 @@ schedule alongside the raw rows. A successful pilot alone cannot approve a chang
 
 ## 3. ADV-1 on ARM64
 
-1. Extend the [direct spec](../spec/elementwise-direct_spec.cr) to count
+1. Extend the [direct spec](../../spec/elementwise-direct_spec.cr) to count
    guarded NEON calls for each type and change the two multiply rows in
-   the [tier oracle](../spec/explicit-tier_spec.cr) to allow NEON at four
+   the [tier oracle](../../spec/explicit-tier_spec.cr) to allow NEON at four
    elements. Establish that a missing kernel or missing handoff fails.
 2. Forward an optional unroll argument from
-   [neon_binary_kernel](../src/SIMD/backends/ARM/NEON/numeric.cr) to
-   [neon_loops](../src/SIMD/backends/ARM/NEON.cr). The loop already accepts
+   [neon_binary_kernel](../../src/SIMD/backends/ARM/NEON/numeric.cr) to
+   [neon_loops](../../src/SIMD/backends/ARM/NEON.cr). The loop already accepts
    two or four. Default to four and select two only for Int32 and UInt32
    multiply. Preserve low 32 bits, safe overlapping final loads and the
-   bounded tail. Change [dispatch](../src/SIMD/operations/packed-integer.cr) and
+   bounded tail. Change [dispatch](../../src/SIMD/operations/packed-integer.cr) and
    its trace together. Leave x86 unchanged.
-3. Run the [focused commands](reviews/2026-12-12-elementwise-preflight.md#arm64-specs)
+3. Run the [focused commands](../reviews/2026-12-12-elementwise-preflight.md#arm64-specs)
    on both native hosts. Require direct execution for both types when
    enabled. Cover lengths 0–65, overflow, five alias layouts, guard pages
    and separate byte offsets 0, 1, 3 and 7. Check omitted and runtime Auto,
    explicit NEON and supported SVE including empty slices. Use a native
    SVE-capable host for the SVE check. With NEON or
    all features disabled, require Scalar Auto and explicit rejection.
-4. Extend [check-code-generation.py](../tools/elementwise/check-code-generation.py) to
+4. Extend [check-code-generation.py](../../tools/elementwise/check-code-generation.py) to
    follow both eligible branches through optimized IR to the handwritten
    block, including outlined calls. Verify the linked caller. Removing
    the handoff while leaving the trace intact must fail.
@@ -137,7 +139,7 @@ every required comparison.
 
 1. Before changing clobbers, add tests for the [six permitted sites and
    failure cases](ELEMENTWISE-FOLLOWUPS.md#2-evaluate-compiler-managed-cleanup).
-   Connect the emitted-code checks to [verify.sh](../tools/verify.sh)
+   Connect the emitted-code checks to [verify.sh](../../tools/verify.sh)
    and CI. Match the full trial's 217 expanded blocks to 215 functions,
    including both XMM and YMM forms of `xor!` and UInt16 greater-mask.
    Require exact coverage for partial trials. Remove a block or a required
@@ -145,7 +147,7 @@ every required comparison.
 2. Trial AVX2 and AVX-512 separately. Remove manual cleanup and narrow
    clobbers together at the chosen sites. Preserve full declarations
    wherever inline cleanup remains. Keep scans and reductions outside
-   the optimization. Scope any [checker](../tools/check-vzeroupper-clobbers.py)
+   the optimization. Scope any [checker](../../tools/check-vzeroupper-clobbers.py)
    exception to the verified sites. Reject both premature cleanup of live
    values and missing cleanup on any exit, including cold calls. Retain
    the LLVM 23 disabled-cleanup control.
@@ -209,8 +211,8 @@ rows, manifests and machine-code evidence under
 directories. Never overwrite prior trials.
 
 On **Hold**, keep the production path and identify the exact missing check
-or regression. On **Pass**, update [benchmarks](BENCHMARKS.md), the
-[API table](API.md) where routing changes and the [changelog](../CHANGELOG.md).
+or regression. On **Pass**, update benchmarks, the
+[API table](../API.md) where routing changes and the [changelog](../../CHANGELOG.md).
 Run `bash tools/verify.sh` and affected native CI jobs for each implementation
 change. Check the executed tiers in the logs. If the final source differs
 from the tested subset, repeat the affected qualification before adoption.

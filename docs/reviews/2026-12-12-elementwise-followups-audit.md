@@ -1,6 +1,6 @@
 # Independent audit of the elementwise follow-ups
 
-Three reviewers each audited one section of the [design](../ELEMENTWISE-FOLLOWUPS.md).
+Three reviewers each audited one section of the [design](../history/ELEMENTWISE-FOLLOWUPS.md).
 The library baseline was `e47410d`. Design line numbers refer to Git blob
 `4d2e3d8836fea03aa156ea9ca0a72c419cd0fb77`.
 

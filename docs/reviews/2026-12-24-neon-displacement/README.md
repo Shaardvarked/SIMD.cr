@@ -2,7 +2,7 @@
 
 **Frozen for review on 24 December 2026.** The [protocol](PROTOCOL.md) fixes the decision rules, 48-round schedule and 384-process budget. The two call shapes are built and statically verified. At freeze, no native guard, dry run, warmup or timing had started. No candidate was tested.
 
-Use the sibling directory `SIMD.cr-archive/2026-12-24-displaced-duplicate.T7vEmtbF`. Its `HANDOFF.md` describes the controls, offline verification and the separate native phase. The Git copy of the protocol matches the archive byte for byte.
+Use the sibling directory `SIMD.cr-archive/2026-12-24-displaced-duplicate.T7vEmtbF`. Its `HANDOFF.md` describes the controls, offline verification and the separate native phase. The Git copy of the protocol differs from the archive by one word, a private project's name. The hash below is for the archived original.
 
 | Artifact | SHA-256 |
 | --- | --- |
@@ -29,4 +29,4 @@ The [image table](images.csv) records the final entries, reverse-load instructio
 
 All 23 offline tests passed. Two calculations agreed on 96 synthetic cells and eight classifications. The [retrospective check](backcheck.csv) uses only old inlined 2% two-file records. Four of 16 historical controls missed the new bands, all on D-I3r. It cannot predict results with fixed geometry. The protocol keeps that case and voids every placement decision if any new control misses.
 
-The four reports and scripts remain under `SIMD.cr-archive/2026-12-24-neon-review.pQhoFeUV/` beside `SYNTHESIS.md`. The [library acceptance criteria](../../CAPABILITY-PLAN.md#evaluating-a-new-reverse-search) and [prior candidate hold](../2026-12-23-neon-paths/README.md#why-there-is-no-candidate-time) are unchanged.
+The four reports and scripts remain under `SIMD.cr-archive/2026-12-24-neon-review.pQhoFeUV/` beside `SYNTHESIS.md`. The library acceptance criteria and [prior candidate hold](../2026-12-23-neon-paths/README.md#why-there-is-no-candidate-time) are unchanged.

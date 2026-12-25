@@ -13,7 +13,7 @@ module SIMD::ARM::NEON::Normalization
   # M5 Pro `rmsnorm` and `layernorm` ran 1.31-2.07x as fast from 128 Float32
   # elements and 2.47-3.89x from 128 Float64; below the floors the medians
   # read 0.89-1.07, `layernorm_f32` at 64 elements 1.6 ns slower
-  # (`docs/BENCHMARKS.md`).
+  # (`docs/history/BENCHMARKS.md`).
   private NORM_WIDE_MIN_F32 = 128
   private NORM_WIDE_MIN_F64 =  16
 

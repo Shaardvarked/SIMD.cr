@@ -33,6 +33,8 @@ This reference covers the compile-time SIMD kernel DSL in `SIMD::Kernel::Compile
 
 ## Compilation Entrypoints & Mental Model
 
+Most kernels need only `compile_family` and four naming rules: the first input slice is `input`, further input slices are `src_<name>`, output slices are `dst` or `dst_<name>`, and every other parameter is a scalar, used in the block as `:name`. Details are under [Parameter Naming & Roles](#parameter-naming--roles-params).
+
 `SIMD::Kernel::Compiler` exposes three compile-time macros:
 
 | Macro                                 | Purpose                                                                                                                                                                                                                                                                                  | Safety & Validation                                                                                                                                                                                | Typical Use                                                         |
@@ -43,7 +45,31 @@ This reference covers the compile-time SIMD kernel DSL in `SIMD::Kernel::Compile
 
 Direct compilation emits one method. For a native kernel, the compiler flattens expression sugar into a straight-line SSA graph, eliminates common subexpressions, analyzes liveness and allocates registers for an inline `asm` loop with a scalar or masked remainder. `scalar_only: true` runs the reference loop over the whole input. A family emits the scalar projection, target-specific helpers and a checked dispatcher. Some tier entries delegate to the scalar projection.
 
-Direct methods are public by default. Family helpers are private by default. **Calling a helper directly bypasses the dispatcher**, even with `private_kernels: false`. Check lengths, destination writability, overlap, `between` bounds and all CPU/OS requirements for the selected kernel and its extensions before calling it.
+Direct methods are public by default. Family helpers are private by default. `private_kernels: false` lets you call them directly, **which skips every check the dispatcher makes**. Check lengths, destination writability, overlap, `between` bounds and all CPU/OS requirements for the selected kernel and its extensions before calling it.
+
+### One Kernel for One Tier
+
+`compile` and `compile_float` need `isa:`, one of `:sse2`, `:sse41`, `:avx2`, `:avx512` or `:neon`. The method exists only on that architecture, so guard the declaration:
+
+```crystal
+require "SIMD/compiler"
+
+module Example::SingleTier
+  {% if flag?(:aarch64) %}
+    SIMD::Kernel::Compiler.compile :count_newlines, isa: :neon, params: {input: Bytes} do
+      count_match(load(:input) == '\n')
+    end
+  {% elsif flag?(:x86_64) %}
+    SIMD::Kernel::Compiler.compile :count_newlines, isa: :sse2, params: {input: Bytes} do
+      count_match(load(:input) == '\n')
+    end
+  {% end %}
+end
+
+Example::SingleTier.count_newlines("a\nb\nc".to_slice) # => 2
+```
+
+SSE2 and NEON are baseline features. For any other `isa:`, test the matching `SIMD::CPU` predicate before the call.
 
 ## Graph Structure, Parameter Roles & Hard Limits
 
@@ -67,7 +93,7 @@ Direct methods are public by default. Family helpers are private by default. **C
 | Vector register budget              | `16` (`:sse2`/`:sse41`/`:avx2`), `32` (`:avx512`, `:neon`)                                                                                             | `16` (`:sse2`/`:sse41`/`:avx2`), `32` (`:avx512`, `:neon`)        |
 | Hoisted scalars + literals + bounds | `10` (16-reg ISAs) / `24` (`:avx512`, `:neon`), max `4` independent `between` bounds                                                                   | `12` on x86-64 or `20` on NEON, including internal constants |
 | Distinct lookup tables              | Usually `5` `lookup16`/`lookup16_high` tables (see below). Up to `(nregs - 8) // 4` `lookup64` tables without `vbmi: true` (`2` in 16 regs, `6` in 32 regs)              | N/A                                                               |
-| GPR asm operand limit | `15` on x86-64 (`14` on Darwin), `26` on AArch64 | Same as integer graphs |
+| GPR asm operand limit | `15` on x86-64 (`14` on Darwin), `26` on AArch64 | `12` source slices on x86-64 or `20` on NEON, counting all scalar parameters together as one. Then the same operand limit as integer graphs |
 
 The legacy shuffle check counts up to six distinct 16-byte constants. `lookup16` and `lookup16_high` share a nibble mask of sixteen `15` bytes, leaving room for five ordinary tables. A sixth table identical to that mask can pass this check because it reuses the same constant. The graph must still fit the available registers and operands.
 
@@ -422,6 +448,15 @@ The ready-made `SIMD.sum` (`require "SIMD"`) uses the same order for `Float32` a
 
 With `masked_tail: true`, generated AVX-512 float stores that convert to integers, FP16 or BF16, or load a different storage type mask from four remaining elements. Other float stores and float match reductions use scalar remainders by default. Integer packed stores, integer min/max reductions and all interleaved graphs use scalar remainders even with a numeric threshold. A threshold at least as large as the block disables masking.
 
+For integer graphs, `true` picks these smallest masked remainders, in elements:
+
+| Graph | 8-, 16- and 32-bit lanes | 64-bit lanes |
+| --- | --- | --- |
+| Stores | 8 per input slice | 2 per input slice, at most 6 |
+| `first_match`, `count_match`, `any_match`, `all_match` | 6 | 2 |
+| `sum_wrap`, `sum_widen`, `dot_widen` (only after a full block) | 8, or 20 for byte `dot_widen` | 2 |
+| VNNI `dot_widen` | 1 | — |
+
 ## Tier Selection & Dispatch Rules (`compile_family`)
 
 When `backend: SIMD::Backend::Auto` (the default), `compile_family` combines compile-time graph traits (`20-tier-detect.crfrag`) with runtime CPU/size checks (`30-emit-dispatch.crfrag`):
@@ -439,7 +474,7 @@ Let `lane_count = 16 // element_bytes` (`16` for 8-bit, `8` for 16-bit, `4` for 
   - `SSE41`: `_sse41` where the graph emits it, else `_sse2`.
   - `AVX2` prefers `_avx2_vnni` when emitted and supported, then `_avx2`. A graph with `load_fp16` or `store_fp16` falls back to `_scalar` when F16C is unavailable.
   - `AVX512` prefers `_avx512_vnni`, then `_avx512_ext`, then `_avx512` and finally `_avx2`, subject to emission and feature checks. Both AVX backends fall back to `_scalar` for fused graphs without `CPU.fma?`.
-  - `NEON` and `SVE` prefer the graph's DotProd or I8MM variant when supported, then `_neon`.
+  - `NEON` and `SVE` prefer the graph's BF16, DotProd or I8MM variant when supported, then `_neon`.
 
 The checked dispatcher enforces the requirements below. `Auto` also applies size policies. For runtime tracing, `SIMD_TRACE_DISPATCH=1` reports the selected entry after the kernel returns. An `sse2` entry can wrap the scalar projection.
 
@@ -450,7 +485,7 @@ The checked dispatcher enforces the requirements below. `Auto` also applies size
 | `_sse41` | 2 | graphs meeting the SSE4.1 emission rule in section 2 | SSE2, SSSE3, SSE4.1 (`CPU.sse41?`) |
 | `_avx2` | 3 | every graph on x86-64 | AVX2 plus `CPU.fma?` for `mul_add_float`, `mul_sub_float` or `neg_mul_add_float`, and `CPU.f16c_avx2?` for `load_fp16` or `store_fp16` |
 | `_avx2_vnni` | 3 | `UInt8` or `Int8` `dot_widen` with `vnni: true` and an emitted `_avx512` helper | AVX-VNNI (`CPU.avx_vnni?`) |
-| `_avx512` | 4 | integer graphs except those whose interleaving stores all have two or four planes (R68). Float graphs with one store or a `sum_float`, `dot_float`, `any_match`, `first_match` or `all_match` terminal, except those that use `div_float`, `sqrt_float` or `rsqrt_float` | AVX-512 F/BW/DQ/VL (`CPU.avx512?`). Add POPCNT (`CPU.popcnt?`) for a `count_match` graph, whose terminal uses `popcntq`. Add FMA (`CPU.fma?`) for a graph with a fused multiply-add (`mul_add_float`, `mul_sub_float`, `neg_mul_add_float`) |
+| `_avx512` | 4 | integer graphs except those whose interleaving stores all have two or four planes. Float graphs with one store or a `sum_float`, `dot_float`, `any_match`, `first_match` or `all_match` terminal, except those that use `div_float`, `sqrt_float` or `rsqrt_float` | AVX-512 F/BW/DQ/VL (`CPU.avx512?`). Add POPCNT (`CPU.popcnt?`) for a `count_match` graph, whose terminal uses `popcntq`. Add FMA (`CPU.fma?`) for a graph with a fused multiply-add (`mul_add_float`, `mul_sub_float`, `neg_mul_add_float`) |
 | `_avx512_ext` | 4 | integer graphs that emit `_avx512` and use `lookup64`, a popcount, `tzcnt`, `lzcnt` or a 16-bit rotate | `_avx512`'s, and each extension the graph uses: VBMI (`lookup64`), BITALG/VPOPCNTDQ (popcount, `tzcnt`, 8- and 16-bit `lzcnt`), CD (32- and 64-bit `lzcnt`), VBMI2 (16-bit rotates) |
 | `_avx512_vnni` | 4 | `UInt8` or `Int8` `dot_widen` with `vnni: true` and an emitted `_avx512` helper | AVX512-VNNI (`CPU.avx512_vnni?`) |
 | `_neon` | 1 | every graph on AArch64 | NEON |
@@ -475,7 +510,7 @@ The checked dispatcher enforces the requirements below. `Auto` also applies size
 - **AVX-512 eligibility**:
   - **Integer graphs** emit `_avx512` unless they use `store_lanes` and all such stores have two or four planes. For four-plane stores from plain sources, `Auto` drops from AVX2 to SSE2/SSE4.1 once `n > SIMD::CPU.l1d_bytes // bytes_per_element`.
   - **Float graphs** emit `_avx512` for stores, `sum_float`, `dot_float` and early-exit matches (`any_match`/`first_match`/`all_match`), unless the graph uses `div_float`, `sqrt_float` or `rsqrt_float`. Those operations and float `count_match` cap x86-64 family dispatch at AVX2.
-  - **Cache bounds** apply to `Auto` after eligibility and size checks. Stores normally use AVX-512 only while `n <= SIMD::CPU.l1d_bytes // bytes_per_element`. `sum_float` uses `8192 // bytes_per_element` instead. Count the bytes of all slice parameters per logical element, including interleaved planes. Other eligible store-free reductions have no cache ceiling. The same applies to `store_packed`, float `store_sat` and `lookup64`. Integer `count_match` additionally requires `CPU.popcnt?`.
+  - **Cache bounds** apply to `Auto` after eligibility and size checks. Stores normally use AVX-512 only while `n <= SIMD::CPU.l1d_bytes // bytes_per_element`. `sum_float` uses `8192 // bytes_per_element` instead. Count the bytes of all slice parameters per logical element, including interleaved planes. Other eligible store-free reductions have no cache ceiling. The same applies to `store_packed`, float `store_sat` and `lookup64`. Integer `count_match` additionally requires `CPU.popcnt?`. A family that emits VNNI kernels also has no cache ceiling, even when it stores and even when it falls back to ordinary AVX-512.
   - **Short inputs** can reach AVX-512 before the usual AVX2 threshold under `Auto`. Integer matches without stores use the `masked_tail` minimum (`6` elements by default, `2` for 64-bit lanes). `false` disables this early route. See the sparse exception below. Eligible float sums and dots enter from `1` element and float stores converting to integers from `4`, subject to the separate FMA rule below.
 - **AVX-512 extensions** — Where the dispatcher would select `_avx512`, it prefers `_avx512_ext` if all extension checks in the kernel table pass. These are `CPU.avx512_vbmi?`, `CPU.avx512_popcnt?`, `CPU.avx512_cd?` and `CPU.avx512_vbmi2?` for the respective operation groups.
 - **Byte reductions** without stores take an SSE2/SSE4.1 detour in the `Auto` AVX2 branch below `64` elements for `dot_widen` and below `128` for `sum_wrap`, `sum_widen`, `min_reduce` and `max_reduce`.
@@ -506,6 +541,9 @@ The checked dispatcher enforces the requirements below. `Auto` also applies size
 | `SIMD float kernel: add_wrap is not a Float32 graph operation`                                                                            | Used an integer operation inside a `Float32`/`Float64` graph.                                                                                                                                      | Use the float counterpart (`add_float`, `min_float`, etc.) or switch `element_type:` to an integer type.                                             |
 | `SIMD kernel: unsupported register pressure: ...` / `no free SIMD register` / `no N consecutive free SIMD registers`                      | Graph live values + hoisted constants + scratch exceed the ISA's 16 (SSE/AVX2) or 32 (AVX-512/NEON) registers (no spill path), or NEON cannot find `k` consecutive free registers inside one bank. | Reduce live intermediates, reuse variables, limit distinct `lookup64` tables (or use `vbmi: true` on `:avx512`), or split the graph into two passes. |
 | `SIMD kernel: N pointer/counter operands (...) exceed the 15 general registers available: split the graph`                                | Too many slice sources, destinations, lookup tables, and counters for x86-64's 15 allocatable GPRs (14 on macOS, whose ABI keeps `rbp` as the frame pointer; 26 on AArch64).                                                                                | Reduce simultaneous `src_*`/`dst_*` slices or split into smaller kernels.                                                                            |
+| `SIMD float kernel: ... a graph reads at most 12 source slices` (`20` on NEON) | Too many slice inputs in a float graph. All scalar parameters together count as one. | Split the kernel, or compute part of it in a first pass. |
+| `SIMD family: input declaration required` | The first input slice is not named `input`. | Rename it, and name further inputs `src_<name>`. |
+| `SIMD kernel: ... if and ?: cannot choose per lane` | A Crystal ternary or `if` inside the block. | Use `choose(mask, yes, no)`. |
 | `SIMD kernel: UInt16 SSE2 :minmax lowering unsupported` (or `UInt32 SSE2`, `UInt64`, or signed `:minmax`)                                 | The selected type and tier reject `:minmax`. The SSE2 check also covers `:sse41` and the x86-64 family scalar projection.                                                                                                                 | Use the default `range_lowering: :saturating` (supported on all types and ISAs).                                                                     |
 | `SIMD kernel: lookup16 requires pshufb: compile it for :sse41, :avx2 or :avx512` (also `lookup64`, `load_lane`, 3-plane `store_lanes`)    | Compiled a `pshufb`-dependent op directly with `isa: :sse2`.                                                                                                                                       | Compile with `:sse41`, `:avx2`, `:avx512`, or `:neon` — or use `compile_family`, which routes `_sse2` to `_scalar` automatically.                    |
 | `SIMD float kernel: mul_add_float needs FMA ...` / `floor_float needs SSE4.1 roundps ...`                                                 | Compiled FMA or float rounding directly with `isa: :sse2` (or `:sse41` for FMA).                                                                                                                   | Use `:avx2`/`:avx512`/`:neon` (or `:sse41`+ for rounding), or use `compile_family`.                                                                  |

@@ -722,7 +722,7 @@ module SIMD::CPU
 
   # :nodoc: Elementwise variant with its own Auto policy. Inline it because
   # the out-of-line call cost 3-4% below 256 bytes on CI's runners
-  # (docs/BENCHMARKS.md). The byte threshold divides exactly by each lane
+  # (docs/history/BENCHMARKS.md). The byte threshold divides exactly by each lane
   # width, so callers compare element counts without multiplying the length.
   @[AlwaysInline]
   def self.resolve_wide_inline(requested : SIMD::Backend, length : Int32, minimum : Int32, wide_min : Int32) : SIMD::Backend

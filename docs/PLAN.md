@@ -1,43 +1,79 @@
-# SIMD engineering decisions
+# Engineering decisions
 
-Use these decisions for tier layout, dispatch and tracing. D1–D3 here
-refer to the x86 rollout. For current work see the [implementation handoff](TRIAGE.md#work-queue)
-and capability designs,
-which number the matrix fixes separately.
+Decisions that still hold, with the reason for each. Source comments cite them as
+"docs/PLAN.md D4" and so on, so the D numbers stay fixed. Current work is in
+[TRIAGE.md](TRIAGE.md) and possible work in [CAPABILITY-PLAN.md](CAPABILITY-PLAN.md),
+whose own D1 to D3 are separate.
 
 ## Byte comparison
 
-**Keep the two searches, current wrapper, NEON loop and thresholds.**
-Callers needing both bounds can stop when `first_mismatch` returns `nil`.
-Otherwise they call `last_mismatch`. Each call validates its inputs and
-reports its own selection when tracing is on. The joint prototype
-did not justify a combined operation or another dispatch policy.
+**Keep `first_mismatch` and `last_mismatch` as two calls.** A caller that wants both
+ends calls the first, stops on `nil`, then calls the second. A
+combined operation showed no
+general gain. Reopen it only if it beats the pair on ordinary inputs and leaves equal
+inputs and interior differences no slower.
 
-On the M5 Pro, moving tracing to a separate return path reduced register
-saves and sped up standalone hits. The caller that searched forward first
-slowed down on some rotating inputs at both tested code positions. A
-guard recovered most of the cost of crossing a page but left regressions
-where neither reverse load crossed one. The two-word candidate
-also lost on short equal inputs and just beyond the first two words.
+**Keep the NEON loop in `last_mismatch`.** Faster versions of its first load lost
+elsewhere, and moving tracing out
+of the wrapper slowed some callers
+that had searched forward first. The last idea, candidate R, was closed untimed. A
+new attempt needs the acceptance checks
+and more than two code positions, because unchanged code moved by up to 7% between
+two. This covers `last_mismatch` only. `first_mismatch` was rewritten on 24 December
+2026 to match hand-written C.
 
-The matched links and traces
-show that spreading the pairs across page offsets removed the observed
-conditional slowdown without changing which search instructions ran.
-Keep both layouts. Time `last_mismatch` alone and after a forward hit.
-Verify code addresses and report each caller separately. See the
-[access constraints](MISMATCH-BOUNDS.md) and experiment plan.
+The contract of `last_mismatch`, which any new kernel must keep:
+
+- It returns the greatest byte offset that differs, counted from the start, or `nil`.
+- Errors come in this order, before tracing or reading: unsupported backend, negative
+  length, unequal lengths.
+- It emits its trace event before it reads either input, so an exception from a trace
+  sink means that nothing was searched.
+- It never reads outside either slice. Identical, overlapping and read-only inputs are
+  all allowed.
+
+The [archived notes](history/MISMATCH-BOUNDS.md) explain which loads cross a page.
 
 ## AVX2 addition
 
-**Complete.** Keep the handwritten `UInt8` and `Float32` kernels and the
-existing dispatch thresholds. The [native comparison](BENCHMARKS.md#avx2-addition-through-the-public-api)
-found that replacing either body with a Crystal loop slowed short public
-calls on the tested AMD EPYC 7763 runners. See the [work queue](TRIAGE.md)
-for current priorities.
+**Keep the handwritten `UInt8` and `Float32` kernels.** Replacing either body with a
+Crystal loop slowed short public calls
+on AMD EPYC 7763 runners.
+
+## Elementwise kernels
+
+These rules cover the same-width operations in
+[API §4](API.md#element-wise-arithmetic--bitwise-logic) and `xor!`. The
+[inventory](../tools/elementwise/inventory.cr) lists every signature.
+
+- **AVX-512 needs AVX2, BMI2 and POPCNT as well.** Without BMI2 or POPCNT an explicit
+  `AVX512` request runs AVX2. `Auto` also needs 256 bytes and either AVX-VNNI or
+  AVX512-FP16, which leaves out Ice Lake, where AVX2 was faster.
+- **Any alignment.** A typed slice can start at an odd address. Access single values
+  through [`SIMD::Unaligned`](../src/SIMD/runtime/unaligned.cr).
+- **Load before storing.** Each step loads all of its operands before it writes, so an
+  exact alias works. Checked Scalar checks lengths and writability before its first
+  store, and `clamp` checks every bound before it writes.
+- **Mask inactive lanes in arithmetic as well as in memory.** An unmasked AVX-512
+  divide in a tail raises an invalid-operation flag from 0/0.
+- **Pin x86 kernels to the `x86-64` CPU** and enable the features they need. Keep the
+  full vector clobbers, because `vzeroupper` changes registers that the kernel never
+  names.
+- **Build cost.** The median build time and size of a change must stay within 10% of
+  each baseline. [`tools/elementwise/budget.py`](../tools/elementwise/budget.py)
+  measures it on macOS ARM64.
+
+## Held and deferred
+
+| Item | State |
+| --- | --- |
+| Inline NEON 32-bit multiply for 1 to 3 elements (ADV-1) | **Held.** It slowed every such case on both ARM64 hosts. Those lengths stay on checked Scalar. [Details](reviews/elementwise-followups/README.md) |
+| Saving fewer registers in Win64 AVX kernels (IA1.6) | **Held.** The trial brought back the unwinding failure fixed in `f014a04`. [Details](reviews/elementwise-followups/README.md) |
+| Integer stores from float graphs under a directed rounding mode | **Deferred.** They follow the default rounding mode. [Design](history/COMPILER-AND-DISPATCH-FIXES.md#3-integer-stores-under-directed-rounding) |
 
 ## Tier layout and dispatch decisions
 
-The rollout finished at `6e3c766`. The [completion report](reports/2026-12-x86-tiers.md)
+The x86 rollout, in two phases called A and B, finished at `6e3c766`. The [completion report](reports/2026-12-x86-tiers.md)
 links the full plan and records the checks that ran. These identifiers remain
 in source comments and tests. The [API](API.md#backend-tiers--the-explicit-backend-rule)
 defines the public contract.
@@ -83,8 +119,8 @@ handwritten kernel, helper and tail.
 Only `Auto` applies dispatch heuristics, including length windows, cache
 limits and preferences for narrower kernels. Explicit requests retain all
 safety checks. Phase B step 2 preserved and tested each existing Auto route.
-Under form 13, an internal choice such as I8MM versus widening stays active
-when every alternative respects the ceiling.
+A choice inside a kernel, such as I8MM against widening for a short row, stays
+active for explicit requests too when every alternative respects the ceiling.
 
 ### D5. Independent oracle
 
@@ -132,7 +168,7 @@ mask count when it selects zero elements.
 
 When tracing byte comparisons, emit the event before the selected search
 reads the inputs. Moving the event to a separate return path can change the
-registers saved when tracing is off. [Measure the effect](MISMATCH-BOUNDS.md#the-public-wrapper-and-its-caller)
+registers saved when tracing is off. [Measure the effect](history/MISMATCH-BOUNDS.md#the-public-wrapper-and-its-caller)
 for each operation and caller before changing other trace sites.
 
 ### D9–D11. Rollout and evidence
@@ -149,6 +185,6 @@ for each operation and caller before changing other trace sites.
 On AArch64, NEON is tier 1, including optional SME kernels. SVE is tier 2
 and uses vector-length-agnostic kernels. SVE2 requires its own feature check.
 `Auto` selects SVE `exp_f32` from 16 elements and SVE2 `MATCH` within the
-measured byte-search windows. See the [exponential](BENCHMARKS.md#sve-exp_f32-and-softmax-on-cis-neoverse-runners-s1)
-and [search](BENCHMARKS.md#sve2-match-byte-set-search-on-cis-neoverse-runners-b15)
+measured byte-search windows. See the exponential
+and search
 measurements, including the effects on callers.

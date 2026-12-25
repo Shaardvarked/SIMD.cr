@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure the macOS ARM64 build budgets in docs/ELEMENTWISE-PLAN.md.
+"""Measure the macOS ARM64 build budgets in docs/PLAN.md.
 
 Example with a candidate checkout and two baseline revisions
     python3 -I tools/elementwise/budget.py /tmp/builds --candidate . --base 835faa5

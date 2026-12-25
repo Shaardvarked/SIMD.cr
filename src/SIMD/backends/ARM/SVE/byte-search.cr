@@ -22,7 +22,7 @@
 # every length from 1 byte to 64 KiB; through the public API an out-of-line
 # call loses to NEON's inlined loop over one to four vectors, so `Auto` takes
 # it only where it measured faster (`SVE2_FEW_LOW` and its neighbours in
-# `operations/byte-search.cr`, `docs/BENCHMARKS.md`).
+# `operations/byte-search.cr`, `docs/history/BENCHMARKS.md`).
 #
 # Registers: z0-z4 and p0-p7, caller-saved for a function without SVE
 # arguments (the low 64 bits of v8-v15 are never touched).

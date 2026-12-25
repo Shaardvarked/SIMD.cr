@@ -34,6 +34,6 @@ module SIMD::X86::Distances
   # Float32, 0.99-1.34x for AVX2+FMA Float64 and 0.97-1.39x for AVX2 without
   # FMA, and on the noisier Coffee Lake runners 0.75-2.82x; below 128 they
   # lost up to 33%. AVX-512's kernels keep their loops: twelve or 24
-  # accumulators read 0.82-1.31x there (`docs/BENCHMARKS.md`).
+  # accumulators read 0.82-1.31x there (`docs/history/BENCHMARKS.md`).
   private COSINE_WIDE_MIN = 128
 end

@@ -1,4 +1,4 @@
-# Spike (docs/TRIAGE.md P2-B2): one SME `fmopa` f32 gemm kernel, measured against the
+# Spike: one SME `fmopa` f32 gemm kernel, measured against the
 # library's NEON gemm (`SIMD::Algebra::Linear.gemm_f32`, `Auto`) and `Scalar`.
 #
 # Not part of the library. It needs a CPU with FEAT_SME and, like the library

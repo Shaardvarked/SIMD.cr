@@ -1,6 +1,6 @@
 # Elementwise baseline checks for the execution plan
 
-**2026-12-12** · [Execution plan](../ELEMENTWISE-EXECUTION.md) ·
+**2026-12-12** · [Execution plan](../history/ELEMENTWISE-EXECUTION.md) ·
 `6c19427e5876ed7c00a54367d3919d7b0e4eb896` ·
 `src` tree `f7367ac585d1dd18fea575c76c3c04b2da09ab55`
 
@@ -10,7 +10,7 @@ Both compilers emitted a stack adjustment or pop followed by
 `vzeroupper` and `retq` in every wide function inspected. Each matched
 one unwind entry by symbol. These counts cover functions with at least
 one matching return. The scan cannot establish whether Windows recovers
-the caller at each instruction. [Step 1](../ELEMENTWISE-EXECUTION.md#1-establish-windows-unwind-correctness)
+the caller at each instruction. [Step 1](../history/ELEMENTWISE-EXECUTION.md#1-establish-windows-unwind-correctness)
 requires per-exit analysis and native Windows testing.
 
 | Probe | Crystal 1.22.2 / LLVM 15.0.7 | Crystal 1.22.1 / LLVM 23.1.4 |

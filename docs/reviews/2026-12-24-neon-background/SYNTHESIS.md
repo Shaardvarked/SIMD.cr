@@ -44,7 +44,7 @@ The original synthesis gives 80% for Fable's resampling. In the saved rows 240 o
 
 ## Decision for SIMD.cr
 
-The investigation is closed. [Candidate R is not pursued](../../CAPABILITY-PLAN.md#candidate-r-not-pursued). Its pilot ran one warmed build per process, so the [two-file correction](EXECUTION.md) does not address that pilot's miss. No repeat pilot or candidate timing is planned. The [performance limits](../../CAPABILITY-PLAN.md#evaluating-a-new-reverse-search), dispatch and v2 estimates stand.
+The investigation is closed. Candidate R is not pursued. Its pilot ran one warmed build per process, so the [two-file correction](EXECUTION.md) does not address that pilot's miss. No repeat pilot or candidate timing is planned. The performance limits, dispatch and v2 estimates stand.
 
 ## Source record
 
@@ -60,4 +60,4 @@ The original `SYNTHESIS.md` and its linked audits are in the local sibling archi
 
 The three v2 scripts reproduced the supplied text byte for byte on the closed `records.csv`. The independent replay matched the 97,536 exported rows to 124,416 loader receipts including traces, recomputed timing from the stored duration bits and counted the saved Opus and Fable simulation outcomes. Reproduction commands and the linked original reports are in `SIMD.cr-archive/2026-12-24-neon-priming.VpaG9k0w/README.md`. The [closed v2 record](../2026-12-24-neon-displacement/V2.md) retains all 48 rounds, including void cells.
 
-The separate `shift44.py` replay matched its saved output byte for byte. The [R decision](../../CAPABILITY-PLAN.md#candidate-r-not-pursued) uses the pilot that ran one build per process. The closure checks and the original document versions for the earlier source hashes are in `SIMD.cr-archive/2026-12-24-neon-r-closure.WA5SBZ9D/README.md`.
+The separate `shift44.py` replay matched its saved output byte for byte. The R decision uses the pilot that ran one build per process. The closure checks and the original document versions for the earlier source hashes are in `SIMD.cr-archive/2026-12-24-neon-r-closure.WA5SBZ9D/README.md`.

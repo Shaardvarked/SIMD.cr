@@ -44,7 +44,7 @@ module SIMD::Algebra::Linear
   private TIER_AVX512_FMA = 4
   # :nodoc:
   private TIER_NEON = 5
-  # NEON's tier with SME for gemm (docs/PLAN.md D4, docs/TRIAGE.md P2-B2).
+  # NEON's tier with SME for gemm (docs/PLAN.md D4).
   # :nodoc:
   private TIER_NEON_SME = 6
 
@@ -53,7 +53,7 @@ module SIMD::Algebra::Linear
   # where its own one-row kernels keep one accumulator. On CI's runners they
   # ran 1.00-2.11x as fast at 128 columns, 1.14-4.48x from 256 to 4,096,
   # 1.00-3.29x from 16 Ki to 64 Ki and 0.95-1.87x from 256 Ki; below 64 some
-  # read 0.6-0.95 (`docs/BENCHMARKS.md`).
+  # read 0.6-0.95 (`docs/history/BENCHMARKS.md`).
   private GEMV_X86_DOT_MIN = 128
 
   # Selects the initial kernel set by CPU features and tier ceiling (docs/PLAN.md D4).
@@ -1017,7 +1017,7 @@ module SIMD::Algebra::Linear
   end
 
   # Whether `Auto` runs gemm on SME, from the shape: measured on the Apple
-  # M5 Pro against NEON's kernels, in alternating runs (docs/BENCHMARKS.md).
+  # M5 Pro against NEON's kernels, in alternating runs (docs/history/BENCHMARKS.md).
   # An f32 panel is 16 rows by 64 columns, and SME runs it 5-8x as fast as
   # NEON when full: it wins from 8 rows with 32 columns and n * k of 1,024,
   # from 3 rows with 64 columns, 16 steps of k and n * k of 2,048, and with
@@ -1120,7 +1120,7 @@ module SIMD::Algebra::Linear
 
   # gemm packs a panel's full B tiles when B's row stride is a multiple of
   # 4 KiB, where a tile's rows fall in the same few L1 sets, and at least
-  # this many rows reuse the packed copy (docs/BENCHMARKS.md).
+  # this many rows reuse the packed copy (docs/history/BENCHMARKS.md).
   private GEMM_PACK_MIN_M = 64
 
   # ---------------------------------------------------------------------------

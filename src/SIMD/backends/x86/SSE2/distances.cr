@@ -7,7 +7,7 @@
 # input a step into four accumulators, add them into two, and finish with
 # the two-accumulator loop, where each add waits for the one before it into
 # the same register. Below 1 KiB the four measured up to 18% slower on CI's
-# runners (docs/BENCHMARKS.md, "x86-64 float dot and L2: more accumulators").
+# runners (docs/history/BENCHMARKS.md, "x86-64 float dot and L2: more accumulators").
 module SIMD::X86::Distances
   @[TargetFeature("+popcnt")]
   def self.popcnt64_hw(x : UInt64) : UInt64

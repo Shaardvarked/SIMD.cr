@@ -1,5 +1,7 @@
 # Byte mismatch bounds and NEON reverse search
 
+> **Archived on 24 December 2026. This page is a record, not current advice.** The decision and the contract are in [PLAN.md](../PLAN.md#byte-comparison). They cover `last_mismatch`. The NEON `first_mismatch` was rewritten afterwards, so measurements here of a forward search followed by a reverse one describe the older forward kernel.
+
 **Decision · 2026-12-23 · `05a022f`.** Keep `first_mismatch` and
 `last_mismatch`, the current wrapper, NEON loop and `Auto` thresholds.
 Close the `SIMD.mismatch_bounds` proposal. Leave consumer code unchanged.
@@ -45,9 +47,9 @@ checks on ordinary placements while protecting equal and interior scans.
 
 ## Contract that stays in force
 
-The [public method](../src/SIMD/operations/byte-search.cr) validates the
+The [public method](../../src/SIMD/operations/byte-search.cr) validates the
 inputs, selects a backend and reports that selection when tracing is on.
-The [NEON helper](../src/SIMD/backends/ARM/NEON/byte-search.cr)
+The [NEON helper](../../src/SIMD/backends/ARM/NEON/byte-search.cr)
 loads the bytes and converts the last differing lane to an index. Test
 wrapper and kernel changes separately. A wrapper edit can affect every
 target even if the NEON instructions stay identical.
@@ -56,10 +58,10 @@ target even if the NEON instructions stay identical.
   zero-based byte offset from the **start**, or `nil` for equality, including
   empty inputs. Strings delegate through `to_slice`. For `"xéy"` and
   `"xèy"` the answer is 2, inside the UTF-8 character.
-- Preserve [error precedence](../src/SIMD/runtime/CPU.cr). An unsupported
+- Preserve [error precedence](../../src/SIMD/runtime/CPU.cr). An unsupported
   explicit backend, negative left length and unequal byte lengths raise
   `ArgumentError` in that order, before tracing or reading either input.
-- Each valid traced reverse call emits one [selection event](PLAN.md#d8-dispatch-trace)
+- Each valid traced reverse call emits one [selection event](../PLAN.md#d8-dispatch-trace)
   for `SIMD.last_mismatch` with the original length and request, `ran`
   naming the selected kernel and `done = nil`. Scalar instructions
   inside NEON add no event.
@@ -149,14 +151,14 @@ and 133–196 on the respective starting pages. The reverse search reads
 
 The conditional caller
 had the same 144-instruction listing after normalizing addresses. Its
-[modeled input loads](reviews/2026-12-22-neon-wrapper/paired.csv) matched
+[modeled input loads](../reviews/2026-12-22-neon-wrapper/paired.csv) matched
 across the baseline, `leaf` and `cut`. The model executed 131 instructions
 for the baseline caller and searches and 111 for `leaf`. On hardware
 `leaf` took 1.381 times as long as the baseline in the conditional test
 and 0.410 times as long in the separate reverse-only test. Each ratio
 uses its own baseline. Subtracting times across studies cannot isolate
 the cost of the forward search. On equality the caller skips reverse
-search entirely. LLDB traces
+search entirely. [LLDB traces](../reviews/2026-12-23-neon-paths/README.md#executed-instructions)
 confirmed the 131 and 111 counts for depth-three hits on both shared
 and spread offsets. Only the wrapper changed its instruction count.
 
@@ -168,13 +170,13 @@ and spread offsets. Only the wrapper changed its instruction count.
   Moving only the right end by 32 bytes within the same line also roughly
   halved the baseline time in that experiment. Keep concentrated and
   spread layouts. Measure their frequency separately in real workloads.
-- **Code.** Of [14 placements](reviews/2026-12-22-neon-wrapper/placement/comparisons.csv)
+- **Code.** Of [14 placements](../reviews/2026-12-22-neon-wrapper/placement/comparisons.csv)
   of one object, four put the 44-byte inlined loop across a 4 KiB
   boundary. All four were slower on 256 equal bytes than the other ten.
   The OS page size was 16 KiB. Relinking also moved surrounding code.
   A duplicate at the same address measures noise and cannot test placement.
 
-The matched builds held
+The [matched builds](../reviews/2026-12-23-neon-paths/README.md) held
 all 417 common function addresses fixed at each of four placements.
 The conditional caller lost at shared offsets and gained at spread
 offsets in all four comparisons. Redirecting one load destination in
@@ -183,18 +185,18 @@ counts alone cannot predict the timing here. Cache conflicts remain
 a hypothesis. Code padding, address-based dispatch and a wider loop
 for long equal scans would each need separate evidence.
 
-The [M5 Pro counter study](reviews/2026-12-23-neon-registers/README.md)
+The [M5 Pro counter study](../reviews/2026-12-23-neon-registers/README.md)
 separated two costs. Moving a final load across a page increased cross-page
 events with few L1 misses. At shared offsets inside the page, the slower
 wrapper had fewer estimated L1 misses per search. The samples were
 incomplete. They leave miss latency and overlap unresolved.
 
-In the [input layout tests](reviews/2026-12-23-neon-registers/README.md#which-line-positions-matter),
+In the [input layout tests](../reviews/2026-12-23-neon-registers/README.md#which-line-positions-matter),
 separating the line positions of the first and last reads helped both
 builds. Moving the right input eight lines away as well still left
 `leaf` using about 18% more cycles at both code positions.
 
-With [16 rotating pairs](reviews/2026-12-23-neon-registers/README.md#how-many-offsets-changed-the-result)
+With [16 rotating pairs](../reviews/2026-12-23-neon-registers/README.md#how-many-offsets-changed-the-result)
 of fixed length, four distinct offsets per stream gave opposite rankings.
 `leaf` used 22–24% more cycles after a forward hit and 17–20% fewer
 when searching backward alone. With eight offsets both callers favored
@@ -202,7 +204,7 @@ when searching backward alone. With eight offsets both callers favored
 number of distinct offsets depends on other calls, so the length and
 addresses of one call cannot distinguish these workloads.
 
-The [nested-call test](reviews/2026-12-23-neon-registers/README.md#no-search-no-input-buffers)
+The [nested-call test](../reviews/2026-12-23-neon-registers/README.md#no-search-no-input-buffers)
 reproduced the synthetic register effect without input buffers. `leaf`
 has no corresponding inner save of `x25`. These counts do not change
 the timing decision.
@@ -263,7 +265,7 @@ scalar path below 16 bytes. It inlines the NEON helper into the dispatcher.
 For `n >= 16` on little-endian Arm64 it checks the alignment of both
 exclusive ends. No page size or caller hint is required.
 
-1. **Both ends divisible by eight.** Compare `[n−8, n)` as one word
+1. **Both ends divisible by eight.** Compare `n−8, n)` as one word
    per input. On equality compare `[n−16, n−8)` the same way. Neither
    word can cross a page whose size is divisible by eight. With ends
    at +8 the page boundary falls exactly between the words.
@@ -287,6 +289,6 @@ Extending the word scan delayed some regressions until deeper hits.
 Waiting for four equal bytes before checking the page avoided a real
 split but slowed ordinary unaligned misses. For another design, explain
 how the continuation avoids duplicate reads or extra setup. Apply the
-per-case checks
+[per-case checks
 to short calls, equal suffixes and both sides of each change in load
 width. A split-load gain cannot offset a regression elsewhere.
