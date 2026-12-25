@@ -105,6 +105,12 @@ module SIMD
 
   # Requires equal-length slices. Does not mutate either input.
   def self.first_mismatch(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Int32?
+    {% if flag?(:aarch64) %}
+      # `Auto`'s usual choice, tested first with one load.
+      if backend.auto? && left.size >= 16 && left.size == right.size && CPU.untraced_neon?
+        return ARM::NEON.first_mismatch(left, right)
+      end
+    {% end %}
     # Length and backend checks here, as before; the selection follows the trace.
     CPU.resolve(backend, left.size, 16)
     raise ArgumentError.new("length mismatch") unless left.size == right.size
@@ -172,6 +178,12 @@ module SIMD
   # Length mismatch is false, unlike first_mismatch which requires equal sizes.
   # Validate explicit ISA selections even for unequal lengths.
   def self.equal_bytes?(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Bool
+    {% if flag?(:aarch64) %}
+      # As `first_mismatch`, without working out where the difference is.
+      if backend.auto? && left.size >= 16 && left.size == right.size && CPU.untraced_neon?
+        return ARM::NEON.equal_bytes?(left, right)
+      end
+    {% end %}
     CPU.validate!(backend)
     raise ArgumentError.new("SIMD length must be non-negative (got #{left.size})") if left.size < 0
     raise ArgumentError.new("SIMD length must be non-negative (got #{right.size})") if right.size < 0
@@ -431,10 +443,9 @@ module SIMD
 
     bitmap = StaticArray(UInt64, 4).new(0_u64)
     uniq = StaticArray(UInt8, 16).new(0_u8)
-    lo = StaticArray(UInt8, 16).new(0_u8)
-    hi = StaticArray(UInt8, 16).new(0_u8)
+    tables = StaticArray(UInt8, 32).new(0_u8)
     count = Byte::Set.build_bitmap(needles, bitmap.to_unsafe, uniq.to_unsafe)
-    find_any_of_built(haystack, count, uniq.to_unsafe, bitmap.to_unsafe, lo.to_unsafe, hi.to_unsafe, needles, backend)
+    find_any_of_built(haystack, count, uniq.to_unsafe, bitmap.to_unsafe, tables.to_unsafe, tables.to_unsafe + 16, count <= 8, backend, needles)
   end
 
   # Finds the earliest byte in `haystack` that is in `set`. Returns `nil` when
@@ -445,9 +456,9 @@ module SIMD
     {% if flag?(:aarch64) %}
       # `Auto`'s usual NEON search, tested first and small enough to inline.
       # Every other case takes the full dispatcher.
-      if backend.auto? && neon_without_sve2? && !CPU.trace?
+      if backend.auto? && CPU.untraced_neon_without_sve2?
         if haystack.size >= 16
-          return ARM::NEON.find_any_in_set(haystack, set) if nibble_set?(haystack.size, set.size)
+          return ARM::NEON.find_in_exact_tables(haystack, set.lo_ptr) if haystack.size <= set.exact_limit
         elsif haystack.size > 0
           return ARM::NEON.find_any_bitmap_short(haystack, set.bitmap_ptr)
         end
@@ -456,48 +467,28 @@ module SIMD
     {% else %}
       CPU.resolve(backend, haystack.size, 16)
       return nil if haystack.empty? || set.empty?
-      find_any_of_built(haystack, set.size, set.uniq_ptr, set.bitmap_ptr, set.lo_ptr, set.hi_ptr, nil, backend)
+      find_any_of_built(haystack, set.size, set.uniq_ptr, set.bitmap_ptr, set.lo_ptr, set.hi_ptr, set.exact?, backend)
     {% end %}
   end
-
-  {% if flag?(:aarch64) %}
-    @[AlwaysInline]
-    private def self.neon_without_sve2? : Bool
-      CPU::FEATURES & (CPU::Feature::NEON | CPU::Feature::SVE2) == CPU::Feature::NEON
-    end
-
-    # :nodoc: Whether `Auto` on NEON searches `n >= 16` bytes for a prepared
-    # set of `count` with the nibble tables. One or two members in over 128
-    # bytes are faster with `find_byte` and `find_any2`.
-    @[AlwaysInline]
-    private def self.nibble_set?(n : Int32, count : Int32) : Bool
-      1 <= count <= 255 && (count >= 3 || n <= 128)
-    end
-  {% end %}
-
-  {% if flag?(:aarch64) %}
-    # :nodoc: Out of line to keep the kernels out of the dispatcher below.
-    @[NoInline]
-    private def self.trace_neon_set_search(haystack : Bytes, set : Byte::Set) : Int32?
-      CPU.trace_dispatch("SIMD.find_any_of", haystack.size, Backend::Auto, "neon")
-      return ARM::NEON.find_any_bitmap_short(haystack, set.bitmap_ptr) if haystack.size < 16
-      ARM::NEON.find_any_in_set(haystack, set)
-    end
-  {% end %}
 
   # :nodoc: The full dispatcher for a prepared set. Inlined into the method
   # above, it made callers spill registers around the usual search.
   @[NoInline]
   private def self.find_any_of_set(haystack : Bytes, set : Byte::Set, backend : Backend) : Int32?
-    CPU.resolve(backend, haystack.size, 16)
-    return nil if haystack.empty? || set.empty?
     {% if flag?(:aarch64) %}
-      # Tracing skips the searches above, so report and run them here.
-      if CPU.trace? && backend.auto? && neon_without_sve2? && (haystack.size < 16 || nibble_set?(haystack.size, set.size))
-        return trace_neon_set_search(haystack, set)
+      # `Auto`'s searches above, for a set whose tables are not exact and while
+      # tracing. One or two members in over 128 bytes go on to `find_byte` and
+      # `find_any2`.
+      if backend.auto? && haystack.size > 0 && 0 < set.size < 256 && CPU::FEATURES.neon? && !CPU.sve2? &&
+         (haystack.size < 16 || !set.exact? || haystack.size <= set.exact_limit)
+        CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, "neon") if CPU.trace?
+        return ARM::NEON.find_any_nibble_verified(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr) unless set.exact?
+        return ARM::NEON.find_any_nibble_exact(haystack, set.lo_ptr, set.bitmap_ptr)
       end
     {% end %}
-    find_any_of_built(haystack, set.size, set.uniq_ptr, set.bitmap_ptr, set.lo_ptr, set.hi_ptr, nil, backend)
+    CPU.resolve(backend, haystack.size, 16)
+    return nil if haystack.empty? || set.empty?
+    find_any_of_built(haystack, set.size, set.uniq_ptr, set.bitmap_ptr, set.lo_ptr, set.hi_ptr, set.exact?, backend)
   end
 
   # Finds the earliest byte in `haystack`'s raw UTF-8 bytes (`String#to_slice`)
@@ -509,11 +500,13 @@ module SIMD
 
   # :nodoc: find_any_of's selection for `count` distinct needles, with
   # `bitmap` and the first 16 of them (`uniq`) built by
-  # `Byte::Set.build_bitmap`. For 5 to 255 distinct bytes, build the nibble
-  # tables from `needles` unless SVE2 handles the search or `needles` is
-  # `nil` (a prepared set supplies the tables).
+  # `Byte::Set.build_bitmap`. A prepared set also supplies its nibble tables,
+  # `lo` with `hi` right after it. Without one, `needles` fills the zeroed
+  # tables for 5 to 255 distinct bytes, unless SVE2 handles the search.
+  # `exact` is whether the tables are, so that a match needs no check.
   private def self.find_any_of_built(haystack : Bytes, count : Int32, uniq : Pointer(UInt8), bitmap : Pointer(UInt64),
-                                     lo : Pointer(UInt8), hi : Pointer(UInt8), needles : Bytes?, backend : Backend) : Int32?
+                                     lo : Pointer(UInt8), hi : Pointer(UInt8), exact : Bool, backend : Backend,
+                                     needles : Bytes? = nil) : Int32?
     return find_byte(haystack, uniq[0], backend: backend) if count == 1
     return find_any2(haystack, uniq[0], uniq[1], backend: backend) if count == 2
     return find_any3(haystack, uniq[0], uniq[1], uniq[2], backend: backend) if count == 3
@@ -542,7 +535,7 @@ module SIMD
       ssse3 = ssse3_rung?(selected, backend)
     {% end %}
     Byte::Set.build_nibbles(count, uniq, needles, lo, hi) if needles
-    if count <= 8
+    if exact
       case selected
       when .avx2?
         {% if flag?(:x86_64) %}
@@ -558,7 +551,7 @@ module SIMD
         {% end %}
       when .neon?
         {% if flag?(:aarch64) %}
-          ARM::NEON.find_any_nibble_exact(haystack, lo, hi, bitmap)
+          ARM::NEON.find_any_nibble_exact(haystack, lo, bitmap)
         {% else %}
           Scalar.find_any_of_bitmap(haystack, bitmap)
         {% end %}

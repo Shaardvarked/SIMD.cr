@@ -1449,6 +1449,8 @@ end
 private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
   bytes = byte_search_rungs(16)
   scans = byte_search_rungs(16, avx512: SIMD::AVX512_SCAN_MIN)
+  # NEON's kernel also covers inputs under 16 bytes.
+  find_byte = {{ flag?(:aarch64) }} ? byte_search_rungs(1) : scans
   ssse3 = {"ssse3", -> { SIMD::CPU.ssse3? }}
   nibble = byte_search_rungs(16, sse2: false, tier2: ssse3)
   # Auto's SVE2 windows (docs/API.md section 3): two to four needles from 6
@@ -1458,7 +1460,7 @@ private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
   any4 = byte_search_rungs(16, sve2: {6, 56})
   match_nibble = byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {4, 4})
   rows = [
-    byte_search_row("SIMD.find_byte", scans) { |n, backend| SIMD.find_byte(TRACK1_BYTES[0, n], 0x00_u8, backend: backend); nil },
+    byte_search_row("SIMD.find_byte", find_byte) { |n, backend| SIMD.find_byte(TRACK1_BYTES[0, n], 0x00_u8, backend: backend); nil },
     byte_search_row("SIMD.count_byte", scans) { |n, backend| SIMD.count_byte(TRACK1_BYTES[0, n], 0x30_u8, backend: backend); nil },
     byte_search_row("SIMD.first_non_ascii", scans) { |n, backend| SIMD.first_non_ascii(Bytes.new(n, 0x41_u8), backend: backend); nil },
     byte_search_row("SIMD.find_any2", any2) { |n, backend| SIMD.find_any2(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, backend: backend); nil },

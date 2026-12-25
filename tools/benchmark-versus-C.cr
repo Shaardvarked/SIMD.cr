@@ -22,11 +22,34 @@ end
 
 # A case counts as slower when SIMD.cr takes over 10% longer and over 0.2 ns
 # more. Unchanged code moves by about that much between builds.
-SLOWER_RATIO = 1.10
-SLOWER_NS    =  0.2
+SLOWER_RATIO  = 1.10
+SLOWER_NS     =  0.2
+SLOWER_CYCLES =  0.8
 
 # Marks the cases that time a plain Crystal loop, which are not counted.
 PLAIN_LOOP = "(plain loop)"
+
+# With CYCLES=1, on macOS: medians of cycles and instructions per call instead,
+# for each kind of core.
+if ARGV[0]? == "summary" && ENV["CYCLES"]?
+  samples = Hash({String, String}, Array(Array(Float64))).new { |hash, key| hash[key] = [] of Array(Float64) }
+  ARGV[1..].each do |path|
+    File.each_line(path) do |line|
+      name, core, *counts = line.split('\t')
+      samples[{name, core}] << counts.map(&.to_f)
+    end
+  end
+  puts "%-38s %-5s %17s %17s" % {"cycles (instructions) per call", "cores", "C", "SIMD.cr"}
+  samples.keys.map(&.[0]).uniq!.each do |name|
+    {"fast", "slow"}.each do |core|
+      next unless counts = samples[{name, core}]?
+      c, c_run, simd, simd_run = (0..3).map { |i| counts.map(&.[i]).sort![counts.size // 2] }
+      behind = !name.ends_with?(PLAIN_LOOP) && simd > SLOWER_RATIO * c && simd - c > SLOWER_CYCLES
+      puts "%-38s %-5s %8.1f (%6.0f) %8.1f (%6.0f)%s" % {name, core, c, c_run, simd, simd_run, behind ? "  slower" : ""}
+    end
+  end
+  exit
+end
 
 if ARGV[0]? == "summary"
   runs = Hash(String, Array({Float64, Float64})).new { |hash, key| hash[key] = [] of {Float64, Float64} }
@@ -166,8 +189,20 @@ SAMPLES = 25
 def compare(name : String, calls : Int32, c : Int32 -> Int64, simd : Int32 -> Int64) : Nil
   raise "#{name}: C and SIMD.cr disagree" unless c.call(1) == simd.call(1)
   repeats = 1
-  while (time = elapsed { c.call(repeats) }) < 25_000 && repeats < 1 << 24
+  # The fastest of three, as an interrupted call would look long enough and
+  # leave samples too short for the clock.
+  while (time = Array.new(3) { elapsed { c.call(repeats) } }.min) < 25_000 && repeats < 1 << 24
     repeats = {repeats * 2, (repeats * 25_000 / {time, 100.0}.max).to_i + 1}.min
+  end
+  per = repeats.to_f * calls
+  if ENV["CYCLES"]?
+    SAMPLES.times do
+      c_cycles, c_instructions, c_core = counted { c.call(repeats) }
+      cycles, instructions, core = counted { simd.call(repeats) }
+      next if core.nil? || core != c_core
+      puts "#{name}\t#{core}\t#{c_cycles / per}\t#{c_instructions / per}\t#{cycles / per}\t#{instructions / per}"
+    end
+    return
   end
   direct = [] of Float64
   library = [] of Float64
@@ -175,7 +210,6 @@ def compare(name : String, calls : Int32, c : Int32 -> Int64, simd : Int32 -> In
     direct << elapsed { c.call(repeats) }
     library << elapsed { simd.call(repeats) }
   end
-  per = repeats.to_f * calls
   puts "#{name}\t#{direct.sort![SAMPLES // 2] / per}\t#{library.sort![SAMPLES // 2] / per}"
 end
 
@@ -183,6 +217,31 @@ def elapsed(&) : Float64
   start = Time.instant
   yield
   (Time.instant - start).total_nanoseconds
+end
+
+{% if flag?(:darwin) && flag?(:aarch64) %}
+  lib Counters
+    fun proc_pid_rusage(pid : Int32, flavor : Int32, buffer : UInt64*) : Int32
+  end
+{% end %}
+
+# The cycles and instructions the block took, and which kind of core ran it, or
+# `nil` if macOS moved it from one to the other. The kernel counts both for
+# every process, so this needs no special rights.
+def counted(&) : {Float64, Float64, String?}
+  {% if flag?(:darwin) && flag?(:aarch64) %}
+    # Fields of `struct rusage_info_v6` by position, in 8-byte words.
+    before = StaticArray(UInt64, 64).new(0_u64)
+    after = before
+    Counters.proc_pid_rusage(Process.pid.to_i32, 6, before)
+    yield
+    Counters.proc_pid_rusage(Process.pid.to_i32, 6, after)
+    instructions, cycles, fast_instructions = {31, 32, 40}.map { |field| (after[field] - before[field]).to_f }
+    core = fast_instructions == 0 ? "slow" : (fast_instructions > 0.98 * instructions ? "fast" : nil)
+    {cycles, instructions, core}
+  {% else %}
+    raise "CYCLES=1 needs macOS on Apple silicon"
+  {% end %}
 end
 
 random = Random.new(7)

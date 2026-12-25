@@ -813,6 +813,20 @@ module SIMD::CPU
   # SIMD_TRACE_DISPATCH=1 installs a sink that prints each event on STDERR.
   @@dispatch_sink : Dispatch::Sink? = ENV["SIMD_TRACE_DISPATCH"]? == "1" ? ->(event : Dispatch::Event) { STDERR.puts(SIMD::CPU.format_event(event)) } : nil
 
+  # :nodoc: Whether NEON is enabled and no sink is installed. A short search
+  # tests this one value instead of the feature set and the sink, which would
+  # take seven instructions instead of two (docs/WHY-IT-MATCHES-C.md).
+  class_getter? untraced_neon : Bool = FEATURES.neon? && @@dispatch_sink.nil?
+
+  # :nodoc: As `untraced_neon?`, on a CPU without SVE2.
+  class_getter? untraced_neon_without_sve2 : Bool = @@untraced_neon && !sve2?
+
+  private def self.dispatch_sink=(sink : Dispatch::Sink?) : Nil
+    @@dispatch_sink = sink
+    @@untraced_neon = FEATURES.neon? && sink.nil?
+    @@untraced_neon_without_sve2 = @@untraced_neon && !sve2?
+  end
+
   # True while a sink is installed (`SIMD_TRACE_DISPATCH=1`, or inside
   # `capture_dispatch`). A selection point checks it before reporting, so
   # tracing off costs a class-variable load and a nil check.
@@ -834,11 +848,11 @@ module SIMD::CPU
   def self.capture_dispatch(& : ->) : Array(Dispatch::Event)
     events = [] of Dispatch::Event
     previous = @@dispatch_sink
-    @@dispatch_sink = ->(event : Dispatch::Event) { events << event; nil }
+    self.dispatch_sink = ->(event : Dispatch::Event) { events << event; nil }
     begin
       yield
     ensure
-      @@dispatch_sink = previous
+      self.dispatch_sink = previous
     end
     events
   end

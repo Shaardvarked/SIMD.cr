@@ -167,108 +167,165 @@ module SIMD::ARM::NEON
     end
   end
 
+  # :nodoc: The offset of the first matching byte in `input`, which has at
+  # least 16, or `nil`. Every search for the first byte of a kind is this
+  # macro with its own `classify`: instructions that turn the bytes in the
+  # register written `@` into all ones or all zeros per lane (any nonzero value
+  # is enough from `cmtst`), using v0 to v7 as `setup` left them. `setup` reads
+  # `values` as `$7` and up.
+  #
+  # 16 to 32 bytes are the first vector and the last (label 1), each with its
+  # own test. Longer inputs take 64 bytes per step (label 6): two pairs of
+  # vectors, or-ed and folded by `umaxp` into one word to test. For 33 to 63
+  # bytes the second pair ends at the input's end instead of following the
+  # first, and so does the last step of a longer input if over 32 bytes are
+  # left; 32 or fewer go through label 1. Vectors that overlap only read again
+  # what held no match. Label 9 finds the vector with the match in a step.
+  #
+  # The layout follows from counting instructions: Apple's slower cores run
+  # these loops at about six per cycle whatever they are, so a search of 16 to
+  # 64 bytes costs what its bookkeeping costs (docs/WHY-IT-MATCHES-C.md).
+  private macro first_match(input, setup, classify, values, clobbers)
+    %ptr = {{input}}.to_unsafe
+    %last = ({{input}}.size - WIDTH).to_i64
+    %offset = 0_i64
+    %bits = 0_u64
+    %front = 0_u64
+    %back = 0_u64
+    %limit = 0_i64
+    # Locals, as an `asm` operand that calls a getter gets the wrong address.
+    {% for value, k in values %} %value{k} = {{value}}
+    {% end %}
+    {% c16, c17, c18, c19 = [16, 17, 18, 19].map { |r| classify.gsub(/@/, "v#{r}.16b") } %}
+    asm("{{setup.id}}
+         cmp $6, #16
+         b.hi 5f
+         mov $0, #0
+         1:
+         ldr q16, [$5, $0]
+         {{c16.id}}
+         shrn v16.8b, v16.8h, #4
+         fmov $1, d16
+         cbnz $1, 2f
+         cmp $0, $6
+         b.hs 4f
+         mov $0, $6
+         b 1b
+         5:
+         mov $2, $5
+         subs $4, $6, #48
+         csel $3, $4, xzr, lt
+         add $3, $5, $3
+         add $4, $5, $4
+         6:
+         ldp q16, q17, [$2]
+         ldp q18, q19, [$3, #32]
+         {{c16.id}}
+         {{c17.id}}
+         {{c18.id}}
+         {{c19.id}}
+         orr v20.16b, v16.16b, v17.16b
+         orr v21.16b, v18.16b, v19.16b
+         orr v20.16b, v20.16b, v21.16b
+         umaxp v20.16b, v20.16b, v20.16b
+         fmov $1, d20
+         cbnz $1, 9f
+         add $2, $2, #64
+         mov $3, $2
+         subs $0, $4, $2
+         b.ge 6b
+         cmn $0, #64
+         b.le 4f
+         mov $3, $4
+         cmn $0, #32
+         csel $2, $2, $4, le
+         b.gt 6b
+         sub $0, $2, $5
+         cmp $0, $6
+         csel $0, $6, $0, hi
+         b 1b
+         9:
+         sub $0, $2, $5
+         shrn v16.8b, v16.8h, #4
+         fmov $1, d16
+         cbnz $1, 2f
+         add $0, $0, #16
+         shrn v17.8b, v17.8h, #4
+         fmov $1, d17
+         cbnz $1, 2f
+         sub $0, $3, $5
+         add $0, $0, #32
+         shrn v18.8b, v18.8h, #4
+         fmov $1, d18
+         cbnz $1, 2f
+         add $0, $0, #16
+         shrn v19.8b, v19.8h, #4
+         fmov $1, d19
+         2:
+         rbit $4, $1
+         clz $4, $4
+         add $0, $0, $4, lsr #2
+         4:"
+            : "=&r"(%offset), "=&r"(%bits), "=&r"(%front), "=&r"(%back), "=&r"(%limit)
+            : "r"(%ptr), "r"(%last){% for value, k in values %}, "r"(%value{k}){% end %}
+            : {{clobbers.splat}}, "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
+            : "volatile")
+    %bits == 0_u64 ? nil : found(%offset)
+  end
+
+  # :nodoc: As `first_match`, for `input` of 4 to 15 bytes; expands to nothing
+  # for fewer. A load from each end fills one vector, v0, and where the two
+  # overlap the lower lane of a byte comes first. `setup` reads `values` as `$3`
+  # and up.
+  private macro return_short_match(input, setup, classify, values, clobbers)
+    {% for load in [{8, "d", "$0"}, {4, "s", "${0:w}"}] %}
+      {% bytes, r, word = load[0], load[1].id, load[2].id %}
+      if {{input}}.size >= {{bytes}}
+        %bits = 0_u64
+        # Locals for the operands, as in `first_match`.
+        %front = {{input}}.to_unsafe
+        %back = %front + ({{input}}.size &- {{bytes}})
+        {% for value, k in values %} %value{k} = {{value}}
+        {% end %}
+        asm("ldr {{r}}0, [$1]
+             ldr {{r}}16, [$2]
+             {{setup.id}}
+             mov v0.{{r}}[1], v16.{{r}}[0]
+             {{classify.id}}
+             shrn v0.8b, v0.8h, #4
+             fmov {{word}}, {{r}}0"
+                : "=r"(%bits)
+                : "r"(%front), "r"(%back){% for value, k in values %}, "r"(%value{k}){% end %}
+                : "v0", {{clobbers.splat}}, "v16", "memory"
+                : "volatile")
+        return nil if %bits == 0_u64
+        %lane = %bits.trailing_zeros_count.to_i32! >> 2
+        return %lane < {{bytes}} ? %lane : %lane &+ {{input}}.size &- {{bytes * 2}}
+      end
+    {% end %}
+  end
+
+  # The offset of a match. LLVM can't work out an `asm` result before the test
+  # that leads to it, so the caller branches on whether there was a match.
+  # Without this it selects between the offset and `nil`, about ten
+  # instructions more for a search that finds nothing.
+  @[AlwaysInline]
+  private def self.found(offset : Int64) : Int32
+    asm("" : "=r"(offset) : "0"(offset))
+    offset.to_i32!
+  end
+
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
-    ptr = input.to_unsafe
     value = needle.to_u32
     if input.size >= WIDTH
-      last = (input.size - WIDTH).to_i64
-      match_offset = -1_i64
-      bits = 0_u64
-      # Compress 16 byte-comparison masks into 4-bit nibbles via shrn, then
-      # extract the earliest matching lane directly with rbit + clz + lsr #2.
-      # From 64 bytes the 64-byte step (label 8) runs: four vectors, their
-      # compares or-ed and folded by `umaxp` into one word to test, a match
-      # then located vector by vector. It returns to the 16-byte loop for the
-      # last 16 to 63 bytes, overlapping bytes already searched, or to the
-      # not-found exit when it consumed the whole input. It sits after that
-      # exit. The first vector is tested before anything else, so the 64-byte
-      # step adds no instructions for a 16-byte input; from 64 bytes the step
-      # starts at 0 and tests those 16 bytes again. The other NEON find
-      # kernels (here and in NEON/byte-search.cr) share the layout;
-      # `first_mismatch`, `find_any2`/`3`/`4` and the nibble-LUT kernel test
-      # `last >= 48` before the first vector instead, which measured as fast.
-      tmp = 0_i64
-      asm("dup v1.16b, ${5:w}
-           mov $0, #0
-           ldr q0, [$3]
-           cmeq v0.16b, v0.16b, v1.16b
-           shrn v0.8b, v0.8h, #4
-           fmov $1, d0
-           cbnz $1, 2f
-           cbz $4, 3f
-           cmp $4, #48
-           b.ge 8f
-           mov $0, #16
-           cmp $0, $4
-           csel $0, $4, $0, hi
-           1:
-           ldr q0, [$3, $0]
-           cmeq v0.16b, v0.16b, v1.16b
-           shrn v0.8b, v0.8h, #4
-           fmov $1, d0
-           cbnz $1, 2f
-           cmp $0, $4
-           b.hs 3f
-           add $0, $0, #16
-           cmp $0, $4
-           csel $0, $4, $0, hi
-           b 1b
-           3:
-           mov $0, #-1
-           b 4f
-           8:
-           add $2, $3, $0
-           ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$2]
-           cmeq v16.16b, v16.16b, v1.16b
-           cmeq v17.16b, v17.16b, v1.16b
-           cmeq v18.16b, v18.16b, v1.16b
-           cmeq v19.16b, v19.16b, v1.16b
-           orr v20.16b, v16.16b, v17.16b
-           orr v21.16b, v18.16b, v19.16b
-           orr v20.16b, v20.16b, v21.16b
-           umaxp v20.16b, v20.16b, v20.16b
-           fmov $1, d20
-           cbnz $1, 9f
-           add $0, $0, #64
-           add $2, $0, #48
-           cmp $2, $4
-           b.le 8b
-           add $2, $4, #16
-           cmp $0, $2
-           b.hs 3b
-           cmp $0, $4
-           csel $0, $4, $0, hi
-           b 1b
-           9:
-           shrn v16.8b, v16.8h, #4
-           fmov $1, d16
-           cbnz $1, 2f
-           add $0, $0, #16
-           shrn v17.8b, v17.8h, #4
-           fmov $1, d17
-           cbnz $1, 2f
-           add $0, $0, #16
-           shrn v18.8b, v18.8h, #4
-           fmov $1, d18
-           cbnz $1, 2f
-           add $0, $0, #16
-           shrn v19.8b, v19.8h, #4
-           fmov $1, d19
-           2:
-           rbit $1, $1
-           clz $1, $1
-           add $0, $0, $1, lsr #2
-           4:"
-              : "=&r"(match_offset), "=&r"(bits), "=&r"(tmp)
-              : "r"(ptr), "r"(last), "r"(value)
-              : "v0", "v1", "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
-              : "volatile")
-      return match_offset >= 0 ? match_offset.to_i32 : nil
+      return first_match(input, "dup v1.16b, ${7:w}", "cmeq @, @, v1.16b", [value], ["v1"])
     end
+    return_short_match(input, "dup v1.16b, ${3:w}", "cmeq v0.16b, v0.16b, v1.16b", [value], ["v1"])
+    ptr = input.to_unsafe
     i = 0
     while i < input.size
-      return i if input[i] == needle
-      i += 1
+      return i if ptr[i] == needle
+      i &+= 1
     end
     nil
   end

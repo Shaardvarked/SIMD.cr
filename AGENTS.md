@@ -75,6 +75,7 @@ them all.
 - **Macro parameters are named by role.** `input:` is the first source, `src_<name>:` any
   other, `dst:` or `dst_<name>:` a destination. Any other name is a scalar.
 - **Timing is noisy.** Unchanged code can move by 5% when its address changes. Alternate the
-  two builds, compare medians of at least five runs and time the public call.
+  two builds, compare medians of at least five runs and time the public call. On a Mac,
+  `CYCLES=1 tools/benchmark-versus-C.sh` counts cycles and instructions, which move far less.
 - **File names are case-sensitive on Linux** and not on macOS. `tools/check-docs.py` checks
   the exact case of links.

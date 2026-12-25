@@ -72,6 +72,52 @@ describe SIMD::Byte::Set do
     end
   end
 
+  # Each group of high nibbles with the same low nibbles needs a table bit.
+  it "has exact tables unless its bytes form more than eight groups" do
+    rows = ->(highs : Range(Int32, Int32)) do
+      # High nibble `h` with the low nibbles 0 to `h`, so that all differ.
+      highs.flat_map { |h| (0..h).map { |low| (h << 4 | low).to_u8 } }
+    end
+    sets = {
+      {"A to Z", ('A'..'Z').map(&.ord.to_u8), true},
+      {"letters and digits", (('A'..'Z').to_a + ('a'..'z').to_a + ('0'..'9').to_a).map(&.ord.to_u8), true},
+      {"all bytes from 128", (128..255).map(&.to_u8), true},
+      {"every byte but one", (0..255).map(&.to_u8).reject(0x5a_u8), true},
+      {"every even byte", (0..255).map(&.to_u8).select(&.even?), true},
+      {"eight groups", rows.call(0..7), true},
+      {"eight groups, high half", rows.call(8..15), true},
+      {"nine groups", rows.call(0..8), false},
+      {"sixteen groups", rows.call(0..15), false},
+      {"eight bytes, no two alike", (0..7).map { |i| (i * 0x11).to_u8 }, true},
+      {"no byte", [] of UInt8, false},
+      {"every byte", (0..255).map(&.to_u8), false},
+    }
+    sets.each do |name, members, exact|
+      needles = Bytes.new(members.size) { |i| members[i] }
+      set = SIMD::Byte::Set.new(needles)
+      set.exact?.should eq(exact), name
+      next if set.empty? || set.size == 256
+      256.times do |byte|
+        shares = set.lo_ptr[byte & 15] & set.hi_ptr[byte >> 4] != 0
+        # Tables that are not exact may only let too much through.
+        fail "#{name}: byte #{byte}" if exact ? shares != set.includes?(byte.to_u8) : (set.includes?(byte.to_u8) && !shares)
+      end
+      other = (0..255).find! { |b| !set.includes?(b.to_u8) }.to_u8
+      [1, 7, 15, 16, 17, 32, 33, 48, 63, 64, 65, 96, 97, 128, 129, 200].each do |size|
+        haystack = Bytes.new(size, other)
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+          SIMD.find_any_of(haystack, set, backend: backend).should be_nil
+          size.times do |position|
+            haystack[position] = members[position % members.size]
+            got = SIMD.find_any_of(haystack, set, backend: backend)
+            fail "#{name} size=#{size} position=#{position} backend=#{backend}: got #{got.inspect}" unless got == position
+            haystack[position] = other
+          end
+        end
+      end
+    end
+  end
+
   it "finds a needle at every position of inputs up to 160 bytes" do
     {5, 8, 9, 16, 17, 40}.each do |count|
       needles = needle_bytes(count, 99 + count)

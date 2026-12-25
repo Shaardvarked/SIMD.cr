@@ -267,21 +267,22 @@ module Probe::SVE
     when 3 then SIMD::ARM::NEON.find_any3(hay, needles[0], needles[1], needles[2])
     when 4 then SIMD::ARM::NEON.find_any4(hay, needles[0], needles[1], needles[2], needles[3])
     else
-      lo = StaticArray(UInt8, 16).new(0_u8)
-      hi = StaticArray(UInt8, 16).new(0_u8)
+      tables = StaticArray(UInt8, 32).new(0_u8)
+      lo = tables.to_unsafe
+      hi = lo + 16
       if needles.size <= 8
         needles.each_with_index do |b, k|
           lo[b & 0x0F] |= 1_u8 << k
           hi[b >> 4] |= 1_u8 << k
         end
-        SIMD::ARM::NEON.find_any_nibble_exact(hay, lo, hi, bm)
+        SIMD::ARM::NEON.find_any_nibble_exact(hay, lo, bm.to_unsafe)
       else
         needles.each do |b|
           bit = 1_u8 << ((b >> 4) & 7)
           lo[b & 0x0F] |= bit
           hi[b >> 4] |= bit
         end
-        SIMD::ARM::NEON.find_any_nibble_verified(hay, lo, hi, bm)
+        SIMD::ARM::NEON.find_any_nibble_verified(hay, lo, hi, bm.to_unsafe)
       end
     end
   end

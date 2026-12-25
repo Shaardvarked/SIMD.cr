@@ -185,9 +185,16 @@ module SIMD
     CPU.trace_dispatch(op, n, backend, ran)
   end
 
+  # NEON's `find_byte` reads 4 to 15 bytes as one vector.
+  private FIND_BYTE_MIN = {{ flag?(:aarch64) ? 1 : 16 }}
+
   def self.find_byte(input : Bytes, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32?
-    trace_resolve_wide("SIMD.find_byte", input.size, backend, 16, AVX512_SCAN_MIN) if CPU.trace?
-    selected = CPU.resolve_wide(backend, input.size, 16, AVX512_SCAN_MIN)
+    {% if flag?(:aarch64) %}
+      # `Auto`'s usual choice, tested first with one load.
+      return ARM::NEON.find_byte(input, needle) if backend.auto? && input.size >= FIND_BYTE_MIN && CPU.untraced_neon?
+    {% end %}
+    trace_resolve_wide("SIMD.find_byte", input.size, backend, FIND_BYTE_MIN, AVX512_SCAN_MIN) if CPU.trace?
+    selected = CPU.resolve_wide(backend, input.size, FIND_BYTE_MIN, AVX512_SCAN_MIN)
     case selected
     when .scalar? then Scalar.find_byte(input, needle)
     when .sse2?

@@ -13,6 +13,10 @@
 #   CFLAGS=...   more C compiler flags, such as -DLD1
 #   CALLED=1     keeps SIMD.cr's functions out of the timed loop, as C is
 #   BACKGROUND=1 runs on the slower cores, on macOS
+#   CYCLES=1     cycles and instructions per call instead of times, on both
+#                kinds of core of an Apple chip. Clock speed and other
+#                programs hardly move them, so they show small differences
+#                that times don't.
 #
 # Compare numbers only from one machine and one compiler. A chip with two kinds
 # of core gives two sets of results, and a busy one can move a run between
@@ -38,6 +42,7 @@ SIMD_VERSUS_C_OBJECTS="$out/rows.o $out/search.o" \
 files=()
 for ((run = 1; run <= runs; run++)); do
   ${BACKGROUND:+taskpolicy -c background} "$out/benchmark" > "$out/run.$run"
+  if [[ -n "${CYCLES:-}" ]]; then taskpolicy -c background "$out/benchmark" >> "$out/run.$run"; fi
   files+=("$out/run.$run")
 done
 "$out/benchmark" summary "${files[@]}"

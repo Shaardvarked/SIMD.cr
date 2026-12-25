@@ -3,45 +3,53 @@
 module SIMD::ARM::NEON
   # 16-byte nibble-bitset LUTs for ASCII byte classes. hi_lut[8..15] == 0x00
   # ensures non-ASCII bytes (>= 0x80) never match.
-  private WHITESPACE_HI_LUT = StaticArray[
+  private WHITESPACE_TABLES = StaticArray[
+    2_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
+    0_u8, 1_u8, 1_u8, 1_u8, 1_u8, 1_u8, 0_u8, 0_u8,
     1_u8, 0_u8, 2_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
     0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
   ]
-  private WHITESPACE_LO_LUT = StaticArray[
-    2_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
-    0_u8, 1_u8, 1_u8, 1_u8, 1_u8, 1_u8, 0_u8, 0_u8,
-  ]
 
-  private HEX_HI_LUT = StaticArray[
+  private HEX_TABLES = StaticArray[
+    1_u8, 3_u8, 3_u8, 3_u8, 3_u8, 3_u8, 3_u8, 1_u8,
+    1_u8, 1_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
     0_u8, 0_u8, 0_u8, 1_u8, 2_u8, 0_u8, 2_u8, 0_u8,
     0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
   ]
-  private HEX_LO_LUT = StaticArray[
-    1_u8, 3_u8, 3_u8, 3_u8, 3_u8, 3_u8, 3_u8, 1_u8,
-    1_u8, 1_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
-  ]
 
-  private ID_START_HI_LUT = StaticArray[
+  private ID_START_TABLES = StaticArray[
+    2_u8, 3_u8, 3_u8, 3_u8, 3_u8, 3_u8, 3_u8, 3_u8,
+    3_u8, 3_u8, 3_u8, 1_u8, 1_u8, 1_u8, 1_u8, 5_u8,
     0_u8, 0_u8, 0_u8, 0_u8, 1_u8, 6_u8, 1_u8, 2_u8,
     0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
   ]
-  private ID_START_LO_LUT = StaticArray[
-    2_u8, 3_u8, 3_u8, 3_u8, 3_u8, 3_u8, 3_u8, 3_u8,
-    3_u8, 3_u8, 3_u8, 1_u8, 1_u8, 1_u8, 1_u8, 5_u8,
-  ]
 
-  private ID_CONT_HI_LUT = StaticArray[
-    0_u8, 0_u8, 0_u8, 8_u8, 1_u8, 6_u8, 1_u8, 2_u8,
-    0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
-  ]
-  private ID_CONT_LO_LUT = StaticArray[
+  private ID_CONT_TABLES = StaticArray[
     10_u8, 11_u8, 11_u8, 11_u8, 11_u8, 11_u8, 11_u8, 11_u8,
     11_u8, 11_u8, 3_u8, 1_u8, 1_u8, 1_u8, 1_u8, 5_u8,
+    0_u8, 0_u8, 0_u8, 8_u8, 1_u8, 6_u8, 1_u8, 2_u8,
+    0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
   ]
 
   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
     return Scalar.first_mismatch(left, right) if left.size < WIDTH
 
+    offset, bits = first_difference(left, right)
+    bits == 0_u64 ? nil : found(offset &+ (bits.trailing_zeros_count >> 2))
+  end
+
+  # Slices of equal size.
+  def self.equal_bytes?(left : Bytes, right : Bytes) : Bool
+    return Scalar.first_mismatch(left, right).nil? if left.size < WIDTH
+
+    first_difference(left, right)[1] == 0_u64
+  end
+
+  # The offset of the first of two slices' vectors that differ, with a nibble
+  # set in the second result per differing lane; zero there if all are equal.
+  # The slices have the same size, at least 16 bytes.
+  @[AlwaysInline]
+  private def self.first_difference(left : Bytes, right : Bytes) : {Int64, UInt64}
     a = left.to_unsafe
     b = right.to_unsafe
     last = (left.size - WIDTH).to_i64
@@ -77,10 +85,6 @@ module SIMD::ARM::NEON
          umaxp v20.16b, v20.16b, v20.16b
          fmov $1, d20" %}
     asm("mov $0, #0
-         cmp $6, #112
-         b.ge 10f
-         cmp $6, #48
-         b.ge 6f
          cmp $6, #16
          b.hi 5f
          7:
@@ -100,31 +104,8 @@ module SIMD::ARM::NEON
          fmov $1, d17
          b 2f
          5:
-         ldp q16, q17, [$4]
-         ldp q24, q25, [$5]
-         {{merge2.id}}
-         cbnz $1, 12f
-         sub $0, $6, #16
-         b 7b
-         6:
-         add $2, $4, $0
-         add $3, $5, $0
-         ldp q16, q17, [$2]
-         ldp q18, q19, [$2, #32]
-         ldp q24, q25, [$3]
-         ldp q26, q27, [$3, #32]
-         {{merge4.id}}
-         cbnz $1, 9f
-         add $0, $0, #64
-         add $2, $6, #16
-         subs $1, $2, $0
-         b.eq 2f
-         cmp $1, #32
-         sub $2, $6, #48
-         csel $0, $0, $2, ls
-         b.hi 6b
-         sub $0, $6, #16
-         b 7b
+         cmp $6, #112
+         b.lt 13f
          10:
          add $2, $4, $0
          add $3, $5, $0
@@ -148,7 +129,35 @@ module SIMD::ARM::NEON
          subs $1, $2, $0
          b.eq 2f
          cmp $1, #64
-         b.hs 6b
+         b.hs 6f
+         cmp $1, #32
+         sub $2, $6, #48
+         csel $0, $0, $2, ls
+         b.hi 6f
+         sub $0, $6, #16
+         b 7b
+         13:
+         cmp $6, #48
+         b.ge 6f
+         ldp q16, q17, [$4]
+         ldp q24, q25, [$5]
+         {{merge2.id}}
+         cbnz $1, 12f
+         sub $0, $6, #16
+         b 7b
+         6:
+         add $2, $4, $0
+         add $3, $5, $0
+         ldp q16, q17, [$2]
+         ldp q18, q19, [$2, #32]
+         ldp q24, q25, [$3]
+         ldp q26, q27, [$3, #32]
+         {{merge4.id}}
+         cbnz $1, 9f
+         add $0, $0, #64
+         add $2, $6, #16
+         subs $1, $2, $0
+         b.eq 2f
          cmp $1, #32
          sub $2, $6, #48
          csel $0, $0, $2, ls
@@ -184,7 +193,7 @@ module SIMD::ARM::NEON
             : "v16", "v17", "v18", "v19", "v20", "v21", "v24", "v25", "v26", "v27", "cc", "memory"
             : "volatile")
     {% end %}
-    bits == 0_u64 ? nil : (offset &+ (bits.trailing_zeros_count >> 2)).to_i32!
+    {offset, bits}
   end
 
   # Scan from the right. Clamp the final block to byte zero. Any overlap
@@ -217,408 +226,59 @@ module SIMD::ARM::NEON
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
     return Scalar.find_any2(input, first, second) if input.size < WIDTH
 
-    ptr = input.to_unsafe
-    last = (input.size - WIDTH).to_i64
-    v1 = first.to_u32
-    v2 = second.to_u32
-    match_offset = -1_i64
-    bits = 0_u64
-    tmp = 0_i64
-    asm("dup v1.16b, ${5:w}
-         dup v2.16b, ${6:w}
-         mov $0, #0
-         cmp $4, #48
-         b.ge 8f
-         1:
-         ldr q0, [$3, $0]
-         cmeq v3.16b, v0.16b, v1.16b
-         cmeq v4.16b, v0.16b, v2.16b
-         orr v0.16b, v3.16b, v4.16b
-         shrn v0.8b, v0.8h, #4
-         fmov $1, d0
-         cbnz $1, 2f
-         cmp $0, $4
-         b.hs 3f
-         add $0, $0, #16
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         b 1b
-         3:
-         mov $0, #-1
-         b 4f
-         8:
-         add $2, $3, $0
-         ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$2]
-         cmeq v3.16b, v16.16b, v1.16b
-         cmeq v4.16b, v16.16b, v2.16b
-         orr v16.16b, v3.16b, v4.16b
-         cmeq v3.16b, v17.16b, v1.16b
-         cmeq v4.16b, v17.16b, v2.16b
-         orr v17.16b, v3.16b, v4.16b
-         cmeq v3.16b, v18.16b, v1.16b
-         cmeq v4.16b, v18.16b, v2.16b
-         orr v18.16b, v3.16b, v4.16b
-         cmeq v3.16b, v19.16b, v1.16b
-         cmeq v4.16b, v19.16b, v2.16b
-         orr v19.16b, v3.16b, v4.16b
-         orr v20.16b, v16.16b, v17.16b
-         orr v21.16b, v18.16b, v19.16b
-         orr v20.16b, v20.16b, v21.16b
-         umaxp v20.16b, v20.16b, v20.16b
-         fmov $1, d20
-         cbnz $1, 9f
-         add $0, $0, #64
-         add $2, $0, #48
-         cmp $2, $4
-         b.le 8b
-         add $2, $4, #16
-         cmp $0, $2
-         b.hs 3b
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         b 1b
-         9:
-         shrn v16.8b, v16.8h, #4
-         fmov $1, d16
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v17.8b, v17.8h, #4
-         fmov $1, d17
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v18.8b, v18.8h, #4
-         fmov $1, d18
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v19.8b, v19.8h, #4
-         fmov $1, d19
-         2:
-         rbit $1, $1
-         clz $1, $1
-         add $0, $0, $1, lsr #2
-         4:"
-            : "=&r"(match_offset), "=&r"(bits), "=&r"(tmp)
-            : "r"(ptr), "r"(last), "r"(v1), "r"(v2)
-            : "v0", "v1", "v2", "v3", "v4", "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
-            : "volatile")
-    match_offset >= 0 ? match_offset.to_i32 : nil
+    first_match(input,
+      "dup v1.16b, ${7:w}
+       dup v2.16b, ${8:w}",
+      "cmeq v0.16b, @, v1.16b
+       cmeq @, @, v2.16b
+       orr @, v0.16b, @",
+      [first.to_u32, second.to_u32], ["v0", "v1", "v2"])
   end
 
   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8) : Int32?
     return Scalar.find_any3(input, first, second, third) if input.size < WIDTH
 
-    ptr = input.to_unsafe
-    last = (input.size - WIDTH).to_i64
-    v1 = first.to_u32
-    v2 = second.to_u32
-    v3 = third.to_u32
-    match_offset = -1_i64
-    bits = 0_u64
-    tmp = 0_i64
-    asm("dup v1.16b, ${5:w}
-         dup v2.16b, ${6:w}
-         dup v3.16b, ${7:w}
-         mov $0, #0
-         cmp $4, #48
-         b.ge 8f
-         1:
-         ldr q0, [$3, $0]
-         cmeq v4.16b, v0.16b, v1.16b
-         cmeq v5.16b, v0.16b, v2.16b
-         cmeq v6.16b, v0.16b, v3.16b
-         orr v4.16b, v4.16b, v5.16b
-         orr v0.16b, v4.16b, v6.16b
-         shrn v0.8b, v0.8h, #4
-         fmov $1, d0
-         cbnz $1, 2f
-         cmp $0, $4
-         b.hs 3f
-         add $0, $0, #16
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         b 1b
-         3:
-         mov $0, #-1
-         b 4f
-         8:
-         add $2, $3, $0
-         ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$2]
-         cmeq v4.16b, v16.16b, v1.16b
-         cmeq v5.16b, v16.16b, v2.16b
-         cmeq v6.16b, v16.16b, v3.16b
-         orr v4.16b, v4.16b, v5.16b
-         orr v16.16b, v4.16b, v6.16b
-         cmeq v4.16b, v17.16b, v1.16b
-         cmeq v5.16b, v17.16b, v2.16b
-         cmeq v6.16b, v17.16b, v3.16b
-         orr v4.16b, v4.16b, v5.16b
-         orr v17.16b, v4.16b, v6.16b
-         cmeq v4.16b, v18.16b, v1.16b
-         cmeq v5.16b, v18.16b, v2.16b
-         cmeq v6.16b, v18.16b, v3.16b
-         orr v4.16b, v4.16b, v5.16b
-         orr v18.16b, v4.16b, v6.16b
-         cmeq v4.16b, v19.16b, v1.16b
-         cmeq v5.16b, v19.16b, v2.16b
-         cmeq v6.16b, v19.16b, v3.16b
-         orr v4.16b, v4.16b, v5.16b
-         orr v19.16b, v4.16b, v6.16b
-         orr v20.16b, v16.16b, v17.16b
-         orr v21.16b, v18.16b, v19.16b
-         orr v20.16b, v20.16b, v21.16b
-         umaxp v20.16b, v20.16b, v20.16b
-         fmov $1, d20
-         cbnz $1, 9f
-         add $0, $0, #64
-         add $2, $0, #48
-         cmp $2, $4
-         b.le 8b
-         add $2, $4, #16
-         cmp $0, $2
-         b.hs 3b
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         b 1b
-         9:
-         shrn v16.8b, v16.8h, #4
-         fmov $1, d16
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v17.8b, v17.8h, #4
-         fmov $1, d17
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v18.8b, v18.8h, #4
-         fmov $1, d18
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v19.8b, v19.8h, #4
-         fmov $1, d19
-         2:
-         rbit $1, $1
-         clz $1, $1
-         add $0, $0, $1, lsr #2
-         4:"
-            : "=&r"(match_offset), "=&r"(bits), "=&r"(tmp)
-            : "r"(ptr), "r"(last), "r"(v1), "r"(v2), "r"(v3)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
-            : "volatile")
-    match_offset >= 0 ? match_offset.to_i32 : nil
+    first_match(input,
+      "dup v1.16b, ${7:w}
+       dup v2.16b, ${8:w}
+       dup v3.16b, ${9:w}",
+      "cmeq v0.16b, @, v1.16b
+       cmeq v4.16b, @, v2.16b
+       cmeq @, @, v3.16b
+       orr v0.16b, v0.16b, v4.16b
+       orr @, v0.16b, @",
+      [first.to_u32, second.to_u32, third.to_u32], ["v0", "v1", "v2", "v3", "v4"])
   end
 
   def self.find_any4(input : Bytes, n0 : UInt8, n1 : UInt8, n2 : UInt8, n3 : UInt8) : Int32?
     return Scalar.find_any4(input, n0, n1, n2, n3) if input.size < WIDTH
 
-    ptr = input.to_unsafe
-    last = (input.size - WIDTH).to_i64
-    v1 = n0.to_u32
-    v2 = n1.to_u32
-    v3 = n2.to_u32
-    v4 = n3.to_u32
-    match_offset = -1_i64
-    bits = 0_u64
-    tmp = 0_i64
-    asm("dup v1.16b, ${5:w}
-         dup v2.16b, ${6:w}
-         dup v3.16b, ${7:w}
-         dup v4.16b, ${8:w}
-         mov $0, #0
-         cmp $4, #48
-         b.ge 8f
-         1:
-         ldr q0, [$3, $0]
-         cmeq v5.16b, v0.16b, v1.16b
-         cmeq v6.16b, v0.16b, v2.16b
-         cmeq v7.16b, v0.16b, v3.16b
-         cmeq v0.16b, v0.16b, v4.16b
-         orr v5.16b, v5.16b, v6.16b
-         orr v7.16b, v7.16b, v0.16b
-         orr v0.16b, v5.16b, v7.16b
-         shrn v0.8b, v0.8h, #4
-         fmov $1, d0
-         cbnz $1, 2f
-         cmp $0, $4
-         b.hs 3f
-         add $0, $0, #16
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         b 1b
-         3:
-         mov $0, #-1
-         b 4f
-         8:
-         add $2, $3, $0
-         ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$2]
-         cmeq v5.16b, v16.16b, v1.16b
-         cmeq v6.16b, v16.16b, v2.16b
-         cmeq v7.16b, v16.16b, v3.16b
-         cmeq v16.16b, v16.16b, v4.16b
-         orr v5.16b, v5.16b, v6.16b
-         orr v7.16b, v7.16b, v16.16b
-         orr v16.16b, v5.16b, v7.16b
-         cmeq v5.16b, v17.16b, v1.16b
-         cmeq v6.16b, v17.16b, v2.16b
-         cmeq v7.16b, v17.16b, v3.16b
-         cmeq v17.16b, v17.16b, v4.16b
-         orr v5.16b, v5.16b, v6.16b
-         orr v7.16b, v7.16b, v17.16b
-         orr v17.16b, v5.16b, v7.16b
-         cmeq v5.16b, v18.16b, v1.16b
-         cmeq v6.16b, v18.16b, v2.16b
-         cmeq v7.16b, v18.16b, v3.16b
-         cmeq v18.16b, v18.16b, v4.16b
-         orr v5.16b, v5.16b, v6.16b
-         orr v7.16b, v7.16b, v18.16b
-         orr v18.16b, v5.16b, v7.16b
-         cmeq v5.16b, v19.16b, v1.16b
-         cmeq v6.16b, v19.16b, v2.16b
-         cmeq v7.16b, v19.16b, v3.16b
-         cmeq v19.16b, v19.16b, v4.16b
-         orr v5.16b, v5.16b, v6.16b
-         orr v7.16b, v7.16b, v19.16b
-         orr v19.16b, v5.16b, v7.16b
-         orr v20.16b, v16.16b, v17.16b
-         orr v21.16b, v18.16b, v19.16b
-         orr v20.16b, v20.16b, v21.16b
-         umaxp v20.16b, v20.16b, v20.16b
-         fmov $1, d20
-         cbnz $1, 9f
-         add $0, $0, #64
-         add $2, $0, #48
-         cmp $2, $4
-         b.le 8b
-         add $2, $4, #16
-         cmp $0, $2
-         b.hs 3b
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         b 1b
-         9:
-         shrn v16.8b, v16.8h, #4
-         fmov $1, d16
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v17.8b, v17.8h, #4
-         fmov $1, d17
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v18.8b, v18.8h, #4
-         fmov $1, d18
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v19.8b, v19.8h, #4
-         fmov $1, d19
-         2:
-         rbit $1, $1
-         clz $1, $1
-         add $0, $0, $1, lsr #2
-         4:"
-            : "=&r"(match_offset), "=&r"(bits), "=&r"(tmp)
-            : "r"(ptr), "r"(last), "r"(v1), "r"(v2), "r"(v3), "r"(v4)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
-            : "volatile")
-    match_offset >= 0 ? match_offset.to_i32 : nil
+    first_match(input,
+      "dup v1.16b, ${7:w}
+       dup v2.16b, ${8:w}
+       dup v3.16b, ${9:w}
+       dup v4.16b, ${10:w}",
+      "cmeq v0.16b, @, v1.16b
+       cmeq v5.16b, @, v2.16b
+       cmeq v6.16b, @, v3.16b
+       cmeq @, @, v4.16b
+       orr v0.16b, v0.16b, v5.16b
+       orr v6.16b, v6.16b, @
+       orr @, v0.16b, v6.16b",
+      [n0.to_u32, n1.to_u32, n2.to_u32, n3.to_u32], ["v0", "v1", "v2", "v3", "v4", "v5", "v6"])
   end
 
   def self.find_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32?
     return Scalar.find_byte_range(input, low, high) if input.size < WIDTH
 
-    ptr = input.to_unsafe
-    last = (input.size - WIDTH).to_i64
-    lo = low.to_u32
-    hi = high.to_u32
-    match_offset = -1_i64
-    bits = 0_u64
-    tmp = 0_i64
-    asm("dup v1.16b, ${5:w}
-         dup v2.16b, ${6:w}
-         mov $0, #0
-         ldr q0, [$3]
-         cmhs v3.16b, v0.16b, v1.16b
-         cmhs v4.16b, v2.16b, v0.16b
-         and v0.16b, v3.16b, v4.16b
-         shrn v0.8b, v0.8h, #4
-         fmov $1, d0
-         cbnz $1, 2f
-         cbz $4, 3f
-         cmp $4, #48
-         b.ge 8f
-         mov $0, #16
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         1:
-         ldr q0, [$3, $0]
-         cmhs v3.16b, v0.16b, v1.16b
-         cmhs v4.16b, v2.16b, v0.16b
-         and v0.16b, v3.16b, v4.16b
-         shrn v0.8b, v0.8h, #4
-         fmov $1, d0
-         cbnz $1, 2f
-         cmp $0, $4
-         b.hs 3f
-         add $0, $0, #16
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         b 1b
-         3:
-         mov $0, #-1
-         b 4f
-         8:
-         add $2, $3, $0
-         ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$2]
-         cmhs v3.16b, v16.16b, v1.16b
-         cmhs v4.16b, v2.16b, v16.16b
-         and v16.16b, v3.16b, v4.16b
-         cmhs v3.16b, v17.16b, v1.16b
-         cmhs v4.16b, v2.16b, v17.16b
-         and v17.16b, v3.16b, v4.16b
-         cmhs v3.16b, v18.16b, v1.16b
-         cmhs v4.16b, v2.16b, v18.16b
-         and v18.16b, v3.16b, v4.16b
-         cmhs v3.16b, v19.16b, v1.16b
-         cmhs v4.16b, v2.16b, v19.16b
-         and v19.16b, v3.16b, v4.16b
-         orr v20.16b, v16.16b, v17.16b
-         orr v21.16b, v18.16b, v19.16b
-         orr v20.16b, v20.16b, v21.16b
-         umaxp v20.16b, v20.16b, v20.16b
-         fmov $1, d20
-         cbnz $1, 9f
-         add $0, $0, #64
-         add $2, $0, #48
-         cmp $2, $4
-         b.le 8b
-         add $2, $4, #16
-         cmp $0, $2
-         b.hs 3b
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         b 1b
-         9:
-         shrn v16.8b, v16.8h, #4
-         fmov $1, d16
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v17.8b, v17.8h, #4
-         fmov $1, d17
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v18.8b, v18.8h, #4
-         fmov $1, d18
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v19.8b, v19.8h, #4
-         fmov $1, d19
-         2:
-         rbit $1, $1
-         clz $1, $1
-         add $0, $0, $1, lsr #2
-         4:"
-            : "=&r"(match_offset), "=&r"(bits), "=&r"(tmp)
-            : "r"(ptr), "r"(last), "r"(lo), "r"(hi)
-            : "v0", "v1", "v2", "v3", "v4", "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
-            : "volatile")
-    match_offset >= 0 ? match_offset.to_i32 : nil
+    # `x - low <= high - low`, unsigned: the dispatcher rejects `low > high`,
+    # so `high - low` does not wrap.
+    first_match(input,
+      "dup v1.16b, ${7:w}
+       dup v2.16b, ${8:w}",
+      "sub @, @, v1.16b
+       cmhs @, v2.16b, @",
+      [low.to_u32, (high &- low).to_u32], ["v1", "v2"])
   end
 
   def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32
@@ -716,36 +376,19 @@ module SIMD::ARM::NEON
   # `c & 7`, which is exact for every set.
   @[AlwaysInline]
   def self.find_any_bitmap_short(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+    return_short_match(input,
+      "ldp q1, q2, [$3]
+       movi v3.16b, #7
+       movi v4.16b, #1",
+      "and v3.16b, v0.16b, v3.16b
+       ushr v0.16b, v0.16b, #3
+       ushl v3.16b, v4.16b, v3.16b
+       tbl v0.16b, {v1.16b, v2.16b}, v0.16b
+       cmtst v0.16b, v0.16b, v3.16b",
+      [bitmap], ["v1", "v2", "v3", "v4"])
     ptr = input.to_unsafe
-    size = input.size
-    {% for load in [{8, "d", "$0"}, {4, "s", "${0:w}"}] %}
-      {% bytes, r, word = load[0], load[1].id, load[2].id %}
-      if size >= {{bytes}}
-        hits = 0_u64
-        asm("ldr {{r}}0, [$1]
-             ldr {{r}}5, [$2]
-             ldp q1, q2, [$3]
-             mov v0.{{r}}[1], v5.{{r}}[0]
-             movi v3.16b, #7
-             movi v4.16b, #1
-             and v3.16b, v0.16b, v3.16b
-             ushr v0.16b, v0.16b, #3
-             ushl v3.16b, v4.16b, v3.16b
-             tbl v0.16b, {v1.16b, v2.16b}, v0.16b
-             cmtst v0.16b, v0.16b, v3.16b
-             shrn v0.8b, v0.8h, #4
-             fmov {{word}}, {{r}}0"
-                : "=r"(hits)
-                : "r"(ptr), "r"(ptr + (size &- {{bytes}})), "r"(bitmap)
-                : "v0", "v1", "v2", "v3", "v4", "v5", "memory"
-                : "volatile")
-        return nil if hits == 0_u64
-        lane = hits.trailing_zeros_count.to_i32! >> 2
-        return lane < {{bytes}} ? lane : lane &+ size &- {{bytes * 2}}
-      end
-    {% end %}
     i = 0
-    while i < size
+    while i < input.size
       byte = ptr[i]
       return i if bitmap[byte >> 6].bit(byte & 63) == 1
       i &+= 1
@@ -753,104 +396,23 @@ module SIMD::ARM::NEON
     nil
   end
 
-  private def self.find_nibble_lut_exact(input : Bytes, lo_ptr : Pointer(UInt8), hi_ptr : Pointer(UInt8)) : Int32?
-    ptr = input.to_unsafe
-    last = (input.size - WIDTH).to_i64
-    match_offset = -1_i64
-    bits = 0_u64
-    tmp = 0_i64
-    asm("ldr q1, [$5]
-         ldr q2, [$6]
-         movi v3.16b, #0x0f
-         mov $0, #0
-         cmp $4, #48
-         b.ge 8f
-         1:
-         ldr q0, [$3, $0]
-         and v4.16b, v0.16b, v3.16b
-         ushr v5.16b, v0.16b, #4
-         tbl v4.16b, {v1.16b}, v4.16b
-         tbl v5.16b, {v2.16b}, v5.16b
-         cmtst v0.16b, v4.16b, v5.16b
-         shrn v0.8b, v0.8h, #4
-         fmov $1, d0
-         cbnz $1, 2f
-         cmp $0, $4
-         b.hs 3f
-         add $0, $0, #16
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         b 1b
-         3:
-         mov $0, #-1
-         b 4f
-         8:
-         add $2, $3, $0
-         ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$2]
-         and v4.16b, v16.16b, v3.16b
-         ushr v5.16b, v16.16b, #4
-         tbl v4.16b, {v1.16b}, v4.16b
-         tbl v5.16b, {v2.16b}, v5.16b
-         cmtst v16.16b, v4.16b, v5.16b
-         and v4.16b, v17.16b, v3.16b
-         ushr v5.16b, v17.16b, #4
-         tbl v4.16b, {v1.16b}, v4.16b
-         tbl v5.16b, {v2.16b}, v5.16b
-         cmtst v17.16b, v4.16b, v5.16b
-         and v4.16b, v18.16b, v3.16b
-         ushr v5.16b, v18.16b, #4
-         tbl v4.16b, {v1.16b}, v4.16b
-         tbl v5.16b, {v2.16b}, v5.16b
-         cmtst v18.16b, v4.16b, v5.16b
-         and v4.16b, v19.16b, v3.16b
-         ushr v5.16b, v19.16b, #4
-         tbl v4.16b, {v1.16b}, v4.16b
-         tbl v5.16b, {v2.16b}, v5.16b
-         cmtst v19.16b, v4.16b, v5.16b
-         orr v20.16b, v16.16b, v17.16b
-         orr v21.16b, v18.16b, v19.16b
-         orr v20.16b, v20.16b, v21.16b
-         umaxp v20.16b, v20.16b, v20.16b
-         fmov $1, d20
-         cbnz $1, 9f
-         add $0, $0, #64
-         add $2, $0, #48
-         cmp $2, $4
-         b.le 8b
-         add $2, $4, #16
-         cmp $0, $2
-         b.hs 3b
-         cmp $0, $4
-         csel $0, $4, $0, hi
-         b 1b
-         9:
-         shrn v16.8b, v16.8h, #4
-         fmov $1, d16
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v17.8b, v17.8h, #4
-         fmov $1, d17
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v18.8b, v18.8h, #4
-         fmov $1, d18
-         cbnz $1, 2f
-         add $0, $0, #16
-         shrn v19.8b, v19.8h, #4
-         fmov $1, d19
-         2:
-         rbit $1, $1
-         clz $1, $1
-         add $0, $0, $1, lsr #2
-         4:"
-            : "=&r"(match_offset), "=&r"(bits), "=&r"(tmp)
-            : "r"(ptr), "r"(last), "r"(lo_ptr), "r"(hi_ptr)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
-            : "volatile")
-    match_offset >= 0 ? match_offset.to_i32 : nil
+  # :nodoc: The first byte of `input`, which has at least 16, whose two entries
+  # in `tables` share a bit. The tables are 16 entries for a byte's low four
+  # bits, then 16 for its high four.
+  @[AlwaysInline]
+  def self.find_in_exact_tables(input : Bytes, tables : Pointer(UInt8)) : Int32?
+    first_match(input,
+      "ldp q1, q2, [$7]
+       movi v3.16b, #0x0f",
+      "and v0.16b, @, v3.16b
+       ushr @, @, #4
+       tbl v0.16b, {v1.16b}, v0.16b
+       tbl @, {v2.16b}, @
+       cmtst @, v0.16b, @",
+      [tables], ["v0", "v1", "v2", "v3"])
   end
 
-  private def self.count_nibble_lut(input : Bytes, lo_ptr : Pointer(UInt8), hi_ptr : Pointer(UInt8), byte_class : SIMD::Byte::Class) : Int32
+  private def self.count_nibble_lut(input : Bytes, tables : Pointer(UInt8), byte_class : SIMD::Byte::Class) : Int32
     ptr = input.to_unsafe
     limit = (input.size & ~15).to_i64
     count = 0
@@ -935,7 +497,7 @@ module SIMD::ARM::NEON
            add ${0:w}, ${0:w}, ${2:w}
            7:"
               : "=&r"(total), "=&r"(cur), "=&r"(chunk_end)
-              : "r"(ptr), "r"(ptr + (input.size & ~63)), "r"(ptr + limit), "r"(lo_ptr), "r"(hi_ptr)
+              : "r"(ptr), "r"(ptr + (input.size & ~63)), "r"(ptr + limit), "r"(tables), "r"(tables + 16)
               : "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19",
                 "v20", "v21", "v22", "v23", "v24", "cc", "memory"
               : "volatile")
@@ -955,21 +517,17 @@ module SIMD::ARM::NEON
 
     case byte_class
     when .ascii_whitespace?
-      lo_lut = WHITESPACE_LO_LUT
-      hi_lut = WHITESPACE_HI_LUT
-      find_nibble_lut_exact(input, lo_lut.to_unsafe, hi_lut.to_unsafe)
+      tables = WHITESPACE_TABLES
+      find_in_exact_tables(input, tables.to_unsafe)
     when .ascii_hexadecimal_digit?
-      lo_lut = HEX_LO_LUT
-      hi_lut = HEX_HI_LUT
-      find_nibble_lut_exact(input, lo_lut.to_unsafe, hi_lut.to_unsafe)
+      tables = HEX_TABLES
+      find_in_exact_tables(input, tables.to_unsafe)
     when .ascii_identifier_start?
-      lo_lut = ID_START_LO_LUT
-      hi_lut = ID_START_HI_LUT
-      find_nibble_lut_exact(input, lo_lut.to_unsafe, hi_lut.to_unsafe)
+      tables = ID_START_TABLES
+      find_in_exact_tables(input, tables.to_unsafe)
     when .ascii_identifier_continue?
-      lo_lut = ID_CONT_LO_LUT
-      hi_lut = ID_CONT_HI_LUT
-      find_nibble_lut_exact(input, lo_lut.to_unsafe, hi_lut.to_unsafe)
+      tables = ID_CONT_TABLES
+      find_in_exact_tables(input, tables.to_unsafe)
     else
       Scalar.find_byte_class(input, byte_class)
     end
@@ -981,38 +539,27 @@ module SIMD::ARM::NEON
 
     case byte_class
     when .ascii_whitespace?
-      lo_lut = WHITESPACE_LO_LUT
-      hi_lut = WHITESPACE_HI_LUT
-      count_nibble_lut(input, lo_lut.to_unsafe, hi_lut.to_unsafe, byte_class)
+      tables = WHITESPACE_TABLES
+      count_nibble_lut(input, tables.to_unsafe, byte_class)
     when .ascii_hexadecimal_digit?
-      lo_lut = HEX_LO_LUT
-      hi_lut = HEX_HI_LUT
-      count_nibble_lut(input, lo_lut.to_unsafe, hi_lut.to_unsafe, byte_class)
+      tables = HEX_TABLES
+      count_nibble_lut(input, tables.to_unsafe, byte_class)
     when .ascii_identifier_start?
-      lo_lut = ID_START_LO_LUT
-      hi_lut = ID_START_HI_LUT
-      count_nibble_lut(input, lo_lut.to_unsafe, hi_lut.to_unsafe, byte_class)
+      tables = ID_START_TABLES
+      count_nibble_lut(input, tables.to_unsafe, byte_class)
     when .ascii_identifier_continue?
-      lo_lut = ID_CONT_LO_LUT
-      hi_lut = ID_CONT_HI_LUT
-      count_nibble_lut(input, lo_lut.to_unsafe, hi_lut.to_unsafe, byte_class)
+      tables = ID_CONT_TABLES
+      count_nibble_lut(input, tables.to_unsafe, byte_class)
     else
       Scalar.count_byte_class(input, byte_class)
     end
   end
 
-  # :nodoc: The search of at least 16 bytes for a prepared set of 1 to 255.
-  # The nibble tables of up to eight members are exact.
-  @[AlwaysInline]
-  def self.find_any_in_set(haystack : Bytes, set : Byte::Set) : Int32?
-    return find_nibble_lut_exact(haystack, set.lo_ptr, set.hi_ptr) if set.size <= 8
-    find_any_nibble_verified(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
-  end
-
-  def self.find_any_nibble_exact(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
+  # `tables` as `find_in_exact_tables` takes them, for the set in `bitmap`.
+  def self.find_any_nibble_exact(haystack : Bytes, tables : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
     return find_any_bitmap_short(haystack, bitmap) if haystack.size < WIDTH
 
-    find_nibble_lut_exact(haystack, lo_lut, hi_lut)
+    find_in_exact_tables(haystack, tables)
   end
 
   def self.find_any_nibble_verified(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?

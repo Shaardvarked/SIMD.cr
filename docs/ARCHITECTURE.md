@@ -201,10 +201,15 @@ overlapping vector, a masked access or scalar code.
 | `"=&r"` | For an output written before the last input is read |
 | `"0"(value)` | For an input that must start in output `$0` |
 | `volatile` | If the block stores, or if its loads must not be moved or removed |
+| Operands are locals | Crystal 1.22.3 passes the wrong address for an operand that calls a getter, such as `"r"(input.to_unsafe)`. Assign it first. |
 
 **NEON.** Use `v0` to `v7` and `v16` to `v31`. The caller expects `v8` to `v15` back, so using them costs saves and
 restores. Prefer fixed offsets and one pointer update per block over post-indexed loads, which were slower on
 some cores.
+
+A search for the first match uses the `first_match` macro in `src/SIMD/backends/ARM/NEON.cr`, which needs only the
+instructions that classify a byte. Return its position through `found`, or LLVM adds about ten instructions to every
+search that finds nothing.
 
 **x86-64.** Load with `movdqu` or `vmovdqu`. End an AVX block with `vzeroupper` and clobber all of `ymm0` to `ymm15`, or
 `zmm0` to `zmm15` in AVX-512 code, because `vzeroupper` changes them all. Kernels that return through

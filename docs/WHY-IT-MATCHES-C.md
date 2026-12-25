@@ -4,10 +4,15 @@ Until 24 December 2026, SIMD.cr was slower than hand-written NEON C at two jobs:
 first difference between two buffers, and finding any byte of a set. This page explains what
 closed the gap and how we know.
 
-**The method made the difference, not the assembly.** SIMD.cr wins where it handles short
-inputs and leftover bytes better. When the same C got those methods, its set searches ran about
-as fast. Comparisons of up to 96 bytes also gain from Crystal inlining the kernel, which it
-cannot do with C. On most long inputs both sides do the same work and take the same time.
+**Two things made the difference, and neither is the assembly itself.**
+
+- **The method.** SIMD.cr handles short inputs and leftover bytes better. When the same C got
+  those methods, it came close.
+- **Fewer instructions around the loop.** A search of 16 to 64 bytes spends about as much on
+  checks and bookkeeping as on searching. A chip's fast cores hide that and its slower ones do
+  not.
+
+On most long inputs both sides do the same work and take the same time.
 
 Everything here was measured on one Apple M5 Pro with Crystal 1.22.3 and LLVM 23.1.7. Times
 are median ns per call on its six fastest cores, unless a section says otherwise.
@@ -18,15 +23,19 @@ The C is in [`tools/versus-C`](../tools/versus-C/). It uses NEON intrinsics and 
 
 | Case | C | SIMD.cr | Ratio | Main reason |
 | --- | ---: | ---: | ---: | --- |
-| Set of 4, 15 bytes | 5.36 | 1.69 | 0.31 | [One vector for a short input](#1-short-inputs-take-one-vector) |
-| Set of 4, 24 bytes | 3.86 | 2.22 | 0.58 | [Overlapping last vector](#2-leftover-bytes-take-one-overlapping-vector) |
-| Set of 1, 8 KiB | 210 | 71 | 0.33 | [Knowing the set has one member](#3-a-set-knows-what-is-in-it) |
-| Set of 4, 8 KiB | 210 | 188 | 0.89 | [64 bytes per step](#4-long-searches-test-64-bytes-at-a-time) |
-| First difference, 16 bytes | 1.52 | 1.40 | 0.92 | [No function call](#5-the-kernel-is-inlined) |
-| First difference, 96 bytes | 2.75 | 1.75 | 0.64 | Overlapping vectors, and no function call |
-| First difference, 3,200 bytes | 32.4 | 32.8 | 1.01 | Same work on both sides |
-| Set of 26, 8 KiB | 212 | 211 | 1.00 | Same work on both sides |
-| 60 rows of 3,200 bytes | 47.2 | 47.2 | 1.00 | Limited by memory |
+| Set of 4, 15 bytes | 5.08 | 1.27 | 0.25 | [One vector for a short input](#1-short-inputs-take-one-vector) |
+| `find_byte`, 12 bytes | 4.48 | 1.18 | 0.27 | The same |
+| Set of 4, 24 bytes | 3.91 | 1.66 | 0.42 | [Overlapping last vector](#2-leftover-bytes-take-one-overlapping-vector) |
+| Set of 4, 16 bytes | 2.13 | 1.42 | 0.67 | [Fewer instructions around the loop](#6-few-instructions-around-the-loop) |
+| Set of 1, 8 KiB | 213 | 69 | 0.32 | [Knowing the set has one member](#3-a-set-knows-what-is-in-it) |
+| Sets of 4 and 26, 8 KiB | 213 | 189 | 0.89 | [64 bytes per step](#4-long-searches-test-64-bytes-at-a-time) |
+| First difference, 16 bytes | 1.36 | 1.01 | 0.74 | [No function call](#5-the-kernel-is-inlined) |
+| First difference, 96 bytes | 2.89 | 2.24 | 0.75 | Overlapping vectors, and no function call |
+| First difference, 3,200 bytes | 32.8 | 32.9 | 1.00 | Same work on both sides |
+| 60 rows of 3,200 bytes | 47.4 | 47.2 | 1.00 | Limited by memory |
+
+None of the 117 cases counts as slower, on either kind of core of the M5 Pro. A case counts
+when SIMD.cr takes over 10% and 0.2 ns longer.
 
 ## How the causes were separated
 
@@ -38,13 +47,18 @@ Two changes to the comparison isolate each cause:
 
 | Case | C as it was | C with the method | SIMD.cr | SIMD.cr behind a call |
 | --- | ---: | ---: | ---: | ---: |
-| Set of 4, 15 bytes | 5.36 | 1.87 (`IDEAS=1`) | 1.69 | 1.89 |
-| Set of 4, 24 bytes | 3.86 | 2.13 (`IDEAS=2`) | 2.22 | 2.57 |
-| Set of 4, 1 to 31 bytes, mixed | 3.83 | 2.16 (`IDEAS=2`) | 2.31 | 2.50 |
-| Set of 4, 8 KiB | 210 | 195 (`IDEAS=4`) | 188 | 187 |
-| Set of 1, 8 KiB | 210 | 68 (`IDEAS=5`) | 71 | 71 |
-| First difference, 16 bytes | 1.52 | 2.05 (`IDEAS=2`) | 1.40 | 2.01 |
-| First difference, 96 bytes | 2.75 | 2.06 (`IDEAS=2`) | 1.75 | 2.54 |
+| Set of 4, 15 bytes | 5.08 | 1.89 (`IDEAS=1`) | 1.27 | 1.66 |
+| Set of 4, 24 bytes | 3.91 | 2.33 (`IDEAS=2`) | 1.66 | 2.13 |
+| Set of 4, 1 to 31 bytes, mixed | 3.96 | 2.24 (`IDEAS=2`) | 2.04 | 2.39 |
+| Set of 4, 8 KiB | 213 | 197 (`IDEAS=5`) | 189 | 189 |
+| Set of 26, 8 KiB | 213 | 197 (`IDEAS=5`) | 189 | 189 |
+| Set of 1, 8 KiB | 213 | 69 (`IDEAS=5`) | 69 | 70 |
+| First difference, 16 bytes | 1.36 | 2.06 (`IDEAS=2`) | 1.01 | 1.54 |
+| First difference, 96 bytes | 2.89 | 2.58 (`IDEAS=2`) | 2.24 | 2.77 |
+
+**Counting instructions found the rest.** `CYCLES=1` prints cycles and instructions per call in
+place of times, for each kind of core. macOS counts both for every process, without special
+rights. Times had shown that the slower cores lost and could not show why.
 
 ## The causes
 
@@ -53,7 +67,7 @@ Two changes to the comparison isolate each cause:
 The C tests inputs under 16 bytes one byte at a time, so 15 bytes take 15 tests. SIMD.cr loads
 8 bytes from the start and 8 from the end into one vector and tests them together. The two
 halves overlap, which does no harm: the lower position is found first. From 4 to 7 bytes it
-does the same with two 4-byte loads.
+does the same with two 4-byte loads. `find_byte` works this way too.
 
 SIMD.cr had the same byte loop before and still lost to the C, probably because it had more
 dispatch code in front of it. This is the largest gain on this page.
@@ -72,6 +86,12 @@ The C receives a 32-byte bitmap and looks every byte up in it. `SIMD::Byte::Set`
 how many members it has, so above 128 bytes a set of one becomes a plain `find_byte`, which is
 three times as fast.
 
+It also knows when two 16-byte tables describe the set exactly. Each table entry has eight
+bits, and the first eight members can take one each. Larger sets used to share bits, so every
+candidate was checked again. Now all high halves of a byte that go with the same low halves
+share one bit. `A` to `Z` needs two bits that way, and only a set with more than eight different
+groups still needs the check. This took 11% off an 8 KiB search for `A` to `Z`.
+
 ### 4. Long searches test 64 bytes at a time
 
 One test and branch per 64 bytes in place of four saved the C 7% at 8 KiB. **It has a cost:**
@@ -82,20 +102,52 @@ SIMD.cr is another 4% faster here than the C with the same step. We have not fou
 ### 5. The kernel is inlined
 
 Crystal compiles the kernel into the caller's loop. C arrives as a compiled object, so every
-search is a function call. Putting SIMD.cr behind a call added 0.2 to 0.9 ns to short searches.
+search is a function call. Putting SIMD.cr behind a call added 0.2 to 0.5 ns to short searches.
 That is most of its lead when comparing up to 96 bytes. On long inputs it does not matter.
 
 Inlining can also hurt. The full `find_any_of` dispatcher was once inlined as well and slowed
 its callers. Now only the usual NEON path is inlined, and the rest is a separate function.
 
-### 6. The load instruction was our own mistake
+### 6. Few instructions around the loop
+
+After the changes above, SIMD.cr still lost 22 of the 117 cases on the M5 Pro's twelve slower
+cores. Both kinds of core run the same instructions. On these short calls the fast ones
+finish about ten per cycle and the slower ones about six, so there every extra instruction
+costs time.
+
+Cycles per call on a slower core:
+
+| Case | C | Before | Now |
+| --- | ---: | ---: | ---: |
+| Set of 4, 16 bytes | 9.2 | 11.1 | 8.4 |
+| Set of 4, 64 bytes | 13.8 | 17.2 | 13.6 |
+| `find_byte`, 64 bytes | 9.5 | 11.5 | 9.7 |
+| `find_byte`, 160 bytes | 15.6 | 17.7 | 15.6 |
+| First difference, 16 bytes | 6.9 | 9.6 | 7.2 |
+| First difference, 160 bytes | 12.7 | 13.9 | 13.8 |
+
+A 16-byte set search went from 72 instructions to 55, loop overhead included:
+
+- **A search that finds nothing now just leaves.** LLVM worked out the position first and then
+  chose between it and `nil`, about ten instructions for nothing. An empty `asm` around the
+  position stops that, because LLVM will not run `asm` ahead of the test
+  (`found` in `src/SIMD/backends/ARM/NEON.cr`).
+- **One check in place of several.** Every call tested the CPU's features and whether tracing
+  was on, seven instructions. Both are now one value, `CPU.untraced_neon?`, which takes two.
+- **Less bookkeeping in the kernel.** 33 to 64 bytes are one 64-byte step whose second half ends
+  at the input's end. The common lengths come first and jump less.
+
+All the NEON searches that stop at the first match now share one macro, `first_match`, so
+`find_any2`, `find_any3`, byte ranges and byte classes gained as well. Text with many matches
+gained most: `find_any2` and `find_any3` take about half the cycles there on the fast cores,
+because the CPU can now go on before the position is known.
+
+### 7. The load instruction was our own mistake
 
 `first_mismatch` loaded 64 bytes with one four-register `ld1`. Clang writes `ldp` pairs for the
 same C, and `ldp` is faster here when two inputs are read at once. Changing it took 11% off
 long comparisons. Forcing `ld1` on the C (`CFLAGS=-DLD1`) made it 12% slower, 37.0 ns
-against 32.9 at 3,200 bytes.
-
-It did not matter for searches that read one input, so most of those keep `ld1`.
+against 32.9 at 3,200 bytes. For searches that read one input it made no difference.
 
 ## What did not help
 
@@ -106,36 +158,29 @@ It did not matter for searches that read one input, so most of those keep `ld1`.
   slower when the difference came early.
 - **Looking bytes up in the bitmap for large sets.** It took 9% off an 8 KiB miss and added 6 to
   10% when every match in a text was visited.
+- **Finding the position in a 64-byte step without branches.** It looked better, as nothing can
+  be mispredicted, and took 48 cycles per match in text against 39. With branches the CPU
+  guesses the position and goes on. Without them it has to wait for it.
 
 ## Where SIMD.cr is still slower
 
-**On the chip's slower cores.** The M5 Pro has six "Super" cores and twelve "Performance" cores,
-and macOS decides where a program runs. On the slower ones, 22 of the 117 cases take over 10%
-and 0.2 ns longer than the C:
+Never by more than about a nanosecond, and only against stronger C than the one above:
 
-| Case on a Performance core | SIMD.cr / C |
-| --- | ---: |
-| Sets, exactly 16, 32 or 64 bytes | 1.11-1.30 |
-| `find_byte`, 64 and 160 bytes | 1.22-1.31 |
-| First difference, 16 bytes | 1.46 |
-| First difference, 128 and 160 bytes | 1.15 |
-| `find_byte` at 12 bytes, and a difference in the first byte | 1.11-1.12 |
+- **C that has every method** (`IDEAS=5`) wins at a set of one member and 160 bytes, 3.5 ns
+  against 4.5. SIMD.cr takes the full dispatcher there to reach `find_byte`. Using the tables
+  for longer inputs instead was slower on both kinds of core.
+- **C that only reports which 16-byte block differs** wins at 16 and 128 bytes on the slower
+  cores, and when the first byte of a long row differs, by about one cycle. SIMD.cr finds the
+  exact byte.
 
-The gains on short and leftover bytes hold there too: a set of 4 at 15 bytes takes 0.26 of the
-C's time. We have not found out why the other cases lose.
+A few cases move across the 10% line from run to run: `find_byte` at 1,024 bytes, and a long
+row whose first byte differs.
 
-macOS cannot pin a program to a kind of core, so these runs used background priority, which
-also slows them down. Most of the same cases lost by similar ratios in ordinary runs whose long
-cases ran at the slower cores' speed.
+macOS cannot pin a program to a kind of core. Slower-core runs use background priority, and
+`CYCLES=1` leaves out samples that moved between the two.
 
-**On the fast cores, a few cases sit at the limit.** Rows of 128 and 160 bytes and a set of one
-at 160 bytes take 0.2 to 0.6 ns longer than one of the two C versions we tried, and cross the
-10% line in some runs.
-
-**One improvement is known and not made.** Sets of nine or more members run a 16-byte step that
-checks each candidate again. For a set such as `A` to `Z` the tables could be exact, because its
-members fill only two groups of high bits. The C that does this takes 195 ns at 8 KiB, against
-211 for SIMD.cr.
+**Other Arm cores have not been measured.** On a CPU with SVE2, sets still take the longer
+dispatch path.
 
 ## Lessons for the next kernel
 
@@ -144,7 +189,8 @@ members fill only two groups of high bits. The C that does this takes 195 ns at 
 3. Compile the same loop as C and read what Clang writes. That would have found the `ld1`.
 4. Move the method into the C before crediting the assembly.
 5. Time the public call from more than one place in a program, because inlining changes it.
-6. Check which kind of core a run used.
+6. Count instructions as well as time. Fast cores hide waste that slower ones pay for.
+7. Read what LLVM does with the result of the `asm`, not only the `asm`.
 
 ## Run it again
 
@@ -154,13 +200,12 @@ IDEAS=2 tools/benchmark-versus-C.sh 7           # the C with the first two metho
 CFLAGS=-DLD1 IDEAS=2 tools/benchmark-versus-C.sh 7
 CALLED=1 tools/benchmark-versus-C.sh 7          # SIMD.cr behind a call
 BACKGROUND=1 tools/benchmark-versus-C.sh 7      # the slower cores
+CYCLES=1 tools/benchmark-versus-C.sh 7          # cycles and instructions, both kinds of core
 ```
 
 `ROWS_C` and `SEARCH_C` name other C files to compare with. The gap was first measured against
-C kept outside this repository, which uses the same methods as `IDEAS=0`. Against it, 2 of 117
-cases cross the limit on the fast cores and 22 on the slower ones.
+C kept outside this repository, which uses the same methods as `IDEAS=0`.
 
-The figures here are medians of 20 to 25 runs in alternation, leaving out runs whose 8 KiB cases
-showed a slower core. Nine runs gave the slower-core figures. The
+The times here are medians of five to nine runs, and the cycles of seven. The
 [measurement log](history/BENCHMARKS.md#neon-against-hand-written-c-on-the-m5-pro) has the
 figures from before and after each change.

@@ -72,12 +72,11 @@ at 1,024.
 prepared-set searches against NEON C. A case counts as slower when SIMD.cr takes over 10%
 and 0.2 ns longer.
 
-| M5 Pro cores | Slower cases, of 117 |
-| --- | --- |
-| The six fast ones | 1 or 2, at 128 or 160 bytes, by up to 0.6 ns |
-| The twelve slower ones | 22, mostly sets at exactly 16, 32 or 64 bytes, by 11 to 30% |
+On an M5 Pro none of the 117 cases counts, on its six fast cores or its twelve slower ones.
+Before the last change 22 did on the slower ones. A case at the limit can cross it in one run
+and not in the next.
 
-Sets take about a third of the C's time at 15 bytes on both. [Why it matches
+Sets take about a quarter of the C's time at 15 bytes, and 0.89 of it at 8 KiB. [Why it matches
 C](WHY-IT-MATCHES-C.md) has the figures and the causes.
 
 ## Matrix extensions on Apple M4 and M5

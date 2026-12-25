@@ -19,13 +19,24 @@ module SIMD
 
     @bitmap = StaticArray(UInt64, 4).new(0_u64)
     @uniq = StaticArray(UInt8, 16).new(0_u8)
-    @lo = StaticArray(UInt8, 16).new(0_u8)
-    @hi = StaticArray(UInt8, 16).new(0_u8)
+    # The nibble tables: 16 entries for a byte's low four bits, then 16 for its
+    # high four.
+    @tables = StaticArray(UInt8, 32).new(0_u8)
+
+    # :nodoc: The longest input that `Auto` on NEON searches with the tables
+    # alone: 0 if they are not exact, and 128 for one or two members, as
+    # `find_byte` and `find_any2` are faster above it.
+    getter exact_limit = 0
 
     # A set of the distinct bytes of `bytes`.
     def initialize(bytes : Bytes)
       @size = Byte::Set.build_bitmap(bytes, pointerof(@bitmap).as(UInt64*), pointerof(@uniq).as(UInt8*))
-      Byte::Set.build_nibbles(@size, pointerof(@uniq).as(UInt8*), bytes, pointerof(@lo).as(UInt8*), pointerof(@hi).as(UInt8*))
+      return if @size == 0 || @size == 256
+      if Byte::Set.build_exact_nibbles(bitmap_ptr, lo_ptr, hi_ptr)
+        @exact_limit = @size <= 2 ? 128 : Int32::MAX
+      else
+        Byte::Set.build_nibbles(@size, uniq_ptr, bytes, lo_ptr, hi_ptr)
+      end
     end
 
     # A set of the distinct raw UTF-8 bytes of `string`.
@@ -53,14 +64,21 @@ module SIMD
       pointerof(@uniq).as(UInt8*)
     end
 
-    # :nodoc:
+    # :nodoc: The table for a byte's low four bits, with the one for its high
+    # four right after it.
     def lo_ptr : Pointer(UInt8)
-      pointerof(@lo).as(UInt8*)
+      pointerof(@tables).as(UInt8*)
     end
 
     # :nodoc:
     def hi_ptr : Pointer(UInt8)
-      pointerof(@hi).as(UInt8*)
+      lo_ptr + 16
+    end
+
+    # :nodoc: Whether a byte is in the set exactly when its two table entries
+    # share a bit, so that a match needs no check against the bitmap.
+    def exact? : Bool
+      @exact_limit > 0
     end
 
     # :nodoc: Sets a bit in the zeroed 256-bit `bitmap` for each byte of
@@ -79,6 +97,33 @@ module SIMD
         end
       end
       count
+    end
+
+    # :nodoc: Fills the zeroed nibble tables so that a byte is in the set whose
+    # membership `bitmap` is given exactly when its two entries share a bit, or
+    # returns `false` and leaves them zeroed. High nibbles that occur with the
+    # same low nibbles share a bit, so only a set with more than eight different
+    # groups fails: `A` to `Z` needs two, and up to eight bytes always fit.
+    def self.build_exact_nibbles(bitmap : Pointer(UInt64), lo : Pointer(UInt8), hi : Pointer(UInt8)) : Bool
+      groups = StaticArray(UInt16, 8).new(0_u16)
+      count = 0
+      16.times do |high|
+        lows = (bitmap[high >> 2] >> ((high & 3) << 4)).to_u16!
+        next if lows == 0
+        group = groups.index(lows) || count
+        if group == 8
+          lo.clear(16)
+          hi.clear(16)
+          return false
+        end
+        if group == count
+          groups[group] = lows
+          count += 1
+          16.times { |low| lo[low] |= 1_u8 << group if lows.bit(low) == 1 }
+        end
+        hi[high] = 1_u8 << group
+      end
+      true
     end
 
     # :nodoc: Fills the zeroed nibble tables `lo` (indexed by a byte's low four

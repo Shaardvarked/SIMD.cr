@@ -185,6 +185,53 @@ the C or faster. Using the nibble tables there cost more from 192 bytes.
 **A 16-byte fill needs no kernel.** The C fill and a plain Crystal
 loop take the same time from 80 blocks. The loop is 0.7 ns slower at 10.
 
+### The slower cores, and sets of nine or more
+
+After the changes above, 22 of 117 cases still took over 10% and 0.2 ns longer
+than the C on the M5 Pro's twelve slower cores, and none or two on its fast
+ones. `proc_pid_rusage` reports instructions and cycles for a process and for
+its time on the fast cores, which gave the counts below. They are medians
+over 5 to 7 runs of 13 or 25 samples, in cycles per call, with instructions in
+brackets. The loop around the call is included.
+
+| Slower cores | C | Before | After |
+| --- | ---: | ---: | ---: |
+| Set of 4, 16 bytes | 9.2 (50) | 11.1 (72) | 8.4 (55) |
+| Set of 4, 32 bytes | 10.2 (63) | 12.8 (87) | 10.0 (68) |
+| Set of 4, 64 bytes | 13.8 (89) | 17.2 (96) | 13.6 (83) |
+| Set of 26, 8 KiB | 1,242 (6,728) | 1,234 (6,235) | 1,147 (4,285) |
+| `find_byte`, 12 bytes | 20.4 (109) | 21.2 (112) | 8.0 (49) |
+| `find_byte`, 64 bytes | 9.2 (53) | 11.1 (69) | 9.7 (65) |
+| `find_byte`, 160 bytes | 15.3 (89) | 17.5 (107) | 15.6 (106) |
+| `first_mismatch`, 16 bytes | 6.9 (31) | 9.4 (46) | 7.2 (38) |
+| `first_mismatch`, 160 bytes | 12.7 (78) | 13.8 (87) | 13.8 (85) |
+
+One change at a time, for a set of 4 at 16 bytes on a slower core: a shorter
+kernel took 11.1 cycles to 10.5, a branch on *found* in place of a select took
+it to 9.4, and one flag for the feature and trace checks took it to 8.2.
+
+The other NEON searches moved to the same macro. Set of 12 stands for sets
+whose tables became exact.
+
+| Cycles per call | Fast, before | Fast, after | Slower, before | Slower, after |
+| --- | ---: | ---: | ---: | ---: |
+| `find_any2`, text with matches | 30.4 | 15.8 | 30.7 | 22.4 |
+| `find_any3`, text with matches | 31.8 | 16.5 | 32.7 | 24.6 |
+| Whitespace class, the same text | 31.3 | 21.6 | 32.5 | 23.4 |
+| `find_byte_range`, 8 KiB | not run | not run | 777 | 603 |
+| Set of 12, 64 bytes | 18.2 | 13.3 | 23.3 | 18.8 |
+| Set of 12, 8 KiB | 913 | 811 | 1,244 | 1,115 |
+
+Between 16 and 48 bytes `find_any3`, the range and the whitespace class moved by
+up to a cycle either way on the fast cores. Sets that still need the second
+check took about 4 cycles longer at 16 bytes, before their dispatch was
+shortened. That was not timed again.
+
+**Tried and dropped.** Turning a 64-byte step into one 64-bit mask, to find the
+position without branches, took 47.6 cycles per match in text against 38.7 on
+the fast cores. Keeping the tables for sets of one above 128 bytes was slower
+from 192 bytes on the fast cores and from 129 on the slower ones.
+
 ### Counting loops and the other `ld1` loops
 
 Ten more NEON loops loaded 64 bytes with four-register `ld1`. Changing them

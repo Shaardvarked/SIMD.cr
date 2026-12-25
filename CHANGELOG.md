@@ -74,17 +74,26 @@ Homebrew's. x86-64 has no such floor.
   operations, dot products and distances, normalization, matrix products and
   half-precision reductions read more vectors per step, and most finish the
   last partial block without a scalar loop.
-- On an Apple M5 Pro, `first_mismatch`, `equal_bytes?` and searches with a
-  `SIMD::Byte::Set` now run at the speed of hand-written NEON at the lengths
-  tested. A prepared set of one or two bytes takes up to 0.9 ns longer than
-  before on inputs over 128 bytes.
+- On an Apple M5 Pro, `first_mismatch`, `equal_bytes?`, `find_byte` and
+  searches with a `SIMD::Byte::Set` now run at the speed of hand-written NEON
+  at the lengths tested, on its fast and its slower cores. A prepared set of
+  one or two bytes takes up to 1 ns longer than before on inputs over 128
+  bytes.
+- On NEON, `find_byte` searches 4 to 15 bytes as one vector and takes a third
+  to a half of its old time. `find_any2`, `find_any3`, `find_byte_range` and
+  `find_byte_class` are faster on text with many matches.
+- A `SIMD::Byte::Set` of nine or more bytes is searched without a second check
+  when its bytes form at most eight groups, as letters, digits or `A` to `Z`
+  do. On the M5 Pro this takes 11% off long searches. x86-64 uses it too and
+  has not been timed.
 - Generated UInt8 and Int8 dot products use AVX512-VNNI from 21 elements, down
   from 32.
 - Kernel compiler errors name the fix. A parameter with no input declaration
   gets the naming rule, a ternary or `if` points to `choose`, and `abs` or
   `min` called on a lane names the function to use.
 - `tools/benchmark-versus-C.sh` brings its own C, in `tools/versus-C`, and its
-  summary counts plain loops apart from SIMD kernels.
+  summary counts plain loops apart from SIMD kernels. `CYCLES=1` counts cycles
+  and instructions on macOS.
 - `tools/migrate-private-kernels.mjs --check` no longer reports a call to a
   family that the same file declares.
 
