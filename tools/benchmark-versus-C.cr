@@ -1,0 +1,249 @@
+require "../src/SIMD"
+
+# Compares SIMD.cr with hand-written NEON C for the same work: comparing rows
+# of 16-byte blocks, and byte and byte-set search. SIMD.cr should not be
+# slower. docs/WHY-IT-MATCHES-C.md explains the results.
+#
+# Run it with tools/benchmark-versus-C.sh, which compiles the two C files.
+# This program prints one line per case, name, C ns and SIMD.cr ns, or with
+# `summary FILE...` the medians over several such runs. Both sides run in
+# this process, sample by sample, and must agree before being timed.
+{% raise "run tools/benchmark-versus-C.sh" unless env("SIMD_VERSUS_C_OBJECTS") %}
+{% begin %}
+@[Link(ldflags: {{ env("SIMD_VERSUS_C_OBJECTS") }})]
+lib DirectC
+  fun c_first_block(a : UInt8*, b : UInt8*, blocks : Int32) : Int32
+  fun c_any_change(a : UInt8*, b : UInt8*, blocks : Int32) : Int32
+  fun c_fill_blocks(buffer : UInt8*, block : UInt8*, blocks : Int32) : Void
+  fun c_find_byte(input : UInt8*, size : Int64, needle : UInt8) : Int64
+  fun c_find_in_set(input : UInt8*, size : Int64, set : UInt8*) : Int64
+end
+{% end %}
+
+# A case counts as slower when SIMD.cr takes over 10% longer and over 0.2 ns
+# more. Unchanged code moves by about that much between builds.
+SLOWER_RATIO = 1.10
+SLOWER_NS    =  0.2
+
+# Marks the cases that time a plain Crystal loop, which are not counted.
+PLAIN_LOOP = "(plain loop)"
+
+if ARGV[0]? == "summary"
+  runs = Hash(String, Array({Float64, Float64})).new { |hash, key| hash[key] = [] of {Float64, Float64} }
+  ARGV[1..].each do |path|
+    File.each_line(path) do |line|
+      name, c, simd = line.split('\t')
+      runs[name] << {c.to_f, simd.to_f}
+    end
+  end
+  slower = 0
+  counted = 0
+  puts "%-38s %9s %9s %8s" % {"median ns per call", "C", "SIMD.cr", "ratio"}
+  runs.each do |name, times|
+    c = times.map(&.[0]).sort![times.size // 2]
+    simd = times.map(&.[1]).sort![times.size // 2]
+    ratio = times.map { |pair| pair[1] / pair[0] }.sort![times.size // 2]
+    plain = name.ends_with?(PLAIN_LOOP)
+    behind = !plain && ratio > SLOWER_RATIO && simd - c > SLOWER_NS
+    counted += 1 unless plain
+    slower += 1 if behind
+    puts "%-38s %9.2f %9.2f %8.2f%s" % {name, c, simd, ratio, behind ? "  slower" : ""}
+  end
+  puts "#{slower} of #{counted} cases slower than the C (#{runs.size - counted} plain loops not counted)"
+  exit
+end
+
+struct Block
+  getter low : UInt64
+  getter high : UInt64
+
+  def initialize(@low, @high)
+  end
+end
+
+record Rows, previous : Pointer(UInt8), current : Pointer(UInt8), width : Int32, count : Int32
+alias Work = Array(Bytes)
+
+# SIMD.cr's side of each comparison. LLVM inlines these into the timed loop,
+# which it cannot do with C. `-Dcalled` keeps them out of line for comparison.
+macro library(function)
+  {% if flag?(:called) %}
+    @[NoInline]
+  {% else %}
+    @[AlwaysInline]
+  {% end %}
+  {{function}}
+end
+
+library def first_block(a : Pointer(UInt8), b : Pointer(UInt8), bytes : Int32) : Int32
+  (SIMD.first_mismatch(Slice.new(a, bytes), Slice.new(b, bytes)) || bytes) // 16
+end
+
+library def any_change(a : Pointer(UInt8), b : Pointer(UInt8), bytes : Int32) : Int32
+  SIMD.equal_bytes?(Slice.new(a, bytes), Slice.new(b, bytes)) ? 0 : 1
+end
+
+library def find_byte(input : Bytes, needle : UInt8) : Int64
+  (SIMD.find_byte(input, needle) || -1).to_i64
+end
+
+library def find_in_set(input : Bytes, set : SIMD::Byte::Set) : Int64
+  (SIMD.find_any_of(input, set) || -1).to_i64
+end
+
+# Each pair of loops differs only in the call, so both pay the same overhead.
+macro rows_loop(name, &call)
+  @[NoInline]
+  def {{name.id}}(rows : Rows, repeats : Int32) : Int64
+    total = 0_i64
+    bytes = rows.width
+    blocks = bytes // 16
+    repeats.times do
+      rows.count.times do |y|
+        a = rows.previous + y &* bytes
+        b = rows.current + y &* bytes
+        total = total &* 31 &+ ({{call.body}})
+      end
+    end
+    total
+  end
+end
+
+rows_loop(:first_c) { DirectC.c_first_block(a, b, blocks) }
+rows_loop(:first_simd) { first_block(a, b, bytes) }
+rows_loop(:changed_c) { DirectC.c_any_change(a, b, blocks) }
+rows_loop(:changed_simd) { any_change(a, b, bytes) }
+
+# Counts every match in every input by searching again after each one.
+macro search_loop(name, needle_type, &call)
+  @[NoInline]
+  def {{name.id}}(work : Work, needle : {{needle_type}}, repeats : Int32) : Int64
+    total = 0_i64
+    repeats.times do
+      work.each do |input|
+        position = 0
+        while position < input.size
+          rest = Slice.new(input.to_unsafe + position, input.size &- position)
+          hit = {{call.body}}
+          break if hit < 0
+          total = total &* 31 &+ hit
+          position = position &+ hit.to_i32! &+ 1
+        end
+      end
+    end
+    total
+  end
+end
+
+search_loop(:byte_c, UInt8) { DirectC.c_find_byte(rest.to_unsafe, rest.size.to_i64, needle) }
+search_loop(:byte_simd, UInt8) { find_byte(rest, needle) }
+search_loop(:set_c, SIMD::Byte::Set) { DirectC.c_find_in_set(rest.to_unsafe, rest.size.to_i64, needle.bitmap_ptr.as(UInt8*)) }
+search_loop(:set_simd, SIMD::Byte::Set) { find_in_set(rest, needle) }
+
+@[NoInline]
+def fill_c(buffer : Pointer(Block), block : Block, blocks : Int32, repeats : Int32) : Int64
+  repeats.times { DirectC.c_fill_blocks(buffer.as(UInt8*), pointerof(block).as(UInt8*), blocks) }
+  buffer[blocks - 1].high.to_i64!
+end
+
+# SIMD.cr has no fill for a 16-byte pattern. This is the plain loop.
+@[NoInline]
+def fill_crystal(buffer : Pointer(Block), block : Block, blocks : Int32, repeats : Int32) : Int64
+  repeats.times do
+    i = 0
+    while i < blocks
+      buffer[i] = block
+      i &+= 1
+    end
+    asm("" :: "r"(buffer) : "memory" : "volatile")
+  end
+  buffer[blocks - 1].high.to_i64!
+end
+
+SAMPLES = 25
+
+# Repeats both sides until the C takes about 25 us a sample, then alternates.
+def compare(name : String, calls : Int32, c : Int32 -> Int64, simd : Int32 -> Int64) : Nil
+  raise "#{name}: C and SIMD.cr disagree" unless c.call(1) == simd.call(1)
+  repeats = 1
+  while (time = elapsed { c.call(repeats) }) < 25_000 && repeats < 1 << 24
+    repeats = {repeats * 2, (repeats * 25_000 / {time, 100.0}.max).to_i + 1}.min
+  end
+  direct = [] of Float64
+  library = [] of Float64
+  SAMPLES.times do
+    direct << elapsed { c.call(repeats) }
+    library << elapsed { simd.call(repeats) }
+  end
+  per = repeats.to_f * calls
+  puts "#{name}\t#{direct.sort![SAMPLES // 2] / per}\t#{library.sort![SAMPLES // 2] / per}"
+end
+
+def elapsed(&) : Float64
+  start = Time.instant
+  yield
+  (Time.instant - start).total_nanoseconds
+end
+
+random = Random.new(7)
+
+def rows(blocks : Int32, count : Int32, &differs : Int32 -> Int32?) : Rows
+  bytes = blocks * 16
+  a = Bytes.new(bytes * count) { |i| (i &* 31).to_u8! }
+  b = a.dup
+  count.times { |y| differs.call(y).try { |block| b[y * bytes + block * 16 + 5] ^= 1 } }
+  Rows.new(a.to_unsafe, b.to_unsafe, bytes, count)
+end
+
+compare_rows = ->(name : String, set : Rows) do
+  compare("first_block #{name}", set.count, ->(n : Int32) { first_c(set, n) }, ->(n : Int32) { first_simd(set, n) })
+  compare("any_change #{name}", set.count, ->(n : Int32) { changed_c(set, n) }, ->(n : Int32) { changed_simd(set, n) })
+end
+{1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 40, 80, 200}.each do |blocks|
+  compare_rows.call("#{blocks} blocks, equal", rows(blocks, 4) { nil })
+end
+compare_rows.call("80 blocks, change at 0", rows(80, 4) { 0 })
+compare_rows.call("80 blocks, change at 40", rows(80, 4) { 40 })
+compare_rows.call("80 blocks, change anywhere", rows(80, 256) { random.rand(80) })
+compare_rows.call("200 blocks x 60, 1 in 10 changed", rows(200, 60) { |y| y % 10 == 3 ? random.rand(200) : nil })
+
+{1, 4, 10, 80, 200, 2000}.each do |blocks|
+  buffer = Pointer(Block).malloc(blocks)
+  block = Block.new(0x20_u64, 0x0102030405060708_u64)
+  compare("fill #{blocks} blocks #{PLAIN_LOOP}", 1,
+    ->(n : Int32) { fill_c(buffer, block, blocks, n) }, ->(n : Int32) { fill_crystal(buffer, block, blocks, n) })
+end
+
+# Words of 1 to 9 letters with the punctuation of source code between them.
+text = String.build do |io|
+  while io.bytesize < 16_384
+    (1 + random.rand(9)).times { io << ('a'.ord + random.rand(26)).unsafe_chr }
+    io << (random.rand(5) == 0 ? "\n{}[]:,<>&\"'\\ABC"[random.rand(16)] : ' ')
+  end
+end.to_slice
+plain = Bytes.new(16_384) { |i| (byte = text[i]) >= 97 && byte <= 122 ? byte : 101_u8 }
+lengths = Array.new(256) { 1 + random.rand(31) }
+sizes = {4, 8, 12, 15, 16, 24, 32, 64, 160, 1024, 8192}
+short = ->(from : Bytes) do
+  start = 0
+  lengths.map { |size| start += size; from[start - size, size] }
+end
+
+compare_byte = ->(name : String, work : Work, calls : Int32) do
+  needle = ','.ord.to_u8
+  compare("find_byte #{name}", calls, ->(n : Int32) { byte_c(work, needle, n) }, ->(n : Int32) { byte_simd(work, needle, n) })
+end
+sizes.each { |size| compare_byte.call("#{size} B, no match", [plain[100, size]], 1) }
+compare_byte.call("1-31 B, no match", short.call(plain), 256)
+compare_byte.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count(','.ord.to_u8) + 1)
+
+{ {1, "<"}, {3, "<>&"}, {4, "<>&\\"}, {6, "{}[]:,"}, {26, ('A'..'Z').join} }.each do |members, bytes|
+  set = SIMD::Byte::Set.new(bytes)
+  compare_set = ->(name : String, work : Work, calls : Int32) do
+    compare("set of #{members}, #{name}", calls, ->(n : Int32) { set_c(work, set, n) }, ->(n : Int32) { set_simd(work, set, n) })
+  end
+  sizes.each { |size| compare_set.call("#{size} B, no match", [plain[100, size]], 1) }
+  compare_set.call("1-31 B, no match", short.call(plain), 256)
+  compare_set.call("1-31 B text, per input", short.call(text), 256)
+  compare_set.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count { |byte| set.includes?(byte) } + 1)
+end

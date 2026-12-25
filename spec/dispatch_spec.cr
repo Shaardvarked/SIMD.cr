@@ -1,5 +1,5 @@
 require "json"
-require "./spec_helper"
+require "./spec-helper"
 
 private def find_doc_type(node : JSON::Any, full_name : String) : JSON::Any?
   return node if node["full_name"]?.try(&.as_s?) == full_name
@@ -10,15 +10,6 @@ private def find_doc_type(node : JSON::Any, full_name : String) : JSON::Any?
     end
   end
   nil
-end
-
-private def collect_doc_type_names(node : JSON::Any, names : Array(String)) : Nil
-  if full_name = node["full_name"]?.try(&.as_s?)
-    names << full_name
-  end
-  if types = node["types"]?.try(&.as_a?)
-    types.each { |child| collect_doc_type_names(child, names) }
-  end
 end
 
 describe SIMD do
@@ -97,7 +88,7 @@ describe SIMD do
 
     File.write(probe_src, <<-CRYSTAL)
       require "json"
-      require "simd"
+      require "SIMD"
       puts({
         features: SIMD::CPU.features.value,
         best: SIMD::CPU.best.to_s,
@@ -160,13 +151,33 @@ describe SIMD do
     end
   end
 
+  {% if flag?(:x86_64) %}
+    if SIMD::CPU.features.avx2? && SIMD::CPU.ssse3? && ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
+      it "honors the SSSE3 mask inside short AVX2 searches", tags: "no-avx512-children" do
+        source = File.join(__DIR__, "support", "SSSE3-search.cr")
+        binary = File.tempname("simd-ssse3-", {% if flag?(:win32) %}".exe"{% else %}""{% end %})
+        begin
+          errors = IO::Memory.new
+          build = Process.run("crystal", ["build", source, "--no-debug", "-o", binary], error: errors)
+          build.success?.should be_true, errors.to_s
+          ["", "ssse3"].each do |mask|
+            status = Process.run(binary, env: {"SIMD_DISABLE_FEATURES" => mask}, error: errors)
+            status.success?.should be_true, "SIMD_DISABLE_FEATURES=#{mask}: #{errors}"
+          end
+        ensure
+          File.delete?(binary)
+        end
+      end
+    end
+  {% end %}
+
   # Tagged `no-avx512-children`: the child is the compiler, which runs no
   # SIMD kernel; CI skips it under Intel SDE, where it would be emulated.
-  it "hides internal CPU constants and LibSIMDDarwin from crystal docs JSON", tags: "no-avx512-children" do
+  it "documents dispatch types and hides internal CPU constants and bindings", tags: "no-avx512-children" do
     repo_root = File.expand_path("..", __DIR__)
     out_io = IO::Memory.new
     err_io = IO::Memory.new
-    status = Process.run("crystal", ["docs", "--format=json", "src/simd.cr", "src/simd/compiler.cr"], chdir: repo_root, output: out_io, error: err_io)
+    status = Process.run("crystal", ["docs", "--format=json", "src/SIMD.cr", "src/SIMD/compiler.cr"], chdir: repo_root, output: out_io, error: err_io)
     status.success?.should be_true, err_io.to_s
 
     docs = JSON.parse(out_io.to_s)
@@ -183,8 +194,11 @@ describe SIMD do
     const_names.should_not contain("HARDWARE_FEATURES")
     const_names.should_not contain("L1D_BYTES")
 
-    all_types = [] of String
-    collect_doc_type_names(program, all_types)
-    all_types.any?(&.includes?("LibSIMDDarwin")).should be_false
+    %w(SIMD::CPU::Dispatch::Event SIMD::CPU::Dispatch::Sink).each do |name|
+      find_doc_type(cpu_doc, name).should_not be_nil
+    end
+    %w(SIMD::CPU::Darwin SIMD::CPU::Linux SIMD::CPU::Win32).each do |name|
+      find_doc_type(cpu_doc, name).should be_nil
+    end
   end
 end

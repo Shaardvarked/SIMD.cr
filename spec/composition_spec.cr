@@ -1,4 +1,4 @@
-require "./spec_helper"
+require "./spec-helper"
 
 private def composition_reference(dst : Bytes, input : Bytes, low : UInt8, high : UInt8, yes : Bytes, no : Bytes) : Int32?
   first = nil.as(Int32?)

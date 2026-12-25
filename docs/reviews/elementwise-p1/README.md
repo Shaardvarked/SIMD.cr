@@ -1,6 +1,6 @@
 # Elementwise dispatch decisions
 
-The [standard and wide resolvers](../../../src/simd/runtime/cpu.cr) validate
+The [standard and wide resolvers](../../../src/SIMD/runtime/CPU.cr) validate
 an unsupported explicit backend before reporting a negative length, minimum
 or wide threshold. Auto considers only the architecture compiled into the
 binary. Explicit requests retain their tier ceilings and feature checks.
@@ -10,9 +10,9 @@ or AVX512-FP16, and at least 256 bytes. An explicit AVX512 request still
 needs all kernel prerequisites. Byte scans keep their own 512-byte threshold.
 The Boolean policy removes a reachable sentinel near 2 GiB.
 
-The [policy specs](../../../spec/elementwise_policy_spec.cr) cover these
+The [policy specs](../../../spec/elementwise-policy_spec.cr) cover these
 thresholds without allocating large buffers. [Shift validation
-specs](../../../spec/elementwise_shift_validation_spec.cr) pin the different
+specs](../../../spec/elementwise-shift-validation_spec.cr) pin the different
 error order for one-count operations and the exact overlap messages. An
 elementwise trace now uses the actual selection, including the outer event
 and child calls of an unfused predicate.

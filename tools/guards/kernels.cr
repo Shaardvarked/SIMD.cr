@@ -1,6 +1,6 @@
-module CompilerGuardKernels
+module Guard::Compiler::Kernels
   # Float32 ops + comparison/choose, Float32 sum, Float64 dot.
-  SIMD::KernelCompiler.compile_family :f32_ops,
+  SIMD::Kernel::Compiler.compile_family :f32_ops,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
@@ -15,7 +15,7 @@ module CompilerGuardKernels
     store(:dst, r)
   end
 
-  SIMD::KernelCompiler.compile_family :f32_sum,
+  SIMD::Kernel::Compiler.compile_family :f32_sum,
     params: {input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
@@ -23,7 +23,7 @@ module CompilerGuardKernels
     sum_float(d)
   end
 
-  SIMD::KernelCompiler.compile_family :f64_dot,
+  SIMD::Kernel::Compiler.compile_family :f64_dot,
     params: {input: Slice(Float64), src_b: Slice(Float64)}, element_type: Float64 do
     x = load(:input)
     y = load(:src_b)
@@ -32,7 +32,7 @@ module CompilerGuardKernels
   end
 
   # Converting loads (Bytes/Int16/UInt16 -> Float32) and store_sat.
-  SIMD::KernelCompiler.compile_family :pixel_sat,
+  SIMD::Kernel::Compiler.compile_family :pixel_sat,
     params: {dst: Bytes, input: Bytes, gain: Float32, bias: Float32}, element_type: Float32 do
     x = load(:input)
     y = mul_float(x, :gain)
@@ -40,7 +40,7 @@ module CompilerGuardKernels
     store_sat(:dst, z)
   end
 
-  SIMD::KernelCompiler.compile_family :conv_i16_sat,
+  SIMD::Kernel::Compiler.compile_family :conv_i16_sat,
     params: {dst: Slice(Int16), input: Slice(Int16), src_b: Slice(UInt16)}, element_type: Float32 do
     a = load(:input)
     b = load(:src_b)
@@ -49,7 +49,7 @@ module CompilerGuardKernels
   end
 
   # Direct AVX-512 masked_tail: 1 kernels (int and float).
-  SIMD::KernelCompiler.compile :i32_masked_avx512, :avx512, masked_tail: 1,
+  SIMD::Kernel::Compiler.compile :i32_masked_avx512, :avx512, masked_tail: 1,
     params: {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32), lo: Int32, hi: Int32}, element_type: Int32 do
     x = load(:input)
     y = load(:src_b)
@@ -60,7 +60,7 @@ module CompilerGuardKernels
     count_match(m)
   end
 
-  SIMD::KernelCompiler.compile :i32_masked_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :i32_masked_ref, :sse2, scalar_only: true,
     params: {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32), lo: Int32, hi: Int32}, element_type: Int32 do
     x = load(:input)
     y = load(:src_b)
@@ -71,7 +71,7 @@ module CompilerGuardKernels
     count_match(m)
   end
 
-  SIMD::KernelCompiler.compile :f32_masked_avx512, :avx512, masked_tail: 1,
+  SIMD::Kernel::Compiler.compile :f32_masked_avx512, :avx512, masked_tail: 1,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
@@ -80,7 +80,7 @@ module CompilerGuardKernels
     store(:dst, r)
   end
 
-  SIMD::KernelCompiler.compile :f32_masked_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :f32_masked_ref, :sse2, scalar_only: true,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
@@ -90,7 +90,7 @@ module CompilerGuardKernels
   end
 
   # FMA (Float32 store + Float64 reduction).
-  SIMD::KernelCompiler.compile_family :fma_f32,
+  SIMD::Kernel::Compiler.compile_family :fma_f32,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), a: Float32}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
@@ -98,7 +98,7 @@ module CompilerGuardKernels
     store(:dst, r)
   end
 
-  SIMD::KernelCompiler.compile_family :fma_f64_sum,
+  SIMD::Kernel::Compiler.compile_family :fma_f64_sum,
     params: {input: Slice(Float64), src_b: Slice(Float64), src_c: Slice(Float64)}, element_type: Float64 do
     x = load(:input)
     y = load(:src_b)
@@ -108,21 +108,21 @@ module CompilerGuardKernels
   end
 
   # Int8 and u8 x i8 VNNI dot + Int8 saturating add and store.
-  SIMD::KernelCompiler.compile_family :i8_dot,
+  SIMD::Kernel::Compiler.compile_family :i8_dot,
     params: {input: Slice(Int8), src_b: Slice(Int8)}, element_type: Int8 do
     x = load(:input)
     y = load(:src_b)
     dot_widen(x, y)
   end
 
-  SIMD::KernelCompiler.compile_family :u8_i8_dot,
+  SIMD::Kernel::Compiler.compile_family :u8_i8_dot,
     params: {input: Bytes, src_w: Slice(Int8)}, element_type: UInt8 do
     x = load(:input)
     w = load(:src_w)
     dot_widen(x, w)
   end
 
-  SIMD::KernelCompiler.compile_family :i8_sat,
+  SIMD::Kernel::Compiler.compile_family :i8_sat,
     params: {dst: Slice(Int8), input: Slice(Int8), src_b: Slice(Int8)}, element_type: Int8 do
     x = load(:input)
     y = load(:src_b)
@@ -132,7 +132,7 @@ module CompilerGuardKernels
   end
 
   # Mixed-width narrow loads and store_sat / store_trunc.
-  SIMD::KernelCompiler.compile_family :mix_sat,
+  SIMD::Kernel::Compiler.compile_family :mix_sat,
     params: {dst: Bytes, input: Bytes, src_b: Slice(Int8)}, element_type: UInt16 do
     a = load(:input)
     b = load(:src_b)
@@ -141,7 +141,7 @@ module CompilerGuardKernels
     store_sat(:dst, d)
   end
 
-  SIMD::KernelCompiler.compile_family :mix_trunc,
+  SIMD::Kernel::Compiler.compile_family :mix_trunc,
     params: {dst: Slice(Int16), input: Slice(Int16), src_b: Bytes, src_c: Slice(Int8)}, element_type: Int32 do
     a = load(:input)
     b = load(:src_b)
@@ -152,14 +152,14 @@ module CompilerGuardKernels
   end
 
   # popcount, lookup64, float rounding.
-  SIMD::KernelCompiler.compile_family :popcount_u16,
+  SIMD::Kernel::Compiler.compile_family :popcount_u16,
     params: {dst: Slice(UInt16), input: Slice(UInt16)}, element_type: UInt16 do
     x = load(:input)
     y = popcount(x)
     store(:dst, y)
   end
 
-  SIMD::KernelCompiler.compile_family :u8_lookup64,
+  SIMD::Kernel::Compiler.compile_family :u8_lookup64,
     params: {dst: Bytes, input: Bytes}, element_type: UInt8 do
     x = load(:input)
     y = lookup64(x, [
@@ -171,7 +171,7 @@ module CompilerGuardKernels
     store(:dst, y)
   end
 
-  SIMD::KernelCompiler.compile_family :fround_f32,
+  SIMD::Kernel::Compiler.compile_family :fround_f32,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
@@ -186,7 +186,7 @@ module CompilerGuardKernels
   end
 
   # Multi-output stores (3 outputs with store + store_trunc + store_sat).
-  SIMD::KernelCompiler.compile_family :multi_out,
+  SIMD::Kernel::Compiler.compile_family :multi_out,
     params: {dst: Slice(UInt16), dst_lo: Bytes, dst_sat: Bytes, input: Bytes, src_b: Bytes}, element_type: UInt16 do
     a = load(:input)
     b = load(:src_b)
@@ -198,7 +198,7 @@ module CompilerGuardKernels
   end
 
   # load_lane (2, 3, 4 planes).
-  SIMD::KernelCompiler.compile_family :load2,
+  SIMD::Kernel::Compiler.compile_family :load2,
     params: {dst: Slice(Int16), dst_q: Slice(Int16), input: Slice(Int16)}, element_type: Int16 do
     i = load_lane(:input, 0, 2)
     q = load_lane(:input, 1, 2)
@@ -206,7 +206,7 @@ module CompilerGuardKernels
     store(:dst_q, q)
   end
 
-  SIMD::KernelCompiler.compile_family :load3,
+  SIMD::Kernel::Compiler.compile_family :load3,
     params: {dst: Bytes, dst_g: Bytes, dst_b: Bytes, input: Bytes}, element_type: UInt8 do
     r = load_lane(:input, 0, 3)
     g = load_lane(:input, 1, 3)
@@ -216,7 +216,7 @@ module CompilerGuardKernels
     store(:dst_b, b)
   end
 
-  SIMD::KernelCompiler.compile_family :load4,
+  SIMD::Kernel::Compiler.compile_family :load4,
     params: {dst: Bytes, dst_g: Bytes, dst_b: Bytes, dst_a: Bytes, input: Bytes}, element_type: UInt8 do
     r = load_lane(:input, 0, 4)
     g = load_lane(:input, 1, 4)
@@ -229,14 +229,14 @@ module CompilerGuardKernels
   end
 
   # store_lanes (2, 3, 4 planes).
-  SIMD::KernelCompiler.compile_family :store2,
+  SIMD::Kernel::Compiler.compile_family :store2,
     params: {dst: Slice(Int16), input: Slice(Int16), src_b: Slice(Int16)}, element_type: Int16 do
     a = load(:input)
     b = load(:src_b)
     store_lanes(:dst, a, b)
   end
 
-  SIMD::KernelCompiler.compile_family :store3,
+  SIMD::Kernel::Compiler.compile_family :store3,
     params: {dst: Bytes, input: Bytes, src_g: Bytes, src_b: Bytes}, element_type: UInt8 do
     r = load(:input)
     g = load(:src_g)
@@ -244,7 +244,7 @@ module CompilerGuardKernels
     store_lanes(:dst, r, g, b)
   end
 
-  SIMD::KernelCompiler.compile_family :store4,
+  SIMD::Kernel::Compiler.compile_family :store4,
     params: {dst: Bytes, input: Bytes, src_g: Bytes, src_b: Bytes, src_a: Bytes}, element_type: UInt8 do
     r = load(:input)
     g = load(:src_g)
@@ -254,14 +254,14 @@ module CompilerGuardKernels
   end
 
   # rsqrt_float (Float32 store + Float64 sum).
-  SIMD::KernelCompiler.compile_family :rsqrt_f32,
+  SIMD::Kernel::Compiler.compile_family :rsqrt_f32,
     params: {dst: Slice(Float32), input: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     y = rsqrt_float(x)
     store(:dst, y)
   end
 
-  SIMD::KernelCompiler.compile_family :rsqrt_f64_sum,
+  SIMD::Kernel::Compiler.compile_family :rsqrt_f64_sum,
     params: {input: Slice(Float64)}, element_type: Float64 do
     x = load(:input)
     a = abs_float(x)
@@ -270,7 +270,7 @@ module CompilerGuardKernels
   end
 
   # Float64 store + Float64 narrowing store_round (Float32) and store_trunc (Int32).
-  SIMD::KernelCompiler.compile_family :f64_store,
+  SIMD::Kernel::Compiler.compile_family :f64_store,
     params: {dst: Slice(Float64), input: Slice(Float64), src_b: Slice(Float64)}, element_type: Float64 do
     x = load(:input)
     y = load(:src_b)
@@ -279,7 +279,7 @@ module CompilerGuardKernels
     store(:dst, r)
   end
 
-  SIMD::KernelCompiler.compile_family :f64_store_round_f32,
+  SIMD::Kernel::Compiler.compile_family :f64_store_round_f32,
     params: {dst: Slice(Float32), input: Slice(Float64), src_b: Slice(Float64)}, element_type: Float64 do
     x = load(:input)
     y = load(:src_b)
@@ -287,7 +287,7 @@ module CompilerGuardKernels
     store_round(:dst, s)
   end
 
-  SIMD::KernelCompiler.compile_family :f64_store_trunc_i32,
+  SIMD::Kernel::Compiler.compile_family :f64_store_trunc_i32,
     params: {dst: Slice(Int32), input: Slice(Float64), src_b: Slice(Float64)}, element_type: Float64 do
     x = load(:input)
     y = load(:src_b)
@@ -296,7 +296,7 @@ module CompilerGuardKernels
   end
 
   # Multi-output with AVX-512 masked_tail: 1.
-  SIMD::KernelCompiler.compile :multi_masked_avx512, :avx512, masked_tail: 1,
+  SIMD::Kernel::Compiler.compile :multi_masked_avx512, :avx512, masked_tail: 1,
     params: {dst: Slice(UInt16), dst_hi: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16 do
     x = load(:input)
     y = load(:src_b)
@@ -306,7 +306,7 @@ module CompilerGuardKernels
     store(:dst_hi, d)
   end
 
-  SIMD::KernelCompiler.compile :multi_masked_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :multi_masked_ref, :sse2, scalar_only: true,
     params: {dst: Slice(UInt16), dst_hi: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16 do
     x = load(:input)
     y = load(:src_b)
@@ -317,7 +317,7 @@ module CompilerGuardKernels
   end
 
   # avg_round + between + store_packed (dst byte count = (n + 7) // 8).
-  SIMD::KernelCompiler.compile_family :store_packed_avg,
+  SIMD::Kernel::Compiler.compile_family :store_packed_avg,
     params: {dst: Bytes, input: Bytes, src_b: Bytes, lo: UInt8, hi: UInt8}, element_type: UInt8 do
     x = load(:input)
     y = load(:src_b)
@@ -327,14 +327,14 @@ module CompilerGuardKernels
   end
 
   # byte_swap on UInt16 + lookup16 on UInt8.
-  SIMD::KernelCompiler.compile_family :bswap_u16,
+  SIMD::Kernel::Compiler.compile_family :bswap_u16,
     params: {dst: Slice(UInt16), input: Slice(UInt16)}, element_type: UInt16 do
     x = load(:input)
     y = byte_swap(x)
     store(:dst, y)
   end
 
-  SIMD::KernelCompiler.compile_family :lookup16_u8,
+  SIMD::Kernel::Compiler.compile_family :lookup16_u8,
     params: {dst: Bytes, input: Bytes}, element_type: UInt8 do
     x = load(:input)
     y = lookup16(x, [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
@@ -342,7 +342,7 @@ module CompilerGuardKernels
   end
 
   # UInt8 x UInt8 VNNI dot (0x80-biased vpdpbusd path).
-  SIMD::KernelCompiler.compile_family :u8_u8_vnni_dot,
+  SIMD::Kernel::Compiler.compile_family :u8_u8_vnni_dot,
     params: {input: Bytes, src_b: Bytes}, element_type: UInt8 do
     x = load(:input)
     y = load(:src_b)
@@ -350,7 +350,7 @@ module CompilerGuardKernels
   end
 
   # High-register (>16 live vectors) AVX-512 UInt8 graph exercising zmm16..zmm31.
-  SIMD::KernelCompiler.compile :high_reg_avx512, :avx512, masked_tail: 1,
+  SIMD::Kernel::Compiler.compile :high_reg_avx512, :avx512, masked_tail: 1,
     params: {dst: Bytes, input: Bytes, src_b: Bytes, src_c: Bytes}, element_type: UInt8 do
     x = load(:input)
     y = load(:src_b)
@@ -393,7 +393,7 @@ module CompilerGuardKernels
     store(:dst, res)
   end
 
-  SIMD::KernelCompiler.compile :high_reg_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :high_reg_ref, :sse2, scalar_only: true,
     params: {dst: Bytes, input: Bytes, src_b: Bytes, src_c: Bytes}, element_type: UInt8 do
     x = load(:input)
     y = load(:src_b)
@@ -437,7 +437,7 @@ module CompilerGuardKernels
   end
 
   # Int32 runtime scalars + inline literals + bit_and_not + neg_wrap + abs_wrap + clamp
-  SIMD::KernelCompiler.compile_family :i32_scalars_abs_andnot,
+  SIMD::Kernel::Compiler.compile_family :i32_scalars_abs_andnot,
     params: {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32), lo: Int32, hi: Int32}, element_type: Int32 do
     x = load(:input)
     y = load(:src_b)
@@ -449,7 +449,7 @@ module CompilerGuardKernels
   end
 
   # UInt8 expression sugar + a & ~b + multi-output + count_match
-  SIMD::KernelCompiler.compile_family :u8_sugar_multi_out,
+  SIMD::Kernel::Compiler.compile_family :u8_sugar_multi_out,
     params: {dst: Bytes, dst_b: Bytes, input: Bytes, src_b: Bytes, mask: UInt8}, element_type: UInt8 do
     a = load(:input)
     b = load(:src_b)
@@ -460,14 +460,14 @@ module CompilerGuardKernels
   end
 
   # Float32/Float64 early-exit reductions (any_match, first_match, all_match)
-  SIMD::KernelCompiler.compile_family :f32_any_match,
+  SIMD::Kernel::Compiler.compile_family :f32_any_match,
     params: {input: Slice(Float32), thresh: Float32}, element_type: Float32,
     private_kernels: false do
     x = load(:input)
     any_match(x > :thresh)
   end
 
-  SIMD::KernelCompiler.compile_family :f32_first_match,
+  SIMD::Kernel::Compiler.compile_family :f32_first_match,
     params: {input: Slice(Float32), src_b: Slice(Float32), thresh: Float32}, element_type: Float32,
     private_kernels: false do
     x = load(:input)
@@ -475,53 +475,53 @@ module CompilerGuardKernels
     first_match((x > :thresh) & (y <= 10.0_f32))
   end
 
-  SIMD::KernelCompiler.compile_family :f64_all_match,
+  SIMD::Kernel::Compiler.compile_family :f64_all_match,
     params: {input: Slice(Float64), lo: Float64}, element_type: Float64,
     private_kernels: false do
     x = load(:input)
     all_match((x == x) & (x >= :lo))
   end
 
-  SIMD::KernelCompiler.compile :f32_first_match_avx512, :avx512, masked_tail: 1,
+  SIMD::Kernel::Compiler.compile :f32_first_match_avx512, :avx512, masked_tail: 1,
     params: {input: Slice(Float32), src_b: Slice(Float32), thresh: Float32}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
     first_match((x > :thresh) & (y <= 10.0_f32))
   end
 
-  SIMD::KernelCompiler.compile :f32_first_match_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :f32_first_match_ref, :sse2, scalar_only: true,
     params: {input: Slice(Float32), src_b: Slice(Float32), thresh: Float32}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
     first_match((x > :thresh) & (y <= 10.0_f32))
   end
 
-  SIMD::KernelCompiler.compile :f64_all_match_avx512, :avx512, masked_tail: 1,
+  SIMD::Kernel::Compiler.compile :f64_all_match_avx512, :avx512, masked_tail: 1,
     params: {input: Slice(Float64), lo: Float64}, element_type: Float64 do
     x = load(:input)
     all_match((x == x) & (x >= :lo))
   end
 
-  SIMD::KernelCompiler.compile :f64_all_match_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :f64_all_match_ref, :sse2, scalar_only: true,
     params: {input: Slice(Float64), lo: Float64}, element_type: Float64 do
     x = load(:input)
     all_match((x == x) & (x >= :lo))
   end
 
-  SIMD::KernelCompiler.compile :f32_any_match_avx512, :avx512, masked_tail: 1,
+  SIMD::Kernel::Compiler.compile :f32_any_match_avx512, :avx512, masked_tail: 1,
     params: {input: Slice(Float32), thresh: Float32}, element_type: Float32 do
     x = load(:input)
     any_match(x > :thresh)
   end
 
-  SIMD::KernelCompiler.compile :f32_any_match_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :f32_any_match_ref, :sse2, scalar_only: true,
     params: {input: Slice(Float32), thresh: Float32}, element_type: Float32 do
     x = load(:input)
     any_match(x > :thresh)
   end
 
   # Float32 mask_xor + choose guard kernels
-  SIMD::KernelCompiler.compile_family :f32_mask_xor,
+  SIMD::Kernel::Compiler.compile_family :f32_mask_xor,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), thresh: Float32}, element_type: Float32,
     private_kernels: false do
     x = load(:input)
@@ -530,7 +530,7 @@ module CompilerGuardKernels
     store(:dst, choose(m, x, y))
   end
 
-  SIMD::KernelCompiler.compile :f32_mask_xor_avx512, :avx512, masked_tail: 1,
+  SIMD::Kernel::Compiler.compile :f32_mask_xor_avx512, :avx512, masked_tail: 1,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), thresh: Float32}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
@@ -538,7 +538,7 @@ module CompilerGuardKernels
     store(:dst, choose(m, x, y))
   end
 
-  SIMD::KernelCompiler.compile :f32_mask_xor_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :f32_mask_xor_ref, :sse2, scalar_only: true,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), thresh: Float32}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
@@ -547,7 +547,7 @@ module CompilerGuardKernels
   end
 
   # Float32 clamp + opt-in fuse_fma: true
-  SIMD::KernelCompiler.compile_family :f32_clamp_fuse_fma,
+  SIMD::Kernel::Compiler.compile_family :f32_clamp_fuse_fma,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32)},
     element_type: Float32, fuse_fma: true,
     private_kernels: false do
@@ -560,7 +560,7 @@ module CompilerGuardKernels
     store(:dst, r)
   end
 
-  SIMD::KernelCompiler.compile :f32_clamp_fuse_fma_avx512, :avx512, masked_tail: 1,
+  SIMD::Kernel::Compiler.compile :f32_clamp_fuse_fma_avx512, :avx512, masked_tail: 1,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32)},
     element_type: Float32, fuse_fma: true do
     x = load(:input)
@@ -572,7 +572,7 @@ module CompilerGuardKernels
     store(:dst, r)
   end
 
-  SIMD::KernelCompiler.compile :f32_clamp_fuse_fma_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :f32_clamp_fuse_fma_ref, :sse2, scalar_only: true,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32), src_c: Slice(Float32)},
     element_type: Float32, fuse_fma: true do
     x = load(:input)
@@ -585,7 +585,7 @@ module CompilerGuardKernels
   end
 
   # Integer DSL ops that no other guard kernel covers (UInt16).
-  SIMD::KernelCompiler.compile_family :cov_int_ops_u16,
+  SIMD::Kernel::Compiler.compile_family :cov_int_ops_u16,
     params: {dst: Slice(UInt16), input: Slice(UInt16), src_b: Slice(UInt16)}, element_type: UInt16 do
     x = load(:input)
     y = load(:src_b)
@@ -605,7 +605,7 @@ module CompilerGuardKernels
   end
 
   # Signed integer DSL ops that no other guard kernel covers (Int16).
-  SIMD::KernelCompiler.compile_family :cov_int_signed_i16,
+  SIMD::Kernel::Compiler.compile_family :cov_int_signed_i16,
     params: {dst: Slice(Int16), input: Slice(Int16), src_b: Slice(Int16)}, element_type: Int16 do
     x = load(:input)
     y = load(:src_b)
@@ -622,7 +622,7 @@ module CompilerGuardKernels
   end
 
   # lookup16_high + range_lowering: :minmax (UInt8).
-  SIMD::KernelCompiler.compile_family :cov_u8_lookup16_high_minmax,
+  SIMD::Kernel::Compiler.compile_family :cov_u8_lookup16_high_minmax,
     params: {dst: Bytes, input: Bytes, lo: UInt8, hi: UInt8}, element_type: UInt8, range_lowering: :minmax do
     x = load(:input)
     h = lookup16_high(x, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
@@ -632,7 +632,7 @@ module CompilerGuardKernels
   end
 
   # Float32 and Float64 cmp_ne_float + mask_not.
-  SIMD::KernelCompiler.compile_family :cov_f32_cmp_ne_not,
+  SIMD::Kernel::Compiler.compile_family :cov_f32_cmp_ne_not,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
@@ -640,7 +640,7 @@ module CompilerGuardKernels
     store(:dst, choose(m, x, y))
   end
 
-  SIMD::KernelCompiler.compile_family :cov_f64_cmp_ne_not,
+  SIMD::Kernel::Compiler.compile_family :cov_f64_cmp_ne_not,
     params: {dst: Slice(Float64), input: Slice(Float64), src_b: Slice(Float64)}, element_type: Float64 do
     x = load(:input)
     y = load(:src_b)
@@ -649,7 +649,7 @@ module CompilerGuardKernels
   end
 
   # AVX-512 masked_tail: 2 (integer and float).
-  SIMD::KernelCompiler.compile :cov_i32_mt2_avx512, :avx512, masked_tail: 2,
+  SIMD::Kernel::Compiler.compile :cov_i32_mt2_avx512, :avx512, masked_tail: 2,
     params: {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32), lo: Int32, hi: Int32}, element_type: Int32 do
     x = load(:input)
     y = load(:src_b)
@@ -660,7 +660,7 @@ module CompilerGuardKernels
     count_match(m)
   end
 
-  SIMD::KernelCompiler.compile :cov_i32_mt2_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :cov_i32_mt2_ref, :sse2, scalar_only: true,
     params: {dst: Slice(Int32), input: Slice(Int32), src_b: Slice(Int32), lo: Int32, hi: Int32}, element_type: Int32 do
     x = load(:input)
     y = load(:src_b)
@@ -671,7 +671,7 @@ module CompilerGuardKernels
     count_match(m)
   end
 
-  SIMD::KernelCompiler.compile :cov_f32_mt2_avx512, :avx512, masked_tail: 2,
+  SIMD::Kernel::Compiler.compile :cov_f32_mt2_avx512, :avx512, masked_tail: 2,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)
@@ -679,7 +679,7 @@ module CompilerGuardKernels
     store(:dst, r)
   end
 
-  SIMD::KernelCompiler.compile :cov_f32_mt2_ref, :sse2, scalar_only: true,
+  SIMD::Kernel::Compiler.compile :cov_f32_mt2_ref, :sse2, scalar_only: true,
     params: {dst: Slice(Float32), input: Slice(Float32), src_b: Slice(Float32)}, element_type: Float32 do
     x = load(:input)
     y = load(:src_b)

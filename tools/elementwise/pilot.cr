@@ -1,6 +1,6 @@
 # Line-oriented worker for pilot.py. Each invocation of a timed loop calls
 # the real public API. All fixture setup, verification and I/O are untimed.
-require "../../src/simd"
+require "../../src/SIMD"
 require "./comparison"
 require "./arena"
 
@@ -28,7 +28,7 @@ module Pilot
     saved = inputs.map(&.data.dup)
     events = SIMD::CPU.capture_dispatch { yield d }
     ran = route(op, d.size)
-    want = SIMD::CPU::DispatchEvent.new("SIMD.#{op}", d.size, SIMD::Backend::Auto, ran, nil)
+    want = SIMD::CPU::Dispatch::Event.new("SIMD.#{op}", d.size, SIMD::Backend::Auto, ran, nil)
     raise "dispatch #{events} != #{want}" unless events == [want]
     check(op, dst, inputs, saved, expected)
     # The warm-up uses the same inputs and a separate destination at the
@@ -60,7 +60,7 @@ module Pilot
     check_inputs(inputs, saved)
     dst.check_guards
     dst.data.each_with_index do |x, i|
-      raise "wrong result at #{i}" unless ElementwiseComparison.same?(op == "add" ? :add : :integer, x, expected[i])
+      raise "wrong result at #{i}" unless Elementwise::Comparison.same?(op == "add" ? :add : :integer, x, expected[i])
     end
   end
 

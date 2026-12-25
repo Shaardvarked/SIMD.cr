@@ -1,4 +1,4 @@
-require "../src/simd"
+require "../src/SIMD"
 
 # A dynamic length prevents the compiler from specializing away the vector
 # bodies in an off-target object-only compile check.

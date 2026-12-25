@@ -1,4 +1,4 @@
-module FuzzMacroGraphs
+module Fuzz::Graphs
   class Runner
     getter checks : Int64 = 0_i64
     getter mismatches : Int64 = 0_i64

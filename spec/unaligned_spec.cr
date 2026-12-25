@@ -1,4 +1,4 @@
-require "./spec_helper"
+require "./spec-helper"
 require "../tools/elementwise/comparison"
 
 # The x86 SSE/AVX instructions differ in whether 128-bit memory operands may
@@ -79,13 +79,13 @@ macro verify_unaligned_float(type, cast, ops)
               expected = Slice({{type}}).new(length)
               SIMD::Scalar.{{op.id}}(expected, a, b)
               SIMD.{{op.id}}(dst, a, b, backend: backend)
-              ElementwiseComparison.same_slice?(:{{op.id}}, dst, expected).should be_true
+              ::Elementwise::Comparison.same_slice?(:{{op.id}}, dst, expected).should be_true
               dst.copy_from(a)
               SIMD.{{op.id}}(dst, dst, b, backend: backend)
-              ElementwiseComparison.same_slice?(:{{op.id}}, dst, expected).should be_true
+              ::Elementwise::Comparison.same_slice?(:{{op.id}}, dst, expected).should be_true
               dst.copy_from(b)
               SIMD.{{op.id}}(dst, a, dst, backend: backend)
-              ElementwiseComparison.same_slice?(:{{op.id}}, dst, expected).should be_true
+              ::Elementwise::Comparison.same_slice?(:{{op.id}}, dst, expected).should be_true
             {% end %}
             dst_storage[0, offset + 2].all? { |v| v == 19.0.{{cast.id}} }.should be_true
             dst_storage[offset + length + 2, 22 - offset].all? { |v| v == 19.0.{{cast.id}} }.should be_true

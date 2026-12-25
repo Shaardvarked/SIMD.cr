@@ -93,22 +93,22 @@ three builds (189 instructions for add and 225 for select).
 
 ## Verification and remaining scope
 
-- The implementation changed the [resolvers](../../../src/simd/runtime/cpu.cr),
-  tracing and [checked transforms](../../../src/simd/runtime/unaligned.cr).
+- The implementation changed the [resolvers](../../../src/SIMD/runtime/CPU.cr),
+  tracing and [checked transforms](../../../src/SIMD/runtime/unaligned.cr).
   The unary, binary and ternary loops now validate whole ranges once.
   An undersized input cannot partially overwrite a direct Scalar result.
 - The tests use independent reference arithmetic for odd byte
   offsets and exact aliases. All 15 ternary identities are exercised.
-  The [extrema test](../../../spec/ordered_extrema_spec.cr) places each of
+  The [extrema test](../../../spec/ordered-extrema_spec.cr) places each of
   196 special-value pairs at the end of lengths 1, 3, 5, 16 and 101 for
   each width. Reversing NaN precedence and changing the zero-sign rule in
   scratch each failed on explicit NEON at one element for both widths.
-- The [code generation check](../../../tools/elementwise/check_codegen.py)
+- The [code generation check](../../../tools/elementwise/check-code-generation.py)
   inspects optimized Linux output from external pointer arguments.
   It checks lane and memory-intrinsic alignment, fast math, x86 target
   pinning and selected ABI and ISA mistakes. It also requires a mask
   on the AVX-512 float divide tail. The
-  [clobber check](../../../tools/check_vzeroupper_clobbers.py) tests wide
+  [clobber check](../../../tools/check-vzeroupper-clobbers.py) tests wide
   register declarations and cleanup in source order. These screens do
   not prove every branch or all instruction requirements.
 - The cleanup bounded the four NEON byte remainders, moved x86 extended integer
@@ -186,8 +186,8 @@ done
 python3 -I tools/elementwise/overhead.py --check-m5 "$w/control" "$w"/over-{1,2,3}
 python3 -I tools/elementwise/overhead.py "$w"/raw-*.csv
 bash tools/verify.sh
-python3 -I tools/elementwise/check_codegen.py --arch x86_64
-crystal build --release tools/elementwise/alloc.cr -o "$w/alloc"
+python3 -I tools/elementwise/check-code-generation.py --arch x86_64
+crystal build --release tools/elementwise/allocation.cr -o "$w/alloc"
 "$w/alloc"
 SIMD_DISABLE_FEATURES=all "$w/alloc"
 ```

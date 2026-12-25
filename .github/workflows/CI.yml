@@ -1,0 +1,847 @@
+name: Crystal SIMD verification
+on:
+  push:
+    # bench/** branches run only benchmark.yml.
+    branches-ignore: ['bench/**']
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch supersedes the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every job carries `if: github.event_name != 'pull_request' ||
+# github.event.pull_request.head.repo.full_name != github.repository`.
+# Pull requests from forks get their own runs. Same-repository pull requests
+# rely on push runs, which skip bench/** branches.
+jobs:
+  verify:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        # The official macOS Crystal bundles LLVM 15, and AArch64 builds need
+        # LLVM 16 (src/SIMD/core.cr), so Apple silicon runs Homebrew's
+        # (current Crystal and LLVM) and the 1.20.0 floor runs on Linux.
+        include:
+          - os: ubuntu-latest
+            crystal: 1.20.0
+          - os: ubuntu-latest
+            crystal: latest
+          - os: macos-15
+            crystal: homebrew
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        if: matrix.crystal != 'homebrew'
+        with:
+          crystal: ${{ matrix.crystal }}
+      - name: Install Homebrew's Crystal
+        if: matrix.crystal == 'homebrew'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          brew install crystal
+          crystal --version
+      # Which tiers this runner executes natively (the rest only skip or
+      # compile-check): hosted runners change hardware without notice.
+      - name: Record CPU feature set
+        run: crystal eval 'require "./src/SIMD/core"; puts SIMD::CPU.features'
+      # Published before verify.sh so it exists when a compiler macro fails: a
+      # Crystal error's expanded line number can then be grepped in the joined
+      # file without a local checkout. The output is OS-independent, so one
+      # matrix entry uploads it (artifact names must be unique per run).
+      - name: Join the .crfrag compilers into single files
+        if: matrix.os == 'ubuntu-latest' && matrix.crystal == 'latest'
+        run: node tools/kernel-compiler-fragments.mjs --join "$RUNNER_TEMP/joined-compilers"
+      # Every upload keeps its artifact 7 days, not GitHub's default 90:
+      # nothing here is read after the run, and each CI run makes new ones.
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-latest' && matrix.crystal == 'latest'
+        with:
+          name: joined-compilers
+          path: ${{ runner.temp }}/joined-compilers
+          retention-days: 7
+      - run: bash tools/verify.sh
+      - name: Check x86 vzeroupper and ymm clobbers
+        run: python3 tools/check-vzeroupper-clobbers.py
+      - name: Validate workflow YAML, docs links and examples, and crystal docs isolation
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          python3 -c "import yaml; yaml.safe_load(open('.github/workflows/CI.yml')); yaml.safe_load(open('.github/workflows/benchmark.yml')); yaml.safe_load(open('shard.yml'))"
+          python3 tools/check-docs.py --examples
+          DOCS_JSON="$(mktemp)"
+          trap 'rm -f "$DOCS_JSON"' EXIT
+          crystal docs --format=json src/SIMD.cr src/SIMD/compiler.cr > "$DOCS_JSON"
+          python3 - "$DOCS_JSON" << 'PYEOF'
+          import json, re, sys
+
+          idx = json.load(open(sys.argv[1], encoding="utf-8"))
+
+          def walk(node):
+            out = []
+            if isinstance(node, dict):
+              name = node.get("full_name") or node.get("name") or ""
+              args_str = node.get("args_string") or ""
+              if name:
+                out.append(name)
+                if args_str:
+                  out.append(f"{name}{args_str}")
+              for k in ("types", "class_methods", "instance_methods", "macros", "constants", "constructors"):
+                for item in node.get(k, []) or []:
+                  out.extend(walk(item))
+              if "program" in node:
+                out.extend(walk(node["program"]))
+            return out
+
+          names = walk(idx)
+          if not names:
+            print("ERROR: crystal docs --format=json produced 0 symbols", file=sys.stderr)
+            sys.exit(1)
+          leak_re = re.compile(r'(SIMD::Precision|SIMD::XOR|SIMD::LLVM|SIMD::Kernel::Rounding|SIMD::Scalar|SIMD::X86|SIMD::ARM|define_|valid_scalar|Detail\b|find_escaped|_scalar\([^)]*Pointer)')
+          leaks = sorted({n for n in names if leak_re.search(n)})
+          if leaks:
+            for leak in leaks:
+              print(f"ERROR: crystal docs isolation leak: {leak}", file=sys.stderr)
+            sys.exit(1)
+          print(f"crystal docs isolation check PASS ({len(names)} symbols, 0 leaks)")
+          PYEOF
+      - name: Compile-check examples
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          examples=(examples/*.cr)
+          if [ "${#examples[@]}" -eq 0 ]; then
+            echo "ERROR: No examples/*.cr files found" >&2
+            exit 1
+          fi
+          for f in "${examples[@]}"; do
+            crystal build --no-codegen --warnings all --error-on-warnings "$f"
+          done
+          echo "Compile-check examples PASS (${#examples[@]} files)"
+      - name: Compile-check benchmark tools
+        run: |
+          set -euo pipefail
+          for f in tools/benchmark-versus-autovectorization.cr tools/benchmark-automatic-routing.cr; do
+            crystal build --no-codegen --warnings all --error-on-warnings "$f"
+          done
+          echo "Compile-check benchmark tools PASS"
+      # These two guard runs stay here, although the checkpoint shards run
+      # them too: they build the binaries the disassembly checks below read
+      # ($RUNNER_TEMP/{bit-ops,numeric}-guards/guards).
+      - name: Run PROT_NONE guard pages for the bit-op, shift and compress kernels (release)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        env:
+          BIT_OPS_GUARDS_OUT: ${{ runner.temp }}/bit-ops-guards
+        run: node tools/run-bit-operations-guards.mjs --release
+      - name: Run PROT_NONE guard pages for the half-float, math, distance, complex and quant kernels (release)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        env:
+          NUMERIC_GUARDS_OUT: ${{ runner.temp }}/numeric-guards
+        run: node tools/run-numeric-guards.mjs --release
+      - name: Check Win64 epilogues and x86-64 & ARM64 numeric disassembly
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          LLVM_OBJDUMP="$(command -v llvm-objdump || true)"
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            cand="$(compgen -c llvm-objdump- 2>/dev/null | sort -rV | head -n 1 || true)"
+            if [ -n "$cand" ]; then
+              LLVM_OBJDUMP="$(command -v "$cand" || true)"
+            fi
+          fi
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            echo "ERROR: llvm-objdump (or llvm-objdump-*) is required for the half-float, math, distance and quant x86-64/ARM64 --mattr=+bf16,+dotprod,+i8mm disassembly and was not found in PATH" >&2
+            exit 1
+          fi
+          python3 -I tools/check-Win64-epilogues.py --objdump "$LLVM_OBJDUMP"
+          X86_DISASM="${{ runner.temp }}/numeric-guards/guards.disasm"
+          "$LLVM_OBJDUMP" -d "${{ runner.temp }}/numeric-guards/guards" > "$X86_DISASM"
+          for insn in vcvtph2ps vdpbf16ps vpopcntq vpopcntb vfmaddsub231ps vpdpbusd vzeroupper; do
+            if ! grep -qE "\b${insn}\b" "$X86_DISASM"; then
+              echo "ERROR: Missing expected x86-64 half-float/math/distance/quant instruction: ${insn}" >&2
+              exit 1
+            fi
+          done
+          echo "x86-64 half-float/math/distance/quant disassembly check PASS"
+          ARM64_OBJ="${{ runner.temp }}/numeric-guards/numeric-ARM64-probe"
+          crystal build --cross-compile --target aarch64-unknown-linux-gnu --warnings all --error-on-warnings \
+            tools/probes/numeric-ARM64/native-conformance.cr -o "$ARM64_OBJ"
+          ARM64_DISASM="${{ runner.temp }}/numeric-guards/numeric-ARM64-probe.disasm"
+          # +dotprod,+i8mm,+sve: without them llvm-objdump does not decode the
+          # SIMD::Quantization sdot/usdot kernels or the SIMD::Mathematics SVE kernels.
+          "$LLVM_OBJDUMP" --mattr=+bf16,+dotprod,+i8mm,+sve -d "${ARM64_OBJ}.o" > "$ARM64_DISASM"
+          for insn in fcvtl fcvtn shll bfcvtn bfdot cnt addp uzp1 fmls sdot usdot whilelt; do
+            if ! grep -qE "\b${insn}\b" "$ARM64_DISASM"; then
+              echo "ERROR: Missing expected ARM64 half-float/math/distance/quant instruction: ${insn}" >&2
+              exit 1
+            fi
+          done
+          python3 - "$ARM64_DISASM" << 'PYEOF'
+          import re, sys
+          asm = open(sys.argv[1]).read()
+          numeric_re = re.compile(r'(Precision::Half|FP16|BF16|SIMD::Mathematics|Distances|Complex|Quantization|Normalization|Algebra::Linear)', re.I)
+          # Check inline-asm clobbers of callee-saved v8-v15 (d8-d15/q8-q15, and z8-z15, whose low 64 bits
+          # are d8-d15) without stp/str [sp save in the half-float, math, distance and quant symbols
+          sym_blocks = re.split(r'\n(?=[0-9a-f]+ <[^>]+>:)', asm)
+          matched_symbols = 0
+          bad = []
+          for blk in sym_blocks:
+            m = re.match(r'[0-9a-f]+ <([^>]+)>:', blk)
+            if not m or not numeric_re.search(m.group(1)):
+              continue
+            matched_symbols += 1
+            sym = m.group(1)
+            insns = [l.split('\t', 1)[1] for l in blk.splitlines()[1:] if '\t' in l]
+            saved = set()
+            for ins in insns:
+              if re.search(r'\b(stp|str)\b', ins) and re.search(r'\[sp\b', ins):
+                for r in re.findall(r'\b[dq](8|9|1[0-5])\b', ins.split('[sp', 1)[0]):
+                  saved.add(int(r))
+            for ins in insns:
+              touched = {int(r) for r in re.findall(r'\b[vqdshbz](8|9|1[0-5])\b', ins)}
+              unsaved = sorted(touched - saved)
+              if unsaved:
+                bad.append((sym, unsaved, ins.strip()))
+          if matched_symbols == 0:
+            print("ERROR: half-float/math/distance/quant ARM64 disassembly matched 0 symbols", file=sys.stderr)
+            sys.exit(1)
+          if bad:
+            for s, u, l in bad[:10]:
+              print(f"ERROR: unsaved v8-v15 ({u}) touch in {s}: {l}", file=sys.stderr)
+            sys.exit(1)
+          print(f"Half-float/math/distance/quant ARM64 disassembly & callee-saved v8-v15 check PASS ({matched_symbols} symbols)")
+          PYEOF
+      - name: Check Win64 --no-codegen of the half-float, math, distance, complex and quant kernels (5 specs + guard harness)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          for f in \
+            spec/CPU-features-numeric_spec.cr \
+            spec/half-precision_spec.cr \
+            spec/mathematics_spec.cr \
+            spec/distances_spec.cr \
+            spec/complex_spec.cr \
+            tools/numeric-guard-pages.cr; do
+            crystal build --no-codegen --target x86_64-pc-windows-msvc --warnings all --error-on-warnings "$f"
+          done
+      - name: Check Zen 4 disassembly of compress (zero memory-dest vpcompress)
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          LLVM_OBJDUMP="$(command -v llvm-objdump || true)"
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            cand="$(compgen -c llvm-objdump- 2>/dev/null | sort -rV | head -n 1 || true)"
+            if [ -n "$cand" ]; then
+              LLVM_OBJDUMP="$(command -v "$cand" || true)"
+            fi
+          fi
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            echo "ERROR: llvm-objdump (or llvm-objdump-*) is required for the compress Zen 4 disassembly and was not found in PATH" >&2
+            exit 1
+          fi
+          DISASM="${{ runner.temp }}/bit-ops-guards/guards.disasm"
+          COMP_LINES="${{ runner.temp }}/bit-ops-guards/guards.compress"
+          "$LLVM_OBJDUMP" -d "${{ runner.temp }}/bit-ops-guards/guards" > "$DISASM"
+          REG_RE='\b(vpcompress[bwdq]|vcompressp[sd])[[:space:]]+%[xyz]mm[0-9]+,[[:space:]]*%[xyz]mm[0-9]+([[:space:]]|\{|$)'
+          grep -Ev '(:|<[^>]*>)[[:space:]]*$' "$DISASM" | grep -E '\b(vpcompress[bwdq]|vcompressp[sd])\b' > "$COMP_LINES" || true
+          REG_COUNT=$(grep -Ec "$REG_RE" "$COMP_LINES" || true)
+          if [ "$REG_COUNT" -lt 1 ]; then
+            echo "ERROR: Expected >= 1 register-destination vpcompress/vcompress instruction in disassembly" >&2
+            exit 1
+          fi
+          if grep -Ev "$REG_RE" "$COMP_LINES"; then
+            echo "ERROR: Found non-register-destination vpcompress/vcompress (violates Zen 4 rule)" >&2
+            exit 1
+          fi
+          echo "Zen 4 disassembly check PASS: ${REG_COUNT} register-destination vpcompress/vcompress, zero memory-destination"
+
+  native-arm64:
+    # These jobs execute on ARM64 hardware; cross-compilation receipts alone
+    # are not a native correctness gate. Keep the min compiler lane explicit.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            crystal: 1.20.0
+          - os: ubuntu-24.04-arm
+            crystal: latest
+          # Homebrew's Crystal: see the verify job.
+          - os: macos-15
+            crystal: homebrew
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        if: matrix.crystal != 'homebrew'
+        with:
+          crystal: ${{ matrix.crystal }}
+      - name: Install Homebrew's Crystal
+        if: matrix.crystal == 'homebrew'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          brew install crystal
+          crystal --version
+      - name: Verify real ARM64 runner
+        run: |
+          case "$(uname -m)" in
+            aarch64|arm64) ;;
+            *) echo "This job requires native ARM64; refusing cross/emulated completion" >&2; exit 1 ;;
+          esac
+      - name: Record ARM64 feature set
+        run: crystal eval 'require "./src/SIMD/core"; puts SIMD::CPU.features'
+      - name: Native ARM64 spec suite
+        if: runner.os == 'Linux'
+        run: SIMD_SKIP_COMPILE_PROBES=1 crystal spec --warnings all --error-on-warnings
+      - name: Native ARM64 half-float, math, distance, complex and quant specs (FEAT_BF16 masked)
+        if: runner.os == 'Linux'
+        run: SIMD_DISABLE_FEATURES=arm_bf16 SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/BF16-arithmetic_spec.cr spec/complex_spec.cr spec/CPU-features-numeric_spec.cr spec/distances_spec.cr spec/floating-point-distances_spec.cr spec/FP16-arithmetic_spec.cr spec/half-precision_spec.cr spec/linear-algebra_spec.cr spec/mathematics-float64_spec.cr spec/mathematics_spec.cr spec/ML-activations_spec.cr spec/normalization_spec.cr spec/quantization_spec.cr --warnings all --error-on-warnings
+      # Every ARM64 runner. macos-15 (Apple M1) has DotProd but no I8MM, so
+      # there dot_i8_i8 runs sdot, and dot_u8_i8 and gemv_u8_i8_i32 run sdot
+      # with the UInt8 operand biased by ^ 0x80, except under the DotProd mask.
+      - name: Native ARM64 quant specs (DotProd masked)
+        run: SIMD_DISABLE_FEATURES=dotprod SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/quantization_spec.cr --warnings all --error-on-warnings
+      - name: Native ARM64 quant specs (I8MM masked)
+        run: SIMD_DISABLE_FEATURES=i8mm SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/quantization_spec.cr --warnings all --error-on-warnings
+      - name: Native ARM64 quant specs (DotProd and I8MM masked)
+        run: SIMD_DISABLE_FEATURES=dotprod,i8mm SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/quantization_spec.cr --warnings all --error-on-warnings
+      - name: Matrix endpoints on NEON and Scalar
+        if: runner.os == 'Linux' && matrix.crystal == 'latest'
+        run: |
+          check="$RUNNER_TEMP/check-matrix-endpoints"
+          crystal build --release --no-debug --warnings all --error-on-warnings tools/check-matrix-endpoints.cr -o "$check"
+          SIMD_DISABLE_FEATURES=sme,i8mm,dotprod "$check" neon neon
+          "$check" scalar scalar
+      - name: Check existing manual NEON kernels against independent scalar oracles
+        run: crystal run --release --warnings all --error-on-warnings tools/NEON-baseline-conformance.cr
+      - name: Check manual NEON masked-feature fallback
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/NEON-baseline-conformance.cr
+      - name: Check generated families with explicit NEON, Auto and Scalar
+        run: crystal run --warnings all --error-on-warnings tools/probes/NEON-compiler/native-conformance.cr
+      - name: Verify optimized native NEON execution
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/NEON-compiler/native-conformance.cr
+      - name: Verify disabled-NEON fallback in release
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/NEON-compiler/native-conformance.cr
+      - name: Verify native guarded-memory tails and must-fault control
+        if: runner.os == 'Linux'
+        run: node tools/run-NEON-guards.mjs
+      - name: Half-float, math, distance, complex and quant guard pages (must-fault controls, then every AArch64 mask)
+        if: runner.os == 'Linux'
+        run: node tools/run-numeric-guards.mjs --release
+      - name: Measure matched native scalar, direct NEON and checked families
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/NEON-compiler/benchmark-native.cr > neon-compiler-benchmark.csv
+      - uses: actions/upload-artifact@v7
+        with:
+          name: neon-compiler-benchmark-${{ matrix.os }}-${{ matrix.crystal }}
+          path: neon-compiler-benchmark.csv
+          retention-days: 7
+      - name: Verify ordinary manual NEON consumer
+        run: crystal run --release --warnings all --error-on-warnings examples/smoke.cr -- 1031
+      - name: Generated NEON ops and reductions against Scalar and oracles
+        run: crystal run --warnings all --error-on-warnings tools/probes/NEON-integer-compiler/native-conformance.cr
+      - name: Generated NEON ops, optimized native execution
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/NEON-integer-compiler/native-conformance.cr
+      - name: Generated NEON ops, disabled-NEON fallback in release
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/NEON-integer-compiler/native-conformance.cr
+      - name: Generated NEON ops, scalar vs NEON timings
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/NEON-integer-compiler/benchmark-native.cr > neon-integer-benchmark.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: neon-integer-benchmark-${{ matrix.os }}-${{ matrix.crystal }}
+          path: neon-integer-benchmark.txt
+          retention-days: 7
+      - name: ARM64 conformance, core float and byte ops (default features)
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/byte-search-ARM64/native-conformance.cr
+      - name: ARM64 conformance, core float and byte ops (DotProd disabled)
+        run: SIMD_DISABLE_FEATURES=dotprod crystal run --release --warnings all --error-on-warnings tools/probes/byte-search-ARM64/native-conformance.cr
+      - name: ARM64 conformance, core float and byte ops (I8MM disabled)
+        run: SIMD_DISABLE_FEATURES=i8mm crystal run --release --warnings all --error-on-warnings tools/probes/byte-search-ARM64/native-conformance.cr
+      - name: ARM64 conformance, core float and byte ops (NEON disabled)
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/byte-search-ARM64/native-conformance.cr
+      - name: ARM64 conformance, bit-op, shift and compress (default features)
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/bit-operations-ARM64/native-conformance.cr
+      - name: ARM64 conformance, bit-op, shift and compress (NEON disabled)
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/bit-operations-ARM64/native-conformance.cr
+      - name: ARM64 conformance, CLMUL, UTF-8, Base64 and JSON (default features)
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/encoding-ARM64/native-conformance.cr
+      - name: ARM64 conformance, CLMUL, UTF-8, Base64 and JSON (PMULL disabled)
+        run: SIMD_DISABLE_FEATURES=pmull crystal run --release --warnings all --error-on-warnings tools/probes/encoding-ARM64/native-conformance.cr
+      - name: ARM64 conformance, CLMUL, UTF-8, Base64 and JSON (NEON disabled)
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/encoding-ARM64/native-conformance.cr
+      - name: ARM64 conformance, half-float, math, distance, complex and quant (default features)
+        run: crystal run --release --warnings all --error-on-warnings tools/probes/numeric-ARM64/native-conformance.cr
+      - name: ARM64 conformance, half-float, math, distance, complex and quant (FP16 disabled)
+        run: SIMD_DISABLE_FEATURES=arm_fp16 crystal run --release --warnings all --error-on-warnings tools/probes/numeric-ARM64/native-conformance.cr
+      - name: ARM64 conformance, half-float, math, distance, complex and quant (BF16 disabled)
+        run: SIMD_DISABLE_FEATURES=arm_bf16 crystal run --release --warnings all --error-on-warnings tools/probes/numeric-ARM64/native-conformance.cr
+      - name: ARM64 conformance, half-float, math, distance, complex and quant (DotProd disabled)
+        run: SIMD_DISABLE_FEATURES=dotprod crystal run --release --warnings all --error-on-warnings tools/probes/numeric-ARM64/native-conformance.cr
+      - name: ARM64 conformance, half-float, math, distance, complex and quant (I8MM disabled)
+        run: SIMD_DISABLE_FEATURES=i8mm crystal run --release --warnings all --error-on-warnings tools/probes/numeric-ARM64/native-conformance.cr
+      - name: ARM64 conformance, half-float, math, distance, complex and quant (NEON disabled)
+        run: SIMD_DISABLE_FEATURES=neon crystal run --release --warnings all --error-on-warnings tools/probes/numeric-ARM64/native-conformance.cr
+
+  native-win64:
+    # Separate native execution from the Linux-to-COFF codegen/ABI audit.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - name: Inspect native x64 unwind records and recover caller state
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          crystal --version
+          clang --version
+          llvm-readobj --version
+          python -I tools/elementwise/check-Win64-unwind.py "$env:RUNNER_TEMP/unwind" --native
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: win64-unwind
+          path: ${{ runner.temp }}/unwind/*.json
+          retention-days: 7
+      - name: Execute generated x86 family on native Windows
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = crystal env CRYSTAL_PATH
+          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
+          crystal run --release --warnings all --error-on-warnings tools/probes/compiler-consumer/generated.cr
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: AVX-512 detection and specs on native Windows
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = crystal env CRYSTAL_PATH
+          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
+          crystal run --warnings all --error-on-warnings tools/probes/CPU-detection/CPU-probe.cr
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $specs = Get-Content tools/spec-partitions.txt |
+            ForEach-Object {
+              $t = $_.Trim()
+              if ($t -and -not $t.StartsWith('#')) { ($t -split '\s+')[1] }
+            }
+          $start = [Array]::IndexOf($specs, 'spec/compiler-AVX-512_spec.cr')
+          if ($start -lt 0) { throw 'spec/compiler-AVX-512_spec.cr not found in tools/spec-partitions.txt' }
+          crystal spec --warnings all --error-on-warnings @($specs[$start..($specs.Length - 1)])
+
+  native-win-arm64:
+    # Windows on Arm. Crystal publishes Windows AArch64 builds (labelled
+    # unsupported), which install-crystal installs for `latest`. SIMD::CPU
+    # reads the optional AArch64 features from Windows'
+    # IsProcessorFeaturePresent; the first step records what it finds (the
+    # runners have DotProd, I8MM, SVE, SVE2, PMULL, FP16 and BF16). The suite
+    # runs natively, without the compile probes, which the verify jobs run.
+    # Then the half-float, math, distance, complex and quant ARM64 probe runs under each mask, so the DotProd, I8MM,
+    # FP16, BF16 and SVE paths and their fallbacks all execute.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    env:
+      SIMD_SKIP_COMPILE_PROBES: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - name: Record CPU feature set (IsProcessorFeaturePresent)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          crystal --version
+          Set-Content -Path Win-features.cr -Value 'require "./src/SIMD/core"', 'puts SIMD::CPU.features', 'puts SIMD.supported_backends'
+          crystal run Win-features.cr
+      - name: Spec suite natively
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = crystal env CRYSTAL_PATH
+          $env:CRYSTAL_PATH = "$($PWD.Path)\src;$base"
+          crystal spec --warnings all --error-on-warnings
+      - name: ARM64 half-float, math, distance, complex and quant probe under each mask
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          crystal build --release --warnings all --error-on-warnings tools/probes/numeric-ARM64/native-conformance.cr -o numeric-probe.exe
+          foreach ($mask in @('', 'dotprod', 'i8mm', 'arm_fp16', 'arm_bf16', 'sve', 'neon')) {
+            $env:SIMD_DISABLE_FEATURES = $mask
+            Write-Output "SIMD_DISABLE_FEATURES=$mask"
+            .\numeric-probe.exe
+          }
+  native-macos-x64:
+    # Runs the sysctl AVX-512 path on a real Intel Mac. The specs skip
+    # their AVX-512 kernels when the runner's CPU has none. Its compile probes
+    # are the only ones on x86-64 macOS (14 allocatable GPRs), so they stay;
+    # the spec list is split across two runners instead. It keeps the official
+    # Crystal, on LLVM 15: x86-64 has no LLVM floor (src/SIMD/core.cr) and
+    # Homebrew has no Intel-macOS bottle; the specs that cross-compile to
+    # AArch64 report pending here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1]
+    name: native-macos-x64 (part ${{ matrix.part }} of 2)
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - run: sysctl hw.optional.avx512f || true
+      - run: crystal run --warnings all --error-on-warnings tools/probes/CPU-detection/CPU-probe.cr
+      - shell: bash
+        run: |
+          set -euo pipefail
+          specs=()
+          while IFS= read -r line; do
+            [ -n "$line" ] && specs+=("$line")
+          done < <(awk -v part=${{ matrix.part }} '!/^[[:space:]]*(#|$)/ { if ($2 == "spec/compiler-AVX-512_spec.cr") on=1; if (on && (n++ % 2) == part) print $2 }' tools/spec-partitions.txt)
+          test "${#specs[@]}" -gt 0
+          crystal spec --warnings all --error-on-warnings "${specs[@]}"
+
+  checkpoint:
+    # tools/verify-checkpoint.mjs runs only on x86-64 (its release matrix
+    # builds with --mcpu x86-64). Several of its gates run nowhere else in
+    # CI: the 20-mask --release matrix, the masked debug specs, the
+    # per-partition --no-codegen checks, the guard runs and the fuzzers.
+    # Four runners share the gates; the verify job already runs
+    # tools/verify.sh, so its `verify` step is left out. Two release shards
+    # each build the release binary and run every other mask, which takes
+    # about 3 minutes off the job that set the run's wall time. The `gates`
+    # shard takes everything not named by the others, so a new step runs
+    # somewhere.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: release 1/2
+            select: --only release --release-shard 1/2
+          - shard: release 2/2
+            select: --only release --release-shard 2/2
+          - shard: debug
+            select: --only debug
+          - shard: gates
+            select: --except verify,release,debug
+    name: checkpoint (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - name: Record CPU feature set
+        run: crystal eval 'require "./src/SIMD/core"; puts SIMD::CPU.features'
+      - run: node tools/verify-checkpoint.mjs --out "$RUNNER_TEMP/checkpoint" ${{ matrix.select }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: checkpoint-logs-${{ matrix.shard }}
+          path: ${{ runner.temp }}/checkpoint
+          retention-days: 7
+  avx512:
+    # AVX-512 on every CI run (docs/PLAN.md D9). A runner that has every AVX-512
+    # extension the kernels use runs the parts natively. One that lacks only
+    # AVX512-FP16 (Zen 4 and 5) runs them natively too, then the specs that
+    # reach the FP16 kernels under Intel SDE emulating Sapphire Rapids (`-spr`:
+    # AVX-512 with VNNI, VBMI2, BF16 and FP16). Any other runs every part under
+    # SDE. The owner accepted Intel's licence (the Intel Simplified Software
+    # License) on 2026-12-07; SDE is downloaded only when needed, checked
+    # against its SHA-256, and never committed. CI and the `avx512` check in
+    # tools/remote-check.mjs select every spec file that names AVX-512.
+    # CI runs two shards each in release and debug. SIMD_TEST_HIGH_REGISTERS=1
+    # affects only generated kernels, so the extra release run selects files
+    # that mention SIMD/compiler (tools/AVX-512-specs.mjs --compiler).
+    # The verify jobs cover the compile probes skipped here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [release 1/2, release 2/2, release high-registers, debug 1/2, debug 2/2, guards]
+    name: avx512 (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SIMD_SKIP_COMPILE_PROBES: '1'
+      SDE_URL: https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-lin.tar.xz
+      SDE_SHA256: 94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
+      NEEDED: AVX512 AVX512VNNI AVX512VBMI AVX512VBMI2 AVX512POPCNT AVX512CD AVX512BF16 AVX512FP16 GFNI VPCLMULQDQ
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      # Sets RUN_UNDER for the steps below: empty to run natively, or the SDE
+      # command; and FP16_UNDER, the SDE command when only the FP16 specs need
+      # it. Under SDE it also fails unless SDE exposes every extension, so a
+      # change in SDE cannot leave the AVX-512 paths unrun while every spec
+      # still passes on the lower tiers.
+      - name: Run natively where this runner has the AVX-512 extensions, else under SDE
+        run: |
+          printf 'require "./src/SIMD/core"\nputs SIMD::CPU.features\n' > AVX-512-features.cr
+          crystal build -o "$RUNNER_TEMP/features" AVX-512-features.cr
+          missing() { for f in $NEEDED; do case " | $1 | " in *" | $f | "*) ;; *) echo "$f" ;; esac; done; }
+          host=$("$RUNNER_TEMP/features")
+          grep -m1 'model name' /proc/cpuinfo
+          echo "host: $host"
+          lacking=$(missing "$host" | tr '\n' ' ')
+          if [ -z "$lacking" ]; then
+            echo "Running natively: this runner has every AVX-512 extension the kernels use."
+            echo "RUN_UNDER=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/sde.tar.xz" "$SDE_URL"
+          echo "$SDE_SHA256  $RUNNER_TEMP/sde.tar.xz" | sha256sum --check -
+          mkdir "$RUNNER_TEMP/sde"
+          tar -xJf "$RUNNER_TEMP/sde.tar.xz" -C "$RUNNER_TEMP/sde" --strip-components=1
+          echo "$RUNNER_TEMP/sde" >> "$GITHUB_PATH"
+          emulated=$("$RUNNER_TEMP/sde/sde64" -spr -- "$RUNNER_TEMP/features")
+          echo "under SDE: $emulated"
+          if [ -n "$(missing "$emulated")" ]; then
+            echo "SDE does not expose: $(missing "$emulated" | tr '\n' ' ')"
+            exit 1
+          fi
+          if [ "$lacking" = "AVX512FP16 " ]; then
+            echo "Running natively, and the AVX512-FP16 specs under Intel SDE 10.13.1: this runner lacks only AVX512FP16."
+            echo "RUN_UNDER=" >> "$GITHUB_ENV"
+            echo "FP16_UNDER=sde64 -spr --" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "Running under Intel SDE 10.13.1; this runner lacks: $lacking"
+          echo "RUN_UNDER=sde64 -spr --" >> "$GITHUB_ENV"
+      # Also sets ORACLE when this part's binary holds the explicit-tier
+      # oracle (a release shard), and builds the part's FP16 specs on their
+      # own when FP16_UNDER is set. SIMD_TEST_HIGH_REGISTERS leaves the FP16
+      # kernels alone, so the high-registers part has no FP16 build.
+      - name: Build the AVX-512 specs
+        if: matrix.part != 'guards'
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          flags=--release
+          case "$PART" in
+            'release high-registers') export SIMD_TEST_HIGH_REGISTERS=1 ; select=--compiler ;;
+            release*) select="--shard ${PART#release }" ;;
+            debug*) flags= ; select="--shard ${PART#debug }" ;;
+          esac
+          files=$(node tools/AVX-512-specs.mjs $select)
+          echo "$files"
+          crystal build $flags -o "$RUNNER_TEMP/AVX-512-specs" $files
+          case "$PART" in
+            'release '[0-9]*)
+              if echo "$files" | grep -qx spec/explicit-tier_spec.cr; then echo "ORACLE=1" >> "$GITHUB_ENV"; fi ;;
+          esac
+          if [ -n "${FP16_UNDER:-}" ] && [ "$PART" != 'release high-registers' ]; then
+            fp16=$(node tools/AVX-512-specs.mjs $select --fp16)
+            if [ -n "$fp16" ]; then
+              echo "FP16 specs, run under SDE:" $fp16
+              crystal build $flags -o "$RUNNER_TEMP/avx512_fp16_specs" $fp16
+              echo "FP16_SPECS=1" >> "$GITHUB_ENV"
+            fi
+          fi
+      # Under SDE the part leaves out the examples tagged
+      # `no-avx512-children`. Each starts child processes that need no
+      # AVX-512 (masks that remove all of it, the compiler, an AArch64-only
+      # probe), and SDE emulates every child too: a debug part's binary
+      # takes 18-38 s to start there against 0.03 s natively, and these four
+      # examples took about 390 s. The verify jobs, and natively run parts,
+      # still run them.
+      - name: Run them
+        if: matrix.part != 'guards'
+        run: |
+          skip=()
+          if [ -n "$RUN_UNDER" ]; then skip=(--tag '~no-avx512-children'); fi
+          $RUN_UNDER "$RUNNER_TEMP/AVX-512-specs" --no-color --junit_output "$RUNNER_TEMP/junit.xml" "${skip[@]}"
+      - name: Matrix endpoints on AVX-512 and narrower x86 tiers
+        if: matrix.part == 'release 1/2'
+        run: |
+          check="$RUNNER_TEMP/check-matrix-endpoints"
+          crystal build --release --no-debug --warnings all --error-on-warnings tools/check-matrix-endpoints.cr -o "$check"
+          $RUN_UNDER "$check" avx512_fma avx512_vnni
+          SIMD_DISABLE_FEATURES=vnni $RUN_UNDER "$check" avx2_fma avx2
+          SIMD_DISABLE_FEATURES=fma,vnni $RUN_UNDER "$check" avx2 avx2
+          SIMD_DISABLE_FEATURES=avx2 $RUN_UNDER "$check" sse2 sse2
+      - name: Run the AVX512-FP16 specs under SDE
+        if: env.FP16_SPECS == '1'
+        run: $FP16_UNDER "$RUNNER_TEMP/avx512_fp16_specs" --no-color --junit_output "$RUNNER_TEMP/junit_fp16.xml"
+      # The seconds each file's examples took, for the shard weights in
+      # tools/AVX-512-specs.mjs (DEBUG_SDE_SECONDS: debug parts under SDE).
+      - name: Seconds per spec file
+        if: always() && matrix.part != 'guards'
+        run: |
+          if [ -f "$RUNNER_TEMP/junit.xml" ]; then
+            echo "${{ matrix.part }}, ${RUN_UNDER:-native}:"
+            node tools/AVX-512-specs.mjs --seconds "$RUNNER_TEMP/junit.xml"
+          fi
+          if [ -f "$RUNNER_TEMP/junit_fp16.xml" ]; then
+            echo "${{ matrix.part }}, AVX512-FP16 specs, $FP16_UNDER:"
+            node tools/AVX-512-specs.mjs --seconds "$RUNNER_TEMP/junit_fp16.xml"
+          fi
+      # The masks that remove one feature an AVX-512 kernel needs beyond the
+      # tier (docs/PLAN.md D4): the oracle checks that explicit
+      # AVX512 then runs the next kernel down. `avx512vnni` leaves AVX-VNNI,
+      # so Quantization's explicit AVX512 then runs its AVX-VNNI kernels. `bmi2` and
+      # `popcnt` send the AVX-512 byte scans (and, for `bmi2`, Quantization's
+      # AVX512-VNNI set) to AVX2. The release mask matrix runs them on hardware runners, which rarely have
+      # AVX-512.
+      - name: Explicit-tier oracle under the vnni, avx512vnni, popcnt and bmi2 masks
+        if: env.ORACLE == '1'
+        run: |
+          status=0
+          for mask in vnni avx512vnni popcnt bmi2; do
+            echo "SIMD_DISABLE_FEATURES=$mask"
+            SIMD_DISABLE_FEATURES=$mask $RUN_UNDER "$RUNNER_TEMP/AVX-512-specs" --no-color -e "explicit-tier oracle" || status=1
+          done
+          exit $status
+      - name: Guard runners (must-fault controls, then every mask)
+        if: matrix.part == 'guards'
+        run: |
+          export SIMD_GUARD_EXEC="$RUN_UNDER"
+          node tools/run-byte-scan-guards.mjs --debug
+          node tools/run-byte-scan-guards.mjs --release
+          node tools/run-compiler-guards.mjs
+          node tools/run-compiler-guards.mjs --release
+          node tools/run-bit-operations-guards.mjs --release
+          node tools/run-encoding-guards.mjs --release
+          node tools/run-numeric-guards.mjs --release
+  sve:
+    # SVE and SVE2 at vector lengths beyond the runner's (docs/PLAN.md D12).
+    # ubuntu-24.04-arm has 128-bit SVE2, so native-arm64 already runs
+    # every spec at explicit SVE natively; this job runs the suite and the
+    # AArch64 guard runners under QEMU user-mode emulation (`qemu-aarch64 -cpu
+    # max`) at 256, 512 and 2048 bits, plus 128 bits natively, or under QEMU
+    # on a runner without SVE. The whole suite runs, not a list of files: in
+    # release it takes about 2.5 times as long under QEMU as natively. Debug
+    # runs at 2048 bits only, because QEMU runs it about 8 times slower.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [release, debug, guards]
+    name: sve (${{ matrix.part }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      SIMD_SKIP_COMPILE_PROBES: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      # QEMU emulates FEAT_SME2 from 10.1 and Ubuntu 24.04 has 8.2, so this
+      # takes Ubuntu 26.04's qemu-aarch64, which is statically linked, out of
+      # a container.
+      - name: Install QEMU user-mode emulation
+        run: |
+          mkdir -p "$RUNNER_TEMP/qemu"
+          docker run --rm -v "$RUNNER_TEMP/qemu:/out" ubuntu:26.04 bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qemu-user >/dev/null && cp /usr/bin/qemu-aarch64 /out/'
+          echo "$RUNNER_TEMP/qemu" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/qemu/qemu-aarch64" --version | head -1
+      # Sets SVE_RUNS for the steps below: `native` when the runner has SVE,
+      # else 128, then 256, 512 and 2048 (bits, run under QEMU, which also
+      # sets SME's streaming vector length to each). It fails unless
+      # SIMD::CPU detects SVE, SVE2, SME, SME_F64F64 and SME2 under QEMU, so a
+      # change in QEMU cannot leave the SVE paths, or gemm's SME and gemv's
+      # SME2 kernels (which explicit NEON runs wherever they fit), unrun while
+      # every spec still passes. No GitHub-hosted runner has SME; QEMU is its
+      # only CI.
+      - name: Choose the runs; check QEMU exposes SVE, SVE2, SME and SME2
+        run: |
+          printf 'require "./src/SIMD/core"\nputs SIMD::CPU.features\n' > SVE-features.cr
+          crystal build -o "$RUNNER_TEMP/features" SVE-features.cr
+          has() { case " | $1 | " in *" | $2 | "*) return 0 ;; esac; return 1; }
+          host=$("$RUNNER_TEMP/features")
+          echo "host: $host"
+          emulated=$(qemu-aarch64 -cpu max,sve-default-vector-length=32 "$RUNNER_TEMP/features")
+          echo "under QEMU: $emulated"
+          for f in SVE SVE2 SME SME_F64F64 SME2; do has "$emulated" $f || { echo "QEMU does not expose $f"; exit 1; }; done
+          if has "$host" SVE; then runs=native; else runs=128; echo "This runner has no SVE: 128 bits run under QEMU."; fi
+          echo "SVE_RUNS=$runs 256 512 2048" >> "$GITHUB_ENV"
+      - name: Build the spec suite
+        if: matrix.part != 'guards'
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          flags=()
+          [ "$PART" = release ] && flags=(--release)
+          crystal build "${flags[@]}" -o "$RUNNER_TEMP/specs" spec/*_spec.cr
+      - name: Run it
+        if: matrix.part != 'guards'
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          runs=$SVE_RUNS
+          [ "$PART" = debug ] && runs=2048
+          status=0
+          for vl in $runs; do
+            run=; [ "$vl" = native ] || run="qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)),sme-default-vector-length=$((vl / 8))"
+            echo "::group::SVE vector length: $vl"
+            $run "$RUNNER_TEMP/specs" --no-color || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+      - name: Verify SME length changes, caller ZA and recovery
+        if: matrix.part == 'release'
+        run: |
+          crystal build --release --warnings all --error-on-warnings tools/check-SME-state.cr -o "$RUNNER_TEMP/check-SME-state"
+          # Always emulate these cases. Native SVE does not imply SME.
+          for bytes in 16 64 256; do
+            qemu-aarch64 -cpu max,sve-default-vector-length=64,sme-default-vector-length=$bytes "$RUNNER_TEMP/check-SME-state" "$bytes"
+          done
+          # Hold ordinary SVE at 16 bytes while each thread starts SME at 64.
+          for bytes in 64 32 256; do
+            qemu-aarch64 -cpu max,sve-default-vector-length=16,sme-default-vector-length=64 "$RUNNER_TEMP/check-SME-state" 64 "$bytes"
+          done
+      - name: Check terminal matrix blocks on SME and all NEON row paths
+        if: matrix.part == 'release'
+        run: |
+          check="$RUNNER_TEMP/check-matrix-endpoints"
+          crystal build --release --no-debug --warnings all --error-on-warnings tools/check-matrix-endpoints.cr -o "$check"
+          run=(qemu-aarch64 -cpu max,sve-default-vector-length=64,sme-default-vector-length=64 "$check")
+          "${run[@]}" neon_sme
+          SIMD_DISABLE_FEATURES=sme "${run[@]}" neon neon_i8mm
+          SIMD_DISABLE_FEATURES=sme2 "${run[@]}" rows neon_i8mm
+          SIMD_DISABLE_FEATURES=sme2,i8mm "${run[@]}" rows neon_dotprod
+          SIMD_DISABLE_FEATURES=sme2,i8mm,dotprod "${run[@]}" rows neon
+      # The masks that take SVE2, then SVE, away: the oracle checks that
+      # explicit SVE then runs the next kernel down.
+      - name: Half storage with Arm BF16 disabled
+        if: matrix.part == 'release'
+        run: SIMD_DISABLE_FEATURES=arm_bf16 qemu-aarch64 -cpu max,sve-default-vector-length=64 "$RUNNER_TEMP/specs" --no-color -e "Float32 graph storage"
+      - name: Explicit-tier oracle under the sve2 and sve masks (512 bits)
+        if: matrix.part == 'release'
+        run: |
+          status=0
+          for mask in sve2 sve; do
+            echo "SIMD_DISABLE_FEATURES=$mask"
+            SIMD_DISABLE_FEATURES=$mask qemu-aarch64 -cpu max,sve-default-vector-length=64 "$RUNNER_TEMP/specs" --no-color -e "explicit-tier oracle" || status=1
+          done
+          exit $status
+      - name: AArch64 guard runners (must-fault controls, then every mask) at each length
+        if: matrix.part == 'guards'
+        run: |
+          status=0
+          for vl in $SVE_RUNS; do
+            [ "$vl" = native ] && continue  # native-arm64 runs them natively
+            echo "::group::SVE vector length: $vl bits"
+            export SIMD_GUARD_EXEC="qemu-aarch64 -cpu max,sve-default-vector-length=$((vl / 8)),sme-default-vector-length=$((vl / 8))"
+            SIMD_NEON_GUARDS_OUT="$RUNNER_TEMP/neon-$vl" node tools/run-NEON-guards.mjs || status=1
+            NUMERIC_GUARDS_OUT="$RUNNER_TEMP/numeric-$vl" node tools/run-numeric-guards.mjs --release || status=1
+            echo "::endgroup::"
+          done
+          exit $status

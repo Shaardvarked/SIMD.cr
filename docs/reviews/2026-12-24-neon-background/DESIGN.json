@@ -1,0 +1,13 @@
+{
+  "study": "NEON background, version 1",
+  "status": "Withdrawn before implementation",
+  "date": "2026-12-24",
+  "native_authorized": false,
+  "archive_root_from_repo": "../SIMD.cr-archive",
+  "archived_inputs": {
+    "2026-12-24-neon-background-design.DD5NI20X/DESIGN.json": "99d95a68e2ec02f8bfdb40b66bdeabe7d3390b6f0543f139502269f4b4500aae",
+    "2026-12-24-neon-background-challenge.eEVCV1Hl/SYNTHESIS.md": "b94f5b10f141512b8302ca9c26db68c7b5d99058f4fb0e0efe6c857819ae821b",
+    "2026-12-24-neon-exposure.29JVM43Q/NEXT.md": "e9a96d44dd09ff3e4557dec94c01dacc005dabacd436f68539e344e9f3bac375",
+    "2026-12-24-displaced-v2-reboot.mtFfPVpO/CLOSED.sha256": "a67b2ae9e6dbb15260bdcd534efb28d686407a45cb24a0ddf33c3724921f817e"
+  }
+}

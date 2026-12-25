@@ -1,5 +1,5 @@
 {% if flag?(:linux) && flag?(:x86_64) %}
-  module CompilerGuard
+  module Guard::Compiler
     LENGTHS = (0..131).to_a
 
     @@checks = 0_i64
@@ -67,8 +67,8 @@
       end
     end
 
-    def self.exercise_all(arenas : Array(GuardArena), n : Int32, edge : Symbol, backends : Array(SIMD::Backend)) : Nil
-      k = CompilerGuardKernels
+    def self.exercise_all(arenas : Array(Arena), n : Int32, edge : Symbol, backends : Array(SIMD::Backend)) : Nil
+      k = Guard::Compiler::Kernels
       sc = SIMD::Backend::Scalar
 
       # 1. Float ops + sum + dot
@@ -731,9 +731,9 @@
 
     # Split-projection guard pass at large lengths (1025, 4097) on 10-page GuardArenas.
     def self.exercise_split_projection(backends : Array(SIMD::Backend)) : Nil
-      k = CompilerGuardKernels
+      k = Guard::Compiler::Kernels
       sc = SIMD::Backend::Scalar
-      arenas = Array.new(5) { GuardArena.new(10) }
+      arenas = Array.new(5) { Arena.new(10) }
       begin
         [1025, 4097].each do |n|
           [:left, :right].each do |edge|
@@ -803,7 +803,7 @@
 
     # Intentional 1-byte out-of-bounds access into a PROT_NONE guard page.
     def self.must_fault(mode : Symbol) : Nil
-      arena = GuardArena.new
+      arena = Arena.new
       begin
         case mode
         when :read
@@ -829,12 +829,12 @@
 
     def self.run : Nil
       # `Auto` and every explicit backend this CPU/OS accepts, in tier order
-      # (docs/PLAN.md D7; specs use `explicit_backends` from spec_helper).
+      # (docs/PLAN.md D7; specs use `explicit_backends` from spec-helper).
       backends = [SIMD::Backend::Auto] + [
         SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::SSE41,
         SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE,
       ].select { |b| SIMD::CPU.supported?(b) }
-      arenas = Array.new(5) { GuardArena.new }
+      arenas = Array.new(5) { Arena.new }
       begin
         LENGTHS.each do |n|
           [:left, :right].each do |edge|

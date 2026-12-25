@@ -1,4 +1,4 @@
-require "./spec_helper"
+require "./spec-helper"
 
 describe "saturating 16-bit to 8-bit narrowing" do
   {% for source, target in {Int16 => Int8, UInt16 => UInt8} %}

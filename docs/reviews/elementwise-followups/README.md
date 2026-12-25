@@ -1,11 +1,11 @@
 # Elementwise qualification, 2026-12-12
 
-The [execution plan](../../ELEMENTWISE_EXECUTION.md) started at
+The [execution plan](../../history/ELEMENTWISE-EXECUTION.md) started at
 [`6c19427`](https://github.com/Shaardvarked/SIMD.cr/commit/6c19427e5876ed7c00a54367d3919d7b0e4eb896).
 That revision passed [CI 436](https://github.com/Shaardvarked/SIMD.cr/actions/runs/49057512244).
 The suite then had no check for Windows recovering a caller partway through
 an AVX kernel's return sequence. This review adds that check and evaluates
-the two optimization proposals under [revision 5](../../ELEMENTWISE_FOLLOWUPS.md).
+the two optimization proposals under [revision 5](../../history/ELEMENTWISE-FOLLOWUPS.md).
 
 | Decision | Result | Evidence |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Use that revision in a disposable directory to reproduce the experiments.
 ## Windows x64
 
 [Run 438](https://github.com/Shaardvarked/SIMD.cr/actions/runs/49069875439/job/150940780389)
-built the same [native helper](../../../tools/probes/win64_unwind/) twice,
+built the same [native helper](../../../tools/probes/Win64-unwind/) twice,
 first against the fix and then against the original source. The Windows
 runner used Crystal 1.22.3 with LLVM 23.1.1 and Clang and LLVM tools 20.1.8.
 The first attempt in run 437 failed at link time because the linker ran
@@ -41,13 +41,13 @@ at that commit. Routine CI checks only the proposed library.
 | Isolated AVX2 trial, changed tier only | 149 | 154 | 285 / 768 |
 | Isolated AVX-512 trial, changed tier only | 66 | 66 | 66 / 198 |
 
-[Per-tier counts and hashes](win64.csv) include the unchanged tiers and
+[Per-tier counts and hashes](Win64.csv) include the unchanged tiers and
 adjacent probes. A boundary is the instruction pointer just before an
 instruction in the return or tail sequence. Removing or moving cleanup
 changes the number of boundaries. A single invalid exit can produce more
 than one mismatch.
 
-The [checker](../../../tools/elementwise/check_win64_unwind.py) decodes
+The [checker](../../../tools/elementwise/check-Win64-unwind.py) decodes
 the prologue, saves, reloads, stack adjustments, jumps and returns in the
 COFF object. It checks the unwind entries against those instructions. The
 native driver locates each function relative to a linked probe symbol,
@@ -91,7 +91,7 @@ widths. It found no late cleanup in 3,388 and 3,383 boundaries. This
 supplementary check does not certify all debug wrappers.
 
 The [AVX2](https://github.com/Shaardvarked/SIMD.cr/blob/4c738f4aa2c44a8fe17902eec9b0010db0e95c75/docs/reviews/elementwise-followups/avx2.patch) and [AVX-512](https://github.com/Shaardvarked/SIMD.cr/blob/4c738f4aa2c44a8fe17902eec9b0010db0e95c75/docs/reviews/elementwise-followups/avx512.patch) trials each start from
-the corrected tree. The [expanded assembly checks](../../../tools/elementwise/check_codegen.py)
+the corrected tree. The [expanded assembly checks](../../../tools/elementwise/check-code-generation.py)
 covered 217 blocks in 215 wide kernels on both compilers for the unchanged
 and two isolated x86 Linux targets. The checks cover both widths of `xor!`
 and UInt16 greater-mask, register widths and masks, output constraints,
@@ -186,7 +186,7 @@ CSV columns such as `AB-2` select an order and duration, `AB` pools
 durations and `2` pools orders. Empty columns indicate an inapplicable
 grouping. Decision flags preserve overlapping reasons. A confirmed loss or
 persistent bias is a two-run result and appears on both affected rows.
-The [acceptance rules](../../ELEMENTWISE_FOLLOWUPS.md#performance-decisions)
+The [acceptance rules](../../history/ELEMENTWISE-FOLLOWUPS.md#performance-decisions)
 apply separately to each host. A failed control keeps the corresponding
 trial exploratory, even if its primary cases look faster.
 
@@ -261,8 +261,8 @@ separate clean directory. Use a new output directory for each collection.
 ```sh
 bash tools/verify.sh
 python3 -I -m unittest discover -s tools/elementwise
-python3 -I tools/elementwise/check_codegen.py --arch x86_64
-python3 -I tools/elementwise/check_win64_unwind.py /path/to/new-static-results
+python3 -I tools/elementwise/check-code-generation.py --arch x86_64
+python3 -I tools/elementwise/check-Win64-unwind.py /path/to/new-static-results
 ```
 
 The static check requires `llvm-objdump` and `llvm-readobj`. On Windows x64
@@ -275,7 +275,7 @@ negative results. For a register-save experiment apply exactly one of
 generation check and run the native check on that tree.
 
 ```powershell
-python -I tools/elementwise/check_win64_unwind.py "$env:RUNNER_TEMP/unwind" --native
+python -I tools/elementwise/check-Win64-unwind.py "$env:RUNNER_TEMP/unwind" --native
 ```
 
 For the multiply trials the [experiment workflow](https://github.com/Shaardvarked/SIMD.cr/blob/4c738f4aa2c44a8fe17902eec9b0010db0e95c75/.github/workflows/elementwise-trials.yml)
@@ -291,7 +291,7 @@ git apply docs/reviews/elementwise-followups/adv1.patch
 if [ "$variant" = outlined ]; then
   git apply docs/reviews/elementwise-followups/outline.patch
 fi
-python3 -I tools/elementwise/check_codegen.py --arch aarch64 --neon-mul32
+python3 -I tools/elementwise/check-code-generation.py --arch aarch64 --neon-mul32
 python3 -I tools/elementwise/qualify.py adv1 "$scratch/results" \
   --base "$scratch/base" --candidate . --blocks 11 --us 500
 python3 -I tools/elementwise/qualify.py replay "$scratch/results" \

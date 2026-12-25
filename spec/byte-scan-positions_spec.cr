@@ -1,0 +1,181 @@
+require "./spec-helper"
+require "./support/mismatch-guards"
+
+# One match at every position. The forward NEON searches, including the exact
+# nibble lookup for six distinct needles, scan 64 bytes per full step and
+# locate a match vector by vector. An overlapping 16-byte loop handles the
+# remainder. The lengths include 0 to 192 and values around 1,024. The
+# forward AVX-512 kernels (explicit AVX512) take 256 bytes per step, then up to three
+# 64-byte blocks and the block ending at the input's end; the lengths around
+# each multiple of 64 up to 576 cross those. The bytes around each slice
+# match too, so a read past either end would answer.
+describe "SIMD byte scans" do
+  it "return every single match position at every length" do
+    filler = 0x67_u8
+    two = Bytes[0x22, 0x5c]
+    three = Bytes[0x22, 0x5c, 0x0a]
+    four = "\"\\\n\r".to_slice
+    six = "{}[]:,".to_slice
+    spaces = Bytes[0x20, 0x09, 0x0a, 0x0d]
+    prepared4 = SIMD::Byte::Set.new(four)
+    prepared6 = SIMD::Byte::Set.new(six)
+    twelve = "{}[]:,|`#*\n\t".to_slice
+    prepared12 = SIMD::Byte::Set.new(twelve)
+    sizes = (0..192).to_a + (4..9).flat_map { |k| [64 * k - 1, 64 * k, 64 * k + 1] } + [1023, 1024, 1025]
+    ops = {
+      "find_byte"       => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_byte(input, 0x22_u8, backend: b) },
+      "first_non_ascii" => ->(input : Bytes, b : SIMD::Backend) { SIMD.first_non_ascii(input, backend: b) },
+      "find_any2"       => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_any2(input, two[0], two[1], backend: b) },
+      "find_any3"       => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_any3(input, three[0], three[1], three[2], backend: b) },
+      "find_any_of 4"   => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_any_of(input, four, backend: b) },
+      "find_any_of 6"   => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_any_of(input, six, backend: b) },
+      "prepared set 4"  => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_any_of(input, prepared4, backend: b) },
+      "prepared set 6"  => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_any_of(input, prepared6, backend: b) },
+      "prepared set 12" => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_any_of(input, prepared12, backend: b) },
+      "find_byte_range" => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_byte_range(input, 0x30_u8, 0x39_u8, backend: b) },
+      "find_byte_class" => ->(input : Bytes, b : SIMD::Backend) { SIMD.find_byte_class(input, SIMD::Byte::Class::ASCIIWhitespace, backend: b) },
+    }
+    hit = ->(name : String, position : Int32) do
+      case name
+      when "find_byte"       then 0x22_u8
+      when "first_non_ascii" then 0x80_u8 | position.to_u8!
+      when "find_any2"       then two[position % 2]
+      when "find_any3"       then three[position % 3]
+      when "find_any_of 4", "prepared set 4"
+        four[position % 4]
+      when "find_any_of 6", "prepared set 6"
+        six[position % 6]
+      when "prepared set 12" then twelve[position % 12]
+      when "find_byte_range" then 0x30_u8 + (position % 10).to_u8
+      else                        spaces[position % 4]
+      end
+    end
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+      sizes.each do |size|
+        ops.each do |name, op|
+          storage = Bytes.new(size + 48, filler)
+          input = storage[16, size]
+          storage[0, 16].fill(hit.call(name, 0))
+          storage[16 + size, 32].fill(hit.call(name, 1))
+          op.call(input, backend).should be_nil
+          size.times do |position|
+            input[position] = hit.call(name, position)
+            got = op.call(input, backend)
+            fail "#{name} size=#{size} position=#{position} backend=#{backend}: got #{got.inspect}" unless got == position
+            input[position] = filler
+          end
+        end
+
+        left = Bytes.new(size + 48, filler)
+        right = Bytes.new(size + 48, 0x68_u8)
+        right[16, size].copy_from(left[16, size])
+        a = left[16, size]
+        b = right[16, size]
+        SIMD.first_mismatch(a, b, backend: backend).should be_nil
+        SIMD.last_mismatch(a, b, backend: backend).should be_nil
+        size.times do |position|
+          b[position] = 0x41_u8
+          got = SIMD.first_mismatch(a, b, backend: backend)
+          fail "first_mismatch size=#{size} position=#{position} backend=#{backend}: got #{got.inspect}" unless got == position
+          last = SIMD.last_mismatch(a, b, backend: backend)
+          fail "last_mismatch size=#{size} position=#{position} backend=#{backend}: got #{last.inspect}" unless last == position
+          b[position] = filler
+        end
+      end
+    end
+  end
+
+  # NEON compares two 64-byte steps per iteration and finishes with an
+  # overlapping pair or step. Lengths up to 330 leave every remainder after one
+  # and two iterations. A second difference after the first must not win, in
+  # the same vector or in a later one that overlaps it.
+  it "return the first of two differences at every length up to 330" do
+    rng = Random.new(77)
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+      (1..330).each do |size|
+        left = Bytes.new(size + 5) { rng.rand(256).to_u8 }
+        right = Bytes.new(size + 9)
+        a = left[5, size]
+        b = right[9, size]
+        b.copy_from(a)
+        SIMD.first_mismatch(a, b, backend: backend).should be_nil
+        SIMD.equal_bytes?(a, b, backend: backend).should be_true
+        size.times do |first|
+          {first + 1, first + 16, first + rng.rand(size), size - 1}.each do |second|
+            b[first] = a[first] ^ 0x01_u8
+            b[second] = a[second] ^ 0x80_u8 if first < second < size
+            got = SIMD.first_mismatch(a, b, backend: backend)
+            fail "size=#{size} first=#{first} second=#{second} backend=#{backend}: got #{got.inspect}" unless got == first
+            b[second] = a[second] if second < size
+            b[first] = a[first]
+          end
+        end
+      end
+    end
+  end
+
+  it "returns the greatest differing byte even across blocks and long equal suffixes" do
+    rng = Random.new(123)
+    {16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 511, 512, 513, 8193}.each do |n|
+      a = Bytes.new(n + 1) { rng.rand(0..255).to_u8 }[1, n]
+      b = Bytes.new(n + 3)[3, n]
+      b.copy_from(a)
+      # Aligned and unaligned differences, including embedded NULs.
+      a[2] = 0_u8
+      b[2] = 1_u8
+      {11, 15, 16, 31, 32, 63, 64, 255, 256, 511, 512, n - 1}.each do |i|
+        next if i >= n
+        b[i] = a[i] ^ 0x80_u8
+        expected = (n - 1).downto(0).find { |j| a[j] != b[j] }
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+          SIMD.last_mismatch(a, b, backend: backend).should eq(expected)
+          SIMD.last_mismatch(b, a, backend: backend).should eq(expected)
+          SIMD.last_mismatch(a, a, backend: backend).should be_nil
+        end
+      end
+    end
+  end
+
+  # The AVX-512 job runs this spec under SDE on hosts where the external
+  # byte guard suite can only exercise the narrower kernels.
+  it "keeps both reverse scan inputs in bounds at independent guards and readable page crossings" do
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+      Test::Support::MismatchGuards.check(backend).should be > 0
+    end
+  end
+
+  it "validates both byte lengths and explicit backends before reporting a route" do
+    SIMD::Backend.each do |backend|
+      events = SIMD::CPU.capture_dispatch do
+        if SIMD::CPU.supported?(backend)
+          expect_raises(ArgumentError, /length mismatch/) { SIMD.last_mismatch(Bytes.empty, Bytes[1], backend: backend) }
+          expect_raises(ArgumentError, /length mismatch/) { SIMD.last_mismatch("é", "a", backend: backend) }
+        else
+          expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.last_mismatch(Bytes.empty, Bytes.empty, backend: backend) }
+          expect_raises(ArgumentError, /unsupported SIMD backend/) { SIMD.last_mismatch("", "x", backend: backend) }
+        end
+      end
+      events.should be_empty
+    end
+  end
+
+  # count_byte at every length to 600 and around 1, 2 and 16 KiB (AVX-512's
+  # byte-lane counters from 2 KiB, summed every 63 steps of 256 bytes), on a
+  # slice of a larger buffer whose bytes around it match too: each kernel's
+  # last block (AVX2's and AVX-512's overlap bytes already counted and clear
+  # them) must count only the slice's own bytes, once.
+  it "counts every byte at every length" do
+    buffer = Bytes.new(17_000) { |i| ((i &* 7) % 3).to_u8 }
+    sizes = (0..600).to_a + [1023, 1024, 1025, 2047, 2048, 2049, 16_127, 16_128, 16_129, 16_384, 16_639]
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+      sizes.each do |size|
+        input = buffer[64, size]
+        3_u8.times do |needle|
+          got = SIMD.count_byte(input, needle, backend: backend)
+          expected = SIMD::Scalar.count_byte(input, needle)
+          fail "count_byte size=#{size} needle=#{needle} backend=#{backend}: got #{got}, expected #{expected}" unless got == expected
+        end
+      end
+    end
+  end
+end

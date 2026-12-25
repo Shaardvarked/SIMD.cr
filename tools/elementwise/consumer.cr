@@ -3,7 +3,7 @@
 # /tmp/consumer 257 3 41 Auto   # elements, shift count, input seed, runtime backend
 # To print the signature inventory without generating code, build with
 # --no-codegen -Delementwise_inventory.
-require "../../src/simd"
+require "../../src/SIMD"
 require "./inventory"
 
 # Keep the length, lane values and shift counts opaque to LLVM. Two disjoint

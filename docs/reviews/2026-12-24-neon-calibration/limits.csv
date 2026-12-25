@@ -1,0 +1,11 @@
+caller,job,mode,role,order,window,criterion,observed
+C,E17,Y,UD,combined,block1,stable_work,0.99656615598074554668419477
+C,H3r,AB,VD,combined,block3,stable_work,0.99825993771741232109197111
+C,I3,X,UD,combined,block1,stable_work,0.99900981068791849935090281
+C,S3r,AB,UD,combined,full,work,0.99907517399998513026319212
+C,S3r,AB,UD,combined,block2,stable_work,0.99919172032659733960482778
+D,I3,AB,UD,BAAB,full,stable_work,0.99872756513591638670516974
+D,I3r,AB,UE,combined,block1,stable_work,0.99579191392516282420900147
+D,I3r,Y,UD,ABBA,full,stable_work,0.99678404347174318646674534
+D,I3s,Y,UD,BAAB,full,stable_work,0.99345795050117783107780248
+D,S3r,X,UD,combined,block1,stable_work,0.99824413732922600560931865
