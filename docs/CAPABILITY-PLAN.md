@@ -13,9 +13,8 @@ operations it already has before adding new ones.
 
 ## Next: indexed and masked access
 
-**03** (gather) is in the library with a NEON kernel. x86-64 and SVE have gather
-instructions, which still need timing on such machines. Next build **04** (scatter),
-then **02** (masks). The
+**03** (gather) is in the library with NEON and AVX2 kernels. Next build **04**
+(scatter), then **02** (masks). The
 [archived design](history/CAPABILITY-PLAN.md#memory-and-lane-order) has the test
 cases.
 
@@ -45,7 +44,6 @@ cases.
 
 | ID | Capability | Value | Effort |
 | --- | --- | --- | --- |
-| 03 | Checked indexed reads: x86-64 and SVE kernels | High | Medium |
 | 04 | Indexed writes | High | High |
 | 02 | Caller-controlled masked reads and writes | High | High |
 | 13 | Additional gather widths and index types | Substantial | Medium |

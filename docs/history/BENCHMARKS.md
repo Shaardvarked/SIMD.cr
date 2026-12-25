@@ -283,6 +283,60 @@ into its own vector was level. Testing each block for neighboring indices, to
 copy them as whole vectors, took 22% off fully sequential indices and added 27%
 to random ones, against the same copy without the test.
 
+### Gather on x86-64 and Arm servers
+
+Possible kernels were timed on GitHub's runners on 25 December 2026, in ns per
+call, medians of five runs with 15 samples each. Indices are random and the
+source is 4 KiB. Every version except the usual loop checks all indices first.
+None has the argument checks of the public call.
+
+- **C:** `clang -O3 -march=x86-64-v3`, the two passes of the section above.
+- **AVX2 loads:** the index check with `vpmaxud`, then eight `vmovd` and
+  `vpinsrd` loads and two stores a step. This is the kernel in the library.
+- **AVX2 gather** and **AVX-512 gather:** the same check, then `vpgatherdd`.
+
+| CPU | Indices | Usual loop | Best plain | C | AVX2 loads | AVX2 gather | AVX-512 gather |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zen 3 (EPYC 7763) | 8 | 15.1 | 16.4 | 13.0 | 12.4 | 13.7 | none |
+| | 31 | 36.4 | 28.7 | 22.2 | 19.8 | 24.9 | none |
+| | 1,000 | 939 | 540 | 309 | 296 | 482 | none |
+| Zen 4 (EPYC 9V74) | 8 | 10.8 | 13.0 | 10.8 | 10.6 | 11.7 | 14.9 |
+| | 31 | 23.0 | 23.9 | 16.8 | 14.8 | 19.0 | 19.7 |
+| | 1,000 | 554 | 457 | 241 | 241 | 397 | 396 |
+| Zen 5 (EPYC 9V45) | 8 | 9.7 | 10.7 | 9.0 | 8.7 | 9.5 | 10.9 |
+| | 31 | 16.1 | 17.8 | 12.4 | 11.1 | 14.2 | 13.3 |
+| | 1,000 | 385 | 445 | 214 | 208 | 264 | 264 |
+| Emerald Rapids (Xeon 8573C) | 8 | 10.9 | 12.8 | 11.4 | 10.6 | 10.6 | 11.5 |
+| | 31 | 23.6 | 20.9 | 19.5 | 13.9 | 13.4 | 12.3 |
+| | 1,000 | 577 | 382 | 223 | 214 | 172 | 177 |
+| Granite Rapids (Xeon 6973P) | 8 | 9.8 | 11.0 | 10.0 | 9.5 | 9.3 | 9.8 |
+| | 31 | 29.1 | 16.8 | 15.8 | 12.2 | 11.8 | 10.8 |
+| | 1,000 | 502 | 344 | 196 | 194 | 154 | 158 |
+
+**Why not the gather instruction.** At 1,000 indices it took 27% to 65% longer
+than the loads on the three AMD CPUs, and 19% to 21% less time on the two Intel
+ones. No runner had an older Intel CPU, where the microcode fix for Gather Data
+Sampling slows the instruction down. The loads were level with or faster than C on all
+five at 1,000 indices.
+
+**Larger sources.** At 1,000 indices the loads took 0.52 to 0.80 of the best
+plain time from 64 KiB, 0.63 to 0.85 from 1 MiB and 0.63 to 1.01 from 64 MiB.
+With random indices into 64 MiB, the usual loop was the fastest on both Intel
+CPUs, at 0.71 and 0.75 of the time the loads took.
+
+**Arm servers (Neoverse N2, 128-bit SVE2).** The NEON kernel stays:
+
+| Indices | Usual loop | Best plain | C | NEON | Best SVE |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 7.8 | 9.9 | 8.6 | 9.3 | 7.5 |
+| 16 | 15.2 | 13.3 | 12.6 | 12.2 | 11.4 |
+| 64 | 51.5 | 26.1 | 27.6 | 24.5 | 23.9 |
+| 256 | 164 | 83.1 | 93.3 | 74.8 | 79.6 |
+| 1,000 | 600 | 309 | 353 | 270 | 285 |
+
+The best SVE version checks with NEON and copies with `ld1w` gathers. It saved
+up to 2 ns below 64 indices and lost from 256. Checking with SVE too was slower.
+
 ### Counting loops and the other `ld1` loops
 
 Ten more NEON loops loaded 64 bytes with four-register `ld1`. Changing them

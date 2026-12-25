@@ -256,6 +256,31 @@ require "../spec/support/compiler-fixtures/uint16-graphs"
       end
     end
 
+    def self.verify_gather(backends : Array(SIMD::Backend)) : Nil
+      ((0..34).to_a + [63, 64, 65, 96, 97, 128, 129, 512]).each do |n|
+        [:left, :right].each do |edge|
+          with_slice(n * 4, edge) do |src_mem|
+            with_slice(n * 4, edge) do |indices_mem|
+              with_slice(n * 4, edge) do |dst_mem|
+                src = Slice(UInt32).new(src_mem.to_unsafe.as(Pointer(UInt32)), n)
+                indices = Slice(Int32).new(indices_mem.to_unsafe.as(Pointer(Int32)), n)
+                dst = Slice(UInt32).new(dst_mem.to_unsafe.as(Pointer(UInt32)), n)
+                n.times do |i|
+                  src[i] = i.to_u32 &* 40_503
+                  indices[i] = n - 1 - i
+                end
+                backends.each do |backend|
+                  dst.fill(1_u32)
+                  SIMD.gather(dst, src, indices, backend: backend)
+                  check((0...n).all? { |i| dst[i] == src[n - 1 - i] }, "gather #{n} #{edge} #{backend}")
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
     def self.verify_bitwise(backends : Array(SIMD::Backend)) : Nil
       [0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1023, 1024].each do |n|
         [:left, :right].each do |edge|
@@ -988,6 +1013,7 @@ require "../spec/support/compiler-fixtures/uint16-graphs"
       end
       verify_typed(backends)
       verify_extensions(backends)
+      verify_gather(backends)
       verify_bitwise(backends)
       verify_float_bits(backends)
       verify_float_extrema(backends)

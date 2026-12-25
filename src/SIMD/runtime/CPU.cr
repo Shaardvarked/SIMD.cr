@@ -821,10 +821,14 @@ module SIMD::CPU
   # :nodoc: As `untraced_neon?`, on a CPU without SVE2.
   class_getter? untraced_neon_without_sve2 : Bool = @@untraced_neon && !sve2?
 
+  # :nodoc: As `untraced_neon?`, for AVX2.
+  class_getter? untraced_avx2 : Bool = FEATURES.avx2? && @@dispatch_sink.nil?
+
   private def self.dispatch_sink=(sink : Dispatch::Sink?) : Nil
     @@dispatch_sink = sink
     @@untraced_neon = FEATURES.neon? && sink.nil?
     @@untraced_neon_without_sve2 = @@untraced_neon && !sve2?
+    @@untraced_avx2 = FEATURES.avx2? && sink.nil?
   end
 
   # True while a sink is installed (`SIMD_TRACE_DISPATCH=1`, or inside
