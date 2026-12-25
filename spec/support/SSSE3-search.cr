@@ -24,14 +24,19 @@ raise "unexpected SSSE3 state" if SIMD::CPU.ssse3? == masked
 
 backends = [SIMD::Backend::AVX2]
 backends << SIMD::Backend::AVX512 if SIMD::CPU.avx512?
-{5 => :exact, 12 => :verified}.each do |count, helper|
-  bytes = Bytes.new(count) { |i| (i + 1).to_u8 }
+# The helper for the bytes as a slice, then as a prepared set, which also has
+# exact tables for nine or more bytes that form at most eight groups.
+{
+  {Bytes.new(5) { |i| (i + 1).to_u8 }, :exact, :exact},
+  {Bytes.new(12) { |i| (i + 1).to_u8 }, :verified, :exact},
+  {Bytes.new(12) { |i| ((i + 1) * 0x11).to_u8 }, :verified, :verified},
+}.each do |bytes, slice_helper, set_helper|
   set = SIMD::Byte::Set.new(bytes)
   [15, 16, 23, 31, 32, 33].each do |n|
     haystack = Bytes.new(n, 0_u8)
-    haystack[n - 1] = 1_u8
+    haystack[n - 1] = bytes[0]
     backends.each do |backend|
-      {bytes, set}.each do |needles|
+      { {bytes, slice_helper}, {set, set_helper} }.each do |needles, helper|
         calls = SIMD::X86::SSE2.search_calls
         calls.clear
         events = SIMD::CPU.capture_dispatch do
