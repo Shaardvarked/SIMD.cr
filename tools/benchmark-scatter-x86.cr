@@ -77,6 +77,12 @@ module Kernels
   end
 end
 
+  # Every index and value by itself, as the library first did.
+  copy_kernel copy_single, "+sse2", 8, {{ (0..7).map { |k| "movl #{k * 4}($0), %r8d
+   movl #{k * 4}($1), %r9d
+   movl %r8d, ($3,%r9,4)" }.join("\n") }},
+    "", "r8", "r9"
+
   # One 8-byte load reads two indices.
   copy_kernel copy_pairs, "+sse2", 8, {{ (0..3).map { |k| "movq #{k * 8}($1), %r8
    movl #{k * 8}($0), %r10d

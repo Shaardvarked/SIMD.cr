@@ -78,6 +78,7 @@ module Sides
     side("c wide", AVX2) { C.c_wide(dst, src, dst.size.to_u32!, idx, idx.size.to_i64) != 0 }
     side("c hand", AVX2) { C.c_hand(dst, src, dst.size.to_u32!, idx, idx.size.to_i64) != 0 }
     pair("avx2 plain", AVX2, 8, Kernels.max_avx2(idx.to_unsafe, n.to_i64), SIMD::Scalar.scatter(dst, src, idx))
+    pair("avx2 single", AVX2, 8, Kernels.max_avx2(idx.to_unsafe, n.to_i64), kernel(copy_single))
     pair("avx2 pairs", AVX2, 8, Kernels.max_avx2(idx.to_unsafe, n.to_i64), kernel(copy_pairs))
     pair("avx2 both", AVX2, 8, Kernels.max_avx2(idx.to_unsafe, n.to_i64), kernel(copy_both_pairs))
     pair("avx2 extract", AVX2, 8, Kernels.max_avx2(idx.to_unsafe, n.to_i64), kernel(copy_extract))
