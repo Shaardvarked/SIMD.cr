@@ -8,18 +8,17 @@
 - `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches run as fast as
   hand-written NEON on both kinds of core of an Apple M5 Pro. The exception is comparing inputs
   of one fixed length under 16 bytes, by up to 0.5 ns. [Why](WHY-IT-MATCHES-C.md)
-- On x86-64 servers and Neoverse N2 they are slower than C in about a ninth to a fifth of the cases,
+- On x86-64 servers and Neoverse N2 they are slower than C in about a twentieth to a fifth of the cases,
   down from a third to over half. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last hosted CI run was on `5c22063`. All 21 jobs that started passed, including AVX-512,
-  Windows on x64 and Arm, SVE and macOS on Intel. The two macOS jobs on Arm never started, because
-  GitHub had no free machine, and did not on the pushes before it either. Their checks pass on
-  an Apple M5 Pro.
+- The last hosted CI run was on `7e204ca`. All 19 jobs that started passed, including AVX-512,
+  Windows on x64 and Arm, and SVE. GitHub had no free machine for the four macOS jobs. The two on
+  Intel last passed on `5c22063`, and the checks of the two on Arm pass on an Apple M5 Pro.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
 ## Next
 
-1. Time `first_mismatch` on Zen 5 with the direct call to the AVX2 kernel and 1 to 64 rows per pass,
-   and time comparisons under 16 bytes and the aligned AVX2 loop on all x86-64 servers.
+1. Find out why `equal_bytes?` under 16 bytes is still behind C on Emerald Rapids and Neoverse, and time
+   the aligned AVX2 loop on Zen 3.
    [What is known](WHY-IT-MATCHES-C.md#on-servers)
 2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.

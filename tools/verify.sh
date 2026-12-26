@@ -16,6 +16,11 @@ python3 -I tools/check-vzeroupper-clobbers.py
 python3 -I -m unittest discover -s tools/elementwise
 python3 -I tools/elementwise/check-code-generation.py
 python3 -I tools/elementwise/check-adjacent.py
+# These two compile for Linux without linking, so an Arm Mac can check x86-64 too.
+if [ "$(uname -m)" = arm64 ]; then
+  python3 -I tools/elementwise/check-code-generation.py --arch x86_64
+  python3 -I tools/elementwise/check-adjacent.py --arch x86_64
+fi
 if [ -f "$root/tools/verify-spec-inventory.sh" ]; then
   bash "$root/tools/verify-spec-inventory.sh"
 fi

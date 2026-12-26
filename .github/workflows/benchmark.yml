@@ -54,31 +54,15 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Each line starts with the C's method level and the features turned off.
-      # Without AVX-512 the second x86-64 round repeats the first, which shows
-      # how much the times move by themselves.
+      # The benchmark's own count of the cases slower than C.
       - name: Time
         if: ${{ !cancelled() }}
-        run: |
-          if [ "$(uname -m)" = x86_64 ]; then levels='0 2'; off='none avx512'; else levels='0 2 5'; off=none; fi
-          for level in $levels; do
-            for feature in $off; do
-              IDEAS=$level SIMD_DISABLE_FEATURES=${feature#none} tools/benchmark-versus-C.sh 9 | sed "s/^/T$level $feature /"
-            done
-          done
-      # Two earlier versions on the same machine, from this branch's history. In
-      # `helper` a function stood between the call and the AVX2 kernel, and
-      # `direct` calls it from the caller. Each times every case, and the x86-64
-      # ones also first_mismatch with 1 to 64 rows per pass.
+        run: tools/benchmark-versus-C.sh 9 | sed 's/^/T0 none /'
+      # The version before the last commit against this one, at four code offsets.
+      # Functions start at multiples of 16 bytes on x86-64 and of 4 on Arm.
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          git worktree add -q "$RUNNER_TEMP/before" 9f2aab659fe7176eb2e4dd1042fa5d6588220241
-          before="$RUNNER_TEMP/before/tools/benchmark-versus-C.sh"
-          "$before" 9 | sed 's/^/D0 none /'
-          if [ "$(uname -m)" = x86_64 ]; then
-            HELPER=1 "$before" 9 | sed 's/^/H0 none /'
-            HELPER=1 ROWS=1 "$before" 3 | sed 's/^/R helper /'
-            ROWS=1 "$before" 3 | sed 's/^/R direct /'
-            ROWS=1 tools/benchmark-versus-C.sh 3 | sed 's/^/R new /'
-          fi
+          git worktree add -q "$RUNNER_TEMP/before" b10bb6115
+          if [ "$(uname -m)" = x86_64 ]; then offsets='0 16 32 48'; else offsets='0 5 10 15'; fi
+          tools/time-offsets.sh 7 "$RUNNER_TEMP/before" $offsets | sed 's/^/OFF /'

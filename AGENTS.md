@@ -72,6 +72,8 @@ them all.
   is inside.
 - **A new spec file must be in `tools/spec-partitions.txt`,** near related specs. Windows CI
   runs only the entries from `spec/compiler-AVX-512_spec.cr` on.
+- **A skipped example fails CI.** Its runs with CPU features turned off need `0 pending`. When a
+  feature is missing, leave the example with `next unless`, not `pending!`.
 - **Macro parameters are named by role.** `input:` is the first source, `src_<name>:` any
   other, `dst:` or `dst_<name>:` a destination. Any other name is a scalar.
 - **Timing is noisy.** Unchanged code can move by 5% when its address changes. Alternate the
