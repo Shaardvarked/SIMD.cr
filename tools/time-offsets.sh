@@ -34,6 +34,10 @@ for ((round = 1; round <= rounds; round++)); do
     for version in old new; do "$out/$version-$offset/run" > "$out/$version-$offset/$round"; done
   done
 done
+# Where the AVX2 comparison starts in its cache line, to go with its times.
+for offset in "$@"; do for version in old new; do
+  echo "address $version-$offset $(nm "$out/$version-$offset/run" | awk '/X86::AVX2::first_mismatch</ {print $1; exit}')"
+done; done
 python3 -I - "$out" "$rounds" "$@" <<'PY'
 import statistics as st, sys
 out, rounds, offsets = sys.argv[1], int(sys.argv[2]), sys.argv[3:]

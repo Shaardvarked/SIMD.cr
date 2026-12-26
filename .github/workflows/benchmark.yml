@@ -63,6 +63,6 @@ jobs:
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          git worktree add -q "$RUNNER_TEMP/before" b10bb6115
+          git worktree add -q "$RUNNER_TEMP/before" c0c4b0f4a
           if [ "$(uname -m)" = x86_64 ]; then offsets='0 16 32 48'; else offsets='0 5 10 15'; fi
           tools/time-offsets.sh 7 "$RUNNER_TEMP/before" $offsets | sed 's/^/OFF /'

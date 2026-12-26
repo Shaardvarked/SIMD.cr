@@ -521,7 +521,7 @@ module SIMD
       end
     {% elsif flag?(:x86_64) %}
       if backend.auto? && haystack.size > 0 && CPU.direct_avx2_max > 0
-        if LLVM.expect_i1(haystack.size <= set.exact_limit, true)
+        if haystack.size <= set.exact_limit
           # The AVX2 kernel would hand these over to SSSE3.
           if haystack.size < 32
             return X86::SSE2.find_any_nibble_exact_ssse3(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
