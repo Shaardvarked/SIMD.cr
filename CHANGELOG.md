@@ -55,6 +55,14 @@ Homebrew's. x86-64 has no such floor.
 - `SIMD.scatter`, which copies `src[i]` to `dst[indices[i]]` for `UInt32` after
   checking every index with NEON or AVX2. Where an index repeats, the last
   value stays.
+- `SIMD.masked_load` and `SIMD.masked_store`, which copy the `UInt32` elements
+  that a packed mask turns on and never touch the others. They have AVX-512,
+  AVX2 and SVE kernels, and `masked_load` has a NEON one.
+- `mask:` for `SIMD.gather` and `SIMD.scatter`. An index whose bit is off is
+  ignored and may hold any value.
+- The `vpmaskmov` token in `SIMD_DISABLE_FEATURES`, and
+  `SIMD::CPU.vpmaskmov?`. It keeps `masked_load` and `masked_store` from using
+  that AVX2 instruction.
 - `SIMD.last_mismatch`, the last byte that differs between two inputs.
 - `SIMD::Byte::Set`, which prepares needles once for repeated `find_any_of` calls.
 - Float32 graphs can read and write FP16 and BF16 slices, and can load and

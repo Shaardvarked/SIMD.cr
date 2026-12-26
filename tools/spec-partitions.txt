@@ -128,6 +128,7 @@ compiler-conversions spec/compiler-conversions_spec.cr
 compiler-avx512 spec/compiler-AVX-512_spec.cr
 compiler-avx512-integer spec/compiler-AVX-512-integer_spec.cr
 compiler-masked-tail spec/compiler-masked-tail_spec.cr
+masked-access spec/masked-access_spec.cr
 compiler-vnni spec/compiler-VNNI_spec.cr
 compiler-registers spec/compiler-registers_spec.cr
 compiler-float-tail spec/compiler-floating-point-tail_spec.cr

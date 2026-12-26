@@ -26,6 +26,11 @@ describe "public destination write permissions" do
       expect_raises(ArgumentError) { SIMD.shift_right(dst, a, a, backend: backend) }
       expect_raises(ArgumentError, "destination slice is read-only") { SIMD.gather(dst, Slice(UInt32).new(8), Slice(Int32).new(33), backend: backend) }
       expect_raises(ArgumentError, "destination slice is read-only") { SIMD.scatter(dst, Slice(UInt32).new(8), Slice(Int32).new(8), backend: backend) }
+      mask = Bytes.new(5)
+      expect_raises(ArgumentError, "destination slice is read-only") { SIMD.masked_load(dst, Slice(UInt32).new(33), mask: mask, backend: backend) }
+      expect_raises(ArgumentError, "destination slice is read-only") { SIMD.masked_store(dst, Slice(UInt32).new(33), mask: mask, backend: backend) }
+      expect_raises(ArgumentError, "destination slice is read-only") { SIMD.gather(dst, Slice(UInt32).new(8), Slice(Int32).new(33), mask: mask, backend: backend) }
+      expect_raises(ArgumentError, "destination slice is read-only") { SIMD.scatter(dst, Slice(UInt32).new(33), Slice(Int32).new(33), mask: mask, backend: backend) }
       a.should eq(Slice(UInt32).new(33, 7_u32))
       s = Slice(Int16).new(33, -9_i16)
       expect_raises(ArgumentError) { SIMD.abs_wrapping(readonly_view(s), s, backend: backend) }

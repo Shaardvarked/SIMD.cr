@@ -63,27 +63,6 @@ private module Guard
     base = at_end ? (ptr - bytes) : ptr
     Slice(UInt16).new(base.as(Pointer(UInt16)), n)
   end
-
-  def self.with_four_guards(& : UInt8*, UInt8*, UInt8*, UInt8*, Bool ->)
-    Test::Support.with_guarded_start do |p1|
-      Test::Support.with_guarded_start do |p2|
-        Test::Support.with_guarded_start do |p3|
-          Test::Support.with_guarded_start do |p4|
-            yield p1, p2, p3, p4, false
-          end
-        end
-      end
-    end
-    Test::Support.with_guarded_end do |p1|
-      Test::Support.with_guarded_end do |p2|
-        Test::Support.with_guarded_end do |p3|
-          Test::Support.with_guarded_end do |p4|
-            yield p1, p2, p3, p4, true
-          end
-        end
-      end
-    end
-  end
 end
 
 private BF16_FALLBACK_RUNNER_SRC = <<-CRYSTAL
@@ -504,7 +483,7 @@ describe "SIMD::BF16 arithmetic" do
   end
 
   it "never over-reads or over-writes across guarded start and end pages for lengths 0..135" do
-    Guard.with_four_guards do |p1, p2, p3, p4, at_end|
+    Test::Support.with_four_guards do |p1, p2, p3, p4, at_end|
       (0..135).each do |n|
         a = Guard.slice_at(p1, n, at_end)
         b = Guard.slice_at(p2, n, at_end)

@@ -1,7 +1,5 @@
 require "./spec-helper"
-{% unless flag?(:win32) %}
-  require "c/sys/mman"
-{% end %}
+require "./support/guard-page"
 
 private BACKENDS = [SIMD::Backend::Auto] + explicit_backends
 private UNSET    = 0x5A5A5A5A_u32
@@ -16,25 +14,6 @@ private def values(count : Int32, odd = 0) : Slice(UInt32)
   count.times { |i| slice[i] = i.to_u32 &* 2_654_435_761_u32 &+ 17 }
   slice
 end
-
-{% unless flag?(:win32) || flag?(:bits32) %}
-  # Element 2**29 is byte 2**31 and element 2**30 is byte 2**32, so an offset
-  # scaled in 32 bits would reach the wrong place. The mapping is longer than
-  # that, but only the pages a test touches take memory.
-  private FAR_COUNT  = (1 << 30) + 16
-  private FAR_PLACES = [0, 1 << 29, (1 << 29) + 1, (1 << 29) - 1, 1 << 30, FAR_COUNT - 1, 5]
-
-  private def with_far_memory(& : Slice(UInt32) ->)
-    flags = LibC::MAP_PRIVATE | LibC::MAP_ANON {% if flag?(:linux) %} | 0x4000 {% end %} # MAP_NORESERVE
-    map = LibC.mmap(nil, LibC::SizeT.new(FAR_COUNT) * 4, LibC::PROT_READ | LibC::PROT_WRITE, flags, -1, 0)
-    raise "mmap failed" if map == LibC::MAP_FAILED
-    begin
-      yield Slice(UInt32).new(map.as(UInt32*), FAR_COUNT)
-    ensure
-      LibC.munmap(map, LibC::SizeT.new(FAR_COUNT) * 4)
-    end
-  end
-{% end %}
 
 describe "SIMD.gather" do
   it "copies each indexed element at every length, order and byte offset" do
@@ -129,12 +108,12 @@ describe "SIMD.gather" do
 
   {% unless flag?(:win32) || flag?(:bits32) %}
     it "reaches elements past 2 and 4 GiB" do
-      with_far_memory do |source|
-        FAR_PLACES.each_with_index { |at, i| source[at] = 100_u32 + i }
+      Test::Support.with_far_memory do |source|
+        Test::Support::FAR_PLACES.each_with_index { |at, i| source[at] = 100_u32 + i }
         # Seven turns bring each place to each position in a block of eight.
         {7, 8, 21}.each do |n|
           7.times do |turn|
-            indices = Slice(Int32).new(n) { |i| FAR_PLACES[(i + turn) % 7] }
+            indices = Slice(Int32).new(n) { |i| Test::Support::FAR_PLACES[(i + turn) % 7] }
             BACKENDS.each do |backend|
               dst = Slice(UInt32).new(n)
               SIMD.gather(dst, source, indices, backend: backend)
@@ -256,13 +235,13 @@ describe "SIMD.scatter" do
 
   {% unless flag?(:win32) || flag?(:bits32) %}
     it "reaches elements past 2 and 4 GiB" do
-      with_far_memory do |dst|
+      Test::Support.with_far_memory do |dst|
         {7, 8, 21}.each do |n|
           source = values(n)
           7.times do |turn|
-            indices = Slice(Int32).new(n) { |i| FAR_PLACES[(i + turn) % 7] }
+            indices = Slice(Int32).new(n) { |i| Test::Support::FAR_PLACES[(i + turn) % 7] }
             BACKENDS.each do |backend|
-              FAR_PLACES.each { |at| dst[at] = 0_u32 }
+              Test::Support::FAR_PLACES.each { |at| dst[at] = 0_u32 }
               SIMD.scatter(dst, source, indices, backend: backend)
               # The last seven elements name each place once.
               (n - 7...n).each { |i| dst[indices[i]].should eq(source[i]) }

@@ -152,4 +152,46 @@ module Test::Support
       release_guarded_start(ptr)
     end
   end
+
+  # Yields four pointers that each start after a guard page, and `false`. Then four
+  # that each end at one, and `true`.
+  def self.with_four_guards(& : UInt8*, UInt8*, UInt8*, UInt8*, Bool ->)
+    with_guarded_start do |p1|
+      with_guarded_start do |p2|
+        with_guarded_start do |p3|
+          with_guarded_start do |p4|
+            yield p1, p2, p3, p4, false
+          end
+        end
+      end
+    end
+    with_guarded_end do |p1|
+      with_guarded_end do |p2|
+        with_guarded_end do |p3|
+          with_guarded_end do |p4|
+            yield p1, p2, p3, p4, true
+          end
+        end
+      end
+    end
+  end
+
+  {% unless flag?(:win32) || flag?(:bits32) %}
+    # Element 2**29 is byte 2**31 and element 2**30 is byte 2**32, so an offset
+    # scaled in 32 bits would reach the wrong place. The mapping is longer than
+    # that, but only the pages a test touches take memory.
+    FAR_COUNT  = (1 << 30) + 16
+    FAR_PLACES = [0, 1 << 29, (1 << 29) + 1, (1 << 29) - 1, 1 << 30, FAR_COUNT - 1, 5]
+
+    def self.with_far_memory(& : Slice(UInt32) ->)
+      flags = LibC::MAP_PRIVATE | LibC::MAP_ANON {% if flag?(:linux) %} | 0x4000 {% end %} # MAP_NORESERVE
+      map = LibC.mmap(nil, LibC::SizeT.new(FAR_COUNT) * 4, LibC::PROT_READ | LibC::PROT_WRITE, flags, -1, 0)
+      raise "mmap failed" if map == LibC::MAP_FAILED
+      begin
+        yield Slice(UInt32).new(map.as(UInt32*), FAR_COUNT)
+      ensure
+        LibC.munmap(map, LibC::SizeT.new(FAR_COUNT) * 4)
+      end
+    end
+  {% end %}
 end

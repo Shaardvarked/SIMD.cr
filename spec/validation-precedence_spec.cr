@@ -225,6 +225,11 @@ private PRECEDENCE_ROWS = [
   # --- operations/indexed-access.cr ---
   precedence_row("gather", LENGTH) { |b| SIMD.gather(Slice(UInt32).new(4), Slice(UInt32).new(4), Slice(Int32).new(3), backend: b) },
   precedence_row("scatter", LENGTH) { |b| SIMD.scatter(Slice(UInt32).new(4), Slice(UInt32).new(4), Slice(Int32).new(3), backend: b) },
+  precedence_row("gather with a mask", LENGTH) { |b| SIMD.gather(Slice(UInt32).new(4), Slice(UInt32).new(4), Slice(Int32).new(3), mask: Bytes.new(1), backend: b) },
+  precedence_row("scatter with a mask", PACKED_LEN) { |b| SIMD.scatter(Slice(UInt32).new(4), Slice(UInt32).new(4), Slice(Int32).new(4), mask: Bytes.new(2), backend: b) },
+  # --- operations/masked-access.cr ---
+  precedence_row("masked_load", LENGTH) { |b| SIMD.masked_load(Slice(UInt32).new(4), Slice(UInt32).new(3), mask: Bytes.new(1), backend: b) },
+  precedence_row("masked_store", PACKED_LEN) { |b| SIMD.masked_store(Slice(UInt32).new(4), Slice(UInt32).new(4), mask: Bytes.new(2), backend: b) },
   # --- operations/numeric.cr ---
   precedence_row("abs_wrapping", LENGTH) { |b| SIMD.abs_wrapping(Slice(Int16).new(4), Slice(Int16).new(3), backend: b) },
   # extended_minmax_public is instantiated for Int32 and UInt32 (min and max).

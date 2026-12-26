@@ -11,26 +11,9 @@ you start it. IDs are the same in both.
 **Parity comes first.** Close any gap between SIMD.cr and hand-written code on
 operations it already has before adding new ones.
 
-## Next: indexed and masked access
-
-**03** (gather) and **04** (scatter) are in the library. Next build **02**
-(masks). The [archived design](history/CAPABILITY-PLAN.md#memory-and-lane-order)
-has the test cases.
-
-| Proposed call | Shape | Effect, in increasing index order |
-| --- | --- | --- |
-| `SIMD.masked_load(dst, src, mask: bits, fill: value)` | `dst.size == src.size` | Copy active elements and fill the others. |
-| `SIMD.masked_store(dst, src, mask: bits)` | `dst.size == src.size` | Copy active elements and keep the others. |
-| `SIMD.gather(dst, src, indices, mask: bits, fill: value)` | As for gather | Gather active elements and fill the others. |
-| `SIMD.scatter(dst, src, indices, mask: bits)` | As for scatter | The last active input wins. |
-
-- `dst` and `src` are `Slice(UInt32)`, `indices` is `Slice(Int32)` in elements,
-  and `mask` is packed bits, low bit first, with zero unused bits.
-- Check every active index before the first write. An invalid one raises
-  `ArgumentError` and leaves the output unchanged.
-- Reject any overlap between the destination and the data, indices or mask.
-- Never read or write an inactive element's address. Prove it with guard pages.
-- Widen an index before scaling it. Element 2²⁹ is byte offset 2³¹.
+Indexed and masked access, items **02**, **03** and **04**, is in the library:
+`gather`, `scatter`, `masked_load` and `masked_store`. The owner has not chosen
+what comes next.
 
 ## Backlog
 
@@ -42,7 +25,6 @@ has the test cases.
 
 | ID | Capability | Value | Effort |
 | --- | --- | --- | --- |
-| 02 | Caller-controlled masked reads and writes | High | High |
 | 13 | Additional gather widths and index types | Substantial | Medium |
 | 05 | Caller-selected lane permutation | High | Medium |
 | 15 | Runtime palette lookup | Substantial | Medium |
