@@ -44,7 +44,7 @@ def slower(call, a, b, all_on):
 
 def judge(call, sides):
     def best(prefix):
-        group = [side for side in sides if side.startswith(prefix)]
+        group = [side for side in sides if side.startswith(prefix) and not side.endswith("again")]
         return min(group, key=lambda side: at(call, side, 1000, "50%", cores[0])) if group else None
 
     kernel, plain, c, existing = best("neon"), best("plain"), best("c "), best("existing")
