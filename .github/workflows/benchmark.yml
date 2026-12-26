@@ -58,12 +58,11 @@ jobs:
       - name: Time
         if: ${{ !cancelled() }}
         run: tools/benchmark-versus-C.sh 9 | sed 's/^/T0 none /'
-      # No branch hints, all of them, and all but the one on AVX2's largest length, each at
-      # four code offsets. Functions start at multiples of 16 bytes on x86-64 and of 4 on Arm.
+      # `main` before and after the AVX2 byte search put short inputs first, each at four
+      # code offsets. Functions start at multiples of 16 bytes on x86-64 and of 4 on Arm.
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          git worktree add -q "$RUNNER_TEMP/none" b10bb6115
-          git worktree add -q "$RUNNER_TEMP/all" 2ca753d9a
+          git worktree add -q "$RUNNER_TEMP/before" 2ca753d9a
           if [ "$(uname -m)" = x86_64 ]; then offsets='0 16 32 48'; else offsets='0 5 10 15'; fi
-          tools/time-offsets.sh 7 "none=$RUNNER_TEMP/none all=$RUNNER_TEMP/all most=." $offsets | sed 's/^/OFF /'
+          tools/time-offsets.sh 7 "old=$RUNNER_TEMP/before new=." $offsets | sed 's/^/OFF /'

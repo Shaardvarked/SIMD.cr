@@ -14,7 +14,7 @@ module SIMD::X86::AVX2
 
   @[TargetFeature("+avx2", cpu: "x86-64")]
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
-    return SSE2.find_byte(input, needle) if input.size < WIDTH
+    return SSE2.find_byte(input, needle) if LLVM.expect_i1(input.size < WIDTH, false)
 
     # 128 bytes per step (label 1): four compares or-ed into one mask to
     # test, a match then located in the step (label 7). The 1 to 127 bytes
@@ -22,9 +22,12 @@ module SIMD::X86::AVX2
     # This takes one block up to 32 bytes, two up to 64, three up to 96,
     # else four. The last block ends at the input's end and can overlap
     # earlier blocks, avoiding a scalar tail. The kernel tests the combined
-    # mask and locates a match in block order. The other AVX2 find kernels here and
-    # in AVX2/byte-search.cr share this layout, except find_any_nibble_verified,
-    # which takes one 32-byte block per step. `bits` is 0 when nothing matched.
+    # mask and locates a match in block order. `bits` is 0 when nothing matched.
+    # The other AVX2 find kernels here and in AVX2/byte-search.cr take the same steps,
+    # except find_any_nibble_verified, which takes one 32-byte block per step.
+    #
+    # The short lengths come first and long inputs jump to label 50, so that 32 bytes
+    # take one jump. With the loop first they took four.
     #
     # From 512 bytes it tests one block, then steps to a 32-byte boundary, so that
     # no load of the loop crosses a cache line. At an odd address half of them would,
@@ -39,7 +42,21 @@ module SIMD::X86::AVX2
          vpbroadcastb %xmm1, %ymm1
          xorq $0, $0
          cmpq $$128, $4
-         jb 2f
+         jae 50f
+       2:
+         movq $4, $2
+         subq $0, $2
+         cmpq $$64, $2
+         ja 4f
+         cmpq $$32, $2
+         ja 32f
+         vmovdqu -32($3,$4), %ymm11
+         vpcmpeqb %ymm1, %ymm11, %ymm11
+       69:
+         vpmovmskb %ymm11, ${1:k}
+         leaq -32($4), $0
+         jmp 9f
+       50:
          cmpq $$512, $4
          jb 5f
          vpcmpeqb ($3), %ymm1, %ymm8
@@ -53,7 +70,7 @@ module SIMD::X86::AVX2
        5:
          leaq -128($3,$4), $2
          addq $3, $0
-         .p2align 5
+         .p2align 6
        1:
          vpcmpeqb ($0), %ymm1, %ymm8
          vpcmpeqb 32($0), %ymm1, %ymm9
@@ -70,7 +87,7 @@ module SIMD::X86::AVX2
          jbe 1b
          subq $3, $0
          cmpq $4, $0
-         jb 2f
+         jb 2b
          jmp 8f
        7:
          subq $3, $0
@@ -109,7 +126,7 @@ module SIMD::X86::AVX2
          jnz 9f
          vpmovmskb %ymm10, ${1:k}
          testl ${1:k}, ${1:k}
-         jz 69f
+         jz 69b
          addq $$64, $0
          jmp 9f
        3:
@@ -129,26 +146,13 @@ module SIMD::X86::AVX2
          shlq $$32, $2
          orq $2, $1
          jnz 9f
-         jmp 69f
+         jmp 69b
        62:
          vpmovmskb %ymm8, ${1:k}
          testl ${1:k}, ${1:k}
          jnz 9f
-         jmp 69f
-       31:
-         vmovdqu -32($3,$4), %ymm11
-         vpcmpeqb %ymm1, %ymm11, %ymm11
-       69:
-         vpmovmskb %ymm11, ${1:k}
-         leaq -32($4), $0
-         jmp 9f
-       2:
-         movq $4, $2
-         subq $0, $2
-         cmpq $$64, $2
-         ja 4b
-         cmpq $$32, $2
-         jbe 31b
+         jmp 69b
+       32:
          vmovdqu ($3,$0), %ymm8
          vmovdqu -32($3,$4), %ymm11
          vpcmpeqb %ymm1, %ymm8, %ymm8

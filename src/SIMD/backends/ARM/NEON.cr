@@ -185,6 +185,7 @@ module SIMD::ARM::NEON
   # The padding before label 5 is never run. It puts label 6, five instructions
   # on, at a multiple of 8 bytes. At other addresses, which is half of all
   # builds, Apple's fast cores took 41 cycles for 1 KiB in `find_byte`, not 37.
+  # Windows goes without, as LLVM must know a function's length there.
   #
   # The layout follows from counting instructions: Apple's slower cores run
   # these loops at about six per cycle whatever they are, so a search of 16 to
@@ -215,8 +216,8 @@ module SIMD::ARM::NEON
          b.hs 4f
          mov $0, $6
          b 1b
-         .p2align 3
-         nop
+         {% unless flag?(:win32) %} .p2align 3
+         nop {% end %}
          5:
          mov $2, $5
          subs $4, $6, #48

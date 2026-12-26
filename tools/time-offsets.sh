@@ -16,16 +16,7 @@ export SIMD_VERSUS_C_OBJECTS="$out/rows$kind.o $out/search$kind.o $out/short.o" 
 build() { # version tree offset
   mkdir -p "$out/$1-$3/tools"
   cp -R "$2/src" "$out/$1-$3/"
-  python3 -I - tools/benchmark-versus-C.cr "$out/$1-$3/tools/benchmark-versus-C.cr" "$3" <<'PY'
-import sys
-source, target, nops = sys.argv[1:]
-text = open(source).read()
-first = text.index("\n") + 1
-shift = f'@[NoInline]\ndef code_shift : Nil\n  asm("b 1f\n.rept {nops}\nnop\n.endr\n1:" :::: "volatile")\nend\ncode_shift\n'
-if sys.platform == "linux" and __import__("platform").machine() == "x86_64":
-    shift = shift.replace('"b 1f', '"jmp 1f')
-open(target, "w").write(text[:first] + shift + text[first:])
-PY
+  python3 -I tools/shift-code.py tools/benchmark-versus-C.cr "$out/$1-$3/tools/benchmark-versus-C.cr" "$3" "$(uname -m)"
   CRYSTAL_CACHE_DIR="$out/cache-$1-$3" crystal build --release "$out/$1-$3/tools/benchmark-versus-C.cr" -o "$out/$1-$3/run"
 }
 export -f build
@@ -35,9 +26,9 @@ for ((round = 1; round <= rounds; round++)); do
     for version in "${names[@]}"; do "$out/$version-$offset/run" > "$out/$version-$offset/$round"; done
   done
 done
-# Where the AVX2 comparison starts in its cache line, to go with its times.
+# Where the AVX2 byte search starts in its cache line, to go with its times.
 for offset in "$@"; do for version in "${names[@]}"; do
-  echo "address $version-$offset $(nm "$out/$version-$offset/run" | awk '/X86::AVX2::first_mismatch</ {print $1; exit}')"
+  echo "address $version-$offset $(nm "$out/$version-$offset/run" | awk '/X86::AVX2::find_byte</ {print $1; exit}')"
 done; done
 python3 -I - "$out" "$rounds" "${names[*]}" "$@" <<'PY'
 import statistics as st, sys
