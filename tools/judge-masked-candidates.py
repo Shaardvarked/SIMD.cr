@@ -3,8 +3,9 @@
 
     python3 tools/judge-masked-candidates.py run.*
 
-Prints the medians of all runs, then the rule each call ends in, first with
-every side and then with only those that leave inactive `src` elements unread.
+Prints the medians of all runs, then the rule each call ends in. Sides whose name
+ends in `*` read inactive `src` elements, which the contract forbids. They are
+printed for reference and not judged.
 """
 import collections
 import statistics
@@ -90,9 +91,6 @@ for call in ("load", "store", "gather", "scatter"):
         print(f"\n{call}, {core} cores".ljust(25) + "".join(f"{n} {kind}".rjust(13) for n in (64, 1000) for kind in KINDS))
         for side in sides:
             print(side.ljust(24) + "".join(f"{at(call, side, n, kind, core):13,.1f}" for n in (64, 1000) for kind in KINDS))
-    print("with every side")
-    print(" ", judge(call, sides))
-    print("with only the sides that keep the read rule")
     print(" ", judge(call, [side for side in sides if not side.endswith("*")]))
 
 again = [(at("load", "neon offset", n, kind, core), at("load", "neon offset again", n, kind, core)) for core in cores for n, kind in JUDGED]
