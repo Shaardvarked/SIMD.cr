@@ -220,6 +220,33 @@ digits = SIMD.compress_copy(raw, digit_mask)
 String.new(digits) # => "1234"
 ```
 
+To leave the other elements where they are, use the calls that take a mask. They handle `UInt32`
+and never touch an element that is off.
+
+```crystal
+require "SIMD"
+
+colors = Slice[10_u32, 20_u32, 30_u32, 40_u32]
+picks = Slice[2_i32, -1_i32, 0_i32] # -1 means nothing to pick
+wanted = Bytes[0b101_u8]            # so lane 1 is off
+
+picked = Slice(UInt32).new(3)
+SIMD.gather(picked, colors, picks, mask: wanted, fill: 7_u32)
+# picked => Slice[30, 7, 10]
+
+# Clear the elements that are off, in place
+SIMD.masked_load(colors, colors, mask: Bytes[0b0110_u8])
+# colors => Slice[0, 20, 30, 0]
+
+# Overwrite only the elements that are on
+SIMD.masked_store(colors, Slice[1_u32, 2_u32, 3_u32, 4_u32], mask: Bytes[0b1001_u8])
+# colors => Slice[1, 20, 30, 4]
+```
+
+Where only about a tenth of a mask is on, and the CPU has AVX-512, there is a faster way than
+`scatter` with `mask:`. `compress` the values and the indices, then `scatter` them without a mask.
+That took up to 26% less time.
+
 ---
 
 ## Recipe 6: ML / Embedding Preprocessing

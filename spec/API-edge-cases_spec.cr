@@ -250,6 +250,21 @@ describe "consolidated negative-slice-length matrix (-1 and Int32::MIN)" do
         expect_raises(ArgumentError, /length mismatch|non-negative/) { SIMD.scatter(valid_u32, valid_u32, neg_i32, backend: bk) }
         expect_raises(ArgumentError, /non-negative/) { SIMD.scatter(Slice(UInt32).new(16), neg_u32, neg_i32, backend: bk) }
         expect_raises(ArgumentError, /non-negative/) { SIMD.scatter(neg_u32, valid_u32, valid_i32, backend: bk) }
+
+        # 9. Masked access (src/SIMD/operations/masked-access.cr)
+        mask = Bytes.new(2)
+        expect_raises(ArgumentError, "length mismatch") { SIMD.masked_load(neg_u32, valid_u32, mask: mask, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.masked_load(neg_u32, neg_u32, mask: mask, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.masked_load(Slice(UInt32).new(16), valid_u32, mask: neg_u8, backend: bk) }
+        expect_raises(ArgumentError, "length mismatch") { SIMD.masked_store(valid_u32, neg_u32, mask: mask, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.masked_store(neg_u32, neg_u32, mask: mask, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.masked_store(Slice(UInt32).new(16), valid_u32, mask: neg_u8, backend: bk) }
+        expect_raises(ArgumentError, "length mismatch") { SIMD.gather(neg_u32, valid_u32, valid_i32, mask: mask, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.gather(neg_u32, valid_u32, neg_i32, mask: mask, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.gather(Slice(UInt32).new(16), neg_u32, valid_i32, mask: mask, backend: bk) }
+        expect_raises(ArgumentError, "length mismatch") { SIMD.scatter(valid_u32, valid_u32, neg_i32, mask: mask, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.scatter(Slice(UInt32).new(16), neg_u32, neg_i32, mask: mask, backend: bk) }
+        expect_raises(ArgumentError, /non-negative/) { SIMD.scatter(neg_u32, valid_u32, valid_i32, mask: mask, backend: bk) }
       end
     end
   end

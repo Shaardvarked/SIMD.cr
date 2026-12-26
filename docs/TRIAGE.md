@@ -16,8 +16,9 @@
 
 ## Next
 
-1. Take the next operations from the [capability plan](CAPABILITY-PLAN.md#next-indexed-and-masked-access):
-   masked access. Follow [its plan](MASKED-ACCESS-PLAN.md).
+1. Time the masked calls on servers. Their kernels were
+   [timed there](history/BENCHMARKS.md#masked-access) before they went into the library, but the public
+   calls have only been timed on an M5 Pro.
 2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 

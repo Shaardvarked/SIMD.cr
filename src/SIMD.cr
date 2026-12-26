@@ -16,8 +16,10 @@ require "./SIMD/backends/scalar/byte-search"
   require "./SIMD/backends/x86/AVX2/byte-search"
   require "./SIMD/backends/x86/AVX2/short-byte-search"
   require "./SIMD/backends/x86/AVX2/indexed-access"
+  require "./SIMD/backends/x86/AVX2/masked-access"
   require "./SIMD/backends/x86/AVX-512/byte-search"
   require "./SIMD/backends/x86/AVX-512/numeric"
+  require "./SIMD/backends/x86/AVX-512/masked-access"
   require "./SIMD/backends/x86/shift-reduce"
   require "./SIMD/backends/x86/extended-integer"
 {% elsif flag?(:aarch64) %}
@@ -26,7 +28,9 @@ require "./SIMD/backends/scalar/byte-search"
   require "./SIMD/backends/ARM/NEON/numeric"
   require "./SIMD/backends/ARM/NEON/packed-masks"
   require "./SIMD/backends/ARM/NEON/indexed-access"
+  require "./SIMD/backends/ARM/NEON/masked-access"
   require "./SIMD/backends/ARM/SVE/byte-search"
+  require "./SIMD/backends/ARM/SVE/masked-access"
 {% end %}
 
 module SIMD
@@ -437,6 +441,7 @@ require "./SIMD/operations/shift-reduce"
 
 require "./SIMD/operations/lookup"
 require "./SIMD/operations/indexed-access"
+require "./SIMD/operations/masked-access"
 require "./SIMD/operations/packed-integer"
 require "./SIMD/operations/logical"
 require "./SIMD/operations/predicates"

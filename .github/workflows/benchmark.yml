@@ -1,6 +1,6 @@
-name: Masked candidates
-# Times possible kernels for the masked calls on GitHub's x86-64 and Arm
-# runners. Only this bench branch has this version of the file. Results go to
+name: Masked calls
+# Times the library's masked calls on GitHub's x86-64 and Arm runners, next to C
+# and the kernels that were candidates. Only this bench branch has this version of the file. Results go to
 # the job log, and nothing is uploaded.
 on:
   push:
@@ -51,6 +51,17 @@ jobs:
           echo "CPU $(clang --version | head -1); $(crystal --version | tr '\n' ' ')"
           "$RUNNER_TEMP/masked" machine | sed 's/^/CPU /'
       - name: Check results
-        run: '"$RUNNER_TEMP/masked" check'
+        run: |
+          "$RUNNER_TEMP/masked" check
+          SIMD_DISABLE_FEATURES=vpmaskmov "$RUNNER_TEMP/masked" check
       - name: Time
-        run: for run in 1 2 3 4 5; do "$RUNNER_TEMP/masked" | sed "s/^/T$run /"; done
+        env:
+          SIDES: library,scalar library,usual,plain blocks,c ,c512,csve,avx2 maskmov,avx2 cmov,avx512,neon flags,sve
+        run: for run in $(seq 10); do "$RUNNER_TEMP/masked" | sed "s/^/T$run /"; done
+      # The same AVX2 calls without `vpmaskmovd`. The indexed calls never use it.
+      - name: Time with vpmaskmovd off
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          SIMD_DISABLE_FEATURES: vpmaskmov
+          SIDES: library avx2
+        run: for run in $(seq 10); do "$RUNNER_TEMP/masked" | grep -E '^(load|store)' | sed "s/^/W$run /"; done

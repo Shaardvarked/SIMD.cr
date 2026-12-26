@@ -7,6 +7,7 @@ require "../src/SIMD"
 require "../src/SIMD/compiler"
 require "../spec/support/compiler-fixtures/lowering-graphs"
 require "../spec/support/compiler-fixtures/uint16-graphs"
+require "../spec/support/masked-guards"
 
 {% if flag?(:linux) && flag?(:x86_64) %}
   module Guard::Scan
@@ -1017,6 +1018,7 @@ require "../spec/support/compiler-fixtures/uint16-graphs"
       verify_typed(backends)
       verify_extensions(backends)
       verify_indexed(backends)
+      backends.each { |backend| @@checks += Test::Support::MaskedGuards.check(backend) }
       verify_bitwise(backends)
       verify_float_bits(backends)
       verify_float_extrema(backends)

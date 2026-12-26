@@ -21,6 +21,7 @@ Other CPUs will differ, so run the programs below before relying on a ratio.
 | `gemv_u8_i8_i32` | **Use from 24 columns.** |
 | `gather` | **Use from 4 indices** while the source fits in about 128 KiB or neighboring indices are close. From 16 indices a plain loop takes 2 to 4 times as long on the fast cores. With random indices into a larger source both wait for memory. On x86-64, see [below](#x86-64). |
 | `scatter` | **Use from 4 indices** while the destination fits in about 128 KiB or neighboring indices are close. From 16 indices a plain loop takes 2 to 4 times as long on the fast cores. With random indices into a larger destination both wait for memory. On x86-64, see [below](#x86-64). |
+| `masked_load`, `masked_store`, and `gather` and `scatter` with `mask:` | **Use from 4 elements.** From 16 elements with a random mask a plain loop takes 4 to 29 times as long, because it has to guess each bit. With the mask all on it takes 2 to 5 times as long from 64. [Log](history/BENCHMARKS.md#masked-access) |
 | `add`, `sub`, bitwise, `min`, `max` and similar | **No faster than a plain loop.** LLVM vectorizes that loop itself. Call them for the checks or for identical results on every CPU. |
 
 Several of these in a row are better as one [generated kernel](OPERATIONS.md).
@@ -150,6 +151,11 @@ since.
   Rapids, where the loop took 561 to 938. It is level with C for AVX2 or up to 9% faster. On two
   Intel servers the loop won from 64 KiB. Measured on 25 December.
   [Log](history/BENCHMARKS.md#scatter-on-x86-64-and-arm-servers)
+- **Masked calls.** Their kernels were timed before they went into the library, for 1,000
+  elements with half the mask on. They were level with or faster than C without AVX-512, with
+  two exceptions: `masked_store` on Zen 3 took 487 ns against 345, and `gather` on Granite Rapids
+  324 against 211. Measured on 26 December.
+  [Log](history/BENCHMARKS.md#masked-access)
 - **Plain loops** for `add` on UInt8 and Float32 matched the AVX2 kernels at longer
   lengths and lost on short calls. The kernels stay.
   [Log](history/BENCHMARKS.md#avx2-addition-through-the-public-api)

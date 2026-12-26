@@ -1615,6 +1615,31 @@ private def byte_search_element_rows : Array(Test::Tier::Explicit::Operation)
     SIMD.scatter(Slice(UInt32).new(64), byte_search_values(UInt32, n), Slice(Int32).new(n) { |i| i &* 7 % 64 }, backend: backend)
     nil
   end
+  # With a mask, a kernel runs only from the length it needs, explicit or not.
+  masked = ->(suffix : String, tier : Int32, min : Int32, predicate : Proc(Bool)) do
+    Test::Tier::Explicit::Rung.new(suffix, tier, predicate, min, auto_min: min, explicit_min: min)
+  end
+  avx512 = Test::Tier::Explicit::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 16)
+  sve = Test::Tier::Explicit::Rung.new("sve", 2, -> { SIMD::CPU.sve? }, 16, auto_min: SIMD::SVE_MASKED_MIN)
+  avx2 = -> { SIMD::CPU.features.avx2? }
+  neon = -> { SIMD::CPU.features.neon? }
+  on = ->(n : Int32) { Bytes.new((n + 7) // 8) { |i| (0xff >> {8 * i + 8 - n, 0}.max).to_u8 } }
+  rows << byte_search_row("SIMD.masked_load", [avx512, masked.call("avx2", 3, 8, -> { SIMD::CPU.vpmaskmov? }), sve, masked.call("neon", 1, 8, neon)]) do |n, backend|
+    SIMD.masked_load(Slice(UInt32).new(n), byte_search_values(UInt32, n), mask: on.call(n), backend: backend)
+    nil
+  end
+  rows << byte_search_row("SIMD.masked_store", [avx512, masked.call("avx2", 3, 8, -> { SIMD::CPU.vpmaskmov? }), masked.call("avx2", 3, 16, avx2), sve]) do |n, backend|
+    SIMD.masked_store(Slice(UInt32).new(n), byte_search_values(UInt32, n), mask: on.call(n), backend: backend)
+    nil
+  end
+  rows << byte_search_row("SIMD.gather/masked", [masked.call("avx2", 3, 16, avx2), masked.call("neon", 1, 8, neon)]) do |n, backend|
+    SIMD.gather(Slice(UInt32).new(n), byte_search_values(UInt32, 64), Slice(Int32).new(n) { |i| i &* 7 % 64 }, mask: on.call(n), backend: backend)
+    nil
+  end
+  rows << byte_search_row("SIMD.scatter/masked", [masked.call("avx2", 3, 16, avx2), masked.call("neon", 1, 8, neon)]) do |n, backend|
+    SIMD.scatter(Slice(UInt32).new(64), byte_search_values(UInt32, n), Slice(Int32).new(n) { |i| i &* 7 % 64 }, mask: on.call(n), backend: backend)
+    nil
+  end
   rows << byte_search_row("SIMD.select_byte_range", byte_search_rungs(16, neon: false)) do |n, backend|
     SIMD.select_byte_range(Bytes.new(n), TRACK1_BYTES[0, n], 0x30_u8, 0x39_u8, TRACK1_BYTES[1024, n], TRACK1_BYTES[2048, n], backend: backend)
     nil

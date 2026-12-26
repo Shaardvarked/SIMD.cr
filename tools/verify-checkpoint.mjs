@@ -22,9 +22,9 @@
 //                       fragments, debug + release specs, smoke, consumer)
 //   debug:high-registers crystal spec with SIMD_TEST_HIGH_REGISTERS=1 (zmm16-zmm31)
 //   debug:mask-*        debug specs under SIMD_DISABLE_FEATURES masks (the full
-//                       suite with AVX2 off, and the bit-ops, encoding and
-//                       numeric spec groups under the masks their kernels
-//                       branch on)
+//                       suite with AVX2 off, and the bit-ops, encoding,
+//                       numeric and masked spec groups under the masks their
+//                       kernels branch on)
 //   release:build       all specs in one `--release --mcpu x86-64` build
 //   release:<mask>      that binary under one of 20 SIMD_DISABLE_FEATURES masks
 //                       (`+` joins features); they run in parallel once the build
@@ -193,6 +193,7 @@ const specGroups = {
     'bf16-arith', 'complex', 'cpu-features-numeric', 'distances', 'float-distances', 'fp16-arith',
     'half-float', 'linalg', 'math-f64', 'math', 'ml-activations', 'norm', 'quant',
   ],
+  masked: ['masked-access'],
 };
 const specGroup = group =>
   specGroups[group].map(name => {
@@ -223,6 +224,7 @@ const debugMasks = [
   ['numeric', 'avx512bf16,avx512fp16,avx512vpopcntdq', 3],
   ['numeric', 'popcnt', 3],
   ['numeric', 'f16c,fma,avx2,ssse3,popcnt', 3],
+  ['masked', 'vpmaskmov', 1],
 ];
 for (const [group, mask, weight] of debugMasks) {
   const name = `debug:mask-${group ? group + '-' : ''}${maskLabel(mask)}`;

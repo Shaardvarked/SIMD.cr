@@ -8,6 +8,7 @@ require "c/unistd"
 require "./probes/NEON-compiler/graphs"
 
 {% if flag?(:linux) && flag?(:aarch64) %}
+  require "../spec/support/masked-guards"
   require "../spec/support/mismatch-guards"
 
   module Guard::Search::Families
@@ -391,7 +392,7 @@ require "./probes/NEON-compiler/graphs"
         SIMD::Backend::Scalar, SIMD::Backend::SSE2, SIMD::Backend::SSE41,
         SIMD::Backend::AVX2, SIMD::Backend::AVX512, SIMD::Backend::NEON, SIMD::Backend::SVE,
       ].select { |b| SIMD::CPU.supported?(b) }
-      backends.each { |backend| @@checks += Test::Support::MismatchGuards.check(backend) }
+      backends.each { |backend| @@checks += Test::Support::MismatchGuards.check(backend) + Test::Support::MaskedGuards.check(backend) }
       SIZES.each do |n|
         [:left, :right].each do |edge|
           backends.each do |backend|

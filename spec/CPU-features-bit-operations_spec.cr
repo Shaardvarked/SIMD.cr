@@ -24,7 +24,8 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
             SIMD::CPU::Feature::AVX512POPCNT |
             SIMD::CPU::Feature::BMI2 |
             SIMD::CPU::Feature::AVX512CD |
-            SIMD::CPU::Feature::AVX512VBMI2
+            SIMD::CPU::Feature::AVX512VBMI2 |
+            SIMD::CPU::Feature::VPMASKMOV
 
   it "defines BMI2, AVX512CD, and AVX512VBMI2 as distinct UInt32 flag bits" do
     flags = [
@@ -47,6 +48,7 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
       SIMD::CPU::Feature::BMI2,
       SIMD::CPU::Feature::AVX512CD,
       SIMD::CPU::Feature::AVX512VBMI2,
+      SIMD::CPU::Feature::VPMASKMOV,
     ]
 
     sizeof(SIMD::CPU::Feature).should eq(4)
@@ -116,6 +118,15 @@ describe "SIMD::CPU BMI2, AVX512CD and AVX512VBMI2 features" do
       res.popcnt?.should be_true
       res.sse2?.should be_true
     end
+
+    # The switch for one AVX2 instruction clears nothing else, and goes with AVX2.
+    {"vpmaskmov", " VPMASKMOVD "}.each do |token|
+      SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, token).should eq(all_x86 & ~SIMD::CPU::Feature::VPMASKMOV)
+    end
+    {"avx2", "sse2", "all"}.each do |token|
+      SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, token).vpmaskmov?.should be_false
+    end
+    SIMD::CPU._bit_ops_spec_apply_disabled(all_x86, "avx512").vpmaskmov?.should be_true
 
     # Disabling cd / avx512cd / avx512_cd clears only AVX512CD.
     {"cd", "avx512cd", "avx512_cd", " AVX512CD "}.each do |token|

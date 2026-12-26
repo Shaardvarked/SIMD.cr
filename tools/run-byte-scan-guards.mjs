@@ -21,7 +21,7 @@ const negative = spawnSync(...guardCommand(bin, ['--negative-read']), {cwd:root,
 const faulted = negative.signal === 'SIGSEGV' || (negative.status === 11 && /Invalid memory access \(signal 11\)/.test(negative.stderr || ''));
 if (negative.error || !faulted || (negative.stderr || '').includes('guard page incorrectly readable')) throw Error(`negative guard control did not fault: ${negative.error || negative.status}, ${negative.signal}, ${negative.stderr}`);
 console.log('BYTE SCAN NEGATIVE GUARD PASS: protected page faulted (SIGSEGV / Crystal exit 11)');
-for (const mask of ['', 'popcnt', 'ssse3', 'sse41', 'ssse3,sse41', 'avx2', 'sse2', 'popcnt,avx2']) {
+for (const mask of ['', 'popcnt', 'ssse3', 'sse41', 'ssse3,sse41', 'avx2', 'sse2', 'popcnt,avx2', 'vpmaskmov']) {
   const run = spawnSync(...guardCommand(bin, []), {cwd:root,encoding:'utf8',maxBuffer:4*1024*1024,env:{...process.env,SIMD_DISABLE_FEATURES:mask}});
   if (run.error || run.status !== 0 || !/^BYTE SCAN GUARD PASS: \d+ assertions/m.test(run.stdout || '')) throw Error(`positive guard probe failed (mask=${mask}): ${run.error || run.status}, ${run.signal}, ${run.stderr || run.stdout}`);
   console.log(`mask=${mask || '(none)'}: ${run.stdout.trim()}`);

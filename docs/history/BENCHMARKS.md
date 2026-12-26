@@ -504,6 +504,124 @@ C from 256 elements. For 1,000 it took 431 ns on N2, where the loop took 600 to
 612, and 371 on V3, where the loop took 635. The SVE scatter instruction was
 level, so there is no SVE kernel.
 
+### Masked access
+
+`masked_load`, `masked_store`, and `gather` and `scatter` with `mask:`, built on
+25 December 2026. None of them may touch an element that is off, because its page
+may be unreadable or another thread may be writing it. So AVX2 and NEON cannot
+read a whole vector and blend it, except where the CPU has a masked instruction.
+
+**How the versions skip an element.** Each lane picks an address, with `csel` or
+`cmov`: that of its element, or that of a local variable. Nothing branches on the
+mask, so a random one costs no more than a regular one. On NEON one `msr` puts
+four mask bits in the condition flags and four `csel` read them.
+
+**Candidates on servers.** Two runs on GitHub's runners, for 1,000 elements with
+half the mask on, in ns per call, medians of at least five runs. The programs are
+on the branch `bench/masked`, commit `7c27a0b`. C is the best of several loops
+without AVX-512. Bold is what the library runs.
+
+| Call | Version | Zen 3 | Zen 4 | Zen 5 | Granite Rapids |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `masked_load` | Plain Crystal | 373 | 327 | 194 | 238 |
+| | C | 73 | 48 | 36 | 66 |
+| | `vpmaskmovd` | **70** | 46 | 36 | 66 |
+| | AVX-512 masked move | | **46** | **25** | **32** |
+| `masked_store` | Plain Crystal | 681 | 453 | 289 | 372 |
+| | C | 345 | 267 | 36 | 54 |
+| | `cmov` | 346 | 260 | 202 | 270 |
+| | `vpmaskmovd` | **487** | 427 | 35 | 50 |
+| | AVX-512 masked move | | **45** | **25** | **28** |
+| `gather` | Plain Crystal | 790 | 683 | 484 | 540 |
+| | C | 438 | 373 | 244 | 211 |
+| | `cmov` | **403** | **313** | **225** | **324** |
+| | `vpgatherdd` | 481 | 375 | 269 | 213 |
+| | AVX-512 `vpgatherdd` | | 423 | 280 | 197 |
+| `scatter` | Plain Crystal | 1,092 | 776 | 539 | 531 |
+| | C | 515 | 378 | 255 | 320 |
+| | `cmov` | **524** | **375** | **255** | **325** |
+| | AVX-512 `vpscatterdd` | | 494 | 305 | 273 |
+
+| Call | V3: plain | V3: NEON | V3: SVE | N2: plain | N2: NEON | N2: SVE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `masked_load` | 203 | 211 | **115** | 252 | 265 | **113** |
+| `masked_store` | 260 | 248 | **115** | 246 | 258 | **113** |
+| `gather` | **337** | 349 | 422 | **413** | 415 | 447 |
+| `scatter` | 371 | **383** | 496 | 409 | **404** | 483 |
+
+V3 and N2 are Neoverse CPUs with 128-bit SVE.
+
+- **`vpmaskmovd` in `masked_store`** is slower than `cmov` on Zen 3 and five times
+  as fast on the Intel CPU and on Zen 5. Zen 4, Zen 5 and Granite Rapids have
+  AVX-512, so `Auto` uses neither there.
+- **`vpmaskmovd` and page faults.** AMD's manual lets a processor fault on an
+  element that is off. No Zen 3, 4 or 5 did, in loads or stores.
+  `SIMD_DISABLE_FEATURES=vpmaskmov` avoids the instruction.
+- **`vpgatherdd`** wins on Granite Rapids, but took three times as long as plain
+  loads on Ice Lake in the run [above](#gather-on-x86-64-and-arm-servers).
+- **Plain Crystal is slow on x86-64.** LLVM tests some mask bits in vectors, shifts
+  each index by itself and runs out of registers. That is twice the instructions
+  of the `cmov` kernels.
+- **SVE below 32 elements** was no better than NEON or plain Crystal, except at
+  exactly 16.
+
+These are times of the kernels in the benchmark. The public calls have not been
+timed on servers.
+
+**The public calls on the M5 Pro**, in cycles, medians of five runs with 15 samples
+each. Half the mask is on at random unless the table says otherwise, and the
+indexed slice is 4 KiB. C picks addresses with four condition flags at a time, and
+does not check its arguments. The loop is ordinary Crystal with a branch on each
+mask bit.
+
+| Call | Elements | Fast: library | C | Loop | Slower: library | C | Loop |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `masked_load` | 1 | 38 | 36 | 34 | 47 | 43 | 40 |
+|  | 4 | 76 | 75 | 77 | 88 | 84 | 85 |
+|  | 8 | 28 | 24 | 136 | 40 | 34 | 144 |
+|  | 1 to 31, mixed | 63 | 106 | 260 | 88 | 129 | 279 |
+|  | 64 | 56 | 54 | 901 | 81 | 78 | 945 |
+|  | 64, all on | 52 | 48 | 160 | 78 | 70 | 210 |
+|  | 1,000 | 465 | 477 | 13,382 | 727 | 737 | 13,855 |
+|  | 1,000, all on | 448 | 429 | 2,092 | 736 | 718 | 2,693 |
+| `masked_store` | 1 | 39 | 37 | 37 | 46 | 42 | 42 |
+|  | 4 | 47 | 76 | 78 | 55 | 84 | 84 |
+|  | 8 | 29 | 24 | 130 | 39 | 34 | 139 |
+|  | 1 to 31, mixed | 52 | 104 | 251 | 72 | 141 | 286 |
+|  | 64 | 59 | 58 | 877 | 78 | 73 | 937 |
+|  | 64, all on | 56 | 48 | 124 | 77 | 72 | 178 |
+|  | 1,000 | 589 | 538 | 13,079 | 668 | 755 | 13,505 |
+|  | 1,000, all on | 581 | 524 | 1,772 | 680 | 747 | 2,472 |
+| `gather` | 1 | 56 | 45 | 37 | 73 | 54 | 46 |
+|  | 4 | 64 | 99 | 83 | 79 | 103 | 90 |
+|  | 8 | 41 | 33 | 142 | 58 | 48 | 158 |
+|  | 1 to 31, mixed | 72 | 153 | 268 | 105 | 192 | 292 |
+|  | 64 | 83 | 75 | 940 | 121 | 123 | 995 |
+|  | 64, all on | 82 | 74 | 194 | 123 | 118 | 290 |
+|  | 1,000 | 836 | 881 | 13,988 | 1,242 | 1,308 | 14,524 |
+|  | 1,000, all on | 830 | 864 | 2,570 | 1,199 | 1,273 | 3,701 |
+| `scatter` | 1 | 48 | 45 | 37 | 62 | 55 | 48 |
+|  | 4 | 57 | 95 | 80 | 81 | 106 | 93 |
+|  | 8 | 41 | 33 | 135 | 57 | 48 | 147 |
+|  | 1 to 31, mixed | 64 | 143 | 257 | 93 | 171 | 275 |
+|  | 64 | 82 | 79 | 878 | 127 | 124 | 921 |
+|  | 64, all on | 81 | 75 | 160 | 120 | 115 | 236 |
+|  | 1,000 | 763 | 832 | 13,002 | 1,211 | 1,241 | 13,530 |
+|  | 1,000, all on | 807 | 846 | 2,094 | 1,113 | 1,186 | 3,199 |
+
+- **At 1,000 elements** `masked_load`, `gather` and `scatter` take from 5% longer than C
+  to 8% less time. `masked_store` runs plain Crystal, which is 9% to 11% behind on the fast
+  cores and 9% to 12% ahead on the slower ones.
+- **At 64 elements** the calls are up to 8 cycles behind C on both kinds of core. Most of
+  that is the argument checks and the choice of a kernel. With the mask all on, C's
+  `masked_store` is also faster in itself on the fast cores.
+- **The loop** guesses each bit of a random mask, and half the guesses are wrong.
+- **A copy of the dispatcher for `Auto`.** The first version made two real calls in
+  its checks, so it saved and restored 12 registers. A second copy without them took
+  3 to 5 cycles off `masked_load` and `masked_store`.
+- **8 to 15 elements.** `masked_store` and `gather` first went one element at a time
+  there. Two overlapping blocks of 8 took 29% to 60% off.
+
 ### Counting loops and the other `ld1` loops
 
 Ten more NEON loops loaded 64 bytes with four-register `ld1`. Changing them

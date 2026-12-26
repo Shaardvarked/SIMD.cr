@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the gates of docs/MASKED-ACCESS-PLAN.md to runs of benchmark-masked-candidates.
+"""Choose between the candidate kernels in runs of benchmark-masked-candidates.
 
     python3 tools/judge-masked-candidates.py DIRECTORY...
 

@@ -1,5 +1,5 @@
-# Times possible kernels for the masked calls (docs/MASKED-ACCESS-PLAN.md)
-# against the usual loop, plain Crystal, C and what the library can do today.
+# Times the masked calls of the library (`library`) and the kernels that were
+# candidates for them against the usual loop, plain Crystal and C.
 #
 #   clang -O3 -c tools/benchmark-masked-candidates.c -o masked.o
 #   MASKED_OBJECTS="$PWD/masked.o" crystal build --release tools/benchmark-masked-candidates.cr
@@ -478,6 +478,38 @@ module Sides
   c_side("scatter", "c flags", c_scatter_flags)
 end
 
+# The public calls. `library` picks the kernel itself, and `library again` is a
+# second copy of the caller, to show the noise. The others have a fixed backend.
+module Sides
+  {% begin %}
+  {% fixed = flag?(:x86_64) ? {"library avx2" => "AVX2"} : {"library neon" => "NEON", "library sve" => "SVE"} %}
+  {% calls = {"library" => "Auto", "scalar library" => "Scalar"} %}
+  {% for name, backend in fixed %}
+    {% calls[name] = backend %}
+  {% end %}
+  {% calls["library again"] = "Auto" %}
+  {% for name, backend in calls %}
+    {% ready = backend == "SVE" ? "SIMD::CPU.sve?" : "true" %}
+    side("load", {{name}}, {{ready.id}}) { SIMD.masked_load(dst, src, mask: mask, fill: fill, backend: SIMD::Backend::{{backend.id}}) }
+    side("store", {{name}}, {{ready.id}}) { SIMD.masked_store(dst, src, mask: mask, backend: SIMD::Backend::{{backend.id}}) }
+    side("gather", {{name}}, {{ready.id}}) do
+      begin
+        SIMD.gather(dst, src, idx, mask: mask, fill: fill, backend: SIMD::Backend::{{backend.id}})
+      rescue ArgumentError
+        return false
+      end
+    end
+    side("scatter", {{name}}, {{ready.id}}) do
+      begin
+        SIMD.scatter(dst, src, idx, mask: mask, backend: SIMD::Backend::{{backend.id}})
+      rescue ArgumentError
+        return false
+      end
+    end
+  {% end %}
+  {% end %}
+end
+
 {% if flag?(:x86_64) %}
   require "./benchmark-masked-x86"
 {% else %}
@@ -776,7 +808,7 @@ def time_all : Nil
   indices = {1024, 262_144}.map { |elements| {elements, Idx.new(1 << 16) { random.rand(elements) }} }.to_h
   shapes = [] of {Int32, String, Int32}
   {64, 1000}.each { |n| KINDS.each { |kind| shapes << {n, kind, 1024} } }
-  {1, 4, 8, 12, 16, 31, 256, 4096, -31}.each { |n| shapes << {n, "50%", 1024} }
+  {1, 4, 8, 12, 16, 24, 31, 32, 48, 256, 4096, -31}.each { |n| shapes << {n, "50%", 1024} }
   {"10%", "50%", "90%"}.each { |kind| shapes << {1000, kind, 262_144} }
   only = ENV["ONLY"]?
   puts "call\telements\tcount\tmask\tside\tcore\tvalue"
@@ -829,7 +861,7 @@ def time_all : Nil
       samples = sides.map { [] of Float64 }
       # Alternate the sides, so that a slow moment reaches all of them. A sample
       # that macOS ran on the other kind of core is taken again.
-      100.times do
+      20_000.times do
         break if samples.all? { |values| values.size == 15 }
         sides.each_with_index do |side, i|
           next if samples[i].size == 15

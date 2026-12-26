@@ -2,7 +2,7 @@
 # instruction runs only once both its CPU support and its OS support are known.
 module SIMD::CPU
   @[Flags]
-  enum Feature
+  enum Feature : UInt32
     SSE2
     SSSE3
     SSE41
@@ -34,6 +34,9 @@ module SIMD::CPU
     SME
     SME_F64F64
     SME2
+    # Part of AVX2, with a switch of its own: see `CPU.vpmaskmov?`. This is the
+    # last of 32 bits, so one more feature needs `UInt64`.
+    VPMASKMOV
 
     # Crystal underscores `I8MM` to `i8_mm?` and `F16C` to `f16_c?`; these
     # aliases use the standard feature names.
@@ -271,7 +274,7 @@ module SIMD::CPU
           # F16C (leaf 1 ECX bit 29) is VEX-encoded and requires AVX and XCR0 XMM/YMM state.
           result |= Feature::F16C if (ecx1 & (1_u32 << 29)) != 0
           if max_leaf >= 7_u32
-            result |= Feature::AVX2 if (ebx7 & (1_u32 << 5)) != 0
+            result |= Feature::AVX2 | Feature::VPMASKMOV if (ebx7 & (1_u32 << 5)) != 0
             # VEX.256 vpclmulqdq requires CPUID(7,0).ECX[10], PCLMULQDQ (leaf 1 ECX bit 1) and AVX OS state (gated on AVX2).
             # EVEX.512 vpclmulqdq additionally requires CPU.avx512? (checked via CPU.vpclmulqdq_avx512?).
             result |= Feature::VPCLMULQDQ if result.avx2? && result.pclmulqdq? && (ecx7 & (1_u32 << 10)) != 0
@@ -364,9 +367,10 @@ module SIMD::CPU
       token = name.strip.downcase
       next if token.empty?
       case token
-      when "all"    then result = Feature::None
-      when "popcnt" then result &= ~Feature::POPCNT
-      when "avx2"   then result &= ~(Feature::AVX2 | Feature::AVX512 | Feature::AVX512VNNI | Feature::AVXVNNI | Feature::FMA | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::VPCLMULQDQ | Feature::AVX512BF16 | Feature::AVX512FP16)
+      when "all"                     then result = Feature::None
+      when "popcnt"                  then result &= ~Feature::POPCNT
+      when "avx2"                    then result &= ~(Feature::AVX2 | Feature::VPMASKMOV | Feature::AVX512 | Feature::AVX512VNNI | Feature::AVXVNNI | Feature::FMA | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::VPCLMULQDQ | Feature::AVX512BF16 | Feature::AVX512FP16)
+      when "vpmaskmov", "vpmaskmovd" then result &= ~Feature::VPMASKMOV
         # AVX-512F implies FMA3, so disabling FMA also disables AVX-512 tiers.
       when "fma"                                                                                                              then result &= ~(Feature::FMA | Feature::AVX512 | Feature::AVX512VNNI | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::AVX512BF16 | Feature::AVX512FP16)
       when "avx512", "avx512f"                                                                                                then result &= ~(Feature::AVX512 | Feature::AVX512VNNI | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::AVX512BF16 | Feature::AVX512FP16)
@@ -393,7 +397,7 @@ module SIMD::CPU
       when "ssse3"                     then result &= ~(Feature::SSSE3 | Feature::SSE41)
       when "sse41", "sse4.1", "sse4_1" then result &= ~Feature::SSE41
         # By design "sse2" keeps POPCNT and BMI2, which are independent scalar GPR features (use "all" or explicit tokens to clear them too).
-      when "sse2"               then result &= ~(Feature::SSE2 | Feature::SSSE3 | Feature::SSE41 | Feature::AVX2 | Feature::AVX512 | Feature::AVX512VNNI | Feature::AVXVNNI | Feature::FMA | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::PCLMULQDQ | Feature::VPCLMULQDQ | Feature::GFNI | Feature::F16C | Feature::AVX512BF16 | Feature::AVX512FP16)
+      when "sse2"               then result &= ~(Feature::SSE2 | Feature::SSSE3 | Feature::SSE41 | Feature::AVX2 | Feature::VPMASKMOV | Feature::AVX512 | Feature::AVX512VNNI | Feature::AVXVNNI | Feature::FMA | Feature::AVX512VBMI | Feature::AVX512POPCNT | Feature::AVX512CD | Feature::AVX512VBMI2 | Feature::PCLMULQDQ | Feature::VPCLMULQDQ | Feature::GFNI | Feature::F16C | Feature::AVX512BF16 | Feature::AVX512FP16)
       when "neon"               then result &= ~(Feature::NEON | Feature::DOTPROD | Feature::I8MM | Feature::SVE | Feature::SVE2 | Feature::PMULL | Feature::FP16 | Feature::BF16 | Feature::SME | Feature::SME_F64F64 | Feature::SME2)
       when "dotprod", "asimddp" then result &= ~Feature::DOTPROD
       when "i8mm"               then result &= ~Feature::I8MM
@@ -490,6 +494,14 @@ module SIMD::CPU
   # mul_add_float runs only when this holds.
   def self.fma? : Bool
     FEATURES.fma? && FEATURES.avx2?
+  end
+
+  # Whether `masked_load` and `masked_store` may use `vpmaskmovd`. AMD's manual
+  # lets a processor fault on an element that this instruction skips, if its page
+  # is unreadable. Zen 3, 4 and 5 did not. SIMD_DISABLE_FEATURES=vpmaskmov turns it
+  # off, and AVX2 calls then use code without it.
+  def self.vpmaskmov? : Bool
+    FEATURES.vpmaskmov? && FEATURES.avx2?
   end
 
   # POPCNT is independent of AVX2. Do not infer it from backend eligibility.
