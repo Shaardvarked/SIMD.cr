@@ -1,0 +1,730 @@
+# Times possible kernels for the masked calls (docs/MASKED-ACCESS-PLAN.md)
+# against the usual loop, plain Crystal, C and what the library can do today.
+#
+#   clang -O3 -c tools/benchmark-masked-candidates.c -o masked.o
+#   MASKED_OBJECTS="$PWD/masked.o" crystal build --release tools/benchmark-masked-candidates.cr
+#   ./benchmark-masked-candidates check && ./benchmark-masked-candidates > run.1
+#
+# Prints ns per call as tab-separated text, or cycles with CYCLES=1 on a Mac.
+# Sides whose name ends in `*` read inactive `src` elements inside the slice.
+require "../src/SIMD"
+require "../src/SIMD/compiler"
+
+{% begin %}
+@[Link(ldflags: {{ env("MASKED_OBJECTS") }})]
+lib C
+  {% for name in %w(load_if load_addr load_hand_any store_if store_addr gather_if gather_addr gather_hand_any scatter_if scatter_addr) %}
+    fun c_{{name.id}}(dst : UInt32*, src : UInt32*, limit : UInt32, idx : Int32*, mask : UInt8*, n : Int64, fill : UInt32) : Int32
+  {% end %}
+end
+{% end %}
+
+alias Dst = Slice(UInt32)
+alias Idx = Slice(Int32)
+
+{% unless flag?(:aarch64) %}
+  {% raise "only NEON candidates so far" %}
+{% end %}
+require "./benchmark-masked-arm"
+
+# What a caller can combine today needs these two generated kernels.
+module Generated
+  SIMD::Kernel::Compiler.compile_family :clear_off, params: {input: Slice(Int32), src_mask: Slice(UInt8), dst: Slice(Int32)}, element_type: Int32 do
+    store(:dst, choose(load(:src_mask) == 0, 0, load(:input)))
+  end
+  SIMD::Kernel::Compiler.compile_family :pick, params: {input: Slice(UInt32), src_mask: Slice(UInt8), dst: Slice(UInt32), fill: UInt32}, element_type: UInt32 do
+    store(:dst, choose(load(:src_mask) == 0, :fill, load(:input)))
+  end
+end
+
+# Loops a caller could write in Crystal, without bounds checks.
+module Plain
+  macro get(pointer, type = UInt32)
+    SIMD::Unaligned.load({{pointer}}, {{type}})
+  end
+
+  macro put(pointer, value)
+    SIMD::Unaligned.store({{pointer}}, UInt32, {{value}})
+  end
+
+  # Yields the first lane and the mask bits of each block of eight. The last
+  # block overlaps the one before it. Needs 8 lanes.
+  @[AlwaysInline]
+  def self.blocks(mask : UInt8*, n : Int64, & : Int64, UInt32 ->) : Nil
+    i = 0_i64
+    while i < n
+      i = n &- 8 if i > n &- 8
+      yield i, Kernels.bits(mask, i, 8_i64)
+      i &+= 8
+    end
+  end
+
+  # Yields each active lane.
+  @[AlwaysInline]
+  def self.active(mask : UInt8*, n : Int64, & : Int64 ->) : Nil
+    i = 0_i64
+    while i < n
+      left = mask[i >> 3]
+      while left != 0
+        yield i &+ left.trailing_zeros_count
+        left &= left &- 1
+      end
+      i &+= 8
+    end
+  end
+
+  # Yields each lane and whether it is active.
+  @[AlwaysInline]
+  def self.each(mask : UInt8*, n : Int64, & : Int64, Bool ->) : Nil
+    i = 0_i64
+    while i < n
+      yield i, (mask[i >> 3] >> (i & 7)) & 1 != 0
+      i &+= 1
+    end
+  end
+
+  # All ones if bit `k` of `bits` is on, else 0. LLVM turns `on ? a : b` around
+  # a load or store into a branch, and leaves these shifts alone.
+  macro ones(bits, k)
+    (({{bits}}.to_i64! << (63 - {{k}})) >> 63)
+  end
+
+  # The pointer `a` if bit `k` is on, else `b`, chosen as whole addresses. An
+  # offset from one slice to a local variable would not do: LLVM may assume
+  # that a pointer never leaves the memory it came from.
+  macro pick(bits, k, a, b)
+    Pointer(UInt32).new({{b}}.address ^ (({{a}}.address ^ {{b}}.address) & Plain.ones({{bits}}, {{k}}).to_u64!))
+  end
+
+  # The largest active index.
+  @[AlwaysInline]
+  def self.max(idx : Int32*, mask : UInt8*, n : Int64) : UInt32
+    if n < 8
+      max = 0_u32
+      active(mask, n) { |i| max = {max, get(idx + i, Int32).to_u32!}.max }
+      return max
+    end
+    {% begin %}
+      {% for k in 0...8 %}
+        m{{k}} = 0_u32
+      {% end %}
+      blocks(mask, n) do |i, bits|
+        {% for k in 0...8 %}
+          at = get(idx + i + {{k}}, Int32).to_u32! & ones(bits, {{k}}).to_u32!
+          m{{k}} = at > m{{k}} ? at : m{{k}}
+        {% end %}
+      end
+      { {% for k in 0...8 %} m{{k}}, {% end %} }.max
+    {% end %}
+  end
+end
+
+# The sides to compare. Each returns false for a bad active index and then
+# leaves `dst` unchanged.
+module Sides
+  record Side, call : String, name : String, run : Proc(Dst, Dst, Idx, Bytes, Bool) do
+    # Whether this side promises to leave inactive `src` elements unread.
+    def strict? : Bool
+      !name.ends_with?('*')
+    end
+  end
+
+  ALL = [] of Side
+  class_property fill : UInt32 = 5_u32
+
+  LANES  = Bytes.new(4096)
+  VALUES = Dst.new(4096)
+  PLACES = Idx.new(4096)
+  COUNT  = Idx.new(4096) { |i| i }
+
+  macro side(call, name, &block)
+    {% id = "#{call.id}_#{name.gsub(/\*/, "any").gsub(/[^a-z0-9]/, "_").id}".id %}
+    ALL << Side.new({{call}}, {{name}}, ->{{id}}(Dst, Dst, Idx, Bytes))
+
+    @[NoInline]
+    def self.{{id}}(dst : Dst, src : Dst, idx : Idx, mask : Bytes) : Bool
+      n = {{call == "scatter" ? "src.size.to_i64".id : "dst.size.to_i64".id}}
+      fill = @@fill
+      d, s, x, m = dst.to_unsafe, src.to_unsafe, idx.to_unsafe, mask.to_unsafe
+      {{block.body}}
+      true
+    end
+  end
+
+  macro c_side(call, name, function)
+    side({{call}}, {{name}}) do
+      return C.{{function.id}}(d, s, {{call == "scatter" ? "dst".id : "src".id}}.size.to_u32!, x, m, n, fill) != 0
+    end
+  end
+
+  # Leaves the method if an active index is not below `size`.
+  macro reject(max, size)
+    top = {{max}}
+    return false if top >= {{size}}.to_u32! && (top > 0 || mask.any? { |byte| byte != 0 })
+  end
+
+  macro eight(&block)
+    {% for k in 0...8 %}
+      {{ block.body.stringify.gsub(/_K\b/, k.stringify).id }}
+    {% end %}
+  end
+
+  # --- masked_load
+  side("load", "usual") do
+    n.to_i32!.times { |i| dst[i] = (mask[i >> 3] >> (i & 7)) & 1 != 0 ? src[i] : fill }
+  end
+  side("load", "plain bits") do
+    dst.fill(fill)
+    Plain.active(m, n) { |i| Plain.put(d + i, Plain.get(s + i)) }
+  end
+  side("load", "plain one*") do
+    Plain.each(m, n) do |i, on|
+      value = Plain.get(s + i)
+      Plain.put(d + i, on ? value : fill)
+    end
+  end
+  side("load", "plain one address") do
+    kept = fill
+    other = pointerof(kept)
+    Plain.each(m, n) { |i, on| Plain.put(d + i, Plain.get(on ? s + i : other)) }
+  end
+  side("load", "plain eight*") do
+    return load_plain_bits(dst, src, idx, mask) if n < 8
+    Plain.blocks(m, n) do |i, bits|
+      eight { v_K = Plain.get(s + i + _K) }
+      eight { Plain.put(d + i + _K, bits & (1_u32 << _K) != 0 ? v_K : fill) }
+    end
+  end
+  side("load", "plain eight address") do
+    return load_plain_bits(dst, src, idx, mask) if n < 8
+    kept = fill
+    other = pointerof(kept)
+    Plain.blocks(m, n) do |i, bits|
+      eight { v_K = Plain.get(bits & (1_u32 << _K) != 0 ? s + i + _K : other) }
+      eight { Plain.put(d + i + _K, v_K) }
+    end
+  end
+  side("load", "plain eight shifts") do
+    return load_plain_bits(dst, src, idx, mask) if n < 8
+    kept = fill
+    other = pointerof(kept)
+    Plain.blocks(m, n) do |i, bits|
+      from = s + i
+      eight { v_K = Plain.get(Plain.pick(bits, _K, (from + _K), other)) }
+      eight { Plain.put(d + i + _K, v_K) }
+    end
+  end
+  side("load", "existing*") do
+    SIMD.unpack_mask(LANES[0, n], mask)
+    Generated.pick(input: src, src_mask: LANES[0, n], dst: dst, fill: fill)
+  end
+  c_side("load", "c if", c_load_if)
+  c_side("load", "c address", c_load_addr)
+  c_side("load", "c hand*", c_load_hand_any)
+  side("load", "neon select*") do
+    return load_plain_bits(dst, src, idx, mask) if n < 8
+    Kernels.load_select(d, s, m, n, fill)
+  end
+  side("load", "neon address") do
+    return load_plain_bits(dst, src, idx, mask) if n < 8
+    Kernels.load_address(d, s, m, n, fill)
+  end
+  side("load", "neon offset") do
+    return load_plain_bits(dst, src, idx, mask) if n < 8
+    Kernels.load_offset(d, s, m, n, fill)
+  end
+  # The same code again, to show how far two copies of it differ.
+  side("load", "neon offset again") do
+    return load_plain_bits(dst, src, idx, mask) if n < 8
+    Kernels.load_offset(d, s, m, n, fill)
+  end
+
+  # --- masked_store
+  side("store", "usual") do
+    n.to_i32!.times { |i| dst[i] = src[i] if (mask[i >> 3] >> (i & 7)) & 1 != 0 }
+  end
+  side("store", "plain bits") do
+    Plain.active(m, n) { |i| Plain.put(d + i, Plain.get(s + i)) }
+  end
+  side("store", "plain one address") do
+    kept = fill
+    other = pointerof(kept)
+    Plain.each(m, n) { |i, on| Plain.put(on ? d + i : other, Plain.get(s + i)) }
+  end
+  side("store", "plain eight address") do
+    return store_plain_bits(dst, src, idx, mask) if n < 8
+    kept = fill
+    other = pointerof(kept)
+    Plain.blocks(m, n) do |i, bits|
+      eight { v_K = Plain.get(s + i + _K) }
+      eight { Plain.put(bits & (1_u32 << _K) != 0 ? d + i + _K : other, v_K) }
+    end
+  end
+  side("store", "plain eight shifts") do
+    return store_plain_bits(dst, src, idx, mask) if n < 8
+    kept = fill
+    other = pointerof(kept)
+    Plain.blocks(m, n) do |i, bits|
+      to = d + i
+      eight { v_K = Plain.get(s + i + _K) }
+      eight { Plain.put(Plain.pick(bits, _K, (to + _K), other), v_K) }
+    end
+  end
+  side("store", "existing") do
+    active = SIMD.compress(VALUES[0, n], src, mask)
+    SIMD.compress(PLACES[0, n], COUNT[0, n], mask)
+    SIMD.scatter(dst, VALUES[0, active], PLACES[0, active])
+  end
+  c_side("store", "c if", c_store_if)
+  c_side("store", "c address", c_store_addr)
+  side("store", "neon address") do
+    return store_plain_bits(dst, src, idx, mask) if n < 8
+    Kernels.store_address(d, s, m, n)
+  end
+  side("store", "neon offset") do
+    return store_plain_bits(dst, src, idx, mask) if n < 8
+    Kernels.store_offset(d, s, m, n)
+  end
+
+  # --- gather
+  side("gather", "usual") do
+    n.to_i32!.times { |i| dst[i] = (mask[i >> 3] >> (i & 7)) & 1 != 0 ? src[idx[i]] : fill }
+  end
+  side("gather", "plain bits") do
+    reject(Plain.max(x, m, n), src.size)
+    dst.fill(fill)
+    Plain.active(m, n) { |i| Plain.put(d + i, Plain.get(s + Plain.get(x + i, Int32).to_u32!)) }
+  end
+  side("gather", "plain one address") do
+    reject(Plain.max(x, m, n), src.size)
+    kept = fill
+    other = pointerof(kept)
+    Plain.each(m, n) do |i, on|
+      at = Plain.get(x + i, Int32).to_u32!
+      Plain.put(d + i, Plain.get(on ? s + at : other))
+    end
+  end
+  side("gather", "plain eight*") do
+    return gather_plain_bits(dst, src, idx, mask) if n < 8 || src.empty?
+    reject(Plain.max(x, m, n), src.size)
+    Plain.blocks(m, n) do |i, bits|
+      eight do
+        x_K = Plain.get(x + i + _K, Int32).to_u32! & Plain.ones(bits, _K).to_u32!
+        v_K = Plain.get(s + x_K)
+      end
+      eight { Plain.put(d + i + _K, bits & (1_u32 << _K) != 0 ? v_K : fill) }
+    end
+  end
+  side("gather", "plain eight address") do
+    return gather_plain_bits(dst, src, idx, mask) if n < 8
+    reject(Plain.max(x, m, n), src.size)
+    kept = fill
+    other = pointerof(kept)
+    Plain.blocks(m, n) do |i, bits|
+      eight do
+        x_K = Plain.get(x + i + _K, Int32).to_u32!
+        v_K = Plain.get(bits & (1_u32 << _K) != 0 ? s + x_K : other)
+      end
+      eight { Plain.put(d + i + _K, v_K) }
+    end
+  end
+  side("gather", "plain eight shifts") do
+    return gather_plain_bits(dst, src, idx, mask) if n < 8
+    reject(Plain.max(x, m, n), src.size)
+    kept = fill
+    other = pointerof(kept)
+    Plain.blocks(m, n) do |i, bits|
+      eight do
+        x_K = Plain.get(x + i + _K, Int32).to_u32!
+        v_K = Plain.get(Plain.pick(bits, _K, (s + x_K), other))
+      end
+      eight { Plain.put(d + i + _K, v_K) }
+    end
+  end
+  side("gather", "existing*") do
+    return gather_plain_bits(dst, src, idx, mask) if src.empty?
+    SIMD.unpack_mask(LANES[0, n], mask)
+    Generated.clear_off(input: idx, src_mask: LANES[0, n], dst: PLACES[0, n])
+    begin
+      SIMD.gather(VALUES[0, n], src, PLACES[0, n])
+    rescue ArgumentError
+      return false
+    end
+    Generated.pick(input: VALUES[0, n], src_mask: LANES[0, n], dst: dst, fill: fill)
+  end
+  c_side("gather", "c if", c_gather_if)
+  c_side("gather", "c address", c_gather_addr)
+  c_side("gather", "c hand*", c_gather_hand_any)
+  side("gather", "neon select*") do
+    return gather_plain_bits(dst, src, idx, mask) if n < 8 || src.empty?
+    reject(Kernels.max_16(x, m, n), src.size)
+    Kernels.gather_select(d, s, x, m, n, fill)
+  end
+  side("gather", "neon offset") do
+    return gather_plain_bits(dst, src, idx, mask) if n < 8
+    reject(Kernels.max_16(x, m, n), src.size)
+    Kernels.gather_offset(d, s, x, m, n, fill)
+  end
+
+  # --- scatter
+  side("scatter", "usual") do
+    n.to_i32!.times { |i| dst[idx[i]] = src[i] if (mask[i >> 3] >> (i & 7)) & 1 != 0 }
+  end
+  side("scatter", "plain bits") do
+    reject(Plain.max(x, m, n), dst.size)
+    Plain.active(m, n) { |i| Plain.put(d + Plain.get(x + i, Int32).to_u32!, Plain.get(s + i)) }
+  end
+  side("scatter", "plain one address") do
+    reject(Plain.max(x, m, n), dst.size)
+    kept = fill
+    other = pointerof(kept)
+    Plain.each(m, n) do |i, on|
+      at = Plain.get(x + i, Int32).to_u32!
+      Plain.put(on ? d + at : other, Plain.get(s + i))
+    end
+  end
+  side("scatter", "plain eight address") do
+    return scatter_plain_bits(dst, src, idx, mask) if n < 8
+    reject(Plain.max(x, m, n), dst.size)
+    kept = fill
+    other = pointerof(kept)
+    Plain.blocks(m, n) do |i, bits|
+      eight do
+        x_K = Plain.get(x + i + _K, Int32).to_u32!
+        v_K = Plain.get(s + i + _K)
+      end
+      eight { Plain.put(bits & (1_u32 << _K) != 0 ? d + x_K : other, v_K) }
+    end
+  end
+  side("scatter", "plain eight shifts") do
+    return scatter_plain_bits(dst, src, idx, mask) if n < 8
+    reject(Plain.max(x, m, n), dst.size)
+    kept = fill
+    other = pointerof(kept)
+    Plain.blocks(m, n) do |i, bits|
+      eight do
+        x_K = Plain.get(x + i + _K, Int32).to_u32!
+        v_K = Plain.get(s + i + _K)
+      end
+      eight { Plain.put(Plain.pick(bits, _K, (d + x_K), other), v_K) }
+    end
+  end
+  side("scatter", "existing") do
+    active = SIMD.compress(VALUES[0, n], src, mask)
+    SIMD.compress(PLACES[0, n], idx, mask)
+    begin
+      SIMD.scatter(dst, VALUES[0, active], PLACES[0, active])
+    rescue ArgumentError
+      return false
+    end
+  end
+  c_side("scatter", "c if", c_scatter_if)
+  c_side("scatter", "c address", c_scatter_addr)
+  side("scatter", "neon offset") do
+    return scatter_plain_bits(dst, src, idx, mask) if n < 8
+    reject(Kernels.max_16(x, m, n), dst.size)
+    Kernels.scatter_offset(d, s, x, m, n)
+  end
+end
+
+ON = ->(mask : Bytes, i : Int32) { (mask[i >> 3] >> (i & 7)) & 1 != 0 }
+
+# A mask of `n` lanes with the unused bits zero.
+def mask_of(n : Int32, & : Int32 -> Bool) : Bytes
+  mask = Bytes.new((n + 7) // 8)
+  n.times { |i| mask[i >> 3] |= 1_u8 << (i & 7) if yield i }
+  mask
+end
+
+# The right result, or nil if an active index is bad.
+def expected(call : String, dst : Dst, src : Dst, idx : Idx, mask : Bytes) : Dst?
+  result = dst.dup
+  case call
+  when "load"  then dst.size.times { |i| result[i] = ON.call(mask, i) ? src[i] : Sides.fill }
+  when "store" then dst.size.times { |i| result[i] = src[i] if ON.call(mask, i) }
+  when "gather"
+    dst.size.times do |i|
+      return nil if ON.call(mask, i) && !(0 <= idx[i] < src.size)
+      result[i] = ON.call(mask, i) ? src[idx[i]] : Sides.fill
+    end
+  else
+    src.size.times do |i|
+      next unless ON.call(mask, i)
+      return nil unless 0 <= idx[i] < dst.size
+      result[idx[i]] = src[i]
+    end
+  end
+  result
+end
+
+# Four readable pages between two that are not.
+class Guarded
+  PAGE = LibC.sysconf(LibC::SC_PAGESIZE).to_i32
+  ROOM = 4 * PAGE
+
+  getter start : UInt8*
+
+  def initialize
+    base = LibC.mmap(nil, ROOM + 2 * PAGE, LibC::PROT_READ | LibC::PROT_WRITE, LibC::MAP_PRIVATE | LibC::MAP_ANON, -1, 0).as(UInt8*)
+    abort "mmap failed" if base.address == UInt64::MAX
+    LibC.mprotect(base, PAGE, LibC::PROT_NONE)
+    LibC.mprotect(base + PAGE + ROOM, PAGE, LibC::PROT_NONE)
+    @start = base + PAGE
+  end
+
+  # `values` against the page after the room, or against the one before it.
+  def place(values : Slice(T), at_end : Bool) : Slice(T) forall T
+    bytes = values.size * sizeof(T)
+    to = Slice(T).new((at_end ? @start + ROOM - bytes : @start).as(T*), values.size)
+    values.to_unsafe.as(UInt8*).copy_to(to.to_unsafe.as(UInt8*), bytes)
+    to
+  end
+end
+
+def label(side : Sides::Side, what : String) : String
+  "#{side.call}, #{side.name}: #{what}"
+end
+
+BAD = {-1, Int32::MIN, Int32::MAX}
+
+# Results at every short length, with every slice against an unreadable page,
+# then at odd addresses.
+def check_results(random : Random) : Nil
+  rooms = Array.new(4) { Guarded.new }
+  places = 97
+  ((0..70).to_a + [127, 128, 129, 1000]).each do |n|
+    masks = [
+      mask_of(n) { false }, mask_of(n) { true }, mask_of(n, &.even?), mask_of(n, &.odd?),
+      mask_of(n) { |i| i == n // 2 }, mask_of(n) { |i| i != n // 2 },
+      mask_of(n) { random.rand(2) == 0 }, mask_of(n) { random.rand(10) == 0 }, mask_of(n) { random.rand(10) != 0 },
+    ]
+    masks.each_with_index do |mask, kind|
+      Sides::ALL.each do |side|
+        indexed = side.call.in?("gather", "scatter")
+        dst = Dst.new(side.call == "scatter" ? places : n) { |i| 1_000_000_u32 + i }
+        src = Dst.new(side.call == "gather" ? places : n) { |i| i.to_u32 &* 2_654_435_761_u32 }
+        # An inactive index is always a bad one.
+        idx = Idx.new(indexed ? n : 0) { |i| ON.call(mask, i) ? random.rand(places) : random.rand(4) == 0 ? places : BAD.sample(random) }
+        want = expected(side.call, dst, src, idx, mask).not_nil!
+        {true, false}.each do |at_end|
+          got = rooms[0].place(dst, at_end)
+          ok = side.run.call(got, rooms[1].place(src, at_end), rooms[2].place(idx, at_end), rooms[3].place(mask, at_end))
+          abort label(side, "WRONG at n=#{n} mask=#{kind}") unless ok && got == want
+        end
+        {1, 2, 7}.each do |odd|
+          memory = {dst, src}.map { |values| Dst.new((Bytes.new(values.size * 4 + 16).to_unsafe + odd).as(UInt32*), values.size) }
+          dst.each_with_index { |value, i| memory[0].to_unsafe[i] = value }
+          src.each_with_index { |value, i| memory[1].to_unsafe[i] = value }
+          at = Idx.new((Bytes.new(n * 4 + 16).to_unsafe + odd).as(Int32*), idx.size)
+          idx.each_with_index { |value, i| at.to_unsafe[i] = value }
+          abort label(side, "WRONG at n=#{n} mask=#{kind} odd=#{odd}") unless side.run.call(memory[0], memory[1], at, mask) && memory[0] == want
+        end
+        # The usual loop raises too, but only when it gets there.
+        next unless indexed && n <= 129 && kind.in?(1, 2, 3, 6) && side.name != "usual"
+        n.times do |i|
+          kept = idx[i]
+          idx[i] = i % 4 == 3 ? places : BAD[i % 4]
+          got = dst.dup
+          ok = side.run.call(got, src, idx, mask)
+          if ON.call(mask, i)
+            abort label(side, "MISSED a bad index at #{i} of #{n}, mask=#{kind}") if ok || got != dst
+          elsif !ok || got != want
+            abort label(side, "REJECTED an inactive index at #{i} of #{n}, mask=#{kind}")
+          end
+          idx[i] = kept
+        end
+      end
+    end
+  end
+end
+
+# An empty indexed slice with nothing active.
+def check_empty : Nil
+  {8, 9, 16, 40}.each do |n|
+    Sides::ALL.each do |side|
+      next if side.call.in?("load", "store") || side.name == "usual"
+      dst = Dst.new(side.call == "scatter" ? 0 : n, 7_u32)
+      src = Dst.new(side.call == "gather" ? 0 : n, 7_u32)
+      idx = Idx.new(n, -1)
+      abort label(side, "WRONG on an empty slice") unless side.run.call(dst, src, idx, mask_of(n) { false }) && dst.all?(Sides.fill)
+      idx[n // 2] = 0
+      abort label(side, "ACCEPTED an index into an empty slice") if side.run.call(dst, src, idx, mask_of(n) { |i| i == n // 2 })
+    end
+  end
+end
+
+# The elements that must not be touched are on an unreadable page inside the
+# slice: `dst` in store and scatter for all, `src` in load and gather for the
+# sides that promise it.
+def check_untouched(random : Random) : Nil
+  room = Guarded.new
+  after = (room.start + Guarded::ROOM).as(UInt32*)
+  before = room.start.as(UInt32*)
+  {16, 17, 23, 40, 64}.each do |n|
+    (1..16).each do |edge|
+      {true, false}.each do |readable_first|
+        # Lanes on the readable side are on or off at random, the others off.
+        mask = mask_of(n) { |i| (readable_first ? i < edge : i >= n - edge) && (random.rand(3) > 0) }
+        split = Dst.new(readable_first ? after - edge : before - (n - edge), n)
+        idx = Idx.new(n) { |i| ON.call(mask, i) ? i : random.rand(n) }
+        readable = readable_first ? 0...edge : (n - edge)...n
+        Sides::ALL.each do |side|
+          readable.each { |i| split[i] = 1_000_u32 + i }
+          values = Dst.new(n) { |i| 5_000_u32 + i }
+          case side.call
+          when "load", "gather"
+            next unless side.strict?
+            abort label(side, "failed at the page edge") unless side.run.call(values, split, idx, mask)
+            n.times { |i| abort label(side, "WRONG at the page edge") unless values[i] == (ON.call(mask, i) ? 1_000_u32 + i : Sides.fill) }
+          else
+            abort label(side, "failed at the page edge") unless side.run.call(split, values, idx, mask)
+            readable.each { |i| abort label(side, "WRONG at the page edge") unless split[i] == (ON.call(mask, i) ? 5_000_u32 : 1_000_u32) + i }
+          end
+        end
+      end
+    end
+  end
+end
+
+def check : Nil
+  random = Random.new(3)
+  check_results(random)
+  check_empty
+  check_untouched(random)
+  Sides::ALL.group_by(&.call).each { |call, sides| puts "check passed: #{call}: #{sides.map(&.name).join(", ")}" }
+end
+
+{% if flag?(:darwin) && flag?(:aarch64) %}
+  lib Counters
+    fun proc_pid_rusage(pid : Int32, flavor : Int32, buffer : UInt64*) : Int32
+  end
+
+  # Cycles the block took, or nil if macOS moved it between kinds of core.
+  # From tools/benchmark-versus-C.cr.
+  def cycles(& : ->) : {Float64, String}?
+    before = StaticArray(UInt64, 64).new(0_u64)
+    after = before
+    Counters.proc_pid_rusage(Process.pid.to_i32, 6, before)
+    yield
+    Counters.proc_pid_rusage(Process.pid.to_i32, 6, after)
+    instructions, cycles, fast = {31, 32, 40}.map { |field| (after[field] - before[field]).to_f }
+    return {cycles, "slower"} if fast == 0
+    {cycles, "fast"} if fast > 0.98 * instructions
+  end
+{% end %}
+
+def nanoseconds(& : ->) : Float64
+  start = Time.instant
+  yield
+  (Time.instant - start).total_nanoseconds
+end
+
+KINDS = {"10%", "50%", "90%", "runs", "all on", "all off"}
+POOL  = 1 << 20
+
+# Masks of `n` lanes, one after the other, 1 MiB of them.
+def mask_pool(kind : String, n : Int32, random : Random) : Bytes
+  size = (n + 7) // 8
+  spare = n % 8 == 0 ? 0xff_u8 : (1_u8 << (n % 8)) &- 1
+  on, left = false, 0
+  share = kind.ends_with?('%') ? kind.rchop.to_i : 0
+  pool = Bytes.new(POOL // size * size) do
+    case kind
+    when "all on"  then 0xff_u8
+    when "all off" then 0_u8
+    when "50%"     then random.rand(256).to_u8
+    when "runs"
+      (0...8).reduce(0_u8) do |byte, bit|
+        on, left = !on, random.rand(1..128) if left == 0
+        left -= 1
+        on ? byte | 1_u8 << bit : byte
+      end
+    else (0...8).reduce(0_u8) { |byte, bit| random.rand(100) < share ? byte | 1_u8 << bit : byte }
+    end
+  end
+  (size - 1).step(to: pool.size - 1, by: size) { |last| pool[last] &= spare }
+  pool
+end
+
+def time_all : Nil
+  random = Random.new(9)
+  counting = !ENV["CYCLES"]?.nil?
+  src = Dst.new(262_144) { |i| i.to_u32 &* 2_654_435_761_u32 }
+  dst = Dst.new(262_144)
+  indices = {1024, 262_144}.map { |elements| {elements, Idx.new(1 << 16) { random.rand(elements) }} }.to_h
+  shapes = [] of {Int32, String, Int32}
+  {64, 1000}.each { |n| KINDS.each { |kind| shapes << {n, kind, 1024} } }
+  {1, 4, 8, 12, 16, 31, 256, 4096, -31}.each { |n| shapes << {n, "50%", 1024} }
+  {"10%", "50%", "90%"}.each { |kind| shapes << {1000, kind, 262_144} }
+  only = ENV["ONLY"]?
+  puts "call\telements\tcount\tmask\tside\tcore\tvalue"
+  shapes.each do |(n, kind, elements)|
+    lanes = n.abs
+    # -31 stands for 1 to 31 lanes, in random order.
+    pool = n > 0 ? mask_pool(kind, n, random) : Bytes.empty
+    masks = n > 0 ? [] of Bytes : (1..31).map { |count| mask_pool(kind, count, random)[0, 32_768 // ((count + 7) // 8) * ((count + 7) // 8)] }
+    counts = Array.new(1024) { random.rand(1..31) }
+    cursors = Array.new(32, 0)
+    size = (lanes + 7) // 8
+    idx = indices[elements]
+    {"load", "store", "gather", "scatter"}.each do |call|
+      next if only && only != call
+      next if elements != 1024 && call.in?("load", "store")
+      sides = Sides::ALL.select { |side| side.call == call }
+      place = turn = at = 0
+      time = ->(side : Sides::Side, repeats : Int32) do
+        repeats.times do
+          count = lanes
+          if n > 0
+            mask = pool[place, size]
+            place += size
+            place = 0 if place == pool.size
+          else
+            count = counts.unsafe_fetch(turn & 1023)
+            turn &+= 1
+            from = masks.unsafe_fetch(count - 1)
+            width = (count + 7) // 8
+            place = cursors.unsafe_fetch(count)
+            mask = from[place, width]
+            cursors.unsafe_put(count, place + width == from.size ? 0 : place + width)
+          end
+          case call
+          when "gather"  then side.run.call(dst[0, count], src[0, elements], idx[at, count], mask)
+          when "scatter" then side.run.call(dst[0, elements], src[0, count], idx[at, count], mask)
+          else                side.run.call(dst[0, count], src[0, count], idx[0, 0], mask)
+          end
+          at += count
+          at = 0 if at > idx.size - lanes
+        end
+      end
+      repeats = sides.map do |side|
+        count = 8
+        while nanoseconds { time.call(side, count) } < 100_000
+          count *= 2
+        end
+        count
+      end
+      samples = sides.map { Hash(String, Array(Float64)).new { |hash, core| hash[core] = [] of Float64 } }
+      # Alternate the sides, so that a slow moment reaches all of them.
+      15.times do
+        sides.each_with_index do |side, i|
+          {% if flag?(:darwin) && flag?(:aarch64) %}
+            if counting
+              cycles { time.call(side, repeats[i]) }.try { |(value, core)| samples[i][core] << value / repeats[i] }
+              next
+            end
+          {% end %}
+          samples[i]["any"] << nanoseconds { time.call(side, repeats[i]) } / repeats[i]
+        end
+      end
+      sides.each_with_index do |side, i|
+        samples[i].each do |core, values|
+          next if values.size < 5
+          puts "#{call}\t#{elements}\t#{n}\t#{kind}\t#{side.name}\t#{core}\t#{values.sort![values.size // 2].round(2)}"
+        end
+      end
+    end
+  end
+end
+
+ARGV[0]? == "check" ? check : time_all
