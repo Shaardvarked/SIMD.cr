@@ -10,10 +10,13 @@
   of one fixed length under 16 bytes, by up to 0.5 ns. [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse N2 they are slower than C in about a twentieth to a fifth of the cases,
   down from a third to over half. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last hosted CI run was on `5c22063`. All 21 jobs that started passed, including AVX-512,
-  Windows on x64 and Arm, SVE and macOS on Intel. The two macOS jobs on Arm never started, because
-  GitHub had no free machine, and did not on the pushes before it either. Their checks pass on
-  an Apple M5 Pro.
+- The last hosted CI run without a failed job was on `5c22063`. All 21 jobs that started passed,
+  including AVX-512, Windows on x64 and Arm, SVE and macOS on Intel. The two macOS jobs on Arm never
+  started, because GitHub had no free machine, and did not on the pushes before it either. Their
+  checks pass on an Apple M5 Pro.
+- The run on `5764f55` had five failed x86-64 jobs of 19 that started. The causes were a trace call
+  inlined into `find_byte` and two tests of byte-set searches. Search results were correct, and all
+  three are fixed since. None of the four macOS jobs got a machine.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
 ## Next

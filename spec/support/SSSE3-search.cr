@@ -43,8 +43,10 @@ backends << SIMD::Backend::AVX512 if SIMD::CPU.avx512?
           result = SIMD.find_any_of(haystack, needles, backend: backend)
           raise "wrong match at length #{n}" unless result == n - 1
         end
-        raise "wrong outer route for #{backend}" unless events.map(&.ran) == ["avx2"]
-        if masked || n >= 32
+        # With VBMI, explicit AVX512 has a search of its own.
+        avx512 = backend.avx512? && SIMD::CPU.avx512_sets?
+        raise "wrong outer route for #{backend}" unless events.map(&.ran) == [avx512 ? "avx512" : "avx2"]
+        if masked || avx512 || n >= 32
           raise "#{backend} n=#{n} unexpectedly entered #{calls}" unless calls.empty?
         elsif n >= 16
           raise "#{backend} n=#{n} expected #{helper}, got #{calls}" unless calls == [helper]

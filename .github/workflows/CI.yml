@@ -531,12 +531,16 @@ jobs:
       matrix:
         include:
           - shard: release 1/2
+            logs: release-1
             select: --only release --release-shard 1/2
           - shard: release 2/2
+            logs: release-2
             select: --only release --release-shard 2/2
           - shard: debug
+            logs: debug
             select: --only debug
           - shard: gates
+            logs: gates
             select: --except verify,release,debug
     name: checkpoint (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -551,7 +555,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: checkpoint-logs-${{ matrix.shard }}
+          # An artifact name cannot hold the slash in `release 1/2`.
+          name: checkpoint-logs-${{ matrix.logs }}
           path: ${{ runner.temp }}/checkpoint
           retention-days: 7
   avx512:

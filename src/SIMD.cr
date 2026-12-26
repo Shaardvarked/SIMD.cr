@@ -220,7 +220,7 @@ module SIMD
     {% if flag?(:x86_64) %}
       # SSE2 also reads 4 to 15 bytes as one vector.
       if backend.auto? && 0 < input.size < 16 && CPU::FEATURES.sse2?
-        CPU.trace_dispatch("SIMD.find_byte", input.size, backend, "sse2") if CPU.trace?
+        trace_resolved("SIMD.find_byte", input.size, backend, Backend::SSE2) if CPU.trace?
         return X86::SSE2.find_byte(input, needle)
       end
     {% end %}
