@@ -14,8 +14,54 @@ module SIMD::X86::SSE2
   private COUNT_TAIL_MASK = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"
 
   @[AlwaysInline]
+  # :nodoc: Loads 4 to 15 bytes of `input` into one vector, half from each end, and
+  # returns from the caller with the first match. `classify` turns `xmm0` into a
+  # mask with a bit for each matching byte, in `$0`. Where the halves overlap, the
+  # lower lane of a byte comes first. Under 4 bytes it does nothing.
+  private macro return_short_match(input, classify, values, clobbers)
+    {% for load in [{8, "movq ($1), %xmm0\n movhps ($2), %xmm0", 0xffff},
+                    {4, "movd ($1), %xmm0\n movd ($2), %xmm1\n punpckldq %xmm1, %xmm0", 0xff}] %}
+      {% bytes, read, lanes = load %}
+      if {{input}}.size >= {{bytes}}
+        %bits = 0_u32
+        # Locals, as an `asm` operand that calls a getter gets the wrong address.
+        %front = {{input}}.to_unsafe
+        %back = %front + ({{input}}.size &- {{bytes}})
+        {% for value, k in values %} %value{k} = {{value}}
+        {% end %}
+        asm("{{read.id}}
+             {{classify.id}}
+             andl $${{lanes}}, $0"
+                : "=&r"(%bits)
+                : "r"(%front), "r"(%back){% for value, k in values %}, "r"(%value{k}){% end %}
+                : "xmm0", {{clobbers.splat}}, "cc", "memory"
+                : "volatile")
+        return nil if %bits == 0_u32
+        %lane = %bits.trailing_zeros_count.to_i32!
+        return %lane < {{bytes}} ? %lane : %lane &+ {{input}}.size &- {{bytes * 2}}
+      end
+    {% end %}
+  end
+
+  @[AlwaysInline]
+  private def self.find_byte_short(input : Bytes, needle : UInt8) : Int32?
+    return_short_match(input,
+      "movq $3, %xmm1
+       pshufd $$0, %xmm1, %xmm1
+       pcmpeqb %xmm1, %xmm0
+       pmovmskb %xmm0, $0",
+      [needle.to_u64 &* 0x0101010101010101_u64], ["xmm1"])
+    ptr = input.to_unsafe
+    i = 0
+    while i < input.size
+      return i if ptr[i] == needle
+      i &+= 1
+    end
+    nil
+  end
+
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
-    return Scalar.find_byte(input, needle) if input.size < WIDTH
+    return find_byte_short(input, needle) if input.size < WIDTH
 
     base = input.to_unsafe
     last = (input.size - WIDTH).to_u64

@@ -1,7 +1,8 @@
 # x86-64 byte-scan kernels for the AVX-512 tier: AVX-512 F, BW, DQ and VL,
 # which `SIMD::CPU.avx512?` requires, plus BMI2 (`bzhi`, `shrx`) and POPCNT,
 # which `CPU.resolve_wide` also checks. Explicit `AVX512` runs them at every
-# length and `Auto` from `SIMD::AVX512_SCAN_MIN` bytes; below that, and on a
+# length and `Auto` from `SIMD::AVX512_SCAN_MIN` bytes (`find_byte` and
+# `first_mismatch` from `CPU.avx512_search_min`); below that, and on a
 # CPU without those features, `Auto` follows `CPU.resolve`'s policy: AVX2 from
 # 32 bytes, SSE2 from 16, scalar below (src/SIMD/runtime/CPU.cr).
 #
@@ -13,7 +14,8 @@
 # at the input's end, overlapping bytes already searched. An input below 64
 # bytes is one block loaded under a mask of its length (label 4), whose
 # masked-off bytes are neither read nor faulted on. `bits` is 0 when nothing
-# matched.
+# matched. `find_byte` and `find_in_bitmap` start the loop at a 64-byte boundary
+# from 512 bytes, as elsewhere every load would cross a cache line.
 module SIMD::X86::AVX512
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
@@ -30,6 +32,16 @@ module SIMD::X86::AVX512
          cmpq $$256, $4
          jb 2f
          leaq -256($4), $2
+         cmpq $$512, $4
+         jb 1f
+         vpcmpeqb ($3), %zmm1, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         movq $3, $0
+         orq $$63, $0
+         subq $3, $0
+         incq $0
          .p2align 5
        1:
          vpxorq ($3,$0), %zmm1, %zmm2
@@ -112,6 +124,116 @@ module SIMD::X86::AVX512
          vzeroupper"
             : "=&r"(offset), "=&r"(bits), "=&r"(rest)
             : "r"(base), "r"(n), "r"(needle.to_u32)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
+              "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
+            : "volatile")
+    SIMD::X86.finish_win64_avx
+    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+  end
+
+  # The first byte of `input` that is in the set with this 256-bit `bitmap`.
+  # `vpermb` looks up a table of 64 bytes by the low six bits of each index. For a
+  # byte `c`, one lookup reads byte `c >> 3` of the bitmap. The bitmap is there
+  # twice, as bit 5 of that index comes from the next byte. Another reads bit
+  # `c & 7`, from a table that repeats every 8 bytes. So nothing needs masking, and
+  # the search is exact for every set.
+  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+avx512vbmi,+bmi2", cpu: "x86-64")]
+  def self.find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+    return nil if input.empty?
+    base = input.to_unsafe
+    n = input.size.to_u64
+    offset = 0_u64
+    bits = 0_u64
+    rest = 0_u64
+    # As in `find_byte`, but a match in a 256-byte step is found again by the
+    # one-block steps (label 2), and those steps also take up to 255 bytes left.
+    asm("vbroadcasti64x4 ($5), %zmm1
+         vpbroadcastq $6, %zmm2
+         xorq $0, $0
+         cmpq $$64, $4
+         jb 4f
+         cmpq $$256, $4
+         jb 2f
+         leaq -256($4), $2
+         cmpq $$512, $4
+         jb 1f
+         vmovdqu64 ($3), %zmm3
+         vpsrlw $$3, %zmm3, %zmm4
+         vpermb %zmm1, %zmm4, %zmm4
+         vpermb %zmm2, %zmm3, %zmm3
+         vptestmb %zmm4, %zmm3, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         movq $3, $0
+         orq $$63, $0
+         subq $3, $0
+         incq $0
+         .p2align 5
+       1:
+         vmovdqu64 ($3,$0), %zmm3
+         vmovdqu64 64($3,$0), %zmm5
+         vmovdqu64 128($3,$0), %zmm7
+         vmovdqu64 192($3,$0), %zmm9
+         vpsrlw $$3, %zmm3, %zmm4
+         vpsrlw $$3, %zmm5, %zmm6
+         vpsrlw $$3, %zmm7, %zmm8
+         vpsrlw $$3, %zmm9, %zmm10
+         vpermb %zmm1, %zmm4, %zmm4
+         vpermb %zmm1, %zmm6, %zmm6
+         vpermb %zmm1, %zmm8, %zmm8
+         vpermb %zmm1, %zmm10, %zmm10
+         vpermb %zmm2, %zmm3, %zmm3
+         vpermb %zmm2, %zmm5, %zmm5
+         vpermb %zmm2, %zmm7, %zmm7
+         vpermb %zmm2, %zmm9, %zmm9
+         vpandq %zmm4, %zmm3, %zmm3
+         vpandq %zmm8, %zmm7, %zmm7
+         vpternlogq $$0xF8, %zmm6, %zmm5, %zmm3
+         vpternlogq $$0xF8, %zmm10, %zmm9, %zmm7
+         vporq %zmm7, %zmm3, %zmm3
+         vptestmb %zmm3, %zmm3, %k1
+         kortestq %k1, %k1
+         jnz 2f
+         addq $$256, $0
+         cmpq $2, $0
+         jbe 1b
+       2:
+         leaq -64($4), $2
+         cmpq $2, $0
+         ja 5f
+       3:
+         vmovdqu64 ($3,$0), %zmm3
+         vpsrlw $$3, %zmm3, %zmm4
+         vpermb %zmm1, %zmm4, %zmm4
+         vpermb %zmm2, %zmm3, %zmm3
+         vptestmb %zmm4, %zmm3, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         cmpq $2, $0
+         jbe 3b
+       5:
+         xorl ${1:k}, ${1:k}
+         cmpq $4, $0
+         jae 9f
+         movq $2, $0
+         jmp 3b
+       4:
+         movq $$-1, $1
+         bzhiq $4, $1, $1
+         kmovq $1, %k7
+         vmovdqu8 ($3), %zmm3{%k7}{z}
+         vpsrlw $$3, %zmm3, %zmm4
+         vpermb %zmm1, %zmm4, %zmm4
+         vpermb %zmm2, %zmm3, %zmm3
+         vptestmb %zmm4, %zmm3, %k1{%k7}
+         kmovq %k1, $1
+       9:
+         vzeroupper"
+            : "=&r"(offset), "=&r"(bits), "=&r"(rest)
+            : "r"(base), "r"(n), "r"(bitmap), "r"(0x8040201008040201_u64)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
               "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
             : "volatile")

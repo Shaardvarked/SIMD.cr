@@ -1,6 +1,6 @@
 require "../src/SIMD"
 
-# Compares SIMD.cr with hand-written NEON C for the same work: comparing rows
+# Compares SIMD.cr with hand-written C for the same work: comparing rows
 # of 16-byte blocks or inputs under 16 bytes, and byte and byte-set search.
 # SIMD.cr should not be slower. docs/WHY-IT-MATCHES-C.md explains the results.
 #
@@ -19,6 +19,10 @@ lib DirectC
   fun c_short_equal(a : UInt8*, b : UInt8*, size : Int64) : Int32
   fun c_find_byte(input : UInt8*, size : Int64, needle : UInt8) : Int64
   fun c_find_in_set(input : UInt8*, size : Int64, set : UInt8*) : Int64
+  {% if flag?(:x86_64) %}
+    fun c_rows_tier(tier : Int32) : Void
+    fun c_search_tier(tier : Int32) : Void
+  {% end %}
 end
 {% end %}
 
@@ -172,7 +176,7 @@ macro search_loop(name, needle_type, &call)
         position = 0
         while position < input.size
           rest = Slice.new(input.to_unsafe + position, input.size &- position)
-          hit = {{call.body}}
+          hit = ({{call.body}})
           break if hit < 0
           total = total &* 31 &+ hit
           position = position &+ hit.to_i32! &+ 1
@@ -185,6 +189,13 @@ end
 
 search_loop(:byte_c, UInt8) { DirectC.c_find_byte(rest.to_unsafe, rest.size.to_i64, needle) }
 search_loop(:byte_simd, UInt8) { find_byte(rest, needle) }
+{% if flag?(:x86_64) %}
+  # The C library's own search, which hand-written code on Linux can call.
+  search_loop(:memchr, UInt8) do
+    found = LibC.memchr(rest.to_unsafe.as(Void*), needle.to_i32, LibC::SizeT.new(rest.size)).as(UInt8*)
+    found.null? ? -1_i64 : found - rest.to_unsafe
+  end
+{% end %}
 search_loop(:set_c, SIMD::Byte::Set) { DirectC.c_find_in_set(rest.to_unsafe, rest.size.to_i64, needle.bitmap_ptr.as(UInt8*)) }
 search_loop(:set_simd, SIMD::Byte::Set) { find_in_set(rest, needle) }
 
@@ -269,6 +280,69 @@ def counted(&) : {Float64, Float64, String?}
   {% end %}
 end
 
+{% if flag?(:x86_64) %}
+  # The C uses the widest vectors that SIMD.cr may, so SIMD_DISABLE_FEATURES
+  # narrows both sides.
+  raise "the C needs SSSE3" unless SIMD::CPU.ssse3?
+  tier = SIMD::CPU.avx512_vbmi? ? 4 : SIMD::CPU.avx512? ? 3 : SIMD::CPU.features.avx2? ? 2 : 1
+  DirectC.c_rows_tier(tier)
+  DirectC.c_search_tier(tier)
+{% end %}
+
+# Kept in one place, as the C remembers the set it searched last by address.
+SETS = { {1, "<"}, {3, "<>&"}, {4, "<>&\\"}, {6, "{}[]:,"}, {26, ('A'..'Z').join} }.map do |members, bytes|
+  {members, SIMD::Byte::Set.new(bytes)}
+end
+
+def same(name : String, c : Int64, simd : Int64) : Nil
+  raise "#{name}: C and SIMD.cr disagree" unless c == simd
+end
+
+# Compares the answers on every short length, as the timed cases take few. It
+# goes through the timed loops: a second call of a function elsewhere can stop
+# LLVM from inlining it into them.
+def check_answers : Nil
+  random = Random.new(8)
+  (1..40).each do |blocks|
+    a = random.random_bytes(blocks * 16)
+    (-1...blocks).each do |changed|
+      b = a.dup
+      b[changed * 16 + random.rand(16)] ^= 1 if changed >= 0
+      set = Rows.new(a.to_unsafe, b.to_unsafe, a.size, 1)
+      same("first_block of #{blocks}", first_c(set, 1), first_simd(set, 1))
+      same("any_change in #{blocks}", changed_c(set, 1), changed_simd(set, 1))
+    end
+  end
+  (1..15).each do |size|
+    a = random.random_bytes(size)
+    (-1...size).each do |changed|
+      b = a.dup
+      b[changed] ^= 0x80 if changed >= 0
+      pairs = [{a, b}]
+      same("first difference in #{size} B", short_first_c(pairs, 1), short_first_simd(pairs, 1))
+      same("equality of #{size} B", short_equal_c(pairs, 1), short_equal_simd(pairs, 1))
+    end
+  end
+  sets = SETS.map(&.[1]).to_a
+  # Twelve high nibbles, each with its own low nibble, which needs the bitmap.
+  # The NEON C with IDEAS=3 cannot hold it.
+  sets << SIMD::Byte::Set.new(Bytes.new(12) { |i| (i &* 17 &+ 65).to_u8! }) if {{ flag?(:x86_64) }}
+  sets.each do |set|
+    members, others = (0_u8..255_u8).to_a.partition { |byte| set.includes?(byte) }
+    301.times do |size|
+      # No match, or a first match with more after it.
+      {-1, 0, size - 1, random.rand(size + 1), random.rand(size + 1)}.each do |match|
+        input = Bytes.new(size) do |i|
+          i == match || (0 <= match < i && random.rand(4) == 0) ? members.sample(random) : others.sample(random)
+        end
+        same("set of #{set.size} in #{size} B", set_c([input], set, 1), set_simd([input], set, 1))
+        same("find_byte in #{size} B", byte_c([input], members[0], 1), byte_simd([input], members[0], 1))
+      end
+    end
+  end
+end
+
+check_answers
 random = Random.new(7)
 
 def rows(blocks : Int32, count : Int32, &differs : Int32 -> Int32?) : Rows
@@ -331,13 +405,15 @@ end
 compare_byte = ->(name : String, work : Work, calls : Int32) do
   needle = ','.ord.to_u8
   compare("find_byte #{name}", calls, ->(n : Int32) { byte_c(work, needle, n) }, ->(n : Int32) { byte_simd(work, needle, n) })
+  {% if flag?(:x86_64) %}
+    compare("memchr #{name}", calls, ->(n : Int32) { memchr(work, needle, n) }, ->(n : Int32) { byte_simd(work, needle, n) })
+  {% end %}
 end
 sizes.each { |size| compare_byte.call("#{size} B, no match", [plain[100, size]], 1) }
 compare_byte.call("1-31 B, no match", short.call(plain), 256)
 compare_byte.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count(','.ord.to_u8) + 1)
 
-{ {1, "<"}, {3, "<>&"}, {4, "<>&\\"}, {6, "{}[]:,"}, {26, ('A'..'Z').join} }.each do |members, bytes|
-  set = SIMD::Byte::Set.new(bytes)
+SETS.each do |members, set|
   compare_set = ->(name : String, work : Work, calls : Int32) do
     compare("set of #{members}, #{name}", calls, ->(n : Int32) { set_c(work, set, n) }, ->(n : Int32) { set_simd(work, set, n) })
   end

@@ -136,12 +136,14 @@ size rules and runs the best kernel at or below its tier. `Auto` follows this or
 
 | Extension | Operations | `Auto` starts at |
 | --- | --- | --- |
-| AVX-512 | Byte scans | 512 bytes (`AVX512_SCAN_MIN`) |
+| AVX-512 | `find_byte`, `first_mismatch`, `equal_bytes?` | 256 bytes, or 512 on AMD CPUs that split 512-bit instructions (`CPU.avx512_search_min`) |
+| AVX-512 | Other byte scans | 512 bytes (`AVX512_SCAN_MIN`) |
+| AVX-512 VBMI | `find_any_of` | 128 bytes (`Byte::Set::AVX512_MIN`) |
 | AVX-512 | Elementwise operations | 256 bytes (`ELEMENTWISE_AVX512_MIN`), on CPUs that also have AVX-VNNI or AVX512-FP16 |
 | DotProd, I8MM | 8-bit dot products | 32 bytes (`NEON_DOT_EXT_MIN`) |
 | DotProd, I8MM | `gemv_u8_i8_i32` | 24 columns (`NEON_GEMV_EXT_MIN`) |
 | SVE | `exp_f32` | 16 elements |
-| SVE2 | `find_any2`, `find_any3`, `find_any_of` | 4 or 6 bytes, with a gap where NEON is faster (`SVE2_*` in `operations/byte-search.cr`) |
+| SVE2 | `find_any2`, `find_any3`, `find_any_of` | 4 or 6 bytes, with a gap where NEON is faster (`SVE2_*` in `operations/byte-search.cr`). Prepared sets whose tables are exact start at 160 (`SVE2_MIN` in `byte/set.cr`) |
 | SME2 | 8-bit dot products | 8 KiB (`DOT_SME2_MIN`) |
 | SME2 | `dot_f32`, `dot_f64` | 14 KiB (`DOT_F32_SME2_MIN`, `DOT_F64_SME2_MIN`) |
 | SME2 | `gemv_u8_i8_i32` | A full pass of rows, and either 1,024 columns or 64 rows, 64 columns and 16 KiB |
@@ -151,6 +153,13 @@ The constants are next to the dispatchers, with the measurement behind each. Ope
 other limits, such as shifts and `count_byte_class`, are described in [API.md](API.md).
 Generated families have their own [size policy](OPERATIONS.md#1-baseline-size-policy-simdcpuresolve).
 To see the choice for a call, run the program with `SIMD_TRACE_DISPATCH=1`.
+
+**Four searches test `Auto`'s usual choice first.** `first_mismatch`, `equal_bytes?`, `find_byte` and
+`find_any_of` with a prepared set compare the length with one value and call the kernel. That
+value also stands for the CPU's features and for tracing being off: `CPU.untraced_neon?`,
+`CPU.direct_avx2_max`, `CPU.direct_avx512_over` and `Byte::Set#exact_limit`. Every other call goes
+through the dispatcher. Both must choose the same kernel, and the specs can check only the
+dispatcher's choice, because tracing turns the first test off.
 
 ### AVX-512
 

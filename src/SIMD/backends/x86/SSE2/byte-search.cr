@@ -280,7 +280,26 @@ module SIMD::X86::SSE2
 
   @[TargetFeature("+ssse3")]
   def self.find_any_nibble_exact_ssse3(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
-    return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < WIDTH
+    if haystack.size < WIDTH
+      return_short_match(haystack,
+        "movdqu ($3), %xmm1
+         movdqu ($4), %xmm2
+         movq $5, %xmm3
+         pshufd $$0, %xmm3, %xmm3
+         movdqa %xmm0, %xmm4
+         psrlw $$4, %xmm4
+         pand %xmm3, %xmm0
+         pand %xmm3, %xmm4
+         pshufb %xmm0, %xmm1
+         pshufb %xmm4, %xmm2
+         pand %xmm2, %xmm1
+         pxor %xmm4, %xmm4
+         pcmpeqb %xmm4, %xmm1
+         pmovmskb %xmm1, $0
+         notl $0",
+        [lo_lut, hi_lut, 0x0f0f0f0f0f0f0f0f_u64], ["xmm1", "xmm2", "xmm3", "xmm4"])
+      return Scalar.find_any_of_bitmap(haystack, bitmap)
+    end
 
     base = haystack.to_unsafe
     last = (haystack.size - WIDTH).to_u64

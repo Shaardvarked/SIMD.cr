@@ -23,20 +23,51 @@ module SIMD
     # high four.
     @tables = StaticArray(UInt8, 32).new(0_u8)
 
-    # :nodoc: The longest input that `Auto` on NEON searches with the tables
-    # alone: 0 if they are not exact, and 128 for one or two members, as
-    # `find_byte` and `find_any2` are faster above it.
+    # :nodoc: The bytes from which `Auto` searches with AVX-512's `vpermb`.
+    AVX512_MIN = 128
+
+    # The bytes from which SVE2's `MATCH`, which holds 16 members, is faster than
+    # the tables. On Neoverse N2 the two are level at 160 bytes.
+    private SVE2_MIN = 160
+
+    # :nodoc: The longest input that `Auto` searches with the tables alone, or 0 if
+    # they are not exact.
     getter exact_limit = 0
+
+    # :nodoc: `Auto` uses AVX-512 for an input longer than this.
+    getter avx512_over = Int32::MAX
 
     # A set of the distinct bytes of `bytes`.
     def initialize(bytes : Bytes)
       @size = Byte::Set.build_bitmap(bytes, pointerof(@bitmap).as(UInt64*), pointerof(@uniq).as(UInt8*))
       return if @size == 0 || @size == 256
+      # SVE2's `MATCH` reads all 16 entries, so the last member fills the rest.
+      (@size...16).each { |i| uniq_ptr[i] = uniq_ptr[@size - 1] }
+      @avx512_over = AVX512_MIN - 1 if @size > 2 && CPU.avx512_sets?
       if Byte::Set.build_exact_nibbles(bitmap_ptr, lo_ptr, hi_ptr)
-        @exact_limit = @size <= 2 ? 128 : Int32::MAX
+        @exact_limit = longest_table_search
       else
         Byte::Set.build_nibbles(@size, uniq_ptr, bytes, lo_ptr, hi_ptr)
       end
+    end
+
+    # Which search is fastest depends on the CPU and on the number of members, both
+    # known here. A search then compares its length with one value.
+    private def longest_table_search : Int32
+      {% if flag?(:x86_64) %}
+        return @size <= 2 ? 128 : AVX512_MIN - 1 if CPU.avx512_sets?
+        # `find_byte`, `find_any2` and `find_any3` compare with each member, which
+        # takes less per byte and more per call. On Zen 3 three members took 7.4 ns
+        # with the tables and 11.8 without at 160 bytes, and 25 either way at 1,024.
+        case @size
+        when 1, 2 then 256
+        when 3    then 512
+        else           Int32::MAX
+        end
+      {% else %}
+        return 128 if @size <= 2
+        @size <= 16 && CPU.sve2? ? SVE2_MIN - 1 : Int32::MAX
+      {% end %}
     end
 
     # A set of the distinct raw UTF-8 bytes of `string`.
