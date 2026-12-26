@@ -23,6 +23,28 @@ end
 alias Dst = Slice(UInt32)
 alias Idx = Slice(Int32)
 
+module Kernels
+  # `mask` bits for 8 or 16 lanes from lane `first`. Reads only bytes that hold
+  # one of them.
+  @[AlwaysInline]
+  def self.bits(mask : UInt8*, first : Int64, width : Int64) : UInt32
+    low = mask[first >> 3].to_u32!
+    high = mask[(first &+ width &- 1) >> 3].to_u32!
+    if width > 8
+      middle = mask[(first >> 3) &+ 1].to_u32!
+      ((low | middle << 8 | high << 16) >> (first & 7)) & 0xffff_u32
+    else
+      ((low | high << 8) >> (first & 7)) & 0xff_u32
+    end
+  end
+
+  # A place in `room` that is a whole number of elements from `base`.
+  @[AlwaysInline]
+  def self.beside(room : UInt8*, base : UInt32*) : UInt32*
+    (room + ((base.address &- room.address) & 3)).as(UInt32*)
+  end
+end
+
 {% unless flag?(:aarch64) %}
   {% raise "only NEON candidates so far" %}
 {% end %}
@@ -90,11 +112,68 @@ module Plain
     (({{bits}}.to_i64! << (63 - {{k}})) >> 63)
   end
 
-  # For each byte, eight words that are all ones or 0. LLVM turns `on ? a : b`
-  # around a load into a branch, and cannot do that to a table.
-  TABLE = Slice(UInt64).new(256 * 8) { |j| (j >> 3).bit(j & 7) == 1 ? UInt64::MAX : 0_u64 }
+  # For each half byte, four words that are all ones or 0.
+  NIBBLES = Slice(UInt32).new(16 * 4) { |j| (j >> 2).bit(j & 3) == 1 ? UInt32::MAX : 0_u32 }
 
-  # The largest active index.
+  # Whether LLVM branches on the mask depends on the form of these four. They
+  # compile to one conditional select a lane on LLVM 15 and 23, for x86-64 and
+  # AArch64. They pick between whole addresses, because LLVM may assume that a
+  # pointer never leaves the memory it came from, and `spare` comes in as an
+  # argument, because LLVM branches when it knows what the local holds.
+  macro load_16(d, s, bits, shift = 0)
+    %away = ({{s}}).address &- spare.address
+    {% for k in [0, 2, 4, 6, 8, 10, 12, 14] %}
+      {% for j in [k, k + 1] %}
+        %at{j} = spare.address &+ (%away & Plain.ones({{bits}}, {{j + shift}}).to_u64!)
+        %value{j} = Plain.get(Pointer(UInt32).new(%at{j}) + {{j}})
+      {% end %}
+      {% for j in [k, k + 1] %}
+        Plain.put({{d}} + {{j}}, %value{j})
+      {% end %}
+    {% end %}
+  end
+
+  macro store_16(d, s, bits, shift = 0)
+    %on = ({{d}}).address
+    {% for k in [0, 4, 8, 12] %}
+      {% for j in [k, k + 1, k + 2, k + 3] %}
+        %at{j} = {{bits}} & (1_u32 << {{j + shift}}) != 0 ? %on : spare.address
+        %value{j} = Plain.get({{s}} + {{j}})
+      {% end %}
+      {% for j in [k, k + 1, k + 2, k + 3] %}
+        Plain.put(Pointer(UInt32).new(%at{j}) + {{j}}, %value{j})
+      {% end %}
+    {% end %}
+  end
+
+  # `other` is the place of the local in elements from the slice.
+  macro gather_16(d, s, x, bits)
+    {% for k in [0, 4, 8, 12] %}
+      {% for j in [k, k + 1, k + 2, k + 3] %}
+        %index{j} = Plain.get({{x}} + {{j}}, Int32).to_u32!.to_i64!
+        %at{j} = {{bits}} & (1_u32 << {{j}}) != 0 ? %index{j} : other
+        %value{j} = Plain.get(Pointer(UInt32).new({{s}}.address &+ (%at{j}.to_u64! << 2)))
+      {% end %}
+      {% for j in [k, k + 1, k + 2, k + 3] %}
+        Plain.put({{d}} + {{j}}, %value{j})
+      {% end %}
+    {% end %}
+  end
+
+  macro scatter_16(d, s, x, bits)
+    {% for k in [0, 4, 8, 12] %}
+      {% for j in [k, k + 1, k + 2, k + 3] %}
+        %index{j} = Plain.get({{x}} + {{j}}, Int32).to_u32!.to_i64!
+        %at{j} = {{bits}} & (1_u32 << {{j}}) != 0 ? %index{j} : other
+        %value{j} = Plain.get({{s}} + {{j}})
+      {% end %}
+      {% for j in [k, k + 1, k + 2, k + 3] %}
+        Plain.put(Pointer(UInt32).new({{d}}.address &+ (%at{j}.to_u64! << 2)), %value{j})
+      {% end %}
+    {% end %}
+  end
+
+  # The largest active index. LLVM turns this into vectors.
   @[AlwaysInline]
   def self.max(idx : Int32*, mask : UInt8*, n : Int64) : UInt32
     if n < 8
@@ -103,16 +182,29 @@ module Plain
       return max
     end
     {% begin %}
-      {% for k in 0...8 %}
+      {% for k in 0...16 %}
         m{{k}} = 0_u32
       {% end %}
-      blocks(mask, n) do |i, bits|
-        {% for k in 0...8 %}
-          at = get(idx + i + {{k}}, Int32).to_u32! & ones(bits, {{k}}).to_u32!
-          m{{k}} = at > m{{k}} ? at : m{{k}}
-        {% end %}
+      i = 0_i64
+      while i <= n &- 16
+        max_8(i, mask[i >> 3].to_u32!, 0)
+        max_8(i &+ 8, mask[(i >> 3) &+ 1].to_u32!, 8)
+        i &+= 16
       end
-      { {% for k in 0...8 %} m{{k}}, {% end %} }.max
+      max_8(i, mask[i >> 3].to_u32!, 0) if i <= n &- 8
+      max_8(n &- 8, Kernels.bits(mask, n &- 8, 8_i64), 0) if n & 7 != 0
+      { {% for k in 0...16 %} m{{k}}, {% end %} }.max
+    {% end %}
+  end
+
+  private macro max_8(first, bits, to)
+    %bits = {{bits}}
+    {% for half in [0, 4] %}
+      %words{half} = NIBBLES.to_unsafe + (((%bits >> {{half}}) & 15) << 2)
+      {% for j in 0...4 %}
+        %value{half + j} = get(idx + ({{first}}) + {{half + j}}, Int32).to_u32! & %words{half}[{{j}}]
+        m{{to + half + j}} = %value{half + j} if %value{half + j} > m{{to + half + j}}
+      {% end %}
     {% end %}
   end
 end
@@ -167,50 +259,77 @@ module Sides
     {% end %}
   end
 
-  # Plain Crystal that picks the address of the element or of a local variable,
-  # as whole addresses: LLVM may assume that a pointer never leaves the memory it
-  # came from. The local comes in as an argument, because LLVM turns the choice
-  # into a branch when it knows what the local holds.
+  # Plain Crystal, 16 lanes a block. The last block overlaps the one before it.
+  side("load", "plain blocks") do
+    return load_plain_short(dst, src, idx, mask) if n < 16
+    # Pairs, because LLVM can call `memset_pattern16` to fill 16 words on macOS.
+    spare = uninitialized UInt64[8]
+    8.times { |i| spare[i] = fill.to_u64! << 32 | fill }
+    load_blocks(d, s, m, n, spare.to_unsafe.as(UInt32*))
+  end
+
+  side("store", "plain blocks") do
+    return store_plain_bits(dst, src, idx, mask) if n < 16
+    spare = uninitialized UInt32[16]
+    store_blocks(d, s, m, n, spare.to_unsafe)
+  end
+
+  {% for op in %w(load store) %}
+    @[NoInline]
+    def self.{{op.id}}_blocks(d : UInt32*, s : UInt32*, m : UInt8*, n : Int64, spare : UInt32*) : Nil
+      tail = Kernels.bits(m, n &- 16, 16_i64)
+      left = n &- 16
+      last_d, last_s = d + left, s + left
+      while left > 16
+        bits = SIMD::Unaligned.load(m, UInt32)
+        Plain.{{op.id}}_16(d, s, bits)
+        Plain.{{op.id}}_16(d + 16, s + 16, bits, 16)
+        d += 32
+        s += 32
+        m += 4
+        left &-= 32
+      end
+      if left > 0
+        bits = SIMD::Unaligned.load(m, UInt16).to_u32!
+        Plain.{{op.id}}_16(d, s, bits)
+      end
+      Plain.{{op.id}}_16(last_d, last_s, tail)
+    end
+  {% end %}
+
+  {% for op in %w(gather scatter) %}
+    {% reads = op == "gather" %}
+    side({{op}}, "plain blocks") do
+      return {{op.id}}_plain_bits(dst, src, idx, mask) if n < 16
+      reject(Plain.max(x, m, n), {{(reads ? "src" : "dst").id}}.size)
+      room = uninitialized UInt8[8]
+      aside = Kernels.beside(room.to_unsafe, {{(reads ? "s" : "d").id}})
+      {% if reads %}
+        Plain.put(aside, fill)
+      {% end %}
+      {{op.id}}_blocks(d, s, x, m, n, (aside.address &- {{(reads ? "s" : "d").id}}.address).to_i64! >> 2)
+    end
+
+    @[NoInline]
+    def self.{{op.id}}_blocks(d : UInt32*, s : UInt32*, x : Int32*, m : UInt8*, n : Int64, other : Int64) : Nil
+      tail = Kernels.bits(m, n &- 16, 16_i64)
+      left = n &- 16
+      last, last_x = {{(reads ? "d" : "s").id}} + left, x + left
+      while left > 0
+        bits = SIMD::Unaligned.load(m, UInt16).to_u32!
+        Plain.{{op.id}}_16(d, s, x, bits)
+        {{(reads ? "d" : "s").id}} += 16
+        x += 16
+        m += 2
+        left &-= 16
+      end
+      Plain.{{op.id}}_16({{(reads ? "last, s" : "d, last").id}}, last_x, tail)
+    end
+  {% end %}
+
   {% for op in %w(load store gather scatter) %}
     {% indexed = op == "gather" || op == "scatter" %}
     {% reads = op == "load" || op == "gather" %}
-    {% for table in [false, true] %}
-      side({{op}}, {{table ? "plain table" : "plain base"}}) do
-        return {{op.id}}_plain_{{(op == "load" ? "short" : "bits").id}}(dst, src, idx, mask) if n < 8
-        {% if indexed %}
-          reject(Plain.max(x, m, n), {{(reads ? "src" : "dst").id}}.size)
-        {% end %}
-        spare = StaticArray(UInt32, 8).new(fill)
-        {{op.id}}_by_{{(table ? "table" : "base").id}}(d, s, x, m, n, spare.to_unsafe)
-      end
-
-      @[NoInline]
-      def self.{{op.id}}_by_{{(table ? "table" : "base").id}}(d : UInt32*, s : UInt32*, x : Int32*, m : UInt8*, n : Int64, spare : UInt32*) : Nil
-        Plain.blocks(m, n) do |i, bits|
-          {% if table %}
-            words = Plain::TABLE.to_unsafe + (bits << 3)
-          {% end %}
-          {% for k in 0...8 %}
-            {% if indexed %}
-              on = {{(reads ? "s" : "d").id}}.address &+ (Plain.get(x + i + {{k}}, Int32).to_u32!.to_u64! << 2)
-            {% else %}
-              on = ({{(reads ? "s" : "d").id}} + i).address
-            {% end %}
-            {% if table %}
-              at = spare.address &+ ((on &- spare.address) & words[{{k}}])
-            {% else %}
-              at = bits & (1_u32 << {{k}}) != 0 ? on : spare.address
-            {% end %}
-            p{{k}} = Pointer(UInt32).new(at){% unless indexed %} + {{k}}{% end %}
-            v{{k}} = Plain.get({{(reads ? "p#{k}" : "s + i + #{k}").id}})
-          {% end %}
-          {% for k in 0...8 %}
-            Plain.put({{(reads ? "d + i + #{k}" : "p#{k}").id}}, v{{k}})
-          {% end %}
-        end
-      end
-    {% end %}
-
     side({{op}}, "neon flags") do
       return {{op.id}}_neon_offset(dst, src, idx, mask) if n < 16
       {% if indexed %}
@@ -550,8 +669,12 @@ end
 # other check here.
 def check_far : Nil
   bytes = Int32::MAX.to_u64 * 4 + 8
-  room = LibC.mmap(nil, bytes, LibC::PROT_READ | LibC::PROT_WRITE, LibC::MAP_PRIVATE | LibC::MAP_ANON, -1, 0)
-  return puts "SKIPPED far indices: no room for 8 GiB of addresses" if room == LibC::MAP_FAILED
+  flags = LibC::MAP_PRIVATE | LibC::MAP_ANON
+  {% if flag?(:linux) %}
+    flags |= 0x4000 # MAP_NORESERVE
+  {% end %}
+  room = LibC.mmap(nil, bytes, LibC::PROT_READ | LibC::PROT_WRITE, flags, -1, 0)
+  abort "far indices: no room for 8 GiB of addresses" if room == LibC::MAP_FAILED
   {0, 1, 2, 3}.each do |odd|
     far = Dst.new((room.as(UInt8*) + odd).as(UInt32*), Int32::MAX)
     {8, 9, 16, 17, 33}.each do |n|

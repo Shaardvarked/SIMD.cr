@@ -54,7 +54,7 @@ static inline int check(const uint8_t *x, const uint8_t *m, int64_t n, uint32_t 
   uintptr_t j0, j1, j2, j3; \
   __asm__("msr nzcv, %4\n\tcsel %0, %5, %9, vs\n\tcsel %1, %6, %9, cs\n\tcsel %2, %7, %9, eq\n\tcsel %3, %8, %9, mi" \
           : "=&r"(j0), "=&r"(j1), "=&r"(j2), "=&r"(j3) \
-          : "r"((uint64_t)(uint32_t)((uint32_t)bits << (28 - (k)))), "r"((uintptr_t)(on0)), "r"((uintptr_t)(on1)), \
+          : "r"((uint64_t)((uint32_t)bits >> (k) << 28)), "r"((uintptr_t)(on0)), "r"((uintptr_t)(on1)), \
             "r"((uintptr_t)(on2)), "r"((uintptr_t)(on3)), "r"((uintptr_t)(off)) : "cc")
 
 // Sixteen lanes a step, then eight, then one at a time.

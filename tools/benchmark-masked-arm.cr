@@ -10,20 +10,6 @@
 # `_flags` puts four mask bits in the condition flags with one `msr`: lane 0 in
 # V, 1 in C, 2 in Z and 3 in N. `_offset` tests one bit for each lane.
 module Kernels
-  # `mask` bits for `width` lanes from lane `first`. Reads only bytes that hold
-  # one of them.
-  @[AlwaysInline]
-  def self.bits(mask : UInt8*, first : Int64, width : Int64) : UInt32
-    low = mask[first >> 3].to_u32!
-    high = mask[(first &+ width &- 1) >> 3].to_u32!
-    if width > 8
-      middle = mask[(first >> 3) &+ 1].to_u32!
-      ((low | middle << 8 | high << 16) >> (first & 7)) & 0xffff_u32
-    else
-      ((low | high << 8) >> (first & 7)) & 0xff_u32
-    end
-  end
-
   # The largest active index, 16 lanes a step.
   @[AlwaysInline]
   def self.max_16(idx : Int32*, mask : UInt8*, n : Int64) : UInt32
@@ -328,12 +314,6 @@ module Kernels
     {% end %}
   end
 
-  # A place in `room` that is a whole number of elements from `base`.
-  @[AlwaysInline]
-  def self.beside(room : UInt8*, base : UInt32*) : UInt32*
-    (room + ((base.address &- room.address) & 3)).as(UInt32*)
-  end
-
   @[AlwaysInline]
   def self.gather_offset(to : UInt32*, from : UInt32*, idx : Int32*, mask : UInt8*, n : Int64, fill : UInt32) : Nil
     tail = bits(mask, n &- 8, 8_i64)
@@ -500,7 +480,7 @@ module Kernels
            {% end %}"
               : "=&r"(to), "=&r"(from), "=&r"(mask), "=&r"(left)
               : "r"(tail), "r"(other), "r"(base), "0"(to), "1"(from), "2"(mask), "3"(left)
-              : "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "cc", "memory" : "volatile")
+              : "x8", "x9", "x10", "x11", "x12", "x13", {% unless reads %} "x14", "x15", "x16", "x17", {% end %} "cc", "memory" : "volatile")
     end
   {% end %}
 end
