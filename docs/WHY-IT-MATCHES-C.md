@@ -201,48 +201,53 @@ macOS cannot pin a program to a kind of core. Slower-core runs use background pr
 ## On servers
 
 On 26 December 2026 the same comparison ran on GitHub's servers, and SIMD.cr was slower than C in
-many cases. The changes below followed, and the comparison ran nine more times the same day. Which CPUs a
+many cases. The changes below followed, and the comparison ran eleven more times the same day. Which CPUs a
 run gets is up to GitHub, so some have no time from before. "After" is the mean over four positions of
-the code in memory, from the last two runs. Zen 5 was not in those, so its times are from an earlier run
-and lack the last changes. A range is from several machines.
+the code in memory, from the last run. Ice Lake and Neoverse V3 were not in it. Their numbers are from the
+two runs before the AVX2 `find_byte` put short inputs first, which changes nothing on Neoverse. A range is
+from several machines.
 
-| CPU | Cases slower than C, before | After | SIMD.cr's time, after / before |
+| CPU | Cases slower than C, before | After | Time after / before |
 | --- | ---: | ---: | ---: |
-| Zen 3 (EPYC 7763) | 69 to 70 of 148 | 8 | 0.75 |
-| Zen 4 (EPYC 9V74) | | 17 of 148 | |
-| Zen 5 (EPYC 9V45) | 55 of 148 | 7 to 8 | 0.72 |
-| Emerald Rapids (Xeon 8573C) | 84 of 148 | 5 to 6 | 0.71 to 0.74 |
-| Granite Rapids (Xeon 6973P, 6975P) | | 22 to 24 of 148 | |
-| Ice Lake (Xeon 8370C) | 91 of 148 | 24 | 0.74 |
-| Neoverse N2 | 48 to 49 of 135 | 7 | 0.92 to 0.93 |
+| Zen 3 (EPYC 7763) | 69 to 70 of 148 | 4 | 0.73 |
+| Zen 4 (EPYC 9V74) | | 16 to 19 of 148 | |
+| Zen 5 (EPYC 9V45) | 55 of 148 | 8 | 0.74 |
+| Emerald Rapids (Xeon 8573C) | 84 of 148 | 4 | 0.75 |
+| Granite Rapids (Xeon 6973P, 6975P) | | 18 of 148 | |
+| Ice Lake (Xeon 8370C) | 91 of 148 | 24 | 0.73 |
+| Neoverse N2 | 48 to 49 of 135 | 7 to 8 | 0.90 |
 | Neoverse V3 | | 12 to 14 of 135 | |
 
-The last column is the median over all cases. Some times in ns, C / before / after:
+The last column is the median over all cases. Each time was first divided by the C's in the same run,
+because two machines with the same CPU can differ in speed by a sixth. Some times in ns, C / before / after:
 
 | Case | Zen 3 | Zen 5 | Emerald Rapids | Neoverse N2 |
 | --- | ---: | ---: | ---: | ---: |
-| `equal_bytes?`, 1 byte | 2.5 / 3.1 / 2.5 | 1.0 / 1.6 / 1.5 | 2.0 / 3.4 / 2.2 | 1.6 / 2.5 / 2.3 |
-| `equal_bytes?`, 15 bytes | 2.2 / 2.3 / 2.0 | 1.2 / 1.2 / 1.3 | 1.7 / 2.3 / 1.7 | 1.8 / 2.1 / 1.9 |
-| First difference, 32 bytes | 3.7 / 7.4 / 3.9 | 2.4 / 3.7 / 1.9 | 5.3 / 5.9 / 3.2 | 2.5 / 1.8 / 1.9 |
-| First difference, 3,200 bytes | 33.9 / 37.9 / 34.0 | 13.0 / 13.1 / 12.5 | 22.1 / 24.4 / 22.0 | 93.9 / 80.6 / 80.7 |
-| Set of 6, 15 bytes | 11.9 / 13.4 / 4.6 | 7.3 / 7.2 / 2.3 | 12.2 / 13.1 / 4.1 | 9.6 / 10.2 / 3.3 |
-| Set of 6, 16 bytes | 5.2 / 7.7 / 5.6 | 2.7 / 3.7 / 2.6 | 4.7 / 6.7 / 4.9 | 3.4 / 10.2 / 3.1 |
-| Set of 6, 1,024 bytes | 25.1 / 28.3 / 25.8 | 9.2 / 14.1 / 6.4 | 21.1 / 31.1 / 15.0 | 88.5 / 37.1 / 32.8 |
-| `find_byte`, 8,192 bytes | 70.7 / 72.6 / 47.5 | 42.2 / 33.8 / 20.5 | 76.2 / 65.4 / 50.5 | 180 / 178 / 178 |
+| `equal_bytes?`, 1 byte | 2.5 / 3.1 / 2.5 | 1.2 / 1.6 / 1.5 | 1.7 / 3.4 / 1.9 | 1.5 / 2.5 / 2.3 |
+| `equal_bytes?`, 15 bytes | 2.2 / 2.3 / 2.0 | 1.4 / 1.2 / 1.2 | 1.4 / 2.3 / 1.5 | 1.8 / 2.1 / 1.9 |
+| First difference, 32 bytes | 3.7 / 7.4 / 3.9 | 2.5 / 3.7 / 1.9 | 4.4 / 5.9 / 2.8 | 2.4 / 1.8 / 1.9 |
+| First difference, 3,200 bytes | 33.9 / 37.9 / 34.2 | 13.2 / 13.1 / 12.4 | 17.2 / 24.4 / 18.2 | 93.9 / 80.6 / 80.7 |
+| Set of 6, 15 bytes | 11.9 / 13.4 / 4.8 | 7.5 / 7.2 / 2.6 | 10.2 / 13.1 / 3.6 | 9.6 / 10.2 / 3.3 |
+| Set of 6, 16 bytes | 5.6 / 7.7 / 5.6 | 2.8 / 3.7 / 3.1 | 3.9 / 6.7 / 4.3 | 3.5 / 10.2 / 3.1 |
+| Set of 6, 1,024 bytes | 25.2 / 28.3 / 25.5 | 9.4 / 14.1 / 6.7 | 16.4 / 31.1 / 12.3 | 88.5 / 37.1 / 32.8 |
+| `find_byte`, 32 bytes | 4.6 / 6.8 / 4.5 | 2.5 / 3.3 / 2.4 | 3.1 / 6.5 / 3.8 | 3.7 / 3.3 / 3.2 |
+| `find_byte`, 8,192 bytes | 70.6 / 72.6 / 48.1 | 44.1 / 33.8 / 21.2 | 59.3 / 65.4 / 41.3 | 180 / 178 / 178 |
+
+"C" and "after" are from the last run and "before" is from the first. The Emerald Rapids machine of the last
+run was a sixth faster than the one of the first.
 
 **What is still slower:**
 
-- **`find_byte` at 32 bytes** on every x86-64 CPU, by 1.2 to 1.9 ns in the last two runs. Part of that is
-  where the function lands in a cache line: Zen 4 took 4.1 or 4.9 ns and Granite Rapids 3.1 or 4.1 for the
-  same code, and those runs met only the slower place. The C took 3.5 and 2.3.
+- **`find_byte` at 32 bytes** on Intel, by 0.6 ns on Emerald Rapids and 0.8 on Granite Rapids, and at 64
+  bytes on Granite Rapids by 0.6. Ice Lake was 1.4 behind at 32 bytes before the last change.
 - **Comparisons under 16 bytes** on Neoverse, by up to 0.8 ns, and on Granite Rapids and Ice Lake, by up to
-  0.6. Zen 5 was 0.5 behind at 1 byte before the last changes. For 1 byte Neoverse N2 runs about 40
+  0.6. Zen 4 and Zen 5 are 0.3 behind at 1 byte. For 1 byte Neoverse N2 runs about 40
   instructions, and 28 for the C. Most of the rest are checks the C does not make: that the lengths are
   equal, and that tracing is off.
-- **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.8 to 1.4 ns, of 320 on Ice Lake by 0.5, and of 256
-  on Granite Rapids by 0.9.
-- **Sets** at 64 bytes on Intel by 0.5 to 0.7 ns, at 16 bytes on Zen 4 by 0.8, and in text on Zen 3 and
-  Zen 4 by 1.3 to 1.8 per match.
+- **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.9 to 1.4 ns, of 320 on Ice Lake and Zen 5 by 0.5,
+  and of 256 on Granite Rapids by 0.9.
+- **Sets** at 64 bytes on Intel by 0.4 to 0.7 ns and on Zen 4 and Zen 5 by 0.3 to 0.5, at 16 bytes on Zen 4
+  by 0.7 to 0.8 and on Ice Lake by 0.6, and in text on Zen 3 and Zen 4 by 1.4 to 1.9 per match.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
   bytes and below on some CPUs. At 8 KiB SIMD.cr is ahead on Intel and Zen 5 and 5% behind on Zen 3.
 
@@ -289,6 +294,13 @@ Each cause belongs to some CPUs only, and so does each change:
   Rapids and Granite Rapids changes by under 2%.
 - **x86-64: inputs under 16 bytes ran a byte loop.** `find_byte` and prepared sets now read 4 to 15
   bytes as one vector.
+- **x86-64: a 32-byte search jumped around inside the kernel.** The AVX2 `find_byte` had its loop first, and
+  32 bytes took four jumps to get past it, to the last block and out. Short inputs now come first and take
+  one jump, and inputs from 128 bytes jump to the loop. At 32 bytes that took 0.79 to 0.88 of the time on
+  five kinds of x86-64 CPU. A match in text takes 4% more on Zen 3. No other case on any of them took over
+  3% more, except 12 bytes on Emerald Rapids, where every version varied by 0.3 ns. Aligning the loop to 64 bytes
+  instead of 32 was tried with it. It moved the code after the kernel to its slower place in every build, and
+  12 bytes on Zen 4 always took 3.0 ns instead of 2.4 or 3.0.
 - **x86-64: long scans started wherever the input did.** At an address that is not a multiple of 32
   or 64, loads cross cache lines and count twice. The C library's `memchr` moves to such an address
   first. `find_byte` and the AVX-512 set search now do so from 512 bytes. At 8 KiB this and
