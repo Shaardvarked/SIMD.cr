@@ -54,14 +54,19 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # The benchmark's own count of the cases slower than C.
-      - name: Time
-        if: ${{ !cancelled() }}
-        run: tools/benchmark-versus-C.sh 9 | sed 's/^/T0 none /'
-      # Before and after AVX-512 starts at 64 bytes in set searches (was 128) and at 256 bytes
-      # in `find_byte` and comparisons on Zen 4 (was 512).
+      # Set searches in text, each version with its specs first. `br` tests one vector at a
+      # time after a hit in a wide step. `one` tests the first four vectors one at a time.
       - name: Compare versions
         if: ${{ !cancelled() && runner.arch == 'X64' }}
         run: |
-          git worktree add -q "$RUNNER_TEMP/before" 70c3b7591
-          tools/time-offsets.sh 7 "now=$RUNNER_TEMP/before low=." 0 16 32 48 | sed 's/^/OFF /'
+          trees="now=."
+          for version in br one both; do
+            tree="$RUNNER_TEMP/$version"
+            git worktree add -q --detach "$tree" HEAD
+            git -C "$tree" apply "$PWD/variants/$version.patch"
+            (cd "$tree" && crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/guard-pages_spec.cr \
+              spec/byte-scan-positions_spec.cr) | sed "s/^/SPEC $version /"
+            trees+=" $version=$tree"
+          done
+          export ONLY='^set of (3|4|6|26), (.* text, per match|(160|256|511|1024|8192) B, no match)'
+          tools/time-offsets.sh 7 "$trees" 0 16 32 48 | sed 's/^/OFF /'

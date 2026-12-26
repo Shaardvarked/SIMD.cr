@@ -223,6 +223,8 @@ SAMPLES = 25
 
 # Repeats both sides until the C takes about 25 us a sample, then alternates.
 def compare(name : String, calls : Int32, c : Int32 -> Int64, simd : Int32 -> Int64) : Nil
+  # Only on this bench branch: ONLY=REGEX picks cases by name.
+  return if (only = ENV["ONLY"]?) && !name.matches?(Regex.new(only))
   raise "#{name}: C and SIMD.cr disagree" unless c.call(1) == simd.call(1)
   repeats = 1
   # The fastest of three, as an interrupted call would look long enough and
@@ -432,6 +434,14 @@ text = String.build do |io|
     io << (random.rand(5) == 0 ? "\n{}[]:,<>&\"'\\ABC"[random.rand(16)] : ' ')
   end
 end.to_slice
+# Only on this bench branch: a text too long for the CPU to learn where the matches are.
+long_random = Random.new(7)
+long_text = String.build do |io|
+  while io.bytesize < 1 << 20
+    (1 + long_random.rand(9)).times { io << ('a'.ord + long_random.rand(26)).unsafe_chr }
+    io << (long_random.rand(5) == 0 ? "\n{}[]:,<>&\"'\\ABC"[long_random.rand(16)] : ' ')
+  end
+end.to_slice
 plain = Bytes.new(16_384) { |i| (byte = text[i]) >= 97 && byte <= 122 ? byte : 101_u8 }
 lengths = Array.new(256) { 1 + random.rand(31) }
 sizes = {4, 8, 12, 15, 16, 24, 32, 64, 80, 96, 127, 160, 256, 300, 400, 511, 1024, 8192}
@@ -455,6 +465,7 @@ compare_byte.call("64-127 B, no match", near_64, 256)
 compare_byte.call("256-511 B, no match", near_256, 256)
 compare_byte.call("1-31 B, no match", short.call(plain), 256)
 compare_byte.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count(','.ord.to_u8) + 1)
+compare_byte.call("1 MiB text, per match", [long_text], long_text.count(','.ord.to_u8) + 1)
 
 SETS.each do |members, set|
   compare_set = ->(name : String, work : Work, calls : Int32) do
@@ -466,4 +477,5 @@ SETS.each do |members, set|
   compare_set.call("1-31 B, no match", short.call(plain), 256)
   compare_set.call("1-31 B text, per input", short.call(text), 256)
   compare_set.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count { |byte| set.includes?(byte) } + 1)
+  compare_set.call("1 MiB text, per match", [long_text], long_text.count { |byte| set.includes?(byte) } + 1)
 end

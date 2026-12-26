@@ -1,0 +1,86 @@
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index d7b4ed5..8c2400b 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -188,16 +188,37 @@ module SIMD::X86::AVX512
+          vpermb %zmm2, %zmm7, %zmm7
+          vpermb %zmm2, %zmm9, %zmm9
+          vpandq %zmm4, %zmm3, %zmm3
++         vpandq %zmm6, %zmm5, %zmm5
+          vpandq %zmm8, %zmm7, %zmm7
+-         vpternlogq $$0xF8, %zmm6, %zmm5, %zmm3
+-         vpternlogq $$0xF8, %zmm10, %zmm9, %zmm7
+-         vporq %zmm7, %zmm3, %zmm3
+-         vptestmb %zmm3, %zmm3, %k1
++         vpandq %zmm10, %zmm9, %zmm9
++         vporq %zmm5, %zmm3, %zmm11
++         vpternlogq $$0xFE, %zmm9, %zmm7, %zmm11
++         vptestmb %zmm11, %zmm11, %k1
+          kortestq %k1, %k1
+-         jnz 2f
++         jnz 7f
+          addq $$256, $0
+          cmpq $2, $0
+          jbe 1b
++         jmp 2f
++       7:
++         vptestmb %zmm3, %zmm3, %k1
++         kmovq %k1, $1
++         testq $1, $1
++         jnz 9f
++         addq $$64, $0
++         vptestmb %zmm5, %zmm5, %k1
++         kmovq %k1, $1
++         testq $1, $1
++         jnz 9f
++         addq $$64, $0
++         vptestmb %zmm7, %zmm7, %k1
++         kmovq %k1, $1
++         testq $1, $1
++         jnz 9f
++         addq $$64, $0
++         vptestmb %zmm9, %zmm9, %k1
++         kmovq %k1, $1
++         jmp 9f
+        2:
+          leaq -64($4), $2
+          cmpq $2, $0
+diff --git i/src/SIMD/backends/x86/AVX2/byte-search.cr w/src/SIMD/backends/x86/AVX2/byte-search.cr
+index 349f488..c9f62c8 100644
+--- i/src/SIMD/backends/x86/AVX2/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX2/byte-search.cr
+@@ -647,22 +647,22 @@ module SIMD::X86::AVX2
+        7:
+          vpcmpeqb %ymm7, %ymm8, %ymm8
+          vpmovmskb %ymm8, ${1:k}
+-         notl ${1:k}
+-         vpcmpeqb %ymm7, %ymm9, %ymm9
+-         vpmovmskb %ymm9, ${2:k}
+-         notl ${2:k}
+-         shlq $$32, $2
+-         orq $2, $1
++         xorl $$-1, ${1:k}
+          jnz 9f
++         addq $$32, $0
++         vpcmpeqb %ymm7, %ymm9, %ymm9
++         vpmovmskb %ymm9, ${1:k}
++         xorl $$-1, ${1:k}
++         jnz 9f
++         addq $$32, $0
+          vpcmpeqb %ymm7, %ymm10, %ymm10
+          vpmovmskb %ymm10, ${1:k}
+-         notl ${1:k}
++         xorl $$-1, ${1:k}
++         jnz 9f
++         addq $$32, $0
+          vpcmpeqb %ymm7, %ymm11, %ymm11
+-         vpmovmskb %ymm11, ${2:k}
+-         notl ${2:k}
+-         shlq $$32, $2
+-         orq $2, $1
+-         addq $$64, $0
++         vpmovmskb %ymm11, ${1:k}
++         notl ${1:k}
+          jmp 9f
+        4:
+          cmpq $$96, $2
