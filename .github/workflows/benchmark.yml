@@ -58,10 +58,21 @@ jobs:
       - name: Time
         if: ${{ !cancelled() }}
         run: tools/benchmark-versus-C.sh 9 | sed 's/^/T0 none /'
-      # Before and after the branch hints on short comparisons: 1 to 64 rows per pass.
-      - name: Vary the rows per pass
+      # `main`, and `main` with AVX-512 from 64 bytes in set searches (now 128) and from 256
+      # bytes in `find_byte` and comparisons on Zen 4 (now 512).
+      - name: Compare the limits for AVX-512
+        if: ${{ !cancelled() && runner.arch == 'X64' }}
+        run: |
+          git worktree add -q "$RUNNER_TEMP/low" HEAD
+          sed -i 's/AVX512_MIN = 128/AVX512_MIN = 64/' "$RUNNER_TEMP/low/src/SIMD/byte/set.cr"
+          sed -i 's/amd_fp512? ? 256 : 512/amd_fp512? ? 256 : 256/' "$RUNNER_TEMP/low/src/SIMD/runtime/CPU.cr"
+          test "$(git -C "$RUNNER_TEMP/low" diff --numstat | wc -l)" = 2
+          tools/time-offsets.sh 5 "now=. low=$RUNNER_TEMP/low" 0 16 32 48 | sed 's/^/OFF /'
+      # Before and after the branch hints on short comparisons, with the CPU's own count of
+      # mispredicted branches where the machine lets us read it.
+      - name: Count mispredicted branches
         if: ${{ !cancelled() }}
         run: |
+          sudo sysctl -w kernel.perf_event_paranoid=-1 || true
           git worktree add -q "$RUNNER_TEMP/before" b10bb6115
-          if [ "$(uname -m)" = x86_64 ]; then offsets='0 16 32 48'; else offsets='0 5 10 15'; fi
-          ROWS=1 tools/time-offsets.sh 3 "none=$RUNNER_TEMP/before all=." $offsets | sed 's/^/ROW /'
+          ROWS=1 tools/time-offsets.sh 1 "none=$RUNNER_TEMP/before all=." 16 | sed 's/^/ROW /'

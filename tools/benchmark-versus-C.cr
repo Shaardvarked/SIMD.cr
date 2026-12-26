@@ -395,7 +395,7 @@ compare_rows = ->(name : String, set : Rows) do
   compare("first_block #{name}", set.count, ->(n : Int32) { first_c(set, n) }, ->(n : Int32) { first_simd(set, n) })
   compare("any_change #{name}", set.count, ->(n : Int32) { changed_c(set, n) }, ->(n : Int32) { changed_simd(set, n) })
 end
-{1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 40, 80, 200}.each do |blocks|
+{1, 2, 3, 4, 6, 8, 10, 12, 16, 17, 20, 24, 28, 31, 40, 80, 200}.each do |blocks|
   compare_rows.call("#{blocks} blocks, equal", rows(blocks, 4) { nil })
 end
 compare_rows.call("80 blocks, change at 0", rows(80, 4) { 0 })
@@ -434,7 +434,7 @@ text = String.build do |io|
 end.to_slice
 plain = Bytes.new(16_384) { |i| (byte = text[i]) >= 97 && byte <= 122 ? byte : 101_u8 }
 lengths = Array.new(256) { 1 + random.rand(31) }
-sizes = {4, 8, 12, 15, 16, 24, 32, 64, 160, 1024, 8192}
+sizes = {4, 8, 12, 15, 16, 24, 32, 64, 80, 96, 127, 160, 256, 300, 400, 511, 1024, 8192}
 short = ->(from : Bytes) do
   start = 0
   lengths.map { |size| start += size; from[start - size, size] }
@@ -448,6 +448,11 @@ compare_byte = ->(name : String, work : Work, calls : Int32) do
   {% end %}
 end
 sizes.each { |size| compare_byte.call("#{size} B, no match", [plain[100, size]], 1) }
+# Only on this bench branch: lengths in random order around the limits for AVX-512.
+mixed = ->(low : Int32, high : Int32) { Array.new(256) { plain[100, random.rand(low..high)] } }
+near_64, near_256 = mixed.call(64, 127), mixed.call(256, 511)
+compare_byte.call("64-127 B, no match", near_64, 256)
+compare_byte.call("256-511 B, no match", near_256, 256)
 compare_byte.call("1-31 B, no match", short.call(plain), 256)
 compare_byte.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count(','.ord.to_u8) + 1)
 
@@ -456,6 +461,8 @@ SETS.each do |members, set|
     compare("set of #{members}, #{name}", calls, ->(n : Int32) { set_c(work, set, n) }, ->(n : Int32) { set_simd(work, set, n) })
   end
   sizes.each { |size| compare_set.call("#{size} B, no match", [plain[100, size]], 1) }
+  compare_set.call("64-127 B, no match", near_64, 256)
+  compare_set.call("256-511 B, no match", near_256, 256)
   compare_set.call("1-31 B, no match", short.call(plain), 256)
   compare_set.call("1-31 B text, per input", short.call(text), 256)
   compare_set.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count { |byte| set.includes?(byte) } + 1)
