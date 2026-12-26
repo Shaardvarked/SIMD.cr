@@ -147,6 +147,14 @@ int c_gather_hand_any(ARGS) {
   for (; i < n; i++) put(d + 4 * i, ON(i) ? get(s + 4ull * get(x + 4 * i)) : fill);
   return 1;
 }
+#else
+// Whether every active index is below `limit`.
+static inline int check(const uint8_t *x, const uint8_t *m, int64_t n, uint32_t limit) {
+  if (limit == 0) return !any(m, n);
+  uint32_t max = 0;
+  for (int64_t i = 0; i < n; i++) { uint32_t at = ON(i) ? get(x + 4 * i) : 0; if (at > max) max = at; }
+  return max < limit;
+}
 #endif
 
 int c_load_if(ARGS) { for (int64_t i = 0; i < n; i++) put(d + 4 * i, ON(i) ? get(s + 4 * i) : fill); return 1; }
