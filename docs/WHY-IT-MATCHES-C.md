@@ -200,15 +200,15 @@ macOS cannot pin a program to a kind of core. Slower-core runs use background pr
 ## On servers
 
 On 26 December 2026 the same comparison ran on GitHub's servers, and SIMD.cr was slower than C in
-many cases. The changes below followed, and the comparison ran four more times the same day. Which CPUs a
+many cases. The changes below followed, and the comparison ran five more times the same day. Which CPUs a
 run gets is up to GitHub, so some have no time from before. "After" is the latest run with that CPU.
 
 | CPU | Cases slower than C, before | After | SIMD.cr's time, after / before |
 | --- | ---: | ---: | ---: |
-| Zen 3 (EPYC 7763) | 69 of 148 | 22 | 0.76 |
-| Zen 4 (EPYC 9V74) | | 21 of 148 | |
+| Zen 3 (EPYC 7763) | 69 of 148 | 22 | 0.79 |
+| Zen 4 (EPYC 9V74) | | 20 of 148 | |
 | Zen 5 (EPYC 9V45) | 55 of 148 | 21 | 0.78 |
-| Emerald Rapids (Xeon 8573C) | 84 of 148 | 21 | 0.73 |
+| Emerald Rapids (Xeon 8573C) | 84 of 148 | 16 | 0.76 |
 | Granite Rapids (Xeon 6973P, 6975P) | | 23 of 148 | |
 | Ice Lake (Xeon 8370C) | 91 of 148 | 29 | 0.71 |
 | Neoverse N2 | 49 of 135 | 18 | 0.99 |
@@ -248,7 +248,7 @@ Instructions per call:
 
 | Case | C | Before | Now |
 | --- | ---: | ---: | ---: |
-| x86-64, first difference, 32 bytes | 43 | 91 | 51 |
+| x86-64, first difference, 32 bytes | 43 | 91 | 50 |
 | x86-64, `find_byte`, 15 bytes | 95 | 110 | 42 |
 | x86-64, `find_byte`, 32 bytes | 39 | 77 | 46 |
 | x86-64, set of 6, 15 bytes | 174 | 211 | 56 |
@@ -263,13 +263,12 @@ Each cause belongs to some CPUs only, and so does each change:
   with one value, as on Apple's cores.
 - **x86-64: a function between the call and the kernel costs time too.** `first_mismatch` and
   `equal_bytes?` first compared the length in a function of their own. The caller now does it for
-  AVX2. On one machine each, 16 bytes went from 4.0 to 3.2 ns on Zen 3, from 3.4 to 3.0 on Ice
-  Lake and from 2.5 to 2.1 on Granite Rapids. The times above for Zen 4, Zen 5 and Emerald Rapids
-  are from before this change.
-- **x86-64 and Arm servers: short comparisons made four tests first.** They were for equal lengths,
-  16 bytes or more, a negative length and tracing, and C makes none of them. One comparison with
-  `CPU.untraced_short` now does the last three. Under 16 bytes that saves 2 or 3 instructions and 1 or 2
-  branches on x86-64. It has not been timed.
+  AVX2. Timed on one machine each, 16 bytes went from 4.0 to 3.2 ns on Zen 3, 3.1 to 2.6 on Zen 4,
+  3.4 to 3.0 on Ice Lake, 3.9 to 3.3 on Emerald Rapids and 2.5 to 2.1 on Granite Rapids. Only the
+  Zen 5 times above are from before this change.
+- **Zen 3: the AVX2 comparison depended on where its loop landed.** In one build the loop began 8 bytes
+  before the end of a cache line. Each 128 bytes then took a cycle more, and 3,200 bytes 41 ns
+  instead of 34. The loop is now aligned to 32 bytes, which has not been timed.
 - **x86-64: inputs under 16 bytes ran a byte loop.** `find_byte` and prepared sets now read 4 to 15
   bytes as one vector.
 - **x86-64: long scans started wherever the input did.** At an address that is not a multiple of 32
@@ -286,12 +285,19 @@ Each cause belongs to some CPUs only, and so does each change:
 
 **A change that helps one CPU can slow another.** Moving the fallback of `find_byte` out of line
 saves instructions on x86-64. On Apple's cores it cost 3 cycles at 1 KiB, wherever the code was
-placed, so only x86-64 does it. The single test for short lengths is not used on macOS: at 16 to 96
-bytes `first_mismatch` was then often a cycle slower on Apple's cores.
+placed, so only x86-64 does it.
+
+**One test in place of three was slower.** Before a short comparison come tests for 16 bytes, a
+negative length and tracing. One comparison with a variable that stood for all three saved 2
+instructions under 16 bytes. But LLVM moves a test against the constant 16 out of a loop over inputs
+of one length, and it cannot move one against a variable. At 16 bytes that took 0.5 ns more on Zen 4
+and Emerald Rapids and 1.0 more on Zen 3, so the three tests are back.
 
 **Fixed lengths can hide a branch.** `equal_bytes?` compared 2 and 3 bytes as two halfwords on x86-64
 for a while. That saved time at each of those lengths, but needs a branch for 1 byte, and with
-lengths from 1 to 15 mixed it took 0.2 to 0.3 ns more on Zen 3, Ice Lake and Emerald Rapids.
+lengths from 1 to 15 mixed it took 0.2 to 0.3 ns more on Zen 3, Ice Lake and Emerald Rapids. Without
+it, and with short lengths tested before long ones, mixed lengths went from 2.9 to 2.2 ns on Zen 3
+and from 2.8 to 2.1 on Emerald Rapids, in the version with the single test.
 
 ## Lessons for the next kernel
 

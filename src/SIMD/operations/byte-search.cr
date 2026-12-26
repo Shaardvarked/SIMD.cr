@@ -103,22 +103,6 @@ module SIMD
     find_any3(input.to_slice, first, second, third, backend: backend)
   end
 
-  # Whether `size` is from 0 to 15 and no sink is installed. Apple's cores keep two
-  # tests: with one, `first_mismatch` from 16 to 96 bytes was often a cycle slower.
-  private macro untraced_short?(size)
-    {% if flag?(:aarch64) && flag?(:darwin) %}
-      ({{size}}.to_u32! < 16 && !CPU.trace?)
-    {% else %}
-      ({{size}}.to_u32! < CPU.untraced_short)
-    {% end %}
-  end
-
-  # Whether `size` is from 1 to `CPU.direct_avx2_max`, in one comparison: 0 wraps
-  # around, and that and negative sizes are above every limit when unsigned.
-  private macro direct_avx2?(size)
-    ({{size}}.to_u32! &- 1 < CPU.direct_avx2_max.to_u32!)
-  end
-
   # Requires equal-length slices. Does not mutate either input.
   def self.first_mismatch(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Int32?
     # `Auto`'s usual choices, tested first. A negative size goes on to be rejected.
@@ -126,19 +110,23 @@ module SIMD
       {% if flag?(:aarch64) %}
         return ARM::NEON.first_mismatch(left, right) if left.size >= 16 && CPU.untraced_neon?
       {% end %}
-      return Scalar.short_first_mismatch(left, right) if untraced_short?(left.size)
+      # The limit is a constant, so that LLVM can move this test out of a loop over
+      # inputs of one length. One test with a variable that also stood for tracing
+      # stayed in the loop, and 16 bytes took up to 1 ns more.
+      return Scalar.short_first_mismatch(left, right) if left.size.to_u32! < 16 && !CPU.trace?
       {% if flag?(:x86_64) %}
-        return X86::AVX2.first_mismatch(left, right) if direct_avx2?(left.size)
-        return first_mismatch_over_avx2(left, right)
+        if left.size >= 16
+          return X86::AVX2.first_mismatch(left, right) if left.size <= CPU.direct_avx2_max
+          return first_mismatch_over_avx2(left, right)
+        end
       {% end %}
     end
     dispatch_first_mismatch(left, right, backend)
   end
 
   {% if flag?(:x86_64) %}
-    # `Auto` for two inputs of one length that the callers do not compare
-    # themselves: long ones, and all of them while tracing. A negative size is
-    # rejected here. Calling the AVX2 kernel from the callers saves up to 0.8 ns.
+    # `Auto` for two inputs of one length that the callers do not give to AVX2
+    # themselves. That call skips this one, which took up to 0.8 ns on servers.
     # Out of line, as LLVM no longer inlined `first_mismatch` with all of these
     # calls in it, which cost shorter inputs a call.
     @[NoInline]
@@ -223,10 +211,12 @@ module SIMD
       {% if flag?(:aarch64) %}
         return ARM::NEON.equal_bytes?(left, right) if left.size >= 16 && CPU.untraced_neon?
       {% end %}
-      return Scalar.short_equal_bytes?(left, right) if untraced_short?(left.size)
+      return Scalar.short_equal_bytes?(left, right) if left.size.to_u32! < 16 && !CPU.trace?
       {% if flag?(:x86_64) %}
-        return X86::AVX2.first_mismatch(left, right).nil? if direct_avx2?(left.size)
-        return first_mismatch_over_avx2(left, right).nil?
+        if left.size >= 16
+          return X86::AVX2.first_mismatch(left, right).nil? if left.size <= CPU.direct_avx2_max
+          return first_mismatch_over_avx2(left, right).nil?
+        end
       {% elsif !flag?(:aarch64) %}
         return dispatch_first_mismatch(left, right, backend).nil? if left.size >= 16
       {% end %}
