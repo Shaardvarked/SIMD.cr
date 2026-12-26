@@ -484,3 +484,55 @@ module Kernels
     end
   {% end %}
 end
+
+module Sides
+  {% for op in %w(load store gather scatter) %}
+    {% indexed = op == "gather" || op == "scatter" %}
+    {% reads = op == "load" || op == "gather" %}
+    side({{op}}, "neon flags") do
+      return {{op.id}}_neon_offset(dst, src, idx, mask) if n < 16
+      {% if indexed %}
+        reject(Kernels.max_16(x, m, n), {{(reads ? "src" : "dst").id}}.size)
+      {% end %}
+      Kernels.{{op.id}}_flags(d, s, x, m, n, fill)
+    end
+  {% end %}
+
+  c_side("load", "c hand*", c_load_hand_any)
+  side("load", "neon select*") do
+    return load_plain_short(dst, src, idx, mask) if n < 8
+    Kernels.load_select(d, s, m, n, fill)
+  end
+  side("load", "neon offset") do
+    return load_plain_short(dst, src, idx, mask) if n < 8
+    Kernels.load_offset(d, s, m, n, fill)
+  end
+  # The same code again, to show how far two copies of it differ.
+  side("load", "neon offset again") do
+    return load_plain_short(dst, src, idx, mask) if n < 8
+    Kernels.load_offset(d, s, m, n, fill)
+  end
+
+  side("store", "neon offset") do
+    return store_plain_bits(dst, src, idx, mask) if n < 8
+    Kernels.store_offset(d, s, m, n)
+  end
+
+  c_side("gather", "c hand*", c_gather_hand_any)
+  side("gather", "neon select*") do
+    return gather_plain_bits(dst, src, idx, mask) if n < 8 || src.empty?
+    reject(Kernels.max_16(x, m, n), src.size)
+    Kernels.gather_select(d, s, x, m, n, fill)
+  end
+  side("gather", "neon offset") do
+    return gather_plain_bits(dst, src, idx, mask) if n < 8
+    reject(Kernels.max_16(x, m, n), src.size)
+    Kernels.gather_offset(d, s, x, m, n, fill)
+  end
+
+  side("scatter", "neon offset") do
+    return scatter_plain_bits(dst, src, idx, mask) if n < 8
+    reject(Kernels.max_16(x, m, n), dst.size)
+    Kernels.scatter_offset(d, s, x, m, n)
+  end
+end

@@ -1,16 +1,18 @@
-name: Benchmarks on x86-64 runners
-# Runs the benchmark tools on GitHub's x86-64 runners, real hardware whose CPU
-# varies from run to run (some have AVX-512), and puts each runner's report in
-# the run summary. Start it from the Actions tab or with
-# `gh workflow run benchmark.yml`, or push a branch named bench/<anything>, which
-# runs this file as that branch has it (CI.yml skips those branches).
-#
-# Shared runners are noisy: compare columns within one report, which share a
-# build and a machine, not numbers across reports.
+name: Masked candidates
+# Times possible kernels for the masked calls on GitHub's x86-64 and Arm
+# runners. Only this bench branch has this version of the file. Results go to
+# the job log, and nothing is uploaded.
 on:
-  workflow_dispatch:
   push:
-    branches: ['bench/**']
+    branches: ['bench/masked**']
+
+permissions:
+  contents: read
+
+# With this shell a failure on the left of a pipe fails the step.
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: bench-${{ github.ref }}
@@ -21,29 +23,34 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Several jobs, because each lands on whatever CPU the pool hands out.
-        sample: [1, 2, 3, 4]
-    runs-on: ubuntu-latest
+        # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
+        os: [ubuntu-latest]
+        sample: [1, 2, 3, 4, 5, 6]
+        base: ['-march=x86-64-v3']
+        high: ['-march=x86-64-v4 -mprefer-vector-width=512 -DLEVEL=c512']
+        include:
+          - {os: ubuntu-24.04-arm, sample: 1, base: '', high: '-march=armv8.2-a+sve -DLEVEL=csve'}
+          - {os: ubuntu-24.04-arm, sample: 2, base: '', high: '-march=armv8.2-a+sve -DLEVEL=csve'}
+    name: ${{ matrix.os }} ${{ matrix.sample }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
-      - name: Run the benchmarks
+      - name: Build
         run: |
-          node tools/remote-check.mjs --out "$RUNNER_TEMP/bench" --timeout-min 20 \
-            bench:tools/benchmark-automatic-routing.cr bench:tools/benchmark-versus-autovectorization.cr
-      - name: Put the report in the run summary
-        if: always()
+          clang -O3 ${{ matrix.base }} -c tools/benchmark-masked-candidates.c -o "$RUNNER_TEMP/base.o"
+          clang -O3 ${{ matrix.high }} -c tools/benchmark-masked-candidates.c -o "$RUNNER_TEMP/high.o"
+          MASKED_OBJECTS="$RUNNER_TEMP/base.o $RUNNER_TEMP/high.o" crystal build --release tools/benchmark-masked-candidates.cr -o "$RUNNER_TEMP/masked"
+      - name: Machine
         run: |
-          {
-            echo "## Sample ${{ matrix.sample }}"
-            echo
-            cat "$RUNNER_TEMP/bench/report.md" 2>/dev/null || echo "(no report)"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: bench-${{ matrix.sample }}
-          path: ${{ runner.temp }}/bench
+          lscpu | grep -E 'Model name|L1d|L2|L3|^CPU\(s\)' | sed 's/^/CPU /'
+          echo "CPU gather_data_sampling: $(cat /sys/devices/system/cpu/vulnerabilities/gather_data_sampling 2>/dev/null || echo none)"
+          echo "CPU $(clang --version | head -1); $(crystal --version | tr '\n' ' ')"
+          "$RUNNER_TEMP/masked" machine | sed 's/^/CPU /'
+      - name: Check results
+        run: '"$RUNNER_TEMP/masked" check'
+      - name: Time
+        run: for run in 1 2 3 4 5; do "$RUNNER_TEMP/masked" | sed "s/^/T$run /"; done

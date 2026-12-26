@@ -5,6 +5,15 @@
 #   MASKED_OBJECTS="$PWD/masked.o" crystal build --release tools/benchmark-masked-candidates.cr
 #   ./benchmark-masked-candidates check && ./benchmark-masked-candidates > run.1
 #
+# On x86-64 and Arm Linux it takes two C objects, one for each CPU level:
+#
+#   x86-64, base   -march=x86-64-v3
+#   AVX-512        -march=x86-64-v4 -mprefer-vector-width=512 -DLEVEL=c512
+#   Arm, SVE       -march=armv8.2-a+sve -DLEVEL=csve
+#
+# `machine` prints the CPU features found. ONLY=load times one call, and
+# SIDES=avx,c512 keeps only the versions whose names start that way.
+#
 # Prints ns per call as tab-separated text. On a Mac, CYCLES=fast prints cycles
 # instead, and so does CYCLES=slower under `taskpolicy -c background`.
 # Sides whose name ends in `*` read inactive `src` elements inside the slice.
@@ -14,8 +23,17 @@ require "../src/SIMD/compiler"
 {% begin %}
 @[Link(ldflags: {{ env("MASKED_OBJECTS") }})]
 lib C
-  {% for name in %w(load_if load_flags load_hand_any store_if store_flags gather_if gather_flags gather_hand_any scatter_if scatter_flags) %}
-    fun c_{{name.id}}(dst : UInt32*, src : UInt32*, limit : UInt32, idx : Int32*, mask : UInt8*, n : Int64, fill : UInt32) : Int32
+  {% names = %w(c_load_if c_load_flags c_store_if c_store_flags c_gather_if c_gather_flags c_scatter_if c_scatter_flags) %}
+  {% names += %w(c_load_hand_any c_gather_hand_any) if flag?(:aarch64) %}
+  {% names += %w(c_load_hand c_store_hand c_gather_hand) if flag?(:x86_64) %}
+  {% for op in %w(load store gather scatter) %}
+    {% for level in %w(c512 csve) %}
+      {% names << "#{level.id}_#{op.id}_if" %}
+      {% names << "#{level.id}_#{op.id}_hand" %}
+    {% end %}
+  {% end %}
+  {% for name in names %}
+    fun {{name.id}}(dst : UInt32*, src : UInt32*, limit : UInt32, idx : Int32*, mask : UInt8*, n : Int64, fill : UInt32) : Int32
   {% end %}
 end
 {% end %}
@@ -44,11 +62,6 @@ module Kernels
     (room + ((base.address &- room.address) & 3)).as(UInt32*)
   end
 end
-
-{% unless flag?(:aarch64) %}
-  {% raise "only NEON candidates so far" %}
-{% end %}
-require "./benchmark-masked-arm"
 
 # What a caller can combine today needs these two generated kernels.
 module Generated
@@ -227,9 +240,9 @@ module Sides
   PLACES = Idx.new(4096)
   COUNT  = Idx.new(4096) { |i| i }
 
-  macro side(call, name, &block)
+  macro side(call, name, available = true, &block)
     {% id = "#{call.id}_#{name.gsub(/\*/, "any").gsub(/[^a-z0-9]/, "_").id}".id %}
-    ALL << Side.new({{call}}, {{name}}, ->{{id}}(Dst, Dst, Idx, Bytes))
+    ALL << Side.new({{call}}, {{name}}, ->{{id}}(Dst, Dst, Idx, Bytes)) if {{available}}
 
     @[NoInline]
     def self.{{id}}(dst : Dst, src : Dst, idx : Idx, mask : Bytes) : Bool
@@ -241,8 +254,8 @@ module Sides
     end
   end
 
-  macro c_side(call, name, function)
-    side({{call}}, {{name}}) do
+  macro c_side(call, name, function, available = true)
+    side({{call}}, {{name}}, {{available}}) do
       return C.{{function.id}}(d, s, {{call == "scatter" ? "dst".id : "src".id}}.size.to_u32!, x, m, n, fill) != 0
     end
   end
@@ -302,6 +315,12 @@ module Sides
     side({{op}}, "plain blocks") do
       return {{op.id}}_plain_bits(dst, src, idx, mask) if n < 16
       reject(Plain.max(x, m, n), {{(reads ? "src" : "dst").id}}.size)
+      {{op.id}}_checked_blocks(d, s, x, m, n, fill)
+    end
+
+    # What `plain blocks` does after the index check.
+    @[AlwaysInline]
+    def self.{{op.id}}_checked_blocks(d : UInt32*, s : UInt32*, x : Int32*, m : UInt8*, n : Int64, fill : UInt32) : Nil
       room = uninitialized UInt8[8]
       aside = Kernels.beside(room.to_unsafe, {{(reads ? "s" : "d").id}})
       {% if reads %}
@@ -324,18 +343,6 @@ module Sides
         left &-= 16
       end
       Plain.{{op.id}}_16({{(reads ? "last, s" : "d, last").id}}, last_x, tail)
-    end
-  {% end %}
-
-  {% for op in %w(load store gather scatter) %}
-    {% indexed = op == "gather" || op == "scatter" %}
-    {% reads = op == "load" || op == "gather" %}
-    side({{op}}, "neon flags") do
-      return {{op.id}}_neon_offset(dst, src, idx, mask) if n < 16
-      {% if indexed %}
-        reject(Kernels.max_16(x, m, n), {{(reads ? "src" : "dst").id}}.size)
-      {% end %}
-      Kernels.{{op.id}}_flags(d, s, x, m, n, fill)
     end
   {% end %}
 
@@ -377,20 +384,6 @@ module Sides
   end
   c_side("load", "c if", c_load_if)
   c_side("load", "c flags", c_load_flags)
-  c_side("load", "c hand*", c_load_hand_any)
-  side("load", "neon select*") do
-    return load_plain_short(dst, src, idx, mask) if n < 8
-    Kernels.load_select(d, s, m, n, fill)
-  end
-  side("load", "neon offset") do
-    return load_plain_short(dst, src, idx, mask) if n < 8
-    Kernels.load_offset(d, s, m, n, fill)
-  end
-  # The same code again, to show how far two copies of it differ.
-  side("load", "neon offset again") do
-    return load_plain_short(dst, src, idx, mask) if n < 8
-    Kernels.load_offset(d, s, m, n, fill)
-  end
 
   # --- masked_store
   side("store", "usual") do
@@ -411,10 +404,6 @@ module Sides
   end
   c_side("store", "c if", c_store_if)
   c_side("store", "c flags", c_store_flags)
-  side("store", "neon offset") do
-    return store_plain_bits(dst, src, idx, mask) if n < 8
-    Kernels.store_offset(d, s, m, n)
-  end
 
   # --- gather
   side("gather", "usual") do
@@ -458,17 +447,6 @@ module Sides
   end
   c_side("gather", "c if", c_gather_if)
   c_side("gather", "c flags", c_gather_flags)
-  c_side("gather", "c hand*", c_gather_hand_any)
-  side("gather", "neon select*") do
-    return gather_plain_bits(dst, src, idx, mask) if n < 8 || src.empty?
-    reject(Kernels.max_16(x, m, n), src.size)
-    Kernels.gather_select(d, s, x, m, n, fill)
-  end
-  side("gather", "neon offset") do
-    return gather_plain_bits(dst, src, idx, mask) if n < 8
-    reject(Kernels.max_16(x, m, n), src.size)
-    Kernels.gather_offset(d, s, x, m, n, fill)
-  end
 
   # --- scatter
   side("scatter", "usual") do
@@ -498,11 +476,19 @@ module Sides
   end
   c_side("scatter", "c if", c_scatter_if)
   c_side("scatter", "c flags", c_scatter_flags)
-  side("scatter", "neon offset") do
-    return scatter_plain_bits(dst, src, idx, mask) if n < 8
-    reject(Kernels.max_16(x, m, n), dst.size)
-    Kernels.scatter_offset(d, s, x, m, n)
-  end
+end
+
+{% if flag?(:x86_64) %}
+  require "./benchmark-masked-x86"
+{% else %}
+  require "./benchmark-masked-arm"
+  {% if flag?(:linux) %}
+    require "./benchmark-masked-sve"
+  {% end %}
+{% end %}
+
+if starts = ENV["SIDES"]?.try(&.split(','))
+  Sides::ALL.select! { |side| starts.any? { |start| side.name.starts_with?(start) } }
 end
 
 ON = ->(mask : Bytes, i : Int32) { (mask[i >> 3] >> (i & 7)) & 1 != 0 }
@@ -864,4 +850,12 @@ def time_all : Nil
   end
 end
 
-ARGV[0]? == "check" ? check : time_all
+case ARGV[0]?
+when "check" then check
+when "machine"
+  puts "features: #{SIMD::CPU.features}"
+  {% if flag?(:aarch64) && flag?(:linux) %}
+    puts "SVE vectors: #{Kernels.sve_bits} bits" if SIMD::CPU.sve?
+  {% end %}
+else time_all
+end
