@@ -353,6 +353,38 @@ def rows(blocks : Int32, count : Int32, &differs : Int32 -> Int32?) : Rows
   Rows.new(a.to_unsafe, b.to_unsafe, bytes, count)
 end
 
+# Only on this bench branch. `first_mismatch` is slow on Zen 5 with the 4 rows a
+# pass used below and not with 64. If the CPU mispredicts the end of each pass, the
+# extra time per call falls as the rows grow. If running C in between matters,
+# "mixed" differs from "alone". Medians of 41 samples, in ns per call.
+if ARGV[0]? == "rows"
+  counts = {1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 32, 64}
+  puts "%-20s%s" % {"rows per pass", counts.map { |count| "%6d" % count }.join}
+  {1, 4, 20}.each do |blocks|
+    sets = counts.map { |count| rows(blocks, count) { nil } }
+    loops = {
+      "C first"     => ->(set : Rows, n : Int32) { first_c(set, n) },
+      "first alone" => ->(set : Rows, n : Int32) { first_simd(set, n) },
+      "first mixed" => ->(set : Rows, n : Int32) { first_simd(set, n) },
+      "C equal"     => ->(set : Rows, n : Int32) { changed_c(set, n) },
+      "equal alone" => ->(set : Rows, n : Int32) { changed_simd(set, n) },
+    }
+    loops.each do |name, call|
+      cells = sets.map do |set|
+        passes = 12_000 // set.count
+        call.call(set, passes)
+        samples = Array.new(41) do
+          first_c(set, passes) if name == "first mixed"
+          elapsed { call.call(set, passes) } / (passes * set.count)
+        end
+        "%6.2f" % samples.sort![20]
+      end
+      puts "%-20s%s" % {"#{16 * blocks} B #{name}", cells.join}
+    end
+  end
+  exit
+end
+
 compare_rows = ->(name : String, set : Rows) do
   compare("first_block #{name}", set.count, ->(n : Int32) { first_c(set, n) }, ->(n : Int32) { first_simd(set, n) })
   compare("any_change #{name}", set.count, ->(n : Int32) { changed_c(set, n) }, ->(n : Int32) { changed_simd(set, n) })

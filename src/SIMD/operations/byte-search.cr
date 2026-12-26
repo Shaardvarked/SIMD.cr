@@ -112,19 +112,33 @@ module SIMD
       {% end %}
       return Scalar.short_first_mismatch(left, right) if left.size.to_u32! < 16 && !CPU.trace?
       {% if flag?(:x86_64) %}
-        return first_mismatch_from_16(left, right) if left.size >= 16
+        if left.size >= 16
+          {% if flag?(:with_helper) %}
+            return first_mismatch_from_16(left, right)
+          {% end %}
+          return X86::AVX2.first_mismatch(left, right) if left.size <= CPU.direct_avx2_max
+          return first_mismatch_over_avx2(left, right)
+        end
       {% end %}
     end
     dispatch_first_mismatch(left, right, backend)
   end
 
   {% if flag?(:x86_64) %}
-    # `Auto` for two inputs of one length from 16 bytes: its usual kernels, tested
-    # first with one load each. Out of line, as LLVM no longer inlined
-    # `first_mismatch` with these calls in it, which cost shorter inputs a call.
+    # `Auto` for two inputs of one length that the callers do not give to AVX2
+    # themselves. That call skips this one, which took up to 0.6 ns on servers.
+    # Out of line, as LLVM no longer inlined `first_mismatch` with all of these
+    # calls in it, which cost shorter inputs a call.
+    # Only on this bench branch: the form before, for `-Dwith_helper`.
     @[NoInline]
     private def self.first_mismatch_from_16(left : Bytes, right : Bytes) : Int32?
       return X86::AVX2.first_mismatch(left, right) if left.size <= CPU.direct_avx2_max
+      return X86::AVX512.first_mismatch(left, right) if left.size > CPU.direct_avx512_over
+      dispatch_first_mismatch(left, right, Backend::Auto)
+    end
+
+    @[NoInline]
+    private def self.first_mismatch_over_avx2(left : Bytes, right : Bytes) : Int32?
       return X86::AVX512.first_mismatch(left, right) if left.size > CPU.direct_avx512_over
       dispatch_first_mismatch(left, right, Backend::Auto)
     end
@@ -205,7 +219,13 @@ module SIMD
       {% if flag?(:aarch64) %}
         return ARM::NEON.equal_bytes?(left, right) if left.size >= 16 && CPU.untraced_neon?
       {% elsif flag?(:x86_64) %}
-        return first_mismatch_from_16(left, right).nil? if left.size >= 16
+        if left.size >= 16
+          {% if flag?(:with_helper) %}
+            return first_mismatch_from_16(left, right).nil?
+          {% end %}
+          return X86::AVX2.first_mismatch(left, right).nil? if left.size <= CPU.direct_avx2_max
+          return first_mismatch_over_avx2(left, right).nil?
+        end
       {% else %}
         return dispatch_first_mismatch(left, right, backend).nil? if left.size >= 16
       {% end %}

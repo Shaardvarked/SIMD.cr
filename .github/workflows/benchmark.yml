@@ -64,9 +64,11 @@ jobs:
               IDEAS=$level SIMD_DISABLE_FEATURES=${feature#none} tools/benchmark-versus-C.sh 9 | sed "s/^/T$level $feature /"
             done
           done
-      # Which form of first_mismatch is slow on Zen 5. Three runs of one build.
-      - name: Diagnose
+      # The calls as they were (helper) and as they are (direct), on one machine:
+      # every case, then first_mismatch with 1 to 64 rows per pass.
+      - name: Compare calls
         if: ${{ !cancelled() && runner.arch == 'X64' }}
         run: |
-          crystal build --release tools/diagnose-first-mismatch.cr -o "$RUNNER_TEMP/diagnose"
-          for run in 1 2 3; do "$RUNNER_TEMP/diagnose" | sed "s/^/D$run /"; done
+          HELPER=1 tools/benchmark-versus-C.sh 9 | sed 's/^/H0 none /'
+          HELPER=1 ROWS=1 tools/benchmark-versus-C.sh 3 | sed 's/^/R helper /'
+          ROWS=1 tools/benchmark-versus-C.sh 3 | sed 's/^/R direct /'

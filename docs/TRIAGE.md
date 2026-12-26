@@ -18,8 +18,8 @@
 
 ## Next
 
-1. Find out why `first_mismatch` got slower on Zen 5, starting with the same code at other addresses,
-   and time the new limits for sets of one to three on Zen 3.
+1. Find out why `first_mismatch` got slower on Zen 5 when a loop makes few calls per pass, and time
+   `first_mismatch` and `equal_bytes?` with the direct call to the AVX2 kernel.
    [What is known](WHY-IT-MATCHES-C.md#on-servers)
 2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.

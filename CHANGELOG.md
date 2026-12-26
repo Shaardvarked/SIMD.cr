@@ -97,12 +97,12 @@ Homebrew's. x86-64 has no such floor.
   two words in place of byte by byte. On the M5 Pro, 15 equal bytes take 1 ns,
   down from 5 and 9.
 - On x86-64, `first_mismatch`, `equal_bytes?`, `find_byte` and searches with a
-  `SIMD::Byte::Set` whose tables are exact take 23 to 47% fewer instructions
+  `SIMD::Byte::Set` whose tables are exact take 23 to 50% fewer instructions
   from 16 to 64 bytes. From 8 to 15 bytes `find_byte` and those sets take 44 to
-  79% fewer, and `first_mismatch` takes 3 more. Sets use AVX-512 from 128 bytes on
+  79% fewer, and `first_mismatch` and `equal_bytes?` take 2 or 3 more. Sets use AVX-512 from 128 bytes on
   CPUs with VBMI, and `find_byte` and `first_mismatch` from 256 on CPUs that
   run 512-bit instructions whole. On three server CPUs the median time over
-  the cases tested fell by 16 to 29%. `first_mismatch` got 0.2 to 1.7 ns slower
+  the cases tested fell by 18 to 27%. `first_mismatch` got 0.2 to 1.7 ns slower
   on Zen 5.
 - On Arm CPUs with SVE2, searches with such a set use NEON up to 159 bytes, with
   24 to 85% fewer instructions from 8 to 64 bytes. On Neoverse N2 a set of six

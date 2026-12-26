@@ -200,17 +200,19 @@ macOS cannot pin a program to a kind of core. Slower-core runs use background pr
 ## On servers
 
 On 26 December 2026 the same comparison ran on GitHub's servers, and SIMD.cr was slower than C in
-many cases. The changes below followed, and the comparison ran again the same day. Which CPUs a run
-gets is up to GitHub, so two were in only one of the runs.
+many cases. The changes below followed, and the comparison ran three more times the same day. Which CPUs a
+run gets is up to GitHub, so some have no time from before. "After" is the latest run with that CPU.
 
 | CPU | Cases slower than C, before | After | SIMD.cr's time, after / before |
 | --- | ---: | ---: | ---: |
-| Zen 3 (EPYC 7763) | 69 of 148 | 23 | 0.77 |
-| Zen 5 (EPYC 9V45) | 55 of 148 | 19 | 0.84 |
-| Emerald Rapids (Xeon 8573C) | 84 of 148 | 21 | 0.71 |
-| Granite Rapids (Xeon 6973P, 6975P) | | 32 | |
+| Zen 3 (EPYC 7763) | 69 of 148 | 22 | 0.77 |
+| Zen 4 (EPYC 9V74) | | 21 of 148 | |
+| Zen 5 (EPYC 9V45) | 55 of 148 | 21 | 0.78 |
+| Emerald Rapids (Xeon 8573C) | 84 of 148 | 21 | 0.73 |
+| Granite Rapids (Xeon 6973P, 6975P) | | 32 of 148 | |
 | Ice Lake (Xeon 8370C) | 91 of 148 | | |
-| Neoverse N2 | 49 of 135 | 18 | 0.96 |
+| Neoverse N2 | 49 of 135 | 18 | 0.97 |
+| Neoverse V3 | | 19 of 135 | |
 
 The last column is the median over all cases. Some times in ns, C / before / after:
 
@@ -227,22 +229,24 @@ The last column is the median over all cases. Some times in ns, C / before / aft
 - **Comparisons under 16 bytes** on Intel and Neoverse, by up to 1 ns. That is most of what is left
   there.
 - **`first_mismatch` on Zen 5**, by 1.3 to 2.3 ns up to 320 bytes. It got 0.2 to 1.7 ns slower with these
-  changes. `equal_bytes?` got faster with the same kernel, and the timed loop of `first_mismatch` has
-  the same instructions as before. So the place of the code in memory is the likely cause, which
-  has not been tested. Only one such machine ran.
+  changes, in all three runs that had one and on no other CPU. The cause is not known. It is not the kernel,
+  which `equal_bytes?` also runs and got faster with. It is not the instructions of the timed loop,
+  nor their place: moving them by 32, 48 or 64 bytes changed nothing. The same loop in another
+  program takes 2.1 ns at 16 bytes instead of 3.2. That one goes over 64 rows a pass, not 4, so the
+  CPU may mispredict the end of each short pass. That has not been tested.
 - **Around 32 and 64 bytes**, `find_byte` and sets on Granite Rapids, by 0.5 to 0.7 ns.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
   bytes and below on some CPUs. At 8 KiB SIMD.cr is ahead on Intel and Zen 5 and 5% behind on Zen 3.
 
-A set of three at 160 bytes went from 8.7 to 11.8 ns on Zen 3, because it changed to `find_any3`
-too early. It now keeps the tables to 512 bytes there, and sets of one and two to 256. That has not
-been timed.
+Without AVX-512, a set of three uses the tables up to 512 bytes, and sets of one and two up to 256.
+At 160 bytes on Zen 3 a set of three takes 7.4 ns that way, 11.8 when it changed to `find_any3` at 128,
+and 8.7 before the changes.
 
 Instructions per call:
 
 | Case | C | Before | Now |
 | --- | ---: | ---: | ---: |
-| x86-64, first difference, 32 bytes | 43 | 91 | 53 |
+| x86-64, first difference, 32 bytes | 43 | 91 | 50 |
 | x86-64, `find_byte`, 15 bytes | 95 | 110 | 42 |
 | x86-64, `find_byte`, 32 bytes | 39 | 77 | 46 |
 | x86-64, set of 6, 15 bytes | 174 | 211 | 56 |
@@ -255,6 +259,10 @@ Each cause belongs to some CPUs only, and so does each change:
 - **x86-64: the dispatcher cost more than the kernel.** It took 46 of the 91 instructions in a
   32-byte comparison, and the kernel 30. The usual kernel is now called after comparing the length
   with one value, as on Apple's cores.
+- **x86-64: a function between the call and the kernel costs time too.** `first_mismatch` and
+  `equal_bytes?` first compared the length in a function of their own. Side by side on four
+  CPUs, calling the kernel without it took up to 0.6 ns less from 16 to 128 bytes. The length is
+  now compared in the caller for AVX2. The times above are from before this change.
 - **x86-64: inputs under 16 bytes ran a byte loop.** `find_byte` and prepared sets now read 4 to 15
   bytes as one vector.
 - **x86-64: long scans started wherever the input did.** At an address that is not a multiple of 32
