@@ -1449,15 +1449,14 @@ end
 private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
   bytes = byte_search_rungs(16)
   scans = byte_search_rungs(16, avx512: SIMD::AVX512_SCAN_MIN)
-  # From 256 bytes, or 512 on an AMD CPU that halves 512-bit instructions.
-  first_mismatch = byte_search_rungs(16, avx512: SIMD::CPU.avx512_search_min)
+  first_mismatch = byte_search_rungs(16, avx512: SIMD::AVX512_SEARCH_MIN)
   # NEON's and SSE2's kernels also cover inputs under 16 bytes.
-  find_byte = byte_search_rungs({{ flag?(:aarch64) ? 1 : 16 }}, avx512: SIMD::CPU.avx512_search_min).map do |rung|
+  find_byte = byte_search_rungs({{ flag?(:aarch64) ? 1 : 16 }}, avx512: SIMD::AVX512_SEARCH_MIN).map do |rung|
     rung.suffix == "sse2" ? rung.copy_with(auto_min: 1) : rung
   end
   ssse3 = {"ssse3", -> { SIMD::CPU.ssse3? }}
   # The AVX-512 byte-set search. Explicit AVX512 takes it from five needles.
-  sets = Test::Tier::Explicit::Rung.new("avx512", 4, -> { SIMD::CPU.avx512_scans? && SIMD::CPU.features.avx512_vbmi? }, 64, auto_min: 128)
+  sets = Test::Tier::Explicit::Rung.new("avx512", 4, -> { SIMD::CPU.avx512_scans? && SIMD::CPU.features.avx512_vbmi? }, 64, auto_min: 64)
   nibble = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3)
   # Auto's SVE2 windows (docs/API.md section 3): two to four needles from 6
   # to 15 bytes and from 96 (two), 80 (three) or 56 (four); five to 16 from 4.

@@ -2,7 +2,7 @@
 # which `SIMD::CPU.avx512?` requires, plus BMI2 (`bzhi`, `shrx`) and POPCNT,
 # which `CPU.resolve_wide` also checks. Explicit `AVX512` runs them at every
 # length and `Auto` from `SIMD::AVX512_SCAN_MIN` bytes (`find_byte` and
-# `first_mismatch` from `CPU.avx512_search_min`); below that, and on a
+# `first_mismatch` from `SIMD::AVX512_SEARCH_MIN`); below that, and on a
 # CPU without those features, `Auto` follows `CPU.resolve`'s policy: AVX2 from
 # 32 bytes, SSE2 from 16, scalar below (src/SIMD/runtime/CPU.cr).
 #
