@@ -181,6 +181,15 @@ module SIMD::CPU
       _, b, c, d = cpuid(0_u32, 0_u32)
       b == 0x6874_7541_u32 && d == 0x6974_6E65_u32 && c == 0x444D_4163_u32
     end
+
+    # Whether an AMD CPU with AVX-512 runs a 512-bit instruction whole, as Zen 5
+    # servers do, and not as two halves, as Zen 4 does (leaf 0x8000001A, FP512).
+    private def self.amd_fp512? : Bool
+      max_ext, _, _, _ = cpuid(0x8000_0000_u32, 0_u32)
+      return false if max_ext < 0x8000_001A_u32
+      a, _, _, _ = cpuid(0x8000_001A_u32, 0_u32)
+      a & 8_u32 != 0_u32
+    end
   {% end %}
 
   # L1 data cache size in bytes. On x86-64, read from CPUID's deterministic
@@ -427,6 +436,8 @@ module SIMD::CPU
   {% if flag?(:x86_64) %}
     # :nodoc:
     VPMASKMOV_STORES = vpmaskmov_stores?(FEATURES, HARDWARE_FEATURES, amd?)
+    # :nodoc:
+    AVX512_SEARCH_MIN = !amd? || amd_fp512? ? 256 : 512
   {% end %}
 
   def self.l1d_bytes : Int32
@@ -462,6 +473,22 @@ module SIMD::CPU
   # :nodoc:
   def self.avx512_scans? : Bool
     FEATURES & AVX512_SCAN_FEATURES == AVX512_SCAN_FEATURES
+  end
+
+  # :nodoc: The bytes from which `Auto` runs the AVX-512 `find_byte` and
+  # `first_mismatch`. From 256 to 511 they took 0.87 to 0.93 of the AVX2 time on
+  # Intel CPUs, but up to 1.17 on Zen 4, which splits each 512-bit instruction in two.
+  def self.avx512_search_min : Int32
+    {% if flag?(:x86_64) %}
+      AVX512_SEARCH_MIN
+    {% else %}
+      512
+    {% end %}
+  end
+
+  # :nodoc: What the AVX-512 byte-set search needs: VBMI for `vpermb`, and BMI2.
+  def self.avx512_sets? : Bool
+    avx512_scans? && FEATURES.avx512_vbmi?
   end
 
   # AVX512-VNNI with the AVX-512 tier (vpdpbusd on ZMM registers).
@@ -855,17 +882,33 @@ module SIMD::CPU
   # take seven instructions instead of two (docs/WHY-IT-MATCHES-C.md).
   class_getter? untraced_neon : Bool = FEATURES.neon? && @@dispatch_sink.nil?
 
-  # :nodoc: As `untraced_neon?`, on a CPU without SVE2.
-  class_getter? untraced_neon_without_sve2 : Bool = @@untraced_neon && !sve2?
-
   # :nodoc: As `untraced_neon?`, for AVX2.
   class_getter? untraced_avx2 : Bool = FEATURES.avx2? && @@dispatch_sink.nil?
+
+  # :nodoc: The lengths at which `Auto` calls the AVX2 and AVX-512 byte searches
+  # straight away: AVX2 up to the first value, AVX-512 above the second. Each also
+  # stands for the features and the sink, so a search tests one value. On x86-64 the
+  # full dispatcher took more instructions than the kernel (docs/WHY-IT-MATCHES-C.md).
+  class_getter direct_avx2_max : Int32 = direct_avx2_length(@@dispatch_sink.nil?)
+  # :nodoc:
+  class_getter direct_avx512_over : Int32 = direct_avx512_length(@@dispatch_sink.nil?)
+
+  # SSSE3 is for the byte-set search, which uses `pshufb` below 32 bytes.
+  private def self.direct_avx2_length(untraced : Bool) : Int32
+    return 0 unless untraced && FEATURES.avx2? && ssse3?
+    avx512_scans? ? avx512_search_min - 1 : Int32::MAX
+  end
+
+  private def self.direct_avx512_length(untraced : Bool) : Int32
+    untraced && avx512_scans? ? avx512_search_min - 1 : Int32::MAX
+  end
 
   private def self.dispatch_sink=(sink : Dispatch::Sink?) : Nil
     @@dispatch_sink = sink
     @@untraced_neon = FEATURES.neon? && sink.nil?
-    @@untraced_neon_without_sve2 = @@untraced_neon && !sve2?
     @@untraced_avx2 = FEATURES.avx2? && sink.nil?
+    @@direct_avx2_max = direct_avx2_length(sink.nil?)
+    @@direct_avx512_over = direct_avx512_length(sink.nil?)
   end
 
   # True while a sink is installed (`SIMD_TRACE_DISPATCH=1`, or inside

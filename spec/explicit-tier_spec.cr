@@ -1449,25 +1449,41 @@ end
 private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
   bytes = byte_search_rungs(16)
   scans = byte_search_rungs(16, avx512: SIMD::AVX512_SCAN_MIN)
-  # NEON's kernel also covers inputs under 16 bytes.
-  find_byte = {{ flag?(:aarch64) }} ? byte_search_rungs(1) : scans
+  # From 256 bytes, or 512 on an AMD CPU that halves 512-bit instructions.
+  first_mismatch = byte_search_rungs(16, avx512: SIMD::CPU.avx512_search_min)
+  # NEON's and SSE2's kernels also cover inputs under 16 bytes.
+  find_byte = byte_search_rungs({{ flag?(:aarch64) ? 1 : 16 }}, avx512: SIMD::CPU.avx512_search_min).map do |rung|
+    rung.suffix == "sse2" ? rung.copy_with(auto_min: 1) : rung
+  end
   ssse3 = {"ssse3", -> { SIMD::CPU.ssse3? }}
-  nibble = byte_search_rungs(16, sse2: false, tier2: ssse3)
+  # The AVX-512 byte-set search. Explicit AVX512 takes it from five needles.
+  sets = Test::Tier::Explicit::Rung.new("avx512", 4, -> { SIMD::CPU.avx512_scans? && SIMD::CPU.features.avx512_vbmi? }, 64, auto_min: 128)
+  nibble = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3)
   # Auto's SVE2 windows (docs/API.md section 3): two to four needles from 6
   # to 15 bytes and from 96 (two), 80 (three) or 56 (four); five to 16 from 4.
   any2 = byte_search_rungs(16, sve2: {6, 96})
   any3 = byte_search_rungs(16, sve2: {6, 80})
   any4 = byte_search_rungs(16, sve2: {6, 56})
-  match_nibble = byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {4, 4})
+  match_nibble = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {4, 4})
+  # A prepared set whose tables are exact: from one byte, and before MATCH up to
+  # 159 bytes. SSSE3 takes the inputs under 16 bytes only beside AVX2.
+  prepared = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {160, 160}).map do |rung|
+    case rung.suffix
+    when "neon"  then rung.copy_with(auto_min: 1)
+    when "ssse3" then SIMD::CPU.features.avx2? ? rung.copy_with(auto_min: 1) : rung
+    else              rung
+    end
+  end
+  prepared6 = SIMD::Byte::Set.new(Bytes[1, 2, 3, 4, 5, 6])
   rows = [
     byte_search_row("SIMD.find_byte", find_byte) { |n, backend| SIMD.find_byte(TRACK1_BYTES[0, n], 0x00_u8, backend: backend); nil },
     byte_search_row("SIMD.count_byte", scans) { |n, backend| SIMD.count_byte(TRACK1_BYTES[0, n], 0x30_u8, backend: backend); nil },
     byte_search_row("SIMD.first_non_ascii", scans) { |n, backend| SIMD.first_non_ascii(Bytes.new(n, 0x41_u8), backend: backend); nil },
     byte_search_row("SIMD.find_any2", any2) { |n, backend| SIMD.find_any2(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, backend: backend); nil },
     byte_search_row("SIMD.find_any3", any3) { |n, backend| SIMD.find_any3(TRACK1_BYTES[0, n], 0x00_u8, 0x01_u8, 0x02_u8, backend: backend); nil },
-    byte_search_row("SIMD.first_mismatch", scans) { |n, backend| SIMD.first_mismatch(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
+    byte_search_row("SIMD.first_mismatch", first_mismatch) { |n, backend| SIMD.first_mismatch(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
     byte_search_row("SIMD.last_mismatch", scans) { |n, backend| SIMD.last_mismatch(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
-    byte_search_row("SIMD.first_mismatch", scans) { |n, backend| SIMD.equal_bytes?(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
+    byte_search_row("SIMD.first_mismatch", first_mismatch) { |n, backend| SIMD.equal_bytes?(TRACK1_BYTES[0, n], TRACK1_BYTES[0, n], backend: backend); nil },
     # find_byte_range returns nil before selecting on empty input.
     byte_search_row("SIMD.find_byte_range", bytes, selects_empty: false) { |n, backend| SIMD.find_byte_range(TRACK1_BYTES[0, n], 0x30_u8, 0x39_u8, backend: backend); nil },
     byte_search_row("SIMD.count_byte_range", bytes) { |n, backend| SIMD.count_byte_range(TRACK1_BYTES[0, n], 0x30_u8, 0x39_u8, backend: backend); nil },
@@ -1476,6 +1492,7 @@ private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
     # unique needles run the four-needle kernels; five to eight the exact
     # nibble kernels, nine or more the verified ones. SVE2's MATCH kernel
     # takes up to 16; with 20, explicit SVE runs NEON's verified kernel.
+    byte_search_row("SIMD.find_any_of", prepared, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], prepared6, backend: backend); nil },
     byte_search_row("SIMD.find_any_of", any4, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes[1, 2, 3, 4], backend: backend); nil },
     byte_search_row("SIMD.find_any_of", match_nibble, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes[1, 2, 3, 4, 5, 6], backend: backend); nil },
     byte_search_row("SIMD.find_any_of", match_nibble, selects_empty: false) { |n, backend| SIMD.find_any_of(TRACK1_BYTES[0, n], Bytes.new(12) { |i| (i &* 7 &+ 1).to_u8 }, backend: backend); nil },

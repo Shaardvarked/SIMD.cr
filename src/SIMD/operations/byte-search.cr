@@ -111,9 +111,24 @@ module SIMD
         return ARM::NEON.first_mismatch(left, right) if left.size >= 16 && CPU.untraced_neon?
       {% end %}
       return Scalar.short_first_mismatch(left, right) if left.size.to_u32! < 16 && !CPU.trace?
+      {% if flag?(:x86_64) %}
+        return first_mismatch_from_16(left, right) if left.size >= 16
+      {% end %}
     end
     dispatch_first_mismatch(left, right, backend)
   end
+
+  {% if flag?(:x86_64) %}
+    # `Auto` for two inputs of one length from 16 bytes: its usual kernels, tested
+    # first with one load each. Out of line, as LLVM no longer inlined
+    # `first_mismatch` with these calls in it, which cost shorter inputs a call.
+    @[NoInline]
+    private def self.first_mismatch_from_16(left : Bytes, right : Bytes) : Int32?
+      return X86::AVX2.first_mismatch(left, right) if left.size <= CPU.direct_avx2_max
+      return X86::AVX512.first_mismatch(left, right) if left.size > CPU.direct_avx512_over
+      dispatch_first_mismatch(left, right, Backend::Auto)
+    end
+  {% end %}
 
   # Out of line, so that LLVM still inlines `first_mismatch` into its callers.
   @[NoInline]
@@ -121,8 +136,8 @@ module SIMD
     # Length and backend checks here, as before; the selection follows the trace.
     CPU.resolve(backend, left.size, 16)
     raise ArgumentError.new("length mismatch") unless left.size == right.size
-    trace_resolve_wide("SIMD.first_mismatch", left.size, backend, 16, AVX512_SCAN_MIN) if CPU.trace?
-    selected = CPU.resolve_wide(backend, left.size, 16, AVX512_SCAN_MIN)
+    trace_resolve_wide("SIMD.first_mismatch", left.size, backend, 16, CPU.avx512_search_min) if CPU.trace?
+    selected = CPU.resolve_wide(backend, left.size, 16, CPU.avx512_search_min)
     case selected
     when .sse2?
       {% if flag?(:x86_64) %}
@@ -189,6 +204,8 @@ module SIMD
     if backend.auto? && left.size == right.size
       {% if flag?(:aarch64) %}
         return ARM::NEON.equal_bytes?(left, right) if left.size >= 16 && CPU.untraced_neon?
+      {% elsif flag?(:x86_64) %}
+        return first_mismatch_from_16(left, right).nil? if left.size >= 16
       {% else %}
         return dispatch_first_mismatch(left, right, backend).nil? if left.size >= 16
       {% end %}
@@ -468,22 +485,30 @@ module SIMD
   # distinct count and reuses the prepared tables, so repeated bytes in the
   # set cost nothing. docs/API.md lists the kernel for each count and length.
   def self.find_any_of(haystack : Bytes, set : Byte::Set, *, backend : Backend = Backend::Auto) : Int32?
+    # `Auto`'s usual searches, tested first and small enough to inline. Every
+    # other case takes the full dispatcher.
     {% if flag?(:aarch64) %}
-      # `Auto`'s usual NEON search, tested first and small enough to inline.
-      # Every other case takes the full dispatcher.
-      if backend.auto? && CPU.untraced_neon_without_sve2?
+      if backend.auto? && CPU.untraced_neon?
         if haystack.size >= 16
           return ARM::NEON.find_in_exact_tables(haystack, set.lo_ptr) if haystack.size <= set.exact_limit
         elsif haystack.size > 0
           return ARM::NEON.find_any_bitmap_short(haystack, set.bitmap_ptr)
         end
       end
-      find_any_of_set(haystack, set, backend)
-    {% else %}
-      CPU.resolve(backend, haystack.size, 16)
-      return nil if haystack.empty? || set.empty?
-      find_any_of_built(haystack, set.size, set.uniq_ptr, set.bitmap_ptr, set.lo_ptr, set.hi_ptr, set.exact?, backend)
+    {% elsif flag?(:x86_64) %}
+      if backend.auto? && haystack.size > 0 && CPU.direct_avx2_max > 0
+        if haystack.size <= set.exact_limit
+          # The AVX2 kernel would hand these over to SSSE3.
+          if haystack.size < 32
+            return X86::SSE2.find_any_nibble_exact_ssse3(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
+          end
+          return X86::AVX2.find_any_nibble_exact(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
+        elsif haystack.size > set.avx512_over
+          return X86::AVX512.find_in_bitmap(haystack, set.bitmap_ptr)
+        end
+      end
     {% end %}
+    find_any_of_set(haystack, set, backend)
   end
 
   # :nodoc: The full dispatcher for a prepared set. Inlined into the method
@@ -493,12 +518,19 @@ module SIMD
     {% if flag?(:aarch64) %}
       # `Auto`'s searches above, for a set whose tables are not exact and while
       # tracing. One or two members in over 128 bytes go on to `find_byte` and
-      # `find_any2`.
-      if backend.auto? && haystack.size > 0 && 0 < set.size < 256 && CPU::FEATURES.neon? && !CPU.sve2? &&
-         (haystack.size < 16 || !set.exact? || haystack.size <= set.exact_limit)
+      # `find_any2`, and with SVE2 up to 16 members go on to `MATCH` where that is
+      # faster.
+      if backend.auto? && haystack.size > 0 && 0 < set.size < 256 && CPU::FEATURES.neon? &&
+         (haystack.size < 16 || (set.exact? ? haystack.size <= set.exact_limit : set.size > 16 || !CPU.sve2?))
         CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, "neon") if CPU.trace?
         return ARM::NEON.find_any_nibble_verified(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr) unless set.exact?
         return ARM::NEON.find_any_nibble_exact(haystack, set.lo_ptr, set.bitmap_ptr)
+      end
+    {% elsif flag?(:x86_64) %}
+      # The AVX2 search above, while tracing.
+      if CPU.trace? && backend.auto? && 0 < haystack.size <= set.exact_limit && CPU::FEATURES.avx2? && CPU.ssse3?
+        CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, haystack.size < 32 ? "ssse3" : "avx2")
+        return X86::AVX2.find_any_nibble_exact(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
       end
     {% end %}
     CPU.resolve(backend, haystack.size, 16)
@@ -513,6 +545,16 @@ module SIMD
     find_any_of(haystack.to_slice, set, backend: backend)
   end
 
+  # :nodoc: Whether `Auto` searches `n` bytes for more than two needles with AVX-512.
+  @[AlwaysInline]
+  private def self.avx512_set?(n : Int32, backend : Backend) : Bool
+    {% if flag?(:x86_64) %}
+      backend.auto? && n >= Byte::Set::AVX512_MIN && CPU.avx512_sets?
+    {% else %}
+      false
+    {% end %}
+  end
+
   # :nodoc: find_any_of's selection for `count` distinct needles, with
   # `bitmap` and the first 16 of them (`uniq`) built by
   # `Byte::Set.build_bitmap`. A prepared set also supplies its nibble tables,
@@ -524,9 +566,10 @@ module SIMD
                                      needles : Bytes? = nil) : Int32?
     return find_byte(haystack, uniq[0], backend: backend) if count == 1
     return find_any2(haystack, uniq[0], uniq[1], backend: backend) if count == 2
-    return find_any3(haystack, uniq[0], uniq[1], uniq[2], backend: backend) if count == 3
-    if count == 4
-      return find_any4_dispatch(haystack, uniq[0], uniq[1], uniq[2], uniq[3], backend)
+    # Three or four that AVX-512 searches faster by their bitmap go on.
+    unless avx512_set?(haystack.size, backend)
+      return find_any3(haystack, uniq[0], uniq[1], uniq[2], backend: backend) if count == 3
+      return find_any4_dispatch(haystack, uniq[0], uniq[1], uniq[2], uniq[3], backend) if count == 4
     end
     return 0 if count == 256
 
@@ -535,8 +578,18 @@ module SIMD
       # to the NEON or scalar path.
       if count <= 16 && sve2_rung?(CPU.resolve(backend, haystack.size, 16), backend, haystack.size, SVE2_MANY_LOW, SVE2_MANY_LOW)
         trace_resolve_sve2("SIMD.find_any_of", haystack.size, backend, 16, SVE2_MANY_LOW, SVE2_MANY_LOW) if CPU.trace?
-        words_lo, words_hi = ARM::SVE.needle_words(uniq, count)
+        # A prepared set has filled its 16 entries already.
+        words_lo, words_hi = needles ? ARM::SVE.needle_words(uniq, count) : {uniq.as(UInt64*)[0], uniq.as(UInt64*)[1]}
         return ARM::SVE.find_any_match(haystack, words_lo, words_hi)
+      end
+    {% end %}
+
+    {% if flag?(:x86_64) %}
+      # The bitmap is exact for every set, so this needs no nibble tables.
+      # Explicit `AVX512` takes it for the counts that a raw list brings here.
+      if avx512_set?(haystack.size, backend) || (backend.avx512? && CPU.avx512_sets?)
+        CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, "avx512") if CPU.trace?
+        return X86::AVX512.find_in_bitmap(haystack, bitmap)
       end
     {% end %}
 

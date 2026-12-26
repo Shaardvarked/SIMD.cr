@@ -1,6 +1,6 @@
 # Current work and checks
 
-**Updated 25 December 2026.** Finished items leave this page and are recorded in the
+**Updated 26 December 2026.** Finished items leave this page and are recorded in the
 [changelog](../CHANGELOG.md).
 
 ## State
@@ -8,17 +8,19 @@
 - `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches run as fast as
   hand-written NEON on both kinds of core of an Apple M5 Pro. The exception is comparing inputs
   of one fixed length under 16 bytes, by up to 0.5 ns. [Why](WHY-IT-MATCHES-C.md)
-- The last hosted CI run was on `effe4f8`. All 21 jobs that started passed, including AVX-512,
+- On x86-64 servers and Neoverse N2 they were slower than C in a third to over half of the cases.
+  The causes are found and changed, but the new version has not been timed there.
+  [Details](WHY-IT-MATCHES-C.md#on-servers)
+- The last hosted CI run was on `5c22063`. All 21 jobs that started passed, including AVX-512,
   Windows on x64 and Arm, SVE and macOS on Intel. The two macOS jobs on Arm never started, because
-  GitHub had no free machine, and did not on the ten pushes before it either. Their checks pass on
+  GitHub had no free machine, and did not on the pushes before it either. Their checks pass on
   an Apple M5 Pro.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
 ## Next
 
-1. Time `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches against C on
-   x86-64 servers with `tools/benchmark-versus-C.sh`, and close the gaps. On x86-64 every call
-   from 16 bytes up takes the general dispatcher, which AArch64 no longer does.
+1. Time `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches on the servers
+   again with `tools/benchmark-versus-C.sh`, and look at what is still slower than C.
 2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 

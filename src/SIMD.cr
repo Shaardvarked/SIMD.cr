@@ -79,7 +79,8 @@ module SIMD
   end
 
   # :nodoc: The input length from which `Auto` runs the AVX-512 byte scans
-  # (`X86::AVX512`) with AVX-512, AVX2, BMI2 and POPCNT enabled.
+  # (`X86::AVX512`) with AVX-512, AVX2, BMI2 and POPCNT enabled, except
+  # `find_byte` and `first_mismatch`, which use `CPU.avx512_search_min`.
   # last_mismatch follows the same policy. The forward scans and count
   # measured faster from 512 bytes than the AVX2 kernels, or within
   # 7%, on every CI runner with AVX-512 (Xeon
@@ -195,12 +196,36 @@ module SIMD
   private FIND_BYTE_MIN = {{ flag?(:aarch64) ? 1 : 16 }}
 
   def self.find_byte(input : Bytes, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    # `Auto`'s usual choices, tested first with one load each.
     {% if flag?(:aarch64) %}
-      # `Auto`'s usual choice, tested first with one load.
       return ARM::NEON.find_byte(input, needle) if backend.auto? && input.size >= FIND_BYTE_MIN && CPU.untraced_neon?
+    {% elsif flag?(:x86_64) %}
+      if backend.auto? && input.size > 0
+        if input.size <= CPU.direct_avx2_max
+          # The AVX2 kernel would hand these over to SSE2.
+          return X86::SSE2.find_byte(input, needle) if input.size < 32
+          return X86::AVX2.find_byte(input, needle)
+        end
+        return X86::AVX512.find_byte(input, needle) if input.size > CPU.direct_avx512_over
+      end
     {% end %}
-    trace_resolve_wide("SIMD.find_byte", input.size, backend, FIND_BYTE_MIN, AVX512_SCAN_MIN) if CPU.trace?
-    selected = CPU.resolve_wide(backend, input.size, FIND_BYTE_MIN, AVX512_SCAN_MIN)
+    dispatch_find_byte(input, needle, backend)
+  end
+
+  # On x86-64 this is out of line, so that callers hold only the usual search. On
+  # AArch64 that made `find_byte` up to 1.3 cycles slower on Apple's slower cores and
+  # 3 cycles at 1 KiB on its fast ones, so it stays in the caller there.
+  {% if flag?(:x86_64) %} @[NoInline] {% else %} @[AlwaysInline] {% end %}
+  private def self.dispatch_find_byte(input : Bytes, needle : UInt8, backend : Backend) : Int32?
+    {% if flag?(:x86_64) %}
+      # SSE2 also reads 4 to 15 bytes as one vector.
+      if backend.auto? && 0 < input.size < 16 && CPU::FEATURES.sse2?
+        CPU.trace_dispatch("SIMD.find_byte", input.size, backend, "sse2") if CPU.trace?
+        return X86::SSE2.find_byte(input, needle)
+      end
+    {% end %}
+    trace_resolve_wide("SIMD.find_byte", input.size, backend, FIND_BYTE_MIN, CPU.avx512_search_min) if CPU.trace?
+    selected = CPU.resolve_wide(backend, input.size, FIND_BYTE_MIN, CPU.avx512_search_min)
     case selected
     when .scalar? then Scalar.find_byte(input, needle)
     when .sse2?

@@ -20,7 +20,7 @@ are median ns per call on its six fastest cores, unless a section says otherwise
 ## The result
 
 The C is in [`tools/versus-C`](../tools/versus-C/). It uses NEON intrinsics and `-O3`. The files
-that end in `-x86.c` are for x86-64, which this page does not cover.
+that end in `-x86.c` are for x86-64, which has [its own section](#on-servers).
 
 | Case | C | SIMD.cr | Ratio | Main reason |
 | --- | ---: | ---: | ---: | --- |
@@ -197,8 +197,55 @@ row whose first byte differs.
 macOS cannot pin a program to a kind of core. Slower-core runs use background priority, and
 `CYCLES=1` leaves out samples that moved between the two.
 
-**Other Arm cores have not been measured.** On a CPU with SVE2, sets still take the longer
-dispatch path.
+## On servers
+
+On 26 December 2026 the same comparison ran on GitHub's servers, and SIMD.cr was slower than C in
+many cases. The changes below followed. **They have not been timed on a server yet.** What is
+measured is the number of instructions per call, traced under QEMU.
+
+| CPU | Cases slower than C, before the changes |
+| --- | ---: |
+| Zen 3 (EPYC 7763) | 69 of 148 |
+| Zen 5 (EPYC 9V45) | 55 of 148 |
+| Emerald Rapids (Xeon 8573C) | 84 of 148 |
+| Ice Lake (Xeon 8370C) | 91 of 148 |
+| Neoverse N2 | 49 of 135 |
+
+Instructions per call:
+
+| Case | C | Before | Now |
+| --- | ---: | ---: | ---: |
+| x86-64, first difference, 32 bytes | 43 | 91 | 53 |
+| x86-64, `find_byte`, 15 bytes | 95 | 110 | 42 |
+| x86-64, `find_byte`, 32 bytes | 39 | 77 | 46 |
+| x86-64, set of 6, 15 bytes | 174 | 211 | 56 |
+| x86-64, set of 6, 32 bytes | 59 | 103 | 63 |
+| Neoverse, set of 6, 16 bytes | 34 | 157 | 32 |
+| Neoverse, set of 26, 15 bytes | 147 | 211 | 32 |
+
+Each cause belongs to some CPUs only, and so does each change:
+
+- **x86-64: the dispatcher cost more than the kernel.** It took 46 of the 91 instructions in a
+  32-byte comparison, and the kernel 30. The usual kernel is now called after comparing the length
+  with one value, as on Apple's cores.
+- **x86-64: inputs under 16 bytes ran a byte loop.** `find_byte` and prepared sets now read 4 to 15
+  bytes as one vector.
+- **x86-64: long scans started wherever the input did.** At an address that is not a multiple of 32
+  or 64, loads cross cache lines and count twice. The C library's `memchr` moves to such an address
+  first. `find_byte` and the AVX-512 set search now do so from 512 bytes. This cause is worked out from the
+  addresses, not from a timing of its own.
+- **CPUs with AVX-512 VBMI: sets used AVX2.** The C looks bytes up with `vpermb`, and at 1 KiB took
+  0.6 to 0.7 of the time. SIMD.cr now has that search and uses it from 128 bytes.
+- **CPUs that run 512-bit instructions whole: AVX-512 started too late.** `find_byte` and
+  `first_mismatch` now use it from 256 bytes. Zen 4 splits each into two and keeps 512.
+- **Arm with SVE2: every set search built a table for `MATCH` first.** Up to 159 bytes, sets whose
+  tables are exact now use the same NEON search as on Apple's cores. Above that `MATCH` is faster, and
+  the set holds its table.
+
+**A change that helps one CPU can slow another.** Moving the fallback of `find_byte` out of line
+saves instructions on x86-64. On Apple's cores it cost 3 cycles at 1 KiB, wherever the code was
+placed, so only x86-64 does it. Comparing 2 and 3 bytes as two halfwords in `equal_bytes?` is also
+for x86-64 only.
 
 ## Lessons for the next kernel
 

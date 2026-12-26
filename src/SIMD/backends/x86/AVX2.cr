@@ -25,6 +25,11 @@ module SIMD::X86::AVX2
     # mask and locates a match in block order. The other AVX2 find kernels here and
     # in AVX2/byte-search.cr share this layout, except find_any_nibble_verified,
     # which takes one 32-byte block per step. `bits` is 0 when nothing matched.
+    #
+    # From 512 bytes it tests one block, then steps to a 32-byte boundary, so that
+    # no load of the loop crosses a cache line. At an odd address half of them would,
+    # and each counts as two loads. In the loop `offset` holds the address, as a load
+    # with an index cannot stay part of the comparison on Intel CPUs.
     base = input.to_unsafe
     n = input.size.to_u64
     offset = 0_u64
@@ -35,29 +40,40 @@ module SIMD::X86::AVX2
          xorq $0, $0
          cmpq $$128, $4
          jb 2f
-         leaq -128($4), $2
+         cmpq $$512, $4
+         jb 5f
+         vpcmpeqb ($3), %ymm1, %ymm8
+         vpmovmskb %ymm8, ${1:k}
+         testl ${1:k}, ${1:k}
+         jnz 9f
+         movq $3, $0
+         orq $$31, $0
+         subq $3, $0
+         incq $0
+       5:
+         leaq -128($3,$4), $2
+         addq $3, $0
+         .p2align 5
        1:
-         vmovdqu ($3,$0), %ymm8
-         vmovdqu 32($3,$0), %ymm9
-         vmovdqu 64($3,$0), %ymm10
-         vmovdqu 96($3,$0), %ymm11
-         vpcmpeqb %ymm1, %ymm8, %ymm8
-         vpcmpeqb %ymm1, %ymm9, %ymm9
-         vpcmpeqb %ymm1, %ymm10, %ymm10
-         vpcmpeqb %ymm1, %ymm11, %ymm11
+         vpcmpeqb ($0), %ymm1, %ymm8
+         vpcmpeqb 32($0), %ymm1, %ymm9
+         vpcmpeqb 64($0), %ymm1, %ymm10
+         vpcmpeqb 96($0), %ymm1, %ymm11
          vpor %ymm9, %ymm8, %ymm12
          vpor %ymm11, %ymm10, %ymm13
          vpor %ymm13, %ymm12, %ymm12
          vpmovmskb %ymm12, ${1:k}
          testl ${1:k}, ${1:k}
          jnz 7f
-         addq $$128, $0
+         subq $$-128, $0
          cmpq $2, $0
          jbe 1b
+         subq $3, $0
          cmpq $4, $0
          jb 2f
          jmp 8f
        7:
+         subq $3, $0
          vpmovmskb %ymm8, ${1:k}
          vpmovmskb %ymm9, ${2:k}
          shlq $$32, $2
