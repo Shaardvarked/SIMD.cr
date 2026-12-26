@@ -1,5 +1,9 @@
 # Which code position gets most of the work?
 
+> **The raw data is gone.** On 26 December 2026 the owner deleted most of the
+> `SIMD.cr-archive/` folders that this page names. Their written reports are in
+> `SIMD.cr-archive/2026-12-26-old-reports/`, under the same folder names.
+
 ## Addendum · 24 December 2026
 
 **The background experiment is withdrawn.** I used the spread of Y/X ratios at scored positions 1 and 3 to argue that a first-batch explanation seemed incomplete. That comparison asks how two different files vary after each has just run. It never compared each file's first full batch of the job with its own next batch. It cannot answer the warm-up question. The original recommendation to move background work is superseded.

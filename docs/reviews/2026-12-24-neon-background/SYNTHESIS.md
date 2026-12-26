@@ -1,5 +1,9 @@
 # NEON background experiment review
 
+> **The raw data is gone.** On 26 December 2026 the owner deleted most of the
+> `SIMD.cr-archive/` folders that this page names. Their written reports are in
+> `SIMD.cr-archive/2026-12-26-old-reports/`, under the same folder names.
+
 **Withdrawn before implementation** · 24 December 2026
 
 Opus, Gemini and Fable independently recommended stopping. The proposed comparison would move both the background work and the position that receives its first full batch during scoring. A large interaction could appear even if cumulative use had no effect. No H00/H44 session took place.

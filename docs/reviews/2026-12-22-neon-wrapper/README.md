@@ -1,5 +1,9 @@
 # NEON `last_mismatch` on Apple M5 Pro
 
+> **The raw data is gone.** On 26 December 2026 the owner deleted most of the
+> `SIMD.cr-archive/` folders that this page names. Their written reports are in
+> `SIMD.cr-archive/2026-12-26-old-reports/`, under the same folder names.
+
 22 December 2026 · Follow-up to Claude's independent review · SIMD.cr `b12569ed15300e677d59effed4a44da294484a0a`
 
 **Keep the existing implementation.** Moving the trace call out of the untraced path really does remove work. The change by itself made all ten ordinary repeated-hit tests faster by more than the required margin. But with 16 pairs rotating at common offsets, searching forward before searching backward changed the result. That caller had 22 regressions with the tracing change alone and five with the tracing change plus a first-window page guard. Forcing the compiler to inline the kernel introduced a separate sensitivity to the position of the instructions.

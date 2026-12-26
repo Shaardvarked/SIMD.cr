@@ -1,5 +1,9 @@
 # NEON background experiment
 
+> **The raw data is gone.** On 26 December 2026 the owner deleted most of the
+> `SIMD.cr-archive/` folders that this page names. Their written reports are in
+> `SIMD.cr-archive/2026-12-26-old-reports/`, under the same folder names.
+
 **Withdrawn before implementation** · 24 December 2026
 
 The [combined review](SYNTHESIS.md) found a simpler explanation for much of the gap in the [closed v2 data](../2026-12-24-neon-displacement/V2.md). In the inlined conditional caller, the first full batch at a shifted position was typically slower than the second. The next three comparisons were close to even. The proposal moved that first-batch effect along with the amount of background work. No H00/H44 controller, installation or native session followed.

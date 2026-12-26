@@ -8,9 +8,9 @@
 - `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches run as fast as
   hand-written NEON on both kinds of core of an Apple M5 Pro. The exception is comparing inputs
   of one fixed length under 16 bytes, by up to 0.5 ns. [Why](WHY-IT-MATCHES-C.md)
-- The last hosted CI run was on `d6cf362`. All 21 jobs that started passed, including AVX-512,
+- The last hosted CI run was on `effe4f8`. All 21 jobs that started passed, including AVX-512,
   Windows on x64 and Arm, SVE and macOS on Intel. The two macOS jobs on Arm never started, because
-  GitHub had no free machine, and did not on the nine pushes before it either. Their checks pass on
+  GitHub had no free machine, and did not on the ten pushes before it either. Their checks pass on
   an Apple M5 Pro.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 

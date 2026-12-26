@@ -1,5 +1,9 @@
 # Why a shorter reverse search can cost more
 
+> **The raw data is gone.** On 26 December 2026 the owner deleted most of the
+> `SIMD.cr-archive/` folders that this page names. Their written reports are in
+> `SIMD.cr-archive/2026-12-26-old-reports/`, under the same folder names.
+
 23 December 2026 · Apple M5 Pro · macOS 27.2 · 16 KiB pages · 128-byte lines · Crystal 1.22.3 · LLVM 23.1.7 · Xcode 27.3
 
 **Keep the existing public search, NEON code and dispatch.** Three effects need separate tests. A load can cross a page. Many independent buffers can use the same line positions within their pages. A change to a register in a nested call can be expensive even in a loop that never reads an input buffer.

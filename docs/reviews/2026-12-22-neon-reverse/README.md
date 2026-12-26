@@ -1,5 +1,9 @@
 # Why a reverse byte search can take longer after moving eight bytes
 
+> **The raw data is gone.** On 26 December 2026 the owner deleted most of the
+> `SIMD.cr-archive/` folders that this page names. Their written reports are in
+> `SIMD.cr-archive/2026-12-26-old-reports/`, under the same folder names.
+
 Technical investigation and independent review record · 22 December 2026 · SIMD.cr `b12569ed15300e677d59effed4a44da294484a0a`
 
 **Decision for this revision.** Keep `SIMD.last_mismatch` and its existing NEON loop. The evidence supports a large, repeatable penalty for the first reverse vector spanning two readable pages on this M5 Pro. Several bounded algorithms recover most of that time. Every one tested so far has a cost elsewhere that rules it out under the current criteria. Leave `Auto`, the public API and consumers unchanged.

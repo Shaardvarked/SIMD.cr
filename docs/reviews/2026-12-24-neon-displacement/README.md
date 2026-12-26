@@ -1,5 +1,9 @@
 # NEON displaced-duplicate control
 
+> **The raw data is gone.** On 26 December 2026 the owner deleted most of the
+> `SIMD.cr-archive/` folders that this page names. Their written reports are in
+> `SIMD.cr-archive/2026-12-26-old-reports/`, under the same folder names.
+
 **Frozen for review on 24 December 2026.** The [protocol](PROTOCOL.md) fixes the decision rules, 48-round schedule and 384-process budget. The two call shapes are built and statically verified. At freeze, no native guard, dry run, warmup or timing had started. No candidate was tested.
 
 Use the sibling directory `SIMD.cr-archive/2026-12-24-displaced-duplicate.T7vEmtbF`. Its `HANDOFF.md` describes the controls, offline verification and the separate native phase. The Git copy of the protocol differs from the archive by one word, a private project's name. The hash below is for the archived original.

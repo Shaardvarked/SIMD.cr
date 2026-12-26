@@ -15,4 +15,6 @@ advice.** Start from [AGENTS.md](../../AGENTS.md) instead.
 
 [docs/reviews](../reviews) holds the raw studies behind some of these pages, and
 [docs/reports](../reports) the report on the x86-64 tier rollout. Paths that start with
-`SIMD.cr-archive/` are on the owner's machine, in a folder beside this repository.
+`SIMD.cr-archive/` are on the owner's machine, in a folder beside this repository. On
+26 December 2026 the owner deleted the raw data of the elementwise, Win64 and NEON studies there.
+The written reports of those studies are kept in `SIMD.cr-archive/2026-12-26-old-reports/`.

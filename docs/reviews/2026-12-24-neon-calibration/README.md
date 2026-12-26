@@ -1,5 +1,9 @@
 # How precisely can we time NEON reverse search?
 
+> **The raw data is gone.** On 26 December 2026 the owner deleted most of the
+> `SIMD.cr-archive/` folders that this page names. Their written reports are in
+> `SIMD.cr-archive/2026-12-26-old-reports/`, under the same folder names.
+
 24 December 2026 · Apple M5 Pro · macOS 27.2 · Crystal 1.22.3 · LLVM 23.1.7 · 16 KiB pages · 128-byte cache lines
 
 **This calibration applies to an inlined loop at a matched address on one Mac.** The 28 checks describe how two statistics responded to extra traversals under a particular rule. Their pass counts do not measure the instrument's resolution or establish sensitivity to a code change. Both statistics passed every case at 5% additional work. The historical decisions below are unchanged.

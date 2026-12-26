@@ -46,6 +46,12 @@ end
     def self._masked_spec_amd : Bool
       amd?
     end
+
+    # :nodoc:
+    def self._masked_spec_vendor : String
+      _, b, c, d = cpuid(0_u32, 0_u32)
+      String.build { |name| {b, d, c}.each { |part| name.write_bytes(part, IO::ByteFormat::LittleEndian) } }
+    end
   end
 {% end %}
 
@@ -503,10 +509,8 @@ describe "masked access" do
         stores.call(SIMD::CPU::Feature::AVX2, avx512, amd).should be_false
         stores.call(SIMD::CPU::Feature::VPMASKMOV, avx512, amd).should be_false
       end
-      {% if flag?(:linux) %}
-        vendor = File.read("/proc/cpuinfo").match!(/^vendor_id\s*:\s*(\S+)/m)[1]
-        SIMD::CPU._masked_spec_amd.should eq(vendor == "AuthenticAMD")
-      {% end %}
+      # Not from /proc/cpuinfo, which names the real CPU even under Intel SDE.
+      SIMD::CPU._masked_spec_amd.should eq(SIMD::CPU._masked_spec_vendor == "AuthenticAMD")
       SIMD::CPU.vpmaskmov_stores?.should eq(stores.call(SIMD::CPU.features, SIMD::CPU.hardware_features, SIMD::CPU._masked_spec_amd))
     end
   {% end %}

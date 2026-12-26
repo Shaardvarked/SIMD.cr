@@ -1077,7 +1077,9 @@ the first page-crossing result to the 16 NEON experiments and includes the
 [same-round comparisons](../reviews/2026-12-22-neon-reverse/contrasts.csv)
 and [independent review prompt](../reviews/2026-12-22-neon-reverse/CLAUDE-REVIEW-PROMPT.md).
 
-The sibling `SIMD.cr-archive/` holds the following local records.
+The sibling `SIMD.cr-archive/` held the following local records. On 26 December
+2026 the owner deleted all of them except `bounds-reconcile` and `bounds-audit`.
+The written reports of the others are in `2026-12-26-old-reports/` there.
 
 - `2026-12-22-neon-four-jobs.xk9wj4Mc/` holds the four archived jobs
   and the separate 14-job follow-up that exceeded its core-placement limit.

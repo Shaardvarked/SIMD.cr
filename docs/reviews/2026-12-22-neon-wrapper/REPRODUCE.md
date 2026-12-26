@@ -1,5 +1,9 @@
 # Replaying the wrapper experiment
 
+> **The raw data is gone.** On 26 December 2026 the owner deleted most of the
+> `SIMD.cr-archive/` folders that this page names. Their written reports are in
+> `SIMD.cr-archive/2026-12-26-old-reports/`, under the same folder names.
+
 Use the directory containing `source.tar` and `freeze.sha256`. The local archive is under `SIMD.cr-archive/2026-12-22-neon-wrapper.rECsWDZY/` alongside the SIMD.cr checkout. A smaller export lives under `neon-wrapper-review/` there. It includes the raw timing files, recorded disassembly, exact inputs and logs. The original archive additionally keeps machine executables and objects, exploratory build diagnostics, Claude's original scratch sources and logs, and working-tree integrity records. No compiled candidate has to run to audit the tables.
 
 ## Verify existing measurements
