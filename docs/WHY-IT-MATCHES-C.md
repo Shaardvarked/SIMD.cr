@@ -201,21 +201,21 @@ macOS cannot pin a program to a kind of core. Slower-core runs use background pr
 ## On servers
 
 On 26 December 2026 the same comparison ran on GitHub's servers, and SIMD.cr was slower than C in
-many cases. The changes below followed, and the comparison ran eleven more times the same day. Which CPUs a
-run gets is up to GitHub, so some have no time from before. "After" is the mean over four positions of
-the code in memory, from the last run. Ice Lake and Neoverse V3 were not in it. Their numbers are from the
-two runs before the AVX2 `find_byte` put short inputs first, which changes nothing on Neoverse. A range is
-from several machines.
+many cases. The changes below followed, and the comparison ran fifteen more times the same day. Which CPUs a
+run gets is up to GitHub, so some have no time from before. "After" is from the last runs that had the CPU.
+On Zen 3, Zen 4, Emerald Rapids and Granite Rapids it is the mean over four positions of the code in memory.
+Emerald Rapids was not timed again after set searches started AVX-512 at 64 bytes. A range is from several
+machines or runs.
 
 | CPU | Cases slower than C, before | After | Time after / before |
 | --- | ---: | ---: | ---: |
-| Zen 3 (EPYC 7763) | 69 to 70 of 148 | 4 | 0.73 |
-| Zen 4 (EPYC 9V74) | | 16 to 19 of 148 | |
-| Zen 5 (EPYC 9V45) | 55 of 148 | 8 | 0.74 |
+| Zen 3 (EPYC 7763) | 69 to 70 of 148 | 3 | 0.73 |
+| Zen 4 (EPYC 9V74) | | 9 to 12 of 148 | |
+| Zen 5 (EPYC 9V45) | 55 of 148 | 4 | 0.74 |
 | Emerald Rapids (Xeon 8573C) | 84 of 148 | 4 | 0.75 |
-| Granite Rapids (Xeon 6973P, 6975P) | | 18 of 148 | |
-| Ice Lake (Xeon 8370C) | 91 of 148 | 24 | 0.73 |
-| Neoverse N2 | 48 to 49 of 135 | 7 to 8 | 0.90 |
+| Granite Rapids (Xeon 6973P, 6975P) | | 15 to 17 of 148 | |
+| Ice Lake (Xeon 8370C) | 91 of 148 | 16 | 0.72 |
+| Neoverse N2 | 48 to 49 of 135 | 7 to 8, once 15 | 0.90 to 0.94 |
 | Neoverse V3 | | 12 to 14 of 135 | |
 
 The last column is the median over all cases. Each time was first divided by the C's in the same run,
@@ -233,21 +233,22 @@ because two machines with the same CPU can differ in speed by a sixth. Some time
 | `find_byte`, 32 bytes | 4.6 / 6.8 / 4.5 | 2.5 / 3.3 / 2.4 | 3.1 / 6.5 / 3.8 | 3.7 / 3.3 / 3.2 |
 | `find_byte`, 8,192 bytes | 70.6 / 72.6 / 48.1 | 44.1 / 33.8 / 21.2 | 59.3 / 65.4 / 41.3 | 180 / 178 / 178 |
 
-"C" and "after" are from the last run and "before" is from the first. The Emerald Rapids machine of the last
-run was a sixth faster than the one of the first.
+"C" and "after" are from the twelfth run and "before" is from the first. The Emerald Rapids machine of the
+twelfth was a sixth faster than the one of the first. The last change, to when AVX-512 starts, does not affect
+these lengths.
 
 **What is still slower:**
 
-- **`find_byte` at 32 bytes** on Intel, by 0.6 ns on Emerald Rapids and 0.8 on Granite Rapids, and at 64
-  bytes on Granite Rapids by 0.6. Ice Lake was 1.4 behind at 32 bytes before the last change.
+- **`find_byte` at 32 bytes** on Intel, by 0.6 ns on Emerald Rapids, 0.7 to 0.8 on Granite Rapids and 1.1 on
+  Ice Lake, and at 64 bytes on the last two by 0.5 to 0.6.
 - **Comparisons under 16 bytes** on Neoverse, by up to 0.8 ns, and on Granite Rapids and Ice Lake, by up to
   0.6. Zen 4 and Zen 5 are 0.3 behind at 1 byte. For 1 byte Neoverse N2 runs about 40
   instructions, and 28 for the C. Most of the rest are checks the C does not make: that the lengths are
   equal, and that tracing is off.
-- **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.9 to 1.4 ns, of 320 on Ice Lake and Zen 5 by 0.5,
-  and of 256 on Granite Rapids by 0.9.
-- **Sets** at 64 bytes on Intel by 0.4 to 0.7 ns and on Zen 4 and Zen 5 by 0.3 to 0.5, at 16 bytes on Zen 4
-  by 0.7 to 0.8 and on Ice Lake by 0.6, and in text on Zen 3 and Zen 4 by 1.4 to 1.9 per match.
+- **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.5 to 0.6 ns, of 320 on Ice Lake by 0.5 to 0.6, and of
+  256 on Granite Rapids by 0.6 to 0.8, in passes of 4 rows.
+- **Sets** in text on Zen 3 and Zen 4, by 1.3 to 1.9 ns per match, and at 16 bytes on Zen 4 by 0.7 to 0.8. At 64
+  bytes sets of one are 0.4 to 0.6 behind on Intel and Zen 4, and larger sets are ahead of the C.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
   bytes and below on some CPUs. At 8 KiB SIMD.cr is ahead on Intel and Zen 5 and 5% behind on Zen 3.
 
@@ -306,9 +307,12 @@ Each cause belongs to some CPUs only, and so does each change:
   first. `find_byte` and the AVX-512 set search now do so from 512 bytes. At 8 KiB this and
   comparing straight from memory took a third off `find_byte` on Zen 3.
 - **CPUs with AVX-512 VBMI: sets used AVX2.** The C looks bytes up with `vpermb`, and at 1 KiB took
-  0.6 to 0.7 of the time. SIMD.cr now has that search and uses it from 128 bytes.
-- **CPUs that run 512-bit instructions whole: AVX-512 started too late.** `find_byte` and
-  `first_mismatch` now use it from 256 bytes. Zen 4 splits each into two and keeps 512.
+  0.6 to 0.7 of the time. SIMD.cr now has that search. It first used it from 128 bytes and the C from 64,
+  which left sets 0.3 to 0.7 ns behind at 64 bytes. SIMD.cr now starts at 64 too.
+- **AVX-512 started too late.** `find_byte` and `first_mismatch` used it from 512 bytes and now do from 256.
+  Zen 4, which splits each 512-bit instruction in two, first kept 512, because an earlier timing had AVX-512
+  up to 17% slower there. Timed again, comparisons at six lengths from 256 to 496 bytes took 0.73 to 0.99 of
+  the AVX2 time, and `find_byte` at four lengths from 256 to 511 and with mixed ones took 0.93 to 1.01.
 - **Arm with SVE2: every set search built a table for `MATCH` first.** Up to 159 bytes, sets whose
   tables are exact now use the same NEON search as on Apple's cores. Above that `MATCH` is faster, and
   the set holds its table.
@@ -316,8 +320,12 @@ Each cause belongs to some CPUs only, and so does each change:
 **A change that helps one CPU can slow another.** Moving the fallback of `find_byte` out of line
 saves instructions on x86-64. On Apple's cores it cost 3 cycles at 1 KiB, wherever the code was
 placed, so only x86-64 does it. The hints on short comparisons also change the loop around longer ones.
-That saved Zen 3 about 4%, but 256 bytes on Granite Rapids went from 3.4 to about 5 ns, and 640 bytes
-sometimes from 5.1 to 6.7, with the same comparison code. The cause is not known. A hint on searches with
+That saved Zen 3 about 4%, but in the benchmark 256 bytes on Granite Rapids went from 3.4 to about 5 ns.
+The call itself is as fast as before: with 64 rows to a pass both versions take 3.4 to 3.6 ns a row. But
+from a certain number of rows on, each pass costs about 6 ns extra, however long it is. Without the hints that
+begins at 6 to 8 rows and with them at 4 or 5, and the benchmark has 4. In the C a pass costs about twice as
+much extra. It is a mispredicted branch at the end of the pass. Over 10 million passes of 4 rows the CPU
+counted 0.3 million mispredicted branches without the hints and 9 million with them. A hint on searches with
 a prepared set cost Granite Rapids up to 12% and saved the others 2% at most, so it was removed.
 
 **One test in place of three was slower.** Before a short comparison come tests for 16 bytes, a

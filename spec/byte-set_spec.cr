@@ -208,9 +208,9 @@ describe SIMD::Byte::Set do
         SIMD::CPU.capture_dispatch { SIMD.find_any_of(Bytes.new(len, 1_u8), set) }.map { |e| {e.op, e.n, e.ran} }
       end
       vbmi = SIMD::CPU.avx512_scans? && SIMD::CPU.features.avx512_vbmi?
-      limits = vbmi ? {128, 128, 127, 127} : {256, 256, 512, nil}
+      limits = vbmi ? {128, 128, 63, 63} : {256, 256, 512, nil}
       # `find_byte` has its own AVX-512 limit, so it can use that without VBMI.
-      find_byte = SIMD::CPU.avx512_scans? && limits[0] + 1 >= SIMD::CPU.avx512_search_min ? "avx512" : "avx2"
+      find_byte = SIMD::CPU.avx512_scans? && limits[0] + 1 >= SIMD::CPU::AVX512_SEARCH_MIN ? "avx512" : "avx2"
       above = {
         {"SIMD.find_byte", find_byte},
         {"SIMD.find_any2", "avx2"},

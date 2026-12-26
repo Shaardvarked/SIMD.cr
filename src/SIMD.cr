@@ -80,7 +80,7 @@ module SIMD
 
   # :nodoc: The input length from which `Auto` runs the AVX-512 byte scans
   # (`X86::AVX512`) with AVX-512, AVX2, BMI2 and POPCNT enabled, except
-  # `find_byte` and `first_mismatch`, which use `CPU.avx512_search_min`.
+  # `find_byte` and `first_mismatch`, which use `CPU::AVX512_SEARCH_MIN`.
   # last_mismatch follows the same policy. The forward scans and count
   # measured faster from 512 bytes than the AVX2 kernels, or within
   # 7%, on every CI runner with AVX-512 (Xeon
@@ -225,8 +225,8 @@ module SIMD
         return X86::SSE2.find_byte(input, needle)
       end
     {% end %}
-    trace_resolve_wide("SIMD.find_byte", input.size, backend, FIND_BYTE_MIN, CPU.avx512_search_min) if CPU.trace?
-    selected = CPU.resolve_wide(backend, input.size, FIND_BYTE_MIN, CPU.avx512_search_min)
+    trace_resolve_wide("SIMD.find_byte", input.size, backend, FIND_BYTE_MIN, CPU::AVX512_SEARCH_MIN) if CPU.trace?
+    selected = CPU.resolve_wide(backend, input.size, FIND_BYTE_MIN, CPU::AVX512_SEARCH_MIN)
     case selected
     when .scalar? then Scalar.find_byte(input, needle)
     when .sse2?

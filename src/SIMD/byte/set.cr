@@ -23,8 +23,9 @@ module SIMD
     # high four.
     @tables = StaticArray(UInt8, 32).new(0_u8)
 
-    # :nodoc: The bytes from which `Auto` searches with AVX-512's `vpermb`.
-    AVX512_MIN = 128
+    # :nodoc: The bytes from which `Auto` searches with AVX-512's `vpermb`. From 64 to
+    # 127 it takes 0.82 to 0.92 of the time of the AVX2 tables on Zen 4 and Granite Rapids.
+    AVX512_MIN = 64
 
     # The bytes from which SVE2's `MATCH`, which holds 16 members, is faster than
     # the tables. On Neoverse N2 the two are level at 160 bytes.

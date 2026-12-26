@@ -108,10 +108,10 @@ prepared-set searches against C with NEON on AArch64, and with SSE, AVX2 or AVX-
 There it also times `find_byte` against the C library's `memchr`. A case counts as slower when
 SIMD.cr takes over 10% and 0.2 ns longer.
 
-On GitHub's servers on 26 December 2026, 4 to 24 of the 148 cases counted on six x86-64 CPUs,
-and 7 to 8 and 12 to 14 of 135 on Neoverse N2 and V3. Earlier that day it was 55 to 91, and 48 to 49 on N2.
+On GitHub's servers on 26 December 2026, 3 to 17 of the 148 cases counted on six x86-64 CPUs,
+and 7 to 15 of 135 on Neoverse N2 and V3. Earlier that day it was 55 to 91, and 48 to 49 on N2.
 On Neoverse most of what is left is comparisons under 16 bytes. On x86-64 the widest
-gaps are matches in text on Zen 3 and Zen 4, and equal inputs of 320 bytes on Zen 4.
+gaps are matches in text on Zen 3 and Zen 4, and `find_byte` at 32 bytes on Intel.
 [The times, causes and changes](WHY-IT-MATCHES-C.md#on-servers)
 
 On an M5 Pro none of the 117 cases from 16 bytes up, or in a set or byte search, counts on its
@@ -143,7 +143,7 @@ since.
   [Log](history/BENCHMARKS.md#byte-search-and-counting)
 - **AVX-512 byte scans** took 0.46 to 0.99 of AVX2's time from 1 KiB on two Xeons and
   0.74 to 1.03 on Zen 4. `Auto` uses them from 512 bytes, and `find_byte` and `first_mismatch`
-  from 256 on CPUs that run 512-bit instructions whole.
+  from 256.
   [Log](history/BENCHMARKS.md#avx-512-byte-scans-find_byte-count_byte-first_non_ascii-first_mismatch)
 - **AVX-512 elementwise operations** gained on Zen 5 and recent Xeons and lost on Ice
   Lake. `Auto` skips them there.

@@ -136,9 +136,9 @@ size rules and runs the best kernel at or below its tier. `Auto` follows this or
 
 | Extension | Operations | `Auto` starts at |
 | --- | --- | --- |
-| AVX-512 | `find_byte`, `first_mismatch`, `equal_bytes?` | 256 bytes, or 512 on AMD CPUs that split 512-bit instructions (`CPU.avx512_search_min`) |
+| AVX-512 | `find_byte`, `first_mismatch`, `equal_bytes?` | 256 bytes (`CPU::AVX512_SEARCH_MIN`) |
 | AVX-512 | Other byte scans | 512 bytes (`AVX512_SCAN_MIN`) |
-| AVX-512 VBMI | `find_any_of` | 128 bytes (`Byte::Set::AVX512_MIN`) |
+| AVX-512 VBMI | `find_any_of` | 64 bytes (`Byte::Set::AVX512_MIN`) |
 | AVX-512 | Elementwise operations | 256 bytes (`ELEMENTWISE_AVX512_MIN`), on CPUs that also have AVX-VNNI or AVX512-FP16 |
 | DotProd, I8MM | 8-bit dot products | 32 bytes (`NEON_DOT_EXT_MIN`) |
 | DotProd, I8MM | `gemv_u8_i8_i32` | 24 columns (`NEON_GEMV_EXT_MIN`) |
