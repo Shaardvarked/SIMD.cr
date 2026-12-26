@@ -565,8 +565,33 @@ V3 and N2 are Neoverse CPUs with 128-bit SVE.
 - **SVE below 32 elements** was no better than NEON or plain Crystal, except at
   exactly 16.
 
-These are times of the kernels in the benchmark. The public calls have not been
-timed on servers.
+These are times of the kernels in the benchmark.
+
+**The public calls on servers**, timed on 26 December 2026 with half the mask on, in
+ns, medians of at least ten runs. The programs are on the branch `bench/masked`,
+commit `cd5ec62`. C is the fastest version on that CPU, AVX-512 and SVE included.
+
+| Call | Elements | Zen 3 | C | Zen 5 | C | Granite Rapids | C | Neoverse N2 | C |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `masked_load` | 64 | 20.6 | 21.6 | 11.3 | 12.2 | 12.4 | 13.8 | 18.2 | 21.3 |
+|  | 1,000 | 70 | 71 | 26.5 | 24.7 | 34.1 | 32.6 | 115 | 209 |
+| `masked_store` | 64 | 49.0 | 36.1 | 11.3 | 12.2 | 12.4 | 13.9 | 17.9 | 20.3 |
+|  | 1,000 | 492 | 361 | 26.1 | 24.5 | 30.3 | 27.6 | 115 | 183 |
+| `gather` | 64 | 49.2 | 47.4 | 27.4 | 24.3 | 31.7 | 20.1 | 44.0 | 40.1 |
+|  | 1,000 | 410 | 452 | 231 | 242 | 309 | 180 | 426 | 454 |
+| `scatter` | 64 | 53.3 | 47.1 | 29.1 | 26.2 | 33.6 | 26.9 | 42.2 | 41.5 |
+|  | 1,000 | 525 | 513 | 258 | 250 | 336 | 241 | 409 | 455 |
+
+- **`masked_store` on Zen 3** takes 371 ns for 1,000 elements with
+  `SIMD_DISABLE_FEATURES=vpmaskmov`, against 494 without, both with
+  `backend: SIMD::Backend::AVX2`. The two are level up to 24 elements. So it now runs
+  without `vpmaskmovd` on AMD CPUs that have no AVX-512. The table is from before that.
+  `masked_load` takes 381 ns with the switch off, against 73.
+- **`gather` and `scatter` on Granite Rapids** lose to C with AVX-512. The library
+  runs its AVX2 kernels there, because `vpgatherdd` was slow on Ice Lake, and AVX-512
+  lost to `cmov` on Zen 5.
+- **SVE from 32 elements** is the right place on N2. At 16 it takes as long as NEON,
+  and at 31 it is 6% behind.
 
 **The public calls on the M5 Pro**, in cycles, medians of five runs with 15 samples
 each. Half the mask is on at random unless the table says otherwise, and the

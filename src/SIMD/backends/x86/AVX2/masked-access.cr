@@ -1,5 +1,6 @@
 # Masked access. `vpmaskmovd` loads and stores only the lanes whose sign bit is
 # on. It is the fastest way on most CPUs, and `CPU.vpmaskmov?` can turn it off.
+# Stores also go without it on AMD CPUs that have no AVX-512, where `cmov` wins.
 #
 # AVX2 has a masked gather too, but it was slower than plain loads on some CPUs
 # and three times as slow on Ice Lake. So the indexed kernels use `cmov`: an

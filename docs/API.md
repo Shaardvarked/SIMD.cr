@@ -162,12 +162,15 @@ Read once at process startup to suppress detected features for reproducible fall
 #### The `vpmaskmov` switch
 
 `vpmaskmovd` reads or writes only the elements that its mask turns on. On x86-64 CPUs without
-AVX-512, `masked_load` and `masked_store` use it. AMD's manual lets a processor fault on an element
-that is off, if its page is unreadable. That did not happen on the CPUs tested, Zen 3, 4 and 5.
+AVX-512, `masked_load` uses it, and so does `masked_store` unless AMD made the CPU. AMD's manual lets
+a processor fault on an element that is off, if its page is unreadable. That did not happen on the
+CPUs tested, Zen 3, 4 and 5.
 
 Set `SIMD_DISABLE_FEATURES=vpmaskmov` before the process starts to avoid the instruction.
 Results stay the same. `masked_load` then runs plain Crystal, which takes longer. `masked_store`
-picks each address with `cmov`, and on Zen 3 that is faster than `vpmaskmovd` from 16 elements.
+picks each address with `cmov`, as it always does on AMD CPUs without AVX-512. On Zen 3 that takes
+less time than `vpmaskmovd` from about 32 elements, 371 ns against 494 at 1,000. On Granite Rapids
+and Zen 5 it takes five to seven times as long.
 `Auto` on a CPU with AVX-512 never uses the instruction, and neither do `gather` and `scatter`.
 
 The switch does not cover the floating-point forms, `vmaskmovps` and `vmaskmovpd`. The AVX2 kernels

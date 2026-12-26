@@ -1628,7 +1628,7 @@ private def byte_search_element_rows : Array(Test::Tier::Explicit::Operation)
     SIMD.masked_load(Slice(UInt32).new(n), byte_search_values(UInt32, n), mask: on.call(n), backend: backend)
     nil
   end
-  rows << byte_search_row("SIMD.masked_store", [avx512, masked.call("avx2", 3, 8, -> { SIMD::CPU.vpmaskmov? }), masked.call("avx2", 3, 16, avx2), sve]) do |n, backend|
+  rows << byte_search_row("SIMD.masked_store", [avx512, masked.call("avx2", 3, 8, -> { SIMD::CPU.vpmaskmov_stores? }), masked.call("avx2", 3, 16, avx2), sve]) do |n, backend|
     SIMD.masked_store(Slice(UInt32).new(n), byte_search_values(UInt32, n), mask: on.call(n), backend: backend)
     nil
   end

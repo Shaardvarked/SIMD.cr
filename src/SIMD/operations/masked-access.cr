@@ -224,12 +224,12 @@ module SIMD
     validate_masked!(dst, src, mask, dst.size)
     reject_overlap("masked_store", "source") if regions_overlap?(dst, src)
     reject_overlap("masked_store", "mask") if regions_overlap?(dst, mask)
-    version = masked_version(backend, dst.size, CPU.vpmaskmov? ? 8 : 16, Int32::MAX, true)
+    version = masked_version(backend, dst.size, CPU.vpmaskmov_stores? ? 8 : 16, Int32::MAX, true)
     trace_masked("SIMD.masked_store", dst.size, backend, version) if trace
     {% if flag?(:x86_64) %}
       return X86::AVX512.masked_store(dst, src, mask) if version.avx512?
       if version.avx2?
-        return CPU.vpmaskmov? ? X86::AVX2.masked_store(dst, src, mask) : X86::AVX2.masked_store_cmov(dst, src, mask)
+        return CPU.vpmaskmov_stores? ? X86::AVX2.masked_store(dst, src, mask) : X86::AVX2.masked_store_cmov(dst, src, mask)
       end
     {% elsif flag?(:aarch64) %}
       return ARM::SVE.masked_store(dst, src, mask) if version.sve?

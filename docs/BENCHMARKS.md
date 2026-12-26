@@ -151,10 +151,11 @@ since.
   Rapids, where the loop took 561 to 938. It is level with C for AVX2 or up to 9% faster. On two
   Intel servers the loop won from 64 KiB. Measured on 25 December.
   [Log](history/BENCHMARKS.md#scatter-on-x86-64-and-arm-servers)
-- **Masked calls.** Their kernels were timed before they went into the library, for 1,000
-  elements with half the mask on. They were level with or faster than C without AVX-512, with
-  two exceptions: `masked_store` on Zen 3 took 487 ns against 345, and `gather` on Granite Rapids
-  324 against 211. Measured on 26 December.
+- **Masked calls.** For 1,000 elements with half the mask on, all four are within 10% of the fastest
+  C or ahead of it on Zen 3, Zen 5, Granite Rapids and Neoverse N2, except the indexed calls on
+  Granite Rapids. `gather` takes 309 ns there against 180 and `scatter` 336 against 241, because the C
+  uses AVX-512. Measured on 26 December. `masked_store` took 492 ns against 361 on Zen 3 that day, and
+  has since moved to the kernel that took 371.
   [Log](history/BENCHMARKS.md#masked-access)
 - **Plain loops** for `add` on UInt8 and Float32 matched the AVX2 kernels at longer
   lengths and lost on short calls. The kernels stay.

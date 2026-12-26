@@ -62,7 +62,8 @@ Homebrew's. x86-64 has no such floor.
   ignored and may hold any value.
 - The `vpmaskmov` token in `SIMD_DISABLE_FEATURES`, and
   `SIMD::CPU.vpmaskmov?`. It keeps `masked_load` and `masked_store` from using
-  that AVX2 instruction.
+  that AVX2 instruction. `masked_store` never uses it on AMD CPUs without
+  AVX-512, where another kernel is faster.
 - `SIMD.last_mismatch`, the last byte that differs between two inputs.
 - `SIMD::Byte::Set`, which prepares needles once for repeated `find_any_of` calls.
 - Float32 graphs can read and write FP16 and BF16 slices, and can load and

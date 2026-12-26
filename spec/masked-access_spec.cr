@@ -35,6 +35,20 @@ module Test::MaskedAccess
   end
 end
 
+{% if flag?(:x86_64) %}
+  module SIMD::CPU
+    # :nodoc:
+    def self._masked_spec_vpmaskmov_stores(features : Feature, hardware : Feature, amd : Bool) : Bool
+      vpmaskmov_stores?(features, hardware, amd)
+    end
+
+    # :nodoc:
+    def self._masked_spec_amd : Bool
+      amd?
+    end
+  end
+{% end %}
+
 private alias Call = Test::MaskedAccess::Call
 
 # One way to run a call: through a backend, or straight to a kernel that `Auto`
@@ -52,8 +66,11 @@ private WAYS = Call.values.to_h do |call|
     Way.new(backend.to_s, 0, run)
   end
   {% if flag?(:x86_64) %}
-    # What AVX2 runs with SIMD_DISABLE_FEATURES=vpmaskmov.
+    # An AVX2 store runs one of these two, by the CPU and the switch.
     if call.store?
+      if SIMD::CPU.vpmaskmov?
+        ways << Way.new("vpmaskmovd", 8, ->(d : Words, s : Words, x : Places, m : Bytes, f : UInt32) { SIMD::X86::AVX2.masked_store(d, s, m) })
+      end
       ways << Way.new("cmov", 16, ->(d : Words, s : Words, x : Places, m : Bytes, f : UInt32) { SIMD::X86::AVX2.masked_store_cmov(d, s, m) })
     end
   {% end %}
@@ -467,9 +484,30 @@ describe "masked access" do
           load = SIMD::CPU.capture_dispatch { SIMD.masked_load(Words.new(n), words, mask: mask, backend: SIMD::Backend::AVX2) }
           store = SIMD::CPU.capture_dispatch { SIMD.masked_store(Words.new(n), words, mask: mask, backend: SIMD::Backend::AVX2) }
           load.map(&.ran).should eq([SIMD::CPU.vpmaskmov? ? "avx2" : "scalar"])
-          store.map(&.ran).should eq([SIMD::CPU.vpmaskmov? || n >= 16 ? "avx2" : "scalar"])
+          store.map(&.ran).should eq([SIMD::CPU.vpmaskmov_stores? || n >= 16 ? "avx2" : "scalar"])
         end
       end
+    end
+
+    it "stores without vpmaskmovd on AMD CPUs that have no AVX-512" do
+      avx2 = SIMD::CPU::Feature::AVX2 | SIMD::CPU::Feature::VPMASKMOV
+      avx512 = avx2 | SIMD::CPU::Feature::AVX512
+      stores = ->(features : SIMD::CPU::Feature, hardware : SIMD::CPU::Feature, amd : Bool) do
+        SIMD::CPU._masked_spec_vpmaskmov_stores(features, hardware, amd)
+      end
+      stores.call(avx2, avx2, false).should be_true
+      stores.call(avx2, avx2, true).should be_false
+      # Turning AVX-512 off does not make the CPU another one.
+      stores.call(avx2, avx512, true).should be_true
+      {true, false}.each do |amd|
+        stores.call(SIMD::CPU::Feature::AVX2, avx512, amd).should be_false
+        stores.call(SIMD::CPU::Feature::VPMASKMOV, avx512, amd).should be_false
+      end
+      {% if flag?(:linux) %}
+        vendor = File.read("/proc/cpuinfo").match!(/^vendor_id\s*:\s*(\S+)/m)[1]
+        SIMD::CPU._masked_spec_amd.should eq(vendor == "AuthenticAMD")
+      {% end %}
+      SIMD::CPU.vpmaskmov_stores?.should eq(stores.call(SIMD::CPU.features, SIMD::CPU.hardware_features, SIMD::CPU._masked_spec_amd))
     end
   {% end %}
 end

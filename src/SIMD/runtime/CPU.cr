@@ -175,6 +175,12 @@ module SIMD::CPU
               : "memory")
       (hi.to_u64 << 32) | lo.to_u64
     end
+
+    # Whether AMD made this CPU. Leaf 0 then spells "AuthenticAMD".
+    private def self.amd? : Bool
+      _, b, c, d = cpuid(0_u32, 0_u32)
+      b == 0x6874_7541_u32 && d == 0x6974_6E65_u32 && c == 0x444D_4163_u32
+    end
   {% end %}
 
   # L1 data cache size in bytes. On x86-64, read from CPUID's deterministic
@@ -188,10 +194,9 @@ module SIMD::CPU
   private def self.detect_l1d : Int32
     size = 0_i64
     {% if flag?(:x86_64) %}
-      max_leaf, vb, vc, vd = cpuid(0_u32, 0_u32)
-      amd = vb == 0x6874_7541_u32 && vd == 0x6974_6E65_u32 && vc == 0x444D_4163_u32
+      max_leaf, _, _, _ = cpuid(0_u32, 0_u32)
       leaf = 4_u32
-      if amd
+      if amd?
         max_ext, _, _, _ = cpuid(0x8000_0000_u32, 0_u32)
         leaf = max_ext >= 0x8000_001D_u32 ? 0x8000_001D_u32 : 0_u32
       elsif max_leaf < 4_u32
@@ -419,6 +424,10 @@ module SIMD::CPU
   FEATURES = apply_disabled(HARDWARE_FEATURES, ENV["SIMD_DISABLE_FEATURES"]?)
   # :nodoc:
   L1D_BYTES = detect_l1d
+  {% if flag?(:x86_64) %}
+    # :nodoc:
+    VPMASKMOV_STORES = vpmaskmov_stores?(FEATURES, HARDWARE_FEATURES, amd?)
+  {% end %}
 
   def self.l1d_bytes : Int32
     L1D_BYTES
@@ -499,9 +508,25 @@ module SIMD::CPU
   # Whether `masked_load` and `masked_store` may use `vpmaskmovd`. AMD's manual
   # lets a processor fault on an element that this instruction skips, if its page
   # is unreadable. Zen 3, 4 and 5 did not. SIMD_DISABLE_FEATURES=vpmaskmov turns it
-  # off, and AVX2 calls then use code without it.
+  # off, and AVX2 calls then use code without it. `masked_store` also goes without
+  # it on AMD CPUs that have no AVX-512.
   def self.vpmaskmov? : Bool
     FEATURES.vpmaskmov? && FEATURES.avx2?
+  end
+
+  # :nodoc: Whether `masked_store` may use `vpmaskmovd`. On Zen 3 a store of 1,000
+  # elements took 494 ns with it and 371 with `cmov`. On Zen 5 it took 37 and 243,
+  # so AMD CPUs that have AVX-512 keep it, even with AVX-512 turned off.
+  def self.vpmaskmov_stores? : Bool
+    {% if flag?(:x86_64) %}
+      VPMASKMOV_STORES
+    {% else %}
+      false
+    {% end %}
+  end
+
+  private def self.vpmaskmov_stores?(features : Feature, hardware : Feature, amd : Bool) : Bool
+    features.vpmaskmov? && features.avx2? && (!amd || hardware.avx512?)
   end
 
   # POPCNT is independent of AVX2. Do not infer it from backend eligibility.
