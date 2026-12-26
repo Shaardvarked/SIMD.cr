@@ -70,7 +70,7 @@ module SIMD::X86::AVX2
        5:
          leaq -128($3,$4), $2
          addq $3, $0
-         .p2align 6
+         .p2align 5
        1:
          vpcmpeqb ($0), %ymm1, %ymm8
          vpcmpeqb 32($0), %ymm1, %ymm9
