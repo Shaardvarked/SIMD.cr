@@ -191,8 +191,9 @@ Never by more than about a nanosecond:
   cores, and when the first byte of a long row differs, by about one cycle. SIMD.cr finds the
   exact byte.
 
-A few cases move across the 10% line from run to run: `find_byte` at 1,024 bytes, and a long
-row whose first byte differs.
+One case moves across the 10% line from run to run, a long row whose first byte differs. `find_byte`
+at 1,024 bytes did too, until its loop was aligned. The fast cores took 37 cycles when the loop began
+at a multiple of 8 bytes and 41 at other addresses, which is half of all builds.
 
 macOS cannot pin a program to a kind of core. Slower-core runs use background priority, and
 `CYCLES=1` leaves out samples that moved between the two.
@@ -200,42 +201,53 @@ macOS cannot pin a program to a kind of core. Slower-core runs use background pr
 ## On servers
 
 On 26 December 2026 the same comparison ran on GitHub's servers, and SIMD.cr was slower than C in
-many cases. The changes below followed, and the comparison ran six more times the same day. Which CPUs a
-run gets is up to GitHub, so some have no time from before. "After" is the latest run with that CPU.
-Zen 3, Granite Rapids and Ice Lake were not in the last run, so theirs lacks the last two changes to
-comparisons. A range is from several machines.
+many cases. The changes below followed, and the comparison ran eleven more times the same day. Which CPUs a
+run gets is up to GitHub, so some have no time from before. "After" is the mean over four positions of
+the code in memory, from the last run. Ice Lake and Neoverse V3 were not in it. Their numbers are from the
+two runs before the AVX2 `find_byte` put short inputs first, which changes nothing on Neoverse. A range is
+from several machines.
 
-| CPU | Cases slower than C, before | After | SIMD.cr's time, after / before |
+| CPU | Cases slower than C, before | After | Time after / before |
 | --- | ---: | ---: | ---: |
-| Zen 3 (EPYC 7763) | 69 to 70 of 148 | 22 | 0.79 |
-| Zen 4 (EPYC 9V74) | | 17 to 18 of 148 | |
-| Zen 5 (EPYC 9V45) | 55 of 148 | 7 to 8 | 0.72 |
-| Emerald Rapids (Xeon 8573C) | 84 of 148 | 10 | 0.71 |
-| Granite Rapids (Xeon 6973P, 6975P) | | 23 to 24 of 148 | |
-| Ice Lake (Xeon 8370C) | 91 of 148 | 29 | 0.71 |
-| Neoverse N2 | 48 to 49 of 135 | 18 | 0.98 |
-| Neoverse V3 | | 19 of 135 | |
+| Zen 3 (EPYC 7763) | 69 to 70 of 148 | 4 | 0.73 |
+| Zen 4 (EPYC 9V74) | | 16 to 19 of 148 | |
+| Zen 5 (EPYC 9V45) | 55 of 148 | 8 | 0.74 |
+| Emerald Rapids (Xeon 8573C) | 84 of 148 | 4 | 0.75 |
+| Granite Rapids (Xeon 6973P, 6975P) | | 18 of 148 | |
+| Ice Lake (Xeon 8370C) | 91 of 148 | 24 | 0.73 |
+| Neoverse N2 | 48 to 49 of 135 | 7 to 8 | 0.90 |
+| Neoverse V3 | | 12 to 14 of 135 | |
 
-The last column is the median over all cases. Some times in ns, C / before / after:
+The last column is the median over all cases. Each time was first divided by the C's in the same run,
+because two machines with the same CPU can differ in speed by a sixth. Some times in ns, C / before / after:
 
 | Case | Zen 3 | Zen 5 | Emerald Rapids | Neoverse N2 |
 | --- | ---: | ---: | ---: | ---: |
-| Set of 6, 15 bytes | 11.9 / 13.4 / 4.6 | 7.3 / 7.2 / 2.3 | 11.9 / 13.1 / 4.2 | 9.6 / 10.2 / 3.2 |
-| Set of 6, 16 bytes | 5.2 / 7.7 / 5.6 | 2.7 / 3.7 / 2.6 | 4.8 / 6.7 / 4.5 | 3.5 / 10.2 / 3.1 |
-| Set of 6, 1,024 bytes | 25.2 / 28.3 / 25.6 | 9.2 / 14.1 / 6.4 | 19.0 / 31.1 / 14.3 | 88.5 / 37.1 / 32.8 |
-| `find_byte`, 8,192 bytes | 70.7 / 72.6 / 48.2 | 42.2 / 33.8 / 20.5 | 70.8 / 65.4 / 49.5 | 181 / 178 / 178 |
-| First difference, 32 bytes | 3.5 / 7.4 / 4.6 | 2.4 / 3.7 / 1.9 | 4.8 / 5.9 / 3.0 | 2.4 / 1.8 / 1.9 |
+| `equal_bytes?`, 1 byte | 2.5 / 3.1 / 2.5 | 1.2 / 1.6 / 1.5 | 1.7 / 3.4 / 1.9 | 1.5 / 2.5 / 2.3 |
+| `equal_bytes?`, 15 bytes | 2.2 / 2.3 / 2.0 | 1.4 / 1.2 / 1.2 | 1.4 / 2.3 / 1.5 | 1.8 / 2.1 / 1.9 |
+| First difference, 32 bytes | 3.7 / 7.4 / 3.9 | 2.5 / 3.7 / 1.9 | 4.4 / 5.9 / 2.8 | 2.4 / 1.8 / 1.9 |
+| First difference, 3,200 bytes | 33.9 / 37.9 / 34.2 | 13.2 / 13.1 / 12.4 | 17.2 / 24.4 / 18.2 | 93.9 / 80.6 / 80.7 |
+| Set of 6, 15 bytes | 11.9 / 13.4 / 4.8 | 7.5 / 7.2 / 2.6 | 10.2 / 13.1 / 3.6 | 9.6 / 10.2 / 3.3 |
+| Set of 6, 16 bytes | 5.6 / 7.7 / 5.6 | 2.8 / 3.7 / 3.1 | 3.9 / 6.7 / 4.3 | 3.5 / 10.2 / 3.1 |
+| Set of 6, 1,024 bytes | 25.2 / 28.3 / 25.5 | 9.4 / 14.1 / 6.7 | 16.4 / 31.1 / 12.3 | 88.5 / 37.1 / 32.8 |
+| `find_byte`, 32 bytes | 4.6 / 6.8 / 4.5 | 2.5 / 3.3 / 2.4 | 3.1 / 6.5 / 3.8 | 3.7 / 3.3 / 3.2 |
+| `find_byte`, 8,192 bytes | 70.6 / 72.6 / 48.1 | 44.1 / 33.8 / 21.2 | 59.3 / 65.4 / 41.3 | 180 / 178 / 178 |
+
+"C" and "after" are from the last run and "before" is from the first. The Emerald Rapids machine of the last
+run was a sixth faster than the one of the first.
 
 **What is still slower:**
 
-- **Comparisons under 16 bytes** on Intel and Neoverse, by up to 1 ns, and by 1.3 for `equal_bytes?`
-  with mixed lengths and one byte changed on Emerald Rapids. That case took 2.4 ns before these changes
-  and 3.3 after them, on one machine each, and the cause is not known. Short comparisons are all but one
-  of the cases left on Neoverse and most of those on Emerald Rapids.
-- **Equal inputs of 256 and 320 bytes** on Zen 4 and Zen 5, by 0.3 to 1.4 ns.
-- **`find_byte` at 32 bytes** by 0.5 to 1.4 ns on Zen 4, Zen 5 and Emerald Rapids, and `find_byte` and sets
-  at 32 and 64 bytes by 0.5 to 0.7 on Granite Rapids.
-- **Sets on Zen 4**, by 0.5 ns at 16 bytes and by 1.4 to 1.8 per match in text.
+- **`find_byte` at 32 bytes** on Intel, by 0.6 ns on Emerald Rapids and 0.8 on Granite Rapids, and at 64
+  bytes on Granite Rapids by 0.6. Ice Lake was 1.4 behind at 32 bytes before the last change.
+- **Comparisons under 16 bytes** on Neoverse, by up to 0.8 ns, and on Granite Rapids and Ice Lake, by up to
+  0.6. Zen 4 and Zen 5 are 0.3 behind at 1 byte. For 1 byte Neoverse N2 runs about 40
+  instructions, and 28 for the C. Most of the rest are checks the C does not make: that the lengths are
+  equal, and that tracing is off.
+- **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.9 to 1.4 ns, of 320 on Ice Lake and Zen 5 by 0.5,
+  and of 256 on Granite Rapids by 0.9.
+- **Sets** at 64 bytes on Intel by 0.4 to 0.7 ns and on Zen 4 and Zen 5 by 0.3 to 0.5, at 16 bytes on Zen 4
+  by 0.7 to 0.8 and on Ice Lake by 0.6, and in text on Zen 3 and Zen 4 by 1.4 to 1.9 per match.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
   bytes and below on some CPUs. At 8 KiB SIMD.cr is ahead on Intel and Zen 5 and 5% behind on Zen 3.
 
@@ -270,12 +282,25 @@ Each cause belongs to some CPUs only, and so does each change:
   counter was read to prove it. With the direct call the extra time starts at 24 rows, and in the C at 16.
   On three machines, 4 rows of 16 bytes went from 3.2 to 1.7 ns a row, and the C takes 2.1. Ice Lake had
   the same extra time from 3 rows to 16, and the direct call removed it there too.
-- **Zen 3: the AVX2 comparison depended on where its loop landed.** In one build the loop began 8 bytes
-  before the end of a cache line. Each 128 bytes then took a cycle more, and 3,200 bytes 41 ns
-  instead of 34. The loop is now aligned to 32 bytes. That has not been timed on Zen 3. On Zen 4, Zen 5
-  and Emerald Rapids it changed the time at that size by under 2%.
+- **x86-64: short comparisons jumped around a call they never made.** LLVM had put the call of the full
+  dispatcher in the middle of the usual path. A 15-byte comparison took four jumps and a 1-byte one five.
+  `llvm.expect` hints moved the call away, and they take two and three. Under 16 bytes that saved 8 to 15%
+  on every CPU it was timed on, Neoverse included. LLVM ignores a hint inside an `&&`, so each hinted test
+  has an `if` of its own.
+- **Zen 3: the AVX2 comparison depended on where its loop landed.** The loop is 103 bytes, which is two
+  cache lines from the start of one and three from the middle. In half of all builds it began in the
+  middle, and 3,200 bytes took 41 ns instead of 34. It is now aligned to 64 bytes and takes 34 in all of
+  them. An alignment to 32 bytes, tried first, had not prevented that. The time on Zen 4, Zen 5, Emerald
+  Rapids and Granite Rapids changes by under 2%.
 - **x86-64: inputs under 16 bytes ran a byte loop.** `find_byte` and prepared sets now read 4 to 15
   bytes as one vector.
+- **x86-64: a 32-byte search jumped around inside the kernel.** The AVX2 `find_byte` had its loop first, and
+  32 bytes took four jumps to get past it, to the last block and out. Short inputs now come first and take
+  one jump, and inputs from 128 bytes jump to the loop. At 32 bytes that took 0.79 to 0.88 of the time on
+  five kinds of x86-64 CPU. A match in text takes 4% more on Zen 3. No other case on any of them took over
+  3% more, except 12 bytes on Emerald Rapids, where every version varied by 0.3 ns. Aligning the loop to 64 bytes
+  instead of 32 was tried with it. It moved the code after the kernel to its slower place in every build, and
+  12 bytes on Zen 4 always took 3.0 ns instead of 2.4 or 3.0.
 - **x86-64: long scans started wherever the input did.** At an address that is not a multiple of 32
   or 64, loads cross cache lines and count twice. The C library's `memchr` moves to such an address
   first. `find_byte` and the AVX-512 set search now do so from 512 bytes. At 8 KiB this and
@@ -290,7 +315,10 @@ Each cause belongs to some CPUs only, and so does each change:
 
 **A change that helps one CPU can slow another.** Moving the fallback of `find_byte` out of line
 saves instructions on x86-64. On Apple's cores it cost 3 cycles at 1 KiB, wherever the code was
-placed, so only x86-64 does it.
+placed, so only x86-64 does it. The hints on short comparisons also change the loop around longer ones.
+That saved Zen 3 about 4%, but 256 bytes on Granite Rapids went from 3.4 to about 5 ns, and 640 bytes
+sometimes from 5.1 to 6.7, with the same comparison code. The cause is not known. A hint on searches with
+a prepared set cost Granite Rapids up to 12% and saved the others 2% at most, so it was removed.
 
 **One test in place of three was slower.** Before a short comparison come tests for 16 bytes, a
 negative length and tracing. One comparison with a variable that stood for all three saved 2
@@ -319,6 +347,8 @@ ns on Emerald Rapids and from 2.0 to 1.9 on Zen 4, and stayed at 1.3 on Zen 5.
    pointers and a count took seven a step and one index for both took three, which was worth
    10% on Zen 3 and Zen 4. On AArch64 the two pointers were the better form.
    [Log](history/BENCHMARKS.md#scatter-on-x86-64-and-arm-servers)
+10. Time a change with the code at several addresses, in steps of 4 bytes on Arm and 16 on x86-64.
+    `find_byte` seemed to lose 10% twice, in builds where its own code had not changed.
 
 ## Run it again
 

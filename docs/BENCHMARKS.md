@@ -108,9 +108,10 @@ prepared-set searches against C with NEON on AArch64, and with SSE, AVX2 or AVX-
 There it also times `find_byte` against the C library's `memchr`. A case counts as slower when
 SIMD.cr takes over 10% and 0.2 ns longer.
 
-On GitHub's servers on 26 December 2026, 7 to 29 of the 148 cases counted on six x86-64 CPUs,
-and 18 and 19 of 135 on Neoverse N2 and V3. Earlier that day it was 55 to 91, and 48 to 49 on N2.
-On Neoverse and Emerald Rapids most of what is left is comparisons under 16 bytes.
+On GitHub's servers on 26 December 2026, 4 to 24 of the 148 cases counted on six x86-64 CPUs,
+and 7 to 8 and 12 to 14 of 135 on Neoverse N2 and V3. Earlier that day it was 55 to 91, and 48 to 49 on N2.
+On Neoverse most of what is left is comparisons under 16 bytes. On x86-64 the widest
+gaps are matches in text on Zen 3 and Zen 4, and equal inputs of 320 bytes on Zen 4.
 [The times, causes and changes](WHY-IT-MATCHES-C.md#on-servers)
 
 On an M5 Pro none of the 117 cases from 16 bytes up, or in a set or byte search, counts on its

@@ -353,14 +353,20 @@ def rows(blocks : Int32, count : Int32, &differs : Int32 -> Int32?) : Rows
   Rows.new(a.to_unsafe, b.to_unsafe, bytes, count)
 end
 
-# Only on this bench branch. `first_mismatch` is slow on Zen 5 with the 4 rows a
-# pass used below and not with 64. If the CPU mispredicts the end of each pass, the
+# Only on this bench branch. `first_mismatch` is slow on Granite Rapids at 256 bytes with
+# the 4 rows a pass used below. If the CPU mispredicts the end of each pass, the
 # extra time per call falls as the rows grow. If running C in between matters,
 # "mixed" differs from "alone". Medians of 41 samples, in ns per call.
+# `rows BLOCKS ROWS` only runs one case of `first_mismatch`, for the branch counter.
+if ARGV[0]? == "rows" && ARGV.size == 3
+  set = rows(ARGV[1].to_i, ARGV[2].to_i) { nil }
+  first_simd(set, 40_000_000 // set.count)
+  exit
+end
 if ARGV[0]? == "rows"
   counts = {1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 32, 64}
   puts "%-20s%s" % {"rows per pass", counts.map { |count| "%6d" % count }.join}
-  {1, 4, 20}.each do |blocks|
+  {8, 16, 40}.each do |blocks|
     sets = counts.map { |count| rows(blocks, count) { nil } }
     loops = {
       "C first"     => ->(set : Rows, n : Int32) { first_c(set, n) },

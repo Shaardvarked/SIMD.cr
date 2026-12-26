@@ -21,6 +21,19 @@ build() { # version tree offset
 }
 export -f build
 for offset in "$@"; do for tree in $trees; do echo "${tree%%=*} ${tree#*=} $offset"; done; done | xargs -P 4 -L 1 bash -c 'build "$@"' _
+# Only the rows per pass, with ROWS=1.
+if [[ -n "${ROWS:-}" ]]; then
+  cc -O2 -o "$out/counter" tools/branch-counter.c && "$out/counter" true
+  for ((round = 1; round <= rounds; round++)); do
+    for offset in "$@"; do for version in "${names[@]}"; do
+      "$out/$version-$offset/run" rows | sed "s/^/$version-$offset /"
+    done; done
+  done
+  for offset in "$@"; do for version in "${names[@]}"; do for count in 1 4 64; do
+    echo "count $version-$offset 16 blocks, $count rows: $("$out/counter" "$out/$version-$offset/run" rows 16 $count)"
+  done; done; done
+  exit
+fi
 for ((round = 1; round <= rounds; round++)); do
   for offset in "$@"; do
     for version in "${names[@]}"; do "$out/$version-$offset/run" > "$out/$version-$offset/$round"; done
