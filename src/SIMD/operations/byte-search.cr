@@ -124,7 +124,7 @@ module SIMD
         end
         {% if flag?(:x86_64) %}
           if LLVM.expect_i1(left.size >= 16, true)
-            return X86::AVX2.first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
+            return X86::AVX2.first_mismatch(left, right) if left.size <= CPU.direct_avx2_max
             return first_mismatch_over_avx2(left, right)
           end
         {% end %}
@@ -227,7 +227,7 @@ module SIMD
         end
         {% if flag?(:x86_64) %}
           if LLVM.expect_i1(left.size >= 16, true)
-            return X86::AVX2.first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
+            return X86::AVX2.first_mismatch(left, right).nil? if left.size <= CPU.direct_avx2_max
             return first_mismatch_over_avx2(left, right).nil?
           end
         {% elsif !flag?(:aarch64) %}
