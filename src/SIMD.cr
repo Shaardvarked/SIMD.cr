@@ -201,7 +201,8 @@ module SIMD
       return ARM::NEON.find_byte(input, needle) if backend.auto? && input.size >= FIND_BYTE_MIN && CPU.untraced_neon?
     {% elsif flag?(:x86_64) %}
       if backend.auto? && input.size > 0
-        if input.size <= CPU.direct_avx2_max
+        # The hint saves the usual path a taken branch around the other calls.
+        if LLVM.expect_i1(input.size <= CPU.direct_avx2_max, true)
           # The AVX2 kernel would hand these over to SSE2.
           return X86::SSE2.find_byte(input, needle) if input.size < 32
           return X86::AVX2.find_byte(input, needle)

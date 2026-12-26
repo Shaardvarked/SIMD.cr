@@ -182,6 +182,10 @@ module SIMD::ARM::NEON
   # left; 32 or fewer go through label 1. Vectors that overlap only read again
   # what held no match. Label 9 finds the vector with the match in a step.
   #
+  # The padding before label 5 is never run. It puts label 6, five instructions
+  # on, at a multiple of 8 bytes. At other addresses, which is half of all
+  # builds, Apple's fast cores took 41 cycles for 1 KiB in `find_byte`, not 37.
+  #
   # The layout follows from counting instructions: Apple's slower cores run
   # these loops at about six per cycle whatever they are, so a search of 16 to
   # 64 bytes costs what its bookkeeping costs (docs/WHY-IT-MATCHES-C.md).
@@ -211,6 +215,8 @@ module SIMD::ARM::NEON
          b.hs 4f
          mov $0, $6
          b 1b
+         .p2align 3
+         nop
          5:
          mov $2, $5
          subs $4, $6, #48

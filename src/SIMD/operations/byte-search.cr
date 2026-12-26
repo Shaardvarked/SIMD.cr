@@ -105,21 +105,30 @@ module SIMD
 
   # Requires equal-length slices. Does not mutate either input.
   def self.first_mismatch(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Int32?
+    # Without this, a caller's loop loads both slices' read-only flags for the calls below.
+    left, right = Slice.new(left.to_unsafe, left.size), Slice.new(right.to_unsafe, right.size)
     # `Auto`'s usual choices, tested first. A negative size goes on to be rejected.
-    if backend.auto? && left.size == right.size
-      {% if flag?(:aarch64) %}
-        return ARM::NEON.first_mismatch(left, right) if left.size >= 16 && CPU.untraced_neon?
-      {% end %}
-      # The limit is a constant, so that LLVM can move this test out of a loop over
-      # inputs of one length. One test with a variable that also stood for tracing
-      # stayed in the loop, and 16 bytes took up to 1 ns more.
-      return Scalar.short_first_mismatch(left, right) if left.size.to_u32! < 16 && !CPU.trace?
-      {% if flag?(:x86_64) %}
-        if left.size >= 16
-          return X86::AVX2.first_mismatch(left, right) if left.size <= CPU.direct_avx2_max
-          return first_mismatch_over_avx2(left, right)
+    # The hints keep the dispatcher's call out of the usual path, where it cost short
+    # inputs two more taken branches on x86-64. LLVM loses a hint inside an `&&`, so
+    # each one has an `if` of its own.
+    if backend.auto?
+      if LLVM.expect_i1(left.size == right.size, true)
+        {% if flag?(:aarch64) %}
+          return ARM::NEON.first_mismatch(left, right) if left.size >= 16 && CPU.untraced_neon?
+        {% end %}
+        # The limit is a constant, so that LLVM can move this test out of a loop over
+        # inputs of one length. One test with a variable that also stood for tracing
+        # stayed in the loop, and 16 bytes took up to 1 ns more.
+        if left.size.to_u32! < 16
+          return Scalar.short_first_mismatch(left, right) unless LLVM.expect_i1(CPU.trace?, false)
         end
-      {% end %}
+        {% if flag?(:x86_64) %}
+          if LLVM.expect_i1(left.size >= 16, true)
+            return X86::AVX2.first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
+            return first_mismatch_over_avx2(left, right)
+          end
+        {% end %}
+      end
     end
     dispatch_first_mismatch(left, right, backend)
   end
@@ -207,19 +216,24 @@ module SIMD
   # Validate explicit ISA selections even for unequal lengths.
   def self.equal_bytes?(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Bool
     # As `first_mismatch`, without working out where the difference is.
-    if backend.auto? && left.size == right.size
-      {% if flag?(:aarch64) %}
-        return ARM::NEON.equal_bytes?(left, right) if left.size >= 16 && CPU.untraced_neon?
-      {% end %}
-      return Scalar.short_equal_bytes?(left, right) if left.size.to_u32! < 16 && !CPU.trace?
-      {% if flag?(:x86_64) %}
-        if left.size >= 16
-          return X86::AVX2.first_mismatch(left, right).nil? if left.size <= CPU.direct_avx2_max
-          return first_mismatch_over_avx2(left, right).nil?
+    left, right = Slice.new(left.to_unsafe, left.size), Slice.new(right.to_unsafe, right.size)
+    if backend.auto?
+      if LLVM.expect_i1(left.size == right.size, true)
+        {% if flag?(:aarch64) %}
+          return ARM::NEON.equal_bytes?(left, right) if left.size >= 16 && CPU.untraced_neon?
+        {% end %}
+        if left.size.to_u32! < 16
+          return Scalar.short_equal_bytes?(left, right) unless LLVM.expect_i1(CPU.trace?, false)
         end
-      {% elsif !flag?(:aarch64) %}
-        return dispatch_first_mismatch(left, right, backend).nil? if left.size >= 16
-      {% end %}
+        {% if flag?(:x86_64) %}
+          if LLVM.expect_i1(left.size >= 16, true)
+            return X86::AVX2.first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
+            return first_mismatch_over_avx2(left, right).nil?
+          end
+        {% elsif !flag?(:aarch64) %}
+          return dispatch_first_mismatch(left, right, backend).nil? if left.size >= 16
+        {% end %}
+      end
     end
     dispatch_equal_bytes?(left, right, backend)
   end

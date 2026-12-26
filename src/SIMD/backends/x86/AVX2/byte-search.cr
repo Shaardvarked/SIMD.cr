@@ -884,14 +884,14 @@ module SIMD::X86::AVX2
     offset = 0_u64
     bits = 0_u64
     tmp = 0_u64
-    # Aligned, as Zen 3 took a cycle more per 128 bytes when the loop began 8 bytes
-    # before the end of a cache line.
+    # The loop is 103 bytes, so from the start of a cache line it fills two and from
+    # the middle of one it reaches a third. Zen 3 took 34 ns and 41 ns for 3,200 bytes.
     asm("vpxor %ymm7, %ymm7, %ymm7
          xorq $0, $0
          cmpq $$128, $4
          jb 2f
          leaq -128($4), $2
-         .p2align 5
+         .p2align 6
        1:
          vmovdqu ($3,$0), %ymm8
          vmovdqu ($5,$0), %ymm12
