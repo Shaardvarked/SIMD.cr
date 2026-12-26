@@ -1,10 +1,14 @@
-# NEON candidates for the masked calls. Each needs 8 lanes or more. The last
-# block overlaps the one before it, and its mask bits come in `tail`.
+# NEON candidates for the masked calls. The `_flags` kernels need 16 lanes or
+# more, the others 8. The last block overlaps the one before it, and its mask
+# bits come in `tail`.
 #
-# The `_address` kernels never touch an inactive element. They pick the offset
+# Only the `_select` kernels touch an inactive element. The others pick the place
 # of the element or of a local variable with `csel`, so nothing branches on the
 # mask. In the indexed ones the local sits at the same distance from a 4-byte
 # boundary as the slice, so that one scaled offset reaches both.
+#
+# `_flags` puts four mask bits in the condition flags with one `msr`: lane 0 in
+# V, 1 in C, 2 in Z and 3 in N. `_offset` tests one bit for each lane.
 module Kernels
   # `mask` bits for `width` lanes from lane `first`. Reads only bytes that hold
   # one of them.
@@ -156,46 +160,6 @@ module Kernels
             : "v0", "v2", "v3", "v4", "v5", "v16", "v17", "v18", "cc", "memory" : "volatile")
   end
 
-  # The address of the element or of `aside`, five instructions a lane.
-  @[AlwaysInline]
-  def self.load_address(to : UInt32*, from : UInt32*, mask : UInt8*, n : Int64, fill : UInt32) : Nil
-    tail = bits(mask, n &- 8, 8_i64)
-    left = n &- 8
-    kept = fill
-    aside = pointerof(kept)
-    {% begin %}
-      asm("cbz $3, 2f
-           1:
-           {% for last in [false, true] %}
-             {% if last %}
-               2:
-               add $0, $0, $3, lsl #2
-               add $1, $1, $3, lsl #2
-               mov w8, ${4:w}
-             {% else %}
-               ldrb w8, [$2]
-             {% end %}
-             {% for k in 0...8 %}
-               add x9, $1, {{4 * k}}
-               tst w8, {{1 << k}}
-               csel x9, x9, $5, ne
-               ldr w10, [x9]
-               str w10, [$0, {{4 * k}}]
-             {% end %}
-             {% unless last %}
-               add $2, $2, #1
-               add $0, $0, #32
-               add $1, $1, #32
-               subs $3, $3, #8
-               b.hi 1b
-             {% end %}
-           {% end %}"
-              : "=&r"(to), "=&r"(from), "=&r"(mask), "=&r"(left)
-              : "r"(tail), "r"(aside), "0"(to), "1"(from), "2"(mask), "3"(left)
-              : "x8", "x9", "x10", "cc", "memory" : "volatile")
-    {% end %}
-  end
-
   # The offset of the element or of `aside` from `from`. Seven registers hold
   # the offsets 4 to 28.
   @[AlwaysInline]
@@ -244,45 +208,6 @@ module Kernels
               : "=&r"(to), "=&r"(from), "=&r"(mask), "=&r"(left)
               : "r"(tail), "r"(aside), "0"(to), "1"(from), "2"(mask), "3"(left)
               : "x6", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "cc", "memory" : "volatile")
-    {% end %}
-  end
-
-  @[AlwaysInline]
-  def self.store_address(to : UInt32*, from : UInt32*, mask : UInt8*, n : Int64) : Nil
-    tail = bits(mask, n &- 8, 8_i64)
-    left = n &- 8
-    spare = 0_u32
-    aside = pointerof(spare)
-    {% begin %}
-      asm("cbz $3, 2f
-           1:
-           {% for last in [false, true] %}
-             {% if last %}
-               2:
-               add $0, $0, $3, lsl #2
-               add $1, $1, $3, lsl #2
-               mov w8, ${4:w}
-             {% else %}
-               ldrb w8, [$2]
-             {% end %}
-             {% for k in 0...8 %}
-               add x9, $0, {{4 * k}}
-               ldr w10, [$1, {{4 * k}}]
-               tst w8, {{1 << k}}
-               csel x9, x9, $5, ne
-               str w10, [x9]
-             {% end %}
-             {% unless last %}
-               add $2, $2, #1
-               add $0, $0, #32
-               add $1, $1, #32
-               subs $3, $3, #8
-               b.hi 1b
-             {% end %}
-           {% end %}"
-              : "=&r"(to), "=&r"(from), "=&r"(mask), "=&r"(left)
-              : "r"(tail), "r"(aside), "0"(to), "1"(from), "2"(mask), "3"(left)
-              : "x8", "x9", "x10", "cc", "memory" : "volatile")
     {% end %}
   end
 
@@ -495,4 +420,84 @@ module Kernels
               : "x8", "x9", "x10", "x16", "x17", "cc", "memory" : "volatile")
     {% end %}
   end
+
+  # The four `_flags` kernels. `other` is the local variable: 16 of them, one
+  # for each lane of a block, in load and store, and an offset in elements from
+  # `base` in gather and scatter.
+  {% for op in %w(load store gather scatter) %}
+    {% indexed = op == "gather" || op == "scatter" %}
+    {% reads = op == "load" || op == "gather" %}
+    @[AlwaysInline]
+    def self.{{op.id}}_flags(to : UInt32*, from : UInt32*, idx : Int32*, mask : UInt8*, n : Int64, fill : UInt32) : Nil
+      tail = bits(mask, n &- 16, 16_i64)
+      left = n &- 16
+      {% if indexed %}
+        base = {{(reads ? "from" : "to").id}}
+        room = uninitialized UInt8[8]
+        aside = beside(room.to_unsafe, base)
+        {% if reads %}
+          SIMD::Unaligned.store(aside, UInt32, fill)
+        {% end %}
+        other = (aside.address &- base.address).to_i64! >> 2
+        # The cursors: indices with results, or with values.
+        {{(reads ? "from" : "to").id}} = idx.as(UInt32*)
+      {% else %}
+        aside = uninitialized UInt32[16]
+        base = other = aside.to_unsafe
+        {% if reads %}
+          # For `StaticArray.new(fill)` LLVM can call `memset_pattern16` on
+          # macOS and copy the result, which costs 5 to 10 cycles.
+          asm("dup v0.4s, ${1:w}
+               stp q0, q0, [$0]
+               stp q0, q0, [$0, #32]" :: "r"(other), "r"(fill) : "v0", "memory" : "volatile")
+        {% end %}
+      {% end %}
+      asm("cbz $3, 2f
+           1:
+           {% for last in [false, true] %}
+             {% if last %}
+               2:
+               add $0, $0, $3, lsl #2
+               add $1, $1, $3, lsl #2
+               mov w8, ${4:w}
+             {% else %}
+               ldrh w8, [$2]
+             {% end %}
+             {% for four in [0, 4, 8, 12] %}
+               {% if indexed %}
+                 ldp w10, w11, [{{(reads ? "$1" : "$0").id}}, {{4 * four}}]
+                 ldp w12, w13, [{{(reads ? "$1" : "$0").id}}, {{4 * four + 8}}]
+               {% end %}
+               lsl w9, w8, {{28 - four}}
+               msr nzcv, x9
+               {% for flag, j in %w(vs cs eq mi) %}
+                 csel x{{10 + j}}, {{(indexed ? "x#{10 + j}" : reads ? "$1" : "$0").id}}, $5, {{flag.id}}
+               {% end %}
+               {% if reads %}
+                 {% for j in 0...4 %}
+                   ldr w{{10 + j}}, [{{(indexed ? "$6, x#{10 + j}, lsl #2" : "x#{10 + j}, #{4 * (four + j)}").id}}]
+                 {% end %}
+                 stp w10, w11, [$0, {{4 * four}}]
+                 stp w12, w13, [$0, {{4 * four + 8}}]
+               {% else %}
+                 ldp w14, w15, [$1, {{4 * four}}]
+                 ldp w16, w17, [$1, {{4 * four + 8}}]
+                 {% for j in 0...4 %}
+                   str w{{14 + j}}, [{{(indexed ? "$6, x#{10 + j}, lsl #2" : "x#{10 + j}, #{4 * (four + j)}").id}}]
+                 {% end %}
+               {% end %}
+             {% end %}
+             {% unless last %}
+               add $2, $2, #2
+               add $0, $0, #64
+               add $1, $1, #64
+               subs $3, $3, #16
+               b.hi 1b
+             {% end %}
+           {% end %}"
+              : "=&r"(to), "=&r"(from), "=&r"(mask), "=&r"(left)
+              : "r"(tail), "r"(other), "r"(base), "0"(to), "1"(from), "2"(mask), "3"(left)
+              : "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "cc", "memory" : "volatile")
+    end
+  {% end %}
 end

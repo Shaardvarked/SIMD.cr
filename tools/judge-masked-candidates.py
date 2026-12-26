@@ -20,8 +20,20 @@ for path in sys.argv[1:]:
         for line in lines:
             call, elements, count, kind, side, core, value = line.rstrip("\n").split("\t")
             runs[call, int(elements), int(count), kind, side, core].append(float(value))
+cores = [core for core in ("fast", "slower", "any") if any(key[5] == core for key in runs)]
+if cores not in (["fast", "slower"], ["any"]):
+    sys.exit(f"INCOMPLETE: runs on {cores}, not on both kinds of core or on one server")
+for call in ("load", "store", "gather", "scatter"):
+    for side in {key[4] for key in runs if key[0] == call}:
+        for core in cores:
+            for n, kind in JUDGED:
+                found = runs.get((call, 1024, n, kind, side, core), [])
+                if len(found) != 5 or not all(0 < one < float("inf") for one in found):
+                    sys.exit(f"INCOMPLETE: {call}, {side}, {n}, {kind}, {core}: {len(found)} runs, not 5")
+    for group in ("neon", "plain", "c ", "existing", "usual"):
+        if not any(key[0] == call and key[4].startswith(group) for key in runs):
+            sys.exit(f"INCOMPLETE: no {group.strip()} version of {call}")
 value = {key: statistics.median(values) for key, values in runs.items()}
-cores = [core for core in ("fast", "slower", "any") if any(key[5] == core for key in value)]
 least = 0.2 if cores == ["any"] else 0.8  # ns, or cycles on a Mac
 
 
