@@ -468,7 +468,10 @@ module Kernels
                  ldp w10, w11, [{{(reads ? "$1" : "$0").id}}, {{4 * four}}]
                  ldp w12, w13, [{{(reads ? "$1" : "$0").id}}, {{4 * four + 8}}]
                {% end %}
-               lsl w9, w8, {{28 - four}}
+               lsl w9, w8, #28
+               {% unless four == 12 %}
+                 lsr w8, w8, #4
+               {% end %}
                msr nzcv, x9
                {% for flag, j in %w(vs cs eq mi) %}
                  csel x{{10 + j}}, {{(indexed ? "x#{10 + j}" : reads ? "$1" : "$0").id}}, $5, {{flag.id}}

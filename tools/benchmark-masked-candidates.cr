@@ -60,12 +60,13 @@ module Plain
     yield n &- 8, Kernels.bits(mask, n &- 8, 8_i64) if i != n
   end
 
-  # Yields each active lane.
+  # Yields each active lane, or each inactive one if `flip` is 0xff.
   @[AlwaysInline]
-  def self.active(mask : UInt8*, n : Int64, & : Int64 ->) : Nil
+  def self.active(mask : UInt8*, n : Int64, flip = 0_u8, & : Int64 ->) : Nil
     i = 0_i64
     while i < n
-      left = mask[i >> 3]
+      left = mask[i >> 3] ^ flip
+      left &= (1_u8 << (n &- i)) &- 1 if n &- i < 8
       while left != 0
         yield i &+ left.trailing_zeros_count
         left &= left &- 1
@@ -229,8 +230,9 @@ module Sides
     Plain.each(m, n) { |i, on| Plain.put(d + i, on ? Plain.get(s + i) : fill) }
   end
   side("load", "plain bits") do
-    n.times { |i| Plain.put(d + i, fill) }
+    # Copies before it fills, because `dst` may be `src`.
     Plain.active(m, n) { |i| Plain.put(d + i, Plain.get(s + i)) }
+    Plain.active(m, n, 0xff_u8) { |i| Plain.put(d + i, fill) }
   end
   side("load", "plain one*") do
     Plain.each(m, n) do |i, on|
@@ -585,7 +587,7 @@ def check_alias(random : Random) : Nil
       both = Dst.new((Bytes.new(n * 4 + 16).to_unsafe + odd).as(UInt32*), n)
       mask = mask_of(n) { random.rand(2) == 0 }
       Sides::ALL.each do |side|
-        next unless side.call == "load" && (side.name.starts_with?("neon") || side.name == "plain short")
+        next if side.call != "load" || side.name.starts_with?("c ")
         n.times { |i| Plain.put(both.to_unsafe + i, 100_u32 + i) }
         side.run.call(both, both, Idx.empty, mask)
         n.times { |i| abort label(side, "WRONG onto itself at n=#{n}") unless Plain.get(both.to_unsafe + i) == (ON.call(mask, i) ? 100_u32 + i : Sides.fill) }
