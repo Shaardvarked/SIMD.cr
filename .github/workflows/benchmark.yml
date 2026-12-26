@@ -46,10 +46,17 @@ jobs:
           lscpu | grep -E 'Model name|L1d|L2|L3|^CPU\(s\)' | sed 's/^/CPU /'
           echo "CPU $(cc --version | head -1); $(crystal --version | tr '\n' ' ')"
           crystal eval 'require "./src/SIMD/core"; puts "CPU features: #{SIMD::CPU.features}"'
+      # Some of these machines have AVX-512, so this also checks its kernels.
+      - name: Check
+        run: |
+          crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
+            spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
+            spec/explicit-tier_spec.cr
       # Each line starts with the C's method level and the features turned off.
       # Without AVX-512 the second x86-64 round repeats the first, which shows
       # how much the times move by themselves.
       - name: Time
+        if: ${{ !cancelled() }}
         run: |
           if [ "$(uname -m)" = x86_64 ]; then levels='0 2'; off='none avx512'; else levels='0 2 5'; off=none; fi
           for level in $levels; do
