@@ -80,19 +80,13 @@ module SIMD
 
   # :nodoc: The input length from which `Auto` runs the AVX-512 byte scans
   # (`X86::AVX512`) with AVX-512, AVX2, BMI2 and POPCNT enabled, except
-  # `find_byte` and `first_mismatch`, which use `AVX512_SEARCH_MIN`.
+  # `find_byte` and `first_mismatch`, which use `CPU::AVX512_SEARCH_MIN`.
   # last_mismatch follows the same policy. The forward scans and count
   # measured faster from 512 bytes than the AVX2 kernels, or within
   # 7%, on every CI runner with AVX-512 (Xeon
   # 6975P-C and 8370C, Zen 4, Zen 5); from 256 to 511 one Zen 4 run measured
   # up to 1.20 (docs/history/BENCHMARKS.md).
   AVX512_SCAN_MIN = 512
-
-  # :nodoc: As above, for `find_byte`, `first_mismatch` and `equal_bytes?`. From 256
-  # to 511 bytes they take 0.87 to 0.93 of the AVX2 time on Intel CPUs. On Zen 4, which
-  # splits each 512-bit instruction in two, comparisons take 0.73 to 0.99 and `find_byte`
-  # 0.93 to 1.01 (docs/WHY-IT-MATCHES-C.md).
-  AVX512_SEARCH_MIN = 256
 
   # :nodoc: The input length in bytes from which `Auto` runs the AVX-512
   # elementwise kernels (`X86::AVX512`, src/SIMD/backends/x86/AVX-512/numeric.cr)
@@ -231,8 +225,8 @@ module SIMD
         return X86::SSE2.find_byte(input, needle)
       end
     {% end %}
-    trace_resolve_wide("SIMD.find_byte", input.size, backend, FIND_BYTE_MIN, AVX512_SEARCH_MIN) if CPU.trace?
-    selected = CPU.resolve_wide(backend, input.size, FIND_BYTE_MIN, AVX512_SEARCH_MIN)
+    trace_resolve_wide("SIMD.find_byte", input.size, backend, FIND_BYTE_MIN, CPU::AVX512_SEARCH_MIN) if CPU.trace?
+    selected = CPU.resolve_wide(backend, input.size, FIND_BYTE_MIN, CPU::AVX512_SEARCH_MIN)
     case selected
     when .scalar? then Scalar.find_byte(input, needle)
     when .sse2?

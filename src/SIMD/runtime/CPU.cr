@@ -464,6 +464,12 @@ module SIMD::CPU
     FEATURES & AVX512_SCAN_FEATURES == AVX512_SCAN_FEATURES
   end
 
+  # :nodoc: The bytes from which `Auto` runs the AVX-512 `find_byte` and
+  # `first_mismatch`. From 256 to 511 they take 0.87 to 0.93 of the AVX2 time on Intel
+  # CPUs. On Zen 4, which splits each 512-bit instruction in two, comparisons take 0.73
+  # to 0.99 and `find_byte` 0.93 to 1.01 (docs/WHY-IT-MATCHES-C.md).
+  AVX512_SEARCH_MIN = 256
+
   # :nodoc: What the AVX-512 byte-set search needs: VBMI for `vpermb`, and BMI2.
   def self.avx512_sets? : Bool
     avx512_scans? && FEATURES.avx512_vbmi?

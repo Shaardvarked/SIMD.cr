@@ -63,5 +63,5 @@ jobs:
       - name: Compare versions
         if: ${{ !cancelled() && runner.arch == 'X64' }}
         run: |
-          git worktree add -q "$RUNNER_TEMP/before" 0a7e997d1
+          git worktree add -q "$RUNNER_TEMP/before" 70c3b7591
           tools/time-offsets.sh 7 "now=$RUNNER_TEMP/before low=." 0 16 32 48 | sed 's/^/OFF /'

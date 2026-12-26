@@ -1449,9 +1449,9 @@ end
 private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
   bytes = byte_search_rungs(16)
   scans = byte_search_rungs(16, avx512: SIMD::AVX512_SCAN_MIN)
-  first_mismatch = byte_search_rungs(16, avx512: SIMD::AVX512_SEARCH_MIN)
+  first_mismatch = byte_search_rungs(16, avx512: SIMD::CPU::AVX512_SEARCH_MIN)
   # NEON's and SSE2's kernels also cover inputs under 16 bytes.
-  find_byte = byte_search_rungs({{ flag?(:aarch64) ? 1 : 16 }}, avx512: SIMD::AVX512_SEARCH_MIN).map do |rung|
+  find_byte = byte_search_rungs({{ flag?(:aarch64) ? 1 : 16 }}, avx512: SIMD::CPU::AVX512_SEARCH_MIN).map do |rung|
     rung.suffix == "sse2" ? rung.copy_with(auto_min: 1) : rung
   end
   ssse3 = {"ssse3", -> { SIMD::CPU.ssse3? }}

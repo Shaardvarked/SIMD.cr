@@ -210,7 +210,7 @@ describe SIMD::Byte::Set do
       vbmi = SIMD::CPU.avx512_scans? && SIMD::CPU.features.avx512_vbmi?
       limits = vbmi ? {128, 128, 63, 63} : {256, 256, 512, nil}
       # `find_byte` has its own AVX-512 limit, so it can use that without VBMI.
-      find_byte = SIMD::CPU.avx512_scans? && limits[0] + 1 >= SIMD::AVX512_SEARCH_MIN ? "avx512" : "avx2"
+      find_byte = SIMD::CPU.avx512_scans? && limits[0] + 1 >= SIMD::CPU::AVX512_SEARCH_MIN ? "avx512" : "avx2"
       above = {
         {"SIMD.find_byte", find_byte},
         {"SIMD.find_any2", "avx2"},

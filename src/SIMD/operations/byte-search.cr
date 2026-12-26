@@ -151,8 +151,8 @@ module SIMD
     # Length and backend checks here, as before; the selection follows the trace.
     CPU.resolve(backend, left.size, 16)
     raise ArgumentError.new("length mismatch") unless left.size == right.size
-    trace_resolve_wide("SIMD.first_mismatch", left.size, backend, 16, AVX512_SEARCH_MIN) if CPU.trace?
-    selected = CPU.resolve_wide(backend, left.size, 16, AVX512_SEARCH_MIN)
+    trace_resolve_wide("SIMD.first_mismatch", left.size, backend, 16, CPU::AVX512_SEARCH_MIN) if CPU.trace?
+    selected = CPU.resolve_wide(backend, left.size, 16, CPU::AVX512_SEARCH_MIN)
     case selected
     when .sse2?
       {% if flag?(:x86_64) %}
