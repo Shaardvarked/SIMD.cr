@@ -216,6 +216,9 @@ overlapping vector, a masked access or scalar code.
 restores. Prefer fixed offsets and one pointer update per block over post-indexed loads, which were slower on
 some cores.
 
+Leave out `.p2align` on Windows, with `{% unless flag?(:win32) %}`. LLVM has to know a function's length there and stops
+with "Failed to evaluate function length in SEH unwind info". Windows on x64 has no such limit.
+
 A search for the first match uses the `first_match` macro in `src/SIMD/backends/ARM/NEON.cr`, which needs only the
 instructions that classify a byte. Return its position through `found`, or LLVM adds about ten instructions to every
 search that finds nothing.

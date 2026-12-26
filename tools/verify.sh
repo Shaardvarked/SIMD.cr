@@ -20,6 +20,10 @@ python3 -I tools/elementwise/check-adjacent.py
 if [ "$(uname -m)" = arm64 ]; then
   python3 -I tools/elementwise/check-code-generation.py --arch x86_64
   python3 -I tools/elementwise/check-adjacent.py --arch x86_64
+  # LLVM rejects some assembly only for Windows on Arm, such as an alignment.
+  windows=$(mktemp -d)
+  crystal build --cross-compile --target aarch64-pc-windows-msvc examples/smoke.cr -o "$windows/smoke" >/dev/null
+  rm -rf "$windows"
 fi
 if [ -f "$root/tools/verify-spec-inventory.sh" ]; then
   bash "$root/tools/verify-spec-inventory.sh"
