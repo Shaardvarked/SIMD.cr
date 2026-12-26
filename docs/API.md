@@ -281,15 +281,15 @@ The nibble tables are used up to these lengths, where another search becomes fas
 
 | Needles | NEON | NEON with SVE2 | AVX2 | AVX2 with AVX-512 VBMI |
 | --- | --- | --- | --- | --- |
-| 1, 2 | 128 | 128 | 128 | 128 |
-| 3 | No limit | 159 | 128 | 127 |
+| 1, 2 | 128 | 128 | 256 | 128 |
+| 3 | No limit | 159 | 512 | 127 |
 | 4 | No limit | 159 | No limit | 127 |
 | 5–16 | No limit | 159, or none if the tables are not exact | No limit | 127 |
 | 17–255 | No limit | No limit | No limit | 127 |
 
 A `Set` is immutable. It holds the distinct bytes as a 256-bit bitmap, plus two 16-byte nibble tables. The nibble kernels need no second check when the tables are exact: for a raw list of up to 8 distinct bytes, and for a `Set` whose bytes form at most 8 groups. A group is all the high halves that occur with the same low halves, so `A` to `Z` has two. Otherwise they check candidates against the bitmap. Scalar and AVX-512 use the bitmap, and SVE2 uses `MATCH` for 4–16 needles.
 
-Repeated needles can change the kernel and the trace, never the result. The raw list `"xx"` runs `find_any2`. `SIMD::Byte::Set.new("xx")` holds one byte, so it runs `find_byte`, or the nibble tables up to 128 bytes.
+Repeated needles can change the kernel and the trace, never the result. The raw list `"xx"` runs `find_any2`. `SIMD::Byte::Set.new("xx")` holds one byte, so it runs `find_byte`, or the nibble tables up to 128 or 256 bytes.
 
 Searches with 1–3 needles trace as the method they use. The four-needle, nibble and bitmap kernels trace as `SIMD.find_any_of`.
 

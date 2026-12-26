@@ -8,9 +8,8 @@
 - `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches run as fast as
   hand-written NEON on both kinds of core of an Apple M5 Pro. The exception is comparing inputs
   of one fixed length under 16 bytes, by up to 0.5 ns. [Why](WHY-IT-MATCHES-C.md)
-- On x86-64 servers and Neoverse N2 they were slower than C in a third to over half of the cases.
-  The causes are found and changed, but the new version has not been timed there.
-  [Details](WHY-IT-MATCHES-C.md#on-servers)
+- On x86-64 servers and Neoverse N2 they are slower than C in about an eighth to a fifth of the cases,
+  down from a third to over half. [Details](WHY-IT-MATCHES-C.md#on-servers)
 - The last hosted CI run was on `5c22063`. All 21 jobs that started passed, including AVX-512,
   Windows on x64 and Arm, SVE and macOS on Intel. The two macOS jobs on Arm never started, because
   GitHub had no free machine, and did not on the pushes before it either. Their checks pass on
@@ -19,8 +18,9 @@
 
 ## Next
 
-1. Time `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches on the servers
-   again with `tools/benchmark-versus-C.sh`, and look at what is still slower than C.
+1. Find out why `first_mismatch` got slower on Zen 5, starting with the same code at other addresses,
+   and time the new limits for sets of one to three on Zen 3.
+   [What is known](WHY-IT-MATCHES-C.md#on-servers)
 2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 

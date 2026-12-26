@@ -101,11 +101,12 @@ Homebrew's. x86-64 has no such floor.
   from 16 to 64 bytes. From 8 to 15 bytes `find_byte` and those sets take 44 to
   79% fewer, and `first_mismatch` takes 3 more. Sets use AVX-512 from 128 bytes on
   CPUs with VBMI, and `find_byte` and `first_mismatch` from 256 on CPUs that
-  run 512-bit instructions whole. These changes have not been timed on a
-  server.
+  run 512-bit instructions whole. On three server CPUs the median time over
+  the cases tested fell by 16 to 29%. `first_mismatch` got 0.2 to 1.7 ns slower
+  on Zen 5.
 - On Arm CPUs with SVE2, searches with such a set use NEON up to 159 bytes, with
-  24 to 85% fewer instructions from 8 to 64 bytes. This has not been timed
-  either.
+  24 to 85% fewer instructions from 8 to 64 bytes. On Neoverse N2 a set of six
+  takes 3 ns at 16 bytes, down from 10.
 - On NEON, `find_byte` searches 4 to 15 bytes as one vector and takes a third
   to a half of its old time. `find_any2`, `find_any3`, `find_byte_range` and
   `find_byte_class` are faster on text with many matches.

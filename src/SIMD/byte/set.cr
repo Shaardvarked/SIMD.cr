@@ -55,9 +55,15 @@ module SIMD
     # known here. A search then compares its length with one value.
     private def longest_table_search : Int32
       {% if flag?(:x86_64) %}
-        # `find_byte`, `find_any2` and `find_any3` compare with each member.
-        return 128 if @size <= 2 || (@size == 3 && !CPU.avx512_sets?)
-        CPU.avx512_sets? ? AVX512_MIN - 1 : Int32::MAX
+        return @size <= 2 ? 128 : AVX512_MIN - 1 if CPU.avx512_sets?
+        # `find_byte`, `find_any2` and `find_any3` compare with each member, which
+        # takes less per byte and more per call. On Zen 3 three members took 7.4 ns
+        # with the tables and 11.8 without at 160 bytes, and 25 either way at 1,024.
+        case @size
+        when 1, 2 then 256
+        when 3    then 512
+        else           Int32::MAX
+        end
       {% else %}
         return 128 if @size <= 2
         @size <= 16 && CPU.sve2? ? SVE2_MIN - 1 : Int32::MAX

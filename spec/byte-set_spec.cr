@@ -199,6 +199,27 @@ describe SIMD::Byte::Set do
     end
   {% end %}
 
+  {% if flag?(:x86_64) %}
+    it "changes the search Auto runs for a prepared set at its limits" do
+      pending!("needs AVX2 and SSSE3") unless SIMD::CPU.features.avx2? && SIMD::CPU.ssse3?
+      event = ->(len : Int32, count : Int32) do
+        set = SIMD::Byte::Set.new(needle_bytes(count, 11))
+        set.exact?.should be_true
+        SIMD::CPU.capture_dispatch { SIMD.find_any_of(Bytes.new(len, 1_u8), set) }.map { |e| {e.op, e.n, e.ran} }
+      end
+      vbmi = SIMD::CPU.avx512_scans? && SIMD::CPU.features.avx512_vbmi?
+      tables, compares = {"SIMD.find_any_of", "avx2"}, "avx2"
+      limits = vbmi ? {128, 128, 127, 127} : {256, 256, 512, nil}
+      above = {"SIMD.find_byte", "SIMD.find_any2", vbmi ? "SIMD.find_any_of" : "SIMD.find_any3", "SIMD.find_any_of"}
+      4.times do |i|
+        next unless limit = limits[i]
+        event.call(limit, i + 1).should eq([{tables[0], limit, tables[1]}])
+        event.call(limit + 1, i + 1).should eq([{above[i], limit + 1, vbmi && i >= 2 ? "avx512" : compares}])
+      end
+      event.call(5000, 4).should eq([{"SIMD.find_any_of", 5000, vbmi ? "avx512" : "avx2"}])
+    end
+  {% end %}
+
   it "runs the kernels find_any_of(haystack, needles) runs for the same distinct needles" do
     [1, 2, 3, 4, 5, 8, 9, 16, 17, 255].each do |count|
       needles = needle_bytes(count, 7 * count)
