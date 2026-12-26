@@ -64,3 +64,18 @@ jobs:
               IDEAS=$level SIMD_DISABLE_FEATURES=${feature#none} tools/benchmark-versus-C.sh 9 | sed "s/^/T$level $feature /"
             done
           done
+      # The same code 16, 32 and 48 bytes further on. A case that changes here
+      # depends on where its code is, not on what it does.
+      - name: Time at other addresses
+        if: ${{ !cancelled() }}
+        run: |
+          if [ "$(uname -m)" = x86_64 ]; then jump=jmp; else jump=b; fi
+          cp tools/benchmark-versus-C.cr "$RUNNER_TEMP/original.cr"
+          for bytes in 16 32 48; do
+            {
+              head -1 "$RUNNER_TEMP/original.cr"
+              printf '@[NoInline]\ndef move_code : Nil\n  asm("%s 1f\n.space %s\n1:" :::: "volatile")\nend\nmove_code\n' "$jump" "$bytes"
+              tail -n +2 "$RUNNER_TEMP/original.cr"
+            } > tools/benchmark-versus-C.cr
+            tools/benchmark-versus-C.sh 5 | sed "s/^/M$bytes none /"
+          done
