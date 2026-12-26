@@ -14,7 +14,7 @@ operations it already has before adding new ones.
 ## Next: indexed and masked access
 
 **03** (gather) and **04** (scatter) are in the library. Next build **02**
-(masks). The [archived design](history/CAPABILITY-PLAN.md#memory-and-lane-order)
+(masks), by [its plan](MASKED-ACCESS-PLAN.md). The [archived design](history/CAPABILITY-PLAN.md#memory-and-lane-order)
 has the test cases.
 
 | Proposed call | Shape | Effect, in increasing index order |
