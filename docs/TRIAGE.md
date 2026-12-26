@@ -18,8 +18,8 @@
 
 ## Next
 
-1. Find out why `first_mismatch` got slower on Zen 5 when a loop makes few calls per pass, and time
-   `first_mismatch` and `equal_bytes?` with the direct call to the AVX2 kernel.
+1. Time `first_mismatch` on Zen 5 with the direct call to the AVX2 kernel and 1 to 64 rows per pass,
+   and time comparisons under 16 bytes with the single length test on all servers.
    [What is known](WHY-IT-MATCHES-C.md#on-servers)
 2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.

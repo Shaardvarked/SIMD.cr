@@ -893,6 +893,10 @@ module SIMD::CPU
   # :nodoc:
   class_getter direct_avx512_over : Int32 = direct_avx512_length(@@dispatch_sink.nil?)
 
+  # :nodoc: 16, or 0 while a sink is installed. A length under this, read as unsigned,
+  # is not negative, is under 16 and need not be traced, all in one comparison.
+  class_getter untraced_short : UInt32 = @@dispatch_sink.nil? ? 16_u32 : 0_u32
+
   # SSSE3 is for the byte-set search, which uses `pshufb` below 32 bytes.
   private def self.direct_avx2_length(untraced : Bool) : Int32
     return 0 unless untraced && FEATURES.avx2? && ssse3?
@@ -907,6 +911,7 @@ module SIMD::CPU
     @@dispatch_sink = sink
     @@untraced_neon = FEATURES.neon? && sink.nil?
     @@untraced_avx2 = FEATURES.avx2? && sink.nil?
+    @@untraced_short = sink.nil? ? 16_u32 : 0_u32
     @@direct_avx2_max = direct_avx2_length(sink.nil?)
     @@direct_avx512_over = direct_avx512_length(sink.nil?)
   end

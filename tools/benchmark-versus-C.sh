@@ -46,10 +46,9 @@ for name in rows search short; do
 done
 SIMD_VERSUS_C_OBJECTS="$out/rows.o $out/search.o $out/short.o" \
   crystal build --release --warnings all --error-on-warnings \
-  ${CALLED:+-Dcalled} ${HELPER:+-Dwith_helper} tools/benchmark-versus-C.cr -o "$out/benchmark"
+  ${CALLED:+-Dcalled} tools/benchmark-versus-C.cr -o "$out/benchmark"
 
-# Only on this bench branch: ROWS=1 varies the rows per pass, and HELPER=1 brings
-# back the function between the public call and the AVX2 kernel.
+# Only on this bench branch: ROWS=1 varies the rows per pass.
 if [[ -n "${ROWS:-}" ]]; then
   for ((run = 1; run <= runs; run++)); do "$out/benchmark" rows; done
   exit

@@ -38,6 +38,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
@@ -64,11 +66,19 @@ jobs:
               IDEAS=$level SIMD_DISABLE_FEATURES=${feature#none} tools/benchmark-versus-C.sh 9 | sed "s/^/T$level $feature /"
             done
           done
-      # The calls as they were (helper) and as they are (direct), on one machine:
-      # every case, then first_mismatch with 1 to 64 rows per pass.
-      - name: Compare calls
-        if: ${{ !cancelled() && runner.arch == 'X64' }}
+      # Two earlier versions on the same machine, from this branch's history. In
+      # `helper` a function stood between the call and the AVX2 kernel, and
+      # `direct` calls it from the caller. Each times every case, and the x86-64
+      # ones also first_mismatch with 1 to 64 rows per pass.
+      - name: Compare versions
+        if: ${{ !cancelled() }}
         run: |
-          HELPER=1 tools/benchmark-versus-C.sh 9 | sed 's/^/H0 none /'
-          HELPER=1 ROWS=1 tools/benchmark-versus-C.sh 3 | sed 's/^/R helper /'
-          ROWS=1 tools/benchmark-versus-C.sh 3 | sed 's/^/R direct /'
+          git worktree add -q "$RUNNER_TEMP/before" 9f2aab659fe7176eb2e4dd1042fa5d6588220241
+          before="$RUNNER_TEMP/before/tools/benchmark-versus-C.sh"
+          "$before" 9 | sed 's/^/D0 none /'
+          if [ "$(uname -m)" = x86_64 ]; then
+            HELPER=1 "$before" 9 | sed 's/^/H0 none /'
+            HELPER=1 ROWS=1 "$before" 3 | sed 's/^/R helper /'
+            ROWS=1 "$before" 3 | sed 's/^/R direct /'
+            ROWS=1 tools/benchmark-versus-C.sh 3 | sed 's/^/R new /'
+          fi

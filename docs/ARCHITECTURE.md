@@ -157,7 +157,7 @@ To see the choice for a call, run the program with `SIMD_TRACE_DISPATCH=1`.
 **Four searches test `Auto`'s usual choice first.** `first_mismatch`, `equal_bytes?`, `find_byte` and
 `find_any_of` with a prepared set compare the length with one value and call the kernel. That
 value also stands for the CPU's features and for tracing being off: `CPU.untraced_neon?`,
-`CPU.direct_avx2_max`, `CPU.direct_avx512_over` and `Byte::Set#exact_limit`. Every other call goes
+`CPU.untraced_short`, `CPU.direct_avx2_max`, `CPU.direct_avx512_over` and `Byte::Set#exact_limit`. Every other call goes
 through the dispatcher. Both must choose the same kernel, and the specs can check only the
 dispatcher's choice, because tracing turns the first test off.
 

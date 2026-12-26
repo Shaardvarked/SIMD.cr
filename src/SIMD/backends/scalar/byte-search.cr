@@ -79,14 +79,10 @@ module SIMD::Scalar
     elsif n >= 4
       (word_difference(a, b, 0, UInt32) | word_difference(a, b, n &- 4, UInt32)) == 0
     elsif n > 0
-      {% if flag?(:aarch64) %}
-        # The form below took 7.6 cycles and this one 6.3 on Apple's fast cores,
-        # with lengths from 1 to 15 mixed.
-        ((a[0] ^ b[0]) | (a[n >> 1] ^ b[n >> 1]) | (a[n &- 1] ^ b[n &- 1])) == 0
-      {% else %}
-        return a[0] == b[0] if n == 1
-        (word_difference(a, b, 0, UInt16) | word_difference(a, b, n &- 2, UInt16)) == 0
-      {% end %}
+      # Two halfwords need a branch for one byte. With lengths from 1 to 15 mixed
+      # that took 7.6 cycles instead of 6.3 on Apple's fast cores, and 0.2 to 0.3
+      # ns more on Zen 3, Ice Lake and Emerald Rapids.
+      ((a[0] ^ b[0]) | (a[n >> 1] ^ b[n >> 1]) | (a[n &- 1] ^ b[n &- 1])) == 0
     else
       true
     end
