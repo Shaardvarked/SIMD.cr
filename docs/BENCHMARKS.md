@@ -104,8 +104,9 @@ The [log](history/BENCHMARKS.md#scatter-and-why-its-writes-are-scalar) says why.
 ## Against hand-written C
 
 `tools/benchmark-versus-C.sh` times `first_mismatch`, `equal_bytes?`, `find_byte` and
-prepared-set searches against NEON C. A case counts as slower when SIMD.cr takes over 10%
-and 0.2 ns longer.
+prepared-set searches against C with NEON on AArch64, and with SSE, AVX2 or AVX-512 on x86-64.
+There it also times `find_byte` against the C library's `memchr`. A case counts as slower when
+SIMD.cr takes over 10% and 0.2 ns longer. The x86-64 side is new and has no results yet.
 
 On an M5 Pro none of the 117 cases from 16 bytes up, or in a set or byte search, counts on its
 six fast cores or its twelve slower ones. Of the 18 comparisons under 16 bytes, 8 count on the

@@ -16,7 +16,10 @@
 
 ## Next
 
-1. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+1. Time `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches against C on
+   x86-64 servers with `tools/benchmark-versus-C.sh`, and close the gaps. On x86-64 every call
+   from 16 bytes up takes the general dispatcher, which AArch64 no longer does.
+2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
 ## Waiting on the owner

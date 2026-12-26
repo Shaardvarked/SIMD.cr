@@ -19,7 +19,8 @@ are median ns per call on its six fastest cores, unless a section says otherwise
 
 ## The result
 
-The C is in [`tools/versus-C`](../tools/versus-C/). It uses NEON intrinsics and `-O3`.
+The C is in [`tools/versus-C`](../tools/versus-C/). It uses NEON intrinsics and `-O3`. The files
+that end in `-x86.c` are for x86-64, which this page does not cover.
 
 | Case | C | SIMD.cr | Ratio | Main reason |
 | --- | ---: | ---: | ---: | --- |
