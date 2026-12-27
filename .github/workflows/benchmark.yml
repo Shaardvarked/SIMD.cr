@@ -56,13 +56,13 @@ jobs:
       - name: Text
         if: ${{ !cancelled() }}
         run: ONLY='text, per match' tools/benchmark-versus-C.sh 9 | sed 's/^/TEXT /'
-      # `fbi`: find_byte with 32 to 64 bytes searched in the caller. `fbi2`: also a kernel for longer
-      # inputs without tests for those lengths. `fbi3`: that one without LLVM's second `vzeroupper`.
+      # `fbi2`: find_byte with 32 to 64 bytes searched in the caller, and a kernel for longer inputs
+      # without tests for those lengths. `fbi4`: also one jump less from 129 to 511 bytes.
       - name: Compare versions
         if: ${{ !cancelled() && runner.arch == 'X64' }}
         run: |
           trees="now=."
-          for version in fbi fbi2 fbi3; do
+          for version in fbi2 fbi4; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
             git -C "$tree" apply "$PWD/variants/$version.patch"
@@ -70,5 +70,5 @@ jobs:
               spec/short-byte-scans_spec.cr spec/explicit-tier_spec.cr && crystal spec --release spec/short-byte-scans_spec.cr) | sed "s/^/SPEC $version /"
             trees+=" $version=$tree"
           done
-          export ONLY='^(find_byte|memchr|set of 1,)'
+          export ONLY='^find_byte'
           tools/time-offsets.sh 9 "$trees" 0 16 32 48 | sed 's/^/OFF /'

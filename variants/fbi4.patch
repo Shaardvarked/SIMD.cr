@@ -1,0 +1,351 @@
+diff --git n-main/src/SIMD/backends/x86/AVX2.cr n-fbi4/src/SIMD/backends/x86/AVX2.cr
+index 07eab1e..0c6dfa1 100644
+--- n-main/src/SIMD/backends/x86/AVX2.cr
++++ n-fbi4/src/SIMD/backends/x86/AVX2.cr
+@@ -12,22 +12,59 @@ module SIMD::X86::AVX2
+   # end with it, so the bytes they already counted are not counted again.
+   private COUNT_TAIL_MASK = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"
+ 
++  # :nodoc: Searches 32 to 64 bytes, the vector at each end, and returns from the
++  # caller. `SIMD.find_byte` holds this code itself, as the call to a kernel and its
++  # tests of the length took longer than the search.
++  #
++  # The caller may be built without AVX. LLVM then ignores a clobber of `ymm0` without
++  # an error, so the registers written here are also listed as `xmm0` to `xmm2`.
++  macro return_match_to_64(input, needle)
++    %base = {{input}}.to_unsafe
++    %last = %base + ({{input}}.size &- 32)
++    %byte = {{needle}}.to_u64
++    %head = 0_u32
++    %tail = 0_u32
++    asm("vmovq $4, %xmm0
++         vpbroadcastb %xmm0, %ymm0
++         vpcmpeqb ($2), %ymm0, %ymm1
++         vpcmpeqb ($3), %ymm0, %ymm2
++         vpmovmskb %ymm1, $0
++         vpmovmskb %ymm2, $1
++         vzeroupper"
++            : "=&r"(%head), "=&r"(%tail)
++            : "r"(%base), "r"(%last), "r"(%byte)
++            : "xmm0", "xmm1", "xmm2", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
++            : "volatile")
++    SIMD::X86.finish_win64_avx
++    return %head.trailing_zeros_count.to_i32! if %head != 0_u32
++    return %tail.trailing_zeros_count.to_i32! &+ {{input}}.size &- 32 if %tail != 0_u32
++    return nil
++  end
++
+   @[TargetFeature("+avx2", cpu: "x86-64")]
+   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+     return SSE2.find_byte(input, needle) if LLVM.expect_i1(input.size < WIDTH, false)
++    if input.size <= 2 * WIDTH
++      return_match_to_64(input, needle)
++    end
++    find_byte_over_64(input, needle)
++  end
+ 
++  # :nodoc: The input must have more than 64 bytes.
++  @[TargetFeature("+avx2", cpu: "x86-64")]
++  def self.find_byte_over_64(input : Bytes, needle : UInt8) : Int32?
+     # 128 bytes per step (label 1): four compares or-ed into one mask to
+     # test, a match then located in the step (label 7). The 1 to 127 bytes
+-    # left, or a whole input of 32 to 127 bytes, run with no loop (label 2).
+-    # This takes one block up to 32 bytes, two up to 64, three up to 96,
+-    # else four. The last block ends at the input's end and can overlap
++    # left, or a whole input of 65 to 128 bytes, run with no loop. This takes
++    # one block up to 32 bytes, two up to 64, three up to 96 (label 3), else
++    # four (label 4). The last block ends at the input's end and can overlap
+     # earlier blocks, avoiding a scalar tail. The kernel tests the combined
+     # mask and locates a match in block order. `bits` is 0 when nothing matched.
+     # The other AVX2 find kernels here and in AVX2/byte-search.cr take the same steps,
+     # except find_any_nibble_verified, which takes one 32-byte block per step.
+     #
+-    # The short lengths come first and long inputs jump to label 50, so that 32 bytes
+-    # take one jump. With the loop first they took four.
++    # Inputs up to 128 bytes come first and longer ones jump to label 50. Those from
++    # 512 bytes go on to label 51, so that the others start the loop with one jump.
+     #
+     # From 512 bytes it tests four blocks one by one, then steps to a 32-byte boundary,
+     # so that no load of the loop crosses a cache line. At an odd address half of them
+@@ -44,83 +81,9 @@ module SIMD::X86::AVX2
+     asm("vmovq $5, %xmm1
+          vpbroadcastb %xmm1, %ymm1
+          xorq $0, $0
+-         cmpq $$128, $4
+-         jae 50f
+-       2:
+          movq $4, $2
+-         subq $0, $2
+-         cmpq $$64, $2
+-         ja 4f
+-         cmpq $$32, $2
+-         ja 32f
+-         vmovdqu -32($3,$4), %ymm11
+-         vpcmpeqb %ymm1, %ymm11, %ymm11
+-       69:
+-         vpmovmskb %ymm11, ${1:k}
+-         leaq -32($4), $0
+-         jmp 9f
+-       50:
+-         cmpq $$512, $4
+-         jb 5f
+-         vpcmpeqb ($3), %ymm1, %ymm8
+-         vpmovmskb %ymm8, ${1:k}
+-         testl ${1:k}, ${1:k}
+-         jnz 9f
+-         addq $$32, $0
+-         vpcmpeqb 32($3), %ymm1, %ymm8
+-         vpmovmskb %ymm8, ${1:k}
+-         testl ${1:k}, ${1:k}
+-         jnz 9f
+-         addq $$32, $0
+-         vpcmpeqb 64($3), %ymm1, %ymm8
+-         vpmovmskb %ymm8, ${1:k}
+-         testl ${1:k}, ${1:k}
+-         jnz 9f
+-         addq $$32, $0
+-         vpcmpeqb 96($3), %ymm1, %ymm8
+-         vpmovmskb %ymm8, ${1:k}
+-         testl ${1:k}, ${1:k}
+-         jnz 9f
+-         leaq 96($3), $0
+-         orq $$31, $0
+-         subq $3, $0
+-         incq $0
+-       5:
+-         leaq -128($3,$4), $2
+-         addq $3, $0
+-         .p2align 5
+-       1:
+-         vpcmpeqb ($0), %ymm1, %ymm8
+-         vpcmpeqb 32($0), %ymm1, %ymm9
+-         vpcmpeqb 64($0), %ymm1, %ymm10
+-         vpcmpeqb 96($0), %ymm1, %ymm11
+-         vpor %ymm9, %ymm8, %ymm12
+-         vpor %ymm11, %ymm10, %ymm13
+-         vpor %ymm13, %ymm12, %ymm12
+-         vpmovmskb %ymm12, ${1:k}
+-         testl ${1:k}, ${1:k}
+-         jnz 7f
+-         subq $$-128, $0
+-         cmpq $2, $0
+-         jbe 1b
+-         subq $3, $0
+-         cmpq $4, $0
+-         jb 2b
+-         jmp 8f
+-       7:
+-         subq $3, $0
+-         vpmovmskb %ymm10, ${1:k}
+-         vpmovmskb %ymm11, ${2:k}
+-         shlq $$32, $2
+-         orq $2, $1
+-         vpmovmskb %ymm8, ${2:k}
+-         vpmovmskb %ymm9, %r11d
+-         shlq $$32, %r11
+-         orq %r11, $2
+-         leaq 64($0), %r11
+-         cmovnzq $2, $1
+-         cmovzq %r11, $0
+-         jmp 9f
++         cmpq $$128, $4
++         ja 50f
+        4:
+          cmpq $$96, $2
+          jbe 3f
+@@ -145,9 +108,84 @@ module SIMD::X86::AVX2
+          jnz 9f
+          vpmovmskb %ymm10, ${1:k}
+          testl ${1:k}, ${1:k}
+-         jz 69b
++         jz 69f
+          addq $$64, $0
+          jmp 9f
++       50:
++         cmpq $$512, $4
++         jae 51f
++       5:
++         leaq -128($3,$4), $2
++         addq $3, $0
++         .p2align 5
++       1:
++         vpcmpeqb ($0), %ymm1, %ymm8
++         vpcmpeqb 32($0), %ymm1, %ymm9
++         vpcmpeqb 64($0), %ymm1, %ymm10
++         vpcmpeqb 96($0), %ymm1, %ymm11
++         vpor %ymm9, %ymm8, %ymm12
++         vpor %ymm11, %ymm10, %ymm13
++         vpor %ymm13, %ymm12, %ymm12
++         vpmovmskb %ymm12, ${1:k}
++         testl ${1:k}, ${1:k}
++         jnz 7f
++         subq $$-128, $0
++         cmpq $2, $0
++         jbe 1b
++         subq $3, $0
++         cmpq $4, $0
++         jae 8f
++         movq $4, $2
++         subq $0, $2
++         cmpq $$64, $2
++         ja 4b
++         cmpq $$32, $2
++         ja 32f
++         vmovdqu -32($3,$4), %ymm11
++         vpcmpeqb %ymm1, %ymm11, %ymm11
++       69:
++         vpmovmskb %ymm11, ${1:k}
++         leaq -32($4), $0
++         jmp 9f
++       51:
++         vpcmpeqb ($3), %ymm1, %ymm8
++         vpmovmskb %ymm8, ${1:k}
++         testl ${1:k}, ${1:k}
++         jnz 9f
++         addq $$32, $0
++         vpcmpeqb 32($3), %ymm1, %ymm8
++         vpmovmskb %ymm8, ${1:k}
++         testl ${1:k}, ${1:k}
++         jnz 9f
++         addq $$32, $0
++         vpcmpeqb 64($3), %ymm1, %ymm8
++         vpmovmskb %ymm8, ${1:k}
++         testl ${1:k}, ${1:k}
++         jnz 9f
++         addq $$32, $0
++         vpcmpeqb 96($3), %ymm1, %ymm8
++         vpmovmskb %ymm8, ${1:k}
++         testl ${1:k}, ${1:k}
++         jnz 9f
++         leaq 96($3), $0
++         orq $$31, $0
++         subq $3, $0
++         incq $0
++         jmp 5b
++       7:
++         subq $3, $0
++         vpmovmskb %ymm10, ${1:k}
++         vpmovmskb %ymm11, ${2:k}
++         shlq $$32, $2
++         orq $2, $1
++         vpmovmskb %ymm8, ${2:k}
++         vpmovmskb %ymm9, %r11d
++         shlq $$32, %r11
++         orq %r11, $2
++         leaq 64($0), %r11
++         cmovnzq $2, $1
++         cmovzq %r11, $0
++         jmp 9f
+        3:
+          vmovdqu ($3,$0), %ymm8
+          vmovdqu 32($3,$0), %ymm9
+diff --git n-main/src/SIMD.cr n-fbi4/src/SIMD.cr
+index 55da535..cbefaa5 100644
+--- n-main/src/SIMD.cr
++++ n-fbi4/src/SIMD.cr
+@@ -205,7 +205,16 @@ module SIMD
+         if LLVM.expect_i1(input.size <= CPU.direct_avx2_max, true)
+           # The AVX2 kernel would hand these over to SSE2.
+           return X86::SSE2.find_byte(input, needle) if input.size < 32
+-          return X86::AVX2.find_byte(input, needle)
++          # LLVM may add a `vzeroupper` where Windows does not allow one in a caller
++          # that is built with AVX (`SIMD::X86.finish_win64_avx`).
++          {% if flag?(:win32) %}
++            return X86::AVX2.find_byte(input, needle)
++          {% else %}
++            if input.size <= 64
++              X86::AVX2.return_match_to_64(input, needle)
++            end
++            return X86::AVX2.find_byte_over_64(input, needle)
++          {% end %}
+         end
+         return X86::AVX512.find_byte(input, needle) if input.size > CPU.direct_avx512_over
+       end
+diff --git n-main/spec/byte-scan-positions_spec.cr n-fbi4/spec/byte-scan-positions_spec.cr
+index bdd309a..d98e6e1 100644
+--- n-main/spec/byte-scan-positions_spec.cr
++++ n-fbi4/spec/byte-scan-positions_spec.cr
+@@ -59,7 +59,7 @@ describe "SIMD byte scans" do
+     end
+   end
+ 
+-  it "return every single match position at every length" do
++  it "return the first match at every position and length, alone and before other matches" do
+     filler = 0x67_u8
+     two = Bytes[0x22, 0x5c]
+     three = Bytes[0x22, 0x5c, 0x0a]
+@@ -113,6 +113,12 @@ describe "SIMD byte scans" do
+             fail "#{name} size=#{size} position=#{position} backend=#{backend}: got #{got.inspect}" unless got == position
+             input[position] = filler
+           end
++          # Now every byte after the position matches too.
++          (size - 1).downto(0) do |position|
++            input[position] = hit.call(name, position)
++            got = op.call(input, backend)
++            fail "#{name} size=#{size} matches from #{position} on, backend=#{backend}: got #{got.inspect}" unless got == position
++          end
+         end
+ 
+         left = Bytes.new(size + 48, filler)
+@@ -130,6 +136,17 @@ describe "SIMD byte scans" do
+           fail "last_mismatch size=#{size} position=#{position} backend=#{backend}: got #{last.inspect}" unless last == position
+           b[position] = filler
+         end
++        (size - 1).downto(0) do |position|
++          b[position] = 0x41_u8
++          got = SIMD.first_mismatch(a, b, backend: backend)
++          fail "first_mismatch size=#{size} mismatches from #{position} on, backend=#{backend}: got #{got.inspect}" unless got == position
++        end
++        b.fill(filler)
++        size.times do |position|
++          b[position] = 0x41_u8
++          last = SIMD.last_mismatch(a, b, backend: backend)
++          fail "last_mismatch size=#{size} mismatches up to #{position}, backend=#{backend}: got #{last.inspect}" unless last == position
++        end
+       end
+     end
+   end
+diff --git n-main/spec/short-byte-scans_spec.cr n-fbi4/spec/short-byte-scans_spec.cr
+index ae9cf90..d505a0a 100644
+--- n-main/spec/short-byte-scans_spec.cr
++++ n-fbi4/spec/short-byte-scans_spec.cr
+@@ -3,6 +3,22 @@ require "./spec-helper"
+ # 32..63 byte searches use two bounded overlapping YMM loads;
+ # the second load may overlap the first but must never change first-match
+ # ordering or count an overlapping byte twice.
++{% if flag?(:x86_64) %}
++  @[AlwaysInline]
++  private def search_in_caller(input : Bytes, needle : UInt8) : Int32?
++    SIMD::X86::AVX2.return_match_to_64(input, needle)
++  end
++
++  # Holds the four sums in registers during the search, in a method built without AVX.
++  @[NoInline]
++  private def sums_around_search(input : Bytes, values : StaticArray(Float64, 4)) : {Int32?, Float64, Float64, Float64, Float64}
++    a, b = values[0] + values[1], values[1] + values[2]
++    c, d = values[2] + values[3], values[3] + values[0]
++    at = search_in_caller(input, 0xfd_u8)
++    {at, a * b, b * c, c * d, d * a}
++  end
++{% end %}
++
+ describe "short AVX2 byte scans" do
+   {% if flag?(:x86_64) %}
+     if SIMD::CPU.supported?(SIMD::Backend::AVX2)
+@@ -25,6 +41,16 @@ describe "short AVX2 byte scans" do
+         end
+       end
+ 
++      it "keeps the caller's floating-point values when the search is part of the caller" do
++        input = Bytes.new(48, 0x11_u8)
++        values = StaticArray[1.5, 2.25, 4.0, 8.5]
++        sums_around_search(input, values).should eq({nil, 23.4375, 78.125, 125.0, 37.5})
++        input[40] = 0xfd_u8
++        sums_around_search(input, values).should eq({40, 23.4375, 78.125, 125.0, 37.5})
++        input[31] = 0xfd_u8
++        sums_around_search(input, values).should eq({31, 23.4375, 78.125, 125.0, 37.5})
++      end
++
+       it "finds the earliest mismatch even inside overlapping vector tails" do
+         [32, 33, 47, 48, 49, 62, 63, 64, 65].each do |n|
+           8.times do |offset|
