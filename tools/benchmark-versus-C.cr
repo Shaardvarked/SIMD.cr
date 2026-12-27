@@ -589,7 +589,7 @@ new_text = Array.new(2 * SAMPLES + 1) do
 end
 plain = Bytes.new(16_384) { |i| (byte = text[i]) >= 97 && byte <= 122 ? byte : 101_u8 }
 lengths = Array.new(256) { 1 + random.rand(31) }
-sizes = {4, 8, 12, 15, 16, 24, 32, 48, 64, 65, 80, 96, 127, 128, 136, 144, 159, 160, 192, 224, 255, 256, 300, 400, 511, 512, 700, 1024, 8192}
+sizes = {4, 8, 12, 15, 16, 24, 32, 48, 64, 65, 80, 96, 127, 128, 136, 144, 159, 160, 192, 224, 255, 256, 300, 400, 511, 700, 1024, 1100, 1500, 2048, 8192}
 short = ->(from : Bytes) do
   start = 0
   lengths.map { |size| start += size; from[start - size, size] }
@@ -647,7 +647,7 @@ compare_new_text("find_byte new text, per match", new_text, ->(byte : UInt8) { b
 
 # `find_any2` itself, against the C for a set.
 pair = SETS[1][1]
-{16, 32, 64, 160, 300, 511, 512, 700, 1024, 8192}.each do |size|
+{8, 16, 24, 32, 64, 160, 300, 511, 1024, 1100, 1500, 2048, 8192}.each do |size|
   work = [plain[100, size]]
   compare("find_any2 #{size} B, no match", 1, ->(n : Int32) { set_c(work, pair, n) }, ->(n : Int32) { any2_simd(work, pair, n) })
 end
