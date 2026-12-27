@@ -16,7 +16,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parent / "probes" / "Win64-unwind"
-COUNTS = {"codegen": {"AVX2": 149, "AVX512": 66}, "adjacent": {"AVX2": 14, "AVX512": 3}}
+COUNTS = {"codegen": {"AVX2": 149, "AVX512": 66}, "adjacent": {"AVX2": 15, "AVX512": 3}}
 ANCHORS = {"codegen": "check_add_Float32_binary", "adjacent": "check_count_byte"}
 REGS = ("rbx", "rbp", "rsi", "rdi", "r12", "r13", "r14", "r15") + tuple(f"xmm{i}" for i in range(6, 16))
 HEADER = re.compile(r"^([0-9a-f]+) <(.+)>:$", re.M)

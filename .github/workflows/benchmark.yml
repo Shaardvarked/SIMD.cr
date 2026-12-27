@@ -56,19 +56,18 @@ jobs:
       - name: Text
         if: ${{ !cancelled() }}
         run: ONLY='text, per match' tools/benchmark-versus-C.sh 9 | sed 's/^/TEXT /'
-      # `fbi2`: find_byte with 32 to 64 bytes searched in the caller, and a kernel for longer inputs
-      # without tests for those lengths. `fbi4`: also one jump less from 129 to 511 bytes.
+      # Exact sets at 16 to 32 bytes as one AVX2 vector: `setk` in a kernel, `seti` in the caller.
       - name: Compare versions
         if: ${{ !cancelled() && runner.arch == 'X64' }}
         run: |
           trees="now=."
-          for version in fbi2 fbi4; do
+          for version in setk seti; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
             git -C "$tree" apply "$PWD/variants/$version.patch"
             (cd "$tree" && crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
-              spec/short-byte-scans_spec.cr spec/explicit-tier_spec.cr && crystal spec --release spec/short-byte-scans_spec.cr) | sed "s/^/SPEC $version /"
+              spec/byte-set_spec.cr) | sed "s/^/SPEC $version /"
             trees+=" $version=$tree"
           done
-          export ONLY='^find_byte'
-          tools/time-offsets.sh 9 "$trees" 0 16 32 48 | sed 's/^/OFF /'
+          export ONLY='^set of (3|6|26),'
+          tools/time-offsets.sh 7 "$trees" 0 16 32 48 | sed 's/^/OFF /'

@@ -496,6 +496,8 @@ sizes.each { |size| compare_byte.call("#{size} B, no match", [plain[100, size]],
 # Only on this bench branch: lengths in random order around the limits for AVX-512.
 mixed = ->(low : Int32, high : Int32) { Array.new(256) { plain[100, random.rand(low..high)] } }
 near_64, near_256 = mixed.call(64, 127), mixed.call(256, 511)
+near_16 = mixed.call(16, 96)
+short_pieces = Array.new(4096) { |i| text[i * 71 % (text.size - 64), random.rand(16..64)] }
 compare_byte.call("64-127 B, no match", near_64, 256)
 compare_byte.call("256-511 B, no match", near_256, 256)
 compare_byte.call("1-31 B, no match", short.call(plain), 256)
@@ -518,6 +520,8 @@ SETS.each do |members, set|
   compare_set.call("64-127 B, no match", near_64, 256)
   compare_set.call("256-511 B, no match", near_256, 256)
   compare_set.call("1-31 B, no match", short.call(plain), 256)
+  compare_set.call("16-96 B, no match", near_16, 256)
+  compare_set.call("16-64 B text, per input", short_pieces, 4096)
   compare_set.call("1-31 B text, per input", short.call(text), 256)
   compare_set.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count { |byte| set.includes?(byte) } + 1)
   compare_new_text("set of #{members}, new text, per match", new_text, ->(byte : UInt8) { set.includes?(byte) },

@@ -205,7 +205,16 @@ module SIMD
         if LLVM.expect_i1(input.size <= CPU.direct_avx2_max, true)
           # The AVX2 kernel would hand these over to SSE2.
           return X86::SSE2.find_byte(input, needle) if input.size < 32
-          return X86::AVX2.find_byte(input, needle)
+          # On Windows an AVX search needs `SIMD::X86.finish_win64_avx`, which does not
+          # compile in a caller built without AVX, so all lengths go to the kernel.
+          {% if flag?(:win32) %}
+            return X86::AVX2.find_byte(input, needle)
+          {% else %}
+            if input.size <= 64
+              X86::AVX2.return_match_to_64(input, needle)
+            end
+            return X86::AVX2.find_byte_over_64(input, needle)
+          {% end %}
         end
         return X86::AVX512.find_byte(input, needle) if input.size > CPU.direct_avx512_over
       end

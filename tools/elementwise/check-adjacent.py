@@ -32,6 +32,7 @@ KERNELS = {
     "pack_mask_u16<Slice(UInt8), Slice(UInt16)>",
     "sum_widened<Slice(Int16)>", "sum_widened<Slice(UInt8)>",
     "first_non_ascii<Slice(UInt8)>", "find_byte<Slice(UInt8), UInt8>",
+    "find_byte_over_64<Slice(UInt8), UInt8>",
     "count_byte<Slice(UInt8), UInt8>", SHORT + "<Slice(UInt8), UInt8>",
 }
 ROOTS = SCANS | {"pack_mask_u16", "unpack_mask_u16", "select_mask_packed_u16",
@@ -42,6 +43,11 @@ for sign in ("Int", "UInt"):
                     f"narrow_saturating<Slice({sign}8), Slice({sign}16)>"))
 for fp in ("Float32", "Float64"):
     KERNELS.add(f"sum_avx2<Pointer({fp}), Int64, Int64, Pointer({fp})>")
+
+# `SIMD.find_byte` holds this AVX2 search itself. It runs only after a test of
+# `CPU.direct_avx2_max`, which is 0 on a CPU without AVX2.
+IN_CALLER = "vmovq vpbroadcastb vpcmpeqb vpcmpeqb vpmovmskb vpmovmskb vzeroupper".split()
+HOLDS_SEARCH = ("check_find_byte", '"*SIMD::find_byte<')
 
 SYMBOL = r'("[^"\n]+"|[\w.]+)'
 FUNCTION = re.compile(r'^define [^\n]*?@' + SYMBOL + r'\([^\n]*?#(\d+)[^\n]*\n(.*?)^\}', re.M | re.S)
@@ -108,6 +114,16 @@ def callees(body):
         yield name
 
 
+def without_search(name, code):
+    """Drop the one AVX2 block allowed in `SIMD.find_byte`, matched by its instructions."""
+    if not name.startswith(HOLDS_SEARCH):
+        return code
+
+    def keep(block):
+        return "" if [line.split()[0] for line in block[1].splitlines() if line.strip()] == IN_CALLER else block[0]
+    return re.sub(r'#APP\n(.*?)#NO_APP', keep, code, flags=re.S)
+
+
 def check_instructions(name, code, generic):
     # The v3 build's ordinary Crystal helpers inherit the build target.
     # The attributed AVX2 bodies always have the exact pin checked below.
@@ -119,9 +135,11 @@ def check_instructions(name, code, generic):
             raise ValueError(f"unexpected instruction: {insn.strip()}")
     if re.search(r'%(?:zmm|k\d)', code):
         raise ValueError("unexpected AVX-512 register")
-    if generic and not pinned and (re.search(r'^\s*v\w+|%ymm', code, re.M)
-                                   or codegen.SSE3_SSSE3.search(code) or codegen.SSE4.search(code)):
-        raise ValueError("instruction outside x86-64 baseline")
+    if generic and not pinned:
+        baseline = without_search(name, code)
+        if (re.search(r'^\s*v\w+|%ymm', baseline, re.M)
+                or codegen.SSE3_SSSE3.search(baseline) or codegen.SSE4.search(baseline)):
+            raise ValueError("instruction outside x86-64 baseline")
     for block in re.findall(r'#APP\n(.*?)#NO_APP', code, re.S):
         if codegen.ALIGNED_MOVE.search(block):
             raise ValueError("aligned move in inline assembly")
