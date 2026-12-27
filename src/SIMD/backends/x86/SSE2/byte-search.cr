@@ -2,6 +2,45 @@
 # equality. Broadcast and comparison use only baseline SSE2 opcodes, except in
 # the two SSSE3 nibble kernels (pshufb). Finds return a first-set-bit index.
 module SIMD::X86::SSE2
+  # The bits that differ between the 16 bytes from `at` on in each input.
+  private macro block_difference(a, b, at)
+    (Unaligned.load({{a}} + ({{at}}), UInt128) ^ Unaligned.load({{b}} + ({{at}}), UInt128))
+  end
+
+  # :nodoc: The comparisons of 16 to 32 bytes, for the caller itself: the first and the last
+  # 16 bytes, which can overlap. LLVM makes `pcmpeqb` and `pmovmskb` of this, or their AVX
+  # forms in a build with AVX. Calling the AVX2 kernel took twice as long.
+  @[AlwaysInline]
+  def self.short_equal_bytes?(left : Bytes, right : Bytes) : Bool
+    a, b, last = left.to_unsafe, right.to_unsafe, left.size &- WIDTH
+    (block_difference(a, b, 0) | block_difference(a, b, last)) == 0_u128
+  end
+
+  # A bit for each of 16 bytes that is the same in both inputs.
+  @[AlwaysInline]
+  private def self.equal_bits(a : UInt8*, b : UInt8*) : UInt32
+    bits = 0_u32
+    asm("movdqu ($1), %xmm0
+         movdqu ($2), %xmm1
+         pcmpeqb %xmm1, %xmm0
+         pmovmskb %xmm0, $0"
+            : "=r"(bits) : "r"(a), "r"(b) : "xmm0", "xmm1", "memory" : "volatile")
+    bits
+  end
+
+  # :nodoc: When the inputs differ, the bits of both halves go into one mask, so that the CPU
+  # has no half to guess. Equal inputs are faster with a test of their own before it.
+  @[AlwaysInline]
+  def self.short_first_mismatch(left : Bytes, right : Bytes) : Int32?
+    a, b, last = left.to_unsafe, right.to_unsafe, left.size &- WIDTH
+    equal = short_equal_bytes?(left, right) ? 1_u32 : 0_u32
+    # Hides where this comes from. LLVM would otherwise compare one half after the other.
+    asm("" : "=r"(equal) : "0"(equal))
+    return nil if LLVM.expect_i1(equal != 0, true)
+    bits = (equal_bits(a, b) ^ 0xffff_u32) | (equal_bits(a + last, b + last) ^ 0xffff_u32).unsafe_shl(last)
+    bits.trailing_zeros_count.to_i32!
+  end
+
   @[AlwaysInline]
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
     return Scalar.find_any2(input, first, second) if input.size < WIDTH

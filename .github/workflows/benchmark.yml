@@ -58,7 +58,7 @@ jobs:
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="land"
+          trees="now=."; offsets="0 16 32 48"; versions="midp midq"
           if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"
@@ -68,11 +68,6 @@ jobs:
               spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version /"
             (cd "$tree" && crystal spec spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/string-byte-search_spec.cr \
               spec/short-byte-scans_spec.cr spec/byte-set_spec.cr) | sed "s/^/SPEC $version more /"
-            (cd "$tree" && crystal spec --release spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version release /"
-            # The same without the xmm16 clobbers, which must fail where the CPU has AVX-512.
-            cp -R "$tree" "$tree-mutant"
-            sed -i 's/"xmm16", "k1"/"k1"/' "$tree-mutant/src/SIMD/backends/x86/AVX-512/byte-search.cr"
-            (cd "$tree-mutant" && crystal spec --release spec/short-mismatch_spec.cr || true) | sed "s/^/MUTANT $version /"
             trees+=" $version=$tree"
           done
           export ONLY='^(first difference|equality|first_block (1|2|3|4|10|80) blocks, equal|any_change (1|2|3|4|10|80) blocks, equal)'

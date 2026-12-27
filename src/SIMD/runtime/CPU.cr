@@ -877,6 +877,16 @@ module SIMD::CPU
     untraced && sve? ? SVE_COMPARE_UNDER : 0_u32
   end
 
+  # :nodoc: How `Auto` compares up to 32 bytes on x86-64 without the dispatcher: 2 is with
+  # AVX-512 under 16 bytes, 1 is without it, and 0 stands for a CPU without SSE2 and for
+  # an installed sink.
+  class_getter direct_comparison : Int32 = direct_comparison_kind(@@dispatch_sink.nil?)
+
+  private def self.direct_comparison_kind(untraced : Bool) : Int32
+    return 0 unless untraced && FEATURES.sse2?
+    avx512_scans? ? 2 : 1
+  end
+
   # :nodoc: As `untraced_neon?`, for AVX2.
   class_getter? untraced_avx2 : Bool = FEATURES.avx2? && @@dispatch_sink.nil?
 
@@ -903,6 +913,7 @@ module SIMD::CPU
     @@untraced_neon = FEATURES.neon? && sink.nil?
     @@direct_sve_under = direct_sve_length(sink.nil?)
     @@untraced_avx2 = FEATURES.avx2? && sink.nil?
+    @@direct_comparison = direct_comparison_kind(sink.nil?)
     @@direct_avx2_max = direct_avx2_length(sink.nil?)
     @@direct_avx512_over = direct_avx512_length(sink.nil?)
   end

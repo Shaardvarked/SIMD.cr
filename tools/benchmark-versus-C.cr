@@ -490,7 +490,7 @@ compare_new_pairs.call("1-15 B, equal, new lengths", false, 15)
 compare_new_pairs.call("1-15 B, one byte off, new lengths", true, 15)
 
 # One byte off, against C that compares words.
-{ {16, 32}, {33, 128} }.each do |(least, most)|
+{ {16, 32}, {33, 64}, {33, 128}, {129, 512} }.each do |(least, most)|
   lists = Array.new(2 * SAMPLES + 1) do
     Array.new(1024) do
       a = Bytes.new(least + random.rand(most - least + 1)) { random.rand(256).to_u8! }
@@ -507,7 +507,7 @@ end
 
 # Longer equal inputs of mixed lengths against memcmp, in one order that repeats and with
 # pairs of their own in every sample.
-{ {16, 32}, {16, 64}, {33, 128} }.each do |(least, most)|
+{ {16, 32}, {16, 64}, {33, 64}, {33, 128}, {129, 512} }.each do |(least, most)|
   lists = Array.new(2 * SAMPLES + 1) do
     Array.new(1024) do
       a = Bytes.new(least + random.rand(most - least + 1)) { random.rand(256).to_u8! }
