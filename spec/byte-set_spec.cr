@@ -219,6 +219,8 @@ describe SIMD::Byte::Set do
         {"SIMD.find_any_of", "avx512"},
       }
       4.times do |i|
+        event.call(15, i + 1).should eq([{"SIMD.find_any_of", 15, "ssse3"}])
+        event.call(16, i + 1).should eq([{"SIMD.find_any_of", 16, "avx2"}])
         next unless limit = limits[i]
         event.call(limit, i + 1).should eq([{"SIMD.find_any_of", limit, "avx2"}])
         event.call(limit + 1, i + 1).should eq([{above[i][0], limit + 1, above[i][1]}])

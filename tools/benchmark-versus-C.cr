@@ -283,14 +283,15 @@ end
 
 # As `compare`, but each sample has its own list of inputs, because a CPU learns
 # which lengths follow each other in a list that repeats.
-def compare_new_lengths(name : String, lists : Array(Work), c : Work -> Int64, simd : Work -> Int64) : Nil
+def compare_new_lengths(name : String, lists : Array(T), c : T -> Int64, simd : T -> Int64) : Nil forall T
   return if ((only = ENV["ONLY"]?) && !name.matches?(Regex.new(only))) || ENV["CYCLES"]?
   raise "#{name}: C and SIMD.cr disagree" unless c.call(lists.last) == simd.call(lists.last)
   times = {[] of Float64, [] of Float64}
   SAMPLES.times do |sample|
     {c, simd}.each_with_index do |side, i|
       list = lists[2 * sample + i]
-      raise "empty input" if list.any?(&.empty?)
+      # Reads every input, so that it comes from the cache.
+      raise "wrong input" if list.sum { |input| input.is_a?(Bytes) ? input.size.to_i64 : input[0].sum(0_i64) &+ input[1].sum(0_i64) } < 0
       times[i] << elapsed { side.call(list) } / list.size
     end
   end
@@ -465,6 +466,23 @@ end
 {1, 2, 3, 4, 8, 12, 15}.each { |size| compare_pairs.call("#{size} B, equal", false, -> { size }) }
 compare_pairs.call("1-15 B, equal", false, -> { 1 + random.rand(15) })
 compare_pairs.call("1-15 B, one byte off", true, -> { 1 + random.rand(15) })
+
+# The same, with pairs of its own in every sample.
+compare_new_pairs = ->(name : String, differ : Bool, most : Int32) do
+  lists = Array.new(2 * SAMPLES + 1) do
+    Array.new(1024) do
+      a = Bytes.new(1 + random.rand(most)) { random.rand(256).to_u8! }
+      b = a.dup
+      b[random.rand(b.size)] ^= 0x20 if differ
+      {a, b}
+    end
+  end
+  compare_new_lengths("first difference #{name}", lists, ->(pairs : Pairs) { short_first_c(pairs, 1) }, ->(pairs : Pairs) { short_first_simd(pairs, 1) })
+  compare_new_lengths("equality #{name}", lists, ->(pairs : Pairs) { short_equal_c(pairs, 1).to_i64 }, ->(pairs : Pairs) { short_equal_simd(pairs, 1).to_i64 })
+end
+compare_new_pairs.call("1-3 B, equal, new lengths", false, 3)
+compare_new_pairs.call("1-15 B, equal, new lengths", false, 15)
+compare_new_pairs.call("1-15 B, one byte off, new lengths", true, 15)
 
 {1, 4, 10, 80, 200, 2000}.each do |blocks|
   buffer = Pointer(Block).malloc(blocks)

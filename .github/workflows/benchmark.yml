@@ -25,12 +25,14 @@ jobs:
       matrix:
         # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
         include:
+          - {os: ubuntu-24.04-arm, sample: 1}
+          - {os: ubuntu-24.04-arm, sample: 2}
+          - {os: ubuntu-24.04-arm, sample: 3}
+          - {os: ubuntu-24.04-arm, sample: 4}
           - {os: ubuntu-latest, sample: 1}
           - {os: ubuntu-latest, sample: 2}
           - {os: ubuntu-latest, sample: 3}
           - {os: ubuntu-latest, sample: 4}
-          - {os: ubuntu-latest, sample: 5}
-          - {os: ubuntu-latest, sample: 6}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -52,22 +54,21 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Every search in text against C, also on Arm.
-      - name: Text
-        if: ${{ !cancelled() }}
-        run: ONLY='text, per match' tools/benchmark-versus-C.sh 9 | sed 's/^/TEXT /'
-      # Exact sets at 16 to 32 bytes as one AVX2 vector: `seti` tests for under 16 bytes first, `seti2` for up to 32.
+      # Comparisons under 16 bytes: two ways to use SVE on Arm, and today's code on x86-64.
       - name: Compare versions
-        if: ${{ !cancelled() && runner.arch == 'X64' }}
+        if: ${{ !cancelled() }}
         run: |
-          trees="now=."
-          for version in seti seti2; do
-            tree="$RUNNER_TEMP/$version"
-            git worktree add -q --detach "$tree" HEAD
-            git -C "$tree" apply "$PWD/variants/$version.patch"
-            (cd "$tree" && crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
-              spec/byte-set_spec.cr) | sed "s/^/SPEC $version /"
-            trees+=" $version=$tree"
-          done
-          export ONLY='^set of (3|6|26),'
-          tools/time-offsets.sh 7 "$trees" 0 16 32 48 | sed 's/^/OFF /'
+          trees="now=."; offsets="0 16 32 48"
+          if [ "$RUNNER_ARCH" = ARM64 ]; then
+            offsets="0 5 10 15"
+            for version in sva svb; do
+              tree="$RUNNER_TEMP/$version"
+              git worktree add -q --detach "$tree" HEAD
+              git -C "$tree" apply "$PWD/variants/$version.patch"
+              (cd "$tree" && crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
+                spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version /"
+              trees+=" $version=$tree"
+            done
+          fi
+          export ONLY='^(first difference|equality|first_block (1|2|3|4|10|80) blocks, equal|any_change (1|2|3|4|10|80) blocks, equal)'
+          tools/time-offsets.sh 7 "$trees" $offsets | sed 's/^/OFF /'

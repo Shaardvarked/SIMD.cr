@@ -522,9 +522,16 @@ module SIMD
     {% elsif flag?(:x86_64) %}
       if backend.auto? && haystack.size > 0 && CPU.direct_avx2_max > 0
         if haystack.size <= set.exact_limit
-          # The AVX2 kernel would hand these over to SSSE3.
-          if haystack.size < 32
-            return X86::SSE2.find_any_nibble_exact_ssse3(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
+          # Longer inputs take one test here. Another one cost them 4% on Zen 3.
+          if haystack.size <= 32
+            if haystack.size < 16
+              return X86::SSE2.find_any_nibble_exact_ssse3(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
+            end
+            {% if flag?(:win32) %}
+              return X86::AVX2.find_in_exact_tables_to_32(haystack, set.lo_ptr)
+            {% else %}
+              X86::AVX2.return_member_to_32(haystack, set.lo_ptr)
+            {% end %}
           end
           return X86::AVX2.find_any_nibble_exact(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
         elsif haystack.size > set.avx512_over
@@ -551,9 +558,10 @@ module SIMD
         return ARM::NEON.find_any_nibble_exact(haystack, set.lo_ptr, set.bitmap_ptr)
       end
     {% elsif flag?(:x86_64) %}
-      # The AVX2 search above, while tracing.
+      # The searches above, while tracing.
       if CPU.trace? && backend.auto? && 0 < haystack.size <= set.exact_limit && CPU::FEATURES.avx2? && CPU.ssse3?
-        CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, haystack.size < 32 ? "ssse3" : "avx2")
+        CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, haystack.size < 16 ? "ssse3" : "avx2")
+        return X86::AVX2.find_in_exact_tables_to_32(haystack, set.lo_ptr) if 16 <= haystack.size <= 32
         return X86::AVX2.find_any_nibble_exact(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
       end
     {% end %}

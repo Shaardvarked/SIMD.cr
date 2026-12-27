@@ -1,19 +1,31 @@
 require "./spec-helper"
 
-# `SIMD.find_byte` holds the search of 32 to 64 bytes itself, except on Windows.
+# `SIMD.find_byte` holds the search of 32 to 64 bytes itself, and `SIMD.find_any_of` that
+# of 16 to 32 for a set with exact tables, except on Windows.
 {% if flag?(:x86_64) && !flag?(:win32) %}
   @[AlwaysInline]
   private def search_in_caller(input : Bytes, needle : UInt8) : Int32?
     SIMD::X86::AVX2.return_match_to_64(input, needle)
   end
 
-  # Holds the four sums in registers during the search, in a method built without AVX.
+  @[AlwaysInline]
+  private def search_in_caller(input : Bytes, set : SIMD::Byte::Set) : Int32?
+    SIMD::X86::AVX2.return_member_to_32(input, set.lo_ptr)
+  end
+
+  # Holds twelve sums in registers during the search, in a method built without AVX. With
+  # few, LLVM may pick only registers that the search leaves alone. A call in here,
+  # such as the allocation of an `Array`, would make it keep the sums in memory.
   @[NoInline]
-  private def sums_around_search(input : Bytes, values : StaticArray(Float64, 4)) : {Int32?, Float64, Float64, Float64, Float64}
-    a, b = values[0] + values[1], values[1] + values[2]
-    c, d = values[2] + values[3], values[3] + values[0]
-    at = search_in_caller(input, 0xfd_u8)
-    {at, a * b, b * c, c * d, d * a}
+  private def products_around_search(input : Bytes, wanted, values : Pointer(Float64), products : Pointer(Float64)) : Int32?
+    {% begin %}
+      {% for i in 0...12 %} sum{{i}} = values[{{i}}] + values[{{i + 1}}]
+      {% end %}
+      at = search_in_caller(input, wanted)
+      {% for i in 0...12 %} products[{{i}}] = sum{{i}} * sum{{(i + 1) % 12}}
+      {% end %}
+      at
+    {% end %}
   end
 {% end %}
 
@@ -44,13 +56,22 @@ describe "short AVX2 byte scans" do
 
       {% unless flag?(:win32) %}
       it "keeps the caller's floating-point values when the search is part of the caller" do
-        input = Bytes.new(48, 0x11_u8)
-        values = StaticArray[1.5, 2.25, 4.0, 8.5]
-        sums_around_search(input, values).should eq({nil, 23.4375, 78.125, 125.0, 37.5})
-        input[40] = 0xfd_u8
-        sums_around_search(input, values).should eq({40, 23.4375, 78.125, 125.0, 37.5})
-        input[31] = 0xfd_u8
-        sums_around_search(input, values).should eq({31, 23.4375, 78.125, 125.0, 37.5})
+        values = Array.new(13) { |i| 1.5 + i * i }
+        sums = Array.new(12) { |i| values[i] + values[i + 1] }
+        expected = Array.new(12) { |i| sums[i] * sums[(i + 1) % 12] }
+        products = Array.new(12, 0.0)
+        set = SIMD::Byte::Set.new(Bytes[0xfd, 0x7b])
+        [nil, 47, 31, 3].each do |at|
+          input = Bytes.new(48, 0x11_u8)
+          input[at] = 0xfd_u8 if at
+          # One call for each search, as a union of the two would share one method, in which
+          # LLVM picked other registers and a missing clobber went unnoticed.
+          products_around_search(input, 0xfd_u8, values.to_unsafe, products.to_unsafe).should eq(at)
+          products.should eq(expected)
+          next if at == 47 || at == 31
+          products_around_search(input[0, 24], set, values.to_unsafe, products.to_unsafe).should eq(at)
+          products.should eq(expected)
+        end
       end
       {% end %}
 
