@@ -1,0 +1,188 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 03:17:58
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 03:47:15
+@@ -579,6 +579,85 @@
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
++  # :nodoc: `find_in_bitmap` for 64 to 128 bytes, for a caller built without AVX-512: one block
++  # from the start and one up to the end. No branch depends on the length. The position is
++  # found as in `two_block_first_mismatch`.
++  @[AlwaysInline]
++  def self.two_block_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
++    base = input.to_unsafe
++    second = input.size.to_i64 &- 64
++    at = -1_i64
++    bits = 0_u64
++    asm("vbroadcasti64x4 ($3), %zmm18
++         vpbroadcastq $4, %zmm19
++         vmovdqu64 ($2), %zmm16
++         vmovdqu64 ($2,$5), %zmm17
++         vpsrlw $$3, %zmm16, %zmm20
++         vpsrlw $$3, %zmm17, %zmm21
++         vpermb %zmm18, %zmm20, %zmm20
++         vpermb %zmm18, %zmm21, %zmm21
++         vpermb %zmm19, %zmm16, %zmm16
++         vpermb %zmm19, %zmm17, %zmm17
++         movq $$-1, $0
++         vptestmb %zmm20, %zmm16, %k1
++         vptestmb %zmm21, %zmm17, %k2
++         kortestq %k2, %k1
++         jz 1f
++         kmovq %k2, $0
++         tzcntq $0, $0
++         addq $5, $0
++         kmovq %k1, $1
++         tzcntq $1, $1
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits)
++            : "r"(base), "r"(bitmap), "r"(0x8040201008040201_u64), "r"(second)
++            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21",
++              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "k1", "k2", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
++  end
++
++  # :nodoc: The same for 1 to 64 bytes with two blocks of 32. The bitmap fits one of them.
++  @[AlwaysInline]
++  def self.find_in_bitmap_to_64(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
++    base = input.to_unsafe
++    n = input.size.to_i64
++    second = ::Math.max(n &- 32, 0_i64)
++    at = -1_i64
++    bits = 0_u64
++    asm("vmovdqu64 ($3), %ymm18
++         vpbroadcastq $4, %ymm19
++         movq $$-1, $0
++         bzhil ${6:k}, ${0:k}, ${1:k}
++         kmovd ${1:k}, %k1
++         vmovdqu8 ($2), %ymm16 {%k1} {z}
++         vmovdqu8 ($2,$5), %ymm17 {%k1} {z}
++         vpsrlw $$3, %ymm16, %ymm20
++         vpsrlw $$3, %ymm17, %ymm21
++         vpermb %ymm18, %ymm20, %ymm20
++         vpermb %ymm18, %ymm21, %ymm21
++         vpermb %ymm19, %ymm16, %ymm16
++         vpermb %ymm19, %ymm17, %ymm17
++         vptestmb %ymm20, %ymm16, %k2 {%k1}
++         vptestmb %ymm21, %ymm17, %k3 {%k1}
++         kortestd %k3, %k2
++         jz 1f
++         kmovd %k3, ${0:k}
++         tzcntl ${0:k}, ${0:k}
++         addq $5, $0
++         kmovd %k2, ${1:k}
++         tzcntl ${1:k}, ${1:k}
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits)
++            : "r"(base), "r"(bitmap), "r"(0x8040201008040201_u64), "r"(second), "r"(n)
++            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21",
++              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "k1", "k2", "k3", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
++  end
++
+   # As `find_byte`, testing each byte's top bit.
+   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
+   def self.first_non_ascii(input : Bytes) : Int32?
+--- a/src/SIMD/byte/set.cr	2026-12-27 03:17:58
++++ b/src/SIMD/byte/set.cr	2026-12-27 03:47:15
+@@ -39,15 +39,24 @@
+     # :nodoc: `Auto` uses AVX-512 for an input longer than this.
+     getter avx512_over = Int32::MAX
+ 
++    # :nodoc: The longest input that `Auto` searches as two blocks with AVX-512, or 0.
++    getter pair_max = 0
++
++    @exact = false
++
+     # A set of the distinct bytes of `bytes`.
+     def initialize(bytes : Bytes)
+       @size = Byte::Set.build_bitmap(bytes, pointerof(@bitmap).as(UInt64*), pointerof(@uniq).as(UInt8*))
+       return if @size == 0 || @size == 256
+       # SVE2's `MATCH` reads all 16 entries, so the last member fills the rest.
+       (@size...16).each { |i| uniq_ptr[i] = uniq_ptr[@size - 1] }
+-      @avx512_over = AVX512_MIN - 1 if @size > 2 && CPU.avx512_sets?
++      if CPU.avx512_sets?
++        @pair_max = 128
++        @avx512_over = 128 if @size > 2
++      end
+       if Byte::Set.build_exact_nibbles(bitmap_ptr, lo_ptr, hi_ptr)
+         @exact_limit = longest_table_search
++        @exact = true
+       else
+         Byte::Set.build_nibbles(@size, uniq_ptr, bytes, lo_ptr, hi_ptr)
+       end
+@@ -57,7 +66,7 @@
+     # known here. A search then compares its length with one value.
+     private def longest_table_search : Int32
+       {% if flag?(:x86_64) %}
+-        return @size <= 2 ? 128 : AVX512_MIN - 1 if CPU.avx512_sets?
++        return 0 if CPU.avx512_sets?
+         # `find_byte`, `find_any2` and `find_any3` compare with each member, which
+         # takes less per byte and more per call. On Zen 3 three members took 7.4 ns
+         # with the tables and 11.8 without at 160 bytes, and 25 either way at 1,024.
+@@ -111,7 +120,7 @@
+     # :nodoc: Whether a byte is in the set exactly when its two table entries
+     # share a bit, so that a match needs no check against the bitmap.
+     def exact? : Bool
+-      @exact_limit > 0
++      @exact
+     end
+ 
+     # :nodoc: Sets a bit in the zeroed 256-bit `bitmap` for each byte of
+--- a/src/SIMD/operations/byte-search.cr	2026-12-27 03:17:58
++++ b/src/SIMD/operations/byte-search.cr	2026-12-27 03:47:15
+@@ -610,6 +610,9 @@
+           return X86::AVX2.find_any_nibble_exact(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
+         elsif haystack.size > set.avx512_over
+           return X86::AVX512.find_in_bitmap(haystack, set.bitmap_ptr)
++        elsif haystack.size <= set.pair_max
++          return X86::AVX512.find_in_bitmap_to_64(haystack, set.bitmap_ptr) if haystack.size <= 64
++          return X86::AVX512.two_block_find_in_bitmap(haystack, set.bitmap_ptr)
+         end
+       end
+     {% end %}
+@@ -632,7 +635,12 @@
+         return ARM::NEON.find_any_nibble_exact(haystack, set.lo_ptr, set.bitmap_ptr)
+       end
+     {% elsif flag?(:x86_64) %}
++      return find_byte(haystack, set.uniq_ptr[0]) if backend.auto? && set.size == 1 && haystack.size > 128
+       # The searches above, while tracing.
++      if CPU.trace? && backend.auto? && haystack.size > 0 && haystack.size <= set.pair_max
++        CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, "avx512")
++        return X86::AVX512.find_in_bitmap(haystack, set.bitmap_ptr)
++      end
+       if CPU.trace? && backend.auto? && 0 < haystack.size <= set.exact_limit && CPU::FEATURES.avx2? && CPU.ssse3?
+         CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, haystack.size < 16 ? "ssse3" : "avx2")
+         return X86::AVX2.find_in_exact_tables_to_32(haystack, set.lo_ptr) if 16 <= haystack.size <= 32
+--- a/spec/byte-set_spec.cr	2026-12-27 03:17:58
++++ b/spec/byte-set_spec.cr	2026-12-27 03:47:15
+@@ -209,20 +209,20 @@
+         SIMD::CPU.capture_dispatch { SIMD.find_any_of(Bytes.new(len, 1_u8), set) }.map { |e| {e.op, e.n, e.ran} }
+       end
+       vbmi = SIMD::CPU.avx512_scans? && SIMD::CPU.features.avx512_vbmi?
+-      limits = vbmi ? {128, 128, 63, 63} : {256, 256, 512, nil}
++      limits = vbmi ? {63, 63, 63, 63} : {256, 256, 512, nil}
+       # `find_byte` has its own AVX-512 limit, so it can use that without VBMI.
+       find_byte = SIMD::CPU.avx512_scans? && limits[0] + 1 >= SIMD::CPU::AVX512_SEARCH_MIN ? "avx512" : "avx2"
+       above = {
+-        {"SIMD.find_byte", find_byte},
+-        {"SIMD.find_any2", "avx2"},
++        vbmi ? {"SIMD.find_any_of", "avx512"} : {"SIMD.find_byte", find_byte},
++        vbmi ? {"SIMD.find_any_of", "avx512"} : {"SIMD.find_any2", "avx2"},
+         vbmi ? {"SIMD.find_any_of", "avx512"} : {"SIMD.find_any3", "avx2"},
+         {"SIMD.find_any_of", "avx512"},
+       }
+       4.times do |i|
+-        event.call(15, i + 1).should eq([{"SIMD.find_any_of", 15, "ssse3"}])
+-        event.call(16, i + 1).should eq([{"SIMD.find_any_of", 16, "avx2"}])
++        event.call(15, i + 1).should eq([{"SIMD.find_any_of", 15, vbmi ? "avx512" : "ssse3"}])
++        event.call(16, i + 1).should eq([{"SIMD.find_any_of", 16, vbmi ? "avx512" : "avx2"}])
+         next unless limit = limits[i]
+-        event.call(limit, i + 1).should eq([{"SIMD.find_any_of", limit, "avx2"}])
++        event.call(limit, i + 1).should eq([{"SIMD.find_any_of", limit, vbmi ? "avx512" : "avx2"}])
+         event.call(limit + 1, i + 1).should eq([{above[i][0], limit + 1, above[i][1]}])
+       end
+       event.call(5000, 4).should eq([{"SIMD.find_any_of", 5000, vbmi ? "avx512" : "avx2"}])

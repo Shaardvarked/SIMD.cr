@@ -344,7 +344,7 @@ end
 {% end %}
 
 # Kept in one place, as the C remembers the set it searched last by address.
-SETS = { {1, "<"}, {3, "<>&"}, {4, "<>&\\"}, {6, "{}[]:,"}, {26, ('A'..'Z').join} }.map do |members, bytes|
+SETS = { {1, "<"}, {2, "<&"}, {3, "<>&"}, {4, "<>&\\"}, {6, "{}[]:,"}, {26, ('A'..'Z').join} }.map do |members, bytes|
   {members, SIMD::Byte::Set.new(bytes)}
 end
 
@@ -639,6 +639,11 @@ SETS.each do |members, set|
     Array.new(1024) { plain[100, random.rand(64..128)].dup.tap { |input| input[-1] = set.uniq_ptr[0] } }
   end
   compare_new_lengths("set of #{members}, 64-128 B, last byte, new lengths", ends, ->(work : Work) { set_c(work, set, 1) }, ->(work : Work) { set_simd(work, set, 1) })
+  # Short pieces of text, with and without members, that no other sample has.
+  fresh = Array.new(2 * SAMPLES + 1) do |i|
+    Array.new(2048) { new_text[i][random.rand(NEW_TEXT_SIZE - 32), random.rand(1..31)] }
+  end
+  compare_new_lengths("set of #{members}, 1-31 B text, new pieces", fresh, ->(work : Work) { set_c(work, set, 1) }, ->(work : Work) { set_simd(work, set, 1) })
   new_lengths.each do |name, lists|
     compare_new_lengths("set of #{members}, #{name}", lists, ->(work : Work) { set_c(work, set, 1) }, ->(work : Work) { set_simd(work, set, 1) })
   end
