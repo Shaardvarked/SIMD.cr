@@ -1,5 +1,22 @@
 require "./spec-helper"
 
+# `SIMD.find_byte` holds the search of 32 to 64 bytes itself, except on Windows.
+{% if flag?(:x86_64) && !flag?(:win32) %}
+  @[AlwaysInline]
+  private def search_in_caller(input : Bytes, needle : UInt8) : Int32?
+    SIMD::X86::AVX2.return_match_to_64(input, needle)
+  end
+
+  # Holds the four sums in registers during the search, in a method built without AVX.
+  @[NoInline]
+  private def sums_around_search(input : Bytes, values : StaticArray(Float64, 4)) : {Int32?, Float64, Float64, Float64, Float64}
+    a, b = values[0] + values[1], values[1] + values[2]
+    c, d = values[2] + values[3], values[3] + values[0]
+    at = search_in_caller(input, 0xfd_u8)
+    {at, a * b, b * c, c * d, d * a}
+  end
+{% end %}
+
 # 32..63 byte searches use two bounded overlapping YMM loads;
 # the second load may overlap the first but must never change first-match
 # ordering or count an overlapping byte twice.
@@ -24,6 +41,18 @@ describe "short AVX2 byte scans" do
           end
         end
       end
+
+      {% unless flag?(:win32) %}
+      it "keeps the caller's floating-point values when the search is part of the caller" do
+        input = Bytes.new(48, 0x11_u8)
+        values = StaticArray[1.5, 2.25, 4.0, 8.5]
+        sums_around_search(input, values).should eq({nil, 23.4375, 78.125, 125.0, 37.5})
+        input[40] = 0xfd_u8
+        sums_around_search(input, values).should eq({40, 23.4375, 78.125, 125.0, 37.5})
+        input[31] = 0xfd_u8
+        sums_around_search(input, values).should eq({31, 23.4375, 78.125, 125.0, 37.5})
+      end
+      {% end %}
 
       it "finds the earliest mismatch even inside overlapping vector tails" do
         [32, 33, 47, 48, 49, 62, 63, 64, 65].each do |n|

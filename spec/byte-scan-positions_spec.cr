@@ -59,7 +59,7 @@ describe "SIMD byte scans" do
     end
   end
 
-  it "return every single match position at every length" do
+  it "return the first match at every position and length, alone and before other matches" do
     filler = 0x67_u8
     two = Bytes[0x22, 0x5c]
     three = Bytes[0x22, 0x5c, 0x0a]
@@ -113,6 +113,12 @@ describe "SIMD byte scans" do
             fail "#{name} size=#{size} position=#{position} backend=#{backend}: got #{got.inspect}" unless got == position
             input[position] = filler
           end
+          # Now every byte after the position matches too.
+          (size - 1).downto(0) do |position|
+            input[position] = hit.call(name, position)
+            got = op.call(input, backend)
+            fail "#{name} size=#{size} matches from #{position} on, backend=#{backend}: got #{got.inspect}" unless got == position
+          end
         end
 
         left = Bytes.new(size + 48, filler)
@@ -129,6 +135,17 @@ describe "SIMD byte scans" do
           last = SIMD.last_mismatch(a, b, backend: backend)
           fail "last_mismatch size=#{size} position=#{position} backend=#{backend}: got #{last.inspect}" unless last == position
           b[position] = filler
+        end
+        (size - 1).downto(0) do |position|
+          b[position] = 0x41_u8
+          got = SIMD.first_mismatch(a, b, backend: backend)
+          fail "first_mismatch size=#{size} mismatches from #{position} on, backend=#{backend}: got #{got.inspect}" unless got == position
+        end
+        b.fill(filler)
+        size.times do |position|
+          b[position] = 0x41_u8
+          last = SIMD.last_mismatch(a, b, backend: backend)
+          fail "last_mismatch size=#{size} mismatches up to #{position}, backend=#{backend}: got #{last.inspect}" unless last == position
         end
       end
     end

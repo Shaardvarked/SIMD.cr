@@ -238,12 +238,12 @@ macOS cannot pin a program to a kind of core. Slower-core runs use background pr
 ## On servers
 
 On 26 December 2026 the same comparison ran on GitHub's servers, and SIMD.cr was slower than C in
-many cases. The changes below followed, and the comparison ran fifteen more times the same day. Which CPUs a
+many cases. The changes below followed, and the comparison ran over twenty more times the same day. Which CPUs a
 run gets is up to GitHub, so some have no time from before. "After" is from the last runs that had the CPU.
 On Zen 3, Zen 4, Emerald Rapids and Granite Rapids it is the mean over four positions of the code in memory.
 Emerald Rapids was not timed again after set searches started AVX-512 at 64 bytes. A range is from several
 machines or runs. The counts leave out the text that is new to the CPU, which came later, and the changes
-to set searches that followed from it.
+that followed it.
 
 | CPU | Cases slower than C, before | After | Time after / before |
 | --- | ---: | ---: | ---: |
@@ -272,13 +272,13 @@ because two machines with the same CPU can differ in speed by a sixth. Some time
 | `find_byte`, 8,192 bytes | 70.6 / 72.6 / 48.1 | 44.1 / 33.8 / 21.2 | 59.3 / 65.4 / 41.3 | 180 / 178 / 178 |
 
 "C" and "after" are from the twelfth run and "before" is from the first. The Emerald Rapids machine of the
-twelfth was a sixth faster than the one of the first. The last change, to when AVX-512 starts, does not affect
-these lengths.
+twelfth was a sixth faster than the one of the first. `find_byte` at 32 bytes has since become faster again, as
+described below.
 
 **What is still slower:**
 
-- **`find_byte` at 32 bytes** on Intel, by 0.6 ns on Emerald Rapids, 0.7 to 0.8 on Granite Rapids and 1.1 on
-  Ice Lake, and at 64 bytes on the last two by 0.5 to 0.6.
+- **`find_byte` at 128 bytes** on Granite Rapids, by 0.5 ns. Ice Lake was 1.1 ns behind at 32 bytes and has not
+  been timed since that changed.
 - **Comparisons under 16 bytes** on Neoverse, by up to 0.8 ns, and on Granite Rapids and Ice Lake, by up to
   0.6. Zen 4 and Zen 5 are 0.3 behind at 1 byte. For 1 byte Neoverse N2 runs about 40
   instructions, and 28 for the C. Most of the rest are checks the C does not make: that the lengths are
@@ -306,7 +306,7 @@ Instructions per call:
 | --- | ---: | ---: | ---: |
 | x86-64, first difference, 32 bytes | 43 | 91 | 50 |
 | x86-64, `find_byte`, 15 bytes | 95 | 110 | 42 |
-| x86-64, `find_byte`, 32 bytes | 39 | 77 | 46 |
+| x86-64, `find_byte`, 32 bytes | 39 | 77 | 33 |
 | x86-64, set of 6, 15 bytes | 174 | 211 | 56 |
 | x86-64, set of 6, 32 bytes | 59 | 103 | 63 |
 | Neoverse, set of 6, 16 bytes | 34 | 157 | 32 |
@@ -346,6 +346,18 @@ Each cause belongs to some CPUs only, and so does each change:
   3% more, except 12 bytes on Emerald Rapids, where every version varied by 0.3 ns. Aligning the loop to 64 bytes
   instead of 32 was tried with it. It moved the code after the kernel to its slower place in every build, and
   12 bytes on Zen 4 always took 3.0 ns instead of 2.4 or 3.0.
+- **x86-64: reaching the kernel took longer than searching 32 bytes.** The call, its stack frame, three tests of
+  the length, a check of the result and a second `vzeroupper` from LLVM came to more instructions than the search.
+  `SIMD.find_byte` now holds the search of 32 to 64 bytes itself and reads the vector at each end. That
+  takes 0.71 to 0.86 of the time on Zen 3, Zen 4, Zen 5, Emerald Rapids and Granite Rapids, and the two Intel CPUs,
+  which were up to a third behind the C at 32 bytes, are level with it or ahead. **The cost** is one more test for
+  longer inputs. The kernel no longer tests for the short ones, which makes up for most of it. On Zen 3 and Zen 5 65
+  to 511 bytes take up to 6% longer. Zen 4 took up to 9% longer in a version that still had one more jump from 129
+  bytes on, and has not been timed without it. On Granite Rapids lengths from 65 to 160 bytes take 8 to 16% less,
+  except 127, which takes 8% more. On Zen 5 a search of 4 bytes takes 0.5 ns longer and is now level with the C. The cause of that is not known.
+- **The second `vzeroupper` stayed in the other kernels.** `-vzeroupper` in `@[TargetFeature]` turns it off. In all
+  the search kernels that made 43 to 54 of 254 cases slower on Zen 4 and 13 to 14 faster, and on Granite Rapids 28
+  slower and 32 faster.
 - **x86-64: long scans started wherever the input did.** At an address that is not a multiple of 32
   or 64, loads cross cache lines and count twice. The C library's `memchr` moves to such an address
   first. `find_byte` and the AVX-512 set search now do so from 512 bytes. At 8 KiB this and
@@ -423,7 +435,10 @@ ns on Emerald Rapids and from 2.0 to 1.9 on Zen 4, and stayed at 1.3 on Zen 5.
    [Log](history/BENCHMARKS.md#scatter-on-x86-64-and-arm-servers)
 10. Time a change with the code at several addresses, in steps of 4 bytes on Arm and 16 on x86-64.
     `find_byte` seemed to lose 10% twice, in builds where its own code had not changed.
-11. Never time the same text twice. The CPU learns it, even at 1 MiB, and then a kernel with more
+11. For the shortest inputs of a kernel, count the instructions around the search too. A search of
+    two vectors can sit in the caller.
+    [How to do that safely](ARCHITECTURE.md#rules-for-hand-written-assembly)
+12. Never time the same text twice. The CPU learns it, even at 1 MiB, and then a kernel with more
     branches to guess looks as good as one with fewer.
 
 ## Run it again

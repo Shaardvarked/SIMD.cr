@@ -227,9 +227,16 @@ search that finds nothing.
 `zmm0` to `zmm15` in AVX-512 code, because `vzeroupper` changes them all. Kernels that return through
 `SIMD::X86.finish_win64_avx` need that call for Windows unwinding, so keep it.
 
+**AVX in a caller.** LLVM accepts AVX instructions in the `asm` of a method without `@[TargetFeature]`, so a very short
+search can sit in its caller (`return_match_to_64` in `src/SIMD/backends/x86/AVX2.cr`). In code built without AVX, LLVM
+ignores a clobber of `ymm0` and gives no error. The caller's floating-point values are then overwritten. List `xmm0`,
+`xmm1` and so on for every register the `asm` writes, and all of `ymm0` to `ymm15` as well for callers built with AVX.
+Test it with values held in registers during the search, in an optimized build
+(`spec/short-byte-scans_spec.cr`). Leave it out on Windows, because `finish_win64_avx` does not compile without AVX.
+
 **Features.** Give a kernel `@[TargetFeature]` with every extension it uses, and test the matching `CPU` predicate in the
 dispatcher before calling it. LLVM cannot inline such a kernel into its dispatcher, so for very short input a baseline
-kernel can win.
+kernel or AVX in the caller can win.
 
 **Aliasing.** Load all operands of a step before its first store.
 

@@ -101,7 +101,8 @@ Homebrew's. x86-64 has no such floor.
 - On x86-64, `first_mismatch`, `equal_bytes?`, `find_byte` and searches with a
   `SIMD::Byte::Set` whose tables are exact take 23 to 49% fewer instructions
   from 16 to 64 bytes. From 8 to 15 bytes `find_byte` and those sets take 44 to
-  79% fewer, and `first_mismatch` takes 3 more. Sets use AVX-512 from 64 bytes on
+  79% fewer, and `first_mismatch` takes 3 more. From 32 to 64 bytes `find_byte`
+  runs in the caller and takes another 14 to 29% less time. Sets use AVX-512 from 64 bytes on
   CPUs with VBMI, and `find_byte` and `first_mismatch` from 256. On four server
   CPUs the median time over the cases tested fell by 25 to 28%, next to the
   same C code.
