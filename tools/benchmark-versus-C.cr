@@ -18,6 +18,7 @@ lib DirectC
   fun c_short_first(a : UInt8*, b : UInt8*, size : Int64) : Int64
   fun c_short_equal(a : UInt8*, b : UInt8*, size : Int64) : Int32
   fun c_library_first(a : UInt8*, b : UInt8*, size : Int64) : Int64
+  fun c_words_first(a : UInt8*, b : UInt8*, size : Int64) : Int64
   fun c_find_byte(input : UInt8*, size : Int64, needle : UInt8) : Int64
   fun c_find_in_set(input : UInt8*, size : Int64, set : UInt8*) : Int64
   {% if flag?(:x86_64) %}
@@ -167,6 +168,7 @@ pairs_loop(:short_first_simd) { short_first(a, b) }
 pairs_loop(:short_equal_c) { DirectC.c_short_equal(a, b, a.size.to_i64) }
 pairs_loop(:short_equal_simd) { short_equal(a, b) }
 pairs_loop(:library_first) { DirectC.c_library_first(a, b, a.size.to_i64) }
+pairs_loop(:words_first) { DirectC.c_words_first(a, b, a.size.to_i64) }
 pairs_loop(:library_equal) { DirectC.c_library_first(a, b, a.size.to_i64) + 2 }
 
 # Counts every match in every input by searching again after each one.
@@ -486,6 +488,22 @@ end
 compare_new_pairs.call("1-3 B, equal, new lengths", false, 3)
 compare_new_pairs.call("1-15 B, equal, new lengths", false, 15)
 compare_new_pairs.call("1-15 B, one byte off, new lengths", true, 15)
+
+# One byte off, against C that compares words.
+{ {16, 32}, {33, 128} }.each do |(least, most)|
+  lists = Array.new(2 * SAMPLES + 1) do
+    Array.new(1024) do
+      a = Bytes.new(least + random.rand(most - least + 1)) { random.rand(256).to_u8! }
+      b = a.dup
+      b[random.rand(b.size)] ^= 0x20
+      {a, b}
+    end
+  end
+  pairs = lists.last
+  name = "first difference #{least}-#{most} B, one byte off"
+  compare(name, 1024, ->(n : Int32) { words_first(pairs, n) }, ->(n : Int32) { short_first_simd(pairs, n) })
+  compare_new_lengths("#{name}, new lengths", lists, ->(list : Pairs) { words_first(list, 1) }, ->(list : Pairs) { short_first_simd(list, 1) })
+end
 
 # Longer equal inputs of mixed lengths against memcmp, in one order that repeats and with
 # pairs of their own in every sample.
