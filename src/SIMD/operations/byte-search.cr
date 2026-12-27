@@ -286,7 +286,7 @@ module SIMD
             return X86::SSE2.short_equal_bytes?(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
           end
           if left.size <= 128
-            return X86::AVX512.two_block_first_mismatch(left, right).nil? if CPU.direct_comparison > 1
+            return X86::AVX512.two_block_equal_bytes?(left, right) if CPU.direct_comparison > 1
             return X86::AVX2.medium_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
           else
             return X86::AVX2.long_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
