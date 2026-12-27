@@ -145,8 +145,10 @@ module SIMD::X86::AVX512
     offset = 0_u64
     bits = 0_u64
     rest = 0_u64
-    # As in `find_byte`, but a match in a 256-byte step is found again by the
-    # one-block steps (label 2), and those steps also take up to 255 bytes left.
+    # As in `find_byte`, but one-block steps (label 2) take the up to 255 bytes left,
+    # and from 512 bytes the first four blocks are tested one by one. In text most
+    # matches are that near, and the step that holds one is hard to predict. Each pair
+    # of blocks is computed before its first test, so a wrong guess costs less.
     asm("vbroadcasti64x4 ($5), %zmm1
          vpbroadcastq $6, %zmm2
          xorq $0, $0
@@ -158,14 +160,41 @@ module SIMD::X86::AVX512
          cmpq $$512, $4
          jb 1f
          vmovdqu64 ($3), %zmm3
+         vmovdqu64 64($3), %zmm5
          vpsrlw $$3, %zmm3, %zmm4
+         vpsrlw $$3, %zmm5, %zmm6
          vpermb %zmm1, %zmm4, %zmm4
+         vpermb %zmm1, %zmm6, %zmm6
          vpermb %zmm2, %zmm3, %zmm3
+         vpermb %zmm2, %zmm5, %zmm5
          vptestmb %zmm4, %zmm3, %k1
+         vptestmb %zmm6, %zmm5, %k2
          kmovq %k1, $1
          testq $1, $1
          jnz 9f
-         movq $3, $0
+         movl $$64, ${0:k}
+         kmovq %k2, $1
+         testq $1, $1
+         jnz 9f
+         vmovdqu64 128($3), %zmm7
+         vmovdqu64 192($3), %zmm9
+         vpsrlw $$3, %zmm7, %zmm8
+         vpsrlw $$3, %zmm9, %zmm10
+         vpermb %zmm1, %zmm8, %zmm8
+         vpermb %zmm1, %zmm10, %zmm10
+         vpermb %zmm2, %zmm7, %zmm7
+         vpermb %zmm2, %zmm9, %zmm9
+         vptestmb %zmm8, %zmm7, %k3
+         vptestmb %zmm10, %zmm9, %k4
+         movl $$128, ${0:k}
+         kmovq %k3, $1
+         testq $1, $1
+         jnz 9f
+         movl $$192, ${0:k}
+         kmovq %k4, $1
+         testq $1, $1
+         jnz 9f
+         leaq 192($3), $0
          orq $$63, $0
          subq $3, $0
          incq $0
@@ -187,14 +216,14 @@ module SIMD::X86::AVX512
          vpermb %zmm2, %zmm5, %zmm5
          vpermb %zmm2, %zmm7, %zmm7
          vpermb %zmm2, %zmm9, %zmm9
-         vpandq %zmm4, %zmm3, %zmm3
-         vpandq %zmm8, %zmm7, %zmm7
-         vpternlogq $$0xF8, %zmm6, %zmm5, %zmm3
-         vpternlogq $$0xF8, %zmm10, %zmm9, %zmm7
-         vporq %zmm7, %zmm3, %zmm3
-         vptestmb %zmm3, %zmm3, %k1
+         vpandq %zmm4, %zmm3, %zmm11
+         vpandq %zmm8, %zmm7, %zmm12
+         vpternlogq $$0xF8, %zmm6, %zmm5, %zmm11
+         vpternlogq $$0xF8, %zmm10, %zmm9, %zmm12
+         vporq %zmm12, %zmm11, %zmm11
+         vptestmb %zmm11, %zmm11, %k1
          kortestq %k1, %k1
-         jnz 2f
+         jnz 7f
          addq $$256, $0
          cmpq $2, $0
          jbe 1b
@@ -220,6 +249,25 @@ module SIMD::X86::AVX512
          jae 9f
          movq $2, $0
          jmp 3b
+       7:
+         vptestmb %zmm4, %zmm3, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vptestmb %zmm6, %zmm5, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vptestmb %zmm8, %zmm7, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vptestmb %zmm10, %zmm9, %k1
+         kmovq %k1, $1
+         jmp 9f
        4:
          movq $$-1, $1
          bzhiq $4, $1, $1

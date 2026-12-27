@@ -58,13 +58,20 @@ jobs:
       - name: Text
         if: ${{ !cancelled() }}
         run: ONLY='text, per match' tools/benchmark-versus-C.sh 9 | sed 's/^/TEXT /'
-      # Set searches in text, each version with its specs first. From 512 bytes they test
-      # vectors on their own before the wide loop: one at a time, or two or four ahead.
+      # Searches in text, each version with its specs first. On Arm: the position in a step
+      # without branches (free), the first 64 bytes one vector at a time (single) or two
+      # ahead (pair), and pair with free (both). On x86-64: the first 128 bytes with AVX2.
       - name: Compare versions
-        if: ${{ !cancelled() && runner.arch == 'X64' }}
+        if: ${{ !cancelled() }}
         run: |
+          if [ "$(uname -m)" = x86_64 ]; then
+            versions='avx2-single avx2-pair avx2-quad' offsets='0 16 32 48'
+            export SIMD_DISABLE_FEATURES=avx512
+          else
+            versions='neon-free neon-single neon-pair neon-both' offsets='0 5 10 15'
+          fi
           trees="now=."
-          for version in single pair quad; do
+          for version in $versions; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
             git -C "$tree" apply "$PWD/variants/$version.patch"
@@ -72,5 +79,5 @@ jobs:
               spec/byte-scan-positions_spec.cr) | sed "s/^/SPEC $version /"
             trees+=" $version=$tree"
           done
-          export ONLY='^set of (3|4|6|26), (.* text, per match|(160|256|511|1024|8192) B, no match)'
-          tools/time-offsets.sh 7 "$trees" 0 16 32 48 | sed 's/^/OFF /'
+          export ONLY='text, per match|^(set of (3|4|6|26)|find_byte)[, ]+(16|32|64|160|256|511|1024|8192) B, no match'
+          tools/time-offsets.sh 7 "$trees" $offsets | sed 's/^/OFF /'

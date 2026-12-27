@@ -1,0 +1,71 @@
+diff --git bench/src/SIMD/backends/x86/AVX2/byte-search.cr w-quad/src/SIMD/backends/x86/AVX2/byte-search.cr
+index 349f488..18a7584 100644
+--- bench/src/SIMD/backends/x86/AVX2/byte-search.cr
++++ w-quad/src/SIMD/backends/x86/AVX2/byte-search.cr
+@@ -604,6 +604,8 @@ module SIMD::X86::AVX2
+          cmpq $$128, $4
+          jb 2f
+          leaq -128($4), $2
++         cmpq $$512, $4
++         jae 5f
+        1:
+          vmovdqu ($3,$0), %ymm8
+          vmovdqu 32($3,$0), %ymm9
+@@ -664,6 +666,57 @@ module SIMD::X86::AVX2
+          orq $2, $1
+          addq $$64, $0
+          jmp 9f
++       5:
++         vmovdqu ($3), %ymm8
++         vpand %ymm3, %ymm8, %ymm12
++         vpsrlw $$4, %ymm8, %ymm8
++         vpand %ymm3, %ymm8, %ymm8
++         vpshufb %ymm12, %ymm1, %ymm12
++         vpshufb %ymm8, %ymm2, %ymm8
++         vpand %ymm12, %ymm8, %ymm8
++         vmovdqu 32($3), %ymm9
++         vpand %ymm3, %ymm9, %ymm12
++         vpsrlw $$4, %ymm9, %ymm9
++         vpand %ymm3, %ymm9, %ymm9
++         vpshufb %ymm12, %ymm1, %ymm12
++         vpshufb %ymm9, %ymm2, %ymm9
++         vpand %ymm12, %ymm9, %ymm9
++         vmovdqu 64($3), %ymm10
++         vpand %ymm3, %ymm10, %ymm12
++         vpsrlw $$4, %ymm10, %ymm10
++         vpand %ymm3, %ymm10, %ymm10
++         vpshufb %ymm12, %ymm1, %ymm12
++         vpshufb %ymm10, %ymm2, %ymm10
++         vpand %ymm12, %ymm10, %ymm10
++         vmovdqu 96($3), %ymm11
++         vpand %ymm3, %ymm11, %ymm12
++         vpsrlw $$4, %ymm11, %ymm11
++         vpand %ymm3, %ymm11, %ymm11
++         vpshufb %ymm12, %ymm1, %ymm12
++         vpshufb %ymm11, %ymm2, %ymm11
++         vpand %ymm12, %ymm11, %ymm11
++         vpcmpeqb %ymm7, %ymm8, %ymm8
++         vpmovmskb %ymm8, ${1:k}
++         notl ${1:k}
++         vpcmpeqb %ymm7, %ymm9, %ymm9
++         vpmovmskb %ymm9, ${2:k}
++         notl ${2:k}
++         shlq $$32, $2
++         orq $2, $1
++         jnz 9f
++         movl $$64, ${0:k}
++         vpcmpeqb %ymm7, %ymm10, %ymm10
++         vpmovmskb %ymm10, ${1:k}
++         notl ${1:k}
++         vpcmpeqb %ymm7, %ymm11, %ymm11
++         vpmovmskb %ymm11, ${2:k}
++         notl ${2:k}
++         shlq $$32, $2
++         orq $2, $1
++         jnz 9f
++         movl $$128, ${0:k}
++         leaq -128($4), $2
++         jmp 1b
+        4:
+          cmpq $$96, $2
+          jbe 3f

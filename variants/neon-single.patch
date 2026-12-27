@@ -1,0 +1,41 @@
+diff --git n-now/src/SIMD/backends/ARM/NEON.cr n-single/src/SIMD/backends/ARM/NEON.cr
+index ff9e4fc..80620e0 100644
+--- n-now/src/SIMD/backends/ARM/NEON.cr
++++ n-single/src/SIMD/backends/ARM/NEON.cr
+@@ -224,6 +224,36 @@ module SIMD::ARM::NEON
+          csel $3, $4, xzr, lt
+          add $3, $5, $3
+          add $4, $5, $4
++         cmp $6, #112
++         b.lt 6f
++         mov $0, #0
++         ldr q16, [$5, #0]
++         {{c16.id}}
++         shrn v16.8b, v16.8h, #4
++         fmov $1, d16
++         cbnz $1, 2f
++         mov $0, #16
++         ldr q17, [$5, #16]
++         {{c17.id}}
++         shrn v17.8b, v17.8h, #4
++         fmov $1, d17
++         cbnz $1, 2f
++         mov $0, #32
++         ldr q18, [$5, #32]
++         {{c18.id}}
++         shrn v18.8b, v18.8h, #4
++         fmov $1, d18
++         cbnz $1, 2f
++         mov $0, #48
++         ldr q19, [$5, #48]
++         {{c19.id}}
++         shrn v19.8b, v19.8h, #4
++         fmov $1, d19
++         cbnz $1, 2f
++         add $2, $5, #64
++         mov $3, $2
++         {% unless flag?(:win32) %} .p2align 3
++         {% end %}
+          6:
+          ldp q16, q17, [$2]
+          ldp q18, q19, [$3, #32]
