@@ -77,23 +77,31 @@ module SIMD::X86::AVX512
     at.to_i32!
   end
 
-  # :nodoc: The same without the position, so that nothing depends on the content either.
+  # :nodoc: 33 to 128 bytes, for a caller built without AVX-512: two blocks of 32 from the
+  # start and two up to the end, which are the same two up to 64 bytes. No branch depends on
+  # the length or the content. The blocks are combined as in `four_block_first_mismatch`.
+  # 32-byte loads do not wait for the 512-bit units, which cost Emerald Rapids up to 0.9 ns
+  # when the inputs are new. `first_mismatch` keeps its two loads of 64, as finding the
+  # position in four blocks took longer than this saves on most CPUs.
   @[AlwaysInline]
-  def self.two_block_equal_bytes?(left : Bytes, right : Bytes) : Bool
+  def self.half_block_equal_bytes?(left : Bytes, right : Bytes) : Bool
     a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
-    second = ::Math.max(n &- 64, 0_i64)
-    mask = 0_u64
+    third = ::Math.max(n &- 64, 0_i64)
+    second = n &- 32 &- third
     equal = 0_u32
-    asm("movq $$-1, $0
-         bzhiq $4, $0, $0
-         kmovq $0, %k1
-         vmovdqu8 ($2), %zmm16 {%k1} {z}
-         vmovdqu8 ($2,$5), %zmm17 {%k1} {z}
-         vpcmpneqb ($3), %zmm16, %k2 {%k1}
-         vpcmpneqb ($3,$5), %zmm17, %k3 {%k1}
-         kortestq %k3, %k2"
-            : "=&r"(mask), "={@ccz}"(equal) : "r"(a), "r"(b), "r"(n), "r"(second)
-            : "xmm16", "xmm17", "ymm16", "ymm17", "zmm16", "zmm17", "k1", "k2", "k3", "memory" : "volatile")
+    asm("vmovdqu64 ($1), %ymm16
+         vmovdqu64 ($1,$4), %ymm17
+         vmovdqu64 ($1,$5), %ymm18
+         vmovdqu64 -32($1,$3), %ymm19
+         vpxorq ($2), %ymm16, %ymm16
+         vpternlogq $$0xDE, ($2,$4), %ymm16, %ymm17
+         vpternlogq $$0xDE, ($2,$5), %ymm17, %ymm18
+         vpternlogq $$0xDE, -32($2,$3), %ymm18, %ymm19
+         vptestmb %ymm19, %ymm19, %k1
+         kortestd %k1, %k1"
+            : "={@ccz}"(equal) : "r"(a), "r"(b), "r"(n), "r"(second), "r"(third)
+            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
+              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "memory" : "volatile")
     equal != 0
   end
 

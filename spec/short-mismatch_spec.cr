@@ -27,7 +27,7 @@ require "./spec-helper"
                            sse2_first:          {12, "+sse2", "SSE2.short_first_mismatch"},
                            avx512_equal:        {24, avx512, "AVX512.short_equal_bytes?"},
                            avx512_first:        {24, avx512, "AVX512.short_first_mismatch"},
-                           avx512_to_128_equal: {24, avx512, "AVX512.two_block_equal_bytes?"},
+                           avx512_to_128_equal: {24, avx512, "AVX512.half_block_equal_bytes?"},
                            avx512_to_128_first: {24, avx512, "AVX512.two_block_first_mismatch"},
                            avx512_to_256_first: {24, avx512, "AVX512.four_block_first_mismatch"},
                            avx512_to_512_first: {24, avx512, "AVX512.wide_first_mismatch"},

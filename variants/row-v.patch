@@ -1,0 +1,62 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 03:17:58
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 03:17:27
+@@ -184,18 +184,31 @@
+          jb 1b
+          movq $0, $1
+          subq $4, $1
+-         cmpq $$128, $1
+-         jb 3f
+          cmpq $$240, $1
+          jae 4f
+-         vmovdqu64 128($2,$4), %zmm16
+-         vmovdqu64 192($2,$4), %zmm17
+-         vpxorq 128($3,$4), %zmm16, %zmm16
+-         vpternlogq $$0xDE, 192($3,$4), %zmm16, %zmm17
+-         vptestmb %zmm17, %zmm17, %k1
++         andq $$-64, $1
++         shrq $$1, $1
++         leaq 2f(%rip), $0
++         addq $0, $1
++         movq $4, $0
++         jmpq *$1
++         .p2align 5
++       2:
++         .p2align 5
++         vmovdqu64 ($2,$4), %zmm16
++         vpxorq ($3,$4), %zmm16, %zmm16
++         .p2align 5
++         vmovdqu64 64($2,$4), %zmm17
++         vpternlogq $$0xDE, 64($3,$4), %zmm16, %zmm17
++         .p2align 5
++         vmovdqu64 128($2,$4), %zmm18
++         vpternlogq $$0xDE, 128($3,$4), %zmm17, %zmm18
++         .p2align 5
++         vmovdqu64 192($2,$4), %zmm19
++         vpternlogq $$0xDE, 192($3,$4), %zmm18, %zmm19
++         vptestmb %zmm19, %zmm19, %k1
+          kortestq %k1, %k1
+          jz 5f
+-         leaq 128($4), $0
+          jmp 7f
+        4:
+          vmovdqu64 240($2,$4), %xmm16
+@@ -205,19 +218,6 @@
+          jz 5f
+          leaq 240($4), $0
+          jmp 7f
+-       3:
+-         movq $4, $0
+-         vmovdqu64 ($2,$0), %zmm16
+-         vmovdqu64 64($2,$0), %zmm17
+-         vmovdqu64 128($2,$0), %zmm18
+-         vmovdqu64 192($2,$0), %zmm19
+-         vpxorq ($3,$0), %zmm16, %zmm16
+-         vpternlogq $$0xDE, 64($3,$0), %zmm16, %zmm17
+-         vpternlogq $$0xDE, 128($3,$0), %zmm17, %zmm18
+-         vpternlogq $$0xDE, 192($3,$0), %zmm18, %zmm19
+-         vptestmb %zmm19, %zmm19, %k1
+-         kortestq %k1, %k1
+-         jnz 7f
+        5:
+          movq $$-1, $0
+          jmp 9f
