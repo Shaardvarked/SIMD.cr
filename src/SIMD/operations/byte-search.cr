@@ -610,11 +610,28 @@ module SIMD
           return X86::AVX2.find_any_nibble_exact(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
         elsif haystack.size > set.avx512_over
           return X86::AVX512.find_in_bitmap(haystack, set.bitmap_ptr)
+        elsif haystack.size <= set.avx512_short_max
+          return X86::AVX512.short_find_in_bitmap(haystack, set.bitmap_ptr)
         end
       end
+      return route_set_search(haystack, set, backend)
     {% end %}
     find_any_of_set(haystack, set, backend)
   end
+
+  {% if flag?(:x86_64) %}
+    # :nodoc: Sends a set of one in a long input straight to the search that `find_byte` would
+    # choose, and everything else to the full dispatcher. It is a function of jumps alone. In
+    # the dispatcher these tests came after it had saved its registers.
+    @[NoInline]
+    private def self.route_set_search(haystack : Bytes, set : Byte::Set, backend : Backend) : Int32?
+      if haystack.size > set.find_byte_over && backend.auto?
+        return X86::AVX512.find_byte(haystack, set.uniq_ptr[0]) if haystack.size > CPU.direct_avx512_over
+        return X86::AVX2.find_byte(haystack, set.uniq_ptr[0]) if haystack.size <= CPU.direct_avx2_max
+      end
+      find_any_of_set(haystack, set, backend)
+    end
+  {% end %}
 
   # :nodoc: The full dispatcher for a prepared set. Inlined into the method
   # above, it made callers spill registers around the usual search.
@@ -632,7 +649,14 @@ module SIMD
         return ARM::NEON.find_any_nibble_exact(haystack, set.lo_ptr, set.bitmap_ptr)
       end
     {% elsif flag?(:x86_64) %}
-      # The searches above, while tracing.
+      # The searches above with AVX-512, while tracing.
+      if backend.auto? && haystack.size > 0 && set.avx512_short_max > 0
+        return find_byte(haystack, set.uniq_ptr[0]) if haystack.size > set.find_byte_over
+        CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, "avx512") if CPU.trace?
+        return X86::AVX512.short_find_in_bitmap(haystack, set.bitmap_ptr) if haystack.size <= set.avx512_short_max
+        return X86::AVX512.find_in_bitmap(haystack, set.bitmap_ptr)
+      end
+      # The searches above with AVX2, while tracing.
       if CPU.trace? && backend.auto? && 0 < haystack.size <= set.exact_limit && CPU::FEATURES.avx2? && CPU.ssse3?
         CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, haystack.size < 16 ? "ssse3" : "avx2")
         return X86::AVX2.find_in_exact_tables_to_32(haystack, set.lo_ptr) if 16 <= haystack.size <= 32

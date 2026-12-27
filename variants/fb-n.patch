@@ -1,0 +1,47 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 04:28:58
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 04:28:28
+@@ -280,7 +280,7 @@
+          cmpq $$64, $4
+          jb 4f
+          cmpq $$256, $4
+-         jb 2f
++         jbe 10f
+          leaq -256($4), $2
+          cmpq $$512, $4
+          jb 1f
+@@ -399,6 +399,24 @@
+          cmovcq $1, $2
+          addq $2, $0
+          movl $$1, ${1:k}
++         jmp 9f
++       10:
++         cmpq $$128, $4
++         jb 2b
++         vpcmpeqb ($3), %zmm1, %k1
++         vpcmpeqb 64($3), %zmm1, %k2
++         vpcmpeqb -128($3,$4), %zmm1, %k3
++         vpcmpeqb -64($3,$4), %zmm1, %k4
++         kortestq %k2, %k1
++         jnz 6b
++         kortestq %k4, %k3
++         jz 8f
++         leaq -128($4), $0
++         kmovq %k3, $1
++         testq $1, $1
++         jnz 9f
++         addq $$64, $0
++         kmovq %k4, $1
+          jmp 9f
+        4:
+          movq $$-1, $1
+--- a/src/SIMD/runtime/CPU.cr	2026-12-27 04:28:58
++++ b/src/SIMD/runtime/CPU.cr	2026-12-27 04:28:28
+@@ -467,7 +467,7 @@
+   # :nodoc: The bytes from which `Auto` runs the AVX-512 `find_byte`. From 256 to 511 it takes
+   # 0.87 to 0.93 of the AVX2 time on Intel CPUs. On Zen 4, which splits each 512-bit
+   # instruction in two, it takes 0.93 to 1.01 (docs/WHY-IT-MATCHES-C.md).
+-  AVX512_SEARCH_MIN = 256
++  AVX512_SEARCH_MIN = 129
+ 
+   # :nodoc: The bytes from which `Auto` compares with AVX-512, which it also does below 16.
+   # SSE2 compares 16 to 32 bytes on every CPU.

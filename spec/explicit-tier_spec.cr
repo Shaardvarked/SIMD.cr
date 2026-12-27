@@ -1484,8 +1484,8 @@ private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
   match_nibble = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {4, 4})
   # A prepared set whose tables are exact: from one byte, and before MATCH up to
   # 127 bytes. On x86-64 `Auto` needs AVX2 and SSSE3 for them. SSSE3 then takes the inputs
-  # under 16 bytes and AVX2 the rest.
-  prepared = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {128, 128}).map do |rung|
+  # under 16 bytes and AVX2 the rest. With VBMI AVX-512 takes every length.
+  prepared = [sets.copy_with(auto_min: 1)] + byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {128, 128}).map do |rung|
     case rung.suffix
     when "neon"  then rung.copy_with(auto_min: 1)
     when "ssse3" then SIMD::CPU.features.avx2? ? rung.copy_with(auto_min: 1) : rung

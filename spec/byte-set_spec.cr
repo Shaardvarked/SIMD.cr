@@ -14,6 +14,26 @@ private def needle_bytes(count : Int32, seed : Int32) : Bytes
   Bytes.new(count) { |i| all[i] }
 end
 
+{% if flag?(:x86_64) %}
+  # Each holds 24 sums in registers during one search that is written into its caller, some of
+  # them in xmm16 to xmm31. spec/short-mismatch_spec.cr explains the method.
+  {% for search in {"half_block_find_in_bitmap", "two_block_find_in_bitmap"} %}
+    @[NoInline]
+    @[TargetFeature("+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl,+avx512vbmi")]
+    private def sums_around_{{search.id}}(input : Bytes, bitmap : Pointer(UInt64), values : Pointer(Float64), sums : Pointer(Float64))
+      sum0 = values[0]
+      {% for i in 1...24 %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
+      {% end %}
+      result = SIMD::X86::AVX512.{{search.id}}(input, bitmap)
+      total = 0.0
+      {% for i in 0...24 %} total = total * 0.5 + sum{{i}}
+        sums[{{i}}] = total
+      {% end %}
+      result
+    end
+  {% end %}
+{% end %}
+
 describe SIMD::Byte::Set do
   it "holds the distinct bytes of its input" do
     set = SIMD::Byte::Set.new(Bytes[7, 200, 7, 0, 255, 200])
@@ -118,8 +138,36 @@ describe SIMD::Byte::Set do
     end
   end
 
-  it "finds a needle at every position of inputs up to 160 bytes" do
-    {5, 8, 9, 16, 17, 40}.each do |count|
+  {% if flag?(:x86_64) %}
+    it "keeps the caller's floating-point values when AVX-512 searches in the caller" do
+      next unless SIMD::CPU.avx512_sets?
+      values = Array.new(24) { |i| 1.5 + i * i }
+      sum = total = 0.0
+      totals = values.map { |value| sum = sum * 0.5 + value }.map { |value| total = total * 0.5 + value }
+      sums = Array.new(24, 0.0)
+      set = SIMD::Byte::Set.new("<>&")
+      {1, 20, 33, 64, 65, 128}.each do |n|
+        {nil, 0, n // 2, n - 1}.each do |at|
+          input = Bytes.new(n, 0x61_u8)
+          input[at] = 0x26_u8 if at
+          if n <= 64
+            sums.fill(0.0)
+            sums_around_half_block_find_in_bitmap(input, set.bitmap_ptr, values.to_unsafe, sums.to_unsafe).should eq(at)
+            sums.should eq(totals)
+          end
+          if n >= 64
+            sums.fill(0.0)
+            sums_around_two_block_find_in_bitmap(input, set.bitmap_ptr, values.to_unsafe, sums.to_unsafe).should eq(at)
+            sums.should eq(totals)
+          end
+        end
+      end
+    end
+  {% end %}
+
+  it "finds the first needle at every position of inputs up to 160 bytes" do
+    backends = [SIMD::Backend::Auto] + explicit_backends
+    {1, 2, 5, 8, 9, 16, 17, 40}.each do |count|
       needles = needle_bytes(count, 99 + count)
       set = SIMD::Byte::Set.new(needles)
       filler = (0..255).map(&.to_u8).find! { |b| !set.includes?(b) }
@@ -127,9 +175,10 @@ describe SIMD::Byte::Set do
         len.times do |pos|
           haystack = Bytes.new(len, filler)
           haystack[pos] = needles[pos % count]
-          explicit_backends.each do |backend|
-            SIMD.find_any_of(haystack, set, backend: backend).should eq(pos)
-          end
+          backends.each { |backend| SIMD.find_any_of(haystack, set, backend: backend).should eq(pos) }
+          # The rest are needles as well, so both of two overlapping blocks have matches.
+          (haystack + pos).fill(needles[pos % count])
+          SIMD.find_any_of(haystack, set).should eq(pos)
         end
       end
     end
@@ -209,14 +258,24 @@ describe SIMD::Byte::Set do
         SIMD::CPU.capture_dispatch { SIMD.find_any_of(Bytes.new(len, 1_u8), set) }.map { |e| {e.op, e.n, e.ran} }
       end
       vbmi = SIMD::CPU.avx512_scans? && SIMD::CPU.features.avx512_vbmi?
-      limits = vbmi ? {128, 128, 63, 63} : {256, 256, 512, nil}
+      if vbmi
+        # One search from the first byte, but `find_byte` for a set of one over 128 bytes.
+        {1, 15, 16, 63, 64, 65, 128, 129, 255, 256, 5000}.each do |len|
+          (1..4).each do |count|
+            expected = {"SIMD.find_any_of", len, "avx512"}
+            expected = {"SIMD.find_byte", len, len < SIMD::CPU::AVX512_SEARCH_MIN ? "avx2" : "avx512"} if count == 1 && len > 128
+            event.call(len, count).should eq([expected])
+          end
+        end
+        next
+      end
+      limits = {256, 256, 512, nil}
       # `find_byte` has its own AVX-512 limit, so it can use that without VBMI.
       find_byte = SIMD::CPU.avx512_scans? && limits[0] + 1 >= SIMD::CPU::AVX512_SEARCH_MIN ? "avx512" : "avx2"
       above = {
         {"SIMD.find_byte", find_byte},
         {"SIMD.find_any2", "avx2"},
-        vbmi ? {"SIMD.find_any_of", "avx512"} : {"SIMD.find_any3", "avx2"},
-        {"SIMD.find_any_of", "avx512"},
+        {"SIMD.find_any3", "avx2"},
       }
       4.times do |i|
         event.call(15, i + 1).should eq([{"SIMD.find_any_of", 15, "ssse3"}])
@@ -225,7 +284,7 @@ describe SIMD::Byte::Set do
         event.call(limit, i + 1).should eq([{"SIMD.find_any_of", limit, "avx2"}])
         event.call(limit + 1, i + 1).should eq([{above[i][0], limit + 1, above[i][1]}])
       end
-      event.call(5000, 4).should eq([{"SIMD.find_any_of", 5000, vbmi ? "avx512" : "avx2"}])
+      event.call(5000, 4).should eq([{"SIMD.find_any_of", 5000, "avx2"}])
     end
   {% end %}
 

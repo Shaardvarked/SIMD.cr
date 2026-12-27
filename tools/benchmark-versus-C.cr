@@ -588,7 +588,7 @@ new_text = Array.new(2 * SAMPLES + 1) do
 end
 plain = Bytes.new(16_384) { |i| (byte = text[i]) >= 97 && byte <= 122 ? byte : 101_u8 }
 lengths = Array.new(256) { 1 + random.rand(31) }
-sizes = {4, 8, 12, 15, 16, 24, 32, 48, 64, 65, 80, 96, 127, 128, 136, 144, 159, 160, 256, 300, 400, 511, 1024, 8192}
+sizes = {4, 8, 12, 15, 16, 24, 32, 48, 64, 65, 80, 96, 127, 128, 136, 144, 159, 160, 192, 224, 255, 256, 300, 400, 511, 1024, 8192}
 short = ->(from : Bytes) do
   start = 0
   lengths.map { |size| start += size; from[start - size, size] }
@@ -605,13 +605,24 @@ sizes.each { |size| compare_byte.call("#{size} B, no match", [plain[100, size]],
 # Only on this bench branch: lengths in random order around the limits for AVX-512.
 mixed = ->(low : Int32, high : Int32) { Array.new(256) { plain[100, random.rand(low..high)] } }
 near_64, near_256 = mixed.call(64, 127), mixed.call(256, 511)
-new_lengths = [{1, 31}, {16, 96}, {64, 127}].map do |low, high|
+new_lengths = [{1, 31}, {16, 96}, {64, 127}, {129, 255}, {200, 400}].map do |low, high|
   {"#{low}-#{high} B, new lengths", Array.new(2 * SAMPLES + 1) { Array.new(2048) { plain[100, random.rand(low..high)] } }}
 end
 near_16 = mixed.call(16, 96)
 short_pieces = Array.new(4096) { |i| text[i * 71 % (text.size - 64), random.rand(16..64)] }
 compare_byte.call("64-127 B, no match", near_64, 256)
 compare_byte.call("256-511 B, no match", near_256, 256)
+compare_byte.call("129-255 B, no match", mixed.call(129, 255), 256)
+new_lengths.each do |name, lists|
+  compare_new_lengths("find_byte #{name}", lists, ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
+end
+# The byte is at a random place, or last, so that every search returns a position.
+{ {64, 128, true}, {129, 256, true}, {64, 128, false}, {129, 256, false} }.each do |low, high, last|
+  lists = Array.new(2 * SAMPLES + 1) do
+    Array.new(1024) { plain[100, random.rand(low..high)].dup.tap { |input| input[last ? input.size - 1 : random.rand(input.size)] = ','.ord.to_u8 } }
+  end
+  compare_new_lengths("find_byte #{low}-#{high} B, #{last ? "last byte" : "a byte anywhere"}, new lengths", lists, ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
+end
 compare_byte.call("1-31 B, no match", short.call(plain), 256)
 compare_byte.call("16-96 B, no match", mixed.call(16, 96), 256)
 pieces = Array.new(4096) { |i| text[i * 71 % (text.size - 64), random.rand(32..64)] }
