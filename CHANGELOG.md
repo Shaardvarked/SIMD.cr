@@ -111,6 +111,9 @@ Homebrew's. x86-64 has no such floor.
 - With AVX-512 `first_mismatch` on equal inputs of 33 to 64 bytes takes 0.86 to 0.93 of the time and on rows
   of 48 to 128 bytes 0.74 to 0.88. `equal_bytes?` there takes up to 9% longer on AMD and up to 17% less on
   Emerald Rapids.
+- With AVX-512 `equal_bytes?` compares 33 to 128 bytes with 32-byte loads. It takes 12 to 32% less time on
+  Zen 5 and 5 to 20% less for rows of 48 to 128 bytes on Zen 4 and Granite Rapids. Equal inputs of 33 to 64 bytes can take
+  up to 18% longer on Intel CPUs.
 - With AVX-512 `first_mismatch` and `equal_bytes?` on equal rows of 272 and 528 bytes take 0.81 to 0.95 of
   the time.
 - With AVX-512 `first_mismatch` and `equal_bytes?` on equal inputs over 128 bytes take up to 16% less time, on

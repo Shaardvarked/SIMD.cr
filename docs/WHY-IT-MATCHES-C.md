@@ -286,15 +286,14 @@ faster again, as described below.
   sample SIMD.cr is level with the C or ahead on every CPU timed.
 - **The first difference between equal inputs of 16 to 32 bytes** on Granite Rapids, by 0.3 ns against `memcmp`,
   which does not give the position.
-- **Equal inputs of 33 to 64 bytes** against `memcmp`: by 0.2 to 0.7 ns on Granite Rapids, and with new
-  lengths by up to 0.2 on Zen 5. `memcmp` uses two 32-byte loads here, after a branch on the length. The same branch
-  took back about half of what new lengths gain from 33 to 128 bytes when it was tried with AVX2, so it is not in SIMD.cr.
-- **`first_mismatch` on 33 to 64 bytes with new lengths** on some Granite Rapids machines, by 2.1 to 2.5 ns: the 6973P and one of
-  nine with a 6975P, where the others are 0.6 to 1.3 behind. No branch depends on the length. The cause is not
-  known. The order of the comparisons in the benchmark makes no difference. On Emerald Rapids the
-  first 1,024 calls after other work took 4.5 ns each in a third of the samples and later ones 3.1, in both comparisons
-  and never in `memcmp` (4.1). CPUs that have to power up their 512-bit units would behave like that.
-- **Equal inputs of 65 to 128 bytes** on Zen 5, by 0.1 to 0.2 ns against `memcmp`, when no shorter ones are among them.
+- **Equal inputs of 33 to 64 bytes** against `memcmp` on Granite Rapids: `equal_bytes?` by 0.5 to 0.6 ns and `first_mismatch`
+  by 0.3 to 0.8, and `equal_bytes?` by 0.1 on Ice Lake. `memcmp` uses two 32-byte loads here, after a branch on the length. The same
+  branch took back about half of what new lengths gain from 33 to 128 bytes when it was tried with AVX2, so it is not in SIMD.cr.
+- **`first_mismatch` on 33 to 64 bytes with new lengths**: by 2.1 to 2.5 ns on some Granite Rapids machines, the 6973P and one of
+  fourteen with a 6975P, where the others are 0.6 to 1.3 behind, and by up to 0.7 on Emerald Rapids. With 32-byte loads the 6973P took
+  2.6 to 3.1 ns in place of 4.6 to 4.8, so its 512-bit units are the likely cause. `first_mismatch` keeps the
+  64-byte loads, as inputs that differ got slower.
+- **`first_mismatch` on equal inputs of 65 to 128 bytes** on Zen 5, by 0.1 to 0.2 ns against `memcmp`, when no shorter ones are among them.
 - **Equal inputs of 129 to 512 bytes** against `memcmp`: with AVX-512 by 9 to 14% on Zen 5 and 2 to 8% on the other CPUs when they
   have learned the lengths, and by 10 to 11% on Zen 3 when they are new. With AVX-512 and new lengths SIMD.cr is ahead.
 - **`first_mismatch` on equal rows** with AVX-512: of 320, 448 and 576 bytes by 0.3 to 0.5 ns on Zen 4, and of 272 to 320 and 576 by
@@ -460,6 +459,12 @@ Each cause belongs to some CPUs only, and so does each change:
   on Emerald Rapids (1.02). Rows of 1,280 and 3,200 bytes were 1 to 8% behind the C there and are now 5 to 14% ahead. On
   Zen 4 and Zen 5 rows of 160 to 256 bytes gain up to 16%, longer ones up to 6% and those from 448 bytes mostly nothing. `equal_bytes?`
   on rows of 1,280 bytes that differ in the middle takes 5% longer on Emerald Rapids.
+- **AVX-512: `equal_bytes?` on 33 to 128 bytes waited for the 512-bit units.** It now uses four 32-byte loads, two from the start and two
+  up to the end, still without a branch on the length. By CPU it takes 0.68 to 0.88 of the time on Zen 5. Rows of 48 to 128 bytes take 0.84 to
+  0.95 on Zen 4 and 0.80 to 0.95 on Granite Rapids, and new lengths 0.79 to 0.96 on Emerald Rapids. **The cost** is up to 17% for equal inputs of
+  33 to 64 bytes on Ice Lake, 12% on Granite Rapids, 15% on Emerald Rapids at learned lengths and 4% on Zen 4, and 18% for rows of 64 bytes on
+  Emerald Rapids. `first_mismatch` did not get the same loads. Equal inputs took 0.85 to 1.12 of the time, but inputs that differ
+  1.05 to 1.19 everywhere but on Zen 5 (0.84), because the position is in one of four blocks. Three ways to find it were timed.
 - **Zen 5: a call in place of a jump cost 0.8 to 1.0 ns.** One version had the comparison of 129 to 256 bytes inline in
   the function that leads to the loop. LLVM then called the loop and returned, where before it had jumped to it, and
   rows of 272 to 384 bytes took 23 to 34% longer with the same loop. That function is now three jumps.

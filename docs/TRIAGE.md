@@ -12,11 +12,11 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last CI run without a failure was on `bc23291`. All 21 jobs that started passed, including AVX-512,
+- The last CI run without a failure was on `4ceee30`. All 21 jobs that started passed, including AVX-512,
   Windows on x64 and Arm, SVE and Intel Macs. GitHub had no free machine for the two Arm Mac jobs. Their
   checks pass on an Apple M5 Pro.
-- The Windows x64 machine of that run had AVX-512. GitHub's machines differ, and the log of the `native-win64` job says
-  `avx512 true` when one has it.
+- The Windows x64 machine of that run had no AVX-512. The one that ran `6cc83c7` had it and passed, before the last change to the
+  AVX-512 comparisons from 129 bytes up. The log of the `native-win64` job says `avx512 true` when a machine has it.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
 ## Next
@@ -24,8 +24,8 @@
 1. Close the widest gaps with C on servers: the first difference in short inputs that differ on Neoverse N2, up to
    0.8 ns behind when their lengths repeat, and sets at 65 and 128 bytes on Emerald Rapids, 0.3 to 0.8 ns.
    [What is known](WHY-IT-MATCHES-C.md#on-servers)
-2. Find out why `first_mismatch` on 33 to 64 bytes takes up to 2 ns longer with new lengths on some Granite Rapids machines. Catch up with C
-   on equal rows of 320, 448 and 576 bytes on Zen 4, 0.3 to 0.5 ns.
+2. Catch up with C on equal rows of 320, 448 and 576 bytes on Zen 4, 0.3 to 0.5 ns. Find a faster way to get the position from four 32-byte
+   blocks, so that `first_mismatch` on 33 to 128 bytes can do without the 512-bit units, which cost some Granite Rapids machines 2 ns.
 3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
