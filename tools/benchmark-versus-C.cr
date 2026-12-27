@@ -194,6 +194,25 @@ end
 
 search_loop(:byte_c, UInt8) { DirectC.c_find_byte(rest.to_unsafe, rest.size.to_i64, needle) }
 search_loop(:byte_simd, UInt8) { find_byte(rest, needle) }
+
+# `byte_simd` as a program would write it: a test for `nil`, and no -1 as in the C. Making the
+# -1 takes two steps that the next search waits for.
+@[NoInline]
+def byte_simd_nil(work : Work, needle : UInt8, repeats : Int32) : Int64
+  total = 0_i64
+  repeats.times do
+    work.each do |input|
+      position = 0
+      while position < input.size
+        break unless hit = SIMD.find_byte(Slice.new(input.to_unsafe + position, input.size &- position), needle)
+        total = total &* 31 &+ hit
+        position = position &+ hit &+ 1
+      end
+    end
+  end
+  total
+end
+
 {% if flag?(:x86_64) %}
   # The C library's own search, which hand-written code on Linux can call.
   search_loop(:memchr, UInt8) do
@@ -638,6 +657,10 @@ compare_byte.call("16-96 B, no match", mixed.call(16, 96), 256)
 pieces = Array.new(4096) { |i| text[i * 71 % (text.size - 64), random.rand(32..64)] }
 compare_byte.call("32-64 B text, per input", pieces, 4096)
 compare_byte.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count(','.ord.to_u8) + 1)
+compare("find_byte 8 KiB text, nil tested, per match", text[0, 8192].count(','.ord.to_u8) + 1,
+  ->(n : Int32) { byte_c([text[0, 8192]], ','.ord.to_u8, n) }, ->(n : Int32) { byte_simd_nil([text[0, 8192]], ','.ord.to_u8, n) })
+compare_new_text("find_byte new text, nil tested, per match", new_text, ->(byte : UInt8) { byte == ','.ord.to_u8 },
+  ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd_nil(work, ','.ord.to_u8, 1) })
 compare_new_text("find_byte new text, per match", new_text, ->(byte : UInt8) { byte == ','.ord.to_u8 },
   ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
 {% if flag?(:x86_64) %}
