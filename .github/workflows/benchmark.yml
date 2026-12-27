@@ -62,7 +62,7 @@ jobs:
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="row-p row-q row-mutq"
+          trees="now=."; offsets="0 16 32 48"; versions="row-q row-r row-s row-mutr"
           if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"
@@ -76,4 +76,4 @@ jobs:
             case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
           done
           export ONLY='^(first difference|equality|(first_block|any_change) (3|4|6|8|10|17) blocks, equal|first_block 80 blocks, change)'
-          tools/time-offsets.sh 7 "$trees" $offsets | sed 's/^/OFF /'
+          tools/time-offsets.sh 5 "$trees" $offsets | sed 's/^/OFF /'
