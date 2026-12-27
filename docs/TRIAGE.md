@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last hosted CI run was on `d43795f`. All 21 jobs that started passed, including AVX-512,
+- The last finished CI run was on `e0371fc`. All 21 jobs that started passed, including AVX-512,
   Windows on x64 and Arm, SVE and Intel Macs. GitHub had no free machine for the two Arm Mac jobs. Their
   checks pass on an Apple M5 Pro.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
@@ -22,8 +22,8 @@
 1. Close the widest gaps with C on servers: the first difference in short inputs that differ on Neoverse N2, up to
    0.8 ns behind when their lengths repeat, and sets at 65 and 128 bytes on Emerald Rapids, 0.3 to 0.8 ns.
    [What is known](WHY-IT-MATCHES-C.md#on-servers)
-2. Compare 33 to 128 bytes with fewer guesses on x86-64. With new lengths in every sample equal inputs take 8.0 to 12.1 ns
-   there, and `memcmp` 5.4 to 7.8.
+2. Catch up with `memcmp` on equal inputs of 33 to 64 bytes on Granite Rapids and Zen 5, up to 1 ns, and on rows of 272
+   bytes on Zen 4 and Zen 5, 0.7 to 0.8 ns.
 3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 

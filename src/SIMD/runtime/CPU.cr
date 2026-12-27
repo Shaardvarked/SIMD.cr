@@ -464,11 +464,17 @@ module SIMD::CPU
     FEATURES & AVX512_SCAN_FEATURES == AVX512_SCAN_FEATURES
   end
 
-  # :nodoc: The bytes from which `Auto` runs the AVX-512 `find_byte` and
-  # `first_mismatch`. From 256 to 511 they take 0.87 to 0.93 of the AVX2 time on Intel
-  # CPUs. On Zen 4, which splits each 512-bit instruction in two, comparisons take 0.73
-  # to 0.99 and `find_byte` 0.93 to 1.01 (docs/WHY-IT-MATCHES-C.md).
+  # :nodoc: The bytes from which `Auto` runs the AVX-512 `find_byte`. From 256 to 511 it takes
+  # 0.87 to 0.93 of the AVX2 time on Intel CPUs. On Zen 4, which splits each 512-bit
+  # instruction in two, it takes 0.93 to 1.01 (docs/WHY-IT-MATCHES-C.md).
   AVX512_SEARCH_MIN = 256
+
+  # :nodoc: The bytes from which `Auto` compares with AVX-512, which it also does below 16.
+  # SSE2 compares 16 to 32 bytes on every CPU.
+  AVX512_COMPARE_MIN = 33
+
+  # :nodoc: The bytes in one step of the AVX-512 comparison, whose loop starts above this.
+  AVX512_COMPARE_STEP = 256
 
   # :nodoc: What the AVX-512 byte-set search needs: VBMI for `vpermb`, and BMI2.
   def self.avx512_sets? : Bool
@@ -877,9 +883,9 @@ module SIMD::CPU
     untraced && sve? ? SVE_COMPARE_UNDER : 0_u32
   end
 
-  # :nodoc: How `Auto` compares up to 32 bytes on x86-64 without the dispatcher: 2 is with
-  # AVX-512 under 16 bytes, 1 is without it, and 0 stands for a CPU without SSE2 and for
-  # an installed sink.
+  # :nodoc: How `Auto` compares on x86-64 without the dispatcher: 2 is with AVX-512 below 16
+  # and above 32 bytes, 1 is without it, and 0 stands for a CPU without SSE2 and for an
+  # installed sink.
   class_getter direct_comparison : Int32 = direct_comparison_kind(@@dispatch_sink.nil?)
 
   private def self.direct_comparison_kind(untraced : Bool) : Int32
@@ -904,6 +910,21 @@ module SIMD::CPU
     avx512_scans? ? AVX512_SEARCH_MIN - 1 : Int32::MAX
   end
 
+  # :nodoc: As `direct_avx2_max` and `direct_avx512_over`, for comparisons. With AVX-512 they
+  # leave AVX2 out, and the second value is where its loop starts.
+  class_getter direct_avx2_comparison_max : Int32 = direct_avx2_comparison_length(@@dispatch_sink.nil?)
+
+  private def self.direct_avx2_comparison_length(untraced : Bool) : Int32
+    untraced && FEATURES.avx2? && !avx512_scans? ? Int32::MAX : 0
+  end
+
+  # :nodoc:
+  class_getter direct_avx512_comparison_over : Int32 = direct_avx512_comparison_length(@@dispatch_sink.nil?)
+
+  private def self.direct_avx512_comparison_length(untraced : Bool) : Int32
+    untraced && avx512_scans? ? AVX512_COMPARE_STEP : Int32::MAX
+  end
+
   private def self.direct_avx512_length(untraced : Bool) : Int32
     untraced && avx512_scans? ? AVX512_SEARCH_MIN - 1 : Int32::MAX
   end
@@ -915,7 +936,9 @@ module SIMD::CPU
     @@untraced_avx2 = FEATURES.avx2? && sink.nil?
     @@direct_comparison = direct_comparison_kind(sink.nil?)
     @@direct_avx2_max = direct_avx2_length(sink.nil?)
+    @@direct_avx2_comparison_max = direct_avx2_comparison_length(sink.nil?)
     @@direct_avx512_over = direct_avx512_length(sink.nil?)
+    @@direct_avx512_comparison_over = direct_avx512_comparison_length(sink.nil?)
   end
 
   # True while a sink is installed (`SIMD_TRACE_DISPATCH=1`, or inside

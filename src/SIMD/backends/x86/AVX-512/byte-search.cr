@@ -1,12 +1,14 @@
 # x86-64 byte-scan kernels for the AVX-512 tier: AVX-512 F, BW, DQ and VL,
 # which `SIMD::CPU.avx512?` requires, plus BMI2 (`bzhi`, `shrx`) and POPCNT,
 # which `CPU.resolve_wide` also checks. Explicit `AVX512` runs them at every
-# length and `Auto` from `SIMD::AVX512_SCAN_MIN` bytes (`find_byte` and
-# `first_mismatch` from `SIMD::CPU::AVX512_SEARCH_MIN`); below that, and on a
+# length and `Auto` from `SIMD::AVX512_SCAN_MIN` bytes (`find_byte` from
+# `SIMD::CPU::AVX512_SEARCH_MIN`, and `first_mismatch` below 16 bytes and from
+# `SIMD::CPU::AVX512_COMPARE_MIN`); below that, and on a
 # CPU without those features, `Auto` follows `CPU.resolve`'s policy: AVX2 from
 # 32 bytes, SSE2 from 16, scalar below (src/SIMD/runtime/CPU.cr).
 #
-# Forward searches take 256 bytes per step (label 1) using four 64-byte blocks
+# `first_mismatch` has its own steps, described there. The other forward searches
+# take 256 bytes per step (label 1) using four 64-byte blocks
 # combined in vector registers and tested as one mask, a match then located
 # block by block (label 7). The 0 to 255 bytes left, or a whole input from
 # 64 to 255 bytes, run with no loop (label 2): two blocks if 128 or more are
@@ -40,6 +42,172 @@ module SIMD::X86::AVX512
             : "xmm16", "k1", "cc", "memory" : "volatile")
     return nil if LLVM.expect_i1(bits == 0, true)
     bits.trailing_zeros_count.to_i32!
+  end
+
+  # :nodoc: Up to 128 bytes, for a caller built without AVX-512. One mask serves two loads,
+  # at the start and up to the end, which are the same load up to 64 bytes. No branch depends
+  # on the length. The later block's position is worked out first, and `tzcnt` sets the carry
+  # flag for a block without a difference, so that `cmovnc` prefers the earlier one.
+  @[AlwaysInline]
+  def self.two_block_first_mismatch(left : Bytes, right : Bytes) : Int32?
+    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
+    second = ::Math.max(n &- 64, 0_i64)
+    at = -1_i64
+    bits = 0_u64
+    asm("movq $$-1, $0
+         bzhiq $4, $0, $1
+         kmovq $1, %k1
+         vmovdqu8 ($2), %zmm16 {%k1} {z}
+         vmovdqu8 ($2,$5), %zmm17 {%k1} {z}
+         vpcmpneqb ($3), %zmm16, %k2 {%k1}
+         vpcmpneqb ($3,$5), %zmm17, %k3 {%k1}
+         kortestq %k3, %k2
+         jz 1f
+         kmovq %k3, $0
+         tzcntq $0, $0
+         addq $5, $0
+         kmovq %k2, $1
+         tzcntq $1, $1
+         cmovncq $1, $0
+       1:"
+            : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n), "r"(second)
+            : "xmm16", "xmm17", "ymm16", "ymm17", "zmm16", "zmm17", "k1", "k2", "k3", "cc", "memory" : "volatile")
+    at < 0 ? nil : at.to_i32!
+  end
+
+  # :nodoc: 128 to 256 bytes as two blocks from the start and two up to the end. A function
+  # of its own, so that `Auto` jumps to it and to `wide_first_mismatch`. With one of them
+  # inline it called the other and returned, and Zen 5 took 23 to 34% longer for some rows.
+  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
+  def self.four_block_first_mismatch(left : Bytes, right : Bytes) : Int32?
+    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
+    at = -1_i64
+    bits = 0_u64
+    asm("vmovdqu64 ($2), %zmm16
+         vmovdqu64 64($2), %zmm17
+         vmovdqu64 -128($2,$4), %zmm18
+         vmovdqu64 -64($2,$4), %zmm19
+         vpxorq ($3), %zmm16, %zmm16
+         vpxorq 64($3), %zmm17, %zmm17
+         vpxorq -128($3,$4), %zmm18, %zmm18
+         vpxorq -64($3,$4), %zmm19, %zmm19
+         vporq %zmm17, %zmm16, %zmm20
+         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
+         vptestmb %zmm20, %zmm20, %k1
+         movq $$-1, $0
+         kortestq %k1, %k1
+         jz 1f
+         vptestmb %zmm19, %zmm19, %k1
+         kmovq %k1, $0
+         tzcntq $0, $0
+         leaq -64($0,$4), $0
+         vptestmb %zmm18, %zmm18, %k1
+         kmovq %k1, $1
+         tzcntq $1, $1
+         leaq -128($1,$4), $1
+         cmovncq $1, $0
+         vptestmb %zmm17, %zmm17, %k1
+         kmovq %k1, $1
+         tzcntq $1, $1
+         leaq 64($1), $1
+         cmovncq $1, $0
+         vptestmb %zmm16, %zmm16, %k1
+         kmovq %k1, $1
+         tzcntq $1, $1
+         cmovncq $1, $0
+       1:"
+            : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n)
+            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20",
+              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "cc", "memory" : "volatile")
+    at < 0 ? nil : at.to_i32!
+  end
+
+  # :nodoc: More than 256 bytes: steps of 256 (label 1), then the last 128 bytes or, if more
+  # are left, the last 256 (label 3), which can overlap the step before. Two branches depend
+  # on the length. Always ending with 256 would load 512 bytes a side for a row of 272.
+  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
+  def self.wide_first_mismatch(left : Bytes, right : Bytes) : Int32?
+    a, b = left.to_unsafe, right.to_unsafe
+    last = left.size.to_i64 &- CPU::AVX512_COMPARE_STEP
+    at = 0_i64
+    bits = 0_u64
+    asm("xorl ${0:k}, ${0:k}
+         .p2align 5
+       1:
+         vmovdqu64 ($2,$0), %zmm16
+         vmovdqu64 64($2,$0), %zmm17
+         vmovdqu64 128($2,$0), %zmm18
+         vmovdqu64 192($2,$0), %zmm19
+         vpxorq ($3,$0), %zmm16, %zmm16
+         vpxorq 64($3,$0), %zmm17, %zmm17
+         vpxorq 128($3,$0), %zmm18, %zmm18
+         vpxorq 192($3,$0), %zmm19, %zmm19
+         vporq %zmm17, %zmm16, %zmm20
+         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
+         vptestmb %zmm20, %zmm20, %k1
+         kortestq %k1, %k1
+         jnz 7f
+         addq $$256, $0
+         cmpq $4, $0
+         jb 1b
+         movq $0, $1
+         subq $4, $1
+         cmpq $$128, $1
+         jb 3f
+         vmovdqu64 128($2,$4), %zmm16
+         vmovdqu64 192($2,$4), %zmm17
+         vpxorq 128($3,$4), %zmm16, %zmm16
+         vpxorq 192($3,$4), %zmm17, %zmm17
+         vporq %zmm17, %zmm16, %zmm20
+         vptestmb %zmm20, %zmm20, %k1
+         kortestq %k1, %k1
+         jz 5f
+         leaq 128($4), $0
+         jmp 7f
+       3:
+         movq $4, $0
+         vmovdqu64 ($2,$0), %zmm16
+         vmovdqu64 64($2,$0), %zmm17
+         vmovdqu64 128($2,$0), %zmm18
+         vmovdqu64 192($2,$0), %zmm19
+         vpxorq ($3,$0), %zmm16, %zmm16
+         vpxorq 64($3,$0), %zmm17, %zmm17
+         vpxorq 128($3,$0), %zmm18, %zmm18
+         vpxorq 192($3,$0), %zmm19, %zmm19
+         vporq %zmm17, %zmm16, %zmm20
+         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
+         vptestmb %zmm20, %zmm20, %k1
+         kortestq %k1, %k1
+         jnz 7f
+       5:
+         movq $$-1, $0
+         jmp 9f
+       7:
+         vptestmb %zmm16, %zmm16, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 8f
+         addq $$64, $0
+         vptestmb %zmm17, %zmm17, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 8f
+         addq $$64, $0
+         vptestmb %zmm18, %zmm18, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 8f
+         addq $$64, $0
+         vptestmb %zmm19, %zmm19, %k1
+         kmovq %k1, $1
+       8:
+         tzcntq $1, $1
+         addq $1, $0
+       9:"
+            : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(last)
+            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20",
+              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "cc", "memory" : "volatile")
+    at < 0 ? nil : at.to_i32!
   end
 
   # :nodoc:
@@ -476,118 +644,12 @@ module SIMD::X86::AVX512
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
-  # As `find_byte`, comparing `left` against `right`, which are the same
-  # length.
+  # `left` against `right`, which are the same length. `Auto` picks one of the three itself.
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
-    return nil if left.empty?
-    base = left.to_unsafe
-    n = left.size.to_u64
-    other = right.to_unsafe
-    offset = 0_u64
-    bits = 0_u64
-    rest = 0_u64
-    asm("xorq $0, $0
-         cmpq $$64, $4
-         jb 4f
-         cmpq $$256, $4
-         jb 2f
-         leaq -256($4), $2
-         .p2align 5
-       1:
-         vmovdqu64 ($3,$0), %zmm2
-         vpxorq ($5,$0), %zmm2, %zmm2
-         vmovdqu64 64($3,$0), %zmm3
-         vpxorq 64($5,$0), %zmm3, %zmm3
-         vmovdqu64 128($3,$0), %zmm4
-         vpxorq 128($5,$0), %zmm4, %zmm4
-         vmovdqu64 192($3,$0), %zmm5
-         vpxorq 192($5,$0), %zmm5, %zmm5
-         vporq %zmm3, %zmm2, %zmm6
-         vpternlogd $$0xFE, %zmm5, %zmm4, %zmm6
-         vptestmb %zmm6, %zmm6, %k1
-         kortestq %k1, %k1
-         jnz 7f
-         addq $$256, $0
-         cmpq $2, $0
-         jbe 1b
-       2:
-         movq $4, $2
-         subq $0, $2
-         cmpq $$128, $2
-         jb 3f
-         vmovdqu64 ($3,$0), %zmm0
-         vpcmpneqb ($5,$0), %zmm0, %k1
-         vmovdqu64 64($3,$0), %zmm0
-         vpcmpneqb 64($5,$0), %zmm0, %k2
-         kortestq %k2, %k1
-         jnz 6f
-         addq $$128, $0
-         subq $$128, $2
-       3:
-         cmpq $$64, $2
-         jb 5f
-         vmovdqu64 ($3,$0), %zmm0
-         vpcmpneqb ($5,$0), %zmm0, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         subq $$64, $2
-       5:
-         testq $2, $2
-         jz 8f
-         leaq -64($4), $0
-         vmovdqu64 ($3,$0), %zmm0
-         vpcmpneqb ($5,$0), %zmm0, %k1
-         kmovq %k1, $1
-         jmp 9f
-       6:
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         kmovq %k2, $1
-         jmp 9f
-       7:
-         vptestmb %zmm2, %zmm2, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestmb %zmm3, %zmm3, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestmb %zmm4, %zmm4, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestmb %zmm5, %zmm5, %k1
-         kmovq %k1, $1
-         jmp 9f
-       4:
-         movq $$-1, $1
-         bzhiq $4, $1, $1
-         kmovq $1, %k7
-         vmovdqu8 ($3), %zmm0{%k7}{z}
-         vmovdqu8 ($5), %zmm2{%k7}{z}
-         vpcmpneqb %zmm2, %zmm0, %k1
-         kmovq %k1, $1
-         jmp 9f
-       8:
-         xorl ${1:k}, ${1:k}
-       9:
-         vzeroupper"
-            : "=&r"(offset), "=&r"(bits), "=&r"(rest)
-            : "r"(base), "r"(n), "r"(other)
-            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
-              "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
-            : "volatile")
-    SIMD::X86.finish_win64_avx
-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+    return two_block_first_mismatch(left, right) if left.size <= 128
+    return four_block_first_mismatch(left, right) if left.size <= CPU::AVX512_COMPARE_STEP
+    wide_first_mismatch(left, right)
   end
 
   # The wide scan uses one block per reverse step. For inputs shorter than

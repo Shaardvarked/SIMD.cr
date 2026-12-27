@@ -10,6 +10,7 @@ non-zero if:
   3. Any explicit wide register lacks a clobber at least as wide;
   4. A wide operation has no subsequent vzeroupper in the same function
      or macro. This source-order check allows a separate loop epilogue.
+     Registers from 16 on need none, because SSE code cannot reach them.
      Control flow and macro expansion still need emitted-code checks.
 """
 
@@ -621,7 +622,8 @@ def check_file(path: Path):
         if not wide and not resets:
             continue
 
-        if wide and (not resets or wide[-1].start() > resets[-1].start()):
+        low = [m for m in wide if m[2] == "{{" or int(m[2]) < 16]
+        if low and (not resets or low[-1].start() > resets[-1].start()):
             if cleanup is None or any(DEF_RE.match(s) or MACRO_RE.match(s)
                                       for s in src[start_pos:cleanup].splitlines()):
                 errors.append(f"{path}:{line}: wide asm missing subsequent vzeroupper")

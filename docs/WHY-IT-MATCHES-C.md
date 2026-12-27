@@ -286,10 +286,12 @@ faster again, as described below.
   sample SIMD.cr is level with the C or ahead on every CPU timed.
 - **The first difference between equal inputs of 16 to 32 bytes** on Granite Rapids, by 0.3 ns against `memcmp`,
   which does not give the position.
-- **Equal inputs of 33 to 128 bytes with new lengths** on x86-64, against `memcmp`: 10.3 ns and 7.5 on Zen 3,
-  9.0 and 6.4 on Zen 4, 8.0 and 5.4 on Zen 5, 9.3 and 5.9 on Granite Rapids, 12.1 and 7.8 on Emerald Rapids.
-- **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.5 to 0.6 ns, of 320 on Ice Lake by 0.5 to 0.6, and of
-  256 on Granite Rapids by 0.6 to 0.8, in passes of 4 rows.
+- **Equal inputs of 33 to 64 bytes** against `memcmp`: by 0.2 to 1.0 ns on Granite Rapids and up to 0.5 on
+  Zen 5. One of five Granite Rapids machines was 2.4 ns behind in `first_mismatch` with new lengths.
+- **Equal inputs of 129 to 512 bytes** against `memcmp`: by up to 10% with AVX-512 when the CPU has learned the
+  lengths, and by 10 to 11% on Zen 3 when they are new. With AVX-512 and new lengths SIMD.cr is ahead.
+- **Equal rows of 272 bytes** on Zen 4 and Zen 5, by 0.7 to 0.8 ns, of 160 to 640 on Zen 3 by up to 0.6, and of 320 on
+  Ice Lake by 0.5 to 0.6 when it was last timed, in passes of 4 rows.
 - **`find_byte` in text that is new to the CPU** takes 7 to 10% longer per match than the C on Zen 4 and
   Zen 5. It is 9 to 10% ahead on Emerald Rapids and Granite Rapids, 27% on Zen 3, where it is also 5% ahead
   of `memchr`, and level on Neoverse. In the 8 KiB text that is searched again and again it is up to 12%
@@ -384,6 +386,7 @@ Each cause belongs to some CPUs only, and so does each change:
   Zen 4, which splits each 512-bit instruction in two, first kept 512, because an earlier timing had AVX-512
   up to 17% slower there. Timed again, comparisons at six lengths from 256 to 496 bytes took 0.73 to 0.99 of
   the AVX2 time, and `find_byte` at four lengths from 256 to 511 and with mixed ones took 0.93 to 1.01.
+  Comparisons have since moved on to 33 bytes, as described below.
 - **CPUs with AVX-512 VBMI: a match was searched for twice.** From 512 bytes the set search tested one block of 64
   bytes and then 256 at a time. After a hit it went through those 256 again, block by block. The C tests one
   block at a time, and in text most matches are near. The first four blocks are now tested one by one, and
@@ -427,6 +430,27 @@ Each cause belongs to some CPUs only, and so does each change:
   up to 10% for some rows of 33 to 64 bytes on Granite Rapids and 8 on Zen 3. A learned list of 16 to 64 bytes
   took 38% longer in `equal_bytes?` on Emerald Rapids, where new lengths take 8% less. `first_mismatch` under 16
   bytes takes up to 0.7 ns longer on CPUs without AVX-512, which test for it in vain.
+- **x86-64: 33 to 128 bytes had to guess the length as well.** The AVX2 kernel had branches at 64, 96 and 128 bytes.
+  With AVX-512 one mask now serves two 64-byte loads, at the start and up to the end, so no branch depends on
+  the length, and it runs in the caller. Equal inputs with new lengths take 0.30 to 0.45 of the time, 3.0 to 3.4 ns in
+  place of 8 on Zen 5 and 3.8 to 5.5 in place of 11 to 12 on Emerald Rapids, where `memcmp` takes 5.8 and 7 to 8. Inputs that
+  differ take 0.30 to 0.33. Without AVX-512 there is one branch, at 64 bytes, and on Zen 3 new lengths take 0.76 of
+  the time, up to 4% behind `memcmp`. Rows of 128 bytes take 0.48 to 0.82 of the time with AVX-512, and of 256 0.65 to 0.81.
+- **AVX-512: over 128 bytes the last step overlaps.** Four loads do 129 to 256 bytes. The loop takes 256 at a time and
+  ends with the last 128 or 256, where it had branches for 128, 64 and the rest. With new lengths 129 to 512 bytes take
+  0.76 to 0.87 of the time. Ending with 256 every time was not kept: a row of 272 bytes then loads 512 from each side.
+- **Zen 5: a call in place of a jump cost 0.8 to 1.0 ns.** One version had the comparison of 129 to 256 bytes inline in
+  the function that leads to the loop. LLVM then called the loop and returned, where before it had jumped to it, and
+  rows of 272 to 384 bytes took 23 to 34% longer with the same loop. That function is now three jumps.
+- **Zen 3: one AVX2 function could not serve both sides of 128 bytes.** With the test in the kernel, either rows of 48
+  and 64 bytes or rows of 160 took 20% longer, depending on which side LLVM put first. The caller now
+  chooses between two functions, and all rows take 0.87 to 1.07 of the time.
+- **What these changes cost.** With AVX-512, 129 to 512 bytes take 6 to 31% longer when the CPU has learned their
+  lengths, and rows of 272 bytes 6 to 26% longer, but for Emerald Rapids. Zen 5 takes 11 to 27% longer for equal
+  inputs of 33 to 64 bytes, and 34% for inputs of 33 to 128 that differ at learned lengths. On Granite
+  Rapids and Emerald Rapids `first_mismatch` on 33 to 64 bytes with new lengths took up to 48% longer on some machines and was level
+  on others. Emerald Rapids takes 0.3 to 0.4 ns longer under 16 bytes, where the instructions are the same as
+  in a version that was level.
 - **x86-64: AVX-512 for all lengths to 32 was not kept.** It saved up to 0.3 ns more from 16 bytes on, and 1.1
   when the inputs differ, but does nothing for CPUs without it.
 - **Arm with SVE2: every set search built a table for `MATCH` first.** Up to 127 bytes, sets whose

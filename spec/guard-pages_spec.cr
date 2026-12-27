@@ -69,6 +69,27 @@ describe "guard-page boundary safety across lengths 0..130" do
     end
   end
 
+  # Comparisons end with vectors that reach the last byte at each of these lengths. AVX-512
+  # changes from two blocks to four at 129, to its loop at 257, and from two blocks after
+  # the loop to four at 385.
+  it "keeps comparisons within bounds at lengths 131..520" do
+    backends = [SIMD::Backend::Auto] + explicit_backends
+    Guard.with_both_guards do |p1, p2, _, at_end|
+      (131..520).each do |n|
+        left = Guard.slice_at(p1, n, at_end, UInt8)
+        right = Guard.slice_at(p2, n, at_end, UInt8)
+        n.times { |i| left[i] = right[i] = (i &* 7 &+ 3).to_u8! }
+        backends.each do |backend|
+          SIMD.first_mismatch(left, right, backend: backend).should be_nil
+          SIMD.equal_bytes?(left, right, backend: backend).should be_true
+          right[n - 1] ^= 1
+          SIMD.first_mismatch(left, right, backend: backend).should eq(n - 1)
+          right[n - 1] ^= 1
+        end
+      end
+    end
+  end
+
   # Exercise SSSE3, SSE4.1, nibble lookup and SVE2 MATCH where available.
   # For count_byte_class, AVX2+POPCNT excludes ASCIIDigit. Its minimum is
   # 64 bytes for explicit requests in the AVX2 family and 4,096 for Auto.

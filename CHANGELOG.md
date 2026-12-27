@@ -103,6 +103,11 @@ Homebrew's. x86-64 has no such floor.
   inputs of 16 to 32 bytes take about half as long on every CPU. `first_mismatch` under 16 bytes
   can take up to 0.7 ns longer without AVX-512. A trace under `Auto` now says `avx512` for up to
   15 bytes and `sse2` for 32.
+- On x86-64 `first_mismatch` and `equal_bytes?` compare 33 to 128 bytes with fewer branches. When
+  the length is unpredictable, equal inputs take 0.30 to 0.45 of the time with AVX-512 and 0.76 on
+  Zen 3. With AVX-512, 129 to 512 bytes take 0.76 to 0.87 of the time then, but 6 to 31% longer when
+  the same lengths keep repeating in the same order, and rows of 272 bytes can take 26% longer. `Auto` now
+  uses AVX-512 from 33 bytes, and a trace says so.
 - On Arm Linux with SVE, `first_mismatch` and `equal_bytes?` compare up to 16 bytes
   in one step that is the same for every length. On Neoverse, `equal_bytes?` on 1 to
   15 bytes of unpredictable length takes 1.4 to 1.8 ns, down from 5.2 to 5.6. At 32
@@ -115,7 +120,7 @@ Homebrew's. x86-64 has no such floor.
   79% fewer, and `first_mismatch` takes 3 more. From 32 to 64 bytes `find_byte`
   runs in the caller and takes another 14 to 29% less time, and from 16 to 32 bytes
   those sets take another 14 to 40% less. Sets use AVX-512 from 64 bytes on
-  CPUs with VBMI, and `find_byte` and `first_mismatch` from 256. On four server
+  CPUs with VBMI, and `find_byte` from 256. On four server
   CPUs the median time over the cases tested fell by 25 to 28%, next to the
   same C code.
 - On Arm CPUs with SVE2, searches with such a set use NEON up to 127 bytes, with

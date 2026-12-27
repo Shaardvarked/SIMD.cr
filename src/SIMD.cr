@@ -80,7 +80,8 @@ module SIMD
 
   # :nodoc: The input length from which `Auto` runs the AVX-512 byte scans
   # (`X86::AVX512`) with AVX-512, AVX2, BMI2 and POPCNT enabled, except
-  # `find_byte` and `first_mismatch`, which use `CPU::AVX512_SEARCH_MIN`.
+  # `find_byte` and `first_mismatch`, which use `CPU::AVX512_SEARCH_MIN` and
+  # `CPU::AVX512_COMPARE_MIN`.
   # last_mismatch follows the same policy. The forward scans and count
   # measured faster from 512 bytes than the AVX2 kernels, or within
   # 7%, on every CI runner with AVX-512 (Xeon
