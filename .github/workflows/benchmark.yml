@@ -58,11 +58,11 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Rows a little over 256 bytes: one block at the end when at most 64 bytes are left.
+      # From 129 bytes: five vector operations for four blocks in place of seven.
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="row-i row-j row-mutj"
+          trees="now=."; offsets="0 16 32 48"; versions="row-k row-l row-mutk"
           if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"
@@ -75,5 +75,5 @@ jobs:
               spec/short-byte-scans_spec.cr spec/byte-set_spec.cr) | sed "s/^/SPEC $version more /" || echo "SPEC $version ended with a failure"
             case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
           done
-          export ONLY='^(first difference|equality|first_block (4|8|16|17|18|20|24|31|33|36|40|80) blocks, equal|any_change (8|17|18|20|33|36|80) blocks, equal)'
+          export ONLY='^(first difference|equality|first_block (8|10|12|16|17|18|20|24|28|31|33|36|40|80|200) blocks, equal|any_change (10|16|17|20|33|36|80|200) blocks, equal|(first_block|any_change) (80 blocks, change|200 blocks x))'
           tools/time-offsets.sh 5 "$trees" $offsets | sed 's/^/OFF /'

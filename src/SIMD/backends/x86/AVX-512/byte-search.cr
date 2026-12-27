@@ -144,9 +144,10 @@ module SIMD::X86::AVX512
     at < 0 ? nil : at.to_i32!
   end
 
-  # :nodoc: More than 256 bytes: steps of 256 (label 1), then the last 128 bytes or, if more
-  # are left, the last 256 (label 3), which can overlap the step before. Two branches depend
-  # on the length. Always ending with 256 would load 512 bytes a side for a row of 272.
+  # :nodoc: More than 256 bytes: steps of 256 (label 1), then the last 16 bytes (label 4), the
+  # last 128 or the last 256 (label 3), whichever is the least that covers what is left. They
+  # can overlap the step before. Up to three branches depend on the length. Rows of 272 and 528
+  # bytes leave 16, and a load of 16 crosses fewer cache lines than two of 64.
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
   def self.wide_first_mismatch(left : Bytes, right : Bytes) : Int32?
     a, b = left.to_unsafe, right.to_unsafe
@@ -176,6 +177,8 @@ module SIMD::X86::AVX512
          subq $4, $1
          cmpq $$128, $1
          jb 3f
+         cmpq $$240, $1
+         jae 4f
          vmovdqu64 128($2,$4), %zmm16
          vmovdqu64 192($2,$4), %zmm17
          vpxorq 128($3,$4), %zmm16, %zmm16
@@ -185,6 +188,14 @@ module SIMD::X86::AVX512
          kortestq %k1, %k1
          jz 5f
          leaq 128($4), $0
+         jmp 7f
+       4:
+         vmovdqu64 240($2,$4), %xmm16
+         vpxorq 240($3,$4), %xmm16, %xmm16
+         vptestmb %xmm16, %xmm16, %k1
+         kortestq %k1, %k1
+         jz 5f
+         leaq 240($4), $0
          jmp 7f
        3:
          movq $4, $0

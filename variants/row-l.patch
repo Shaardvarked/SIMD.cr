@@ -1,0 +1,97 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 02:06:11
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 02:05:46
+@@ -110,16 +110,13 @@
+          vmovdqu64 -128($2,$4), %zmm18
+          vmovdqu64 -64($2,$4), %zmm19
+          vpxorq ($3), %zmm16, %zmm16
+-         vpxorq 64($3), %zmm17, %zmm17
+-         vpxorq -128($3,$4), %zmm18, %zmm18
+-         vpxorq -64($3,$4), %zmm19, %zmm19
+-         vporq %zmm17, %zmm16, %zmm20
+-         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
+-         vptestmb %zmm20, %zmm20, %k1
++         vpternlogq $$0xDE, 64($3), %zmm16, %zmm17
++         vpternlogq $$0xDE, -128($3,$4), %zmm17, %zmm18
++         vpternlogq $$0xDE, -64($3,$4), %zmm18, %zmm19
++         vptestmb %zmm19, %zmm19, %k1
+          movq $$-1, $0
+          kortestq %k1, %k1
+          jz 1f
+-         vptestmb %zmm19, %zmm19, %k1
+          kmovq %k1, $0
+          tzcntq $0, $0
+          leaq -64($0,$4), $0
+@@ -139,9 +136,10 @@
+          cmovncq $1, $0
+        1:"
+             : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n)
+-            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20",
+-              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "cc", "memory" : "volatile")
+-    at < 0 ? nil : at.to_i32!
++            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
++              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
+   end
+ 
+   # :nodoc: More than 256 bytes: steps of 256 (label 1), then the last 16 bytes (label 4), the
+@@ -162,12 +160,10 @@
+          vmovdqu64 128($2,$0), %zmm18
+          vmovdqu64 192($2,$0), %zmm19
+          vpxorq ($3,$0), %zmm16, %zmm16
+-         vpxorq 64($3,$0), %zmm17, %zmm17
+-         vpxorq 128($3,$0), %zmm18, %zmm18
+-         vpxorq 192($3,$0), %zmm19, %zmm19
+-         vporq %zmm17, %zmm16, %zmm20
+-         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
+-         vptestmb %zmm20, %zmm20, %k1
++         vpternlogq $$0xDE, 64($3,$0), %zmm16, %zmm17
++         vpternlogq $$0xDE, 128($3,$0), %zmm17, %zmm18
++         vpternlogq $$0xDE, 192($3,$0), %zmm18, %zmm19
++         vptestmb %zmm19, %zmm19, %k1
+          kortestq %k1, %k1
+          jnz 7f
+          addq $$256, $0
+@@ -182,9 +178,8 @@
+          vmovdqu64 128($2,$4), %zmm16
+          vmovdqu64 192($2,$4), %zmm17
+          vpxorq 128($3,$4), %zmm16, %zmm16
+-         vpxorq 192($3,$4), %zmm17, %zmm17
+-         vporq %zmm17, %zmm16, %zmm20
+-         vptestmb %zmm20, %zmm20, %k1
++         vpternlogq $$0xDE, 192($3,$4), %zmm16, %zmm17
++         vptestmb %zmm17, %zmm17, %k1
+          kortestq %k1, %k1
+          jz 5f
+          leaq 128($4), $0
+@@ -204,12 +199,10 @@
+          vmovdqu64 128($2,$0), %zmm18
+          vmovdqu64 192($2,$0), %zmm19
+          vpxorq ($3,$0), %zmm16, %zmm16
+-         vpxorq 64($3,$0), %zmm17, %zmm17
+-         vpxorq 128($3,$0), %zmm18, %zmm18
+-         vpxorq 192($3,$0), %zmm19, %zmm19
+-         vporq %zmm17, %zmm16, %zmm20
+-         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
+-         vptestmb %zmm20, %zmm20, %k1
++         vpternlogq $$0xDE, 64($3,$0), %zmm16, %zmm17
++         vpternlogq $$0xDE, 128($3,$0), %zmm17, %zmm18
++         vpternlogq $$0xDE, 192($3,$0), %zmm18, %zmm19
++         vptestmb %zmm19, %zmm19, %k1
+          kortestq %k1, %k1
+          jnz 7f
+        5:
+@@ -238,9 +231,10 @@
+          addq $1, $0
+        9:"
+             : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(last)
+-            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20",
+-              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "cc", "memory" : "volatile")
+-    at < 0 ? nil : at.to_i32!
++            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
++              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
+   end
+ 
+   # :nodoc:
