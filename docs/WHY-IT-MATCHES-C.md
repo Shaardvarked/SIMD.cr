@@ -287,8 +287,14 @@ faster again, as described below.
 - **The first difference between equal inputs of 16 to 32 bytes** on Granite Rapids, by 0.3 ns against `memcmp`,
   which does not give the position.
 - **Equal inputs of 33 to 64 bytes** against `memcmp`: by 0.2 to 0.7 ns on Granite Rapids, and with new
-  lengths by 0.1 to 0.2 on Zen 5. On the 6973P model of Granite Rapids `first_mismatch` with new lengths is 2.4 ns behind,
-  2 ns slower than with learned ones although no branch depends on the length. The cause of that is not known.
+  lengths by up to 0.2 on Zen 5. `memcmp` uses two 32-byte loads here, after a branch on the length. The same branch
+  took back about half of what new lengths gain from 33 to 128 bytes when it was tried with AVX2, so it is not in SIMD.cr.
+- **`first_mismatch` on 33 to 64 bytes with new lengths** on the 6973P model of Granite Rapids, by 2.4 ns in both runs
+  that had one. It takes 2 ns longer there than with learned lengths, although no branch depends on the length. The cause is not
+  known. The 6975P does not do this, and the order of the comparisons in the benchmark makes no difference. On Emerald Rapids the
+  first 1,024 calls after other work took 4.5 ns each in a third of the samples and later ones 3.1, in both comparisons
+  and never in `memcmp` (4.1). CPUs that have to power up their 512-bit units would behave like that.
+- **Equal inputs of 65 to 128 bytes** on Zen 5, by 0.1 to 0.2 ns against `memcmp`, when no shorter ones are among them.
 - **Equal inputs of 129 to 512 bytes** against `memcmp`: by up to 10% with AVX-512 when the CPU has learned the
   lengths, and by 10 to 11% on Zen 3 when they are new. With AVX-512 and new lengths SIMD.cr is ahead.
 - **Equal rows of 272 bytes** on Zen 4 and Zen 5, by 0.6 to 0.9 ns, of 160 to 640 on Zen 3 by up to 0.6, and of 320 on
