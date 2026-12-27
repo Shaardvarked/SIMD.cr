@@ -1,7 +1,7 @@
-diff --git src/SIMD/backends/x86/AVX-512/byte-search.cr src/SIMD/backends/x86/AVX-512/byte-search.cr
+diff --git n-main2/src/SIMD/backends/x86/AVX-512/byte-search.cr n-avx512a/src/SIMD/backends/x86/AVX-512/byte-search.cr
 index a9fffab..614ccc2 100644
---- src/SIMD/backends/x86/AVX-512/byte-search.cr
-+++ src/SIMD/backends/x86/AVX-512/byte-search.cr
+--- n-main2/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ n-avx512a/src/SIMD/backends/x86/AVX-512/byte-search.cr
 @@ -23,6 +23,49 @@
  # In text that is new to the CPU a match costs one wrongly guessed branch that way, not
  # two. CPUs with AVX-512 have `tzcnt`.
@@ -52,10 +52,10 @@ index a9fffab..614ccc2 100644
    @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
    def self.find_byte(input : Bytes, needle : UInt8) : Int32?
      return nil if input.empty?
-diff --git src/SIMD/operations/byte-search.cr src/SIMD/operations/byte-search.cr
+diff --git n-main2/src/SIMD/operations/byte-search.cr n-avx512a/src/SIMD/operations/byte-search.cr
 index f2375e3..81fbe50 100644
---- src/SIMD/operations/byte-search.cr
-+++ src/SIMD/operations/byte-search.cr
+--- n-main2/src/SIMD/operations/byte-search.cr
++++ n-avx512a/src/SIMD/operations/byte-search.cr
 @@ -123,7 +123,13 @@ module SIMD
        # inputs of one length. One test with a variable that also stood for tracing
        # stayed in the loop, and 16 bytes took up to 1 ns more.
@@ -86,10 +86,10 @@ index f2375e3..81fbe50 100644
        end
        {% if flag?(:x86_64) %}
          if LLVM.expect_i1(left.size >= 16, true)
-diff --git src/SIMD/runtime/CPU.cr src/SIMD/runtime/CPU.cr
+diff --git n-main2/src/SIMD/runtime/CPU.cr n-avx512a/src/SIMD/runtime/CPU.cr
 index 2467bd7..ef578c5 100644
---- src/SIMD/runtime/CPU.cr
-+++ src/SIMD/runtime/CPU.cr
+--- n-main2/src/SIMD/runtime/CPU.cr
++++ n-avx512a/src/SIMD/runtime/CPU.cr
 @@ -877,6 +877,15 @@ module SIMD::CPU
      untraced && sve? ? SVE_COMPARE_UNDER : 0_u32
    end

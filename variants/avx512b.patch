@@ -1,7 +1,7 @@
-diff --git src/SIMD/backends/x86/AVX-512/byte-search.cr src/SIMD/backends/x86/AVX-512/byte-search.cr
+diff --git n-main2/src/SIMD/backends/x86/AVX-512/byte-search.cr n-avx512b/src/SIMD/backends/x86/AVX-512/byte-search.cr
 index a9fffab..bef172c 100644
---- src/SIMD/backends/x86/AVX-512/byte-search.cr
-+++ src/SIMD/backends/x86/AVX-512/byte-search.cr
+--- n-main2/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ n-avx512b/src/SIMD/backends/x86/AVX-512/byte-search.cr
 @@ -23,6 +23,49 @@
  # In text that is new to the CPU a match costs one wrongly guessed branch that way, not
  # two. CPUs with AVX-512 have `tzcnt`.
@@ -52,10 +52,10 @@ index a9fffab..bef172c 100644
    @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
    def self.find_byte(input : Bytes, needle : UInt8) : Int32?
      return nil if input.empty?
-diff --git src/SIMD/operations/byte-search.cr src/SIMD/operations/byte-search.cr
+diff --git n-main2/src/SIMD/operations/byte-search.cr n-avx512b/src/SIMD/operations/byte-search.cr
 index f2375e3..a2c5243 100644
---- src/SIMD/operations/byte-search.cr
-+++ src/SIMD/operations/byte-search.cr
+--- n-main2/src/SIMD/operations/byte-search.cr
++++ n-avx512b/src/SIMD/operations/byte-search.cr
 @@ -113,6 +113,9 @@ module SIMD
      # inputs two more taken branches on x86-64. LLVM loses a hint inside an `&&`, so
      # each one has an `if` of its own.
@@ -76,10 +76,10 @@ index f2375e3..a2c5243 100644
        {% if flag?(:aarch64) && flag?(:linux) %}
          return ARM::SVE.short_equal_bytes?(left, right) if left.size.to_u32! < CPU.direct_sve_under
        {% end %}
-diff --git src/SIMD/runtime/CPU.cr src/SIMD/runtime/CPU.cr
+diff --git n-main2/src/SIMD/runtime/CPU.cr n-avx512b/src/SIMD/runtime/CPU.cr
 index 2467bd7..9f9a43a 100644
---- src/SIMD/runtime/CPU.cr
-+++ src/SIMD/runtime/CPU.cr
+--- n-main2/src/SIMD/runtime/CPU.cr
++++ n-avx512b/src/SIMD/runtime/CPU.cr
 @@ -877,6 +877,13 @@ module SIMD::CPU
      untraced && sve? ? SVE_COMPARE_UNDER : 0_u32
    end
