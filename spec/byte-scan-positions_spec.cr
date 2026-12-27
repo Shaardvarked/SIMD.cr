@@ -95,6 +95,29 @@ describe "SIMD byte scans" do
     end
   end
 
+  # Over 1,024 bytes `Auto` compares with both members of a set of two if the CPU has AVX-512.
+  # These lengths leave every number of bytes after the loop, and the start moves in its line.
+  it "find a set of two at every position of 1025 to 1345 bytes, alone and before others" do
+    members = Bytes[0x22, 0x5c]
+    set = SIMD::Byte::Set.new(members)
+    storage = Bytes.new(1500)
+    (1025..1345).each do |size|
+      input = storage[32 + size * 5 % 64, size]
+      {0x67_u8, members[1]}.each do |after|
+        # The bytes outside match, so a read past either end would answer.
+        storage.fill(members[0])
+        input.fill(0x67_u8)
+        SIMD.find_any_of(input, set).should be_nil
+        (size - 1).downto(0) do |position|
+          input[position] = members[position % 2]
+          got = SIMD.find_any_of(input, set)
+          fail "size=#{size} position=#{position}: got #{got}" unless got == position
+          input[position] = after
+        end
+      end
+    end
+  end
+
   it "return the first match at every position and length, alone and before other matches" do
     filler = 0x67_u8
     two = Bytes[0x22, 0x5c]

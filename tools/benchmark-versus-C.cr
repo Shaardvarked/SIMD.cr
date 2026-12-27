@@ -647,10 +647,22 @@ compare_new_text("find_byte new text, per match", new_text, ->(byte : UInt8) { b
 
 # `find_any2` itself, against the C for a set.
 pair = SETS[1][1]
-{8, 16, 24, 32, 64, 160, 300, 511, 1024, 1100, 1500, 2048, 8192}.each do |size|
+{3, 8, 12, 16, 24, 32, 48, 64, 65, 96, 128, 136, 160, 192, 256, 300, 400, 511, 700, 1024, 2048, 8192}.each do |size|
   work = [plain[100, size]]
   compare("find_any2 #{size} B, no match", 1, ->(n : Int32) { set_c(work, pair, n) }, ->(n : Int32) { any2_simd(work, pair, n) })
 end
+any2_lists = ->(name : String, lists : Array(Work)) do
+  compare_new_lengths("find_any2 #{name}, new lengths", lists, ->(work : Work) { set_c(work, pair, 1) }, ->(work : Work) { any2_simd(work, pair, 1) })
+end
+{ {1, 31}, {16, 96}, {64, 127}, {129, 255}, {200, 400}, {256, 511} }.each do |low, high|
+  any2_lists.call("#{low}-#{high} B", Array.new(2 * SAMPLES + 1) { Array.new(2048) { plain[100, random.rand(low..high)] } })
+end
+{ {1, 64, true}, {1, 64, false}, {64, 128, false}, {129, 256, true}, {129, 256, false} }.each do |low, high, last|
+  any2_lists.call("#{low}-#{high} B, #{last ? "last byte" : "a byte anywhere"}", Array.new(2 * SAMPLES + 1) do
+    Array.new(1024) { around.call(pair.uniq_ptr[1], random.rand(low..high), last) }
+  end)
+end
+any2_lists.call("16-64 B text", Array.new(2 * SAMPLES + 1) { |i| Array.new(1024) { new_text[i][random.rand(NEW_TEXT_SIZE - 64), random.rand(16..64)] } })
 compare("find_any2 8 KiB text, per match", text[0, 8192].count { |byte| pair.includes?(byte) } + 1,
   ->(n : Int32) { set_c([text[0, 8192]], pair, n) }, ->(n : Int32) { any2_simd([text[0, 8192]], pair, n) })
 compare_new_text("find_any2 new text, per match", new_text, ->(byte : UInt8) { pair.includes?(byte) },

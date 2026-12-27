@@ -58,11 +58,11 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Sets with AVX-512: four blocks from 129 to 256 bytes, and two members compared directly.
+      # `find_any2` with the layout of `find_byte`, and AVX-512 from 1, 65 or up to 256 bytes.
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="s2-fin s2-fina s2-mutfin"
+          trees="now=."; offsets="0 16 32 48"; versions="any-fa any-fb any-fc any-mutfa any-mutfb any-mutfc any-mutfd"
           if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"
@@ -75,5 +75,5 @@ jobs:
               spec/short-byte-scans_spec.cr spec/find-any-of_spec.cr) | sed "s/^/SPEC $version more /" || echo "SPEC $version ended with a failure"
             case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
           done
-          export ONLY='^(find_any2|find_byte (32|65|136|300|1024) B|find_byte.*text|set of (1|2|3|6|26), ((16|64|128|136|160|192|224|255|256|300|400|511|700|1024|1100|1500|2048|8192) B, no match|64-127 B|256-511 B|129-255 B|200-400 B|64-128 B|129-256 B|1-31 B text|16-64 B|8 KiB|new text))'
+          export ONLY='^(find_any2|find_byte (32|136|300) B|find_byte.*text|set of 2, ((32|136|700|1500|2048|8192) B, no match|129-255 B, new|8 KiB|new text))'
           tools/time-offsets.sh 9 "$trees" $offsets | sed 's/^/OFF /'
