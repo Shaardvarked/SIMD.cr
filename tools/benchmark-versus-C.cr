@@ -296,7 +296,7 @@ def compare_new_lengths(name : String, lists : Array(T), c : T -> Int64, simd : 
     {c, simd}.each_with_index do |side, i|
       list = lists[2 * sample + i]
       # Reads every input, so that it comes from the cache.
-      raise "wrong input" if list.sum { |input| input.is_a?(Bytes) ? input.size.to_i64 : input[0].sum(0_i64) &+ input[1].sum(0_i64) } < 0
+      raise "wrong input" if list.sum { |input| input.is_a?(Bytes) ? input.sum(0_i64) : input[0].sum(0_i64) &+ input[1].sum(0_i64) } < 0
       times[i] << elapsed { side.call(list) } / list.size
     end
   end
@@ -616,10 +616,19 @@ compare_byte.call("129-255 B, no match", mixed.call(129, 255), 256)
 new_lengths.each do |name, lists|
   compare_new_lengths("find_byte #{name}", lists, ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
 end
-# The byte is at a random place, or last, so that every search returns a position.
+# An input with one match, at a random place or last. All are parts of one buffer, which has a
+# single match in it, so that they stay in the first cache. With memory of their own the
+# first read of each took most of the time.
+buffers = Hash(UInt8, Bytes).new do |hash, member|
+  hash[member] = Bytes.new(2048, 'e'.ord.to_u8).tap { |buffer| buffer[1024] = member }
+end
+around = ->(member : UInt8, size : Int32, last : Bool) do
+  buffers[member][1024 - (last ? size - 1 : random.rand(size)), size]
+end
+# Every search returns a position.
 { {64, 128, true}, {129, 256, true}, {64, 128, false}, {129, 256, false} }.each do |low, high, last|
   lists = Array.new(2 * SAMPLES + 1) do
-    Array.new(1024) { plain[100, random.rand(low..high)].dup.tap { |input| input[last ? input.size - 1 : random.rand(input.size)] = ','.ord.to_u8 } }
+    Array.new(1024) { around.call(','.ord.to_u8, random.rand(low..high), last) }
   end
   compare_new_lengths("find_byte #{low}-#{high} B, #{last ? "last byte" : "a byte anywhere"}, new lengths", lists, ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
 end
@@ -647,12 +656,12 @@ SETS.each do |members, set|
   compare_set.call("16-64 B text, per input", short_pieces, 4096)
   # The only member is the last byte, so that every search returns a position.
   ends = Array.new(2 * SAMPLES + 1) do
-    Array.new(1024) { plain[100, random.rand(64..128)].dup.tap { |input| input[-1] = set.uniq_ptr[0] } }
+    Array.new(1024) { around.call(set.uniq_ptr[0], random.rand(64..128), true) }
   end
   compare_new_lengths("set of #{members}, 64-128 B, last byte, new lengths", ends, ->(work : Work) { set_c(work, set, 1) }, ->(work : Work) { set_simd(work, set, 1) })
   { {129, 256, true}, {129, 256, false} }.each do |low, high, last|
     lists = Array.new(2 * SAMPLES + 1) do
-      Array.new(1024) { plain[100, random.rand(low..high)].dup.tap { |input| input[last ? input.size - 1 : random.rand(input.size)] = set.uniq_ptr[0] } }
+      Array.new(1024) { around.call(set.uniq_ptr[0], random.rand(low..high), last) }
     end
     compare_new_lengths("set of #{members}, #{low}-#{high} B, #{last ? "last byte" : "a byte anywhere"}, new lengths", lists, ->(work : Work) { set_c(work, set, 1) }, ->(work : Work) { set_simd(work, set, 1) })
   end
