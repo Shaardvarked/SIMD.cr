@@ -58,29 +58,25 @@ jobs:
       - name: Text
         if: ${{ !cancelled() }}
         run: ONLY='text, per match' tools/benchmark-versus-C.sh 9 | sed 's/^/TEXT /'
-      # Searches in text that is never repeated, each version with its specs first. The first
-      # 512 bytes in small steps, each vector with its own test: one ahead (far1) or two (far2,
-      # p512). `each` never leaves the small steps. `old` is the AVX-512 kernel before 3ea5c23.
+      # find_byte on x86-64, each version with its specs first. near4 and near8 test the first
+      # four or eight vectors one by one, and `free` finds the position in a wide step without
+      # branches. The last two x86-64 machines time the AVX2 kernel.
       - name: Compare versions
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.arch == 'X64' }}
         run: |
-          trees="now=."
-          if [ "$(uname -m)" != x86_64 ]; then
-            versions='neon-p512 neon-each neon-pair' offsets='0 5 10 15'
-          elif grep -q avx512_vbmi /proc/cpuinfo; then
-            git worktree add -q --detach "$RUNNER_TEMP/old" 74774d7
-            trees="old=$RUNNER_TEMP/old now=."
-            versions='avx512-far1 avx512-far2' offsets='0 16 32 48'
-          else
-            versions='avx2-pair avx2-far1 avx2-far2' offsets='0 16 32 48'
+          kind=avx512
+          if [ "${{ matrix.sample }}" -gt 4 ] || ! grep -q avx512bw /proc/cpuinfo; then
+            kind=avx2
+            export SIMD_DISABLE_FEATURES=avx512
           fi
-          for version in $versions; do
+          trees="now=."
+          for version in free near4 near8 near4free near8free; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
-            git -C "$tree" apply "$PWD/variants/$version.patch"
-            (cd "$tree" && crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/guard-pages_spec.cr \
-              spec/byte-scan-positions_spec.cr) | sed "s/^/SPEC $version /"
+            git -C "$tree" apply "$PWD/variants/byte-$kind-$version.patch"
+            (cd "$tree" && crystal spec spec/byte-set_spec.cr spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
+              spec/short-byte-scans_spec.cr) | sed "s/^/SPEC $kind-$version /"
             trees+=" $version=$tree"
           done
-          export ONLY='text, per match|^set of (3|4|6|26), (64|160|256|511|1024|8192) B, no match'
-          tools/time-offsets.sh 7 "$trees" $offsets | sed 's/^/OFF /'
+          export ONLY='^(find_byte|memchr) (new|8 KiB) text|^set of 1, new|^find_byte (256|511|1024|8192) B, no match'
+          tools/time-offsets.sh 7 "$trees" 0 16 32 48 | sed 's/^/OFF /'

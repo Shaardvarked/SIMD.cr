@@ -1,0 +1,72 @@
+diff --git n-now/src/SIMD/backends/x86/AVX-512/byte-search.cr n-bavx512-near8free/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 2695d2e..afebb76 100644
+--- n-now/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ n-bavx512-near8free/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -34,14 +34,21 @@ module SIMD::X86::AVX512
+          leaq -256($4), $2
+          cmpq $$512, $4
+          jb 1f
+-         vpcmpeqb ($3), %zmm1, %k1
++         .p2align 4
++       60:
++         vpcmpeqb ($3,$0), %zmm1, %k1
+          kmovq %k1, $1
+          testq $1, $1
+          jnz 9f
+-         movq $3, $0
++         addq $$64, $0
++         cmpq $$512, $0
++         jb 60b
++         leaq 448($3), $0
+          orq $$63, $0
+          subq $3, $0
+          incq $0
++         cmpq $2, $0
++         ja 2f
+          .p2align 5
+        1:
+          vpxorq ($3,$0), %zmm1, %zmm2
+@@ -92,23 +99,26 @@ module SIMD::X86::AVX512
+          kmovq %k2, $1
+          jmp 9f
+        7:
+-         vptestnmb %zmm2, %zmm2, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestnmb %zmm3, %zmm3, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestnmb %zmm4, %zmm4, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestnmb %zmm5, %zmm5, %k1
+-         kmovq %k1, $1
++         vptestnmb %zmm2, %zmm2, %k2
++         vptestnmb %zmm3, %zmm3, %k3
++         vptestnmb %zmm4, %zmm4, %k4
++         vptestnmb %zmm5, %zmm5, %k5
++         kmovq %k5, $1
++         tzcntq $1, $1
++         addq $$64, $1
++         kmovq %k4, $2
++         tzcntq $2, $2
++         cmovcq $1, $2
++         addq $$64, $2
++         kmovq %k3, $1
++         tzcntq $1, $1
++         cmovcq $2, $1
++         addq $$64, $1
++         kmovq %k2, $2
++         tzcntq $2, $2
++         cmovcq $1, $2
++         addq $2, $0
++         movl $$1, ${1:k}
+          jmp 9f
+        4:
+          movq $$-1, $1

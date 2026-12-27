@@ -1,0 +1,28 @@
+diff --git n-now/src/SIMD/backends/x86/AVX-512/byte-search.cr n-bavx512-near8/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 2695d2e..273fb51 100644
+--- n-now/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ n-bavx512-near8/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -34,14 +34,21 @@ module SIMD::X86::AVX512
+          leaq -256($4), $2
+          cmpq $$512, $4
+          jb 1f
+-         vpcmpeqb ($3), %zmm1, %k1
++         .p2align 4
++       60:
++         vpcmpeqb ($3,$0), %zmm1, %k1
+          kmovq %k1, $1
+          testq $1, $1
+          jnz 9f
+-         movq $3, $0
++         addq $$64, $0
++         cmpq $$512, $0
++         jb 60b
++         leaq 448($3), $0
+          orq $$63, $0
+          subq $3, $0
+          incq $0
++         cmpq $2, $0
++         ja 2f
+          .p2align 5
+        1:
+          vpxorq ($3,$0), %zmm1, %zmm2

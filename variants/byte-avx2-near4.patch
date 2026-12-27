@@ -1,0 +1,28 @@
+diff --git n-now/src/SIMD/backends/x86/AVX2.cr n-bavx2-near4/src/SIMD/backends/x86/AVX2.cr
+index 64a5859..629dbd8 100644
+--- n-now/src/SIMD/backends/x86/AVX2.cr
++++ n-bavx2-near4/src/SIMD/backends/x86/AVX2.cr
+@@ -63,7 +63,22 @@ module SIMD::X86::AVX2
+          vpmovmskb %ymm8, ${1:k}
+          testl ${1:k}, ${1:k}
+          jnz 9f
+-         movq $3, $0
++         addq $$32, $0
++         vpcmpeqb 32($3), %ymm1, %ymm8
++         vpmovmskb %ymm8, ${1:k}
++         testl ${1:k}, ${1:k}
++         jnz 9f
++         addq $$32, $0
++         vpcmpeqb 64($3), %ymm1, %ymm8
++         vpmovmskb %ymm8, ${1:k}
++         testl ${1:k}, ${1:k}
++         jnz 9f
++         addq $$32, $0
++         vpcmpeqb 96($3), %ymm1, %ymm8
++         vpmovmskb %ymm8, ${1:k}
++         testl ${1:k}, ${1:k}
++         jnz 9f
++         leaq 96($3), $0
+          orq $$31, $0
+          subq $3, $0
+          incq $0
