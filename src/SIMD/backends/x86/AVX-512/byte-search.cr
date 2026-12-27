@@ -23,6 +23,42 @@
 # In text that is new to the CPU a match costs one wrongly guessed branch that way, not
 # two. CPUs with AVX-512 have `tzcnt`.
 module SIMD::X86::AVX512
+  # :nodoc: The comparisons of under 16 bytes, for a caller built without AVX-512. A masked
+  # load reads the bytes of the slice only, so one sequence does every length. Registers
+  # from 16 on need no `vzeroupper`. A caller built with AVX-512 may keep values in them.
+  @[AlwaysInline]
+  def self.short_first_mismatch(left : Bytes, right : Bytes) : Int32?
+    a, b, n = left.to_unsafe, right.to_unsafe, left.size
+    bits = 0_u32
+    asm("movl $$-1, $0
+         bzhil $3, $0, $0
+         kmovd $0, %k1
+         vmovdqu8 ($1), %xmm16 {%k1} {z}
+         vpcmpneqb ($2), %xmm16, %k1 {%k1}
+         kmovd %k1, $0"
+            : "=&r"(bits) : "r"(a), "r"(b), "r"(n)
+            : "xmm16", "k1", "cc", "memory" : "volatile")
+    return nil if LLVM.expect_i1(bits == 0, true)
+    bits.trailing_zeros_count.to_i32!
+  end
+
+  # :nodoc:
+  @[AlwaysInline]
+  def self.short_equal_bytes?(left : Bytes, right : Bytes) : Bool
+    a, b, n = left.to_unsafe, right.to_unsafe, left.size
+    mask = 0_u32
+    equal = 0_u32
+    asm("movl $$-1, $0
+         bzhil $4, $0, $0
+         kmovd $0, %k1
+         vmovdqu8 ($2), %xmm16 {%k1} {z}
+         vpcmpneqb ($3), %xmm16, %k1 {%k1}
+         kortestd %k1, %k1"
+            : "=&r"(mask), "={@ccz}"(equal) : "r"(a), "r"(b), "r"(n)
+            : "xmm16", "k1", "memory" : "volatile")
+    equal != 0
+  end
+
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
     return nil if input.empty?

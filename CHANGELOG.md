@@ -98,6 +98,11 @@ Homebrew's. x86-64 has no such floor.
 - `first_mismatch` and `equal_bytes?` compare inputs under 16 bytes as one or
   two words in place of byte by byte. On the M5 Pro, 15 equal bytes take 1 ns,
   down from 5 and 9.
+- On x86-64 `first_mismatch` and `equal_bytes?` compare up to 32 bytes in the caller. With
+  AVX-512, 1 to 15 bytes of unpredictable length take 1.2 to 1.7 ns, down from 5.7 to 8.6. Equal
+  inputs of 16 to 32 bytes take about half as long on every CPU. `first_mismatch` under 16 bytes
+  can take up to 0.7 ns longer without AVX-512. A trace under `Auto` now says `avx512` for up to
+  15 bytes and `sse2` for 32.
 - On Arm Linux with SVE, `first_mismatch` and `equal_bytes?` compare up to 16 bytes
   in one step that is the same for every length. On Neoverse, `equal_bytes?` on 1 to
   15 bytes of unpredictable length takes 1.4 to 1.8 ns, down from 5.2 to 5.6. At 32

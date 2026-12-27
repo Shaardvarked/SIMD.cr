@@ -16,6 +16,26 @@ require "./spec-helper"
       {equal, at}
     {% end %}
   end
+{% elsif flag?(:x86_64) %}
+  # The same for x86-64. Each sum is made from the one before it, so that LLVM cannot put
+  # several into one register. Twelve fit into the registers of SSE2 with room for the
+  # comparison. Of 24 in a method built with AVX-512 some are in xmm16 to xmm31.
+  {% for name, traits in {SSE2: {12, "+sse2"}, AVX512: {24, "+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl"}} %}
+    @[NoInline]
+    @[TargetFeature({{traits[1]}})]
+    private def sums_around_{{name.downcase.id}}(left : Bytes, right : Bytes, values : Pointer(Float64), sums : Pointer(Float64)) : {Bool, Int32?}
+      sum0 = values[0]
+      {% for i in 1...traits[0] %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
+      {% end %}
+      equal = SIMD::X86::{{name.id}}.short_equal_bytes?(left, right)
+      at = SIMD::X86::{{name.id}}.short_first_mismatch(left, right)
+      total = 0.0
+      {% for i in 0...traits[0] %} total = total * 0.5 + sum{{i}}
+        sums[{{i}}] = total
+      {% end %}
+      {equal, at}
+    end
+  {% end %}
 {% end %}
 
 # 49..63 SSE2/AVX2 mismatch uses one opaque asm block with only in-bounds
@@ -41,11 +61,33 @@ describe "short first_mismatch" do
     end
   {% end %}
 
-  # Under 16 bytes the inputs are compared as words that overlap. Two
-  # differences at once show that the first is found from either word.
-  it "finds the first of any two differences under 16 bytes" do
+  {% if flag?(:x86_64) %}
+    it "keeps the caller's floating-point values when a vector compares in the caller" do
+      values = Array.new(24) { |i| 1.5 + i * i }
+      sum = total = 0.0
+      totals = values.map { |value| sum = sum * 0.5 + value }.map { |value| total = total * 0.5 + value }
+      sums = Array.new(24, 0.0)
+      {15, 16, 25, 32}.each do |n|
+        next if n < 16 && !SIMD::CPU.avx512_scans?
+        left = Bytes.new(n) { |i| (i &* 37).to_u8! }
+        [nil, 0, 7, n - 1].each do |at|
+          right = left.dup
+          right[at] ^= 0x10_u8 if at
+          sums.fill(0.0)
+          got = n < 16 ? sums_around_avx512(left, right, values.to_unsafe, sums.to_unsafe) : sums_around_sse2(left, right, values.to_unsafe, sums.to_unsafe)
+          got.should eq({at.nil?, at})
+          count = n < 16 ? 24 : 12
+          sums.first(count).should eq(totals.first(count))
+        end
+      end
+    end
+  {% end %}
+
+  # Up to 32 bytes the inputs are compared as words or vectors that overlap, or under
+  # a mask. Two differences at once show that the first is found from either one.
+  it "finds the first of any two differences up to 33 bytes" do
     backends = [SIMD::Backend::Auto] + explicit_backends
-    (0..15).each do |n|
+    (0..33).each do |n|
       {0, 1, 3, 7}.each do |offset|
         left_raw = Bytes.new(n + 40) { |i| (i &* 37 &+ n).to_u8! }
         left = left_raw[offset, n]

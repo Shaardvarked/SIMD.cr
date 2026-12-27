@@ -82,9 +82,10 @@ does the same with two 4-byte loads. `find_byte` works this way too.
 SIMD.cr had the same byte loop before and still lost to the C, probably because it had more
 dispatch code in front of it. This is the largest gain on this page.
 
-`first_mismatch` and `equal_bytes?` use ordinary 8- and 4-byte words in place of a vector, on
-every CPU. One XOR shows which bits differ, and the lowest of them is in the first differing
-byte. Comparing 15 equal bytes went from 5.2 ns to 1.0.
+`first_mismatch` and `equal_bytes?` use ordinary 8- and 4-byte words in place of a vector, except
+where SVE or AVX-512 can load [exactly the bytes there are](#on-servers). One XOR shows which bits
+differ, and the lowest of them is in the first differing byte. Comparing 15 equal bytes went from
+5.2 ns to 1.0.
 
 ### 2. Leftover bytes take one overlapping vector
 
@@ -280,9 +281,13 @@ faster again, as described below.
 - **`find_byte` at 128 bytes** on Granite Rapids, by 0.5 ns. Ice Lake was 1.1 ns behind at 32 bytes and has not
   been timed since that changed.
 - **Comparisons under 16 bytes** whose lengths the CPU has learned. The first difference between inputs that
-  differ takes 0.8 ns more than the C on Neoverse N2 and 0.4 on V3. Equal inputs of 1 byte are 0.2 behind on N2,
-  0.3 on Zen 3, Zen 4 and Zen 5, and up to 0.6 on Granite Rapids and Ice Lake. With new lengths in every sample
-  SIMD.cr is level with the C or ahead on every CPU timed.
+  differ takes 0.8 ns more than the C on Neoverse N2 and 0.4 on V3. Equal inputs of 1 byte are 0.1 to 0.2 behind on
+  N2, Zen 5 and Granite Rapids and 0.3 to 0.7 on CPUs without AVX-512. With new lengths in every
+  sample SIMD.cr is level with the C or ahead on every CPU timed.
+- **The first difference between equal inputs of 16 to 32 bytes** on Granite Rapids, by 0.3 ns against `memcmp`,
+  which does not give the position.
+- **Equal inputs of 33 to 128 bytes with new lengths** on x86-64, against `memcmp`: 10.3 ns and 7.5 on Zen 3,
+  9.0 and 6.4 on Zen 4, 8.0 and 5.4 on Zen 5, 9.3 and 5.9 on Granite Rapids, 12.1 and 7.8 on Emerald Rapids.
 - **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.5 to 0.6 ns, of 320 on Ice Lake by 0.5 to 0.6, and of
   256 on Granite Rapids by 0.6 to 0.8, in passes of 4 rows.
 - **`find_byte` in text that is new to the CPU** takes 7 to 10% longer per match than the C on Zen 4 and
@@ -408,6 +413,22 @@ Each cause belongs to some CPUs only, and so does each change:
   take 14% longer on N2 when the CPU has learned their lengths, because the position is searched for separately.
 - **Arm with SVE: the position is worked out only when there is a difference.** The first version always did, and
   equal inputs of 8 to 15 bytes took 15% longer on N2 than without SVE.
+- **x86-64: short comparisons had to guess the length too.** AVX-512 has loads that read only the bytes a mask
+  names, and under 16 bytes one of them now does every length. The kernel is six instructions in the
+  caller. It uses a register from 16 on, so the caller needs no `vzeroupper`. On 1 to 15 bytes with new lengths
+  `equal_bytes?` went from 6.2 to 1.6 ns on Zen 4, 5.7 to 1.2 on Zen 5, 8.6 to 1.7 on Emerald Rapids and 6.5 to
+  1.3 on Granite Rapids. The C takes 6.8 to 9.5. At one fixed length both comparisons take 0.68 to 1.05 of the
+  time.
+- **x86-64: 16 to 32 bytes called the AVX2 kernel.** The caller now compares the first and the last 16 bytes
+  itself, on every CPU. Equal inputs take 0.41 to 0.60 of the time, whether the lengths are new or not. Inputs
+  that differ had one more thing to guess, which half has the difference. The bits of both halves now go into
+  one mask, and with new lengths the position takes 0.42 to 0.47 of the time, 3.7 ns in place of 7.9 on Zen 3.
+  **The cost** is up to 8% for inputs of 16 to 32 bytes that differ when the CPU has learned their lengths, and
+  up to 10% for some rows of 33 to 64 bytes on Granite Rapids and 8 on Zen 3. A learned list of 16 to 64 bytes
+  took 38% longer in `equal_bytes?` on Emerald Rapids, where new lengths take 8% less. `first_mismatch` under 16
+  bytes takes up to 0.7 ns longer on CPUs without AVX-512, which test for it in vain.
+- **x86-64: AVX-512 for all lengths to 32 was not kept.** It saved up to 0.3 ns more from 16 bytes on, and 1.1
+  when the inputs differ, but does nothing for CPUs without it.
 - **Arm with SVE2: every set search built a table for `MATCH` first.** Up to 127 bytes, sets whose
   tables are exact now use the same NEON search as on Apple's cores. Above that `MATCH` is faster, and
   the set holds its table.

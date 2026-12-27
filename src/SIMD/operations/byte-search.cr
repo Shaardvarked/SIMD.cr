@@ -123,10 +123,19 @@ module SIMD
       # inputs of one length. One test with a variable that also stood for tracing
       # stayed in the loop, and 16 bytes took up to 1 ns more.
       if left.size.to_u32! < 16
-        return Scalar.short_first_mismatch(left, right) unless LLVM.expect_i1(CPU.trace?, false)
+        {% if flag?(:x86_64) %}
+          how = CPU.direct_comparison
+          return X86::AVX512.short_first_mismatch(left, right) if how > 1
+          return Scalar.short_first_mismatch(left, right) if LLVM.expect_i1(how == 1, true)
+        {% else %}
+          return Scalar.short_first_mismatch(left, right) unless LLVM.expect_i1(CPU.trace?, false)
+        {% end %}
       end
       {% if flag?(:x86_64) %}
         if LLVM.expect_i1(left.size >= 16, true)
+          if left.size <= 32
+            return X86::SSE2.short_first_mismatch(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
+          end
           return X86::AVX2.first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
           return first_mismatch_over_avx2(left, right)
         end
@@ -162,6 +171,17 @@ module SIMD
       if left.size.to_u32! < CPU::SVE_COMPARE_UNDER && CPU.tier(backend) >= 2 && CPU.sve?
         CPU.trace_dispatch("SIMD.first_mismatch", left.size, backend, "sve") if CPU.trace?
         return ARM::SVE.short_first_mismatch(left, right)
+      end
+    {% end %}
+    {% if flag?(:x86_64) %}
+      if backend.auto? && left.size <= 32 && CPU.features.sse2?
+        if left.size >= 16
+          CPU.trace_dispatch("SIMD.first_mismatch", left.size, backend, "sse2") if CPU.trace?
+          return X86::SSE2.short_first_mismatch(left, right)
+        elsif CPU.avx512_scans?
+          CPU.trace_dispatch("SIMD.first_mismatch", left.size, backend, "avx512") if CPU.trace?
+          return X86::AVX512.short_first_mismatch(left, right)
+        end
       end
     {% end %}
     trace_resolve_wide("SIMD.first_mismatch", left.size, backend, 16, CPU::AVX512_SEARCH_MIN) if CPU.trace?
@@ -246,10 +266,19 @@ module SIMD
         return ARM::NEON.equal_bytes?(left, right) if left.size >= 16 && CPU.untraced_neon?
       {% end %}
       if left.size.to_u32! < 16
-        return Scalar.short_equal_bytes?(left, right) unless LLVM.expect_i1(CPU.trace?, false)
+        {% if flag?(:x86_64) %}
+          how = CPU.direct_comparison
+          return X86::AVX512.short_equal_bytes?(left, right) if how > 1
+          return Scalar.short_equal_bytes?(left, right) if LLVM.expect_i1(how == 1, true)
+        {% else %}
+          return Scalar.short_equal_bytes?(left, right) unless LLVM.expect_i1(CPU.trace?, false)
+        {% end %}
       end
       {% if flag?(:x86_64) %}
         if LLVM.expect_i1(left.size >= 16, true)
+          if left.size <= 32
+            return X86::SSE2.short_equal_bytes?(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
+          end
           return X86::AVX2.first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
           return first_mismatch_over_avx2(left, right).nil?
         end

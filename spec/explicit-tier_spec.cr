@@ -1457,6 +1457,16 @@ private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
   {% if flag?(:aarch64) && flag?(:linux) %}
     # SVE compares up to 16 bytes under a predicate. NEON takes everything longer.
     first_mismatch.unshift(Test::Tier::Explicit::Rung.new("sve", 2, -> { SIMD::CPU.sve? }, 16, auto_min: 0, auto_max: 16, explicit_max: 16))
+  {% elsif flag?(:x86_64) %}
+    # Auto: AVX-512 under a mask to 15 bytes, two SSE2 vectors to 32, then AVX2.
+    first_mismatch = first_mismatch.map do |rung|
+      case rung.suffix
+      when "sse2" then SIMD::CPU.features.avx2? ? rung.copy_with(auto_max: 32) : rung
+      when "avx2" then rung.copy_with(auto_min: 33)
+      else             rung
+      end
+    end
+    first_mismatch.unshift(first_mismatch[0].copy_with(auto_min: 0, auto_max: 15))
   {% end %}
   # NEON's and SSE2's kernels also cover inputs under 16 bytes.
   find_byte = byte_search_rungs({{ flag?(:aarch64) ? 1 : 16 }}, avx512: SIMD::CPU::AVX512_SEARCH_MIN).map do |rung|
