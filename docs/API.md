@@ -274,7 +274,7 @@ Routes for a nonempty haystack. In the `Auto` column, the first kernel that the 
 | 17–255 | As 5–16 without SVE2 | As 5–16 |
 | 256 | Returns `0` without a scan | The same |
 | Prepared set, on NEON | Instead of the rows above: under 16 bytes, a NEON bitmap lookup for any count. From 16 bytes, the nibble tables, up to the limits below. Otherwise the rows above. | The rows above |
-| Prepared set with exact tables, on x86-64 with AVX2 and SSSE3 | Instead of the rows above: the nibble tables from 1 byte, with SSSE3 under 32 bytes and AVX2 from 32, up to the limits below. Otherwise the rows above. | The rows above |
+| Prepared set with exact tables, on x86-64 with AVX2 and SSSE3 | Instead of the rows above: the nibble tables from 1 byte, with SSSE3 under 16 bytes and AVX2 from 16, up to the limits below. Otherwise the rows above. | The rows above |
 | Prepared set of 3 or 4, with VBMI | From 64 bytes, AVX-512 | The rows above |
 
 The nibble tables are used up to these lengths, where another search becomes faster:

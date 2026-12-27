@@ -272,8 +272,8 @@ because two machines with the same CPU can differ in speed by a sixth. Some time
 | `find_byte`, 8,192 bytes | 70.6 / 72.6 / 48.1 | 44.1 / 33.8 / 21.2 | 59.3 / 65.4 / 41.3 | 180 / 178 / 178 |
 
 "C" and "after" are from the twelfth run and "before" is from the first. The Emerald Rapids machine of the
-twelfth was a sixth faster than the one of the first. `find_byte` at 32 bytes has since become faster again, as
-described below.
+twelfth was a sixth faster than the one of the first. `find_byte` at 32 bytes and sets at 16 have since become
+faster again, as described below.
 
 **What is still slower:**
 
@@ -291,8 +291,8 @@ described below.
   behind with AVX-512.
 - **Sets in the 8 KiB text** on Zen 3, by up to 1.9 ns per match. In text that is new to the CPU sets of three
   or more are level with the C or up to 18% ahead on x86-64, and 2 to 35% ahead on Neoverse.
-- **Sets** at 16 bytes on Zen 4, by 0.7 to 0.8 ns. At 64 bytes sets of one are 0.4 to 0.6 behind on Intel and Zen 4,
-  and larger sets are ahead of the C.
+- **Sets** of three or more at 65 and 128 bytes on Emerald Rapids, by 0.3 to 0.8 ns. At 64 bytes sets of one are 0.4
+  to 0.6 behind on Intel and Zen 4, and larger sets are level with the C or ahead.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
   bytes and below on some CPUs. At 8 KiB SIMD.cr is ahead on Intel and Zen 5 and 5% behind on Zen 3.
 
@@ -307,8 +307,8 @@ Instructions per call:
 | x86-64, first difference, 32 bytes | 43 | 91 | 50 |
 | x86-64, `find_byte`, 15 bytes | 95 | 110 | 42 |
 | x86-64, `find_byte`, 32 bytes | 39 | 77 | 33 |
-| x86-64, set of 6, 15 bytes | 174 | 211 | 56 |
-| x86-64, set of 6, 32 bytes | 59 | 103 | 63 |
+| x86-64, set of 6, 15 bytes | 174 | 211 | 58 |
+| x86-64, set of 6, 32 bytes | 59 | 103 | 45 |
 | Neoverse, set of 6, 16 bytes | 34 | 157 | 32 |
 | Neoverse, set of 26, 15 bytes | 147 | 211 | 32 |
 
@@ -355,6 +355,16 @@ Each cause belongs to some CPUs only, and so does each change:
   to 511 bytes take up to 6% longer. Zen 4 took up to 9% longer in a version that still had one more jump from 129
   bytes on, and has not been timed without it. On Granite Rapids lengths from 65 to 160 bytes take 8 to 16% less,
   except 127, which takes 8% more. On Zen 5 a search of 4 bytes takes 0.5 ns longer and is now level with the C. The cause of that is not known.
+- **x86-64: a set search of 16 bytes got ready for 32.** From 16 to 31 bytes the kernel tested one vector of 16 bytes
+  at each end, one after the other, and prepared for both even when the first was enough. One AVX2 vector now holds
+  both ends, and `SIMD.find_any_of` does the search itself. From 16 to 32 bytes that takes 0.60 to 0.86 of the time on
+  Zen 3, Zen 4, Zen 5, Emerald Rapids and Granite Rapids. Zen 4 was 0.8 ns behind the C at 16 bytes and is now 0.6
+  ahead. As a kernel of its own, which is how Windows has it, the search took 0.72 to 0.96. **The cost** is up to 7%
+  at other lengths, mostly under 16 bytes and at 256 on Intel.
+- **x86-64: the order of two tests of the length mattered.** The first version of that change asked for under 16
+  bytes before it asked for up to 32, so longer inputs passed one more branch. On Zen 3 they took 4% longer. Inputs of 64 to
+  127 bytes in an order that repeats took 51% longer, because the CPU no longer learned the order. Longer inputs now
+  pass one test, as before, and both are gone.
 - **The second `vzeroupper` stayed in the other kernels.** `-vzeroupper` in `@[TargetFeature]` turns it off. In all
   the search kernels that made 43 to 54 of 254 cases slower on Zen 4 and 13 to 14 faster, and on Granite Rapids 28
   slower and 32 faster.
@@ -440,6 +450,8 @@ ns on Emerald Rapids and from 2.0 to 1.9 on Zen 4, and stayed at 1.3 on Zen 5.
     [How to do that safely](ARCHITECTURE.md#rules-for-hand-written-assembly)
 12. Never time the same text twice. The CPU learns it, even at 1 MiB, and then a kernel with more
     branches to guess looks as good as one with fewer.
+13. A list of lengths that repeats is learned as well. With new lengths in every sample, 1 to 31 bytes took two to four
+    times as long as with 256 lengths in a fixed order, in the C too. Time both.
 
 ## Run it again
 

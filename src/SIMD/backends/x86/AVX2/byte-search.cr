@@ -582,6 +582,50 @@ module SIMD::X86::AVX2
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
+  # :nodoc: Searches 16 to 32 bytes for a member of a set with exact tables, the one for
+  # the high four bits 16 bytes after the other, and returns from the caller. The 16
+  # bytes at each end share one vector. Where they overlap, the lower match comes
+  # first. The `xmm` clobbers are for callers built without AVX, and Windows needs a
+  # caller built with it, as for `return_match_to_64`.
+  macro return_member_to_32(haystack, tables)
+    %base = {{haystack}}.to_unsafe
+    %last = %base + ({{haystack}}.size &- 16)
+    %tables = {{tables}}
+    %nibble = 0x0f_u64
+    %bits = 0_u32
+    asm("vmovdqu ($1), %xmm0
+         vinserti128 $$1, ($2), %ymm0, %ymm0
+         vmovq $4, %xmm3
+         vpbroadcastb %xmm3, %ymm3
+         vbroadcasti128 ($3), %ymm1
+         vbroadcasti128 16($3), %ymm2
+         vpand %ymm3, %ymm0, %ymm4
+         vpsrlw $$4, %ymm0, %ymm0
+         vpand %ymm3, %ymm0, %ymm0
+         vpshufb %ymm4, %ymm1, %ymm1
+         vpshufb %ymm0, %ymm2, %ymm2
+         vpxor %xmm3, %xmm3, %xmm3
+         vpand %ymm2, %ymm1, %ymm1
+         vpcmpeqb %ymm3, %ymm1, %ymm1
+         vpmovmskb %ymm1, $0
+         notl $0
+         vzeroupper"
+            : "=&r"(%bits)
+            : "r"(%base), "r"(%last), "r"(%tables), "r"(%nibble)
+            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+            : "volatile")
+    SIMD::X86.finish_win64_avx
+    return nil if %bits == 0_u32
+    %lane = %bits.trailing_zeros_count.to_i32!
+    return %lane < 16 ? %lane : %lane &+ {{haystack}}.size &- 32
+  end
+
+  # :nodoc: `SIMD.find_any_of` holds this search itself, except on Windows and while tracing.
+  @[TargetFeature("+avx2")]
+  def self.find_in_exact_tables_to_32(haystack : Bytes, tables : Pointer(UInt8)) : Int32?
+    return_member_to_32(haystack, tables)
+  end
+
   @[TargetFeature("+avx2")]
   def self.find_any_nibble_exact(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
     if haystack.size < WIDTH
