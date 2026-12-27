@@ -606,7 +606,7 @@ sizes.each { |size| compare_byte.call("#{size} B, no match", [plain[100, size]],
 # Only on this bench branch: lengths in random order around the limits for AVX-512.
 mixed = ->(low : Int32, high : Int32) { Array.new(256) { plain[100, random.rand(low..high)] } }
 near_64, near_256 = mixed.call(64, 127), mixed.call(256, 511)
-new_lengths = [{1, 31}, {16, 96}, {64, 127}, {129, 255}, {200, 400}].map do |low, high|
+new_lengths = [{1, 31}, {16, 96}, {64, 127}, {129, 255}, {200, 400}, {256, 511}, {512, 1023}].map do |low, high|
   {"#{low}-#{high} B, new lengths", Array.new(2 * SAMPLES + 1) { Array.new(2048) { plain[100, random.rand(low..high)] } }}
 end
 near_16 = mixed.call(16, 96)
