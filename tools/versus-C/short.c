@@ -44,3 +44,8 @@ int c_short_equal(const uint8_t *a, const uint8_t *b, int64_t size) {
         if (a[i] != b[i]) return 0;
     return 1;
 }
+
+// For longer inputs of mixed lengths, all equal: the C library's comparison.
+int64_t c_library_first(const uint8_t *a, const uint8_t *b, int64_t size) {
+    return memcmp(a, b, size) ? 0 : -1;
+}
