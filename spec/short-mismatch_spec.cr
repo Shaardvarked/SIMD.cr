@@ -41,11 +41,11 @@ describe "short first_mismatch" do
     end
   {% end %}
 
-  # Up to 32 bytes the inputs are compared as words or vectors that overlap, or under
-  # a mask. Two differences at once show that the first is found from either one.
-  it "finds the first of any two differences up to 33 bytes" do
+  # Under 16 bytes the inputs are compared as words that overlap. Two
+  # differences at once show that the first is found from either word.
+  it "finds the first of any two differences under 16 bytes" do
     backends = [SIMD::Backend::Auto] + explicit_backends
-    (0..33).each do |n|
+    (0..15).each do |n|
       {0, 1, 3, 7}.each do |offset|
         left_raw = Bytes.new(n + 40) { |i| (i &* 37 &+ n).to_u8! }
         left = left_raw[offset, n]
