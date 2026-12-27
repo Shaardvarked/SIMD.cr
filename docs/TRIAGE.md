@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last finished CI run was on `e0371fc`. All 21 jobs that started passed, including AVX-512,
+- The last CI run without a failure was on `e0371fc`. All 21 jobs that started passed, including AVX-512,
   Windows on x64 and Arm, SVE and Intel Macs. GitHub had no free machine for the two Arm Mac jobs. Their
   checks pass on an Apple M5 Pro.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.

@@ -918,13 +918,14 @@ module SIMD::X86::AVX2
     end
   end
 
-  # 32 to 64 bytes as two vectors that can overlap.
-  @[AlwaysInline]
-  private def self.two_vector_first_mismatch(left : Bytes, right : Bytes) : Int32?
-    a, b, step = left.to_unsafe, right.to_unsafe, left.size.to_i64 &- WIDTH
-    at = -1_i64
-    bits = 0_u64
-    tmp = 0_u64
+  # 32 to 64 bytes as two vectors that can overlap. This and the next are macros because
+  # Crystal does not always inline a method with a `TargetFeature`, and without one LLVM
+  # cannot compile `finish_win64_avx`.
+  private macro two_vector_first_mismatch(left, right)
+    %a, %b, %step = {{left}}.to_unsafe, {{right}}.to_unsafe, {{left}}.size.to_i64 &- WIDTH
+    %at = -1_i64
+    %bits = 0_u64
+    %tmp = 0_u64
     asm("vmovdqu ($3), %ymm0
          vmovdqu ($3,%rcx), %ymm1
          vpcmpeqb ($4), %ymm0, %ymm0
@@ -943,21 +944,20 @@ module SIMD::X86::AVX2
          bsfq $1, $0
        1:
          vzeroupper"
-            : "=&r"(at), "=&r"(bits), "=&r"(tmp)
-            : "r"(a), "r"(b), "{rcx}"(step)
+            : "=&r"(%at), "=&r"(%bits), "=&r"(%tmp)
+            : "r"(%a), "r"(%b), "{rcx}"(%step)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     SIMD::X86.finish_win64_avx
-    at < 0 ? nil : at.to_i32!
+    %at < 0 ? nil : %at.to_i32!
   end
 
   # 64 to 128 bytes as two vectors from the start and two up to the end, which can overlap.
   # No branch depends on the vector with the difference.
-  @[AlwaysInline]
-  private def self.four_vector_first_mismatch(left : Bytes, right : Bytes) : Int32?
-    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
-    at = -1_i64
-    bits = 0_u64
-    tmp = 0_u64
+  private macro four_vector_first_mismatch(left, right)
+    %a, %b, %n = {{left}}.to_unsafe, {{right}}.to_unsafe, {{left}}.size.to_i64
+    %at = -1_i64
+    %bits = 0_u64
+    %tmp = 0_u64
     asm("vmovdqu ($3), %ymm0
          vmovdqu 32($3), %ymm1
          vmovdqu -64($3,$5), %ymm2
@@ -991,11 +991,11 @@ module SIMD::X86::AVX2
          cmovnzq $1, $0
        1:
          vzeroupper"
-            : "=&r"(at), "=&r"(bits), "=&r"(tmp)
-            : "r"(a), "r"(b), "r"(n)
+            : "=&r"(%at), "=&r"(%bits), "=&r"(%tmp)
+            : "r"(%a), "r"(%b), "r"(%n)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     SIMD::X86.finish_win64_avx
-    at < 0 ? nil : at.to_i32!
+    %at < 0 ? nil : %at.to_i32!
   end
 
   @[TargetFeature("+avx2")]

@@ -24,6 +24,10 @@ if [ "$(uname -m)" = arm64 ]; then
   windows=$(mktemp -d)
   crystal build --cross-compile --target aarch64-pc-windows-msvc examples/smoke.cr -o "$windows/smoke" >/dev/null
   rm -rf "$windows"
+  # Windows on x64 has rules of its own, and optimizing hides some errors: a method that is
+  # always inlined is then never compiled by itself.
+  objdump=${LLVM_OBJDUMP:-$(command -v llvm-objdump || echo "$(brew --prefix llvm)/bin/llvm-objdump")}
+  python3 -I tools/check-Win64-epilogues.py --debug --objdump "$objdump"
 fi
 if [ -f "$root/tools/verify-spec-inventory.sh" ]; then
   bash "$root/tools/verify-spec-inventory.sh"
