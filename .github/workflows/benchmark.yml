@@ -29,10 +29,6 @@ jobs:
           - {os: ubuntu-24.04-arm, sample: 2}
           - {os: ubuntu-24.04-arm, sample: 3}
           - {os: ubuntu-24.04-arm, sample: 4}
-          - {os: ubuntu-latest, sample: 1}
-          - {os: ubuntu-latest, sample: 2}
-          - {os: ubuntu-latest, sample: 3}
-          - {os: ubuntu-latest, sample: 4}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -59,7 +55,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           trees="now=."; offsets="0 16 32 48"; versions=svc
-          if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svc svd"; fi
+          if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
