@@ -1478,7 +1478,10 @@ private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
   nibble = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3)
   # Auto's SVE2 windows (docs/API.md section 3): two to four needles from 6
   # to 15 bytes and from 96 (two), 80 (three) or 56 (four); five to 16 from 4.
-  any2 = byte_search_rungs(16, sve2: {6, 96})
+  # On x86-64 `find_any2` uses AVX-512 from one byte, and SSE2 without it under 32.
+  any2 = byte_search_rungs(16, sve2: {6, 96}, avx512: 1).map do |rung|
+    rung.suffix == "sse2" ? rung.copy_with(auto_min: 1) : rung
+  end
   any3 = byte_search_rungs(16, sve2: {6, 80})
   any4 = byte_search_rungs(16, sve2: {6, 56})
   match_nibble = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {4, 4})

@@ -2,6 +2,40 @@
 # find_any_nibble_verified, which re-enters its asm after each candidate block the
 # bitmap rejects; scalar tails are bounded and none of these operations writes the input.
 module SIMD::X86::AVX2
+  # :nodoc: `find_any2` for 32 to 64 bytes, returning from the caller, for the same reasons
+  # and with the same limits as `return_match_to_64`.
+  macro return_match2_to_64(input, first, second)
+    %base = {{input}}.to_unsafe
+    %last = %base + ({{input}}.size &- 32)
+    %first = {{first}}.to_u64
+    %second = {{second}}.to_u64
+    %head = 0_u32
+    %tail = 0_u32
+    asm("vmovq $4, %xmm0
+         vpbroadcastb %xmm0, %ymm0
+         vmovq $5, %xmm1
+         vpbroadcastb %xmm1, %ymm1
+         vmovdqu ($2), %ymm2
+         vmovdqu ($3), %ymm3
+         vpcmpeqb %ymm0, %ymm2, %ymm4
+         vpcmpeqb %ymm1, %ymm2, %ymm2
+         vpcmpeqb %ymm0, %ymm3, %ymm5
+         vpcmpeqb %ymm1, %ymm3, %ymm3
+         vpor %ymm4, %ymm2, %ymm2
+         vpor %ymm5, %ymm3, %ymm3
+         vpmovmskb %ymm2, $0
+         vpmovmskb %ymm3, $1
+         vzeroupper"
+            : "=&r"(%head), "=&r"(%tail)
+            : "r"(%base), "r"(%last), "r"(%first), "r"(%second)
+            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+            : "volatile")
+    SIMD::X86.finish_win64_avx
+    return %head.trailing_zeros_count.to_i32! if %head != 0_u32
+    return %tail.trailing_zeros_count.to_i32! &+ {{input}}.size &- 32 if %tail != 0_u32
+    return nil
+  end
+
   @[TargetFeature("+avx2")]
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
     return SSE2.find_any2(input, first, second) if input.size < WIDTH
@@ -19,6 +53,7 @@ module SIMD::X86::AVX2
          cmpq $$128, $4
          jb 2f
          leaq -128($4), $2
+         .p2align 5
        1:
          vmovdqu ($3,$0), %ymm8
          vmovdqu 32($3,$0), %ymm9

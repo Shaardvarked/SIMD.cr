@@ -47,8 +47,8 @@ module SIMD
     getter find_byte_over = Int32::MAX
 
     # :nodoc: With AVX-512 `Auto` compares an input longer than this with both members of a set of
-    # two. Up to there the table is as fast or faster: at 700 bytes comparing took 20% longer on
-    # Zen 4 and 22% on Zen 5.
+    # two. From 257 to 1,023 bytes that takes 0.65 to 0.90 of the table's time when the length is
+    # new, and up to 1.14 on Zen 5 when 700 or 1,024 bytes keep repeating.
     getter compare_two_over = Int32::MAX
 
     # :nodoc: The longest input that `Auto` searches with AVX-512 in the caller, or 0.
@@ -65,7 +65,7 @@ module SIMD
         @avx512_over = 128 if @size > 1
       end
       @find_byte_over = CPU.avx512_sets? ? 128 : 256 if @size == 1
-      @compare_two_over = 1024 if @size == 2 && CPU.avx512_sets?
+      @compare_two_over = 256 if @size == 2 && CPU.avx512_sets?
       if Byte::Set.build_exact_nibbles(bitmap_ptr, lo_ptr, hi_ptr)
         @exact = true
         @exact_limit = longest_table_search

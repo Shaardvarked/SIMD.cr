@@ -42,8 +42,30 @@ module SIMD::X86::SSE2
   end
 
   @[AlwaysInline]
+  private def self.find_any2_short(input : Bytes, first : UInt8, second : UInt8) : Int32?
+    return_short_match(input,
+      "movq $3, %xmm1
+       pshufd $$0, %xmm1, %xmm1
+       movq $4, %xmm2
+       pshufd $$0, %xmm2, %xmm2
+       movdqa %xmm0, %xmm3
+       pcmpeqb %xmm1, %xmm0
+       pcmpeqb %xmm2, %xmm3
+       por %xmm3, %xmm0
+       pmovmskb %xmm0, $0",
+      [first.to_u64 &* 0x0101010101010101_u64, second.to_u64 &* 0x0101010101010101_u64], ["xmm1", "xmm2", "xmm3"])
+    ptr = input.to_unsafe
+    i = 0
+    while i < input.size
+      return i if ptr[i] == first || ptr[i] == second
+      i &+= 1
+    end
+    nil
+  end
+
+  @[AlwaysInline]
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
-    return Scalar.find_any2(input, first, second) if input.size < WIDTH
+    return find_any2_short(input, first, second) if input.size < WIDTH
 
     base = input.to_unsafe
     last = (input.size - WIDTH).to_u64
