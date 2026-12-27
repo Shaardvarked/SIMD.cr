@@ -25,9 +25,12 @@ jobs:
       matrix:
         # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
         include:
-          - {os: ubuntu-24.04-arm, sample: 1}
-          - {os: ubuntu-24.04-arm, sample: 2}
-          - {os: ubuntu-24.04-arm, sample: 3}
+          - {os: ubuntu-latest, sample: 1}
+          - {os: ubuntu-latest, sample: 2}
+          - {os: ubuntu-latest, sample: 3}
+          - {os: ubuntu-latest, sample: 4}
+          - {os: ubuntu-latest, sample: 5}
+          - {os: ubuntu-latest, sample: 6}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -53,17 +56,18 @@ jobs:
       - name: Text
         if: ${{ !cancelled() }}
         run: ONLY='text, per match' tools/benchmark-versus-C.sh 9 | sed 's/^/TEXT /'
-      # From which length sets should use SVE2 instead of NEON. 160 is what main has.
+      # LLVM adds a second `vzeroupper` to every AVX kernel that ends with its own. `vz` turns
+      # that off, and `vzp` also moves the short-input fallback of find_byte out of the kernel.
       - name: Compare versions
-        if: ${{ !cancelled() && runner.arch == 'ARM64' }}
+        if: ${{ !cancelled() && runner.arch == 'X64' }}
         run: |
           trees="now=."
-          for version in min128; do
+          for version in vz vzp; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
-            git -C "$tree" apply -p0 "$PWD/variants/sve-$version.patch"
-            (cd "$tree" && crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr) | sed "s/^/SPEC $version /"
+            git -C "$tree" apply "$PWD/variants/$version.patch"
+            (cd "$tree" && crystal spec spec/byte-set_spec.cr spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
+              spec/short-byte-scans_spec.cr spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version /"
             trees+=" $version=$tree"
           done
-          export ONLY='^set of (3|4|6), (127|128|136|144|159|160) B, no match'
-          tools/time-offsets.sh 9 "$trees" 0 5 10 15 | sed 's/^/OFF /'
+          tools/time-offsets.sh 7 "$trees" 0 16 32 48 | sed 's/^/OFF /'

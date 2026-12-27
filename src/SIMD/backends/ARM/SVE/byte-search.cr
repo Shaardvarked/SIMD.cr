@@ -15,7 +15,11 @@
 # Vector-length agnostic: the first vector (all of a short input) is tested
 # under `whilelt` before any other setup; then four vectors per iteration
 # while four fit, two if two fit, and `whilelt`-predicated vectors for the
-# rest, so there is no scalar tail.
+# rest, so there is no scalar tail. Every vector has a branch of its own. `match` sets
+# the flags, so that takes no more instructions than combining four results, and the
+# CPU does not have to guess which of the four had the match. It took 0.70 to 0.80 of
+# the time per match in text that was new to Neoverse N2 and V3, and 0.74 to 0.95
+# without a match.
 # Full vectors load under `ptrue` only when they lie inside the slice, and
 # predicated loads touch active lanes only, so no load reads past the slice.
 # Alone, on Neoverse N2 and V3 (128-bit vectors), it beat the NEON kernels at
@@ -24,7 +28,7 @@
 # it only where it measured faster (`SVE2_FEW_LOW` and its neighbours in
 # `operations/byte-search.cr`, `docs/history/BENCHMARKS.md`).
 #
-# Registers: z0-z4 and p0-p7, caller-saved for a function without SVE
+# Registers: z0-z4 and p0-p2, caller-saved for a function without SVE
 # arguments (the low 64 bits of v8-v15 are never touched).
 module SIMD::ARM::SVE
   # `needles` (1 to 16 bytes, read up to `count`) as the two words

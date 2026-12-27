@@ -1,0 +1,210 @@
+diff --git n-main/src/SIMD/backends/x86/AVX-512/byte-search.cr n-vz/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index a9fffab..68e35cf 100644
+--- n-main/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ n-vz/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -23,7 +23,7 @@
+ # In text that is new to the CPU a match costs one wrongly guessed branch that way, not
+ # two. CPUs with AVX-512 have `tzcnt`.
+ module SIMD::X86::AVX512
+-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,-vzeroupper", cpu: "x86-64")]
+   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+     return nil if input.empty?
+     base = input.to_unsafe
+@@ -183,7 +183,7 @@ module SIMD::X86::AVX512
+   # twice, as bit 5 of that index comes from the next byte. Another reads bit
+   # `c & 7`, from a table that repeats every 8 bytes. So nothing needs masking, and
+   # the search is exact for every set.
+-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+avx512vbmi,+bmi2", cpu: "x86-64")]
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+avx512vbmi,+bmi2,-vzeroupper", cpu: "x86-64")]
+   def self.find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+     return nil if input.empty?
+     base = input.to_unsafe
+@@ -336,7 +336,7 @@ module SIMD::X86::AVX512
+   end
+ 
+   # As `find_byte`, testing each byte's top bit.
+-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,-vzeroupper", cpu: "x86-64")]
+   def self.first_non_ascii(input : Bytes) : Int32?
+     return nil if input.empty?
+     base = input.to_unsafe
+@@ -442,7 +442,7 @@ module SIMD::X86::AVX512
+ 
+   # As `find_byte`, comparing `left` against `right`, which are the same
+   # length.
+-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,-vzeroupper")]
+   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
+     return nil if left.empty?
+     base = left.to_unsafe
+@@ -556,7 +556,7 @@ module SIMD::X86::AVX512
+ 
+   # The wide scan uses one block per reverse step. For inputs shorter than
+   # one block, zero both masked-off regions so their bytes compare equal.
+-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,-vzeroupper", cpu: "x86-64")]
+   def self.last_mismatch(left : Bytes, right : Bytes) : Int32?
+     return nil if left.empty?
+     base = left.to_unsafe
+@@ -608,7 +608,7 @@ module SIMD::X86::AVX512
+   # or more, then, for the last 1 to 63, the block ending at the input's end
+   # with the bytes already counted shifted out of its mask (label 3). An input
+   # below 64 bytes is one block loaded under a mask of its length (label 4).
+-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,+popcnt", cpu: "x86-64")]
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,+popcnt,-vzeroupper", cpu: "x86-64")]
+   def self.count_byte(input : Bytes, needle : UInt8) : Int32
+     return 0 if input.empty?
+     base = input.to_unsafe
+diff --git n-main/src/SIMD/backends/x86/AVX2/byte-search.cr n-vz/src/SIMD/backends/x86/AVX2/byte-search.cr
+index 349f488..8ba5a3c 100644
+--- n-main/src/SIMD/backends/x86/AVX2/byte-search.cr
++++ n-vz/src/SIMD/backends/x86/AVX2/byte-search.cr
+@@ -2,7 +2,7 @@
+ # find_any_nibble_verified, which re-enters its asm after each candidate block the
+ # bitmap rejects; scalar tails are bounded and none of these operations writes the input.
+ module SIMD::X86::AVX2
+-  @[TargetFeature("+avx2")]
++  @[TargetFeature("+avx2,-vzeroupper")]
+   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+     return SSE2.find_any2(input, first, second) if input.size < WIDTH
+ 
+@@ -168,7 +168,7 @@ module SIMD::X86::AVX2
+   # broadcast/setup were split into separate asm calls, LLVM could legally
+   # reuse the registers between them. Every load is a full 32-byte block inside
+   # the slice, the last overlapping bytes already searched, so no scalar tail runs.
+-  @[TargetFeature("+avx2")]
++  @[TargetFeature("+avx2,-vzeroupper")]
+   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8) : Int32?
+     return SSE2.find_any3(input, first, second, third) if input.size < WIDTH
+ 
+@@ -360,7 +360,7 @@ module SIMD::X86::AVX2
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
+-  @[TargetFeature("+avx2")]
++  @[TargetFeature("+avx2,-vzeroupper")]
+   def self.find_any4(input : Bytes, n0 : UInt8, n1 : UInt8, n2 : UInt8, n3 : UInt8) : Int32?
+     return SSE2.find_any4(input, n0, n1, n2, n3) if input.size < WIDTH
+ 
+@@ -582,7 +582,7 @@ module SIMD::X86::AVX2
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
+-  @[TargetFeature("+avx2")]
++  @[TargetFeature("+avx2,-vzeroupper")]
+   def self.find_any_nibble_exact(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
+     if haystack.size < WIDTH
+       return SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut, hi_lut, bitmap) if CPU.ssse3?
+@@ -809,7 +809,7 @@ module SIMD::X86::AVX2
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
+-  @[TargetFeature("+avx2")]
++  @[TargetFeature("+avx2,-vzeroupper")]
+   def self.find_any_nibble_verified(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
+     if haystack.size < WIDTH
+       return SSE2.find_any_nibble_verified_ssse3(haystack, lo_lut, hi_lut, bitmap) if CPU.ssse3?
+@@ -874,7 +874,7 @@ module SIMD::X86::AVX2
+     end
+   end
+ 
+-  @[TargetFeature("+avx2")]
++  @[TargetFeature("+avx2,-vzeroupper")]
+   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
+     return SSE2.first_mismatch(left, right) if left.size < WIDTH
+ 
+@@ -1043,7 +1043,7 @@ module SIMD::X86::AVX2
+ 
+   # Compare complete blocks in descending order. A short prefix overlaps
+   # the equal block to its right, so the same comparison handles it.
+-  @[TargetFeature("+avx2", cpu: "x86-64")]
++  @[TargetFeature("+avx2,-vzeroupper", cpu: "x86-64")]
+   def self.last_mismatch(left : Bytes, right : Bytes) : Int32?
+     return SSE2.last_mismatch(left, right) if left.size < WIDTH
+     base = left.to_unsafe
+@@ -1072,7 +1072,7 @@ module SIMD::X86::AVX2
+     bits.zero? ? nil : offset.to_i + (31 - bits.leading_zeros_count)
+   end
+ 
+-  @[TargetFeature("+avx2")]
++  @[TargetFeature("+avx2,-vzeroupper")]
+   def self.find_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32?
+     return SSE2.find_byte_range(input, low, high) if input.size < WIDTH
+ 
+@@ -1234,7 +1234,7 @@ module SIMD::X86::AVX2
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
+-  @[TargetFeature("+avx2")]
++  @[TargetFeature("+avx2,-vzeroupper")]
+   def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32
+     return SSE2.count_byte_range(input, low, high) if input.size < WIDTH
+ 
+@@ -1357,7 +1357,7 @@ module SIMD::X86::AVX2
+     end
+   end
+ 
+-  @[TargetFeature("+avx2")]
++  @[TargetFeature("+avx2,-vzeroupper")]
+   def self.find_byte_class(input : Bytes, byte_class : SIMD::Byte::Class) : Int32?
+     return SSE2.find_byte_class(input, byte_class) if input.size < WIDTH
+     return find_byte_range(input, 0x30_u8, 0x39_u8) if byte_class.ascii_digit?
+@@ -1627,7 +1627,7 @@ module SIMD::X86::AVX2
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
+-  @[TargetFeature("+avx2")]
++  @[TargetFeature("+avx2,-vzeroupper")]
+   def self.count_byte_class(input : Bytes, byte_class : SIMD::Byte::Class) : Int32
+     return SSE2.count_byte_class(input, byte_class) if input.size < WIDTH
+     return count_byte_range(input, 0x30_u8, 0x39_u8) if byte_class.ascii_digit?
+@@ -1800,7 +1800,7 @@ module SIMD::X86::AVX2
+   # POPCNT is not implied by AVX2. All callers must check CPU.popcnt?.
+   # Kept separate from +avx2 functions so the compiler cannot accidentally
+   # select this instruction under a baseline x86-64 target.
+-  @[TargetFeature("+avx2,+popcnt")]
++  @[TargetFeature("+avx2,+popcnt,-vzeroupper")]
+   def self.count_byte_class_popcnt(input : Bytes, byte_class : SIMD::Byte::Class) : Int32
+     raise ArgumentError.new("POPCNT requires CPU/OS eligibility") unless SIMD::CPU.popcnt? && SIMD::CPU.features.avx2?
+     return count_byte_class(input, byte_class) if input.size < 64 || byte_class.ascii_digit?
+diff --git n-main/src/SIMD/backends/x86/AVX2.cr n-vz/src/SIMD/backends/x86/AVX2.cr
+index 07eab1e..ae50119 100644
+--- n-main/src/SIMD/backends/x86/AVX2.cr
++++ n-vz/src/SIMD/backends/x86/AVX2.cr
+@@ -12,7 +12,7 @@ module SIMD::X86::AVX2
+   # end with it, so the bytes they already counted are not counted again.
+   private COUNT_TAIL_MASK = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"
+ 
+-  @[TargetFeature("+avx2", cpu: "x86-64")]
++  @[TargetFeature("+avx2,-vzeroupper", cpu: "x86-64")]
+   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+     return SSE2.find_byte(input, needle) if LLVM.expect_i1(input.size < WIDTH, false)
+ 
+@@ -192,7 +192,7 @@ module SIMD::X86::AVX2
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
+-  @[TargetFeature("+avx2", cpu: "x86-64")]
++  @[TargetFeature("+avx2,-vzeroupper", cpu: "x86-64")]
+   def self.count_byte(input : Bytes, needle : UInt8) : Int32
+     return SSE2.count_byte(input, needle) if input.size < WIDTH
+     # From 32 to 63 bytes the bounded two-load POPCNT kernel stays faster.
+@@ -287,7 +287,7 @@ module SIMD::X86::AVX2
+     total.to_i
+   end
+ 
+-  @[TargetFeature("+avx2", cpu: "x86-64")]
++  @[TargetFeature("+avx2,-vzeroupper", cpu: "x86-64")]
+   def self.first_non_ascii(input : Bytes) : Int32?
+     return SSE2.first_non_ascii(input) if input.size < WIDTH
+ 
+@@ -403,7 +403,7 @@ module SIMD::X86::AVX2
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
+-  @[TargetFeature("+avx2", cpu: "x86-64")]
++  @[TargetFeature("+avx2,-vzeroupper", cpu: "x86-64")]
+   def self.xor!(input : Bytes, mask : UInt8) : Nil
+     base = input.to_unsafe
+     value = mask.to_u64
