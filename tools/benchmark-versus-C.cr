@@ -281,6 +281,22 @@ def compare_new_text(name : String, texts : Array(Bytes), match : UInt8 -> Bool,
   puts "#{name}\t#{times[0].sort![SAMPLES // 2]}\t#{times[1].sort![SAMPLES // 2]}"
 end
 
+# As `compare`, but each sample has its own list of inputs, because a CPU learns
+# which lengths follow each other in a list that repeats.
+def compare_new_lengths(name : String, lists : Array(Work), c : Work -> Int64, simd : Work -> Int64) : Nil
+  return if ((only = ENV["ONLY"]?) && !name.matches?(Regex.new(only))) || ENV["CYCLES"]?
+  raise "#{name}: C and SIMD.cr disagree" unless c.call(lists.last) == simd.call(lists.last)
+  times = {[] of Float64, [] of Float64}
+  SAMPLES.times do |sample|
+    {c, simd}.each_with_index do |side, i|
+      list = lists[2 * sample + i]
+      raise "empty input" if list.any?(&.empty?)
+      times[i] << elapsed { side.call(list) } / list.size
+    end
+  end
+  puts "#{name}\t#{times[0].sort![SAMPLES // 2]}\t#{times[1].sort![SAMPLES // 2]}"
+end
+
 def elapsed(&) : Float64
   start = Time.instant
   yield
@@ -496,6 +512,9 @@ sizes.each { |size| compare_byte.call("#{size} B, no match", [plain[100, size]],
 # Only on this bench branch: lengths in random order around the limits for AVX-512.
 mixed = ->(low : Int32, high : Int32) { Array.new(256) { plain[100, random.rand(low..high)] } }
 near_64, near_256 = mixed.call(64, 127), mixed.call(256, 511)
+new_lengths = [{1, 31}, {16, 96}, {64, 127}].map do |low, high|
+  {"#{low}-#{high} B, new lengths", Array.new(2 * SAMPLES + 1) { Array.new(2048) { plain[100, random.rand(low..high)] } }}
+end
 near_16 = mixed.call(16, 96)
 short_pieces = Array.new(4096) { |i| text[i * 71 % (text.size - 64), random.rand(16..64)] }
 compare_byte.call("64-127 B, no match", near_64, 256)
@@ -522,6 +541,9 @@ SETS.each do |members, set|
   compare_set.call("1-31 B, no match", short.call(plain), 256)
   compare_set.call("16-96 B, no match", near_16, 256)
   compare_set.call("16-64 B text, per input", short_pieces, 4096)
+  new_lengths.each do |name, lists|
+    compare_new_lengths("set of #{members}, #{name}", lists, ->(work : Work) { set_c(work, set, 1) }, ->(work : Work) { set_simd(work, set, 1) })
+  end
   compare_set.call("1-31 B text, per input", short.call(text), 256)
   compare_set.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count { |byte| set.includes?(byte) } + 1)
   compare_new_text("set of #{members}, new text, per match", new_text, ->(byte : UInt8) { set.includes?(byte) },

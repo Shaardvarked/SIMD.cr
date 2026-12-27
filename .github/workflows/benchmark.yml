@@ -56,12 +56,12 @@ jobs:
       - name: Text
         if: ${{ !cancelled() }}
         run: ONLY='text, per match' tools/benchmark-versus-C.sh 9 | sed 's/^/TEXT /'
-      # Exact sets at 16 to 32 bytes as one AVX2 vector: `setk` in a kernel, `seti` in the caller.
+      # Exact sets at 16 to 32 bytes as one AVX2 vector: `seti` tests for under 16 bytes first, `seti2` for up to 32.
       - name: Compare versions
         if: ${{ !cancelled() && runner.arch == 'X64' }}
         run: |
           trees="now=."
-          for version in setk seti; do
+          for version in seti seti2; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
             git -C "$tree" apply "$PWD/variants/$version.patch"
