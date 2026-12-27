@@ -1,0 +1,50 @@
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 3176954..f5f2d8b 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -283,15 +283,15 @@ module SIMD::X86::AVX512
+          xorq $0, $0
+          cmpq $$64, $4
+          jb 4f
++         vpcmpeqb ($3), %zmm1, %k1
++         kmovq %k1, $1
++         testq $1, $1
++         jnz 9f
+          cmpq $$256, $4
+          jbe 10f
+          leaq -256($4), $2
+          cmpq $$512, $4
+          jb 1f
+-         vpcmpeqb ($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+          addq $$64, $0
+          vpcmpeqb 64($3), %zmm1, %k1
+          kmovq %k1, $1
+diff --git i/src/SIMD/backends/x86/AVX2.cr w/src/SIMD/backends/x86/AVX2.cr
+index 4f12adf..213d882 100644
+--- i/src/SIMD/backends/x86/AVX2.cr
++++ w/src/SIMD/backends/x86/AVX2.cr
+@@ -83,6 +83,10 @@ module SIMD::X86::AVX2
+          vpbroadcastb %xmm1, %ymm1
+          xorq $0, $0
+          movq $4, $2
++         vpcmpeqb 1($3), %ymm1, %ymm8
++         vpmovmskb %ymm8, ${1:k}
++         testl ${1:k}, ${1:k}
++         jnz 9f
+          cmpq $$128, $4
+          ja 50f
+        4:
+@@ -149,10 +153,6 @@ module SIMD::X86::AVX2
+          leaq -32($4), $0
+          jmp 9f
+        51:
+-         vpcmpeqb ($3), %ymm1, %ymm8
+-         vpmovmskb %ymm8, ${1:k}
+-         testl ${1:k}, ${1:k}
+-         jnz 9f
+          addq $$32, $0
+          vpcmpeqb 32($3), %ymm1, %ymm8
+          vpmovmskb %ymm8, ${1:k}
