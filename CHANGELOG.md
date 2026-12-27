@@ -133,8 +133,9 @@ Homebrew's. x86-64 has no such floor.
   bytes and takes 68 to 75% less time on 64 to 255 bytes of unpredictable
   length, and up to 9% longer on inputs of 300 bytes. With VBMI, sets use it from the first byte and take 65 to 78% less time
   on 1 to 31 bytes of unpredictable length. Inputs of one fixed length from 16
-  to 32 bytes can take up to 18% longer than with AVX2, and sets of two in 8 KiB
-  up to 29% longer on Zen 4. On four server
+  to 32 bytes can take up to 18% longer than with AVX2. Sets of two or more take
+  another 46 to 62% less time on 129 to 255 bytes of unpredictable length, and
+  sets of two compare with both bytes over 1,024 bytes. On four server
   CPUs the median time over the cases tested fell by 25 to 28%, next to the
   same C code.
 - On Arm CPUs with SVE2, searches with such a set use NEON up to 127 bytes, with

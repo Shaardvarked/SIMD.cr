@@ -304,8 +304,8 @@ faster again, as described below.
   behind with AVX-512.
 - **Sets in the 8 KiB text** on Zen 3, by up to 1.9 ns per match. In text that is new to the CPU sets of three
   or more are level with the C or up to 18% ahead on x86-64, and 2 to 35% ahead on Neoverse.
-- **Sets of two in text that is new to the CPU**, by 7 to 11% on Granite Rapids and Emerald Rapids. They were 32 to 36%
-  behind before prepared sets of two used AVX-512 over 128 bytes.
+- **`find_any2` in text that is new to the CPU**, by 26% on Granite Rapids and Emerald Rapids and 13% on Zen 5, against the C
+  for a set of two. It uses AVX2 at every length. A prepared set of two is 1 to 5% behind on the Intel CPUs and ahead on the others.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
   bytes and below on some CPUs. At 8 KiB SIMD.cr is ahead on Intel and Zen 5 and 5% behind on Zen 3.
 
@@ -395,7 +395,7 @@ Each cause belongs to some CPUs only, and so does each change:
   0.84 for larger ones. Inputs of one length take 0.60 to 0.91 from 48 to 128 bytes. Sets of two now use `vpermb`
   over 128 bytes too, and take 0.57 to 0.92 up to 1,024 bytes. **The cost:** inputs of one length from 16 to 32 bytes take up to 18% longer
   on Zen 4, 15% on Zen 5 and 11% on Emerald Rapids. The same few pieces of text of 1 to 31 bytes, searched again and again,
-  take up to 26% longer on Granite Rapids. Sets of two take 25 to 29% longer in 8 KiB on Zen 4. All of these are
+  take up to 26% longer on Granite Rapids. Sets of two took 25 to 29% longer in 8 KiB on Zen 4, most of which a later change won back. All of these are
   still ahead of the C.
 - **A set of one took a long way to `find_byte`.** Its longer inputs went through the full dispatcher, which saves registers before it
   tests anything. A function of jumps alone now sends them straight to the search that `find_byte` would choose. With AVX-512 a set
@@ -413,6 +413,16 @@ Each cause belongs to some CPUs only, and so does each change:
   0.5 ns behind the C and is now ahead. **The cost** is up to 9% at 300 bytes and 5% at 511 on Granite Rapids. In a first version it
   was 13%: LLVM had put the call of the kernel after the short search, two taken jumps further on. A hint puts it first.
   Two versions with a separate search for 129 to 256 bytes took 0.64 to 0.91 at 136 to 192 bytes, but up to 1.15 at 300.
+- **AVX-512: sets branched on the length from 129 to 255 bytes** in the same way. The search for sets now takes 128 to 256 bytes as four blocks
+  that overlap too. New lengths from 129 to 255 bytes take 0.38 to 0.54 of the time, and 0.48 to 0.62 when the only member is the last byte.
+  Inputs of one length take 0.68 to 0.96 from 136 to 255 bytes and 0.90 to 0.99 at 256.
+- **AVX-512: a set of two waited for the table.** Each block of 64 bytes goes through two `vpermb` and a shift. Comparing it with both members
+  needs neither. Over 1,024 bytes `Auto` now does that. Text that is new to the CPU takes 0.94 to 0.96 of the time, which
+  was 7 to 11% behind the C on Granite Rapids and Emerald Rapids and is now 1 to 5%. The 8 KiB text takes 0.90 to 0.93, and 8 KiB without a match
+  0.81 to 0.93. **The cost** is 13% at 1,100 bytes on Zen 5, and one more test for every set of two or more, which adds
+  up to 6% from 300 to 511 bytes. All of these are still far ahead of the C. From 512 to 1,024 bytes comparing took up to 22% longer on Zen 4 and Zen 5, so the table keeps those.
+- **`find_any2` could not have the same search yet.** One test for the length in front of its dispatch made inputs of 16 to 511 bytes 7 to 52% slower
+  on every CPU, with AVX-512 or without. A short route past the dispatch took 7 to 21% less at 16 and 24 bytes, but 7 to 13% more at 32 and 8 to 34% more at 8.
 - **Dropping the overflow checks on a position did not help.** They cannot fail, as a position is less than the length, and they are
   ten instructions of a search. Without them LLVM turned the test for a match into two `cmov`, and a match in the 8 KiB
   text took up to 6% longer. With a hint that keeps the branch text took 0.97 to 1.03 of the time, and 300 bytes up to 1.13.

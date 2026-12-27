@@ -59,25 +59,60 @@ describe "SIMD byte scans" do
     end
   end
 
-  # The AVX-512 `find_byte` takes up to 256 bytes as four blocks that overlap. Its explicit
-  # backend also takes 65 to 127 bytes here, and `Auto` searches those in the caller.
-  it "find one byte at every position of 1 to 260 bytes, alone and before others" do
-    set = SIMD::Byte::Set.new(Bytes[0x22])
+  # The AVX-512 searches take 129 to 256 bytes as four blocks that overlap. An explicit
+  # backend also takes `find_byte` there from 65 bytes, and `Auto` searches those in the caller.
+  it "find one byte, two or six at every position of 1 to 260 bytes, alone and before others" do
     storage = Bytes.new(324)
-    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
-      (1..260).each do |size|
-        input = storage[32, size]
-        {0x67_u8, 0x22_u8}.each do |after|
-          # The bytes outside match, so a read past either end would answer.
-          storage.fill(0x22_u8)
-          input.fill(0x67_u8)
-          SIMD.find_byte(input, 0x22_u8, backend: backend).should be_nil
-          (size - 1).downto(0) do |position|
-            input[position] = 0x22_u8
-            got = {SIMD.find_byte(input, 0x22_u8, backend: backend), SIMD.find_any_of(input, set, backend: backend)}
-            fail "size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == {position, position}
-            input[position] = after
+    {1, 2, 6}.each do |count|
+      members = Bytes[0x22, 0x5c, 0x0a, 0x7b, 0x2c, 0xe9][0, count]
+      set = SIMD::Byte::Set.new(members)
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+        search = ->(input : Bytes) do
+          found = SIMD.find_any_of(input, set, backend: backend)
+          direct = case count
+                   when 1 then SIMD.find_byte(input, members[0], backend: backend)
+                   when 2 then SIMD.find_any2(input, members[0], members[1], backend: backend)
+                   else        found
+                   end
+          {direct, found}
+        end
+        (1..260).each do |size|
+          input = storage[32, size]
+          {0x67_u8, members[count - 1]}.each do |after|
+            # The bytes outside match, so a read past either end would answer.
+            storage.fill(members[0])
+            input.fill(0x67_u8)
+            search.call(input).should eq({nil, nil})
+            (size - 1).downto(0) do |position|
+              input[position] = members[position % count]
+              got = search.call(input)
+              fail "#{count} members, size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == {position, position}
+              input[position] = after
+            end
           end
+        end
+      end
+    end
+  end
+
+  # Over 1,024 bytes `Auto` compares with both members of a set of two if the CPU has AVX-512.
+  # These lengths leave every number of bytes after the loop, and the start moves in its line.
+  it "find a set of two at every position of 1025 to 1345 bytes, alone and before others" do
+    members = Bytes[0x22, 0x5c]
+    set = SIMD::Byte::Set.new(members)
+    storage = Bytes.new(1500)
+    (1025..1345).each do |size|
+      input = storage[32 + size * 5 % 64, size]
+      {0x67_u8, members[1]}.each do |after|
+        # The bytes outside match, so a read past either end would answer.
+        storage.fill(members[0])
+        input.fill(0x67_u8)
+        SIMD.find_any_of(input, set).should be_nil
+        (size - 1).downto(0) do |position|
+          input[position] = members[position % 2]
+          got = SIMD.find_any_of(input, set)
+          fail "size=#{size} position=#{position}: got #{got}" unless got == position
+          input[position] = after
         end
       end
     end

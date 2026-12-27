@@ -19,9 +19,10 @@
 # matched. `find_byte` and `find_in_bitmap` start the loop at a 64-byte boundary
 # from 512 bytes, as elsewhere every load would cross a cache line.
 #
-# `find_byte` searches a whole input of 128 to 256 bytes as its first two blocks and its last
-# two, which overlap, so that no branch depends on the length (label 10). `Auto` holds the search
-# of 65 to 128 bytes itself (`two_block_find_byte`).
+# `find_byte` and `find_in_bitmap` search a whole input of 128 to 256 bytes as its first two
+# blocks and its last two, which overlap, so that no branch depends on the length (label 10).
+# `Auto` holds the search of 65 to 128 bytes itself (`two_block_find_byte` and
+# `two_block_find_in_bitmap`).
 # `find_byte` also tests its first eight blocks one by one from 512 bytes. Past them it
 # finds the position in a step without branches (label 7): `tzcnt` sets the carry flag for
 # a block without a match, and `cmovc` then takes the position from the blocks after it.
@@ -466,7 +467,7 @@ module SIMD::X86::AVX512
          cmpq $$64, $4
          jb 4f
          cmpq $$256, $4
-         jb 2f
+         jbe 10f
          leaq -256($4), $2
          cmpq $$512, $4
          jb 1f
@@ -579,6 +580,48 @@ module SIMD::X86::AVX512
          vptestmb %zmm10, %zmm9, %k1
          kmovq %k1, $1
          jmp 9f
+       10:
+         cmpq $$128, $4
+         jb 2b
+         vmovdqu64 ($3), %zmm3
+         vpsrlw $$3, %zmm3, %zmm4
+         vpermb %zmm1, %zmm4, %zmm4
+         vpermb %zmm2, %zmm3, %zmm3
+         vptestmb %zmm4, %zmm3, %k1
+         vmovdqu64 64($3), %zmm5
+         vpsrlw $$3, %zmm5, %zmm6
+         vpermb %zmm1, %zmm6, %zmm6
+         vpermb %zmm2, %zmm5, %zmm5
+         vptestmb %zmm6, %zmm5, %k2
+         vmovdqu64 -128($3,$4), %zmm7
+         vpsrlw $$3, %zmm7, %zmm8
+         vpermb %zmm1, %zmm8, %zmm8
+         vpermb %zmm2, %zmm7, %zmm7
+         vptestmb %zmm8, %zmm7, %k3
+         vmovdqu64 -64($3,$4), %zmm9
+         vpsrlw $$3, %zmm9, %zmm10
+         vpermb %zmm1, %zmm10, %zmm10
+         vpermb %zmm2, %zmm9, %zmm9
+         vptestmb %zmm10, %zmm9, %k4
+         kortestq %k2, %k1
+         jnz 11f
+         xorl ${1:k}, ${1:k}
+         kortestq %k4, %k3
+         jz 9f
+         leaq -128($4), $0
+         kmovq %k3, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         kmovq %k4, $1
+         jmp 9f
+       11:
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         kmovq %k2, $1
+         jmp 9f
        4:
          movq $$-1, $1
          bzhiq $4, $1, $1
@@ -593,6 +636,128 @@ module SIMD::X86::AVX512
          vzeroupper"
             : "=&r"(offset), "=&r"(bits), "=&r"(rest)
             : "r"(base), "r"(n), "r"(bitmap), "r"(0x8040201008040201_u64)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
+              "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
+            : "volatile")
+    SIMD::X86.finish_win64_avx
+    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+  end
+
+  # The first byte of `input` that is `first` or `second`. `input` must have at least 512 bytes.
+  # The first four blocks are tested one by one, two of them computed at a time as in
+  # `find_in_bitmap`, and a compare for each byte answers sooner than the table. Testing eight
+  # took up to 6% less time in new text and up to 25% more at 1,024 bytes. In the loop
+  # (label 1) a lane of `xor` is 0 where it matches, and the least of all the lanes is tested.
+  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
+  def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+    base = input.to_unsafe
+    n = input.size.to_u64
+    offset = 0_u64
+    bits = 0_u64
+    rest = 0_u64
+    asm("vpbroadcastb ${5:k}, %zmm1
+         vpbroadcastb ${6:k}, %zmm2
+         xorq $0, $0
+         leaq -256($4), $2
+         vpcmpeqb ($3), %zmm1, %k1
+         vpcmpeqb ($3), %zmm2, %k2
+         vpcmpeqb 64($3), %zmm1, %k3
+         vpcmpeqb 64($3), %zmm2, %k4
+         korq %k2, %k1, %k1
+         korq %k4, %k3, %k3
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         movl $$64, ${0:k}
+         kmovq %k3, $1
+         testq $1, $1
+         jnz 9f
+         vpcmpeqb 128($3), %zmm1, %k1
+         vpcmpeqb 128($3), %zmm2, %k2
+         vpcmpeqb 192($3), %zmm1, %k3
+         vpcmpeqb 192($3), %zmm2, %k4
+         korq %k2, %k1, %k1
+         korq %k4, %k3, %k3
+         movl $$128, ${0:k}
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         movl $$192, ${0:k}
+         kmovq %k3, $1
+         testq $1, $1
+         jnz 9f
+         leaq 192($3), $0
+         orq $$63, $0
+         subq $3, $0
+         incq $0
+         .p2align 5
+       1:
+         vmovdqu64 ($3,$0), %zmm3
+         vmovdqu64 64($3,$0), %zmm4
+         vmovdqu64 128($3,$0), %zmm5
+         vmovdqu64 192($3,$0), %zmm6
+         vpxorq %zmm3, %zmm1, %zmm7
+         vpxorq %zmm3, %zmm2, %zmm3
+         vpxorq %zmm4, %zmm1, %zmm8
+         vpxorq %zmm4, %zmm2, %zmm4
+         vpxorq %zmm5, %zmm1, %zmm9
+         vpxorq %zmm5, %zmm2, %zmm5
+         vpxorq %zmm6, %zmm1, %zmm10
+         vpxorq %zmm6, %zmm2, %zmm6
+         vpminub %zmm7, %zmm3, %zmm3
+         vpminub %zmm8, %zmm4, %zmm4
+         vpminub %zmm9, %zmm5, %zmm5
+         vpminub %zmm10, %zmm6, %zmm6
+         vpminub %zmm4, %zmm3, %zmm7
+         vpminub %zmm6, %zmm5, %zmm8
+         vpminub %zmm8, %zmm7, %zmm7
+         vptestnmb %zmm7, %zmm7, %k1
+         kortestq %k1, %k1
+         jnz 7f
+         addq $$256, $0
+         cmpq $2, $0
+         jbe 1b
+         leaq -64($4), $2
+         cmpq $2, $0
+         ja 5f
+       3:
+         vpcmpeqb ($3,$0), %zmm1, %k1
+         vpcmpeqb ($3,$0), %zmm2, %k2
+         korq %k2, %k1, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         cmpq $2, $0
+         jbe 3b
+       5:
+         xorl ${1:k}, ${1:k}
+         cmpq $4, $0
+         jae 9f
+         movq $2, $0
+         jmp 3b
+       7:
+         vptestnmb %zmm3, %zmm3, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vptestnmb %zmm4, %zmm4, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vptestnmb %zmm5, %zmm5, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vptestnmb %zmm6, %zmm6, %k1
+         kmovq %k1, $1
+       9:
+         vzeroupper"
+            : "=&r"(offset), "=&r"(bits), "=&r"(rest)
+            : "r"(base), "r"(n), "r"(first.to_u32), "r"(second.to_u32)
             : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
               "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
             : "volatile")

@@ -609,6 +609,10 @@ module SIMD
           end
           return X86::AVX2.find_any_nibble_exact(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
         elsif haystack.size > set.avx512_over
+          # The hint gives the other sets the straight way.
+          if LLVM.expect_i1(haystack.size > set.compare_two_over, false)
+            return X86::AVX512.find_any2(haystack, set.uniq_ptr[0], set.uniq_ptr[1])
+          end
           return X86::AVX512.find_in_bitmap(haystack, set.bitmap_ptr)
         elsif haystack.size <= set.avx512_short_max
           return X86::AVX512.short_find_in_bitmap(haystack, set.bitmap_ptr)
@@ -654,6 +658,7 @@ module SIMD
         return find_byte(haystack, set.uniq_ptr[0]) if haystack.size > set.find_byte_over
         CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, "avx512") if CPU.trace?
         return X86::AVX512.short_find_in_bitmap(haystack, set.bitmap_ptr) if haystack.size <= set.avx512_short_max
+        return X86::AVX512.find_any2(haystack, set.uniq_ptr[0], set.uniq_ptr[1]) if haystack.size > set.compare_two_over
         return X86::AVX512.find_in_bitmap(haystack, set.bitmap_ptr)
       end
       # The searches above with AVX2, while tracing.
