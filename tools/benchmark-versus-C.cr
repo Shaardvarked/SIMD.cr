@@ -479,7 +479,7 @@ new_text = Array.new(2 * SAMPLES + 1) do
 end
 plain = Bytes.new(16_384) { |i| (byte = text[i]) >= 97 && byte <= 122 ? byte : 101_u8 }
 lengths = Array.new(256) { 1 + random.rand(31) }
-sizes = {4, 8, 12, 15, 16, 24, 32, 64, 80, 96, 127, 160, 256, 300, 400, 511, 1024, 8192}
+sizes = {4, 8, 12, 15, 16, 24, 32, 64, 80, 96, 127, 128, 136, 144, 159, 160, 256, 300, 400, 511, 1024, 8192}
 short = ->(from : Bytes) do
   start = 0
   lengths.map { |size| start += size; from[start - size, size] }
