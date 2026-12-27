@@ -1,0 +1,110 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 04:28:58
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 04:47:39
+@@ -269,6 +269,7 @@
+ 
+   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
+   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
++    return four_block_find_byte(input, needle) if 128 <= input.size <= 256
+     return nil if input.empty?
+     base = input.to_unsafe
+     n = input.size.to_u64
+@@ -577,6 +578,74 @@
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++  end
++
++  # :nodoc: `find_byte` for 64 to 128 bytes, for a caller built without AVX-512: the first
++  # block and the last. The position is found as in `two_block_first_mismatch`.
++  @[AlwaysInline]
++  def self.two_block_find_byte(input : Bytes, needle : UInt8) : Int32?
++    base = input.to_unsafe
++    second = input.size.to_i64 &- 64
++    at = -1_i64
++    bits = 0_u64
++    asm("vpbroadcastb ${4:k}, %zmm16
++         movq $$-1, $0
++         vpcmpeqb ($2), %zmm16, %k1
++         vpcmpeqb ($2,$3), %zmm16, %k2
++         kortestq %k2, %k1
++         jz 1f
++         kmovq %k2, $0
++         tzcntq $0, $0
++         addq $3, $0
++         kmovq %k1, $1
++         tzcntq $1, $1
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits)
++            : "r"(base), "r"(second), "r"(needle.to_u32)
++            : "xmm16", "ymm16", "zmm16", "k1", "k2", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
++  end
++
++  # :nodoc: The same for 128 to 256 bytes: the first two blocks and the last two.
++  @[AlwaysInline]
++  def self.four_block_find_byte(input : Bytes, needle : UInt8) : Int32?
++    base = input.to_unsafe
++    n = input.size.to_i64
++    at = -1_i64
++    bits = 0_u64
++    asm("vpbroadcastb ${4:k}, %zmm16
++         movq $$-1, $0
++         vpcmpeqb ($2), %zmm16, %k1
++         vpcmpeqb 64($2), %zmm16, %k2
++         vpcmpeqb -128($2,$3), %zmm16, %k3
++         vpcmpeqb -64($2,$3), %zmm16, %k4
++         kortestq %k2, %k1
++         jnz 2f
++         kortestq %k4, %k3
++         jz 1f
++         kmovq %k4, $0
++         tzcntq $0, $0
++         leaq -64($0,$3), $0
++         kmovq %k3, $1
++         tzcntq $1, $1
++         leaq -128($1,$3), $1
++         cmovncq $1, $0
++         jmp 1f
++       2:
++         kmovq %k2, $0
++         tzcntq $0, $0
++         addq $$64, $0
++         kmovq %k1, $1
++         tzcntq $1, $1
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits)
++            : "r"(base), "r"(n), "r"(needle.to_u32)
++            : "xmm16", "ymm16", "zmm16", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
+   end
+ 
+   # :nodoc: `find_in_bitmap` for 1 to 128 bytes, for a caller built without AVX-512.
+--- a/src/SIMD/runtime/CPU.cr	2026-12-27 04:28:58
++++ b/src/SIMD/runtime/CPU.cr	2026-12-27 04:47:39
+@@ -467,7 +467,7 @@
+   # :nodoc: The bytes from which `Auto` runs the AVX-512 `find_byte`. From 256 to 511 it takes
+   # 0.87 to 0.93 of the AVX2 time on Intel CPUs. On Zen 4, which splits each 512-bit
+   # instruction in two, it takes 0.93 to 1.01 (docs/WHY-IT-MATCHES-C.md).
+-  AVX512_SEARCH_MIN = 256
++  AVX512_SEARCH_MIN = 65
+ 
+   # :nodoc: The bytes from which `Auto` compares with AVX-512, which it also does below 16.
+   # SSE2 compares 16 to 32 bytes on every CPU.
+--- a/src/SIMD.cr	2026-12-27 04:28:58
++++ b/src/SIMD.cr	2026-12-27 04:47:39
+@@ -217,7 +217,10 @@
+             return X86::AVX2.find_byte_over_64(input, needle)
+           {% end %}
+         end
+-        return X86::AVX512.find_byte(input, needle) if input.size > CPU.direct_avx512_over
++        if input.size > CPU.direct_avx512_over
++          return X86::AVX512.find_byte(input, needle) if LLVM.expect_i1(input.size > 128, true)
++          return X86::AVX512.two_block_find_byte(input, needle)
++        end
+       end
+     {% end %}
+     dispatch_find_byte(input, needle, backend)

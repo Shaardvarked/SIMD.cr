@@ -62,7 +62,7 @@ jobs:
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="fb-m fb-n fb-o fb-mutn fb-muto"
+          trees="now=."; offsets="0 16 32 48"; versions="fb-q fb-r fb-t fb-x fb-mutr"
           if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"
@@ -75,5 +75,5 @@ jobs:
               spec/short-byte-scans_spec.cr spec/find-any-of_spec.cr) | sed "s/^/SPEC $version more /" || echo "SPEC $version ended with a failure"
             case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
           done
-          export ONLY='^(find_byte |set of 1, ((64|128|136|160|192|224|255|256|300) B, no match|64-127 B|256-511 B|129-255 B|200-400 B|8 KiB|new text))'
+          export ONLY='^(find_byte |set of 1, ((128|136|160|192|224|255|256|300|1024) B, no match|64-127 B|256-511 B|129-255 B|200-400 B|8 KiB|new text)|set of (2|3|6|26), ((16|160|300|1024) B, no match|16-64 B|1-31 B text|8 KiB|new text))'
           tools/time-offsets.sh 7 "$trees" $offsets | sed 's/^/OFF /'
