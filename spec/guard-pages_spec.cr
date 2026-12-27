@@ -91,7 +91,7 @@ describe "guard-page boundary safety across lengths 0..130" do
   end
 
   # AVX-512 searches up to 256 bytes as four blocks, the last of which ends at the last byte. A
-  # set of two has a search of its own over 1,024 bytes.
+  # set of two has a search of its own from there, whose loop leaves every length after it.
   it "keeps byte searches within bounds at lengths 131..520 and 1025..1345" do
     backends = [SIMD::Backend::Auto] + explicit_backends
     sets = {Bytes[0xFE], Bytes[0x80, 0xFE], Bytes[0x80, 0x81, 0x82, 0xFE]}.map { |members| SIMD::Byte::Set.new(members) }

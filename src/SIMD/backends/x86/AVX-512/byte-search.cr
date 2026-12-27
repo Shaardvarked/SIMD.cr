@@ -643,11 +643,13 @@ module SIMD::X86::AVX512
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
-  # The first byte of `input` that is `first` or `second`. `input` must have at least 512 bytes.
-  # The first four blocks are tested one by one, two of them computed at a time as in
+  # The first byte of `input` that is `first` or `second`. `input` must have at least 128 bytes.
+  # Up to 256 bytes (label 10) are four blocks that overlap, and a longer input ends with its
+  # last 256 bytes, or 64 if no more are left, so that few branches depend on the length. From
+  # 512 bytes the first four blocks are tested one by one, two of them computed at a time as in
   # `find_in_bitmap`, and a compare for each byte answers sooner than the table. Testing eight
-  # took up to 6% less time in new text and up to 25% more at 1,024 bytes. In the loop
-  # (label 1) a lane of `xor` is 0 where it matches, and the least of all the lanes is tested.
+  # took up to 6% less time in new text and up to 25% more at 1,024 bytes. Elsewhere a lane of
+  # `xor` is 0 where it matches, and one test takes the least of all the lanes.
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
     base = input.to_unsafe
@@ -659,6 +661,10 @@ module SIMD::X86::AVX512
          vpbroadcastb ${6:k}, %zmm2
          xorq $0, $0
          leaq -256($4), $2
+         cmpq $$256, $4
+         jbe 10f
+         cmpq $$512, $4
+         jb 1f
          vpcmpeqb ($3), %zmm1, %k1
          vpcmpeqb ($3), %zmm2, %k2
          vpcmpeqb 64($3), %zmm1, %k3
@@ -717,25 +723,21 @@ module SIMD::X86::AVX512
          addq $$256, $0
          cmpq $2, $0
          jbe 1b
-         leaq -64($4), $2
-         cmpq $2, $0
-         ja 5f
-       3:
+         movq $4, $2
+         subq $0, $2
+         jz 8f
+         cmpq $$64, $2
+         jbe 5f
+         leaq -256($4), $0
+         movq $0, $2
+         jmp 1b
+       5:
+         leaq -64($4), $0
          vpcmpeqb ($3,$0), %zmm1, %k1
          vpcmpeqb ($3,$0), %zmm2, %k2
          korq %k2, %k1, %k1
          kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         cmpq $2, $0
-         jbe 3b
-       5:
-         xorl ${1:k}, ${1:k}
-         cmpq $4, $0
-         jae 9f
-         movq $2, $0
-         jmp 3b
+         jmp 9f
        7:
          vptestnmb %zmm3, %zmm3, %k1
          kmovq %k1, $1
@@ -754,6 +756,47 @@ module SIMD::X86::AVX512
          addq $$64, $0
          vptestnmb %zmm6, %zmm6, %k1
          kmovq %k1, $1
+         jmp 9f
+       10:
+         vmovdqu64 ($3), %zmm3
+         vmovdqu64 64($3), %zmm4
+         vmovdqu64 -128($3,$4), %zmm5
+         vmovdqu64 -64($3,$4), %zmm6
+         vpxorq %zmm3, %zmm1, %zmm7
+         vpxorq %zmm3, %zmm2, %zmm3
+         vpxorq %zmm4, %zmm1, %zmm8
+         vpxorq %zmm4, %zmm2, %zmm4
+         vpxorq %zmm5, %zmm1, %zmm9
+         vpxorq %zmm5, %zmm2, %zmm5
+         vpxorq %zmm6, %zmm1, %zmm10
+         vpxorq %zmm6, %zmm2, %zmm6
+         vpminub %zmm7, %zmm3, %zmm3
+         vpminub %zmm8, %zmm4, %zmm4
+         vpminub %zmm9, %zmm5, %zmm5
+         vpminub %zmm10, %zmm6, %zmm6
+         vpminub %zmm4, %zmm3, %zmm7
+         vpminub %zmm6, %zmm5, %zmm8
+         vpminub %zmm8, %zmm7, %zmm8
+         vptestnmb %zmm8, %zmm8, %k1
+         kortestq %k1, %k1
+         jz 8f
+         vptestnmb %zmm7, %zmm7, %k1
+         kortestq %k1, %k1
+         jnz 11f
+         vmovdqa64 %zmm5, %zmm3
+         vmovdqa64 %zmm6, %zmm4
+         leaq -128($4), $0
+       11:
+         vptestnmb %zmm3, %zmm3, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vptestnmb %zmm4, %zmm4, %k1
+         kmovq %k1, $1
+         jmp 9f
+       8:
+         xorl ${1:k}, ${1:k}
        9:
          vzeroupper"
             : "=&r"(offset), "=&r"(bits), "=&r"(rest)
@@ -763,6 +806,83 @@ module SIMD::X86::AVX512
             : "volatile")
     SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+  end
+
+  # :nodoc: `find_any2` for 1 to 128 bytes, for a caller built without AVX-512.
+  @[AlwaysInline]
+  def self.short_find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+    input.size <= 64 ? half_block_find_any2(input, first, second) : two_block_find_any2(input, first, second)
+  end
+
+  # :nodoc: `find_any2` for 1 to 64 bytes, for a caller built without AVX-512, in the steps of
+  # `half_block_find_in_bitmap`.
+  @[AlwaysInline]
+  def self.half_block_find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+    base = input.to_unsafe
+    n = input.size.to_i64
+    tail = ::Math.max(n &- 32, 0_i64)
+    at = -1_i64
+    bits = 0_u64
+    asm("vpbroadcastb ${3:k}, %ymm18
+         vpbroadcastb ${4:k}, %ymm19
+         movq $$-1, $0
+         bzhil ${6:k}, ${0:k}, ${1:k}
+         kmovd ${1:k}, %k1
+         vmovdqu8 ($2), %ymm16 {%k1} {z}
+         vmovdqu8 ($2,$5), %ymm17 {%k1} {z}
+         vpcmpeqb %ymm18, %ymm16, %k2 {%k1}
+         vpcmpeqb %ymm19, %ymm16, %k4 {%k1}
+         vpcmpeqb %ymm18, %ymm17, %k3 {%k1}
+         vpcmpeqb %ymm19, %ymm17, %k5 {%k1}
+         kord %k4, %k2, %k2
+         kord %k5, %k3, %k3
+         kortestd %k3, %k2
+         jz 1f
+         kmovd %k3, ${0:k}
+         tzcntl ${0:k}, ${0:k}
+         addq $5, $0
+         kmovd %k2, ${1:k}
+         tzcntl ${1:k}, ${1:k}
+         cmovncq $1, $0
+       1:"
+            : "=&r"(at), "=&r"(bits)
+            : "r"(base), "r"(first.to_u32), "r"(second.to_u32), "r"(tail), "r"(n)
+            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
+              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "k2", "k3", "k4", "k5", "cc", "memory" : "volatile")
+    return nil if LLVM.expect_i1(at < 0, true)
+    at.to_i32!
+  end
+
+  # :nodoc: The same for 64 to 128 bytes, as two blocks of 64.
+  @[AlwaysInline]
+  def self.two_block_find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+    base = input.to_unsafe
+    tail = input.size.to_i64 &- 64
+    at = -1_i64
+    bits = 0_u64
+    asm("vpbroadcastb ${3:k}, %zmm18
+         vpbroadcastb ${4:k}, %zmm19
+         movq $$-1, $0
+         vpcmpeqb ($2), %zmm18, %k1
+         vpcmpeqb ($2), %zmm19, %k3
+         vpcmpeqb ($2,$5), %zmm18, %k2
+         vpcmpeqb ($2,$5), %zmm19, %k4
+         korq %k3, %k1, %k1
+         korq %k4, %k2, %k2
+         kortestq %k2, %k1
+         jz 1f
+         kmovq %k2, $0
+         tzcntq $0, $0
+         addq $5, $0
+         kmovq %k1, $1
+         tzcntq $1, $1
+         cmovncq $1, $0
+       1:"
+            : "=&r"(at), "=&r"(bits)
+            : "r"(base), "r"(first.to_u32), "r"(second.to_u32), "r"(tail)
+            : "xmm18", "xmm19", "ymm18", "ymm19", "zmm18", "zmm19", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
+    return nil if LLVM.expect_i1(at < 0, true)
+    at.to_i32!
   end
 
   # :nodoc: `find_byte` for 64 to 128 bytes, for a caller built without AVX-512: the first

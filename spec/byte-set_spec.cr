@@ -305,7 +305,7 @@ describe SIMD::Byte::Set do
       find_byte = SIMD::CPU.avx512_scans? && limits[0] + 1 >= SIMD::CPU::AVX512_SEARCH_MIN ? "avx512" : "avx2"
       above = {
         {"SIMD.find_byte", find_byte},
-        {"SIMD.find_any2", "avx2"},
+        {"SIMD.find_any2", SIMD::CPU.avx512_scans? ? "avx512" : "avx2"},
         {"SIMD.find_any3", "avx2"},
       }
       4.times do |i|

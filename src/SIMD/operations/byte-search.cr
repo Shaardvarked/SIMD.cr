@@ -15,21 +15,27 @@ module SIMD
 
   # Finds the earliest byte equal to either needle, including duplicate needles.
   def self.find_any2(input : Bytes, first : UInt8, second : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+    {% if flag?(:x86_64) %}
+      # `Auto`'s usual searches, in the order of `find_byte`.
+      if backend.auto? && input.size > 0
+        if LLVM.expect_i1(input.size <= CPU.direct_avx2_max, true)
+          return X86::AVX512.half_block_find_any2(input, first, second) if CPU.direct_comparison == 2
+          return X86::AVX2.find_any2(input, first, second) if LLVM.expect_i1(input.size > {{flag?(:win32) ? 31 : 64}}, true)
+          return X86::SSE2.find_any2(input, first, second) if input.size < 32
+          {% unless flag?(:win32) %}
+            X86::AVX2.return_match2_to_64(input, first, second)
+          {% end %}
+        end
+        if input.size > CPU.direct_avx512_over
+          return X86::AVX512.find_any2(input, first, second) if LLVM.expect_i1(input.size > 128, true)
+          return X86::AVX512.two_block_find_any2(input, first, second)
+        end
+      end
+      return dispatch_find_any2(input, first, second, backend)
+    {% end %}
     trace_resolve_sve2("SIMD.find_any2", input.size, backend, 16, SVE2_FEW_LOW, SVE2_ANY2_HIGH) if CPU.trace?
     selected = CPU.resolve(backend, input.size, 16)
     case selected
-    when .sse2?
-      {% if flag?(:x86_64) %}
-        X86::SSE2.find_any2(input, first, second)
-      {% else %}
-        Scalar.find_any2(input, first, second)
-      {% end %}
-    when .avx2?
-      {% if flag?(:x86_64) %}
-        X86::AVX2.find_any2(input, first, second)
-      {% else %}
-        Scalar.find_any2(input, first, second)
-      {% end %}
     when .neon?
       {% if flag?(:aarch64) %}
         if sve2_over_neon?(backend, input.size, SVE2_ANY2_HIGH)
@@ -57,6 +63,34 @@ module SIMD
   def self.find_any2(input : String, first : UInt8, second : UInt8, *, backend : Backend = Backend::Auto) : Int32?
     find_any2(input.to_slice, first, second, backend: backend)
   end
+
+  {% if flag?(:x86_64) %}
+    # :nodoc: The searches above while tracing, and every other case. It is out of line, so that
+    # callers hold only the usual searches.
+    @[NoInline]
+    private def self.dispatch_find_any2(input : Bytes, first : UInt8, second : UInt8, backend : Backend) : Int32?
+      if backend.auto? && input.size > 0
+        if CPU.avx512_scans?
+          CPU.trace_dispatch("SIMD.find_any2", input.size, backend, "avx512") if CPU.trace?
+          return X86::AVX512.short_find_any2(input, first, second) if input.size <= 128
+          return X86::AVX512.find_any2(input, first, second)
+        elsif input.size < 16 && CPU::FEATURES.sse2?
+          CPU.trace_dispatch("SIMD.find_any2", input.size, backend, "sse2") if CPU.trace?
+          return X86::SSE2.find_any2(input, first, second)
+        end
+      end
+      trace_resolve_wide("SIMD.find_any2", input.size, backend, 16, 1) if CPU.trace?
+      case CPU.resolve_wide(backend, input.size, 16, 1)
+      when .avx512?
+        return nil if input.empty?
+        return X86::AVX512.short_find_any2(input, first, second) if input.size <= 128
+        X86::AVX512.find_any2(input, first, second)
+      when .avx2? then X86::AVX2.find_any2(input, first, second)
+      when .sse2? then X86::SSE2.find_any2(input, first, second)
+      else             Scalar.find_any2(input, first, second)
+      end
+    end
+  {% end %}
 
   # Finds the earliest byte equal to any of three needles.
   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8, *, backend : Backend = Backend::Auto) : Int32?

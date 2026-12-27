@@ -298,14 +298,15 @@ faster again, as described below.
 - **`first_mismatch` on equal rows** with AVX-512: of 320, 448 and 576 bytes by 0.3 to 0.5 ns on Zen 4, where the versions that catch up
   cost other CPUs more, and of 272 to 320 and 576 by
   0.1 to 0.3 on Zen 5. Without AVX-512, of 160 to 1,280 on Zen 3 by up to 0.7. Ice Lake was 0.5 to 0.6 behind on 320 when it was last timed, in passes of 4 rows.
-- **`find_byte` in text that is new to the CPU** takes 7 to 10% longer per match than the C on Zen 4 and
+- **`find_byte` in text that is new to the CPU** takes 7 to 11% longer per match than the C on Zen 4 and
   Zen 5. It is 9 to 10% ahead on Emerald Rapids and Granite Rapids, 27% on Zen 3, where it is also 5% ahead
-  of `memchr`, and level on Neoverse. In the 8 KiB text that is searched again and again it is up to 12%
-  behind with AVX-512.
+  of `memchr`, and level on Neoverse. In the 8 KiB text that is searched again and again it is up to 13%
+  behind with AVX-512 and 16% without.
 - **Sets in the 8 KiB text** on Zen 3, by up to 1.9 ns per match. In text that is new to the CPU sets of three
   or more are level with the C or up to 18% ahead on x86-64, and 2 to 35% ahead on Neoverse.
-- **`find_any2` in text that is new to the CPU**, by 26% on Granite Rapids and Emerald Rapids and 13% on Zen 5, against the C
-  for a set of two. It uses AVX2 at every length. A prepared set of two is 1 to 5% behind on the Intel CPUs and ahead on the others.
+- **`find_any2` in text that is new to the CPU** on Granite Rapids and Emerald Rapids, by 2 to 3% against the C for a set of two. It is
+  level on Ice Lake and 11 to 24% ahead on the AMD CPUs. A prepared set of two is 1 to 4% behind on the Intel CPUs and 10 to 22% ahead on
+  the others. `find_any2` on 1 byte again and again is 0.2 ns behind on Granite Rapids.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
   bytes and below on some CPUs. At 8 KiB SIMD.cr is ahead on Intel and Zen 5 and 5% behind on Zen 3.
 
@@ -417,12 +418,26 @@ Each cause belongs to some CPUs only, and so does each change:
   that overlap too. New lengths from 129 to 255 bytes take 0.38 to 0.54 of the time, and 0.48 to 0.62 when the only member is the last byte.
   Inputs of one length take 0.68 to 0.96 from 136 to 255 bytes and 0.90 to 0.99 at 256.
 - **AVX-512: a set of two waited for the table.** Each block of 64 bytes goes through two `vpermb` and a shift. Comparing it with both members
-  needs neither. Over 1,024 bytes `Auto` now does that. Text that is new to the CPU takes 0.94 to 0.96 of the time, which
+  needs neither. Over 256 bytes `Auto` now does that. Text that is new to the CPU takes 0.94 to 0.96 of the time, which
   was 7 to 11% behind the C on Granite Rapids and Emerald Rapids and is now 1 to 5%. The 8 KiB text takes 0.90 to 0.93, and 8 KiB without a match
-  0.81 to 0.93. **The cost** is 13% at 1,100 bytes on Zen 5, and one more test for every set of two or more, which adds
-  up to 6% from 300 to 511 bytes. All of these are still far ahead of the C. From 512 to 1,024 bytes comparing took up to 22% longer on Zen 4 and Zen 5, so the table keeps those.
-- **`find_any2` could not have the same search yet.** One test for the length in front of its dispatch made inputs of 16 to 511 bytes 7 to 52% slower
-  on every CPU, with AVX-512 or without. A short route past the dispatch took 7 to 21% less at 16 and 24 bytes, but 7 to 13% more at 32 and 8 to 34% more at 8.
+  0.81 to 0.93. New lengths from 256 to 511 bytes take 0.65 to 0.74 of the table's time and from 512 to 1,023 bytes 0.78 to 0.90.
+  Inputs of one length from 300 to 1,024 bytes take 0.82 to 1.04. **The cost** is 14% at 700 bytes, 10% at 1,024 and 13% at 1,100 on Zen 5, and one more test for
+  every set of two or more, which adds up to 6% from 300 to 511 bytes. All of these are still far ahead of the C. In a first form the search
+  ended in steps of 64 bytes. From 512 to 1,024 bytes that took up to 22% longer than the table on Zen 4 and Zen 5. It now ends with the last 256 bytes in one step,
+  or with the last 64 if no more are left.
+- **x86-64: `find_any2` went through the full dispatcher, and never used AVX-512.** It now has the layout of `find_byte`. The caller holds the usual
+  searches, and one function holds tracing and explicit backends. With AVX-512 up to 64 bytes are two masked loads of 32, up to 128 bytes two
+  blocks of 64 that overlap, and longer inputs have the search that sets of two use. Without it 4 to 15 bytes are one SSE2 vector and 32 to 64 bytes two AVX2 vectors.
+  - **With AVX-512** new lengths take 0.18 to 0.30 of the time up to 31 bytes, 0.28 to 0.40 from 64 to 255 and 0.34 to 0.72 from 256 to 1,023.
+    Lengths on both sides of a limit gain less: 0.67 to 0.77 from 16 to 96 bytes and 0.74 to 0.83 from 200 to 400.
+    Inputs of one length take 0.40 to 0.91 from 5 to 128 bytes. Text that is new to the CPU takes 0.80 to 0.84 on Granite Rapids,
+    Emerald Rapids and Zen 5 and 0.94 on Zen 4. On the one Ice Lake machine it takes 0.38. The Granite Rapids machines were 26% behind the C there and are now 2%.
+  - **Without AVX-512** inputs of one length take 0.48 to 0.98 from 5 bytes up, and new lengths 0.80 to 1.03.
+  - **The cost** is 14 to 31% on 1 byte again and again, 0.4 to 0.8 ns. 3 bytes take 13% longer on Zen 4 and 27% without AVX-512, up to 1 ns.
+    400 bytes take 12% longer on the Xeon 6973P. On Zen 4 the 8 KiB text takes 9% longer and 8 KiB without a match 5%. Of these only 1 byte on Granite Rapids is behind the C.
+  - **What did not work.** One test for the length in front of the old dispatcher made 16 to 511 bytes 7 to 52% slower on every CPU. Without AVX-512, 1 to 3 bytes as
+    one vector took up to 1.85 of the time at one length. A longer input that always ended with its last 256 bytes took 0.27 to 0.53 at new lengths from 256 to 511, where it now takes
+    0.34 to 0.58. But 300 bytes took 0.94 to 1.17 and 1,024 bytes 0.76 to 1.02, where they now take 0.73 to 0.87 and 0.64 to 0.89.
 - **Dropping the overflow checks on a position did not help.** They cannot fail, as a position is less than the length, and they are
   ten instructions of a search. Without them LLVM turned the test for a match into two `cmov`, and a match in the 8 KiB
   text took up to 6% longer. With a hint that keeps the branch text took 0.97 to 1.03 of the time, and 300 bytes up to 1.13.

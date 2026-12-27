@@ -70,7 +70,7 @@ Homebrew's. x86-64 has no such floor.
   store two to four interleaved channels.
 - `SIMD::Backend::SVE` on Linux and Windows, with SVE kernels for `exp_f32` and
   SVE2 kernels for `find_any2`, `find_any3` and `find_any_of`.
-- AVX-512 kernels for elementwise operations and for `find_byte`, `count_byte`,
+- AVX-512 kernels for elementwise operations and for `find_byte`, `find_any2`, `count_byte`,
   `first_non_ascii`, `first_mismatch` and `equal_bytes?`.
 - SME kernels for `gemm_f32` and `gemm_f64`, and SME2 kernels for float and
   8-bit dot products and `gemv_u8_i8_i32`. Apple M4 and M5 have both.
@@ -134,10 +134,17 @@ Homebrew's. x86-64 has no such floor.
   length, and up to 9% longer on inputs of 300 bytes. With VBMI, sets use it from the first byte and take 65 to 78% less time
   on 1 to 31 bytes of unpredictable length. Inputs of one fixed length from 16
   to 32 bytes can take up to 18% longer than with AVX2. Sets of two or more take
-  another 46 to 62% less time on 129 to 255 bytes of unpredictable length, and
-  sets of two compare with both bytes over 1,024 bytes. On four server
+  another 46 to 62% less time on 129 to 255 bytes of unpredictable length. Sets of
+  two compare with both bytes over 256 bytes, which takes another 10 to 35% less
+  time from there to 1,023 bytes of unpredictable length. On four server
   CPUs the median time over the cases tested fell by 25 to 28%, next to the
   same C code.
+- On x86-64 `find_any2` runs its usual searches in the caller, and with AVX-512 it uses that from the
+  first byte. When the length is unpredictable, 1 to 31 bytes then take 70 to 82% less time, 64 to 255 bytes 60 to
+  72% less and 256 to 1,023 bytes 28 to 66% less. Matches in text take 6 to 20% less, and more on Ice Lake, when the
+  CPU has not seen the text before. Without AVX-512, 5 to 64 bytes take 4 to 52% less. An input of 1 or
+  3 bytes whose length never changes can take up to 31% longer, at most 1 ns. On Zen 4 text that is searched again and
+  again takes 9% longer. A trace under `Auto` now says `avx512`, or `sse2` under 16 bytes without it.
 - On Arm CPUs with SVE2, searches with such a set use NEON up to 127 bytes, with
   24 to 85% fewer instructions from 8 to 64 bytes. On Neoverse N2 a set of six
   takes 3 ns at 16 bytes, down from 10.
