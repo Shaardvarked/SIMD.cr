@@ -62,7 +62,7 @@ jobs:
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="set-i set-j"
+          trees="now=."; offsets="0 16 32 48"; versions="set-k"
           if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"
@@ -75,5 +75,5 @@ jobs:
               spec/short-byte-scans_spec.cr spec/find-any-of_spec.cr) | sed "s/^/SPEC $version more /" || echo "SPEC $version ended with a failure"
             case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
           done
-          export ONLY='^(set of (1|2|3), ((8|16|24|32|48|64|65|96|128|136|144|160|256|300|400|511|1024|8192) B, no match|64-127 B|256-511 B|16-96 B|16-64 B|1-31 B|64-128 B|8 KiB|new text)|find_byte (136|160|256|300|400|511|1024) B)'
-          tools/time-offsets.sh 7 "$trees" $offsets | sed 's/^/OFF /'
+          export ONLY='^(set of (1|2|3|6|26), ((1|4|8|12|15|16|24|32|48|64|65|96|128|136|160|256|300|400|511|1024|8192) B, no match|64-127 B|256-511 B|16-96 B|16-64 B|1-31 B|64-128 B|8 KiB|new text)|find_byte )'
+          tools/time-offsets.sh 9 "$trees" $offsets | sed 's/^/OFF /'
