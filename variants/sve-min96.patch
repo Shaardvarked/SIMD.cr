@@ -1,0 +1,11 @@
+--- src/SIMD/byte/set.cr
++++ src/SIMD/byte/set.cr
+@@ -29,7 +29,7 @@ module SIMD
+ 
+     # The bytes from which SVE2's `MATCH`, which holds 16 members, is faster than
+     # the tables. On Neoverse N2 the two are level at 160 bytes.
+-    private SVE2_MIN = 160
++    private SVE2_MIN = 96
+ 
+     # :nodoc: The longest input that `Auto` searches with the tables alone, or 0 if
+     # they are not exact.
