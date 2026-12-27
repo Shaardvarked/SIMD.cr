@@ -37,15 +37,15 @@ that end in `-x86.c` are for x86-64, which has [its own section](#on-servers).
 | First difference, 1 to 15 bytes, mixed | 1.49 | 1.47 | 0.99 | [Two overlapping words](#1-short-inputs-take-one-vector) on both sides |
 | Equality, 1 to 15 bytes, mixed | 1.41 | 1.40 | 0.99 | The same |
 
-None of the 117 cases from 16 bytes up, or in a set or byte search, counts as slower on either
-kind of core of the M5 Pro. A case counts when SIMD.cr takes over 10% and 0.2 ns longer. The
-18 comparisons under 16 bytes came later, on 25 December, against C that already has our
-method. [Some of those are slower](#where-simdcr-is-still-slower).
+A case counts as slower when SIMD.cr takes over 10% and 0.2 ns longer. Of the 123 cases from 16
+bytes up, or in a set or byte search, none counts on the fast cores of the M5 Pro. On the slower
+ones sets at 160 bytes are at the limit, 3 cycles behind. The 18 comparisons under 16 bytes came
+later, on 25 December, against C that already has our method.
+[Some of those are slower](#where-simdcr-is-still-slower).
 
-**Sets are still slower in text that the CPU cannot learn.** The text in those cases was 8 KiB, searched
-again and again, so the CPU learned where its matches are. The benchmark now also has a text of 1 MiB.
-In it, sets of 3 to 6 members take 16 to 46% longer per match than the C on the fast cores. On the slower
-cores, sets of 3 to 26 members take 34 to 49% more cycles. `find_byte` and sets of one stay ahead.
+In text that the CPU has not seen before, sets of three or more take up to 9% longer per match than the C,
+and `find_byte` 5 to 10%. Sets of one are 8 to 16% ahead.
+[Until 26 December sets were far behind there](#8-small-steps-before-large-ones).
 
 ## How the causes were separated
 
@@ -168,6 +168,36 @@ same C, and `ldp` is faster here when two inputs are read at once. Changing it t
 long comparisons. Forcing `ld1` on the C (`CFLAGS=-DLD1`) made it 12% slower, 37.0 ns
 against 32.9 at 3,200 bytes. For searches that read one input it made no difference.
 
+### 8. Small steps before large ones
+
+**A text that is searched again and again gives the wrong answer.** The CPU learns where its matches are and
+guesses every branch right. The benchmark first had only a text of 8 KiB. A second one of 1 MiB was
+meant to be too long to learn, but the M5 Pro knew it after a few passes: the first took 80 to 92 cycles
+per match and later ones 44 to 48. Now every sample searches 256 KiB of its own, once.
+
+That showed a gap that the other two had hidden. Sets of 3 to 26 members took 42 to 59% longer per
+match than the C. A step of 64 bytes has two branches that the CPU can guess wrong: whether the step
+has a match, and in which vector. The C tests one vector at a time and has one. In this text most matches
+are less than 256 bytes away, so the large steps rarely paid.
+
+Searches for two or more values now test the first 512 bytes in steps of 32, each vector with a
+branch of its own, and only then take 64 at a time. Cycles per match, C / before / now:
+
+| Case | Fast cores | Slower cores |
+| --- | ---: | ---: |
+| Set of 3 | 62 / 93 / 66 | 70 / 99 / 72 |
+| Set of 4 | 57 / 90 / 61 | 62 / 95 / 64 |
+| Set of 6 | 52 / 81 / 56 | 56 / 83 / 58 |
+| Set of 26 | 61 / 93 / 66 | 69 / 100 / 72 |
+
+`find_any2`, `find_any3` and byte ranges take 19 to 30% fewer cycles per match in the same text. A range
+that matches every few bytes takes the same time as before.
+
+**It has a cost.** A set search that finds nothing takes 10 to 19% more cycles at 160 and 256 bytes, 6 to 11%
+at 1 KiB and 1 to 3% at 8 KiB. The other searches pay about the same number, 2 to 6 cycles up to 256 bytes,
+which for a range is up to 38%. `find_byte` keeps the large steps, because small ones cost it up to 46% at
+256 bytes and saved 12% in text.
+
 ## What did not help
 
 - **Nibble tables alone.** They replace the 32-byte bitmap with two 16-byte tables and look
@@ -178,9 +208,10 @@ against 32.9 at 3,200 bytes. For searches that read one input it made no differe
 - **Looking bytes up in the bitmap for large sets.** It took 9% off an 8 KiB miss and added 6 to
   10% when every match in a text was visited.
 - **Finding the position in a 64-byte step without branches.** It looked better, as nothing can
-  be mispredicted, and took 48 cycles per match in text against 39. With branches the CPU
-  guesses the position and goes on. Without them it has to wait for it. That was in the 8 KiB
-  text, where it learns to guess right, so this has to be timed again in the 1 MiB one.
+  be mispredicted, and took 48 cycles per match in the 8 KiB text against 39. With branches the CPU
+  guesses the position and goes on. Without them it has to wait for it. In text it has not seen
+  before, sets took 2 to 5% fewer cycles that way, and [small steps](#8-small-steps-before-large-ones)
+  save far more.
 
 ## Where SIMD.cr is still slower
 
@@ -211,8 +242,8 @@ many cases. The changes below followed, and the comparison ran fifteen more time
 run gets is up to GitHub, so some have no time from before. "After" is from the last runs that had the CPU.
 On Zen 3, Zen 4, Emerald Rapids and Granite Rapids it is the mean over four positions of the code in memory.
 Emerald Rapids was not timed again after set searches started AVX-512 at 64 bytes. A range is from several
-machines or runs. The counts leave out the 1 MiB text, which came later, and the last change to the AVX-512
-set search, which followed from it.
+machines or runs. The counts leave out the text that is new to the CPU, which came later, and the changes
+to set searches that followed from it.
 
 | CPU | Cases slower than C, before | After | Time after / before |
 | --- | ---: | ---: | ---: |
@@ -254,9 +285,12 @@ these lengths.
   equal, and that tracing is off.
 - **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.5 to 0.6 ns, of 320 on Ice Lake by 0.5 to 0.6, and of
   256 on Granite Rapids by 0.6 to 0.8, in passes of 4 rows.
-- **Sets in text.** In the 1 MiB text sets of 6 and 26 are 13 to 17% behind on Neoverse N2, and a set of 6
-  is 13 to 14% behind on Zen 4. Zen 3 is 1 to 12% ahead there and behind only in the 8 KiB text, by up to 1.9 ns
-  per match.
+- **`find_byte` in text that is new to the CPU,** where there is AVX-512. A match takes 14 to 20% longer than
+  the C on Emerald Rapids, 33 to 34% on Zen 4 and 57% on Zen 5. On Zen 3 `find_byte` is 15% ahead of the C there
+  and 10% behind `memchr`, and on Neoverse it is level.
+- **Sets of 4 and 6 in such text** on Neoverse, by 4 to 8% and 10 to 15%. These use `MATCH`. The other
+  sets are 2 to 7% ahead there, and on x86-64 sets of three or more are level with the C or up to 18% ahead.
+  In the 8 KiB text Zen 3 is up to 1.9 ns per match behind.
 - **Sets** at 16 bytes on Zen 4, by 0.7 to 0.8 ns. At 64 bytes sets of one are 0.4 to 0.6 behind on Intel and Zen 4,
   and larger sets are ahead of the C.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
@@ -326,13 +360,12 @@ Each cause belongs to some CPUs only, and so does each change:
 - **CPUs with AVX-512 VBMI: a match was searched for twice.** From 512 bytes the set search tested one block of 64
   bytes and then 256 at a time. After a hit it went through those 256 again, block by block. The C tests one
   block at a time, and in text most matches are near. The first four blocks are now tested one by one, and
-  the wide steps keep what they found. In text this takes 0.71 to 0.94 of the time on Zen 4, Zen 5, Emerald Rapids
-  and Granite Rapids. In the 1 MiB one Zen 4 and Zen 5 were 18 to 41% behind the C and are now between 1% ahead
-  and 6% behind, apart from the set of 6 on Zen 4. A search without a match takes the same time as before.
-  Computing one block at a time instead of two made a set of 6 take 9% longer on both Intel CPUs.
-- **Copying the C's branches made Zen 3 slower.** After a hit in 128 bytes, testing one 32-byte vector at a
-  time took 0.90 to 0.92 of the time for sets of 4 to 26 in the 8 KiB text, and 1.03 to 1.12 in the 1 MiB one.
-  It was not kept.
+  the wide steps keep what they found. In text that is new to the CPU this takes 0.81 to 0.94 of the time on
+  Zen 4, Zen 5 and Emerald Rapids, and a search without a match takes the same time as before. Testing eight
+  blocks one by one saved up to 5% more on some of them, and cost 5 to 17% at 1 KiB on Emerald Rapids and Zen 5.
+- **Zen 3 does not need small steps.** Three ways to test one 32-byte vector at a time took 0.80 to 1.01 of the
+  time for sets of 4 and 26 in new text, and 1.11 to 1.13 for a set of 6. The kernel is 3 to 13% ahead
+  of the C there as it is, so none of them was kept.
 - **Arm with SVE2: every set search built a table for `MATCH` first.** Up to 159 bytes, sets whose
   tables are exact now use the same NEON search as on Apple's cores. Above that `MATCH` is faster, and
   the set holds its table.
@@ -377,6 +410,8 @@ ns on Emerald Rapids and from 2.0 to 1.9 on Zen 4, and stayed at 1.3 on Zen 5.
    [Log](history/BENCHMARKS.md#scatter-on-x86-64-and-arm-servers)
 10. Time a change with the code at several addresses, in steps of 4 bytes on Arm and 16 on x86-64.
     `find_byte` seemed to lose 10% twice, in builds where its own code had not changed.
+11. Never time the same text twice. The CPU learns it, even at 1 MiB, and then a kernel with more
+    branches to guess looks as good as one with fewer.
 
 ## Run it again
 

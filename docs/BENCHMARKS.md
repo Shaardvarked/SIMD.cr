@@ -110,18 +110,17 @@ SIMD.cr takes over 10% and 0.2 ns longer.
 
 On GitHub's servers on 26 December 2026, 3 to 17 of the 148 cases counted on six x86-64 CPUs,
 and 7 to 15 of 135 on Neoverse N2 and V3. Earlier that day it was 55 to 91, and 48 to 49 on N2.
-On Neoverse most of what is left is comparisons under 16 bytes. On x86-64 the widest
-gap is `find_byte` at 32 bytes on Intel.
+On Neoverse most of what is left is comparisons under 16 bytes.
 [The times, causes and changes](WHY-IT-MATCHES-C.md#on-servers)
 
-Those counts, and the next ones, leave out a text of 1 MiB that was added last. In it, sets are up to
-46% slower than the C on an M5 Pro, 17% on Neoverse N2 and 14% on x86-64.
-[Why it was needed](WHY-IT-MATCHES-C.md#the-result)
+Those counts leave out text that the CPU has not seen before, which was added last. The widest gaps are
+there: `find_byte` takes 14 to 57% longer per match than the C on CPUs with AVX-512. Sets are level with the
+C or ahead of it on x86-64, and between 7% ahead and 15% behind on Neoverse.
 
-On an M5 Pro none of the 117 cases from 16 bytes up, or in a set or byte search, counts on its
-six fast cores or its twelve slower ones. Of the 18 comparisons under 16 bytes, 8 count on the
-fast cores, all of one fixed length and by up to 0.5 ns. With lengths mixed they are level. A
-case at the limit can cross it in one run and not in the next.
+On an M5 Pro none of the 123 cases from 16 bytes up, or in a set or byte search, counts on its
+six fast cores. On its twelve slower ones sets at 160 bytes are at the limit, 3 cycles behind. Of the
+18 comparisons under 16 bytes, 7 or 8 count on the fast cores, all of one fixed length and by up to
+0.5 ns. With lengths mixed they are level. A case at the limit can cross it in one run and not in the next.
 
 Sets take about a quarter of the C's time at 15 bytes, and 0.89 of it at 8 KiB. [Why it matches
 C](WHY-IT-MATCHES-C.md) has the figures and the causes.

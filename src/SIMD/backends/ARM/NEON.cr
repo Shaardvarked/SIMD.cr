@@ -182,6 +182,14 @@ module SIMD::ARM::NEON
   # left; 32 or fewer go through label 1. Vectors that overlap only read again
   # what held no match. Label 9 finds the vector with the match in a step.
   #
+  # With `near`, inputs of 128 bytes and more take their first 512 in steps of 32
+  # with a test for each vector (label 7). A match then costs one wrongly guessed
+  # branch where the 64-byte step costs two: the end of the loop and the vector.
+  # Text that is new to the CPU took 19 to 33% less time per match on an M5 Pro. A
+  # search that finds nothing took up to 7 cycles more at 256 bytes and 17 at 1 KiB.
+  # `find_byte` goes without: its matches are further apart, and at 256 bytes it
+  # would lose up to 46% where there is none.
+  #
   # The padding before label 5 is never run. It puts label 6, five instructions
   # on, at a multiple of 8 bytes. At other addresses, which is half of all
   # builds, Apple's fast cores took 41 cycles for 1 KiB in `find_byte`, not 37.
@@ -190,7 +198,7 @@ module SIMD::ARM::NEON
   # The layout follows from counting instructions: Apple's slower cores run
   # these loops at about six per cycle whatever they are, so a search of 16 to
   # 64 bytes costs what its bookkeeping costs (docs/WHY-IT-MATCHES-C.md).
-  private macro first_match(input, setup, classify, values, clobbers)
+  private macro first_match(input, setup, classify, values, clobbers, near = true)
     %ptr = {{input}}.to_unsafe
     %last = ({{input}}.size - WIDTH).to_i64
     %offset = 0_i64
@@ -224,6 +232,37 @@ module SIMD::ARM::NEON
          csel $3, $4, xzr, lt
          add $3, $5, $3
          add $4, $5, $4
+         {% if near %}
+           cmp $6, #112
+           b.lt 6f
+           add $0, $6, #16
+           and $0, $0, #0xffffffffffffffe0
+           mov $1, #512
+           cmp $0, $1
+           csel $0, $0, $1, lo
+           add $3, $5, $0
+           {% unless flag?(:win32) %} .p2align 3 {% end %}
+           7:
+           ldp q16, q17, [$2]
+           {{c16.id}}
+           {{c17.id}}
+           shrn v16.8b, v16.8h, #4
+           shrn v17.8b, v17.8h, #4
+           fmov $1, d16
+           cbnz $1, 10f
+           fmov $1, d17
+           cbnz $1, 11f
+           add $2, $2, #32
+           cmp $2, $3
+           b.lo 7b
+           b 8f
+           11:
+           add $2, $2, #16
+           10:
+           sub $0, $2, $5
+           b 2f
+           {% unless flag?(:win32) %} .p2align 3 {% end %}
+         {% end %}
          6:
          ldp q16, q17, [$2]
          ldp q18, q19, [$3, #32]
@@ -238,6 +277,7 @@ module SIMD::ARM::NEON
          fmov $1, d20
          cbnz $1, 9f
          add $2, $2, #64
+         8:
          mov $3, $2
          subs $0, $4, $2
          b.ge 6b
@@ -325,7 +365,7 @@ module SIMD::ARM::NEON
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
     value = needle.to_u32
     if input.size >= WIDTH
-      return first_match(input, "dup v1.16b, ${7:w}", "cmeq @, @, v1.16b", [value], ["v1"])
+      return first_match(input, "dup v1.16b, ${7:w}", "cmeq @, @, v1.16b", [value], ["v1"], near: false)
     end
     return_short_match(input, "dup v1.16b, ${3:w}", "cmeq v0.16b, v0.16b, v1.16b", [value], ["v1"])
     ptr = input.to_unsafe
