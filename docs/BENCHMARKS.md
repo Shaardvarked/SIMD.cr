@@ -111,8 +111,12 @@ SIMD.cr takes over 10% and 0.2 ns longer.
 On GitHub's servers on 26 December 2026, 3 to 17 of the 148 cases counted on six x86-64 CPUs,
 and 7 to 15 of 135 on Neoverse N2 and V3. Earlier that day it was 55 to 91, and 48 to 49 on N2.
 On Neoverse most of what is left is comparisons under 16 bytes. On x86-64 the widest
-gaps are matches in text on Zen 3 and Zen 4, and `find_byte` at 32 bytes on Intel.
+gap is `find_byte` at 32 bytes on Intel.
 [The times, causes and changes](WHY-IT-MATCHES-C.md#on-servers)
+
+Those counts, and the next ones, leave out a text of 1 MiB that was added last. In it, sets are up to
+46% slower than the C on an M5 Pro, 17% on Neoverse N2 and 14% on x86-64.
+[Why it was needed](WHY-IT-MATCHES-C.md#the-result)
 
 On an M5 Pro none of the 117 cases from 16 bytes up, or in a set or byte search, counts on its
 six fast cores or its twelve slower ones. Of the 18 comparisons under 16 bytes, 8 count on the

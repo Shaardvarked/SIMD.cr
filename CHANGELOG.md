@@ -90,9 +90,10 @@ Homebrew's. x86-64 has no such floor.
   last partial block without a scalar loop.
 - On an Apple M5 Pro, `first_mismatch`, `equal_bytes?`, `find_byte` and
   searches with a `SIMD::Byte::Set` now run at the speed of hand-written NEON
-  at the lengths tested, on its fast and its slower cores. A prepared set of
-  one or two bytes takes up to 1 ns longer than before on inputs over 128
-  bytes.
+  at the lengths tested, on its fast and its slower cores, except that sets
+  of three or more are up to 46% slower in long text with many matches. A
+  prepared set of one or two bytes takes up to 1 ns longer than before on
+  inputs over 128 bytes.
 - `first_mismatch` and `equal_bytes?` compare inputs under 16 bytes as one or
   two words in place of byte by byte. On the M5 Pro, 15 equal bytes take 1 ns,
   down from 5 and 9.
@@ -102,7 +103,8 @@ Homebrew's. x86-64 has no such floor.
   79% fewer, and `first_mismatch` takes 3 more. Sets use AVX-512 from 64 bytes on
   CPUs with VBMI, and `find_byte` and `first_mismatch` from 256. On four server
   CPUs the median time over the cases tested fell by 25 to 28%, next to the
-  same C code.
+  same C code. In text with many matches the AVX-512 set search takes 6 to 29%
+  less time than its first version.
 - On Arm CPUs with SVE2, searches with such a set use NEON up to 159 bytes, with
   24 to 85% fewer instructions from 8 to 64 bytes. On Neoverse N2 a set of six
   takes 3 ns at 16 bytes, down from 10.

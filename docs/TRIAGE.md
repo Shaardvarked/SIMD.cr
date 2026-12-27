@@ -6,21 +6,24 @@
 ## State
 
 - `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches run as fast as
-  hand-written NEON on both kinds of core of an Apple M5 Pro. The exception is comparing inputs
-  of one fixed length under 16 bytes, by up to 0.5 ns. [Why](WHY-IT-MATCHES-C.md)
+  hand-written NEON on both kinds of core of an Apple M5 Pro, with two exceptions. Comparing inputs
+  of one fixed length under 16 bytes takes up to 0.5 ns longer, and sets take up to 46% longer in
+  text that the CPU cannot learn. [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last hosted CI run was on `0a7e997`. All 21 jobs that started passed, including AVX-512,
+- The last hosted CI run was on `a5881b2`. All 21 jobs that started passed, including AVX-512,
   Windows on x64 and Arm, SVE and both Intel Macs. GitHub had no free machine for the two Arm Mac
   jobs, whose checks pass on an Apple M5 Pro.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
 ## Next
 
-1. Close the two widest gaps with C on x86-64: matches in text on Zen 3 and Zen 4, where sets take 1.3 to
-   1.9 ns more per match, and `find_byte` at 32 bytes on Intel, 0.6 to 1.1 ns behind.
-   [What is known](WHY-IT-MATCHES-C.md#on-servers)
-2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+1. Make set searches on NEON as fast as the C in text that the CPU cannot learn. In the benchmark's 1 MiB
+   text they are up to 46% behind on an M5 Pro and 17% on Neoverse N2.
+   [What is known](WHY-IT-MATCHES-C.md#the-result)
+2. Close the widest gaps with C on x86-64: `find_byte` at 32 bytes on Intel, 0.6 to 1.1 ns behind, and a set
+   of 6 in text on Zen 4, 13 to 14%. [What is known](WHY-IT-MATCHES-C.md#on-servers)
+3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
 ## Waiting on the owner
