@@ -285,9 +285,10 @@ these lengths.
   equal, and that tracing is off.
 - **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.5 to 0.6 ns, of 320 on Ice Lake by 0.5 to 0.6, and of
   256 on Granite Rapids by 0.6 to 0.8, in passes of 4 rows.
-- **`find_byte` in text that is new to the CPU,** where there is AVX-512. A match takes 14 to 20% longer than
-  the C on Emerald Rapids, 33 to 34% on Zen 4 and 57% on Zen 5. On Zen 3 `find_byte` is 15% ahead of the C there
-  and 10% behind `memchr`, and on Neoverse it is level.
+- **`find_byte` in text that is new to the CPU** takes 8 to 9% longer per match than the C on Zen 4 and
+  Zen 5. It is 10% ahead on Granite Rapids and 27% on Zen 3, where it is also 5% ahead of `memchr`, and level on
+  Neoverse. Emerald Rapids has not been timed since the change. In the 8 KiB text that is searched again and
+  again it is up to 12% behind with AVX-512.
 - **Sets of 4 and 6 in such text** on Neoverse, by 4 to 8% and 10 to 15%. These use `MATCH`. The other
   sets are 2 to 7% ahead there, and on x86-64 sets of three or more are level with the C or up to 18% ahead.
   In the 8 KiB text Zen 3 is up to 1.9 ns per match behind.
@@ -363,7 +364,14 @@ Each cause belongs to some CPUs only, and so does each change:
   the wide steps keep what they found. In text that is new to the CPU this takes 0.81 to 0.94 of the time on
   Zen 4, Zen 5 and Emerald Rapids, and a search without a match takes the same time as before. Testing eight
   blocks one by one saved up to 5% more on some of them, and cost 5 to 17% at 1 KiB on Emerald Rapids and Zen 5.
-- **Zen 3 does not need small steps.** Three ways to test one 32-byte vector at a time took 0.80 to 1.01 of the
+- **x86-64: `find_byte` guessed twice for each match.** In text that is new to the CPU it was 12% behind the C
+  on Granite Rapids, 14 to 20% on Emerald Rapids, 33 to 34% on Zen 4 and 57 to 59% on Zen 5. The CPU had to guess
+  when the wide steps end and then which vector has the match. With AVX-512 the first eight blocks are now tested
+  one by one, and the position in a wide step is found without branches. Each of the two saved 14 to 21% on Zen 5
+  and both together 30%, and on Zen 4 and Granite Rapids 19%. With AVX2 it is four blocks, which saves 13% on
+  Zen 3. **The cost** is a search of 1 KiB that finds nothing. It takes 15 to 27% longer with AVX-512, where it
+  stays 12 to 25% ahead of the C, and 3 to 4% with AVX2. Eight blocks with AVX2 saved 3% more in text and cost 10%.
+- **Sets on Zen 3 do not need small steps.** Three ways to test one 32-byte vector at a time took 0.80 to 1.01 of the
   time for sets of 4 and 26 in new text, and 1.11 to 1.13 for a set of 6. The kernel is 3 to 13% ahead
   of the C there as it is, so none of them was kept.
 - **Arm with SVE2: every set search built a table for `MATCH` first.** Up to 159 bytes, sets whose

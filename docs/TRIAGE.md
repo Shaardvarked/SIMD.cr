@@ -19,12 +19,10 @@
 
 ## Next
 
-1. Make the AVX-512 `find_byte` as fast as the C in text that the CPU has not seen before. It is 14 to 20%
-   behind on Emerald Rapids, 33 to 34% on Zen 4 and 57% on Zen 5.
+1. Close the next gaps with C: `find_byte` at 32 bytes on Intel, 0.6 to 1.1 ns behind, and a set of 6 on
+   Neoverse in text that the CPU has not seen before, 10 to 15%.
    [What is known](WHY-IT-MATCHES-C.md#on-servers)
-2. Close the next gaps with C: `find_byte` at 32 bytes on Intel, 0.6 to 1.1 ns behind, and a set of 6 in new text
-   on Neoverse, 10 to 15%. [What is known](WHY-IT-MATCHES-C.md#on-servers)
-3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
 ## Waiting on the owner

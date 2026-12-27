@@ -16,6 +16,12 @@
 # masked-off bytes are neither read nor faulted on. `bits` is 0 when nothing
 # matched. `find_byte` and `find_in_bitmap` start the loop at a 64-byte boundary
 # from 512 bytes, as elsewhere every load would cross a cache line.
+#
+# `find_byte` also tests its first eight blocks one by one from 512 bytes. Past them it
+# finds the position in a step without branches (label 7): `tzcnt` sets the carry flag for
+# a block without a match, and `cmovc` then takes the position from the blocks after it.
+# In text that is new to the CPU a match costs one wrongly guessed branch that way, not
+# two. CPUs with AVX-512 have `tzcnt`.
 module SIMD::X86::AVX512
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
@@ -38,10 +44,47 @@ module SIMD::X86::AVX512
          kmovq %k1, $1
          testq $1, $1
          jnz 9f
-         movq $3, $0
+         addq $$64, $0
+         vpcmpeqb 64($3), %zmm1, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vpcmpeqb 128($3), %zmm1, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vpcmpeqb 192($3), %zmm1, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vpcmpeqb 256($3), %zmm1, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vpcmpeqb 320($3), %zmm1, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vpcmpeqb 384($3), %zmm1, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         vpcmpeqb 448($3), %zmm1, %k1
+         kmovq %k1, $1
+         testq $1, $1
+         jnz 9f
+         leaq 448($3), $0
          orq $$63, $0
          subq $3, $0
          incq $0
+         cmpq $2, $0
+         ja 2f
          .p2align 5
        1:
          vpxorq ($3,$0), %zmm1, %zmm2
@@ -92,23 +135,26 @@ module SIMD::X86::AVX512
          kmovq %k2, $1
          jmp 9f
        7:
-         vptestnmb %zmm2, %zmm2, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestnmb %zmm3, %zmm3, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestnmb %zmm4, %zmm4, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestnmb %zmm5, %zmm5, %k1
-         kmovq %k1, $1
+         vptestnmb %zmm2, %zmm2, %k2
+         vptestnmb %zmm3, %zmm3, %k3
+         vptestnmb %zmm4, %zmm4, %k4
+         vptestnmb %zmm5, %zmm5, %k5
+         kmovq %k5, $1
+         tzcntq $1, $1
+         addq $$64, $1
+         kmovq %k4, $2
+         tzcntq $2, $2
+         cmovcq $1, $2
+         addq $$64, $2
+         kmovq %k3, $1
+         tzcntq $1, $1
+         cmovcq $2, $1
+         addq $$64, $1
+         kmovq %k2, $2
+         tzcntq $2, $2
+         cmovcq $1, $2
+         addq $2, $0
+         movl $$1, ${1:k}
          jmp 9f
        4:
          movq $$-1, $1
