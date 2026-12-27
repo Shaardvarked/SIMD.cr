@@ -1,0 +1,62 @@
+diff --git a/src/SIMD/backends/x86/AVX-512/byte-search.cr b/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 5aca81e..f6346cb 100644
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -466,7 +466,7 @@ module SIMD::X86::AVX512
+          cmpq $$64, $4
+          jb 4f
+          cmpq $$256, $4
+-         jb 2f
++         jbe 10f
+          leaq -256($4), $2
+          cmpq $$512, $4
+          jb 1f
+@@ -579,6 +579,48 @@ module SIMD::X86::AVX512
+          vptestmb %zmm10, %zmm9, %k1
+          kmovq %k1, $1
+          jmp 9f
++       10:
++         cmpq $$128, $4
++         jb 2b
++         vmovdqu64 ($3), %zmm3
++         vpsrlw $$3, %zmm3, %zmm4
++         vpermb %zmm1, %zmm4, %zmm4
++         vpermb %zmm2, %zmm3, %zmm3
++         vptestmb %zmm4, %zmm3, %k1
++         vmovdqu64 64($3), %zmm5
++         vpsrlw $$3, %zmm5, %zmm6
++         vpermb %zmm1, %zmm6, %zmm6
++         vpermb %zmm2, %zmm5, %zmm5
++         vptestmb %zmm6, %zmm5, %k2
++         vmovdqu64 -127($3,$4), %zmm7
++         vpsrlw $$3, %zmm7, %zmm8
++         vpermb %zmm1, %zmm8, %zmm8
++         vpermb %zmm2, %zmm7, %zmm7
++         vptestmb %zmm8, %zmm7, %k3
++         vmovdqu64 -64($3,$4), %zmm9
++         vpsrlw $$3, %zmm9, %zmm10
++         vpermb %zmm1, %zmm10, %zmm10
++         vpermb %zmm2, %zmm9, %zmm9
++         vptestmb %zmm10, %zmm9, %k4
++         kortestq %k2, %k1
++         jnz 11f
++         xorl ${1:k}, ${1:k}
++         kortestq %k4, %k3
++         jz 9f
++         leaq -128($4), $0
++         kmovq %k3, $1
++         testq $1, $1
++         jnz 9f
++         addq $$64, $0
++         kmovq %k4, $1
++         jmp 9f
++       11:
++         kmovq %k1, $1
++         testq $1, $1
++         jnz 9f
++         addq $$64, $0
++         kmovq %k2, $1
++         jmp 9f
+        4:
+          movq $$-1, $1
+          bzhiq $4, $1, $1

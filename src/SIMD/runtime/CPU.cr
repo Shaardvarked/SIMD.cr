@@ -464,10 +464,9 @@ module SIMD::CPU
     FEATURES & AVX512_SCAN_FEATURES == AVX512_SCAN_FEATURES
   end
 
-  # :nodoc: The bytes from which `Auto` runs the AVX-512 `find_byte`. From 256 to 511 it takes
-  # 0.87 to 0.93 of the AVX2 time on Intel CPUs. On Zen 4, which splits each 512-bit
-  # instruction in two, it takes 0.93 to 1.01 (docs/WHY-IT-MATCHES-C.md).
-  AVX512_SEARCH_MIN = 256
+  # :nodoc: The bytes from which `Auto` runs `find_byte` with AVX-512. Up to 64 bytes two
+  # overlapping AVX2 vectors do the same (docs/WHY-IT-MATCHES-C.md).
+  AVX512_SEARCH_MIN = 65
 
   # :nodoc: The bytes from which `Auto` compares with AVX-512, which it also does below 16.
   # SSE2 compares 16 to 32 bytes on every CPU.

@@ -44,9 +44,11 @@ for sign in ("Int", "UInt"):
 for fp in ("Float32", "Float64"):
     KERNELS.add(f"sum_avx2<Pointer({fp}), Int64, Int64, Pointer({fp})>")
 
-# `SIMD.find_byte` holds this AVX2 search itself. It runs only after a test of
-# `CPU.direct_avx2_max`, which is 0 on a CPU without AVX2.
-IN_CALLER = "vmovq vpbroadcastb vpcmpeqb vpcmpeqb vpmovmskb vpmovmskb vzeroupper".split()
+# `SIMD.find_byte` holds these two searches itself. The AVX2 one runs only after a test of
+# `CPU.direct_avx2_max`, which is 0 on a CPU without AVX2. The AVX-512 one runs only for an input
+# longer than `CPU.direct_avx512_over`, and without AVX-512 no input is.
+IN_CALLER = ("vmovq vpbroadcastb vpcmpeqb vpcmpeqb vpmovmskb vpmovmskb vzeroupper".split(),
+             "vpbroadcastb movq vpcmpeqb vpcmpeqb kortestq je kmovq tzcntq addq kmovq tzcntq cmovaeq".split())
 HOLDS_SEARCH = ("check_find_byte", '"*SIMD::find_byte<')
 
 SYMBOL = r'("[^"\n]+"|[\w.]+)'
@@ -115,12 +117,15 @@ def callees(body):
 
 
 def without_search(name, code):
-    """Drop the one AVX2 block allowed in `SIMD.find_byte`, matched by its instructions."""
+    """Drop the two blocks allowed in `SIMD.find_byte`, matched by their instructions."""
     if not name.startswith(HOLDS_SEARCH):
         return code
 
     def keep(block):
-        return "" if [line.split()[0] for line in block[1].splitlines() if line.strip()] == IN_CALLER else block[0]
+        lines = [line.split()[0] for line in block[1].splitlines() if line.strip()]
+        # A block without `vzeroupper` may use the registers from 16 on only.
+        low = "vzeroupper" not in lines and re.search(r'%[xyz]mm(?:\d|1[0-5])\b', block[1])
+        return "" if [op for op in lines if not op.endswith(":")] in IN_CALLER and not low else block[0]
     return re.sub(r'#APP\n(.*?)#NO_APP', keep, code, flags=re.S)
 
 
@@ -128,6 +133,7 @@ def check_instructions(name, code, generic):
     # The v3 build's ordinary Crystal helpers inherit the build target.
     # The attributed AVX2 bodies always have the exact pin checked below.
     pinned = name.startswith(AVX2)
+    whole, code = code, without_search(name, code)
     for insn in codegen.EXTRA.findall(code):
         if insn.strip().startswith("popcnt") and name.startswith(AVX2 + SHORT + "<"):
             continue
@@ -136,11 +142,10 @@ def check_instructions(name, code, generic):
     if re.search(r'%(?:zmm|k\d)', code):
         raise ValueError("unexpected AVX-512 register")
     if generic and not pinned:
-        baseline = without_search(name, code)
-        if (re.search(r'^\s*v\w+|%ymm', baseline, re.M)
-                or codegen.SSE3_SSSE3.search(baseline) or codegen.SSE4.search(baseline)):
+        if (re.search(r'^\s*v\w+|%ymm', code, re.M)
+                or codegen.SSE3_SSSE3.search(code) or codegen.SSE4.search(code)):
             raise ValueError("instruction outside x86-64 baseline")
-    for block in re.findall(r'#APP\n(.*?)#NO_APP', code, re.S):
+    for block in re.findall(r'#APP\n(.*?)#NO_APP', whole, re.S):
         if codegen.ALIGNED_MOVE.search(block):
             raise ValueError("aligned move in inline assembly")
 

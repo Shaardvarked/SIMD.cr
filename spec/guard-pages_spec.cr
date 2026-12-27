@@ -90,6 +90,26 @@ describe "guard-page boundary safety across lengths 0..130" do
     end
   end
 
+  # AVX-512 searches up to 256 bytes as four blocks, the last of which ends at the last byte.
+  it "keeps byte searches within bounds at lengths 131..520" do
+    backends = [SIMD::Backend::Auto] + explicit_backends
+    sets = {Bytes[0xFE], Bytes[0x80, 0xFE], Bytes[0x80, 0x81, 0x82, 0xFE]}.map { |members| SIMD::Byte::Set.new(members) }
+    Guard.with_both_guards do |p1, _, _, at_end|
+      (131..520).each do |n|
+        input = Guard.slice_at(p1, n, at_end, UInt8)
+        input.fill(0x67_u8)
+        {nil, n - 1}.each do |expected|
+          input[n - 1] = 0xFE_u8 if expected
+          backends.each do |backend|
+            SIMD.find_byte(input, 0xFE_u8, backend: backend).should eq(expected)
+            SIMD.find_any2(input, 0x80_u8, 0xFE_u8, backend: backend).should eq(expected)
+            sets.each { |set| SIMD.find_any_of(input, set, backend: backend).should eq(expected) }
+          end
+        end
+      end
+    end
+  end
+
   # Exercise SSSE3, SSE4.1, nibble lookup and SVE2 MATCH where available.
   # For count_byte_class, AVX2+POPCNT excludes ASCIIDigit. Its minimum is
   # 64 bytes for explicit requests in the AVX2 family and 4,096 for Auto.

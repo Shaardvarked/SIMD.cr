@@ -650,6 +650,12 @@ SETS.each do |members, set|
     Array.new(1024) { plain[100, random.rand(64..128)].dup.tap { |input| input[-1] = set.uniq_ptr[0] } }
   end
   compare_new_lengths("set of #{members}, 64-128 B, last byte, new lengths", ends, ->(work : Work) { set_c(work, set, 1) }, ->(work : Work) { set_simd(work, set, 1) })
+  { {129, 256, true}, {129, 256, false} }.each do |low, high, last|
+    lists = Array.new(2 * SAMPLES + 1) do
+      Array.new(1024) { plain[100, random.rand(low..high)].dup.tap { |input| input[last ? input.size - 1 : random.rand(input.size)] = set.uniq_ptr[0] } }
+    end
+    compare_new_lengths("set of #{members}, #{low}-#{high} B, #{last ? "last byte" : "a byte anywhere"}, new lengths", lists, ->(work : Work) { set_c(work, set, 1) }, ->(work : Work) { set_simd(work, set, 1) })
+  end
   # Short pieces of text, with and without members, that no other sample has.
   fresh = Array.new(2 * SAMPLES + 1) do |i|
     Array.new(2048) { new_text[i][random.rand(NEW_TEXT_SIZE - 32), random.rand(1..31)] }
