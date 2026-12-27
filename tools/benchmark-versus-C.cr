@@ -486,7 +486,7 @@ compare_rows = ->(name : String, set : Rows) do
   compare("first_block #{name}", set.count, ->(n : Int32) { first_c(set, n) }, ->(n : Int32) { first_simd(set, n) })
   compare("any_change #{name}", set.count, ->(n : Int32) { changed_c(set, n) }, ->(n : Int32) { changed_simd(set, n) })
 end
-{1, 2, 3, 4, 6, 8, 10, 12, 16, 17, 20, 24, 28, 31, 40, 80, 200}.each do |blocks|
+{1, 2, 3, 4, 6, 8, 10, 12, 16, 17, 18, 20, 24, 28, 31, 33, 36, 40, 80, 200}.each do |blocks|
   compare_rows.call("#{blocks} blocks, equal", rows(blocks, 4) { nil })
 end
 compare_rows.call("80 blocks, change at 0", rows(80, 4) { 0 })

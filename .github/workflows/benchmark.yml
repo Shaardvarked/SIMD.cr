@@ -58,10 +58,22 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # The order of the comparisons with new lengths.
-      - name: Order
+      # Rows a little over 256 bytes: one block at the end when at most 64 bytes are left.
+      - name: Compare versions
+        if: ${{ !cancelled() }}
         run: |
-          for name in rows-x86 search-x86 short; do cc -O3 -std=c11 -DIDEAS=0 -c "tools/versus-C/$name.c" -o "$RUNNER_TEMP/$name.o"; done
-          export SIMD_VERSUS_C_OBJECTS="$RUNNER_TEMP/rows-x86.o $RUNNER_TEMP/search-x86.o $RUNNER_TEMP/short.o"
-          crystal build --release tools/benchmark-versus-C.cr -o "$RUNNER_TEMP/run"
-          for round in 1 2 3; do ORDER=1 "$RUNNER_TEMP/run" | sed "s/^/ORD $round /"; done
+          trees="now=."; offsets="0 16 32 48"; versions="row-g row-mutg"
+          if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
+          for version in $versions; do
+            tree="$RUNNER_TEMP/$version"
+            git worktree add -q --detach "$tree" HEAD
+            git -C "$tree" apply "$PWD/variants/$version.patch"
+            (cd "$tree" && crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
+              spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version /" || echo "SPEC $version ended with a failure"
+            (cd "$tree" && crystal spec --release spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version release /" || echo "SPEC $version ended with a failure"
+            (cd "$tree" && crystal spec spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/string-byte-search_spec.cr \
+              spec/short-byte-scans_spec.cr spec/byte-set_spec.cr) | sed "s/^/SPEC $version more /" || echo "SPEC $version ended with a failure"
+            case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
+          done
+          export ONLY='^(first difference|equality|first_block (4|8|16|17|18|20|24|31|33|36|40|80) blocks, equal|any_change (8|17|20|33|80) blocks, equal)'
+          tools/time-offsets.sh 7 "$trees" $offsets | sed 's/^/OFF /'
