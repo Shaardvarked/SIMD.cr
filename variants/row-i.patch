@@ -1,0 +1,36 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 00:58:00
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 01:31:03
+@@ -176,6 +176,8 @@
+          subq $4, $1
+          cmpq $$128, $1
+          jb 3f
++         cmpq $$192, $1
++         jae 4f
+          vmovdqu64 128($2,$4), %zmm16
+          vmovdqu64 192($2,$4), %zmm17
+          vpxorq 128($3,$4), %zmm16, %zmm16
+@@ -185,6 +187,24 @@
+          kortestq %k1, %k1
+          jz 5f
+          leaq 128($4), $0
++         jmp 7f
++       4:
++         cmpq $$240, $1
++         jae 6f
++         vmovdqu64 192($2,$4), %zmm16
++         vpxorq 192($3,$4), %zmm16, %zmm16
++         vptestmb %zmm16, %zmm16, %k1
++         kortestq %k1, %k1
++         jz 5f
++         leaq 192($4), $0
++         jmp 7f
++       6:
++         vmovdqu64 240($2,$4), %xmm16
++         vpxorq 240($3,$4), %xmm16, %xmm16
++         vptestmb %xmm16, %xmm16, %k1
++         kortestq %k1, %k1
++         jz 5f
++         leaq 240($4), $0
+          jmp 7f
+        3:
+          movq $4, $0

@@ -1,0 +1,39 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 00:58:00
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 01:31:03
+@@ -176,6 +176,8 @@
+          subq $4, $1
+          cmpq $$128, $1
+          jb 3f
++         cmpq $$192, $1
++         jae 4f
+          vmovdqu64 128($2,$4), %zmm16
+          vmovdqu64 192($2,$4), %zmm17
+          vpxorq 128($3,$4), %zmm16, %zmm16
+@@ -186,6 +188,18 @@
+          jz 5f
+          leaq 128($4), $0
+          jmp 7f
++       4:
++         negq $1
++         addq $$256, $1
++         movq $$-1, %rax
++         bzhiq $1, %rax, $1
++         kmovq $1, %k2
++         vmovdqu8 ($2,$0), %zmm16 {%k2} {z}
++         vpcmpneqb ($3,$0), %zmm16, %k1 {%k2}
++         kortestq %k1, %k1
++         jz 5f
++         kmovq %k1, $1
++         jmp 8f
+        3:
+          movq $4, $0
+          vmovdqu64 ($2,$0), %zmm16
+@@ -228,7 +242,7 @@
+        9:"
+             : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(last)
+             : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20",
+-              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "cc", "memory" : "volatile")
++              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "k2", "rax", "cc", "memory" : "volatile")
+     at < 0 ? nil : at.to_i32!
+   end
+ 

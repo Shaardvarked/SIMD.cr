@@ -39,7 +39,7 @@ jobs:
           - {os: ubuntu-latest, sample: 12}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
@@ -62,7 +62,7 @@ jobs:
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="row-g row-mutg"
+          trees="now=."; offsets="0 16 32 48"; versions="row-g row-h row-i"
           if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"
@@ -75,5 +75,5 @@ jobs:
               spec/short-byte-scans_spec.cr spec/byte-set_spec.cr) | sed "s/^/SPEC $version more /" || echo "SPEC $version ended with a failure"
             case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
           done
-          export ONLY='^(first difference|equality|first_block (4|8|16|17|18|20|24|31|33|36|40|80) blocks, equal|any_change (8|17|20|33|80) blocks, equal)'
-          tools/time-offsets.sh 7 "$trees" $offsets | sed 's/^/OFF /'
+          export ONLY='^(first difference|equality|first_block (4|8|16|17|18|20|24|31|33|36|40|80) blocks, equal|any_change (8|17|18|20|33|36|80) blocks, equal)'
+          tools/time-offsets.sh 5 "$trees" $offsets | sed 's/^/OFF /'
