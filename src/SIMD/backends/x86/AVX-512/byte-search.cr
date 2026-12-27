@@ -100,6 +100,10 @@ module SIMD::X86::AVX512
   # :nodoc: 128 to 256 bytes as two blocks from the start and two up to the end. A function
   # of its own, so that `Auto` jumps to it and to `wide_first_mismatch`. With one of them
   # inline it called the other and returned, and Zen 5 took 23 to 34% longer for some rows.
+  #
+  # `vpternlogq $0xDE` adds the difference of its block to that of the blocks before it, so
+  # the last result covers all four. The first result that is not zero has the first
+  # difference, and only that of its own block, as the ones before it were equal.
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
   def self.four_block_first_mismatch(left : Bytes, right : Bytes) : Int32?
     a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
@@ -110,16 +114,13 @@ module SIMD::X86::AVX512
          vmovdqu64 -128($2,$4), %zmm18
          vmovdqu64 -64($2,$4), %zmm19
          vpxorq ($3), %zmm16, %zmm16
-         vpxorq 64($3), %zmm17, %zmm17
-         vpxorq -128($3,$4), %zmm18, %zmm18
-         vpxorq -64($3,$4), %zmm19, %zmm19
-         vporq %zmm17, %zmm16, %zmm20
-         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
-         vptestmb %zmm20, %zmm20, %k1
+         vpternlogq $$0xDE, 64($3), %zmm16, %zmm17
+         vpternlogq $$0xDE, -128($3,$4), %zmm17, %zmm18
+         vpternlogq $$0xDE, -64($3,$4), %zmm18, %zmm19
+         vptestmb %zmm19, %zmm19, %k1
          movq $$-1, $0
          kortestq %k1, %k1
          jz 1f
-         vptestmb %zmm19, %zmm19, %k1
          kmovq %k1, $0
          tzcntq $0, $0
          leaq -64($0,$4), $0
@@ -139,15 +140,17 @@ module SIMD::X86::AVX512
          cmovncq $1, $0
        1:"
             : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n)
-            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20",
-              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "cc", "memory" : "volatile")
-    at < 0 ? nil : at.to_i32!
+            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
+              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "cc", "memory" : "volatile")
+    return nil if LLVM.expect_i1(at < 0, true)
+    at.to_i32!
   end
 
   # :nodoc: More than 256 bytes: steps of 256 (label 1), then the last 16 bytes (label 4), the
   # last 128 or the last 256 (label 3), whichever is the least that covers what is left. They
   # can overlap the step before. Up to three branches depend on the length. Rows of 272 and 528
-  # bytes leave 16, and a load of 16 crosses fewer cache lines than two of 64.
+  # bytes leave 16, and a load of 16 crosses fewer cache lines than two of 64. The blocks are
+  # combined as in `four_block_first_mismatch`.
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
   def self.wide_first_mismatch(left : Bytes, right : Bytes) : Int32?
     a, b = left.to_unsafe, right.to_unsafe
@@ -162,12 +165,10 @@ module SIMD::X86::AVX512
          vmovdqu64 128($2,$0), %zmm18
          vmovdqu64 192($2,$0), %zmm19
          vpxorq ($3,$0), %zmm16, %zmm16
-         vpxorq 64($3,$0), %zmm17, %zmm17
-         vpxorq 128($3,$0), %zmm18, %zmm18
-         vpxorq 192($3,$0), %zmm19, %zmm19
-         vporq %zmm17, %zmm16, %zmm20
-         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
-         vptestmb %zmm20, %zmm20, %k1
+         vpternlogq $$0xDE, 64($3,$0), %zmm16, %zmm17
+         vpternlogq $$0xDE, 128($3,$0), %zmm17, %zmm18
+         vpternlogq $$0xDE, 192($3,$0), %zmm18, %zmm19
+         vptestmb %zmm19, %zmm19, %k1
          kortestq %k1, %k1
          jnz 7f
          addq $$256, $0
@@ -182,9 +183,8 @@ module SIMD::X86::AVX512
          vmovdqu64 128($2,$4), %zmm16
          vmovdqu64 192($2,$4), %zmm17
          vpxorq 128($3,$4), %zmm16, %zmm16
-         vpxorq 192($3,$4), %zmm17, %zmm17
-         vporq %zmm17, %zmm16, %zmm20
-         vptestmb %zmm20, %zmm20, %k1
+         vpternlogq $$0xDE, 192($3,$4), %zmm16, %zmm17
+         vptestmb %zmm17, %zmm17, %k1
          kortestq %k1, %k1
          jz 5f
          leaq 128($4), $0
@@ -204,12 +204,10 @@ module SIMD::X86::AVX512
          vmovdqu64 128($2,$0), %zmm18
          vmovdqu64 192($2,$0), %zmm19
          vpxorq ($3,$0), %zmm16, %zmm16
-         vpxorq 64($3,$0), %zmm17, %zmm17
-         vpxorq 128($3,$0), %zmm18, %zmm18
-         vpxorq 192($3,$0), %zmm19, %zmm19
-         vporq %zmm17, %zmm16, %zmm20
-         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
-         vptestmb %zmm20, %zmm20, %k1
+         vpternlogq $$0xDE, 64($3,$0), %zmm16, %zmm17
+         vpternlogq $$0xDE, 128($3,$0), %zmm17, %zmm18
+         vpternlogq $$0xDE, 192($3,$0), %zmm18, %zmm19
+         vptestmb %zmm19, %zmm19, %k1
          kortestq %k1, %k1
          jnz 7f
        5:
@@ -238,9 +236,10 @@ module SIMD::X86::AVX512
          addq $1, $0
        9:"
             : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(last)
-            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20",
-              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "cc", "memory" : "volatile")
-    at < 0 ? nil : at.to_i32!
+            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
+              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "cc", "memory" : "volatile")
+    return nil if LLVM.expect_i1(at < 0, true)
+    at.to_i32!
   end
 
   # :nodoc:

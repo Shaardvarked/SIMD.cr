@@ -1,0 +1,110 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 02:17:32
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 02:15:34
+@@ -97,6 +97,77 @@
+     equal != 0
+   end
+ 
++  # :nodoc: 33 to 128 bytes as four blocks of 32, for a caller built without AVX-512: two from
++  # the start and two up to the end, which are the same two up to 64 bytes. No branch
++  # depends on the length, and nothing needs the 512-bit units. The blocks are combined
++  # as in `four_block_first_mismatch`.
++  @[AlwaysInline]
++  def self.half_block_first_mismatch(left : Bytes, right : Bytes) : Int32?
++    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
++    second = ::Math.min(n &- 32, 32_i64)
++    third = ::Math.max(n &- 64, 0_i64)
++    at = -1_i64
++    bits = 0_u64
++    asm("vmovdqu64 ($2), %ymm16
++         vmovdqu64 ($2,$5), %ymm17
++         vmovdqu64 ($2,$6), %ymm18
++         vmovdqu64 -32($2,$4), %ymm19
++         vpxorq ($3), %ymm16, %ymm16
++         vpternlogq $$0xDE, ($3,$5), %ymm16, %ymm17
++         vpternlogq $$0xDE, ($3,$6), %ymm17, %ymm18
++         vpternlogq $$0xDE, -32($3,$4), %ymm18, %ymm19
++         vptestmb %ymm19, %ymm19, %k1
++         movq $$-1, $0
++         kortestd %k1, %k1
++         jz 1f
++         kmovd %k1, ${0:k}
++         tzcntq $0, $0
++         leaq -32($0,$4), $0
++         vptestmb %ymm18, %ymm18, %k1
++         kmovd %k1, ${1:k}
++         tzcntq $1, $1
++         leaq ($1,$6), $1
++         cmovncq $1, $0
++         vptestmb %ymm17, %ymm17, %k1
++         kmovd %k1, ${1:k}
++         tzcntq $1, $1
++         leaq ($1,$5), $1
++         cmovncq $1, $0
++         vptestmb %ymm16, %ymm16, %k1
++         kmovd %k1, ${1:k}
++         tzcntq $1, $1
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n), "r"(second), "r"(third)
++            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
++              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
++  end
++
++  # :nodoc: The same without the position, so that nothing depends on the content either.
++  @[AlwaysInline]
++  def self.half_block_equal_bytes?(left : Bytes, right : Bytes) : Bool
++    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
++    second = ::Math.min(n &- 32, 32_i64)
++    third = ::Math.max(n &- 64, 0_i64)
++    equal = 0_u32
++    asm("vmovdqu64 ($1), %ymm16
++         vmovdqu64 ($1,$4), %ymm17
++         vmovdqu64 ($1,$5), %ymm18
++         vmovdqu64 -32($1,$3), %ymm19
++         vpxorq ($2), %ymm16, %ymm16
++         vpternlogq $$0xDE, ($2,$4), %ymm16, %ymm17
++         vpternlogq $$0xDE, ($2,$5), %ymm17, %ymm18
++         vpternlogq $$0xDE, -32($2,$3), %ymm18, %ymm19
++         vptestmb %ymm19, %ymm19, %k1
++         kortestd %k1, %k1"
++            : "={@ccz}"(equal) : "r"(a), "r"(b), "r"(n), "r"(second), "r"(third)
++            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
++              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "memory" : "volatile")
++    equal != 0
++  end
++
+   # :nodoc: 128 to 256 bytes as two blocks from the start and two up to the end. A function
+   # of its own, so that `Auto` jumps to it and to `wide_first_mismatch`. With one of them
+   # inline it called the other and returned, and Zen 5 took 23 to 34% longer for some rows.
+@@ -679,7 +750,8 @@
+   # `left` against `right`, which are the same length. `Auto` picks one of the three itself.
+   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
+   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
+-    return two_block_first_mismatch(left, right) if left.size <= 128
++    return two_block_first_mismatch(left, right) if left.size <= 32
++    return half_block_first_mismatch(left, right) if left.size <= 128
+     return four_block_first_mismatch(left, right) if left.size <= CPU::AVX512_COMPARE_STEP
+     wide_first_mismatch(left, right)
+   end
+--- a/src/SIMD/operations/byte-search.cr	2026-12-27 00:58:00
++++ b/src/SIMD/operations/byte-search.cr	2026-12-27 02:15:34
+@@ -137,7 +137,7 @@
+             return X86::SSE2.short_first_mismatch(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
+           end
+           if left.size <= 128
+-            return X86::AVX512.two_block_first_mismatch(left, right) if CPU.direct_comparison > 1
++            return X86::AVX512.half_block_first_mismatch(left, right) if CPU.direct_comparison > 1
+             return X86::AVX2.medium_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+           else
+             return X86::AVX2.long_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+@@ -286,7 +286,7 @@
+             return X86::SSE2.short_equal_bytes?(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
+           end
+           if left.size <= 128
+-            return X86::AVX512.two_block_equal_bytes?(left, right) if CPU.direct_comparison > 1
++            return X86::AVX512.half_block_equal_bytes?(left, right) if CPU.direct_comparison > 1
+             return X86::AVX2.medium_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+           else
+             return X86::AVX2.long_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
