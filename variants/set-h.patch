@@ -1,0 +1,350 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 03:17:58
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 04:02:17
+@@ -579,6 +579,94 @@
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
++  # :nodoc: `find_in_bitmap` for 1 to 128 bytes, for a caller built without AVX-512.
++  @[AlwaysInline]
++  def self.short_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
++    input.size <= 64 ? half_block_find_in_bitmap(input, bitmap) : two_block_find_in_bitmap(input, bitmap)
++  end
++
++  # :nodoc: `find_in_bitmap` for 1 to 64 bytes, for a caller built without AVX-512: a block of
++  # 32 from the start and one up to the end, with one mask for both. The bitmap fits one
++  # register, and an index has the five bits it needs, so nothing is there twice. No branch
++  # depends on the length, and 32-byte blocks do not wait for the 512-bit units. The position
++  # is found as in `two_block_first_mismatch`.
++  @[AlwaysInline]
++  def self.half_block_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
++    base = input.to_unsafe
++    n = input.size.to_i64
++    second = ::Math.max(n &- 32, 0_i64)
++    at = -1_i64
++    bits = 0_u64
++    asm("vmovdqu64 ($3), %ymm18
++         vpbroadcastq $4, %ymm19
++         movq $$-1, $0
++         bzhil ${6:k}, ${0:k}, ${1:k}
++         kmovd ${1:k}, %k1
++         vmovdqu8 ($2), %ymm16 {%k1} {z}
++         vmovdqu8 ($2,$5), %ymm17 {%k1} {z}
++         vpsrlw $$3, %ymm16, %ymm20
++         vpsrlw $$3, %ymm17, %ymm21
++         vpermb %ymm18, %ymm20, %ymm20
++         vpermb %ymm18, %ymm21, %ymm21
++         vpermb %ymm19, %ymm16, %ymm16
++         vpermb %ymm19, %ymm17, %ymm17
++         vptestmb %ymm20, %ymm16, %k2 {%k1}
++         vptestmb %ymm21, %ymm17, %k3 {%k1}
++         kortestd %k3, %k2
++         jz 1f
++         kmovd %k3, ${0:k}
++         tzcntl ${0:k}, ${0:k}
++         addq $5, $0
++         kmovd %k2, ${1:k}
++         tzcntl ${1:k}, ${1:k}
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits)
++            : "r"(base), "r"(bitmap), "r"(0x8040201008040201_u64), "r"(second), "r"(n)
++            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21",
++              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "k1", "k2", "k3", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
++  end
++
++  # :nodoc: The same for 64 to 128 bytes, as two blocks of 64. They need no mask. The table is
++  # there twice, as in `find_in_bitmap`.
++  @[AlwaysInline]
++  def self.two_block_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
++    base = input.to_unsafe
++    second = input.size.to_i64 &- 64
++    at = -1_i64
++    bits = 0_u64
++    asm("vbroadcasti64x4 ($3), %zmm18
++         vpbroadcastq $4, %zmm19
++         vmovdqu64 ($2), %zmm16
++         vmovdqu64 ($2,$5), %zmm17
++         vpsrlw $$3, %zmm16, %zmm20
++         vpsrlw $$3, %zmm17, %zmm21
++         vpermb %zmm18, %zmm20, %zmm20
++         vpermb %zmm18, %zmm21, %zmm21
++         vpermb %zmm19, %zmm16, %zmm16
++         vpermb %zmm19, %zmm17, %zmm17
++         movq $$-1, $0
++         vptestmb %zmm20, %zmm16, %k1
++         vptestmb %zmm21, %zmm17, %k2
++         kortestq %k2, %k1
++         jz 1f
++         kmovq %k2, $0
++         tzcntq $0, $0
++         addq $5, $0
++         kmovq %k1, $1
++         tzcntq $1, $1
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits)
++            : "r"(base), "r"(bitmap), "r"(0x8040201008040201_u64), "r"(second)
++            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21",
++              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "k1", "k2", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
++  end
++
+   # As `find_byte`, testing each byte's top bit.
+   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
+   def self.first_non_ascii(input : Bytes) : Int32?
+--- a/src/SIMD/byte/set.cr	2026-12-27 03:17:58
++++ b/src/SIMD/byte/set.cr	2026-12-27 04:02:18
+@@ -23,30 +23,46 @@
+     # high four.
+     @tables = StaticArray(UInt8, 32).new(0_u8)
+ 
+-    # :nodoc: The bytes from which `Auto` searches with AVX-512's `vpermb`. From 64 to
+-    # 127 it takes 0.82 to 0.92 of the time of the AVX2 tables on Zen 4 and Granite Rapids.
++    # :nodoc: The bytes from which `Auto` searches with AVX-512's `vpermb` for a list of
++    # needles. A prepared set uses it from one byte.
+     AVX512_MIN = 64
+ 
++    # :nodoc: The bytes from which `find_byte` is faster than `vpermb` for a set of one. At
++    # 256 bytes it takes 1.3 times as long, and at 1,024 bytes 0.8 on Intel's CPUs.
++    AVX512_FIND_BYTE_MIN = 512
++
+     # The bytes from which SVE2's `MATCH`, which holds 16 members, is faster than
+     # the tables. From 128 to 159 it takes 0.78 to 0.92 of their time on Neoverse N2
+     # and 0.63 to 0.74 on V3. At 127 bytes N2 is 3 to 10% faster with the tables.
+     private SVE2_MIN = 128
+ 
++    # :nodoc: Whether a byte is in the set exactly when its two table entries
++    # share a bit, so that a match needs no check against the bitmap.
++    getter? exact = false
++
+     # :nodoc: The longest input that `Auto` searches with the tables alone, or 0 if
+-    # they are not exact.
++    # they are not exact or AVX-512 is faster at every length.
+     getter exact_limit = 0
+ 
+-    # :nodoc: `Auto` uses AVX-512 for an input longer than this.
++    # :nodoc: `Auto` calls the AVX-512 search for an input longer than this.
+     getter avx512_over = Int32::MAX
+ 
++    # :nodoc: The longest input that `Auto` searches with AVX-512 in the caller, or 0.
++    getter avx512_short_max = 0
++
+     # A set of the distinct bytes of `bytes`.
+     def initialize(bytes : Bytes)
+       @size = Byte::Set.build_bitmap(bytes, pointerof(@bitmap).as(UInt64*), pointerof(@uniq).as(UInt8*))
+       return if @size == 0 || @size == 256
+       # SVE2's `MATCH` reads all 16 entries, so the last member fills the rest.
+       (@size...16).each { |i| uniq_ptr[i] = uniq_ptr[@size - 1] }
+-      @avx512_over = AVX512_MIN - 1 if @size > 2 && CPU.avx512_sets?
++      if CPU.avx512_sets?
++        @avx512_short_max = 128
++        # A set of one goes on to `find_byte` at `AVX512_FIND_BYTE_MIN`.
++        @avx512_over = 128 if @size > 1
++      end
+       if Byte::Set.build_exact_nibbles(bitmap_ptr, lo_ptr, hi_ptr)
++        @exact = true
+         @exact_limit = longest_table_search
+       else
+         Byte::Set.build_nibbles(@size, uniq_ptr, bytes, lo_ptr, hi_ptr)
+@@ -57,7 +73,7 @@
+     # known here. A search then compares its length with one value.
+     private def longest_table_search : Int32
+       {% if flag?(:x86_64) %}
+-        return @size <= 2 ? 128 : AVX512_MIN - 1 if CPU.avx512_sets?
++        return 0 if CPU.avx512_sets?
+         # `find_byte`, `find_any2` and `find_any3` compare with each member, which
+         # takes less per byte and more per call. On Zen 3 three members took 7.4 ns
+         # with the tables and 11.8 without at 160 bytes, and 25 either way at 1,024.
+@@ -106,12 +122,6 @@
+     # :nodoc:
+     def hi_ptr : Pointer(UInt8)
+       lo_ptr + 16
+-    end
+-
+-    # :nodoc: Whether a byte is in the set exactly when its two table entries
+-    # share a bit, so that a match needs no check against the bitmap.
+-    def exact? : Bool
+-      @exact_limit > 0
+     end
+ 
+     # :nodoc: Sets a bit in the zeroed 256-bit `bitmap` for each byte of
+--- a/src/SIMD/operations/byte-search.cr	2026-12-27 03:17:58
++++ b/src/SIMD/operations/byte-search.cr	2026-12-27 04:02:18
+@@ -610,6 +610,8 @@
+           return X86::AVX2.find_any_nibble_exact(haystack, set.lo_ptr, set.hi_ptr, set.bitmap_ptr)
+         elsif haystack.size > set.avx512_over
+           return X86::AVX512.find_in_bitmap(haystack, set.bitmap_ptr)
++        elsif haystack.size <= set.avx512_short_max
++          return X86::AVX512.short_find_in_bitmap(haystack, set.bitmap_ptr)
+         end
+       end
+     {% end %}
+@@ -632,7 +634,14 @@
+         return ARM::NEON.find_any_nibble_exact(haystack, set.lo_ptr, set.bitmap_ptr)
+       end
+     {% elsif flag?(:x86_64) %}
+-      # The searches above, while tracing.
++      # With AVX-512, a set of one in more than 128 bytes, and while tracing every set.
++      if backend.auto? && haystack.size > 0 && set.avx512_short_max > 0
++        return find_byte(haystack, set.uniq_ptr[0]) if set.size == 1 && haystack.size >= Byte::Set::AVX512_FIND_BYTE_MIN
++        CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, "avx512") if CPU.trace?
++        return X86::AVX512.short_find_in_bitmap(haystack, set.bitmap_ptr) if haystack.size <= set.avx512_short_max
++        return X86::AVX512.find_in_bitmap(haystack, set.bitmap_ptr)
++      end
++      # The searches above with AVX2, while tracing.
+       if CPU.trace? && backend.auto? && 0 < haystack.size <= set.exact_limit && CPU::FEATURES.avx2? && CPU.ssse3?
+         CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, haystack.size < 16 ? "ssse3" : "avx2")
+         return X86::AVX2.find_in_exact_tables_to_32(haystack, set.lo_ptr) if 16 <= haystack.size <= 32
+--- a/spec/byte-set_spec.cr	2026-12-27 03:17:58
++++ b/spec/byte-set_spec.cr	2026-12-27 04:02:18
+@@ -14,6 +14,26 @@
+   Bytes.new(count) { |i| all[i] }
+ end
+ 
++{% if flag?(:x86_64) %}
++  # Each holds 24 sums in registers during one search that is written into its caller, some of
++  # them in xmm16 to xmm31. spec/short-mismatch_spec.cr explains the method.
++  {% for search in {"half_block_find_in_bitmap", "two_block_find_in_bitmap"} %}
++    @[NoInline]
++    @[TargetFeature("+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl,+avx512vbmi")]
++    private def sums_around_{{search.id}}(input : Bytes, bitmap : Pointer(UInt64), values : Pointer(Float64), sums : Pointer(Float64))
++      sum0 = values[0]
++      {% for i in 1...24 %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
++      {% end %}
++      result = SIMD::X86::AVX512.{{search.id}}(input, bitmap)
++      total = 0.0
++      {% for i in 0...24 %} total = total * 0.5 + sum{{i}}
++        sums[{{i}}] = total
++      {% end %}
++      result
++    end
++  {% end %}
++{% end %}
++
+ describe SIMD::Byte::Set do
+   it "holds the distinct bytes of its input" do
+     set = SIMD::Byte::Set.new(Bytes[7, 200, 7, 0, 255, 200])
+@@ -118,8 +138,36 @@
+     end
+   end
+ 
+-  it "finds a needle at every position of inputs up to 160 bytes" do
+-    {5, 8, 9, 16, 17, 40}.each do |count|
++  {% if flag?(:x86_64) %}
++    it "keeps the caller's floating-point values when AVX-512 searches in the caller" do
++      next unless SIMD::CPU.avx512_sets?
++      values = Array.new(24) { |i| 1.5 + i * i }
++      sum = total = 0.0
++      totals = values.map { |value| sum = sum * 0.5 + value }.map { |value| total = total * 0.5 + value }
++      sums = Array.new(24, 0.0)
++      set = SIMD::Byte::Set.new("<>&")
++      {1, 20, 33, 64, 65, 128}.each do |n|
++        {nil, 0, n // 2, n - 1}.each do |at|
++          input = Bytes.new(n, 0x61_u8)
++          input[at] = 0x26_u8 if at
++          if n <= 64
++            sums.fill(0.0)
++            sums_around_half_block_find_in_bitmap(input, set.bitmap_ptr, values.to_unsafe, sums.to_unsafe).should eq(at)
++            sums.should eq(totals)
++          end
++          if n >= 64
++            sums.fill(0.0)
++            sums_around_two_block_find_in_bitmap(input, set.bitmap_ptr, values.to_unsafe, sums.to_unsafe).should eq(at)
++            sums.should eq(totals)
++          end
++        end
++      end
++    end
++  {% end %}
++
++  it "finds the first needle at every position of inputs up to 160 bytes" do
++    backends = [SIMD::Backend::Auto] + explicit_backends
++    {1, 2, 5, 8, 9, 16, 17, 40}.each do |count|
+       needles = needle_bytes(count, 99 + count)
+       set = SIMD::Byte::Set.new(needles)
+       filler = (0..255).map(&.to_u8).find! { |b| !set.includes?(b) }
+@@ -127,9 +175,10 @@
+         len.times do |pos|
+           haystack = Bytes.new(len, filler)
+           haystack[pos] = needles[pos % count]
+-          explicit_backends.each do |backend|
+-            SIMD.find_any_of(haystack, set, backend: backend).should eq(pos)
+-          end
++          backends.each { |backend| SIMD.find_any_of(haystack, set, backend: backend).should eq(pos) }
++          # The rest are needles as well, so both of two overlapping blocks have matches.
++          (haystack + pos).fill(needles[pos % count])
++          SIMD.find_any_of(haystack, set).should eq(pos)
+         end
+       end
+     end
+@@ -209,14 +258,23 @@
+         SIMD::CPU.capture_dispatch { SIMD.find_any_of(Bytes.new(len, 1_u8), set) }.map { |e| {e.op, e.n, e.ran} }
+       end
+       vbmi = SIMD::CPU.avx512_scans? && SIMD::CPU.features.avx512_vbmi?
+-      limits = vbmi ? {128, 128, 63, 63} : {256, 256, 512, nil}
++      if vbmi
++        # One search from the first byte, but for a set of one in long inputs.
++        {1, 15, 16, 63, 64, 65, 128, 129, 511, 512, 5000}.each do |len|
++          (1..4).each do |count|
++            op = count == 1 && len >= 512 ? "SIMD.find_byte" : "SIMD.find_any_of"
++            event.call(len, count).should eq([{op, len, "avx512"}])
++          end
++        end
++        next
++      end
++      limits = {256, 256, 512, nil}
+       # `find_byte` has its own AVX-512 limit, so it can use that without VBMI.
+       find_byte = SIMD::CPU.avx512_scans? && limits[0] + 1 >= SIMD::CPU::AVX512_SEARCH_MIN ? "avx512" : "avx2"
+       above = {
+         {"SIMD.find_byte", find_byte},
+         {"SIMD.find_any2", "avx2"},
+-        vbmi ? {"SIMD.find_any_of", "avx512"} : {"SIMD.find_any3", "avx2"},
+-        {"SIMD.find_any_of", "avx512"},
++        {"SIMD.find_any3", "avx2"},
+       }
+       4.times do |i|
+         event.call(15, i + 1).should eq([{"SIMD.find_any_of", 15, "ssse3"}])
+@@ -225,7 +283,7 @@
+         event.call(limit, i + 1).should eq([{"SIMD.find_any_of", limit, "avx2"}])
+         event.call(limit + 1, i + 1).should eq([{above[i][0], limit + 1, above[i][1]}])
+       end
+-      event.call(5000, 4).should eq([{"SIMD.find_any_of", 5000, vbmi ? "avx512" : "avx2"}])
++      event.call(5000, 4).should eq([{"SIMD.find_any_of", 5000, "avx2"}])
+     end
+   {% end %}
+ 
+--- a/spec/explicit-tier_spec.cr	2026-12-27 03:17:58
++++ b/spec/explicit-tier_spec.cr	2026-12-27 04:02:18
+@@ -1484,8 +1484,8 @@
+   match_nibble = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {4, 4})
+   # A prepared set whose tables are exact: from one byte, and before MATCH up to
+   # 127 bytes. On x86-64 `Auto` needs AVX2 and SSSE3 for them. SSSE3 then takes the inputs
+-  # under 16 bytes and AVX2 the rest.
+-  prepared = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {128, 128}).map do |rung|
++  # under 16 bytes and AVX2 the rest. With VBMI AVX-512 takes every length.
++  prepared = [sets.copy_with(auto_min: 1)] + byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {128, 128}).map do |rung|
+     case rung.suffix
+     when "neon"  then rung.copy_with(auto_min: 1)
+     when "ssse3" then SIMD::CPU.features.avx2? ? rung.copy_with(auto_min: 1) : rung
+--- a/spec/guard-pages_spec.cr	2026-12-27 03:17:58
++++ b/spec/guard-pages_spec.cr	2026-12-27 04:02:18
+@@ -98,6 +98,8 @@
+     exact = Bytes[0x09, 0x30, 0x41, 0x5F, 0x7A, 0xFE]
+     verified = Bytes.new(12) { |i| i == 11 ? 0xFE_u8 : (i &* 9 &+ 0x21).to_u8 }
+     four = Bytes[0x80, 0x81, 0x82, 0xFE]
++    # Only the last byte is a member of these.
++    prepared = {Bytes[0xFE], Bytes[0x80, 0xFE], four}.map { |needles| SIMD::Byte::Set.new(needles) }
+     Guard.with_both_guards do |p1, p2, p3, at_end|
+       (0..130).each do |n|
+         hay = Guard.slice_at(p1, n, at_end, UInt8)
+@@ -111,6 +113,7 @@
+           SIMD.find_any_of(hay, exact, backend: backend).should eq(SIMD.find_any_of(hay, exact, backend: SIMD::Backend::Scalar))
+           SIMD.find_any_of(hay, verified, backend: backend).should eq(SIMD.find_any_of(hay, verified, backend: SIMD::Backend::Scalar))
+           SIMD.find_any_of(hay, four, backend: backend).should eq(n > 0 ? n - 1 : nil)
++          prepared.each { |set| SIMD.find_any_of(hay, set, backend: backend).should eq(n > 0 ? n - 1 : nil) }
+           SIMD.find_any2(hay, 0x80_u8, 0xFE_u8, backend: backend).should eq(n > 0 ? n - 1 : nil)
+           SIMD.find_any3(hay, 0x80_u8, 0x81_u8, 0xFE_u8, backend: backend).should eq(n > 0 ? n - 1 : nil)
+           SIMD::Byte::Class.each do |byte_class|
