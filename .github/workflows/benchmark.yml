@@ -25,10 +25,14 @@ jobs:
       matrix:
         # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
         include:
-          - {os: ubuntu-24.04-arm, sample: 1}
-          - {os: ubuntu-24.04-arm, sample: 2}
-          - {os: ubuntu-24.04-arm, sample: 3}
-          - {os: ubuntu-24.04-arm, sample: 4}
+          - {os: ubuntu-latest, sample: 1}
+          - {os: ubuntu-latest, sample: 2}
+          - {os: ubuntu-latest, sample: 3}
+          - {os: ubuntu-latest, sample: 4}
+          - {os: ubuntu-latest, sample: 5}
+          - {os: ubuntu-latest, sample: 6}
+          - {os: ubuntu-latest, sample: 7}
+          - {os: ubuntu-latest, sample: 8}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -50,11 +54,11 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Comparisons under 16 bytes: two ways to use SVE on Arm, and today's code on x86-64.
+      # Comparisons of up to 16 and up to 32 bytes with one masked AVX-512 load.
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions=svc
+          trees="now=."; offsets="0 16 32 48"; versions="avx512a avx512b"
           if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"

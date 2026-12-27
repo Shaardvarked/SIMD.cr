@@ -125,7 +125,7 @@ describe "String zero-copy byte-scanner overloads" do
   end
 
   if ENV["SIMD_SKIP_COMPILE_PROBES"]?.to_s.empty?
-    it "documents raw UTF-8 byte semantics on all 18 String overloads across 15 SIMD methods" do
+    it "documents raw UTF-8 byte semantics on all 20 String overloads across 15 SIMD methods" do
       repo_root = File.expand_path("..", __DIR__)
       out_io = IO::Memory.new
       err_io = IO::Memory.new
@@ -139,7 +139,7 @@ describe "String zero-copy byte-scanner overloads" do
         (m["args"]?.try(&.as_a) || [] of JSON::Any).any? { |a| a["restriction"]?.try(&.as_s?) == "String" }
       end
 
-      string_overloads.size.should eq(18)
+      string_overloads.size.should eq(20)
 
       expected_methods = Set{
         "find_byte",

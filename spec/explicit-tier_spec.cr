@@ -65,7 +65,8 @@ module Test::Tier::Explicit
   # evaluated live. `w` is its vector block in elements, for the progress
   # check. `auto_min`/`auto_max` bound the lengths at which Auto takes it (nil:
   # unbounded on that side). `explicit_min` is a floor kept for explicit
-  # requests (no operation row sets one). An `auto_only` rung is an Auto
+  # requests (no operation row sets one), and `explicit_max` the longest input
+  # that a kernel for short inputs takes from one. An `auto_only` rung is an Auto
   # detour to a lower tier or to Scalar, which explicit requests skip. An
   # `explicit_only` rung is one Auto never takes, because it measured no
   # faster than the rung below it (D12's SVE rungs). `step_down` names the
@@ -73,7 +74,7 @@ module Test::Tier::Explicit
   # then applies its own window (gemv's AVX-VNNI rung steps down to AVX2).
   record Rung, suffix : String, tier : Int32, predicate : Proc(Bool), w : Int32,
     auto_min : Int32? = nil, auto_max : Int32? = nil, explicit_min : Int32? = nil, auto_only : Bool = false,
-    explicit_only : Bool = false, step_down : String? = nil do
+    explicit_only : Bool = false, step_down : String? = nil, explicit_max : Int32? = nil do
     def auto_window?(n : Int32) : Bool
       return false if explicit_only
       if min = auto_min
@@ -89,6 +90,9 @@ module Test::Tier::Explicit
       return false if auto_only
       if min = explicit_min
         return false if n < min
+      end
+      if max = explicit_max
+        return false if n > max
       end
       true
     end
@@ -1450,6 +1454,10 @@ private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
   bytes = byte_search_rungs(16)
   scans = byte_search_rungs(16, avx512: SIMD::AVX512_SCAN_MIN)
   first_mismatch = byte_search_rungs(16, avx512: SIMD::CPU::AVX512_SEARCH_MIN)
+  {% if flag?(:aarch64) && flag?(:linux) %}
+    # SVE compares up to 16 bytes under a predicate. NEON takes everything longer.
+    first_mismatch.unshift(Test::Tier::Explicit::Rung.new("sve", 2, -> { SIMD::CPU.sve? }, 16, auto_min: 0, auto_max: 16, explicit_max: 16))
+  {% end %}
   # NEON's and SSE2's kernels also cover inputs under 16 bytes.
   find_byte = byte_search_rungs({{ flag?(:aarch64) ? 1 : 16 }}, avx512: SIMD::CPU::AVX512_SEARCH_MIN).map do |rung|
     rung.suffix == "sse2" ? rung.copy_with(auto_min: 1) : rung

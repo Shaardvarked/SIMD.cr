@@ -31,6 +31,40 @@
 # Registers: z0-z4 and p0-p2, caller-saved for a function without SVE
 # arguments (the low 64 bits of v8-v15 are never touched).
 module SIMD::ARM::SVE
+  # :nodoc: The comparisons of up to 16 bytes, for a caller built without SVE. A predicated
+  # load reads the bytes of the slice only, so one sequence does every length.
+  @[AlwaysInline]
+  def self.short_first_mismatch(left : Bytes, right : Bytes) : Int32?
+    return nil if short_equal_bytes?(left, right)
+    a, b, n = left.to_unsafe, right.to_unsafe, left.size
+    at = 0_i64
+    asm(".arch_extension sve
+         whilelo p0.b, wzr, ${3:w}
+         ld1b {z0.b}, p0/z, [$1]
+         ld1b {z1.b}, p0/z, [$2]
+         cmpne p1.b, p0/z, z0.b, z1.b
+         brkb p1.b, p0/z, p1.b
+         cntp $0, p0, p1.b"
+            : "=r"(at) : "r"(a), "r"(b), "r"(n)
+            : "z0", "z1", "p0", "p1", "cc", "memory" : "volatile")
+    at.to_i32!
+  end
+
+  # :nodoc:
+  @[AlwaysInline]
+  def self.short_equal_bytes?(left : Bytes, right : Bytes) : Bool
+    a, b, n = left.to_unsafe, right.to_unsafe, left.size
+    equal = 0_u32
+    asm(".arch_extension sve
+         whilelo p0.b, wzr, ${3:w}
+         ld1b {z0.b}, p0/z, [$1]
+         ld1b {z1.b}, p0/z, [$2]
+         cmpne p0.b, p0/z, z0.b, z1.b"
+            : "={@cceq}"(equal) : "r"(a), "r"(b), "r"(n)
+            : "z0", "z1", "p0", "memory" : "volatile")
+    equal != 0
+  end
+
   # `needles` (1 to 16 bytes, read up to `count`) as the two words
   # `find_any_match` takes: bytes 0-7 and 8-15 of the table, the last needle
   # repeated past `count`.
