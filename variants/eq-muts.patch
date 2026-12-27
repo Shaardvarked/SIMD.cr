@@ -1,0 +1,178 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 00:40:55
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 00:48:54
+@@ -72,9 +72,31 @@
+        1:"
+             : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n), "r"(second)
+             : "xmm16", "xmm17", "ymm16", "ymm17", "zmm16", "zmm17", "k1", "k2", "k3", "cc", "memory" : "volatile")
+-    at < 0 ? nil : at.to_i32!
++    # With the hint LLVM keeps a branch here. It would select each half of the result.
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
+   end
+ 
++  # :nodoc: The same without the position, so that nothing depends on the content either.
++  @[AlwaysInline]
++  def self.two_block_equal_bytes?(left : Bytes, right : Bytes) : Bool
++    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
++    second = ::Math.max(n &- 64, 0_i64)
++    mask = 0_u64
++    equal = 0_u32
++    asm("movq $$-1, $0
++         bzhiq $4, $0, $0
++         kmovq $0, %k1
++         vmovdqu8 ($2), %zmm16 {%k1} {z}
++         vmovdqu8 ($2,$5), %zmm17 {%k1} {z}
++         vpcmpneqb ($3), %zmm16, %k2 {%k1}
++         vpcmpneqb ($3,$5), %zmm17, %k3 {%k1}
++         kortestq %k3, %k2"
++            : "=&r"(mask), "={@ccz}"(equal) : "r"(a), "r"(b), "r"(n), "r"(second)
++            : "xmm16", "xmm17", "ymm16", "ymm17", "zmm16", "zmm17", "k1", "k2", "k3", "memory" : "volatile")
++    equal != 0
++  end
++
+   # :nodoc: 128 to 256 bytes as two blocks from the start and two up to the end. A function
+   # of its own, so that `Auto` jumps to it and to `wide_first_mismatch`. With one of them
+   # inline it called the other and returned, and Zen 5 took 23 to 34% longer for some rows.
+@@ -223,7 +245,7 @@
+          vpcmpneqb ($3), %xmm16, %k1 {%k1}
+          kortestd %k1, %k1"
+             : "=&r"(mask), "={@ccz}"(equal) : "r"(a), "r"(b), "r"(n)
+-            : "xmm16", "k1", "memory" : "volatile")
++            : "k1", "memory" : "volatile")
+     equal != 0
+   end
+ 
+--- a/src/SIMD/operations/byte-search.cr	2026-12-27 00:40:55
++++ b/src/SIMD/operations/byte-search.cr	2026-12-27 00:48:54
+@@ -286,7 +286,7 @@
+             return X86::SSE2.short_equal_bytes?(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
+           end
+           if left.size <= 128
+-            return X86::AVX512.two_block_first_mismatch(left, right).nil? if CPU.direct_comparison > 1
++            return X86::AVX512.two_block_equal_bytes?(left, right) if CPU.direct_comparison > 1
+             return X86::AVX2.medium_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+           else
+             return X86::AVX2.long_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+--- a/spec/short-mismatch_spec.cr	2026-12-27 00:40:55
++++ b/spec/short-mismatch_spec.cr	2026-12-27 00:48:54
+@@ -1,46 +1,49 @@
+ require "./spec-helper"
+ 
+ {% if flag?(:aarch64) && flag?(:linux) %}
+-  # Holds twelve sums in registers during both comparisons, in a method built without SVE.
+-  # It calls the kernels themselves, because a call to the dispatcher in here would make
+-  # LLVM keep the sums in memory, and a missing clobber would go unnoticed.
+-  @[NoInline]
+-  private def products_around_comparison(left : Bytes, right : Bytes, values : Pointer(Float64), products : Pointer(Float64)) : {Bool, Int32?}
+-    {% begin %}
++  # Each holds twelve sums in registers during one comparison, in a method built without SVE.
++  # They call the kernels themselves, because a call to the dispatcher in here would make
++  # LLVM keep the sums in memory, and a missing clobber would go unnoticed. So would one
++  # beside another comparison, as LLVM keeps the sums out of the registers that either lists.
++  {% for name, comparison in {equal: "short_equal_bytes?", first: "short_first_mismatch"} %}
++    @[NoInline]
++    private def products_around_{{name.id}}(left : Bytes, right : Bytes, values : Pointer(Float64), products : Pointer(Float64))
+       {% for i in 0...12 %} sum{{i}} = values[{{i}}] + values[{{i + 1}}]
+       {% end %}
+-      equal = SIMD::ARM::SVE.short_equal_bytes?(left, right)
+-      at = SIMD::ARM::SVE.short_first_mismatch(left, right)
++      result = SIMD::ARM::SVE.{{comparison.id}}(left, right)
+       {% for i in 0...12 %} products[{{i}}] = sum{{i}} * sum{{(i + 1) % 12}}
+       {% end %}
+-      {equal, at}
+-    {% end %}
+-  end
++      result
++    end
++  {% end %}
+ {% elsif flag?(:x86_64) %}
+   # The same for x86-64. Each sum is made from the one before it, so that LLVM cannot put
+   # several into one register. Twelve fit into the registers of SSE2 with room for the
+-  # comparison. Of 24 in a method built with AVX-512 some are in xmm16 to xmm31.
++  # comparison. Of 24 in a method built with AVX-512 some are in xmm16 to xmm31. Each method
++  # has one comparison, as LLVM keeps the sums out of the registers that any of them lists.
+   {% avx512 = "+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl" %}
+   {% for name, traits in {
+-                           sse2:          {12, "+sse2", "SSE2.short_equal_bytes?(left, right)", "SSE2.short_first_mismatch"},
+-                           avx512:        {24, avx512, "AVX512.short_equal_bytes?(left, right)", "AVX512.short_first_mismatch"},
+-                           avx512_to_128: {24, avx512, "AVX512.two_block_first_mismatch(left, right).nil?", "AVX512.two_block_first_mismatch"},
+-                           avx512_to_256: {24, avx512, "AVX512.four_block_first_mismatch(left, right).nil?", "AVX512.four_block_first_mismatch"},
+-                           avx512_to_512: {24, avx512, "AVX512.wide_first_mismatch(left, right).nil?", "AVX512.wide_first_mismatch"},
++                           sse2_equal:          {12, "+sse2", "SSE2.short_equal_bytes?"},
++                           sse2_first:          {12, "+sse2", "SSE2.short_first_mismatch"},
++                           avx512_equal:        {24, avx512, "AVX512.short_equal_bytes?"},
++                           avx512_first:        {24, avx512, "AVX512.short_first_mismatch"},
++                           avx512_to_128_equal: {24, avx512, "AVX512.two_block_equal_bytes?"},
++                           avx512_to_128_first: {24, avx512, "AVX512.two_block_first_mismatch"},
++                           avx512_to_256_first: {24, avx512, "AVX512.four_block_first_mismatch"},
++                           avx512_to_512_first: {24, avx512, "AVX512.wide_first_mismatch"},
+                          } %}
+     @[NoInline]
+     @[TargetFeature({{traits[1]}})]
+-    private def sums_around_{{name.id}}(left : Bytes, right : Bytes, values : Pointer(Float64), sums : Pointer(Float64)) : {Bool, Int32?}
++    private def sums_around_{{name.id}}(left : Bytes, right : Bytes, values : Pointer(Float64), sums : Pointer(Float64))
+       sum0 = values[0]
+       {% for i in 1...traits[0] %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
+       {% end %}
+-      equal = SIMD::X86::{{traits[2].id}}
+-      at = SIMD::X86::{{traits[3].id}}(left, right)
++      result = SIMD::X86::{{traits[2].id}}(left, right)
+       total = 0.0
+       {% for i in 0...traits[0] %} total = total * 0.5 + sum{{i}}
+         sums[{{i}}] = total
+       {% end %}
+-      {equal, at}
++      result
+     end
+   {% end %}
+ {% end %}
+@@ -62,8 +65,11 @@
+         right = left.dup
+         right[at] ^= 0x10_u8 if at
+         products.fill(0.0)
+-        products_around_comparison(left, right, values.to_unsafe, products.to_unsafe).should eq({at.nil?, at})
++        products_around_equal(left, right, values.to_unsafe, products.to_unsafe).should eq(at.nil?)
+         products.should eq(expected)
++        products.fill(0.0)
++        products_around_first(left, right, values.to_unsafe, products.to_unsafe).should eq(at)
++        products.should eq(expected)
+       end
+     end
+   {% end %}
+@@ -80,16 +86,27 @@
+         [nil, 0, 7, n - 1].each do |at|
+           right = left.dup
+           right[at] ^= 0x10_u8 if at
+-          sums.fill(0.0)
+-          got = case n
+-                when ..15  then sums_around_avx512(left, right, values.to_unsafe, sums.to_unsafe)
+-                when ..32  then sums_around_sse2(left, right, values.to_unsafe, sums.to_unsafe)
+-                when ..128 then sums_around_avx512_to_128(left, right, values.to_unsafe, sums.to_unsafe)
+-                when ..256 then sums_around_avx512_to_256(left, right, values.to_unsafe, sums.to_unsafe)
+-                else            sums_around_avx512_to_512(left, right, values.to_unsafe, sums.to_unsafe)
+-                end
+-          got.should eq({at.nil?, at})
+           count = (16..32).includes?(n) ? 12 : 24
++          # Over 128 bytes equality uses the comparison that finds the position.
++          if n <= 128
++            sums.fill(0.0)
++            equal = case n
++                    when ..15 then sums_around_avx512_equal(left, right, values.to_unsafe, sums.to_unsafe)
++                    when ..32 then sums_around_sse2_equal(left, right, values.to_unsafe, sums.to_unsafe)
++                    else           sums_around_avx512_to_128_equal(left, right, values.to_unsafe, sums.to_unsafe)
++                    end
++            equal.should eq(at.nil?)
++            sums.first(count).should eq(totals.first(count))
++          end
++          sums.fill(0.0)
++          first = case n
++                  when ..15  then sums_around_avx512_first(left, right, values.to_unsafe, sums.to_unsafe)
++                  when ..32  then sums_around_sse2_first(left, right, values.to_unsafe, sums.to_unsafe)
++                  when ..128 then sums_around_avx512_to_128_first(left, right, values.to_unsafe, sums.to_unsafe)
++                  when ..256 then sums_around_avx512_to_256_first(left, right, values.to_unsafe, sums.to_unsafe)
++                  else            sums_around_avx512_to_512_first(left, right, values.to_unsafe, sums.to_unsafe)
++                  end
++          first.should eq(at)
+           sums.first(count).should eq(totals.first(count))
+         end
+       end
