@@ -23,8 +23,8 @@ module SIMD
     # high four.
     @tables = StaticArray(UInt8, 32).new(0_u8)
 
-    # :nodoc: The bytes from which `Auto` searches with AVX-512's `vpermb`. From 64 to
-    # 127 it takes 0.82 to 0.92 of the time of the AVX2 tables on Zen 4 and Granite Rapids.
+    # :nodoc: The bytes from which `Auto` searches with AVX-512's `vpermb` for a list of
+    # needles. A prepared set uses it from one byte.
     AVX512_MIN = 64
 
     # The bytes from which SVE2's `MATCH`, which holds 16 members, is faster than
@@ -32,12 +32,22 @@ module SIMD
     # and 0.63 to 0.74 on V3. At 127 bytes N2 is 3 to 10% faster with the tables.
     private SVE2_MIN = 128
 
+    # :nodoc: Whether a byte is in the set exactly when its two table entries
+    # share a bit, so that a match needs no check against the bitmap.
+    getter? exact = false
+
     # :nodoc: The longest input that `Auto` searches with the tables alone, or 0 if
-    # they are not exact.
+    # they are not exact or AVX-512 is faster at every length.
     getter exact_limit = 0
 
-    # :nodoc: `Auto` uses AVX-512 for an input longer than this.
+    # :nodoc: `Auto` calls the AVX-512 search for an input longer than this.
     getter avx512_over = Int32::MAX
+
+    # :nodoc: On x86-64 `Auto` searches an input longer than this for one byte, the only member.
+    getter find_byte_over = Int32::MAX
+
+    # :nodoc: The longest input that `Auto` searches with AVX-512 in the caller, or 0.
+    getter avx512_short_max = 0
 
     # A set of the distinct bytes of `bytes`.
     def initialize(bytes : Bytes)
@@ -45,8 +55,13 @@ module SIMD
       return if @size == 0 || @size == 256
       # SVE2's `MATCH` reads all 16 entries, so the last member fills the rest.
       (@size...16).each { |i| uniq_ptr[i] = uniq_ptr[@size - 1] }
-      @avx512_over = AVX512_MIN - 1 if @size > 2 && CPU.avx512_sets?
+      if CPU.avx512_sets?
+        @avx512_short_max = 128
+        @avx512_over = 128 if @size > 1
+      end
+      @find_byte_over = CPU.avx512_sets? ? 128 : 256 if @size == 1
       if Byte::Set.build_exact_nibbles(bitmap_ptr, lo_ptr, hi_ptr)
+        @exact = true
         @exact_limit = longest_table_search
       else
         Byte::Set.build_nibbles(@size, uniq_ptr, bytes, lo_ptr, hi_ptr)
@@ -57,7 +72,7 @@ module SIMD
     # known here. A search then compares its length with one value.
     private def longest_table_search : Int32
       {% if flag?(:x86_64) %}
-        return @size <= 2 ? 128 : AVX512_MIN - 1 if CPU.avx512_sets?
+        return 0 if CPU.avx512_sets?
         # `find_byte`, `find_any2` and `find_any3` compare with each member, which
         # takes less per byte and more per call. On Zen 3 three members took 7.4 ns
         # with the tables and 11.8 without at 160 bytes, and 25 either way at 1,024.
@@ -106,12 +121,6 @@ module SIMD
     # :nodoc:
     def hi_ptr : Pointer(UInt8)
       lo_ptr + 16
-    end
-
-    # :nodoc: Whether a byte is in the set exactly when its two table entries
-    # share a bit, so that a match needs no check against the bitmap.
-    def exact? : Bool
-      @exact_limit > 0
     end
 
     # :nodoc: Sets a bit in the zeroed 256-bit `bitmap` for each byte of

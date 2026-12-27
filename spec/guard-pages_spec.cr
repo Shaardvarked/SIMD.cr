@@ -98,6 +98,8 @@ describe "guard-page boundary safety across lengths 0..130" do
     exact = Bytes[0x09, 0x30, 0x41, 0x5F, 0x7A, 0xFE]
     verified = Bytes.new(12) { |i| i == 11 ? 0xFE_u8 : (i &* 9 &+ 0x21).to_u8 }
     four = Bytes[0x80, 0x81, 0x82, 0xFE]
+    # Only the last byte is a member of these.
+    prepared = {Bytes[0xFE], Bytes[0x80, 0xFE], four}.map { |needles| SIMD::Byte::Set.new(needles) }
     Guard.with_both_guards do |p1, p2, p3, at_end|
       (0..130).each do |n|
         hay = Guard.slice_at(p1, n, at_end, UInt8)
@@ -111,6 +113,7 @@ describe "guard-page boundary safety across lengths 0..130" do
           SIMD.find_any_of(hay, exact, backend: backend).should eq(SIMD.find_any_of(hay, exact, backend: SIMD::Backend::Scalar))
           SIMD.find_any_of(hay, verified, backend: backend).should eq(SIMD.find_any_of(hay, verified, backend: SIMD::Backend::Scalar))
           SIMD.find_any_of(hay, four, backend: backend).should eq(n > 0 ? n - 1 : nil)
+          prepared.each { |set| SIMD.find_any_of(hay, set, backend: backend).should eq(n > 0 ? n - 1 : nil) }
           SIMD.find_any2(hay, 0x80_u8, 0xFE_u8, backend: backend).should eq(n > 0 ? n - 1 : nil)
           SIMD.find_any3(hay, 0x80_u8, 0x81_u8, 0xFE_u8, backend: backend).should eq(n > 0 ? n - 1 : nil)
           SIMD::Byte::Class.each do |byte_class|

@@ -579,6 +579,94 @@ module SIMD::X86::AVX512
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
   end
 
+  # :nodoc: `find_in_bitmap` for 1 to 128 bytes, for a caller built without AVX-512.
+  @[AlwaysInline]
+  def self.short_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+    input.size <= 64 ? half_block_find_in_bitmap(input, bitmap) : two_block_find_in_bitmap(input, bitmap)
+  end
+
+  # :nodoc: `find_in_bitmap` for 1 to 64 bytes, for a caller built without AVX-512: a block of
+  # 32 from the start and one up to the end, with one mask for both. The bitmap fits one
+  # register, and an index has the five bits it needs, so nothing is there twice. No branch
+  # depends on the length, and 32-byte blocks do not wait for the 512-bit units. The position
+  # is found as in `two_block_first_mismatch`.
+  @[AlwaysInline]
+  def self.half_block_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+    base = input.to_unsafe
+    n = input.size.to_i64
+    second = ::Math.max(n &- 32, 0_i64)
+    at = -1_i64
+    bits = 0_u64
+    asm("vmovdqu64 ($3), %ymm18
+         vpbroadcastq $4, %ymm19
+         movq $$-1, $0
+         bzhil ${6:k}, ${0:k}, ${1:k}
+         kmovd ${1:k}, %k1
+         vmovdqu8 ($2), %ymm16 {%k1} {z}
+         vmovdqu8 ($2,$5), %ymm17 {%k1} {z}
+         vpsrlw $$3, %ymm16, %ymm20
+         vpsrlw $$3, %ymm17, %ymm21
+         vpermb %ymm18, %ymm20, %ymm20
+         vpermb %ymm18, %ymm21, %ymm21
+         vpermb %ymm19, %ymm16, %ymm16
+         vpermb %ymm19, %ymm17, %ymm17
+         vptestmb %ymm20, %ymm16, %k2 {%k1}
+         vptestmb %ymm21, %ymm17, %k3 {%k1}
+         kortestd %k3, %k2
+         jz 1f
+         kmovd %k3, ${0:k}
+         tzcntl ${0:k}, ${0:k}
+         addq $5, $0
+         kmovd %k2, ${1:k}
+         tzcntl ${1:k}, ${1:k}
+         cmovncq $1, $0
+       1:"
+            : "=&r"(at), "=&r"(bits)
+            : "r"(base), "r"(bitmap), "r"(0x8040201008040201_u64), "r"(second), "r"(n)
+            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21",
+              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "k1", "k2", "k3", "cc", "memory" : "volatile")
+    return nil if LLVM.expect_i1(at < 0, true)
+    at.to_i32!
+  end
+
+  # :nodoc: The same for 64 to 128 bytes, as two blocks of 64. They need no mask. The table is
+  # there twice, as in `find_in_bitmap`.
+  @[AlwaysInline]
+  def self.two_block_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+    base = input.to_unsafe
+    second = input.size.to_i64 &- 64
+    at = -1_i64
+    bits = 0_u64
+    asm("vbroadcasti64x4 ($3), %zmm18
+         vpbroadcastq $4, %zmm19
+         vmovdqu64 ($2), %zmm16
+         vmovdqu64 ($2,$5), %zmm17
+         vpsrlw $$3, %zmm16, %zmm20
+         vpsrlw $$3, %zmm17, %zmm21
+         vpermb %zmm18, %zmm20, %zmm20
+         vpermb %zmm18, %zmm21, %zmm21
+         vpermb %zmm19, %zmm16, %zmm16
+         vpermb %zmm19, %zmm17, %zmm17
+         movq $$-1, $0
+         vptestmb %zmm20, %zmm16, %k1
+         vptestmb %zmm21, %zmm17, %k2
+         kortestq %k2, %k1
+         jz 1f
+         kmovq %k2, $0
+         tzcntq $0, $0
+         addq $5, $0
+         kmovq %k1, $1
+         tzcntq $1, $1
+         cmovncq $1, $0
+       1:"
+            : "=&r"(at), "=&r"(bits)
+            : "r"(base), "r"(bitmap), "r"(0x8040201008040201_u64), "r"(second)
+            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21",
+              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "k1", "k2", "cc", "memory" : "volatile")
+    return nil if LLVM.expect_i1(at < 0, true)
+    at.to_i32!
+  end
+
   # As `find_byte`, testing each byte's top bit.
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
   def self.first_non_ascii(input : Bytes) : Int32?

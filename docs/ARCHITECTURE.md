@@ -139,7 +139,7 @@ size rules and runs the best kernel at or below its tier. `Auto` follows this or
 | AVX-512 | `find_byte` | 256 bytes (`CPU::AVX512_SEARCH_MIN`) |
 | AVX-512 | `first_mismatch`, `equal_bytes?` | 0 bytes, up to 15, and again 33 bytes (`CPU::AVX512_COMPARE_MIN`). SSE2 takes 16 to 32 on every CPU. |
 | AVX-512 | Other byte scans | 512 bytes (`AVX512_SCAN_MIN`) |
-| AVX-512 VBMI | `find_any_of` | 64 bytes (`Byte::Set::AVX512_MIN`) |
+| AVX-512 VBMI | `find_any_of` | 64 bytes (`Byte::Set::AVX512_MIN`), and 1 byte with a prepared set. A set of one runs `find_byte` over 128 bytes. |
 | AVX-512 | Elementwise operations | 256 bytes (`ELEMENTWISE_AVX512_MIN`), on CPUs that also have AVX-VNNI or AVX512-FP16 |
 | DotProd, I8MM | 8-bit dot products | 32 bytes (`NEON_DOT_EXT_MIN`) |
 | DotProd, I8MM | `gemv_u8_i8_i32` | 24 columns (`NEON_GEMV_EXT_MIN`) |
@@ -161,7 +161,7 @@ To see the choice for a call, run the program with `SIMD_TRACE_DISPATCH=1`.
 value also stands for the CPU's features and for tracing being off: `CPU.untraced_neon?`,
 `CPU.direct_comparison`, `CPU.direct_sve_under`, `CPU.direct_avx2_max`, `CPU.direct_avx512_over`, the
 same two for comparisons (`CPU.direct_avx2_comparison_max`, `CPU.direct_avx512_comparison_over`) and
-`Byte::Set#exact_limit`. Every other call goes
+`Byte::Set#exact_limit`, `#avx512_over`, `#avx512_short_max` and `#find_byte_over`. Every other call goes
 through the dispatcher. Both must choose the same kernel, and the specs can check only the
 dispatcher's choice, because tracing turns the first test off.
 

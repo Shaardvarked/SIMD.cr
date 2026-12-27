@@ -242,7 +242,7 @@ On 26 December 2026 the same comparison ran on GitHub's servers, and SIMD.cr was
 many cases. The changes below followed, and the comparison ran over twenty more times the same day. Which CPUs a
 run gets is up to GitHub, so some have no time from before. "After" is from the last runs that had the CPU.
 On Zen 3, Zen 4, Emerald Rapids and Granite Rapids it is the mean over four positions of the code in memory.
-Emerald Rapids was not timed again after set searches started AVX-512 at 64 bytes. A range is from several
+For Emerald Rapids they are from before set searches started AVX-512 at 64 bytes. A range is from several
 machines or runs. The counts leave out the text that is new to the CPU, which came later, and the changes
 that followed it.
 
@@ -305,8 +305,8 @@ faster again, as described below.
   behind with AVX-512.
 - **Sets in the 8 KiB text** on Zen 3, by up to 1.9 ns per match. In text that is new to the CPU sets of three
   or more are level with the C or up to 18% ahead on x86-64, and 2 to 35% ahead on Neoverse.
-- **Sets** of three or more at 65 and 128 bytes on Emerald Rapids, by 0.3 to 0.8 ns. At 64 bytes sets of one are 0.4
-  to 0.6 behind on Intel and Zen 4, and larger sets are level with the C or ahead.
+- **Sets of two in text that is new to the CPU**, by 7 to 11% on Granite Rapids and Emerald Rapids. They were 32 to 36%
+  behind before prepared sets of two used AVX-512 over 128 bytes.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
   bytes and below on some CPUs. At 8 KiB SIMD.cr is ahead on Intel and Zen 5 and 5% behind on Zen 3.
 
@@ -321,8 +321,8 @@ Instructions per call:
 | x86-64, first difference, 32 bytes | 43 | 91 | 50 |
 | x86-64, `find_byte`, 15 bytes | 95 | 110 | 42 |
 | x86-64, `find_byte`, 32 bytes | 39 | 77 | 33 |
-| x86-64, set of 6, 15 bytes | 174 | 211 | 58 |
-| x86-64, set of 6, 32 bytes | 59 | 103 | 45 |
+| x86-64 without AVX-512, set of 6, 15 bytes | 174 | 211 | 58 |
+| x86-64 without AVX-512, set of 6, 32 bytes | 59 | 103 | 45 |
 | Neoverse, set of 6, 16 bytes | 34 | 157 | 32 |
 | Neoverse, set of 26, 15 bytes | 147 | 211 | 32 |
 
@@ -388,7 +388,20 @@ Each cause belongs to some CPUs only, and so does each change:
   comparing straight from memory took a third off `find_byte` on Zen 3.
 - **CPUs with AVX-512 VBMI: sets used AVX2.** The C looks bytes up with `vpermb`, and at 1 KiB took
   0.6 to 0.7 of the time. SIMD.cr now has that search. It first used it from 128 bytes and the C from 64,
-  which left sets 0.3 to 0.7 ns behind at 64 bytes. SIMD.cr now starts at 64 too.
+  which left sets 0.3 to 0.7 ns behind at 64 bytes. It then started at 64 too.
+- **CPUs with AVX-512 VBMI: short set searches branched on the length.** Under 64 bytes they still used AVX2. A prepared
+  set now uses `vpermb` from one byte, in the caller: up to 64 bytes two 32-byte loads that share one mask, and
+  up to 128 bytes two loads of 64. Within each of these ranges no branch depends on the length. With new lengths 1 to 31 bytes take 0.22
+  to 0.35 of the time, 16 to 96 bytes 0.66 to 0.77, and 64 to 127 bytes 0.31 to 0.41 for sets of one and two and 0.68 to
+  0.84 for larger ones. Inputs of one length take 0.60 to 0.91 from 48 to 128 bytes. Sets of two now use `vpermb`
+  over 128 bytes too, and take 0.57 to 0.92 up to 1,024 bytes. **The cost:** inputs of one length from 16 to 32 bytes take up to 18% longer
+  on Zen 4, 15% on Zen 5 and 11% on Emerald Rapids. The same few pieces of text of 1 to 31 bytes, searched again and again,
+  take up to 26% longer on Granite Rapids. Sets of two take 25 to 29% longer in 8 KiB on Zen 4. All of these are
+  still ahead of the C.
+- **A set of one took a long way to `find_byte`.** Its longer inputs went through the full dispatcher, which saves registers before it
+  tests anything. A function of jumps alone now sends them straight to the search that `find_byte` would choose. With AVX-512 a set
+  of one takes 0.86 to 0.93 of the time at 136 and 160 bytes, 0.75 to 0.78 at 256, where it was 0.3 to 0.7 ns behind the C
+  and is now ahead, and 0.74 to 0.93 from 300 to 1,024. On Zen 3 those from 300 to 1,024 take 0.86 to 0.88, and 0.96 when the lengths vary.
 - **AVX-512 started too late.** `find_byte` and `first_mismatch` used it from 512 bytes and now do from 256.
   Zen 4, which splits each 512-bit instruction in two, first kept 512, because an earlier timing had AVX-512
   up to 17% slower there. Timed again, comparisons at six lengths from 256 to 496 bytes took 0.73 to 0.99 of

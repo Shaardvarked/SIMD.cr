@@ -274,24 +274,24 @@ Routes for a nonempty haystack. In the `Auto` column, the first kernel that the 
 | 17–255 | As 5–16 without SVE2 | As 5–16 |
 | 256 | Returns `0` without a scan | The same |
 | Prepared set, on NEON | Instead of the rows above: under 16 bytes, a NEON bitmap lookup for any count. From 16 bytes, the nibble tables, up to the limits below. Otherwise the rows above. | The rows above |
-| Prepared set with exact tables, on x86-64 with AVX2 and SSSE3 | Instead of the rows above: the nibble tables from 1 byte, with SSSE3 under 16 bytes and AVX2 from 16, up to the limits below. Otherwise the rows above. | The rows above |
-| Prepared set of 3 or 4, with VBMI | From 64 bytes, AVX-512 | The rows above |
+| Prepared set with exact tables, on x86-64 with AVX2 and SSSE3, without AVX-512 VBMI | Instead of the rows above: the nibble tables from 1 byte, with SSSE3 under 16 bytes and AVX2 from 16, up to the limits below. Otherwise the rows above. | The rows above |
+| Prepared set, on x86-64 with AVX-512 VBMI | Instead of the rows above: AVX-512 at every length, but `find_byte` for a set of 1 over 128 bytes. | The rows above |
 
 The nibble tables are used up to these lengths, where another search becomes faster:
 
-| Needles | NEON | NEON with SVE2 | AVX2 | AVX2 with AVX-512 VBMI |
-| --- | --- | --- | --- | --- |
-| 1, 2 | 128 | 128 | 256 | 128 |
-| 3 | No limit | 127 | 512 | 63 |
-| 4 | No limit | 127 | No limit | 63 |
-| 5–16 | No limit | 127, or none if the tables are not exact | No limit | 63 |
-| 17–255 | No limit | No limit | No limit | 63 |
+| Needles | NEON | NEON with SVE2 | AVX2 |
+| --- | --- | --- | --- |
+| 1, 2 | 128 | 128 | 256 |
+| 3 | No limit | 127 | 512 |
+| 4 | No limit | 127 | No limit |
+| 5–16 | No limit | 127, or none if the tables are not exact | No limit |
+| 17–255 | No limit | No limit | No limit |
 
 A `Set` is immutable. It holds the distinct bytes as a 256-bit bitmap, plus two 16-byte nibble tables. The nibble kernels need no second check when the tables are exact: for a raw list of up to 8 distinct bytes, and for a `Set` whose bytes form at most 8 groups. A group is all the high halves that occur with the same low halves, so `A` to `Z` has two. Otherwise they check candidates against the bitmap. Scalar and AVX-512 use the bitmap, and SVE2 uses `MATCH` for 4–16 needles.
 
-Repeated needles can change the kernel and the trace, never the result. The raw list `"xx"` runs `find_any2`. `SIMD::Byte::Set.new("xx")` holds one byte, so it runs `find_byte`, or the nibble tables up to 128 or 256 bytes.
+Repeated needles can change the kernel and the trace, never the result. The raw list `"xx"` runs `find_any2`. `SIMD::Byte::Set.new("xx")` holds one byte, so it runs `find_byte`, or a search of its own up to 128 or 256 bytes, depending on the CPU.
 
-Searches with 1–3 needles trace as the method they use. The four-needle, nibble and bitmap kernels trace as `SIMD.find_any_of`.
+Searches with 1–3 needles trace as the method they use. A prepared set traces as `SIMD.find_any_of` unless it goes on to one of those. The four-needle, nibble and bitmap kernels trace as `SIMD.find_any_of`.
 
 With 5–255 distinct needles, explicit `AVX512` runs the AVX-512 search at every length if the CPU has VBMI and BMI2. Without them, it uses the AVX2 family, as explicit `AVX2` does. For haystacks of 16–31 bytes it delegates to SSSE3 when enabled and searches the scalar bitmap when masked. Shorter inputs use one SSSE3 vector from 4 bytes when the tables are exact, and the bitmap otherwise. The trace reports the outer `avx2` route in each case.
 
