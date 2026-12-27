@@ -19,6 +19,9 @@
 # matched. `find_byte` and `find_in_bitmap` start the loop at a 64-byte boundary
 # from 512 bytes, as elsewhere every load would cross a cache line.
 #
+# `find_byte` searches a whole input of 128 to 256 bytes as its first two blocks and its last
+# two, which overlap, so that no branch depends on the length (label 10). `Auto` holds the search
+# of 65 to 128 bytes itself (`two_block_find_byte`).
 # `find_byte` also tests its first eight blocks one by one from 512 bytes. Past them it
 # finds the position in a step without branches (label 7): `tzcnt` sets the carry flag for
 # a block without a match, and `cmovc` then takes the position from the blocks after it.
@@ -280,7 +283,7 @@ module SIMD::X86::AVX512
          cmpq $$64, $4
          jb 4f
          cmpq $$256, $4
-         jb 2f
+         jbe 10f
          leaq -256($4), $2
          cmpq $$512, $4
          jb 1f
@@ -399,6 +402,24 @@ module SIMD::X86::AVX512
          cmovcq $1, $2
          addq $2, $0
          movl $$1, ${1:k}
+         jmp 9f
+       10:
+         cmpq $$128, $4
+         jb 2b
+         vpcmpeqb ($3), %zmm1, %k1
+         vpcmpeqb 64($3), %zmm1, %k2
+         vpcmpeqb -128($3,$4), %zmm1, %k3
+         vpcmpeqb -64($3,$4), %zmm1, %k4
+         kortestq %k2, %k1
+         jnz 6b
+         kortestq %k4, %k3
+         jz 8f
+         leaq -128($4), $0
+         kmovq %k3, $1
+         testq $1, $1
+         jnz 9f
+         addq $$64, $0
+         kmovq %k4, $1
          jmp 9f
        4:
          movq $$-1, $1
@@ -577,6 +598,34 @@ module SIMD::X86::AVX512
             : "volatile")
     SIMD::X86.finish_win64_avx
     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+  end
+
+  # :nodoc: `find_byte` for 64 to 128 bytes, for a caller built without AVX-512: the first
+  # block and the last. The position is found as in `two_block_first_mismatch`.
+  @[AlwaysInline]
+  def self.two_block_find_byte(input : Bytes, needle : UInt8) : Int32?
+    base = input.to_unsafe
+    second = input.size.to_i64 &- 64
+    at = -1_i64
+    bits = 0_u64
+    asm("vpbroadcastb ${4:k}, %zmm16
+         movq $$-1, $0
+         vpcmpeqb ($2), %zmm16, %k1
+         vpcmpeqb ($2,$3), %zmm16, %k2
+         kortestq %k2, %k1
+         jz 1f
+         kmovq %k2, $0
+         tzcntq $0, $0
+         addq $3, $0
+         kmovq %k1, $1
+         tzcntq $1, $1
+         cmovncq $1, $0
+       1:"
+            : "=&r"(at), "=&r"(bits)
+            : "r"(base), "r"(second), "r"(needle.to_u32)
+            : "xmm16", "ymm16", "zmm16", "k1", "k2", "cc", "memory" : "volatile")
+    return nil if LLVM.expect_i1(at < 0, true)
+    at.to_i32!
   end
 
   # :nodoc: `find_in_bitmap` for 1 to 128 bytes, for a caller built without AVX-512.

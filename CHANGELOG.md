@@ -129,8 +129,9 @@ Homebrew's. x86-64 has no such floor.
   from 16 to 64 bytes. From 8 to 15 bytes `find_byte` and those sets take 44 to
   79% fewer, and `first_mismatch` takes 3 more. From 32 to 64 bytes `find_byte`
   runs in the caller and takes another 14 to 29% less time, and from 16 to 32 bytes
-  those sets take another 14 to 40% less. `find_byte` uses AVX-512 from 256
-  bytes. With VBMI, sets use it from the first byte and take 65 to 78% less time
+  those sets take another 14 to 40% less. `find_byte` uses AVX-512 from 65
+  bytes and takes 68 to 75% less time on 64 to 255 bytes of unpredictable
+  length, and up to 9% longer on inputs of 300 bytes. With VBMI, sets use it from the first byte and take 65 to 78% less time
   on 1 to 31 bytes of unpredictable length. Inputs of one fixed length from 16
   to 32 bytes can take up to 18% longer than with AVX2, and sets of two in 8 KiB
   up to 29% longer on Zen 4. On four server

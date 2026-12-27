@@ -61,6 +61,33 @@ vzeroupper
             with self.subTest(name=name, code=code), self.assertRaisesRegex(ValueError, "baseline"):
                 adjacent.check_instructions(name, code, True)
 
+    def test_AVX512_search_in_caller(self):
+        block = """#APP
+vpbroadcastb %esi, %zmm16
+movq $-1, %rcx
+vpcmpeqb (%rax), %zmm16, %k1
+vpcmpeqb (%rax,%rdx), %zmm16, %k2
+kortestq %k2, %k1
+je .Ltmp7
+kmovq %k2, %rcx
+tzcntq %rcx, %rcx
+addq %rdx, %rcx
+kmovq %k1, %rdi
+tzcntq %rdi, %rdi
+cmovaeq %rdi, %rcx
+.Ltmp7:
+#NO_APP
+"""
+        for generic in (True, False):
+            adjacent.check_instructions("check_find_byte", block + "retq", generic)
+            for name, code in (("check_count_byte", block),
+                               ("check_find_byte", block + "tzcntq %rax, %rax\nvpxorq %zmm16, %zmm16, %zmm16"),
+                               ("check_find_byte", block.replace("%zmm16", "%zmm1")),
+                               ("check_find_byte", block.replace("addq %rdx, %rcx\n", "")),
+                               ("check_find_byte", block.replace("#APP\n", "").replace("#NO_APP\n", ""))):
+                with self.subTest(name=name, code=code, generic=generic), self.assertRaises(ValueError):
+                    adjacent.check_instructions(name, code, generic)
+
     def test_reachable_helpers_and_inventories(self):
         # Minimal fragments in the same textual format as the optimized IR.
         ir, asm = [], []

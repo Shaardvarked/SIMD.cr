@@ -145,7 +145,7 @@ since.
 - **AVX2 byte searches** ran 15 to 33 times as fast as the scalar loop from 1 KiB.
   [Log](history/BENCHMARKS.md#byte-search-and-counting)
 - **AVX-512 byte scans** took 0.46 to 0.99 of AVX2's time from 1 KiB on two Xeons and
-  0.74 to 1.03 on Zen 4. `Auto` uses them from 512 bytes, `find_byte` from 256, and
+  0.74 to 1.03 on Zen 4. `Auto` uses them from 512 bytes, `find_byte` from 65, and
   `first_mismatch` at every length but 16 to 32.
   [Log](history/BENCHMARKS.md#avx-512-byte-scans-find_byte-count_byte-first_non_ascii-first_mismatch)
 - **AVX-512 elementwise operations** gained on Zen 5 and recent Xeons and lost on Ice

@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last CI run without a failure was on `2803201`. All 19 jobs that started passed, including AVX-512 on Linux and
+- The last CI run without a failure was on `21639bb`. All 19 jobs that started passed, including AVX-512 on Linux and
   Windows, Windows on Arm and SVE. GitHub had no free machine for the four Mac jobs. Intel Macs last passed on `4ceee30`, and the
   Arm checks pass on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `198bc19`.
@@ -26,9 +26,7 @@
    [What is known](WHY-IT-MATCHES-C.md#on-servers)
 2. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
    the 512-bit units, which cost some Granite Rapids machines 2 ns.
-3. Time `find_byte` with AVX-512 from 129 bytes. It starts at 256. A set of one that called the AVX-512 kernel took 0.68 to 0.76
-   of the time at 136 and 160 bytes, and 0.86 to 0.93 with the AVX2 one.
-4. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
 ## Waiting on the owner

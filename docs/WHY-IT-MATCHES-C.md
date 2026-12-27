@@ -278,8 +278,7 @@ faster again, as described below.
 
 **What is still slower:**
 
-- **`find_byte` at 128 bytes** on Granite Rapids, by 0.5 ns. Ice Lake was 1.1 ns behind at 32 bytes and has not
-  been timed since that changed.
+- **`find_byte` at 192 bytes** on Granite Rapids, by 0.1 to 0.3 ns.
 - **Comparisons under 16 bytes** whose lengths the CPU has learned. The first difference between inputs that
   differ takes 0.8 ns more than the C on Neoverse N2 and 0.4 on V3. Equal inputs of 1 byte are 0.1 to 0.2 behind on
   N2, Zen 5 and Granite Rapids and 0.3 to 0.7 on CPUs without AVX-512. With new lengths in every
@@ -406,7 +405,17 @@ Each cause belongs to some CPUs only, and so does each change:
   Zen 4, which splits each 512-bit instruction in two, first kept 512, because an earlier timing had AVX-512
   up to 17% slower there. Timed again, comparisons at six lengths from 256 to 496 bytes took 0.73 to 0.99 of
   the AVX2 time, and `find_byte` at four lengths from 256 to 511 and with mixed ones took 0.93 to 1.01.
-  Comparisons have since moved on to 33 bytes, as described below.
+  Comparisons have since moved on to 33 bytes and `find_byte` to 65, as described below.
+- **AVX-512: `find_byte` on 65 to 256 bytes branched on the length.** It used AVX2 there. The caller now holds the search of
+  65 to 128 bytes, as two blocks of 64 that overlap, and the kernel takes up to 256 as four. New lengths take 0.28 to
+  0.31 of the time from 64 to 127 bytes and 0.25 to 0.32 from 129 to 255. Inputs of one length take 0.63 to 0.71 up to 128 bytes,
+  0.82 to 0.94 from 136 to 192 and 0.76 to 0.93 up to 256. Sets of one gain as much from 136 bytes on. At 128 bytes Granite Rapids was
+  0.5 ns behind the C and is now ahead. **The cost** is up to 9% at 300 bytes and 5% at 511 on Granite Rapids. In a first version it
+  was 13%: LLVM had put the call of the kernel after the short search, two taken jumps further on. A hint puts it first.
+  Two versions with a separate search for 129 to 256 bytes took 0.64 to 0.91 at 136 to 192 bytes, but up to 1.15 at 300.
+- **Dropping the overflow checks on a position did not help.** They cannot fail, as a position is less than the length, and they are
+  ten instructions of a search. Without them LLVM turned the test for a match into two `cmov`, and a match in the 8 KiB
+  text took up to 6% longer. With a hint that keeps the branch text took 0.97 to 1.03 of the time, and 300 bytes up to 1.13.
 - **CPUs with AVX-512 VBMI: a match was searched for twice.** From 512 bytes the set search tested one block of 64
   bytes and then 256 at a time. After a hit it went through those 256 again, block by block. The C tests one
   block at a time, and in text most matches are near. The first four blocks are now tested one by one, and

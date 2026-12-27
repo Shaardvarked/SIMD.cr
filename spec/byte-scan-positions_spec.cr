@@ -59,6 +59,30 @@ describe "SIMD byte scans" do
     end
   end
 
+  # The AVX-512 `find_byte` takes up to 256 bytes as four blocks that overlap. Its explicit
+  # backend also takes 65 to 127 bytes here, and `Auto` searches those in the caller.
+  it "find one byte at every position of 1 to 260 bytes, alone and before others" do
+    set = SIMD::Byte::Set.new(Bytes[0x22])
+    storage = Bytes.new(324)
+    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+      (1..260).each do |size|
+        input = storage[32, size]
+        {0x67_u8, 0x22_u8}.each do |after|
+          # The bytes outside match, so a read past either end would answer.
+          storage.fill(0x22_u8)
+          input.fill(0x67_u8)
+          SIMD.find_byte(input, 0x22_u8, backend: backend).should be_nil
+          (size - 1).downto(0) do |position|
+            input[position] = 0x22_u8
+            got = {SIMD.find_byte(input, 0x22_u8, backend: backend), SIMD.find_any_of(input, set, backend: backend)}
+            fail "size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == {position, position}
+            input[position] = after
+          end
+        end
+      end
+    end
+  end
+
   it "return the first match at every position and length, alone and before other matches" do
     filler = 0x67_u8
     two = Bytes[0x22, 0x5c]

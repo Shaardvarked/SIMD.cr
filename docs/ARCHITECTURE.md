@@ -136,7 +136,7 @@ size rules and runs the best kernel at or below its tier. `Auto` follows this or
 
 | Extension | Operations | `Auto` starts at |
 | --- | --- | --- |
-| AVX-512 | `find_byte` | 256 bytes (`CPU::AVX512_SEARCH_MIN`) |
+| AVX-512 | `find_byte` | 65 bytes (`CPU::AVX512_SEARCH_MIN`) |
 | AVX-512 | `first_mismatch`, `equal_bytes?` | 0 bytes, up to 15, and again 33 bytes (`CPU::AVX512_COMPARE_MIN`). SSE2 takes 16 to 32 on every CPU. |
 | AVX-512 | Other byte scans | 512 bytes (`AVX512_SCAN_MIN`) |
 | AVX-512 VBMI | `find_any_of` | 64 bytes (`Byte::Set::AVX512_MIN`), and 1 byte with a prepared set. A set of one runs `find_byte` over 128 bytes. |
