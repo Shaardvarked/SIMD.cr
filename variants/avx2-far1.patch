@@ -1,0 +1,41 @@
+diff --git n-now/src/SIMD/backends/x86/AVX2/byte-search.cr n-avx2-far1/src/SIMD/backends/x86/AVX2/byte-search.cr
+index 349f488..68f6f06 100644
+--- n-now/src/SIMD/backends/x86/AVX2/byte-search.cr
++++ n-avx2-far1/src/SIMD/backends/x86/AVX2/byte-search.cr
+@@ -604,6 +604,8 @@ module SIMD::X86::AVX2
+          cmpq $$128, $4
+          jb 2f
+          leaq -128($4), $2
++         cmpq $$512, $4
++         jae 5f
+        1:
+          vmovdqu ($3,$0), %ymm8
+          vmovdqu 32($3,$0), %ymm9
+@@ -664,6 +666,27 @@ module SIMD::X86::AVX2
+          orq $2, $1
+          addq $$64, $0
+          jmp 9f
++         5:
++         vmovdqu ($3,$0), %ymm8
++         vpand %ymm3, %ymm8, %ymm12
++         vpsrlw $$4, %ymm8, %ymm8
++         vpand %ymm3, %ymm8, %ymm8
++         vpshufb %ymm12, %ymm1, %ymm12
++         vpshufb %ymm8, %ymm2, %ymm8
++         vpand %ymm12, %ymm8, %ymm8
++         vpcmpeqb %ymm7, %ymm8, %ymm8
++         vpmovmskb %ymm8, ${1:k}
++         xorl $$-1, ${1:k}
++         jnz 9f
++         addq $$32, $0
++         cmpq $$512, $0
++         jb 5b
++         leaq -128($4), $2
++         cmpq $2, $0
++         jbe 1b
++         cmpq $4, $0
++         jb 2f
++         jmp 8f
+        4:
+          cmpq $$96, $2
+          jbe 3f

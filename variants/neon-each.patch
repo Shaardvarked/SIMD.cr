@@ -1,0 +1,78 @@
+diff --git n-now/src/SIMD/backends/ARM/NEON.cr n-each/src/SIMD/backends/ARM/NEON.cr
+index ff9e4fc..dea0904 100644
+--- n-now/src/SIMD/backends/ARM/NEON.cr
++++ n-each/src/SIMD/backends/ARM/NEON.cr
+@@ -219,55 +219,32 @@ module SIMD::ARM::NEON
+          {% unless flag?(:win32) %} .p2align 3
+          nop {% end %}
+          5:
++         add $4, $5, $6
+          mov $2, $5
+-         subs $4, $6, #48
+-         csel $3, $4, xzr, lt
+-         add $3, $5, $3
+-         add $4, $5, $4
++         sub $4, $4, #16
+          6:
+          ldp q16, q17, [$2]
+-         ldp q18, q19, [$3, #32]
+          {{c16.id}}
+          {{c17.id}}
+-         {{c18.id}}
+-         {{c19.id}}
+-         orr v20.16b, v16.16b, v17.16b
+-         orr v21.16b, v18.16b, v19.16b
+-         orr v20.16b, v20.16b, v21.16b
+-         umaxp v20.16b, v20.16b, v20.16b
+-         fmov $1, d20
++         shrn v16.8b, v16.8h, #4
++         shrn v17.8b, v17.8h, #4
++         fmov $1, d16
+          cbnz $1, 9f
+-         add $2, $2, #64
+-         mov $3, $2
+-         subs $0, $4, $2
+-         b.ge 6b
+-         cmn $0, #64
+-         b.le 4f
+-         mov $3, $4
+-         cmn $0, #32
+-         csel $2, $2, $4, le
+-         b.gt 6b
+-         sub $0, $2, $5
+-         cmp $0, $6
+-         csel $0, $6, $0, hi
+-         b 1b
++         fmov $1, d17
++         cbnz $1, 10f
++         add $2, $2, #32
++         cmp $2, $4
++         b.ls 6b
++         sub $0, $2, $4
++         mov $2, $4
++         mov $1, #0
++         cmp $0, #32
++         b.lo 6b
++         b 4f
++         10:
++         add $2, $2, #16
+          9:
+          sub $0, $2, $5
+-         shrn v16.8b, v16.8h, #4
+-         fmov $1, d16
+-         cbnz $1, 2f
+-         add $0, $0, #16
+-         shrn v17.8b, v17.8h, #4
+-         fmov $1, d17
+-         cbnz $1, 2f
+-         sub $0, $3, $5
+-         add $0, $0, #32
+-         shrn v18.8b, v18.8h, #4
+-         fmov $1, d18
+-         cbnz $1, 2f
+-         add $0, $0, #16
+-         shrn v19.8b, v19.8h, #4
+-         fmov $1, d19
+          2:
+          rbit $4, $1
+          clz $4, $4
