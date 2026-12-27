@@ -1,8 +1,8 @@
-diff --git n-main3/src/SIMD/backends/x86/AVX-512/byte-search.cr n-mida/src/SIMD/backends/x86/AVX-512/byte-search.cr
-index 9aaf0c9..ea77713 100644
+diff --git n-main3/src/SIMD/backends/x86/AVX-512/byte-search.cr n-midc/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 9aaf0c9..688ee8b 100644
 --- n-main3/src/SIMD/backends/x86/AVX-512/byte-search.cr
-+++ n-mida/src/SIMD/backends/x86/AVX-512/byte-search.cr
-@@ -42,6 +42,152 @@ module SIMD::X86::AVX512
++++ n-midc/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -42,6 +42,81 @@ module SIMD::X86::AVX512
      bits.trailing_zeros_count.to_i32!
    end
  
@@ -37,7 +37,7 @@ index 9aaf0c9..ea77713 100644
 +  end
 +
 +  # :nodoc: 128 to 256 bytes as two blocks from the start and two up to the end.
-+  @[AlwaysInline]
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
 +  def self.four_block_first_mismatch(left : Bytes, right : Bytes) : Int32?
 +    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
 +    at = -1_i64
@@ -81,207 +81,13 @@ index 9aaf0c9..ea77713 100644
 +    at < 0 ? nil : at.to_i32!
 +  end
 +
-+  # :nodoc: More than 256 bytes: whole steps of 256, then the last 256 bytes, which can
-+  # overlap the step before. One branch is left that depends on the length, the loop's.
-+  @[AlwaysInline]
-+  def self.wide_first_mismatch(left : Bytes, right : Bytes) : Int32?
-+    a, b = left.to_unsafe, right.to_unsafe
-+    last = left.size.to_i64 &- 256
-+    at = 0_i64
-+    bits = 0_u64
-+    asm("xorl ${0:k}, ${0:k}
-+         .p2align 5
-+       1:
-+         vmovdqu64 ($2,$0), %zmm16
-+         vmovdqu64 64($2,$0), %zmm17
-+         vmovdqu64 128($2,$0), %zmm18
-+         vmovdqu64 192($2,$0), %zmm19
-+         vpxorq ($3,$0), %zmm16, %zmm16
-+         vpxorq 64($3,$0), %zmm17, %zmm17
-+         vpxorq 128($3,$0), %zmm18, %zmm18
-+         vpxorq 192($3,$0), %zmm19, %zmm19
-+         vporq %zmm17, %zmm16, %zmm20
-+         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
-+         vptestmb %zmm20, %zmm20, %k1
-+         kortestq %k1, %k1
-+         jnz 7f
-+         addq $$256, $0
-+         cmpq $4, $0
-+         jb 1b
-+         movq $4, $0
-+         vmovdqu64 ($2,$0), %zmm16
-+         vmovdqu64 64($2,$0), %zmm17
-+         vmovdqu64 128($2,$0), %zmm18
-+         vmovdqu64 192($2,$0), %zmm19
-+         vpxorq ($3,$0), %zmm16, %zmm16
-+         vpxorq 64($3,$0), %zmm17, %zmm17
-+         vpxorq 128($3,$0), %zmm18, %zmm18
-+         vpxorq 192($3,$0), %zmm19, %zmm19
-+         vporq %zmm17, %zmm16, %zmm20
-+         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
-+         vptestmb %zmm20, %zmm20, %k1
-+         kortestq %k1, %k1
-+         jnz 7f
-+         movq $$-1, $0
-+         jmp 9f
-+       7:
-+         vptestmb %zmm16, %zmm16, %k1
-+         kmovq %k1, $1
-+         testq $1, $1
-+         jnz 8f
-+         addq $$64, $0
-+         vptestmb %zmm17, %zmm17, %k1
-+         kmovq %k1, $1
-+         testq $1, $1
-+         jnz 8f
-+         addq $$64, $0
-+         vptestmb %zmm18, %zmm18, %k1
-+         kmovq %k1, $1
-+         testq $1, $1
-+         jnz 8f
-+         addq $$64, $0
-+         vptestmb %zmm19, %zmm19, %k1
-+         kmovq %k1, $1
-+       8:
-+         tzcntq $1, $1
-+         addq $1, $0
-+       9:"
-+            : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(last)
-+            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20",
-+              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "cc", "memory" : "volatile")
-+    at < 0 ? nil : at.to_i32!
-+  end
-+
    # :nodoc:
    @[AlwaysInline]
    def self.short_equal_bytes?(left : Bytes, right : Bytes) : Bool
-@@ -476,118 +622,11 @@ module SIMD::X86::AVX512
-     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
-   end
- 
--  # As `find_byte`, comparing `left` against `right`, which are the same
--  # length.
--  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
-+  # `left` against `right`, which are the same length.
-   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
--    return nil if left.empty?
--    base = left.to_unsafe
--    n = left.size.to_u64
--    other = right.to_unsafe
--    offset = 0_u64
--    bits = 0_u64
--    rest = 0_u64
--    asm("xorq $0, $0
--         cmpq $$64, $4
--         jb 4f
--         cmpq $$256, $4
--         jb 2f
--         leaq -256($4), $2
--         .p2align 5
--       1:
--         vmovdqu64 ($3,$0), %zmm2
--         vpxorq ($5,$0), %zmm2, %zmm2
--         vmovdqu64 64($3,$0), %zmm3
--         vpxorq 64($5,$0), %zmm3, %zmm3
--         vmovdqu64 128($3,$0), %zmm4
--         vpxorq 128($5,$0), %zmm4, %zmm4
--         vmovdqu64 192($3,$0), %zmm5
--         vpxorq 192($5,$0), %zmm5, %zmm5
--         vporq %zmm3, %zmm2, %zmm6
--         vpternlogd $$0xFE, %zmm5, %zmm4, %zmm6
--         vptestmb %zmm6, %zmm6, %k1
--         kortestq %k1, %k1
--         jnz 7f
--         addq $$256, $0
--         cmpq $2, $0
--         jbe 1b
--       2:
--         movq $4, $2
--         subq $0, $2
--         cmpq $$128, $2
--         jb 3f
--         vmovdqu64 ($3,$0), %zmm0
--         vpcmpneqb ($5,$0), %zmm0, %k1
--         vmovdqu64 64($3,$0), %zmm0
--         vpcmpneqb 64($5,$0), %zmm0, %k2
--         kortestq %k2, %k1
--         jnz 6f
--         addq $$128, $0
--         subq $$128, $2
--       3:
--         cmpq $$64, $2
--         jb 5f
--         vmovdqu64 ($3,$0), %zmm0
--         vpcmpneqb ($5,$0), %zmm0, %k1
--         kmovq %k1, $1
--         testq $1, $1
--         jnz 9f
--         addq $$64, $0
--         subq $$64, $2
--       5:
--         testq $2, $2
--         jz 8f
--         leaq -64($4), $0
--         vmovdqu64 ($3,$0), %zmm0
--         vpcmpneqb ($5,$0), %zmm0, %k1
--         kmovq %k1, $1
--         jmp 9f
--       6:
--         kmovq %k1, $1
--         testq $1, $1
--         jnz 9f
--         addq $$64, $0
--         kmovq %k2, $1
--         jmp 9f
--       7:
--         vptestmb %zmm2, %zmm2, %k1
--         kmovq %k1, $1
--         testq $1, $1
--         jnz 9f
--         addq $$64, $0
--         vptestmb %zmm3, %zmm3, %k1
--         kmovq %k1, $1
--         testq $1, $1
--         jnz 9f
--         addq $$64, $0
--         vptestmb %zmm4, %zmm4, %k1
--         kmovq %k1, $1
--         testq $1, $1
--         jnz 9f
--         addq $$64, $0
--         vptestmb %zmm5, %zmm5, %k1
--         kmovq %k1, $1
--         jmp 9f
--       4:
--         movq $$-1, $1
--         bzhiq $4, $1, $1
--         kmovq $1, %k7
--         vmovdqu8 ($3), %zmm0{%k7}{z}
--         vmovdqu8 ($5), %zmm2{%k7}{z}
--         vpcmpneqb %zmm2, %zmm0, %k1
--         kmovq %k1, $1
--         jmp 9f
--       8:
--         xorl ${1:k}, ${1:k}
--       9:
--         vzeroupper"
--            : "=&r"(offset), "=&r"(bits), "=&r"(rest)
--            : "r"(base), "r"(n), "r"(other)
--            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
--              "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
--            : "volatile")
--    SIMD::X86.finish_win64_avx
--    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
-+    return two_block_first_mismatch(left, right) if left.size <= 128
-+    return four_block_first_mismatch(left, right) if left.size <= 256
-+    wide_first_mismatch(left, right)
-   end
- 
-   # The wide scan uses one block per reverse step. For inputs shorter than
-diff --git n-main3/src/SIMD/backends/x86/AVX2/byte-search.cr n-mida/src/SIMD/backends/x86/AVX2/byte-search.cr
+diff --git n-main3/src/SIMD/backends/x86/AVX2/byte-search.cr n-midc/src/SIMD/backends/x86/AVX2/byte-search.cr
 index 5f8d6cc..9de6805 100644
 --- n-main3/src/SIMD/backends/x86/AVX2/byte-search.cr
-+++ n-mida/src/SIMD/backends/x86/AVX2/byte-search.cr
++++ n-midc/src/SIMD/backends/x86/AVX2/byte-search.cr
 @@ -918,10 +918,101 @@ module SIMD::X86::AVX2
      end
    end
@@ -384,10 +190,10 @@ index 5f8d6cc..9de6805 100644
      base = left.to_unsafe
      n = left.size.to_u64
      other = right.to_unsafe
-diff --git n-main3/src/SIMD/operations/byte-search.cr n-mida/src/SIMD/operations/byte-search.cr
-index 7b578ec..19ae4f6 100644
+diff --git n-main3/src/SIMD/operations/byte-search.cr n-midc/src/SIMD/operations/byte-search.cr
+index 7b578ec..b3362e9 100644
 --- n-main3/src/SIMD/operations/byte-search.cr
-+++ n-mida/src/SIMD/operations/byte-search.cr
++++ n-midc/src/SIMD/operations/byte-search.cr
 @@ -136,7 +136,12 @@ module SIMD
            if left.size <= 32
              return X86::SSE2.short_first_mismatch(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
@@ -402,20 +208,17 @@ index 7b578ec..19ae4f6 100644
            return first_mismatch_over_avx2(left, right)
          end
        {% end %}
-@@ -156,7 +161,11 @@ module SIMD
+@@ -156,7 +161,8 @@ module SIMD
      # calls in it, which cost shorter inputs a call.
      @[NoInline]
      private def self.first_mismatch_over_avx2(left : Bytes, right : Bytes) : Int32?
 -      return X86::AVX512.first_mismatch(left, right) if left.size > CPU.direct_avx512_over
-+      if LLVM.expect_i1(CPU.direct_comparison > 1, true)
-+        return X86::AVX512.wide_first_mismatch(left, right) if left.size > 256
-+        return X86::AVX512.first_mismatch(left, right) if left.size <= 128
-+        return X86::AVX512.four_block_first_mismatch(left, right)
-+      end
++      return X86::AVX512.first_mismatch(left, right) if left.size > CPU.direct_avx512_comparison_over
++      return X86::AVX512.four_block_first_mismatch(left, right) if CPU.direct_comparison > 1
        dispatch_first_mismatch(left, right, Backend::Auto)
      end
    {% end %}
-@@ -184,8 +193,8 @@ module SIMD
+@@ -184,8 +190,8 @@ module SIMD
          end
        end
      {% end %}
@@ -426,7 +229,7 @@ index 7b578ec..19ae4f6 100644
      case selected
      when .sse2?
        {% if flag?(:x86_64) %}
-@@ -279,7 +288,12 @@ module SIMD
+@@ -279,7 +285,12 @@ module SIMD
            if left.size <= 32
              return X86::SSE2.short_equal_bytes?(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
            end
@@ -440,11 +243,11 @@ index 7b578ec..19ae4f6 100644
            return first_mismatch_over_avx2(left, right).nil?
          end
        {% elsif !flag?(:aarch64) %}
-diff --git n-main3/src/SIMD/runtime/CPU.cr n-mida/src/SIMD/runtime/CPU.cr
-index 0bd33a5..80a9c80 100644
+diff --git n-main3/src/SIMD/runtime/CPU.cr n-midc/src/SIMD/runtime/CPU.cr
+index 0bd33a5..5171d6f 100644
 --- n-main3/src/SIMD/runtime/CPU.cr
-+++ n-mida/src/SIMD/runtime/CPU.cr
-@@ -904,6 +904,13 @@ module SIMD::CPU
++++ n-midc/src/SIMD/runtime/CPU.cr
+@@ -904,6 +904,20 @@ module SIMD::CPU
      avx512_scans? ? AVX512_SEARCH_MIN - 1 : Int32::MAX
    end
  
@@ -455,21 +258,30 @@ index 0bd33a5..80a9c80 100644
 +    untraced && FEATURES.avx2? && !avx512_scans? ? Int32::MAX : 0
 +  end
 +
++  # :nodoc: Above this length `Auto` compares with AVX-512's loop straight away.
++  class_getter direct_avx512_comparison_over : Int32 = direct_avx512_comparison_length(@@dispatch_sink.nil?)
++
++  private def self.direct_avx512_comparison_length(untraced : Bool) : Int32
++    untraced && avx512_scans? ? 256 : Int32::MAX
++  end
++
    private def self.direct_avx512_length(untraced : Bool) : Int32
      untraced && avx512_scans? ? AVX512_SEARCH_MIN - 1 : Int32::MAX
    end
-@@ -915,6 +922,7 @@ module SIMD::CPU
+@@ -915,7 +929,9 @@ module SIMD::CPU
      @@untraced_avx2 = FEATURES.avx2? && sink.nil?
      @@direct_comparison = direct_comparison_kind(sink.nil?)
      @@direct_avx2_max = direct_avx2_length(sink.nil?)
 +    @@direct_avx2_comparison_max = direct_avx2_comparison_length(sink.nil?)
      @@direct_avx512_over = direct_avx512_length(sink.nil?)
++    @@direct_avx512_comparison_over = direct_avx512_comparison_length(sink.nil?)
    end
  
-diff --git n-main3/spec/explicit-tier_spec.cr n-mida/spec/explicit-tier_spec.cr
+   # True while a sink is installed (`SIMD_TRACE_DISPATCH=1`, or inside
+diff --git n-main3/spec/explicit-tier_spec.cr n-midc/spec/explicit-tier_spec.cr
 index 4775641..cc18b3c 100644
 --- n-main3/spec/explicit-tier_spec.cr
-+++ n-mida/spec/explicit-tier_spec.cr
++++ n-midc/spec/explicit-tier_spec.cr
 @@ -1453,7 +1453,7 @@ end
  private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
    bytes = byte_search_rungs(16)
@@ -479,10 +291,10 @@ index 4775641..cc18b3c 100644
    {% if flag?(:aarch64) && flag?(:linux) %}
      # SVE compares up to 16 bytes under a predicate. NEON takes everything longer.
      first_mismatch.unshift(Test::Tier::Explicit::Rung.new("sve", 2, -> { SIMD::CPU.sve? }, 16, auto_min: 0, auto_max: 16, explicit_max: 16))
-diff --git n-main3/spec/guard-pages_spec.cr n-mida/spec/guard-pages_spec.cr
+diff --git n-main3/spec/guard-pages_spec.cr n-midc/spec/guard-pages_spec.cr
 index c05ef15..4027755 100644
 --- n-main3/spec/guard-pages_spec.cr
-+++ n-mida/spec/guard-pages_spec.cr
++++ n-midc/spec/guard-pages_spec.cr
 @@ -69,6 +69,25 @@ describe "guard-page boundary safety across lengths 0..130" do
      end
    end
