@@ -296,7 +296,8 @@ faster again, as described below.
 - **`first_mismatch` on equal inputs of 65 to 128 bytes** on Zen 5, by 0.1 to 0.2 ns against `memcmp`, when no shorter ones are among them.
 - **Equal inputs of 129 to 512 bytes** against `memcmp`: with AVX-512 by 9 to 14% on Zen 5 and 2 to 8% on the other CPUs when they
   have learned the lengths, and by 10 to 11% on Zen 3 when they are new. With AVX-512 and new lengths SIMD.cr is ahead.
-- **`first_mismatch` on equal rows** with AVX-512: of 320, 448 and 576 bytes by 0.3 to 0.5 ns on Zen 4, and of 272 to 320 and 576 by
+- **`first_mismatch` on equal rows** with AVX-512: of 320, 448 and 576 bytes by 0.3 to 0.5 ns on Zen 4, where the versions that catch up
+  cost other CPUs more, and of 272 to 320 and 576 by
   0.1 to 0.3 on Zen 5. Without AVX-512, of 160 to 1,280 on Zen 3 by up to 0.7. Ice Lake was 0.5 to 0.6 behind on 320 when it was last timed, in passes of 4 rows.
 - **`find_byte` in text that is new to the CPU** takes 7 to 10% longer per match than the C on Zen 4 and
   Zen 5. It is 9 to 10% ahead on Emerald Rapids and Granite Rapids, 27% on Zen 3, where it is also 5% ahead
@@ -465,6 +466,10 @@ Each cause belongs to some CPUs only, and so does each change:
   33 to 64 bytes on Ice Lake, 12% on Granite Rapids, 15% on Emerald Rapids at learned lengths and 4% on Zen 4, and 18% for rows of 64 bytes on
   Emerald Rapids. `first_mismatch` did not get the same loads. Equal inputs took 0.85 to 1.12 of the time, but inputs that differ
   1.05 to 1.19 everywhere but on Zen 5 (0.84), because the position is in one of four blocks. Three ways to find it were timed.
+- **AVX-512: comparing only the blocks that are left was not kept.** Over 256 bytes the last step compares 256 bytes up to the end,
+  even when 64 are left. Two versions compared one to four blocks of 64 instead, one with branches on what is left and one with a computed
+  jump. Both bring rows of 320, 448 and 576 bytes on Zen 4 within 0.1 ns of the C or ahead, at 0.88 to 0.93 of the time. But equal inputs with
+  new lengths took up to 10% longer. `equal_bytes?` on rows of 576 bytes took 46 to 48% longer on Granite Rapids, and on 320 bytes 21% on Zen 5.
 - **Zen 5: a call in place of a jump cost 0.8 to 1.0 ns.** One version had the comparison of 129 to 256 bytes inline in
   the function that leads to the loop. LLVM then called the loop and returned, where before it had jumped to it, and
   rows of 272 to 384 bytes took 23 to 34% longer with the same loop. That function is now three jumps.
