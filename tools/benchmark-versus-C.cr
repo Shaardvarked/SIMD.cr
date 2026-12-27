@@ -445,6 +445,43 @@ if ARGV[0]? == "rows"
   exit
 end
 
+# Only on this bench branch, with ORDER=1: does it matter for equal inputs with new lengths
+# which comparison comes first, what ran before it, or how often a list was read?
+if ENV["ORDER"]?
+  runs = {
+    "first"  => ->(list : Pairs) { short_first_simd(list, 1) },
+    "equal"  => ->(list : Pairs) { short_equal_simd(list, 1).to_i64 },
+    "memcmp" => ->(list : Pairs) { library_first(list, 1) },
+  }
+  { {33, 64}, {65, 128} }.each do |(least, most)|
+    { {"memcmp", %w(first equal first equal)}, {"memcmp", %w(equal first equal first)},
+     {"", %w(first equal first equal)}, {"", %w(equal first equal first)}, {"", %w(memcmp first memcmp first)} }.each do |(before, order)|
+      lists = Array.new(2 * SAMPLES) do
+        Array.new(1024) do
+          a = Bytes.new(least + random.rand(most - least + 1)) { random.rand(256).to_u8! }
+          {a, a.dup}
+        end
+      end
+      cells = order.map do |name|
+        passes = Array.new(3) { [] of Float64 }
+        SAMPLES.times do |sample|
+          unless before.empty?
+            other = lists[2 * sample]
+            raise "wrong input" if other.sum { |(a, b)| a.sum(0_i64) &+ b.sum(0_i64) } < 0
+            runs[before].call(other)
+          end
+          list = lists[2 * sample + 1]
+          raise "wrong input" if list.sum { |(a, b)| a.sum(0_i64) &+ b.sum(0_i64) } < 0
+          passes.each { |times| times << elapsed { runs[name].call(list) } / list.size }
+        end
+        "#{name} " + passes.map { |times| "%.2f" % times.sort![SAMPLES // 2] }.join(" ")
+      end
+      puts "#{least}-#{most} B, before: #{before.empty? ? "nothing" : before} | #{cells.join(" | ")}"
+    end
+  end
+  exit
+end
+
 compare_rows = ->(name : String, set : Rows) do
   compare("first_block #{name}", set.count, ->(n : Int32) { first_c(set, n) }, ->(n : Int32) { first_simd(set, n) })
   compare("any_change #{name}", set.count, ->(n : Int32) { changed_c(set, n) }, ->(n : Int32) { changed_simd(set, n) })
