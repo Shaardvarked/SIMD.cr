@@ -282,9 +282,9 @@ The nibble tables are used up to these lengths, where another search becomes fas
 | Needles | NEON | NEON with SVE2 | AVX2 | AVX2 with AVX-512 VBMI |
 | --- | --- | --- | --- | --- |
 | 1, 2 | 128 | 128 | 256 | 128 |
-| 3 | No limit | 159 | 512 | 63 |
-| 4 | No limit | 159 | No limit | 63 |
-| 5–16 | No limit | 159, or none if the tables are not exact | No limit | 63 |
+| 3 | No limit | 127 | 512 | 63 |
+| 4 | No limit | 127 | No limit | 63 |
+| 5–16 | No limit | 127, or none if the tables are not exact | No limit | 63 |
 | 17–255 | No limit | No limit | No limit | 63 |
 
 A `Set` is immutable. It holds the distinct bytes as a 256-bit bitmap, plus two 16-byte nibble tables. The nibble kernels need no second check when the tables are exact: for a raw list of up to 8 distinct bytes, and for a `Set` whose bytes form at most 8 groups. A group is all the high halves that occur with the same low halves, so `A` to `Z` has two. Otherwise they check candidates against the bitmap. Scalar and AVX-512 use the bitmap, and SVE2 uses `MATCH` for 4–16 needles.

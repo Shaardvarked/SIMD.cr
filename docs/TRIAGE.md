@@ -12,15 +12,14 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last hosted CI run was on `3ea5c23`. All 21 jobs that started passed, including AVX-512,
-  Windows on x64 and Arm, SVE and both Intel Macs. GitHub had no free machine for the two Arm Mac
-  jobs, whose checks pass on an Apple M5 Pro.
+- The last hosted CI run was on `26bd7a8`. All 19 jobs that started passed, including AVX-512,
+  Windows on x64 and Arm, and SVE. GitHub had no free machine for the four Mac jobs. The checks of
+  the two Arm ones pass on an Apple M5 Pro. The two Intel ones last passed on `efa9a30`.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
 ## Next
 
-1. Close the next gaps with C: `find_byte` at 32 bytes on Intel, 0.6 to 1.1 ns behind, and a set of 6 on
-   Neoverse in text that the CPU has not seen before, 10 to 15%.
+1. Close the widest gap with C, `find_byte` at 32 bytes on Intel, which is 0.6 to 1.1 ns behind.
    [What is known](WHY-IT-MATCHES-C.md#on-servers)
 2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.

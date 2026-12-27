@@ -179,20 +179,21 @@ describe SIMD::Byte::Set do
         SIMD::CPU.capture_dispatch { SIMD.find_any_of(Bytes.new(len, 1_u8), set) }.map { |e| {e.op, e.n, e.ran} }
       end
       # SVE2's MATCH holds 16 bytes. It takes sets whose tables are not exact from
-      # 16 bytes, and the others from 160.
+      # 16 bytes, and the others from 128.
       sve2 = SIMD::CPU.sve2? ? "sve2" : "neon"
-      {1, 5, 15, 16, 128}.each do |len|
+      {1, 5, 15, 16, 127}.each do |len|
         {1, 2, 3, 4, 8, 9, 255}.each do |count|
           exact = SIMD::Byte::Set.new(needle_bytes(count, 11)).exact?
           event.call(len, count).should eq([{"SIMD.find_any_of", len, len < 16 || exact || count > 16 ? "neon" : sve2}])
         end
       end
+      {1, 2}.each { |count| event.call(128, count).should eq([{"SIMD.find_any_of", 128, "neon"}]) }
       event.call(129, 1).should eq([{"SIMD.find_byte", 129, "neon"}])
       event.call(129, 2).should eq([{"SIMD.find_any2", 129, sve2}])
       {3, 4, 8}.each do |count|
-        event.call(159, count).should eq([{"SIMD.find_any_of", 159, "neon"}])
+        event.call(127, count).should eq([{"SIMD.find_any_of", 127, "neon"}])
         op = count == 3 && SIMD::CPU.sve2? ? "SIMD.find_any3" : "SIMD.find_any_of"
-        event.call(160, count).should eq([{op, 160, sve2}])
+        event.call(128, count).should eq([{op, 128, sve2}])
       end
       event.call(0, 3).should be_empty
       event.call(5, 0).should be_empty

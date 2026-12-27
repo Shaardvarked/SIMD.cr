@@ -105,7 +105,7 @@ Homebrew's. x86-64 has no such floor.
   CPUs with VBMI, and `find_byte` and `first_mismatch` from 256. On four server
   CPUs the median time over the cases tested fell by 25 to 28%, next to the
   same C code.
-- On Arm CPUs with SVE2, searches with such a set use NEON up to 159 bytes, with
+- On Arm CPUs with SVE2, searches with such a set use NEON up to 127 bytes, with
   24 to 85% fewer instructions from 8 to 64 bytes. On Neoverse N2 a set of six
   takes 3 ns at 16 bytes, down from 10.
 - On NEON, `find_byte` searches 4 to 15 bytes as one vector and takes a third

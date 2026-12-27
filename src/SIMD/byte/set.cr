@@ -28,8 +28,9 @@ module SIMD
     AVX512_MIN = 64
 
     # The bytes from which SVE2's `MATCH`, which holds 16 members, is faster than
-    # the tables. On Neoverse N2 the two are level at 160 bytes.
-    private SVE2_MIN = 160
+    # the tables. From 128 to 159 it takes 0.78 to 0.92 of their time on Neoverse N2
+    # and 0.63 to 0.74 on V3. At 127 bytes N2 is 3 to 10% faster with the tables.
+    private SVE2_MIN = 128
 
     # :nodoc: The longest input that `Auto` searches with the tables alone, or 0 if
     # they are not exact.

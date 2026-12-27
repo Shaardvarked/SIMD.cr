@@ -285,13 +285,12 @@ these lengths.
   equal, and that tracing is off.
 - **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.5 to 0.6 ns, of 320 on Ice Lake by 0.5 to 0.6, and of
   256 on Granite Rapids by 0.6 to 0.8, in passes of 4 rows.
-- **`find_byte` in text that is new to the CPU** takes 8 to 9% longer per match than the C on Zen 4 and
-  Zen 5. It is 10% ahead on Granite Rapids and 27% on Zen 3, where it is also 5% ahead of `memchr`, and level on
-  Neoverse. Emerald Rapids has not been timed since the change. In the 8 KiB text that is searched again and
-  again it is up to 12% behind with AVX-512.
-- **Sets of 4 and 6 in such text** on Neoverse, by 4 to 8% and 10 to 15%. These use `MATCH`. The other
-  sets are 2 to 7% ahead there, and on x86-64 sets of three or more are level with the C or up to 18% ahead.
-  In the 8 KiB text Zen 3 is up to 1.9 ns per match behind.
+- **`find_byte` in text that is new to the CPU** takes 7 to 10% longer per match than the C on Zen 4 and
+  Zen 5. It is 9 to 10% ahead on Emerald Rapids and Granite Rapids, 27% on Zen 3, where it is also 5% ahead
+  of `memchr`, and level on Neoverse. In the 8 KiB text that is searched again and again it is up to 12%
+  behind with AVX-512.
+- **Sets in the 8 KiB text** on Zen 3, by up to 1.9 ns per match. In text that is new to the CPU sets of three
+  or more are level with the C or up to 18% ahead on x86-64, and 2 to 35% ahead on Neoverse.
 - **Sets** at 16 bytes on Zen 4, by 0.7 to 0.8 ns. At 64 bytes sets of one are 0.4 to 0.6 behind on Intel and Zen 4,
   and larger sets are ahead of the C.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
@@ -374,9 +373,15 @@ Each cause belongs to some CPUs only, and so does each change:
 - **Sets on Zen 3 do not need small steps.** Three ways to test one 32-byte vector at a time took 0.80 to 1.01 of the
   time for sets of 4 and 26 in new text, and 1.11 to 1.13 for a set of 6. The kernel is 3 to 13% ahead
   of the C there as it is, so none of them was kept.
-- **Arm with SVE2: every set search built a table for `MATCH` first.** Up to 159 bytes, sets whose
+- **Arm with SVE2: every set search built a table for `MATCH` first.** Up to 127 bytes, sets whose
   tables are exact now use the same NEON search as on Apple's cores. Above that `MATCH` is faster, and
   the set holds its table.
+- **Arm with SVE2: four vectors shared one test.** The `MATCH` search combined the results of four vectors,
+  tested them once and then looked for the vector with the match. In text that is new to the CPU sets of 4 and 6 were
+  4 to 15% behind the C. Each vector now has a branch of its own. `MATCH` sets the flags for that branch
+  itself, so it takes no more instructions. A match takes 0.77 to 0.80 of the time on Neoverse N2 and 0.70 to 0.75
+  on V3, and a search from 160 bytes that finds nothing 0.86 to 0.95 and 0.74 to 0.92. It is
+  now faster than the tables from 128 bytes, not 160. Starting there saves 8 to 22% on N2 and 26 to 37% on V3.
 
 **A change that helps one CPU can slow another.** Moving the fallback of `find_byte` out of line
 saves instructions on x86-64. On Apple's cores it cost 3 cycles at 1 KiB, wherever the code was

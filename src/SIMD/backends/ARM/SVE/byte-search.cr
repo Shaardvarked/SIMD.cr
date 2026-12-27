@@ -15,7 +15,11 @@
 # Vector-length agnostic: the first vector (all of a short input) is tested
 # under `whilelt` before any other setup; then four vectors per iteration
 # while four fit, two if two fit, and `whilelt`-predicated vectors for the
-# rest, so there is no scalar tail.
+# rest, so there is no scalar tail. Every vector has a branch of its own. `match` sets
+# the flags, so that takes no more instructions than combining four results, and the
+# CPU does not have to guess which of the four had the match. It took 0.70 to 0.80 of
+# the time per match in text that was new to Neoverse N2 and V3, and 0.74 to 0.95
+# without a match.
 # Full vectors load under `ptrue` only when they lie inside the slice, and
 # predicated loads touch active lanes only, so no load reads past the slice.
 # Alone, on Neoverse N2 and V3 (128-bit vectors), it beat the NEON kernels at
@@ -24,7 +28,7 @@
 # it only where it measured faster (`SVE2_FEW_LOW` and its neighbours in
 # `operations/byte-search.cr`, `docs/history/BENCHMARKS.md`).
 #
-# Registers: z0-z4 and p0-p7, caller-saved for a function without SVE
+# Registers: z0-z4 and p0-p2, caller-saved for a function without SVE
 # arguments (the low 64 bits of v8-v15 are never touched).
 module SIMD::ARM::SVE
   # `needles` (1 to 16 bytes, read up to `count`) as the two words
@@ -73,16 +77,16 @@ module SIMD::ARM::SVE
          add $3, $4, $1
          ld1b {z0.b}, p2/z, [$3]
          ld1b {z2.b}, p2/z, [$3, #1, mul vl]
+         match p1.b, p2/z, z0.b, z1.b
+         b.any 7f
+         match p1.b, p2/z, z2.b, z1.b
+         b.any 11f
          ld1b {z3.b}, p2/z, [$3, #2, mul vl]
          ld1b {z4.b}, p2/z, [$3, #3, mul vl]
-         match p1.b, p2/z, z0.b, z1.b
-         match p3.b, p2/z, z2.b, z1.b
-         match p5.b, p2/z, z3.b, z1.b
-         match p6.b, p2/z, z4.b, z1.b
-         orr p4.b, p2/z, p1.b, p3.b
-         orr p7.b, p2/z, p5.b, p6.b
-         orrs p4.b, p2/z, p4.b, p7.b
-         b.any 5f
+         match p1.b, p2/z, z3.b, z1.b
+         b.any 12f
+         match p1.b, p2/z, z4.b, z1.b
+         b.any 13f
          add $1, $1, $2
          add $3, $1, $2
          cmp $3, $5
@@ -96,9 +100,9 @@ module SIMD::ARM::SVE
          ld1b {z0.b}, p2/z, [$3]
          ld1b {z2.b}, p2/z, [$3, #1, mul vl]
          match p1.b, p2/z, z0.b, z1.b
-         match p3.b, p2/z, z2.b, z1.b
-         orrs p4.b, p2/z, p1.b, p3.b
-         b.any 5f
+         b.any 7f
+         match p1.b, p2/z, z2.b, z1.b
+         b.any 11f
          add $1, $1, $2
          4:
          whilelt p0.b, $1, $5
@@ -111,19 +115,12 @@ module SIMD::ARM::SVE
          whilelt p0.b, $1, $5
          b.first 6b
          b 3f
-         5:
-         ptest p2, p1.b
-         b.any 7f
+         13:
          incb $1
-         mov p1.b, p3.b
-         ptest p2, p1.b
-         b.any 7f
+         12:
          incb $1
-         mov p1.b, p5.b
-         ptest p2, p1.b
-         b.any 7f
+         11:
          incb $1
-         mov p1.b, p6.b
          7:
          mov p0.b, p2.b
          2:
@@ -133,7 +130,7 @@ module SIMD::ARM::SVE
          3:"
             : "=&r"(res), "=&r"(i), "=&r"(step), "=&r"(tmp)
             : "r"(ptr), "r"(n), "r"(lo), "r"(hi)
-            : "z0", "z1", "z2", "z3", "z4", "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "cc", "memory"
+            : "z0", "z1", "z2", "z3", "z4", "p0", "p1", "p2", "cc", "memory"
             : "volatile")
     res >= 0 ? res.to_i32 : nil
   end

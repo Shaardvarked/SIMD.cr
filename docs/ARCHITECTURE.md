@@ -143,7 +143,7 @@ size rules and runs the best kernel at or below its tier. `Auto` follows this or
 | DotProd, I8MM | 8-bit dot products | 32 bytes (`NEON_DOT_EXT_MIN`) |
 | DotProd, I8MM | `gemv_u8_i8_i32` | 24 columns (`NEON_GEMV_EXT_MIN`) |
 | SVE | `exp_f32` | 16 elements |
-| SVE2 | `find_any2`, `find_any3`, `find_any_of` | 4 or 6 bytes, with a gap where NEON is faster (`SVE2_*` in `operations/byte-search.cr`). Prepared sets whose tables are exact start at 160 (`SVE2_MIN` in `byte/set.cr`) |
+| SVE2 | `find_any2`, `find_any3`, `find_any_of` | 4 or 6 bytes, with a gap where NEON is faster (`SVE2_*` in `operations/byte-search.cr`). Prepared sets whose tables are exact start at 128 (`SVE2_MIN` in `byte/set.cr`) |
 | SME2 | 8-bit dot products | 8 KiB (`DOT_SME2_MIN`) |
 | SME2 | `dot_f32`, `dot_f64` | 14 KiB (`DOT_F32_SME2_MIN`, `DOT_F64_SME2_MIN`) |
 | SME2 | `gemv_u8_i8_i32` | A full pass of rows, and either 1,024 columns or 64 rows, 64 columns and 16 KiB |
