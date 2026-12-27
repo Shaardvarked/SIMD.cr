@@ -58,17 +58,18 @@ jobs:
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="midc midd"
+          trees="now=."; offsets="0 16 32 48"; versions="land mutr mutp"
           if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
             git -C "$tree" apply "$PWD/variants/$version.patch"
             (cd "$tree" && crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
-              spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version /"
+              spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version /" || echo "SPEC $version ended with a failure"
+            (cd "$tree" && crystal spec --release spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version release /" || echo "SPEC $version ended with a failure"
             (cd "$tree" && crystal spec spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/string-byte-search_spec.cr \
-              spec/short-byte-scans_spec.cr spec/byte-set_spec.cr) | sed "s/^/SPEC $version more /"
-            trees+=" $version=$tree"
+              spec/short-byte-scans_spec.cr spec/byte-set_spec.cr) | sed "s/^/SPEC $version more /" || echo "SPEC $version ended with a failure"
+            case $version in mut*) ;; *) trees+=" $version=$tree" ;; esac
           done
           export ONLY='^(first difference|equality|first_block (1|2|3|4|8|10|16|17|20|24|31|40|80) blocks, equal|any_change (1|3|4|8|10|20|31|80) blocks, equal)'
           tools/time-offsets.sh 7 "$trees" $offsets | sed 's/^/OFF /'

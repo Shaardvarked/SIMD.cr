@@ -1,0 +1,712 @@
+diff --git n-main3/src/SIMD/backends/x86/AVX-512/byte-search.cr n-land/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 9aaf0c9..7f22a0a 100644
+--- n-main3/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ n-land/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -1,12 +1,14 @@
+ # x86-64 byte-scan kernels for the AVX-512 tier: AVX-512 F, BW, DQ and VL,
+ # which `SIMD::CPU.avx512?` requires, plus BMI2 (`bzhi`, `shrx`) and POPCNT,
+ # which `CPU.resolve_wide` also checks. Explicit `AVX512` runs them at every
+-# length and `Auto` from `SIMD::AVX512_SCAN_MIN` bytes (`find_byte` and
+-# `first_mismatch` from `SIMD::CPU::AVX512_SEARCH_MIN`); below that, and on a
++# length and `Auto` from `SIMD::AVX512_SCAN_MIN` bytes (`find_byte` from
++# `SIMD::CPU::AVX512_SEARCH_MIN`, and `first_mismatch` below 16 bytes and from
++# `SIMD::CPU::AVX512_COMPARE_MIN`); below that, and on a
+ # CPU without those features, `Auto` follows `CPU.resolve`'s policy: AVX2 from
+ # 32 bytes, SSE2 from 16, scalar below (src/SIMD/runtime/CPU.cr).
+ #
+-# Forward searches take 256 bytes per step (label 1) using four 64-byte blocks
++# `first_mismatch` has its own steps, described there. The other forward searches
++# take 256 bytes per step (label 1) using four 64-byte blocks
+ # combined in vector registers and tested as one mask, a match then located
+ # block by block (label 7). The 0 to 255 bytes left, or a whole input from
+ # 64 to 255 bytes, run with no loop (label 2): two blocks if 128 or more are
+@@ -42,6 +44,172 @@ module SIMD::X86::AVX512
+     bits.trailing_zeros_count.to_i32!
+   end
+ 
++  # :nodoc: Up to 128 bytes, for a caller built without AVX-512. One mask serves two loads,
++  # at the start and up to the end, which are the same load up to 64 bytes. No branch depends
++  # on the length. The later block's position is worked out first, and `tzcnt` sets the carry
++  # flag for a block without a difference, so that `cmovnc` prefers the earlier one.
++  @[AlwaysInline]
++  def self.two_block_first_mismatch(left : Bytes, right : Bytes) : Int32?
++    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
++    second = ::Math.max(n &- 64, 0_i64)
++    at = -1_i64
++    bits = 0_u64
++    asm("movq $$-1, $0
++         bzhiq $4, $0, $1
++         kmovq $1, %k1
++         vmovdqu8 ($2), %zmm16 {%k1} {z}
++         vmovdqu8 ($2,$5), %zmm17 {%k1} {z}
++         vpcmpneqb ($3), %zmm16, %k2 {%k1}
++         vpcmpneqb ($3,$5), %zmm17, %k3 {%k1}
++         kortestq %k3, %k2
++         jz 1f
++         kmovq %k3, $0
++         tzcntq $0, $0
++         addq $5, $0
++         kmovq %k2, $1
++         tzcntq $1, $1
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n), "r"(second)
++            : "xmm16", "xmm17", "ymm16", "ymm17", "zmm16", "zmm17", "k1", "k2", "k3", "cc", "memory" : "volatile")
++    at < 0 ? nil : at.to_i32!
++  end
++
++  # :nodoc: 128 to 256 bytes as two blocks from the start and two up to the end. A function
++  # of its own, so that `Auto` jumps to it and to `wide_first_mismatch`. With one of them
++  # inline it called the other and returned, and Zen 5 took 23 to 34% longer for some rows.
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
++  def self.four_block_first_mismatch(left : Bytes, right : Bytes) : Int32?
++    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
++    at = -1_i64
++    bits = 0_u64
++    asm("vmovdqu64 ($2), %zmm16
++         vmovdqu64 64($2), %zmm17
++         vmovdqu64 -128($2,$4), %zmm18
++         vmovdqu64 -64($2,$4), %zmm19
++         vpxorq ($3), %zmm16, %zmm16
++         vpxorq 64($3), %zmm17, %zmm17
++         vpxorq -128($3,$4), %zmm18, %zmm18
++         vpxorq -64($3,$4), %zmm19, %zmm19
++         vporq %zmm17, %zmm16, %zmm20
++         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
++         vptestmb %zmm20, %zmm20, %k1
++         movq $$-1, $0
++         kortestq %k1, %k1
++         jz 1f
++         vptestmb %zmm19, %zmm19, %k1
++         kmovq %k1, $0
++         tzcntq $0, $0
++         leaq -64($0,$4), $0
++         vptestmb %zmm18, %zmm18, %k1
++         kmovq %k1, $1
++         tzcntq $1, $1
++         leaq -128($1,$4), $1
++         cmovncq $1, $0
++         vptestmb %zmm17, %zmm17, %k1
++         kmovq %k1, $1
++         tzcntq $1, $1
++         leaq 64($1), $1
++         cmovncq $1, $0
++         vptestmb %zmm16, %zmm16, %k1
++         kmovq %k1, $1
++         tzcntq $1, $1
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n)
++            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20",
++              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "cc", "memory" : "volatile")
++    at < 0 ? nil : at.to_i32!
++  end
++
++  # :nodoc: More than 256 bytes: steps of 256 (label 1), then the last 128 bytes or, if more
++  # are left, the last 256 (label 3), which can overlap the step before. Two branches depend
++  # on the length. Always ending with 256 would load 512 bytes a side for a row of 272.
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
++  def self.wide_first_mismatch(left : Bytes, right : Bytes) : Int32?
++    a, b = left.to_unsafe, right.to_unsafe
++    last = left.size.to_i64 &- CPU::AVX512_COMPARE_STEP
++    at = 0_i64
++    bits = 0_u64
++    asm("xorl ${0:k}, ${0:k}
++         .p2align 5
++       1:
++         vmovdqu64 ($2,$0), %zmm16
++         vmovdqu64 64($2,$0), %zmm17
++         vmovdqu64 128($2,$0), %zmm18
++         vmovdqu64 192($2,$0), %zmm19
++         vpxorq ($3,$0), %zmm16, %zmm16
++         vpxorq 64($3,$0), %zmm17, %zmm17
++         vpxorq 128($3,$0), %zmm18, %zmm18
++         vpxorq 192($3,$0), %zmm19, %zmm19
++         vporq %zmm17, %zmm16, %zmm20
++         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
++         vptestmb %zmm20, %zmm20, %k1
++         kortestq %k1, %k1
++         jnz 7f
++         addq $$256, $0
++         cmpq $4, $0
++         jb 1b
++         movq $0, $1
++         subq $4, $1
++         cmpq $$128, $1
++         jb 3f
++         vmovdqu64 128($2,$4), %zmm16
++         vmovdqu64 192($2,$4), %zmm17
++         vpxorq 128($3,$4), %zmm16, %zmm16
++         vpxorq 192($3,$4), %zmm17, %zmm17
++         vporq %zmm17, %zmm16, %zmm20
++         vptestmb %zmm20, %zmm20, %k1
++         kortestq %k1, %k1
++         jz 5f
++         leaq 128($4), $0
++         jmp 7f
++       3:
++         movq $4, $0
++         vmovdqu64 ($2,$0), %zmm16
++         vmovdqu64 64($2,$0), %zmm17
++         vmovdqu64 128($2,$0), %zmm18
++         vmovdqu64 192($2,$0), %zmm19
++         vpxorq ($3,$0), %zmm16, %zmm16
++         vpxorq 64($3,$0), %zmm17, %zmm17
++         vpxorq 128($3,$0), %zmm18, %zmm18
++         vpxorq 192($3,$0), %zmm19, %zmm19
++         vporq %zmm17, %zmm16, %zmm20
++         vpternlogd $$0xFE, %zmm19, %zmm18, %zmm20
++         vptestmb %zmm20, %zmm20, %k1
++         kortestq %k1, %k1
++         jnz 7f
++       5:
++         movq $$-1, $0
++         jmp 9f
++       7:
++         vptestmb %zmm16, %zmm16, %k1
++         kmovq %k1, $1
++         testq $1, $1
++         jnz 8f
++         addq $$64, $0
++         vptestmb %zmm17, %zmm17, %k1
++         kmovq %k1, $1
++         testq $1, $1
++         jnz 8f
++         addq $$64, $0
++         vptestmb %zmm18, %zmm18, %k1
++         kmovq %k1, $1
++         testq $1, $1
++         jnz 8f
++         addq $$64, $0
++         vptestmb %zmm19, %zmm19, %k1
++         kmovq %k1, $1
++       8:
++         tzcntq $1, $1
++         addq $1, $0
++       9:"
++            : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(last)
++            : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20",
++              "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "k1", "cc", "memory" : "volatile")
++    at < 0 ? nil : at.to_i32!
++  end
++
+   # :nodoc:
+   @[AlwaysInline]
+   def self.short_equal_bytes?(left : Bytes, right : Bytes) : Bool
+@@ -476,118 +644,12 @@ module SIMD::X86::AVX512
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
+-  # As `find_byte`, comparing `left` against `right`, which are the same
+-  # length.
++  # `left` against `right`, which are the same length. `Auto` picks one of the three itself.
+   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2")]
+   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
+-    return nil if left.empty?
+-    base = left.to_unsafe
+-    n = left.size.to_u64
+-    other = right.to_unsafe
+-    offset = 0_u64
+-    bits = 0_u64
+-    rest = 0_u64
+-    asm("xorq $0, $0
+-         cmpq $$64, $4
+-         jb 4f
+-         cmpq $$256, $4
+-         jb 2f
+-         leaq -256($4), $2
+-         .p2align 5
+-       1:
+-         vmovdqu64 ($3,$0), %zmm2
+-         vpxorq ($5,$0), %zmm2, %zmm2
+-         vmovdqu64 64($3,$0), %zmm3
+-         vpxorq 64($5,$0), %zmm3, %zmm3
+-         vmovdqu64 128($3,$0), %zmm4
+-         vpxorq 128($5,$0), %zmm4, %zmm4
+-         vmovdqu64 192($3,$0), %zmm5
+-         vpxorq 192($5,$0), %zmm5, %zmm5
+-         vporq %zmm3, %zmm2, %zmm6
+-         vpternlogd $$0xFE, %zmm5, %zmm4, %zmm6
+-         vptestmb %zmm6, %zmm6, %k1
+-         kortestq %k1, %k1
+-         jnz 7f
+-         addq $$256, $0
+-         cmpq $2, $0
+-         jbe 1b
+-       2:
+-         movq $4, $2
+-         subq $0, $2
+-         cmpq $$128, $2
+-         jb 3f
+-         vmovdqu64 ($3,$0), %zmm0
+-         vpcmpneqb ($5,$0), %zmm0, %k1
+-         vmovdqu64 64($3,$0), %zmm0
+-         vpcmpneqb 64($5,$0), %zmm0, %k2
+-         kortestq %k2, %k1
+-         jnz 6f
+-         addq $$128, $0
+-         subq $$128, $2
+-       3:
+-         cmpq $$64, $2
+-         jb 5f
+-         vmovdqu64 ($3,$0), %zmm0
+-         vpcmpneqb ($5,$0), %zmm0, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         subq $$64, $2
+-       5:
+-         testq $2, $2
+-         jz 8f
+-         leaq -64($4), $0
+-         vmovdqu64 ($3,$0), %zmm0
+-         vpcmpneqb ($5,$0), %zmm0, %k1
+-         kmovq %k1, $1
+-         jmp 9f
+-       6:
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         kmovq %k2, $1
+-         jmp 9f
+-       7:
+-         vptestmb %zmm2, %zmm2, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestmb %zmm3, %zmm3, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestmb %zmm4, %zmm4, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestmb %zmm5, %zmm5, %k1
+-         kmovq %k1, $1
+-         jmp 9f
+-       4:
+-         movq $$-1, $1
+-         bzhiq $4, $1, $1
+-         kmovq $1, %k7
+-         vmovdqu8 ($3), %zmm0{%k7}{z}
+-         vmovdqu8 ($5), %zmm2{%k7}{z}
+-         vpcmpneqb %zmm2, %zmm0, %k1
+-         kmovq %k1, $1
+-         jmp 9f
+-       8:
+-         xorl ${1:k}, ${1:k}
+-       9:
+-         vzeroupper"
+-            : "=&r"(offset), "=&r"(bits), "=&r"(rest)
+-            : "r"(base), "r"(n), "r"(other)
+-            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
+-              "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
+-            : "volatile")
+-    SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return two_block_first_mismatch(left, right) if left.size <= 128
++    return four_block_first_mismatch(left, right) if left.size <= CPU::AVX512_COMPARE_STEP
++    wide_first_mismatch(left, right)
+   end
+ 
+   # The wide scan uses one block per reverse step. For inputs shorter than
+diff --git n-main3/src/SIMD/backends/x86/AVX2/byte-search.cr n-land/src/SIMD/backends/x86/AVX2/byte-search.cr
+index 5f8d6cc..5f6e164 100644
+--- n-main3/src/SIMD/backends/x86/AVX2/byte-search.cr
++++ n-land/src/SIMD/backends/x86/AVX2/byte-search.cr
+@@ -918,10 +918,104 @@ module SIMD::X86::AVX2
+     end
+   end
+ 
++  # 32 to 64 bytes as two vectors that can overlap.
++  @[AlwaysInline]
++  private def self.two_vector_first_mismatch(left : Bytes, right : Bytes) : Int32?
++    a, b, step = left.to_unsafe, right.to_unsafe, left.size.to_i64 &- WIDTH
++    at = -1_i64
++    bits = 0_u64
++    tmp = 0_u64
++    asm("vmovdqu ($3), %ymm0
++         vmovdqu ($3,%rcx), %ymm1
++         vpcmpeqb ($4), %ymm0, %ymm0
++         vpcmpeqb ($4,%rcx), %ymm1, %ymm1
++         vpand %ymm1, %ymm0, %ymm2
++         vpmovmskb %ymm2, ${1:k}
++         movq $$-1, $0
++         incl ${1:k}
++         jz 1f
++         vpmovmskb %ymm0, ${1:k}
++         vpmovmskb %ymm1, ${2:k}
++         notl ${1:k}
++         notl ${2:k}
++         shlq %cl, $2
++         orq $2, $1
++         bsfq $1, $0
++       1:
++         vzeroupper"
++            : "=&r"(at), "=&r"(bits), "=&r"(tmp)
++            : "r"(a), "r"(b), "{rcx}"(step)
++            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
++    SIMD::X86.finish_win64_avx
++    at < 0 ? nil : at.to_i32!
++  end
++
++  # 64 to 128 bytes as two vectors from the start and two up to the end, which can overlap.
++  # No branch depends on the vector with the difference.
++  @[AlwaysInline]
++  private def self.four_vector_first_mismatch(left : Bytes, right : Bytes) : Int32?
++    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
++    at = -1_i64
++    bits = 0_u64
++    tmp = 0_u64
++    asm("vmovdqu ($3), %ymm0
++         vmovdqu 32($3), %ymm1
++         vmovdqu -64($3,$5), %ymm2
++         vmovdqu -32($3,$5), %ymm3
++         vpcmpeqb ($4), %ymm0, %ymm0
++         vpcmpeqb 32($4), %ymm1, %ymm1
++         vpcmpeqb -64($4,$5), %ymm2, %ymm2
++         vpcmpeqb -32($4,$5), %ymm3, %ymm3
++         vpand %ymm1, %ymm0, %ymm4
++         vpand %ymm3, %ymm2, %ymm5
++         vpand %ymm5, %ymm4, %ymm4
++         vpmovmskb %ymm4, ${1:k}
++         movq $$-1, $0
++         incl ${1:k}
++         jz 1f
++         vpmovmskb %ymm2, ${0:k}
++         vpmovmskb %ymm3, ${2:k}
++         notl ${0:k}
++         notl ${2:k}
++         shlq $$32, $2
++         orq $2, $0
++         bsfq $0, $0
++         leaq -64($0,$5), $0
++         vpmovmskb %ymm0, ${1:k}
++         vpmovmskb %ymm1, ${2:k}
++         notl ${1:k}
++         notl ${2:k}
++         shlq $$32, $2
++         orq $2, $1
++         bsfq $1, $1
++         cmovnzq $1, $0
++       1:
++         vzeroupper"
++            : "=&r"(at), "=&r"(bits), "=&r"(tmp)
++            : "r"(a), "r"(b), "r"(n)
++            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
++    SIMD::X86.finish_win64_avx
++    at < 0 ? nil : at.to_i32!
++  end
++
+   @[TargetFeature("+avx2")]
+   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
+     return SSE2.first_mismatch(left, right) if left.size < WIDTH
++    return medium_first_mismatch(left, right) if left.size <= 4 * WIDTH
++    long_first_mismatch(left, right)
++  end
+ 
++  # :nodoc: 32 to 128 bytes. `Auto` calls this and `long_first_mismatch` itself. As one function
++  # it took Zen 3 20% longer either at 48 and 64 bytes or at 160.
++  @[TargetFeature("+avx2")]
++  def self.medium_first_mismatch(left : Bytes, right : Bytes) : Int32?
++    return two_vector_first_mismatch(left, right) if left.size <= 2 * WIDTH
++    four_vector_first_mismatch(left, right)
++  end
++
++  # :nodoc: More than 128 bytes.
++  @[TargetFeature("+avx2")]
++  def self.long_first_mismatch(left : Bytes, right : Bytes) : Int32?
+     base = left.to_unsafe
+     n = left.size.to_u64
+     other = right.to_unsafe
+diff --git n-main3/src/SIMD/operations/byte-search.cr n-land/src/SIMD/operations/byte-search.cr
+index 7b578ec..d3cc05c 100644
+--- n-main3/src/SIMD/operations/byte-search.cr
++++ n-land/src/SIMD/operations/byte-search.cr
+@@ -136,7 +136,12 @@ module SIMD
+           if left.size <= 32
+             return X86::SSE2.short_first_mismatch(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
+           end
+-          return X86::AVX2.first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
++          if left.size <= 128
++            return X86::AVX512.two_block_first_mismatch(left, right) if CPU.direct_comparison > 1
++            return X86::AVX2.medium_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
++          else
++            return X86::AVX2.long_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
++          end
+           return first_mismatch_over_avx2(left, right)
+         end
+       {% end %}
+@@ -150,13 +155,14 @@ module SIMD
+   end
+ 
+   {% if flag?(:x86_64) %}
+-    # `Auto` for two inputs of one length that the callers do not give to AVX2
+-    # themselves. That call skips this one, which took up to 0.8 ns on servers.
+-    # Out of line, as LLVM no longer inlined `first_mismatch` with all of these
+-    # calls in it, which cost shorter inputs a call.
++    # `Auto` for two inputs of one length that the callers do not compare or give to
++    # AVX2 themselves: over 128 bytes with AVX-512. Out of line, as LLVM no longer
++    # inlined `first_mismatch` with all of these calls in it, which cost shorter
++    # inputs a call. It must stay three jumps (see `four_block_first_mismatch`).
+     @[NoInline]
+     private def self.first_mismatch_over_avx2(left : Bytes, right : Bytes) : Int32?
+-      return X86::AVX512.first_mismatch(left, right) if left.size > CPU.direct_avx512_over
++      return X86::AVX512.wide_first_mismatch(left, right) if left.size > CPU.direct_avx512_comparison_over
++      return X86::AVX512.four_block_first_mismatch(left, right) if CPU.direct_comparison > 1
+       dispatch_first_mismatch(left, right, Backend::Auto)
+     end
+   {% end %}
+@@ -184,8 +190,8 @@ module SIMD
+         end
+       end
+     {% end %}
+-    trace_resolve_wide("SIMD.first_mismatch", left.size, backend, 16, CPU::AVX512_SEARCH_MIN) if CPU.trace?
+-    selected = CPU.resolve_wide(backend, left.size, 16, CPU::AVX512_SEARCH_MIN)
++    trace_resolve_wide("SIMD.first_mismatch", left.size, backend, 16, CPU::AVX512_COMPARE_MIN) if CPU.trace?
++    selected = CPU.resolve_wide(backend, left.size, 16, CPU::AVX512_COMPARE_MIN)
+     case selected
+     when .sse2?
+       {% if flag?(:x86_64) %}
+@@ -279,7 +285,12 @@ module SIMD
+           if left.size <= 32
+             return X86::SSE2.short_equal_bytes?(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
+           end
+-          return X86::AVX2.first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
++          if left.size <= 128
++            return X86::AVX512.two_block_first_mismatch(left, right).nil? if CPU.direct_comparison > 1
++            return X86::AVX2.medium_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
++          else
++            return X86::AVX2.long_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
++          end
+           return first_mismatch_over_avx2(left, right).nil?
+         end
+       {% elsif !flag?(:aarch64) %}
+diff --git n-main3/src/SIMD/runtime/CPU.cr n-land/src/SIMD/runtime/CPU.cr
+index 0bd33a5..409337a 100644
+--- n-main3/src/SIMD/runtime/CPU.cr
++++ n-land/src/SIMD/runtime/CPU.cr
+@@ -464,12 +464,18 @@ module SIMD::CPU
+     FEATURES & AVX512_SCAN_FEATURES == AVX512_SCAN_FEATURES
+   end
+ 
+-  # :nodoc: The bytes from which `Auto` runs the AVX-512 `find_byte` and
+-  # `first_mismatch`. From 256 to 511 they take 0.87 to 0.93 of the AVX2 time on Intel
+-  # CPUs. On Zen 4, which splits each 512-bit instruction in two, comparisons take 0.73
+-  # to 0.99 and `find_byte` 0.93 to 1.01 (docs/WHY-IT-MATCHES-C.md).
++  # :nodoc: The bytes from which `Auto` runs the AVX-512 `find_byte`. From 256 to 511 it takes
++  # 0.87 to 0.93 of the AVX2 time on Intel CPUs. On Zen 4, which splits each 512-bit
++  # instruction in two, it takes 0.93 to 1.01 (docs/WHY-IT-MATCHES-C.md).
+   AVX512_SEARCH_MIN = 256
+ 
++  # :nodoc: The bytes from which `Auto` compares with AVX-512, which it also does below 16.
++  # SSE2 compares 16 to 32 bytes on every CPU.
++  AVX512_COMPARE_MIN = 33
++
++  # :nodoc: The bytes in one step of the AVX-512 comparison, whose loop starts above this.
++  AVX512_COMPARE_STEP = 256
++
+   # :nodoc: What the AVX-512 byte-set search needs: VBMI for `vpermb`, and BMI2.
+   def self.avx512_sets? : Bool
+     avx512_scans? && FEATURES.avx512_vbmi?
+@@ -877,9 +883,9 @@ module SIMD::CPU
+     untraced && sve? ? SVE_COMPARE_UNDER : 0_u32
+   end
+ 
+-  # :nodoc: How `Auto` compares up to 32 bytes on x86-64 without the dispatcher: 2 is with
+-  # AVX-512 under 16 bytes, 1 is without it, and 0 stands for a CPU without SSE2 and for
+-  # an installed sink.
++  # :nodoc: How `Auto` compares on x86-64 without the dispatcher: 2 is with AVX-512 below 16
++  # and above 32 bytes, 1 is without it, and 0 stands for a CPU without SSE2 and for an
++  # installed sink.
+   class_getter direct_comparison : Int32 = direct_comparison_kind(@@dispatch_sink.nil?)
+ 
+   private def self.direct_comparison_kind(untraced : Bool) : Int32
+@@ -904,6 +910,21 @@ module SIMD::CPU
+     avx512_scans? ? AVX512_SEARCH_MIN - 1 : Int32::MAX
+   end
+ 
++  # :nodoc: As `direct_avx2_max` and `direct_avx512_over`, for comparisons. With AVX-512 they
++  # leave AVX2 out, and the second value is where its loop starts.
++  class_getter direct_avx2_comparison_max : Int32 = direct_avx2_comparison_length(@@dispatch_sink.nil?)
++
++  private def self.direct_avx2_comparison_length(untraced : Bool) : Int32
++    untraced && FEATURES.avx2? && !avx512_scans? ? Int32::MAX : 0
++  end
++
++  # :nodoc:
++  class_getter direct_avx512_comparison_over : Int32 = direct_avx512_comparison_length(@@dispatch_sink.nil?)
++
++  private def self.direct_avx512_comparison_length(untraced : Bool) : Int32
++    untraced && avx512_scans? ? AVX512_COMPARE_STEP : Int32::MAX
++  end
++
+   private def self.direct_avx512_length(untraced : Bool) : Int32
+     untraced && avx512_scans? ? AVX512_SEARCH_MIN - 1 : Int32::MAX
+   end
+@@ -915,7 +936,9 @@ module SIMD::CPU
+     @@untraced_avx2 = FEATURES.avx2? && sink.nil?
+     @@direct_comparison = direct_comparison_kind(sink.nil?)
+     @@direct_avx2_max = direct_avx2_length(sink.nil?)
++    @@direct_avx2_comparison_max = direct_avx2_comparison_length(sink.nil?)
+     @@direct_avx512_over = direct_avx512_length(sink.nil?)
++    @@direct_avx512_comparison_over = direct_avx512_comparison_length(sink.nil?)
+   end
+ 
+   # True while a sink is installed (`SIMD_TRACE_DISPATCH=1`, or inside
+diff --git n-main3/src/SIMD.cr n-land/src/SIMD.cr
+index d6fbae2..dbab441 100644
+--- n-main3/src/SIMD.cr
++++ n-land/src/SIMD.cr
+@@ -80,7 +80,8 @@ module SIMD
+ 
+   # :nodoc: The input length from which `Auto` runs the AVX-512 byte scans
+   # (`X86::AVX512`) with AVX-512, AVX2, BMI2 and POPCNT enabled, except
+-  # `find_byte` and `first_mismatch`, which use `CPU::AVX512_SEARCH_MIN`.
++  # `find_byte` and `first_mismatch`, which use `CPU::AVX512_SEARCH_MIN` and
++  # `CPU::AVX512_COMPARE_MIN`.
+   # last_mismatch follows the same policy. The forward scans and count
+   # measured faster from 512 bytes than the AVX2 kernels, or within
+   # 7%, on every CI runner with AVX-512 (Xeon
+diff --git n-main3/spec/explicit-tier_spec.cr n-land/spec/explicit-tier_spec.cr
+index 4775641..2d34449 100644
+--- n-main3/spec/explicit-tier_spec.cr
++++ n-land/spec/explicit-tier_spec.cr
+@@ -1453,7 +1453,7 @@ end
+ private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
+   bytes = byte_search_rungs(16)
+   scans = byte_search_rungs(16, avx512: SIMD::AVX512_SCAN_MIN)
+-  first_mismatch = byte_search_rungs(16, avx512: SIMD::CPU::AVX512_SEARCH_MIN)
++  first_mismatch = byte_search_rungs(16, avx512: SIMD::CPU::AVX512_COMPARE_MIN)
+   {% if flag?(:aarch64) && flag?(:linux) %}
+     # SVE compares up to 16 bytes under a predicate. NEON takes everything longer.
+     first_mismatch.unshift(Test::Tier::Explicit::Rung.new("sve", 2, -> { SIMD::CPU.sve? }, 16, auto_min: 0, auto_max: 16, explicit_max: 16))
+diff --git n-main3/spec/guard-pages_spec.cr n-land/spec/guard-pages_spec.cr
+index c05ef15..5273b6d 100644
+--- n-main3/spec/guard-pages_spec.cr
++++ n-land/spec/guard-pages_spec.cr
+@@ -69,6 +69,27 @@ describe "guard-page boundary safety across lengths 0..130" do
+     end
+   end
+ 
++  # Comparisons end with vectors that reach the last byte at each of these lengths. AVX-512
++  # changes from two blocks to four at 129, to its loop at 257, and from two blocks after
++  # the loop to four at 385.
++  it "keeps comparisons within bounds at lengths 131..520" do
++    backends = [SIMD::Backend::Auto] + explicit_backends
++    Guard.with_both_guards do |p1, p2, _, at_end|
++      (131..520).each do |n|
++        left = Guard.slice_at(p1, n, at_end, UInt8)
++        right = Guard.slice_at(p2, n, at_end, UInt8)
++        n.times { |i| left[i] = right[i] = (i &* 7 &+ 3).to_u8! }
++        backends.each do |backend|
++          SIMD.first_mismatch(left, right, backend: backend).should be_nil
++          SIMD.equal_bytes?(left, right, backend: backend).should be_true
++          right[n - 1] ^= 1
++          SIMD.first_mismatch(left, right, backend: backend).should eq(n - 1)
++          right[n - 1] ^= 1
++        end
++      end
++    end
++  end
++
+   # Exercise SSSE3, SSE4.1, nibble lookup and SVE2 MATCH where available.
+   # For count_byte_class, AVX2+POPCNT excludes ASCIIDigit. Its minimum is
+   # 64 bytes for explicit requests in the AVX2 family and 4,096 for Auto.
+diff --git n-main3/spec/short-mismatch_spec.cr n-land/spec/short-mismatch_spec.cr
+index bc0ed44..46e0513 100644
+--- n-main3/spec/short-mismatch_spec.cr
++++ n-land/spec/short-mismatch_spec.cr
+@@ -20,15 +20,22 @@ require "./spec-helper"
+   # The same for x86-64. Each sum is made from the one before it, so that LLVM cannot put
+   # several into one register. Twelve fit into the registers of SSE2 with room for the
+   # comparison. Of 24 in a method built with AVX-512 some are in xmm16 to xmm31.
+-  {% for name, traits in {SSE2: {12, "+sse2"}, AVX512: {24, "+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl"}} %}
++  {% avx512 = "+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl" %}
++  {% for name, traits in {
++                           sse2:          {12, "+sse2", "SSE2.short_equal_bytes?(left, right)", "SSE2.short_first_mismatch"},
++                           avx512:        {24, avx512, "AVX512.short_equal_bytes?(left, right)", "AVX512.short_first_mismatch"},
++                           avx512_to_128: {24, avx512, "AVX512.two_block_first_mismatch(left, right).nil?", "AVX512.two_block_first_mismatch"},
++                           avx512_to_256: {24, avx512, "AVX512.four_block_first_mismatch(left, right).nil?", "AVX512.four_block_first_mismatch"},
++                           avx512_to_512: {24, avx512, "AVX512.wide_first_mismatch(left, right).nil?", "AVX512.wide_first_mismatch"},
++                         } %}
+     @[NoInline]
+     @[TargetFeature({{traits[1]}})]
+-    private def sums_around_{{name.downcase.id}}(left : Bytes, right : Bytes, values : Pointer(Float64), sums : Pointer(Float64)) : {Bool, Int32?}
++    private def sums_around_{{name.id}}(left : Bytes, right : Bytes, values : Pointer(Float64), sums : Pointer(Float64)) : {Bool, Int32?}
+       sum0 = values[0]
+       {% for i in 1...traits[0] %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
+       {% end %}
+-      equal = SIMD::X86::{{name.id}}.short_equal_bytes?(left, right)
+-      at = SIMD::X86::{{name.id}}.short_first_mismatch(left, right)
++      equal = SIMD::X86::{{traits[2].id}}
++      at = SIMD::X86::{{traits[3].id}}(left, right)
+       total = 0.0
+       {% for i in 0...traits[0] %} total = total * 0.5 + sum{{i}}
+         sums[{{i}}] = total
+@@ -67,22 +74,55 @@ describe "short first_mismatch" do
+       sum = total = 0.0
+       totals = values.map { |value| sum = sum * 0.5 + value }.map { |value| total = total * 0.5 + value }
+       sums = Array.new(24, 0.0)
+-      {15, 16, 25, 32}.each do |n|
+-        next if n < 16 && !SIMD::CPU.avx512_scans?
++      {15, 16, 25, 32, 33, 100, 200, 300, 500}.each do |n|
++        next if !(16..32).includes?(n) && !SIMD::CPU.avx512_scans?
+         left = Bytes.new(n) { |i| (i &* 37).to_u8! }
+         [nil, 0, 7, n - 1].each do |at|
+           right = left.dup
+           right[at] ^= 0x10_u8 if at
+           sums.fill(0.0)
+-          got = n < 16 ? sums_around_avx512(left, right, values.to_unsafe, sums.to_unsafe) : sums_around_sse2(left, right, values.to_unsafe, sums.to_unsafe)
++          got = case n
++                when ..15  then sums_around_avx512(left, right, values.to_unsafe, sums.to_unsafe)
++                when ..32  then sums_around_sse2(left, right, values.to_unsafe, sums.to_unsafe)
++                when ..128 then sums_around_avx512_to_128(left, right, values.to_unsafe, sums.to_unsafe)
++                when ..256 then sums_around_avx512_to_256(left, right, values.to_unsafe, sums.to_unsafe)
++                else            sums_around_avx512_to_512(left, right, values.to_unsafe, sums.to_unsafe)
++                end
+           got.should eq({at.nil?, at})
+-          count = n < 16 ? 24 : 12
++          count = (16..32).includes?(n) ? 12 : 24
+           sums.first(count).should eq(totals.first(count))
+         end
+       end
+     end
+   {% end %}
+ 
++  # Longer inputs are compared in vectors that overlap at the end, and the position comes from
++  # several masks at once. The second difference is in the same vector, in each later one
++  # and in the last byte.
++  it "finds the first of two differences on either side of every vector" do
++    backends = [SIMD::Backend::Auto] + explicit_backends
++    {34, 48, 63, 64, 65, 95, 96, 97, 127, 128, 129, 160, 191, 192, 193, 255, 256, 257, 272, 383, 384, 385, 511, 512, 513, 640, 641}.each do |n|
++      left = Bytes.new(n) { |i| (i &* 37 &+ n).to_u8! }
++      right = left.dup
++      n.times do |first|
++        right[first] ^= 0x80_u8
++        {0, 1, 31, 32, 63, 64, 127, 128, 192, 256, n - 1 - first}.each do |distance|
++          second = first + distance
++          next if second >= n
++          right[second] ^= 0x01_u8
++          backends.each do |backend|
++            got = SIMD.first_mismatch(left, right, backend: backend)
++            fail "#{backend} n=#{n} first=#{first} second=#{second}: got #{got.inspect}" unless got == first
++            fail "#{backend} n=#{n} first=#{first} second=#{second}: equal" if SIMD.equal_bytes?(left, right, backend: backend)
++          end
++          right[second] ^= 0x01_u8
++        end
++        right[first] ^= 0x80_u8
++      end
++      backends.each { |backend| SIMD.first_mismatch(left, right, backend: backend).should be_nil }
++    end
++  end
++
+   # Up to 32 bytes the inputs are compared as words or vectors that overlap, or under
+   # a mask. Two differences at once show that the first is found from either one.
+   it "finds the first of any two differences up to 33 bytes" do
