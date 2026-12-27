@@ -634,6 +634,11 @@ SETS.each do |members, set|
   compare_set.call("1-31 B, no match", short.call(plain), 256)
   compare_set.call("16-96 B, no match", near_16, 256)
   compare_set.call("16-64 B text, per input", short_pieces, 4096)
+  # The only member is the last byte, so that every search returns a position.
+  ends = Array.new(2 * SAMPLES + 1) do
+    Array.new(1024) { plain[100, random.rand(64..128)].dup.tap { |input| input[-1] = set.uniq_ptr[0] } }
+  end
+  compare_new_lengths("set of #{members}, 64-128 B, last byte, new lengths", ends, ->(work : Work) { set_c(work, set, 1) }, ->(work : Work) { set_simd(work, set, 1) })
   new_lengths.each do |name, lists|
     compare_new_lengths("set of #{members}, #{name}", lists, ->(work : Work) { set_c(work, set, 1) }, ->(work : Work) { set_simd(work, set, 1) })
   end
