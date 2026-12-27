@@ -1,0 +1,311 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 04:28:58
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 05:02:44
+@@ -19,6 +19,9 @@
+ # matched. `find_byte` and `find_in_bitmap` start the loop at a 64-byte boundary
+ # from 512 bytes, as elsewhere every load would cross a cache line.
+ #
++# `find_byte` searches a whole input of 128 to 256 bytes as its first two blocks and its last
++# two, which overlap, so that no branch depends on the length (label 10). `Auto` holds the search
++# of 65 to 128 bytes itself (`two_block_find_byte`).
+ # `find_byte` also tests its first eight blocks one by one from 512 bytes. Past them it
+ # finds the position in a step without branches (label 7): `tzcnt` sets the carry flag for
+ # a block without a match, and `cmovc` then takes the position from the blocks after it.
+@@ -280,7 +283,7 @@
+          cmpq $$64, $4
+          jb 4f
+          cmpq $$256, $4
+-         jb 2f
++         jbe 10f
+          leaq -256($4), $2
+          cmpq $$512, $4
+          jb 1f
+@@ -400,6 +403,24 @@
+          addq $2, $0
+          movl $$1, ${1:k}
+          jmp 9f
++       10:
++         cmpq $$128, $4
++         jb 2b
++         vpcmpeqb ($3), %zmm1, %k1
++         vpcmpeqb 64($3), %zmm1, %k2
++         vpcmpeqb -128($3,$4), %zmm1, %k3
++         vpcmpeqb -64($3,$4), %zmm1, %k4
++         kortestq %k2, %k1
++         jnz 6b
++         kortestq %k4, %k3
++         jz 8f
++         leaq -128($4), $0
++         kmovq %k3, $1
++         testq $1, $1
++         jnz 9f
++         addq $$64, $0
++         kmovq %k4, $1
++         jmp 9f
+        4:
+          movq $$-1, $1
+          bzhiq $4, $1, $1
+@@ -418,7 +439,8 @@
+               "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   # The first byte of `input` that is in the set with this 256-bit `bitmap`.
+@@ -576,9 +598,38 @@
+               "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
++  # :nodoc: `find_byte` for 64 to 128 bytes, for a caller built without AVX-512: the first
++  # block and the last. The position is found as in `two_block_first_mismatch`.
++  @[AlwaysInline]
++  def self.two_block_find_byte(input : Bytes, needle : UInt8) : Int32?
++    base = input.to_unsafe
++    second = input.size.to_i64 &- 64
++    at = -1_i64
++    bits = 0_u64
++    asm("vpbroadcastb ${4:k}, %zmm16
++         movq $$-1, $0
++         vpcmpeqb ($2), %zmm16, %k1
++         vpcmpeqb ($2,$3), %zmm16, %k2
++         kortestq %k2, %k1
++         jz 1f
++         kmovq %k2, $0
++         tzcntq $0, $0
++         addq $3, $0
++         kmovq %k1, $1
++         tzcntq $1, $1
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits)
++            : "r"(base), "r"(second), "r"(needle.to_u32)
++            : "xmm16", "ymm16", "zmm16", "k1", "k2", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
++  end
++
+   # :nodoc: `find_in_bitmap` for 1 to 128 bytes, for a caller built without AVX-512.
+   @[AlwaysInline]
+   def self.short_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+@@ -769,7 +820,8 @@
+               "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   # `left` against `right`, which are the same length. `Auto` picks one of the three itself.
+--- a/src/SIMD/backends/x86/AVX2/byte-search.cr	2026-12-27 04:28:58
++++ b/src/SIMD/backends/x86/AVX2/byte-search.cr	2026-12-27 05:02:44
+@@ -161,7 +161,8 @@
+             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   # Keep the three needle vectors alive inside one opaque asm region. If
+@@ -357,7 +358,8 @@
+             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   @[TargetFeature("+avx2")]
+@@ -579,7 +581,8 @@
+             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   # :nodoc: Searches 16 to 32 bytes for a member of a set with exact tables, the one for
+@@ -850,7 +853,8 @@
+             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   @[TargetFeature("+avx2")]
+@@ -1176,7 +1180,8 @@
+             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   # Compare complete blocks in descending order. A short prefix overlaps
+@@ -1369,7 +1374,8 @@
+             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   @[TargetFeature("+avx2")]
+@@ -1762,7 +1768,8 @@
+             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   @[TargetFeature("+avx2")]
+--- a/src/SIMD/backends/x86/AVX2.cr	2026-12-27 04:28:58
++++ b/src/SIMD/backends/x86/AVX2.cr	2026-12-27 05:02:44
+@@ -228,7 +228,8 @@
+             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "r11", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   @[TargetFeature("+avx2", cpu: "x86-64")]
+@@ -439,7 +440,8 @@
+             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil unless LLVM.expect_i1(bits != 0_u64, true)
++    offset.to_i! &+ bits.trailing_zeros_count
+   end
+ 
+   @[TargetFeature("+avx2", cpu: "x86-64")]
+--- a/src/SIMD/runtime/CPU.cr	2026-12-27 04:28:58
++++ b/src/SIMD/runtime/CPU.cr	2026-12-27 05:02:44
+@@ -464,10 +464,9 @@
+     FEATURES & AVX512_SCAN_FEATURES == AVX512_SCAN_FEATURES
+   end
+ 
+-  # :nodoc: The bytes from which `Auto` runs the AVX-512 `find_byte`. From 256 to 511 it takes
+-  # 0.87 to 0.93 of the AVX2 time on Intel CPUs. On Zen 4, which splits each 512-bit
+-  # instruction in two, it takes 0.93 to 1.01 (docs/WHY-IT-MATCHES-C.md).
+-  AVX512_SEARCH_MIN = 256
++  # :nodoc: The bytes from which `Auto` runs `find_byte` with AVX-512. Up to 64 bytes two
++  # overlapping AVX2 vectors do the same (docs/WHY-IT-MATCHES-C.md).
++  AVX512_SEARCH_MIN = 65
+ 
+   # :nodoc: The bytes from which `Auto` compares with AVX-512, which it also does below 16.
+   # SSE2 compares 16 to 32 bytes on every CPU.
+--- a/src/SIMD.cr	2026-12-27 04:28:58
++++ b/src/SIMD.cr	2026-12-27 05:02:44
+@@ -217,7 +217,11 @@
+             return X86::AVX2.find_byte_over_64(input, needle)
+           {% end %}
+         end
+-        return X86::AVX512.find_byte(input, needle) if input.size > CPU.direct_avx512_over
++        if input.size > CPU.direct_avx512_over
++          # The hint gives the kernel the straight way. Without it 300 bytes took up to 13% longer.
++          return X86::AVX512.find_byte(input, needle) if LLVM.expect_i1(input.size > 128, true)
++          return X86::AVX512.two_block_find_byte(input, needle)
++        end
+       end
+     {% end %}
+     dispatch_find_byte(input, needle, backend)
+--- a/spec/byte-scan-positions_spec.cr	2026-12-27 04:28:58
++++ b/spec/byte-scan-positions_spec.cr	2026-12-27 05:02:44
+@@ -59,6 +59,30 @@
+     end
+   end
+ 
++  # The AVX-512 `find_byte` takes up to 256 bytes as four blocks that overlap. Its explicit
++  # backend also takes 65 to 127 bytes here, and `Auto` searches those in the caller.
++  it "find one byte at every position of 1 to 260 bytes, alone and before others" do
++    set = SIMD::Byte::Set.new(Bytes[0x22])
++    storage = Bytes.new(324)
++    ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
++      (1..260).each do |size|
++        input = storage[32, size]
++        {0x67_u8, 0x22_u8}.each do |after|
++          # The bytes outside match, so a read past either end would answer.
++          storage.fill(0x22_u8)
++          input.fill(0x67_u8)
++          SIMD.find_byte(input, 0x22_u8, backend: backend).should be_nil
++          (size - 1).downto(0) do |position|
++            input[position] = 0x22_u8
++            got = {SIMD.find_byte(input, 0x22_u8, backend: backend), SIMD.find_any_of(input, set, backend: backend)}
++            fail "size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == {position, position}
++            input[position] = after
++          end
++        end
++      end
++    end
++  end
++
+   it "return the first match at every position and length, alone and before other matches" do
+     filler = 0x67_u8
+     two = Bytes[0x22, 0x5c]
+--- a/spec/byte-set_spec.cr	2026-12-27 04:28:58
++++ b/spec/byte-set_spec.cr	2026-12-27 05:02:44
+@@ -32,6 +32,20 @@
+       result
+     end
+   {% end %}
++
++  @[NoInline]
++  @[TargetFeature("+avx2,+bmi,+avx512f,+avx512bw,+avx512dq,+avx512vl")]
++  private def sums_around_two_block_find_byte(input : Bytes, needle : UInt8, values : Pointer(Float64), sums : Pointer(Float64))
++    sum0 = values[0]
++    {% for i in 1...24 %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
++    {% end %}
++    result = SIMD::X86::AVX512.two_block_find_byte(input, needle)
++    total = 0.0
++    {% for i in 0...24 %} total = total * 0.5 + sum{{i}}
++      sums[{{i}}] = total
++    {% end %}
++    result
++  end
+ {% end %}
+ 
+ describe SIMD::Byte::Set do
+@@ -160,6 +174,23 @@
+             sums_around_two_block_find_in_bitmap(input, set.bitmap_ptr, values.to_unsafe, sums.to_unsafe).should eq(at)
+             sums.should eq(totals)
+           end
++        end
++      end
++    end
++
++    it "keeps them when AVX-512 searches for one byte in the caller" do
++      next unless SIMD::CPU.avx512_scans?
++      values = Array.new(24) { |i| 1.5 + i * i }
++      sum = total = 0.0
++      totals = values.map { |value| sum = sum * 0.5 + value }.map { |value| total = total * 0.5 + value }
++      sums = Array.new(24, 0.0)
++      {64, 65, 100, 128}.each do |n|
++        {nil, 0, 63, n - 1}.each do |at|
++          input = Bytes.new(n, 0x61_u8)
++          input[at] = 0x26_u8 if at
++          sums.fill(0.0)
++          sums_around_two_block_find_byte(input, 0x26_u8, values.to_unsafe, sums.to_unsafe).should eq(at)
++          sums.should eq(totals)
+         end
+       end
+     end
