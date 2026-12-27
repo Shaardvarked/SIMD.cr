@@ -58,17 +58,15 @@ jobs:
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"
-          if [ "$RUNNER_ARCH" = ARM64 ]; then
-            offsets="0 5 10 15"
-            for version in sva svb; do
-              tree="$RUNNER_TEMP/$version"
-              git worktree add -q --detach "$tree" HEAD
-              git -C "$tree" apply "$PWD/variants/$version.patch"
-              (cd "$tree" && crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
-                spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version /"
-              trees+=" $version=$tree"
-            done
-          fi
+          trees="now=."; offsets="0 16 32 48"; versions=svc
+          if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svc svd"; fi
+          for version in $versions; do
+            tree="$RUNNER_TEMP/$version"
+            git worktree add -q --detach "$tree" HEAD
+            git -C "$tree" apply "$PWD/variants/$version.patch"
+            (cd "$tree" && crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
+              spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version /"
+            trees+=" $version=$tree"
+          done
           export ONLY='^(first difference|equality|first_block (1|2|3|4|10|80) blocks, equal|any_change (1|2|3|4|10|80) blocks, equal)'
           tools/time-offsets.sh 7 "$trees" $offsets | sed 's/^/OFF /'
