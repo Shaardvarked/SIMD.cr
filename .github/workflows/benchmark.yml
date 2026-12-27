@@ -54,13 +54,17 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Set searches in text, each version with its specs first. `br` tests one vector at a
-      # time after a hit in a wide step. `one` tests the first four vectors one at a time.
+      # Every search in text against C, also on Arm.
+      - name: Text
+        if: ${{ !cancelled() }}
+        run: ONLY='text, per match' tools/benchmark-versus-C.sh 9 | sed 's/^/TEXT /'
+      # Set searches in text, each version with its specs first. From 512 bytes they test
+      # vectors on their own before the wide loop: one at a time, or two or four ahead.
       - name: Compare versions
         if: ${{ !cancelled() && runner.arch == 'X64' }}
         run: |
           trees="now=."
-          for version in br one both; do
+          for version in single pair quad; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
             git -C "$tree" apply "$PWD/variants/$version.patch"
