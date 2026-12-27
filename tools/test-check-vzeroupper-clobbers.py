@@ -37,6 +37,15 @@ class WideOperandTest(unittest.TestCase):
             self.assertIn("missing subsequent vzeroupper", self.check(template, '"ymm0"', following))
         self.assertIn("missing subsequent vzeroupper", self.check("vzeroupper\\n" + template, regs))
 
+    def test_registers_from_16_need_no_cleanup(self):
+        high = "vpxorq %zmm16, %zmm16, %zmm16"
+        self.assertEqual(self.check(high, '"zmm16"'), "")
+        self.assertIn("missing clobbers: zmm16", self.check(high, '"memory"'))
+        for low in ("%zmm15", "%ymm0", "%zmm{{reg}}"):
+            with self.subTest(low=low):
+                errors = self.check(f"{high}\\nvmovdqu64 {low}, %zmm16", ", ".join(f'"zmm{i}"' for i in range(17)))
+                self.assertIn("missing subsequent vzeroupper", errors)
+
     def test_zmm_covers_ymm(self):
         regs = ", ".join(f'"zmm{i}"' for i in range(16))
         self.assertEqual(self.check("vmovdqu ($0), %ymm0\\nvzeroupper", regs), "")

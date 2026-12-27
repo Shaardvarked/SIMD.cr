@@ -1453,7 +1453,7 @@ end
 private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
   bytes = byte_search_rungs(16)
   scans = byte_search_rungs(16, avx512: SIMD::AVX512_SCAN_MIN)
-  first_mismatch = byte_search_rungs(16, avx512: SIMD::CPU::AVX512_SEARCH_MIN)
+  first_mismatch = byte_search_rungs(16, avx512: SIMD::CPU::AVX512_COMPARE_MIN)
   {% if flag?(:aarch64) && flag?(:linux) %}
     # SVE compares up to 16 bytes under a predicate. NEON takes everything longer.
     first_mismatch.unshift(Test::Tier::Explicit::Rung.new("sve", 2, -> { SIMD::CPU.sve? }, 16, auto_min: 0, auto_max: 16, explicit_max: 16))

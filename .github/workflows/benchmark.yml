@@ -54,11 +54,11 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Comparisons of up to 16 and up to 32 bytes with one masked AVX-512 load.
+      # Equal inputs of 33 to 128 bytes with fewer instructions around the AVX-512 comparison.
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="land mutr mutp"
+          trees="now=."; offsets="0 16 32 48"; versions="eq-e eq-f"
           if [ "$RUNNER_ARCH" = ARM64 ]; then offsets="0 5 10 15"; versions="svd sve2"; fi
           for version in $versions; do
             tree="$RUNNER_TEMP/$version"

@@ -136,7 +136,12 @@ module SIMD
           if left.size <= 32
             return X86::SSE2.short_first_mismatch(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
           end
-          return X86::AVX2.first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
+          if left.size <= 128
+            return X86::AVX512.two_block_first_mismatch(left, right) if CPU.direct_comparison > 1
+            return X86::AVX2.medium_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+          else
+            return X86::AVX2.long_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+          end
           return first_mismatch_over_avx2(left, right)
         end
       {% end %}
@@ -150,13 +155,14 @@ module SIMD
   end
 
   {% if flag?(:x86_64) %}
-    # `Auto` for two inputs of one length that the callers do not give to AVX2
-    # themselves. That call skips this one, which took up to 0.8 ns on servers.
-    # Out of line, as LLVM no longer inlined `first_mismatch` with all of these
-    # calls in it, which cost shorter inputs a call.
+    # `Auto` for two inputs of one length that the callers do not compare or give to
+    # AVX2 themselves: over 128 bytes with AVX-512. Out of line, as LLVM no longer
+    # inlined `first_mismatch` with all of these calls in it, which cost shorter
+    # inputs a call. It must stay three jumps (see `four_block_first_mismatch`).
     @[NoInline]
     private def self.first_mismatch_over_avx2(left : Bytes, right : Bytes) : Int32?
-      return X86::AVX512.first_mismatch(left, right) if left.size > CPU.direct_avx512_over
+      return X86::AVX512.wide_first_mismatch(left, right) if left.size > CPU.direct_avx512_comparison_over
+      return X86::AVX512.four_block_first_mismatch(left, right) if CPU.direct_comparison > 1
       dispatch_first_mismatch(left, right, Backend::Auto)
     end
   {% end %}
@@ -184,8 +190,8 @@ module SIMD
         end
       end
     {% end %}
-    trace_resolve_wide("SIMD.first_mismatch", left.size, backend, 16, CPU::AVX512_SEARCH_MIN) if CPU.trace?
-    selected = CPU.resolve_wide(backend, left.size, 16, CPU::AVX512_SEARCH_MIN)
+    trace_resolve_wide("SIMD.first_mismatch", left.size, backend, 16, CPU::AVX512_COMPARE_MIN) if CPU.trace?
+    selected = CPU.resolve_wide(backend, left.size, 16, CPU::AVX512_COMPARE_MIN)
     case selected
     when .sse2?
       {% if flag?(:x86_64) %}
@@ -279,7 +285,12 @@ module SIMD
           if left.size <= 32
             return X86::SSE2.short_equal_bytes?(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
           end
-          return X86::AVX2.first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
+          if left.size <= 128
+            return X86::AVX512.two_block_first_mismatch(left, right).nil? if CPU.direct_comparison > 1
+            return X86::AVX2.medium_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+          else
+            return X86::AVX2.long_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+          end
           return first_mismatch_over_avx2(left, right).nil?
         end
       {% elsif !flag?(:aarch64) %}

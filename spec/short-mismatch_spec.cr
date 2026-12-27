@@ -20,15 +20,22 @@ require "./spec-helper"
   # The same for x86-64. Each sum is made from the one before it, so that LLVM cannot put
   # several into one register. Twelve fit into the registers of SSE2 with room for the
   # comparison. Of 24 in a method built with AVX-512 some are in xmm16 to xmm31.
-  {% for name, traits in {SSE2: {12, "+sse2"}, AVX512: {24, "+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl"}} %}
+  {% avx512 = "+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl" %}
+  {% for name, traits in {
+                           sse2:          {12, "+sse2", "SSE2.short_equal_bytes?(left, right)", "SSE2.short_first_mismatch"},
+                           avx512:        {24, avx512, "AVX512.short_equal_bytes?(left, right)", "AVX512.short_first_mismatch"},
+                           avx512_to_128: {24, avx512, "AVX512.two_block_first_mismatch(left, right).nil?", "AVX512.two_block_first_mismatch"},
+                           avx512_to_256: {24, avx512, "AVX512.four_block_first_mismatch(left, right).nil?", "AVX512.four_block_first_mismatch"},
+                           avx512_to_512: {24, avx512, "AVX512.wide_first_mismatch(left, right).nil?", "AVX512.wide_first_mismatch"},
+                         } %}
     @[NoInline]
     @[TargetFeature({{traits[1]}})]
-    private def sums_around_{{name.downcase.id}}(left : Bytes, right : Bytes, values : Pointer(Float64), sums : Pointer(Float64)) : {Bool, Int32?}
+    private def sums_around_{{name.id}}(left : Bytes, right : Bytes, values : Pointer(Float64), sums : Pointer(Float64)) : {Bool, Int32?}
       sum0 = values[0]
       {% for i in 1...traits[0] %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
       {% end %}
-      equal = SIMD::X86::{{name.id}}.short_equal_bytes?(left, right)
-      at = SIMD::X86::{{name.id}}.short_first_mismatch(left, right)
+      equal = SIMD::X86::{{traits[2].id}}
+      at = SIMD::X86::{{traits[3].id}}(left, right)
       total = 0.0
       {% for i in 0...traits[0] %} total = total * 0.5 + sum{{i}}
         sums[{{i}}] = total
@@ -67,21 +74,54 @@ describe "short first_mismatch" do
       sum = total = 0.0
       totals = values.map { |value| sum = sum * 0.5 + value }.map { |value| total = total * 0.5 + value }
       sums = Array.new(24, 0.0)
-      {15, 16, 25, 32}.each do |n|
-        next if n < 16 && !SIMD::CPU.avx512_scans?
+      {15, 16, 25, 32, 33, 100, 200, 300, 500}.each do |n|
+        next if !(16..32).includes?(n) && !SIMD::CPU.avx512_scans?
         left = Bytes.new(n) { |i| (i &* 37).to_u8! }
         [nil, 0, 7, n - 1].each do |at|
           right = left.dup
           right[at] ^= 0x10_u8 if at
           sums.fill(0.0)
-          got = n < 16 ? sums_around_avx512(left, right, values.to_unsafe, sums.to_unsafe) : sums_around_sse2(left, right, values.to_unsafe, sums.to_unsafe)
+          got = case n
+                when ..15  then sums_around_avx512(left, right, values.to_unsafe, sums.to_unsafe)
+                when ..32  then sums_around_sse2(left, right, values.to_unsafe, sums.to_unsafe)
+                when ..128 then sums_around_avx512_to_128(left, right, values.to_unsafe, sums.to_unsafe)
+                when ..256 then sums_around_avx512_to_256(left, right, values.to_unsafe, sums.to_unsafe)
+                else            sums_around_avx512_to_512(left, right, values.to_unsafe, sums.to_unsafe)
+                end
           got.should eq({at.nil?, at})
-          count = n < 16 ? 24 : 12
+          count = (16..32).includes?(n) ? 12 : 24
           sums.first(count).should eq(totals.first(count))
         end
       end
     end
   {% end %}
+
+  # Longer inputs are compared in vectors that overlap at the end, and the position comes from
+  # several masks at once. The second difference is in the same vector, in each later one
+  # and in the last byte.
+  it "finds the first of two differences on either side of every vector" do
+    backends = [SIMD::Backend::Auto] + explicit_backends
+    {34, 48, 63, 64, 65, 95, 96, 97, 127, 128, 129, 160, 191, 192, 193, 255, 256, 257, 272, 383, 384, 385, 511, 512, 513, 640, 641}.each do |n|
+      left = Bytes.new(n) { |i| (i &* 37 &+ n).to_u8! }
+      right = left.dup
+      n.times do |first|
+        right[first] ^= 0x80_u8
+        {0, 1, 31, 32, 63, 64, 127, 128, 192, 256, n - 1 - first}.each do |distance|
+          second = first + distance
+          next if second >= n
+          right[second] ^= 0x01_u8
+          backends.each do |backend|
+            got = SIMD.first_mismatch(left, right, backend: backend)
+            fail "#{backend} n=#{n} first=#{first} second=#{second}: got #{got.inspect}" unless got == first
+            fail "#{backend} n=#{n} first=#{first} second=#{second}: equal" if SIMD.equal_bytes?(left, right, backend: backend)
+          end
+          right[second] ^= 0x01_u8
+        end
+        right[first] ^= 0x80_u8
+      end
+      backends.each { |backend| SIMD.first_mismatch(left, right, backend: backend).should be_nil }
+    end
+  end
 
   # Up to 32 bytes the inputs are compared as words or vectors that overlap, or under
   # a mask. Two differences at once show that the first is found from either one.

@@ -1,0 +1,89 @@
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 00:40:55
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr	2026-12-27 00:38:24
+@@ -72,7 +72,29 @@
+        1:"
+             : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n), "r"(second)
+             : "xmm16", "xmm17", "ymm16", "ymm17", "zmm16", "zmm17", "k1", "k2", "k3", "cc", "memory" : "volatile")
+-    at < 0 ? nil : at.to_i32!
++    # With the hint LLVM keeps a branch here. It would select each half of the result.
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
++  end
++
++  # :nodoc: The same without the position, so that nothing depends on the content either.
++  @[AlwaysInline]
++  def self.two_block_equal_bytes?(left : Bytes, right : Bytes) : Bool
++    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
++    second = ::Math.max(n &- 64, 0_i64)
++    mask = 0_u64
++    equal = 0_u32
++    asm("movq $$-1, $0
++         bzhiq $4, $0, $0
++         kmovq $0, %k1
++         vmovdqu8 ($2), %zmm16 {%k1} {z}
++         vmovdqu8 ($2,$5), %zmm17 {%k1} {z}
++         vpcmpneqb ($3), %zmm16, %k2 {%k1}
++         vpcmpneqb ($3,$5), %zmm17, %k3 {%k1}
++         kortestq %k3, %k2"
++            : "=&r"(mask), "={@ccz}"(equal) : "r"(a), "r"(b), "r"(n), "r"(second)
++            : "xmm16", "xmm17", "ymm16", "ymm17", "zmm16", "zmm17", "k1", "k2", "k3", "memory" : "volatile")
++    equal != 0
+   end
+ 
+   # :nodoc: 128 to 256 bytes as two blocks from the start and two up to the end. A function
+--- a/src/SIMD/operations/byte-search.cr	2026-12-27 00:40:55
++++ b/src/SIMD/operations/byte-search.cr	2026-12-27 00:41:07
+@@ -132,16 +132,18 @@
+         {% end %}
+       end
+       {% if flag?(:x86_64) %}
+-        if LLVM.expect_i1(left.size >= 16, true)
+-          if left.size <= 32
+-            return X86::SSE2.short_first_mismatch(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
+-          end
+-          if left.size <= 128
+-            return X86::AVX512.two_block_first_mismatch(left, right) if CPU.direct_comparison > 1
++        # As unsigned numbers negative sizes are over 128.
++        if left.size.to_u32! <= 32
++          return X86::SSE2.short_first_mismatch(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
++        end
++        if left.size.to_u32! <= 128
++          return X86::AVX512.two_block_first_mismatch(left, right) if CPU.direct_comparison > 1
++          if LLVM.expect_i1(left.size >= 16, true)
+             return X86::AVX2.medium_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+-          else
+-            return X86::AVX2.long_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
++            return first_mismatch_over_avx2(left, right)
+           end
++        elsif LLVM.expect_i1(left.size >= 16, true)
++          return X86::AVX2.long_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+           return first_mismatch_over_avx2(left, right)
+         end
+       {% end %}
+@@ -281,16 +283,18 @@
+         {% end %}
+       end
+       {% if flag?(:x86_64) %}
+-        if LLVM.expect_i1(left.size >= 16, true)
+-          if left.size <= 32
+-            return X86::SSE2.short_equal_bytes?(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
+-          end
+-          if left.size <= 128
+-            return X86::AVX512.two_block_first_mismatch(left, right).nil? if CPU.direct_comparison > 1
++        # As unsigned numbers negative sizes are over 128.
++        if left.size.to_u32! <= 32
++          return X86::SSE2.short_equal_bytes?(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
++        end
++        if left.size.to_u32! <= 128
++          return X86::AVX512.two_block_equal_bytes?(left, right) if CPU.direct_comparison > 1
++          if LLVM.expect_i1(left.size >= 16, true)
+             return X86::AVX2.medium_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+-          else
+-            return X86::AVX2.long_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
++            return first_mismatch_over_avx2(left, right).nil?
+           end
++        elsif LLVM.expect_i1(left.size >= 16, true)
++          return X86::AVX2.long_first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+           return first_mismatch_over_avx2(left, right).nil?
+         end
+       {% elsif !flag?(:aarch64) %}

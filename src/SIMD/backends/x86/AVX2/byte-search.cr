@@ -918,10 +918,104 @@ module SIMD::X86::AVX2
     end
   end
 
+  # 32 to 64 bytes as two vectors that can overlap. This and the next are macros because
+  # Crystal does not always inline a method with a `TargetFeature`, and without one LLVM
+  # cannot compile `finish_win64_avx`.
+  private macro two_vector_first_mismatch(left, right)
+    %a, %b, %step = {{left}}.to_unsafe, {{right}}.to_unsafe, {{left}}.size.to_i64 &- WIDTH
+    %at = -1_i64
+    %bits = 0_u64
+    %tmp = 0_u64
+    asm("vmovdqu ($3), %ymm0
+         vmovdqu ($3,%rcx), %ymm1
+         vpcmpeqb ($4), %ymm0, %ymm0
+         vpcmpeqb ($4,%rcx), %ymm1, %ymm1
+         vpand %ymm1, %ymm0, %ymm2
+         vpmovmskb %ymm2, ${1:k}
+         movq $$-1, $0
+         incl ${1:k}
+         jz 1f
+         vpmovmskb %ymm0, ${1:k}
+         vpmovmskb %ymm1, ${2:k}
+         notl ${1:k}
+         notl ${2:k}
+         shlq %cl, $2
+         orq $2, $1
+         bsfq $1, $0
+       1:
+         vzeroupper"
+            : "=&r"(%at), "=&r"(%bits), "=&r"(%tmp)
+            : "r"(%a), "r"(%b), "{rcx}"(%step)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
+    %at < 0 ? nil : %at.to_i32!
+  end
+
+  # 64 to 128 bytes as two vectors from the start and two up to the end, which can overlap.
+  # No branch depends on the vector with the difference.
+  private macro four_vector_first_mismatch(left, right)
+    %a, %b, %n = {{left}}.to_unsafe, {{right}}.to_unsafe, {{left}}.size.to_i64
+    %at = -1_i64
+    %bits = 0_u64
+    %tmp = 0_u64
+    asm("vmovdqu ($3), %ymm0
+         vmovdqu 32($3), %ymm1
+         vmovdqu -64($3,$5), %ymm2
+         vmovdqu -32($3,$5), %ymm3
+         vpcmpeqb ($4), %ymm0, %ymm0
+         vpcmpeqb 32($4), %ymm1, %ymm1
+         vpcmpeqb -64($4,$5), %ymm2, %ymm2
+         vpcmpeqb -32($4,$5), %ymm3, %ymm3
+         vpand %ymm1, %ymm0, %ymm4
+         vpand %ymm3, %ymm2, %ymm5
+         vpand %ymm5, %ymm4, %ymm4
+         vpmovmskb %ymm4, ${1:k}
+         movq $$-1, $0
+         incl ${1:k}
+         jz 1f
+         vpmovmskb %ymm2, ${0:k}
+         vpmovmskb %ymm3, ${2:k}
+         notl ${0:k}
+         notl ${2:k}
+         shlq $$32, $2
+         orq $2, $0
+         bsfq $0, $0
+         leaq -64($0,$5), $0
+         vpmovmskb %ymm0, ${1:k}
+         vpmovmskb %ymm1, ${2:k}
+         notl ${1:k}
+         notl ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         bsfq $1, $1
+         cmovnzq $1, $0
+       1:
+         vzeroupper"
+            : "=&r"(%at), "=&r"(%bits), "=&r"(%tmp)
+            : "r"(%a), "r"(%b), "r"(%n)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    SIMD::X86.finish_win64_avx
+    %at < 0 ? nil : %at.to_i32!
+  end
+
   @[TargetFeature("+avx2")]
   def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
     return SSE2.first_mismatch(left, right) if left.size < WIDTH
+    return medium_first_mismatch(left, right) if left.size <= 4 * WIDTH
+    long_first_mismatch(left, right)
+  end
 
+  # :nodoc: 32 to 128 bytes. `Auto` calls this and `long_first_mismatch` itself. As one function
+  # it took Zen 3 20% longer either at 48 and 64 bytes or at 160.
+  @[TargetFeature("+avx2")]
+  def self.medium_first_mismatch(left : Bytes, right : Bytes) : Int32?
+    return two_vector_first_mismatch(left, right) if left.size <= 2 * WIDTH
+    four_vector_first_mismatch(left, right)
+  end
+
+  # :nodoc: More than 128 bytes.
+  @[TargetFeature("+avx2")]
+  def self.long_first_mismatch(left : Bytes, right : Bytes) : Int32?
     base = left.to_unsafe
     n = left.size.to_u64
     other = right.to_unsafe
