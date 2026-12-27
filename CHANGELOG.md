@@ -112,7 +112,9 @@ Homebrew's. x86-64 has no such floor.
   of 48 to 128 bytes 0.74 to 0.88. `equal_bytes?` there takes up to 9% longer on AMD and up to 17% less on
   Emerald Rapids.
 - With AVX-512 `first_mismatch` and `equal_bytes?` on equal rows of 272 and 528 bytes take 0.81 to 0.95 of
-  the time. Equal rows of 288 to 384 bytes can take 9% longer.
+  the time.
+- With AVX-512 `first_mismatch` and `equal_bytes?` on equal inputs over 128 bytes take up to 16% less time, on
+  Intel CPUs at almost every length and on AMD CPUs mostly up to 256 bytes.
 - On Arm Linux with SVE, `first_mismatch` and `equal_bytes?` compare up to 16 bytes
   in one step that is the same for every length. On Neoverse, `equal_bytes?` on 1 to
   15 bytes of unpredictable length takes 1.4 to 1.8 ns, down from 5.2 to 5.6. At 32

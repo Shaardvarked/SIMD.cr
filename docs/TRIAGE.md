@@ -24,8 +24,8 @@
 1. Close the widest gaps with C on servers: the first difference in short inputs that differ on Neoverse N2, up to
    0.8 ns behind when their lengths repeat, and sets at 65 and 128 bytes on Emerald Rapids, 0.3 to 0.8 ns.
    [What is known](WHY-IT-MATCHES-C.md#on-servers)
-2. Catch up with C on equal rows of 576 bytes with AVX-512, 0.2 to 0.7 ns, and of 528 bytes on Granite Rapids, 0.5 ns. Find out why
-   `first_mismatch` on 33 to 64 bytes takes 2 ns longer with new lengths on the 6973P model of Granite Rapids.
+2. Find out why `first_mismatch` on 33 to 64 bytes takes up to 2 ns longer with new lengths on some Granite Rapids machines. Catch up with C
+   on equal rows of 320, 448 and 576 bytes on Zen 4, 0.3 to 0.5 ns.
 3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
