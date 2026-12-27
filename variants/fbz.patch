@@ -1,0 +1,26 @@
+diff --git n-main/src/SIMD/backends/x86/AVX-512/byte-search.cr n-fbz/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index a9fffab..103bd2e 100644
+--- n-main/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ n-fbz/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -23,7 +23,7 @@
+ # In text that is new to the CPU a match costs one wrongly guessed branch that way, not
+ # two. CPUs with AVX-512 have `tzcnt`.
+ module SIMD::X86::AVX512
+-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,-vzeroupper", cpu: "x86-64")]
+   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+     return nil if input.empty?
+     base = input.to_unsafe
+diff --git n-main/src/SIMD/backends/x86/AVX2.cr n-fbz/src/SIMD/backends/x86/AVX2.cr
+index 07eab1e..a06e326 100644
+--- n-main/src/SIMD/backends/x86/AVX2.cr
++++ n-fbz/src/SIMD/backends/x86/AVX2.cr
+@@ -12,7 +12,7 @@ module SIMD::X86::AVX2
+   # end with it, so the bytes they already counted are not counted again.
+   private COUNT_TAIL_MASK = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"
+ 
+-  @[TargetFeature("+avx2", cpu: "x86-64")]
++  @[TargetFeature("+avx2,-vzeroupper", cpu: "x86-64")]
+   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+     return SSE2.find_byte(input, needle) if LLVM.expect_i1(input.size < WIDTH, false)
+ 

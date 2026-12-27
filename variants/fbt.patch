@@ -1,0 +1,67 @@
+diff --git n-main/src/SIMD/backends/x86/AVX-512/byte-search.cr n-fbt/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index a9fffab..103bd2e 100644
+--- n-main/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ n-fbt/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -23,7 +23,7 @@
+ # In text that is new to the CPU a match costs one wrongly guessed branch that way, not
+ # two. CPUs with AVX-512 have `tzcnt`.
+ module SIMD::X86::AVX512
+-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,-vzeroupper", cpu: "x86-64")]
+   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+     return nil if input.empty?
+     base = input.to_unsafe
+diff --git n-main/src/SIMD/backends/x86/AVX2.cr n-fbt/src/SIMD/backends/x86/AVX2.cr
+index 07eab1e..d6a9b72 100644
+--- n-main/src/SIMD/backends/x86/AVX2.cr
++++ n-fbt/src/SIMD/backends/x86/AVX2.cr
+@@ -12,7 +12,36 @@ module SIMD::X86::AVX2
+   # end with it, so the bytes they already counted are not counted again.
+   private COUNT_TAIL_MASK = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"
+ 
+-  @[TargetFeature("+avx2", cpu: "x86-64")]
++  # :nodoc:
++  macro return_match_to_64(input, needle)
++    # 32 to 64 bytes: the vector at each end, which may overlap.
++    %base = {{input}}.to_unsafe
++    %last = %base + ({{input}}.size &- 32)
++    %byte = {{needle}}.to_u64
++    %head = 0_u32
++    %tail = 0_u32
++    asm("vmovq $4, %xmm0
++         vpbroadcastb %xmm0, %ymm0
++         vpcmpeqb ($2), %ymm0, %ymm1
++         vpcmpeqb ($3), %ymm0, %ymm2
++         vpmovmskb %ymm1, $0
++         vpmovmskb %ymm2, $1
++         vzeroupper"
++            : "=&r"(%head), "=&r"(%tail)
++            : "r"(%base), "r"(%last), "r"(%byte)
++            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
++            : "volatile")
++    return %head.trailing_zeros_count.to_i32! if %head != 0_u32
++    return %tail.trailing_zeros_count.to_i32! &+ {{input}}.size &- 32 if %tail != 0_u32
++    return nil
++  end
++
++  @[TargetFeature("+avx2,-vzeroupper", cpu: "x86-64")]
++  def self.find_byte_to_64(input : Bytes, needle : UInt8) : Int32?
++    return_match_to_64(input, needle)
++  end
++
++  @[TargetFeature("+avx2,-vzeroupper", cpu: "x86-64")]
+   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+     return SSE2.find_byte(input, needle) if LLVM.expect_i1(input.size < WIDTH, false)
+ 
+diff --git n-main/src/SIMD.cr n-fbt/src/SIMD.cr
+index 55da535..4c20f09 100644
+--- n-main/src/SIMD.cr
++++ n-fbt/src/SIMD.cr
+@@ -205,6 +205,7 @@ module SIMD
+         if LLVM.expect_i1(input.size <= CPU.direct_avx2_max, true)
+           # The AVX2 kernel would hand these over to SSE2.
+           return X86::SSE2.find_byte(input, needle) if input.size < 32
++          return X86::AVX2.find_byte_to_64(input, needle) if input.size <= 64
+           return X86::AVX2.find_byte(input, needle)
+         end
+         return X86::AVX512.find_byte(input, needle) if input.size > CPU.direct_avx512_over

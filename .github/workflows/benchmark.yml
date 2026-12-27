@@ -56,18 +56,19 @@ jobs:
       - name: Text
         if: ${{ !cancelled() }}
         run: ONLY='text, per match' tools/benchmark-versus-C.sh 9 | sed 's/^/TEXT /'
-      # LLVM adds a second `vzeroupper` to every AVX kernel that ends with its own. `vz` turns
-      # that off, and `vzp` also moves the short-input fallback of find_byte out of the kernel.
+      # `fbz`: find_byte without LLVM's second `vzeroupper`. `fbt`: also a kernel for 32 to 64 bytes.
+      # `fbi`: that kernel written into the caller.
       - name: Compare versions
         if: ${{ !cancelled() && runner.arch == 'X64' }}
         run: |
           trees="now=."
-          for version in vz vzp; do
+          for version in fbz fbt fbi; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
             git -C "$tree" apply "$PWD/variants/$version.patch"
-            (cd "$tree" && crystal spec spec/byte-set_spec.cr spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
-              spec/short-byte-scans_spec.cr spec/short-mismatch_spec.cr) | sed "s/^/SPEC $version /"
+            (cd "$tree" && crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
+              spec/short-byte-scans_spec.cr spec/explicit-tier_spec.cr) | sed "s/^/SPEC $version /"
             trees+=" $version=$tree"
           done
-          tools/time-offsets.sh 7 "$trees" 0 16 32 48 | sed 's/^/OFF /'
+          export ONLY='^(find_byte|memchr|set of 1,)'
+          tools/time-offsets.sh 9 "$trees" 0 16 32 48 | sed 's/^/OFF /'

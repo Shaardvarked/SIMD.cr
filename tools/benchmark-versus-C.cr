@@ -479,7 +479,7 @@ new_text = Array.new(2 * SAMPLES + 1) do
 end
 plain = Bytes.new(16_384) { |i| (byte = text[i]) >= 97 && byte <= 122 ? byte : 101_u8 }
 lengths = Array.new(256) { 1 + random.rand(31) }
-sizes = {4, 8, 12, 15, 16, 24, 32, 64, 80, 96, 127, 128, 136, 144, 159, 160, 256, 300, 400, 511, 1024, 8192}
+sizes = {4, 8, 12, 15, 16, 24, 32, 48, 64, 65, 80, 96, 127, 128, 136, 144, 159, 160, 256, 300, 400, 511, 1024, 8192}
 short = ->(from : Bytes) do
   start = 0
   lengths.map { |size| start += size; from[start - size, size] }
@@ -499,6 +499,9 @@ near_64, near_256 = mixed.call(64, 127), mixed.call(256, 511)
 compare_byte.call("64-127 B, no match", near_64, 256)
 compare_byte.call("256-511 B, no match", near_256, 256)
 compare_byte.call("1-31 B, no match", short.call(plain), 256)
+compare_byte.call("16-96 B, no match", mixed.call(16, 96), 256)
+pieces = Array.new(4096) { |i| text[i * 71 % (text.size - 64), random.rand(32..64)] }
+compare_byte.call("32-64 B text, per input", pieces, 4096)
 compare_byte.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count(','.ord.to_u8) + 1)
 compare_new_text("find_byte new text, per match", new_text, ->(byte : UInt8) { byte == ','.ord.to_u8 },
   ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
