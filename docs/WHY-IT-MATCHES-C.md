@@ -295,10 +295,11 @@ faster again, as described below.
   first 1,024 calls after other work took 4.5 ns each in a third of the samples and later ones 3.1, in both comparisons
   and never in `memcmp` (4.1). CPUs that have to power up their 512-bit units would behave like that.
 - **Equal inputs of 65 to 128 bytes** on Zen 5, by 0.1 to 0.2 ns against `memcmp`, when no shorter ones are among them.
-- **Equal inputs of 129 to 512 bytes** against `memcmp`: by up to 10% with AVX-512 when the CPU has learned the
-  lengths, and by 10 to 11% on Zen 3 when they are new. With AVX-512 and new lengths SIMD.cr is ahead.
-- **Equal rows of 272 bytes** on Zen 4 and Zen 5, by 0.6 to 0.9 ns, of 160 to 640 on Zen 3 by up to 0.6, and of 320 on
-  Ice Lake by 0.5 to 0.6 when it was last timed, in passes of 4 rows.
+- **Equal inputs of 129 to 512 bytes** against `memcmp`: with AVX-512 by 9 to 14% on Zen 5 and 2 to 8% on the other CPUs when they
+  have learned the lengths, and by 10 to 11% on Zen 3 when they are new. With AVX-512 and new lengths SIMD.cr is ahead.
+- **`first_mismatch` on equal rows** with AVX-512: of 576 bytes by 0.2 to 0.7 ns, of 528 by 0.5 on Granite Rapids, of 320 by
+  0.5 on Zen 4 and 0.1 to 0.2 on the others, and of 272, 288 and 528 by 0.2 to 0.3 on Zen 5. Without AVX-512, of 160 to 640 on Zen 3 by
+  up to 0.6. Ice Lake was 0.5 to 0.6 behind on 320 when it was last timed, in passes of 4 rows.
 - **`find_byte` in text that is new to the CPU** takes 7 to 10% longer per match than the C on Zen 4 and
   Zen 5. It is 9 to 10% ahead on Emerald Rapids and Granite Rapids, 27% on Zen 3, where it is also 5% ahead
   of `memchr`, and level on Neoverse. In the 8 KiB text that is searched again and again it is up to 12%
@@ -446,6 +447,13 @@ Each cause belongs to some CPUs only, and so does each change:
 - **AVX-512: over 128 bytes the last step overlaps.** Four loads do 129 to 256 bytes. The loop takes 256 at a time and
   ends with the last 128 or 256, where it had branches for 128, 64 and the rest. With new lengths 129 to 512 bytes take
   0.76 to 0.87 of the time. Ending with 256 every time was not kept: a row of 272 bytes then loads 512 from each side.
+- **AVX-512: a row of 272 or 528 bytes compared 128 bytes to finish 16.** The C loads just the 16. SIMD.cr now does so too when at most
+  16 are left, for one more branch on the length. Equal rows of 272 bytes take 0.81 to 0.95 of the time, 4.1 ns in place of 5.0 on
+  Zen 4, where the C takes 4.3, and rows of 528 bytes 0.84 to 0.90. **The cost** is up to 9%, or 0.3 ns, for equal rows of 288 to 384
+  bytes, and 3 to 5% on Zen 5 for equal inputs of 129 to 512 bytes at learned lengths. With new lengths those take 0.97 to 1.03 of the
+  time on average for each CPU and stay ahead of `memcmp`. Three other ends were timed and not kept. One block of 64 for up to 64 bytes left gained less and made rows of 576 bytes 18%
+  slower on Granite Rapids. The same load under a mask gained less still. Blocks of 16 and 64 with a branch for each
+  gained as much, but new lengths took up to 9% longer.
 - **Zen 5: a call in place of a jump cost 0.8 to 1.0 ns.** One version had the comparison of 129 to 256 bytes inline in
   the function that leads to the loop. LLVM then called the loop and returned, where before it had jumped to it, and
   rows of 272 to 384 bytes took 23 to 34% longer with the same loop. That function is now three jumps.
@@ -453,7 +461,8 @@ Each cause belongs to some CPUs only, and so does each change:
   and 64 bytes or rows of 160 took 20% longer, depending on which side LLVM put first. The caller now
   chooses between two functions, and all rows take 0.87 to 1.07 of the time.
 - **What these changes cost.** With AVX-512, 129 to 512 bytes take 6 to 31% longer when the CPU has learned their
-  lengths, and rows of 272 bytes 6 to 26% longer, but for Emerald Rapids. Zen 5 takes 11 to 27% longer for equal
+  lengths. Rows of 272 bytes took 6 to 26% longer, but for Emerald Rapids, until the last step
+  could be 16 bytes. Zen 5 takes 11 to 27% longer for equal
   inputs of 33 to 64 bytes, and 34% for inputs of 33 to 128 that differ at learned lengths. On Granite
   Rapids and Emerald Rapids `first_mismatch` on 33 to 64 bytes with new lengths took up to 48% longer on some machines and was level
   on others. Emerald Rapids took 0.3 to 0.4 ns longer under 16 bytes until the next change, which left the

@@ -118,7 +118,7 @@ describe "short first_mismatch" do
   # and in the last byte.
   it "finds the first of two differences on either side of every vector" do
     backends = [SIMD::Backend::Auto] + explicit_backends
-    {34, 48, 63, 64, 65, 95, 96, 97, 127, 128, 129, 160, 191, 192, 193, 255, 256, 257, 272, 383, 384, 385, 511, 512, 513, 640, 641}.each do |n|
+    {34, 48, 63, 64, 65, 95, 96, 97, 127, 128, 129, 160, 191, 192, 193, 255, 256, 257, 272, 273, 288, 289, 383, 384, 385, 511, 512, 513, 528, 529, 640, 641}.each do |n|
       left = Bytes.new(n) { |i| (i &* 37 &+ n).to_u8! }
       right = left.dup
       n.times do |first|

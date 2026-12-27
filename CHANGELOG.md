@@ -106,11 +106,13 @@ Homebrew's. x86-64 has no such floor.
 - On x86-64 `first_mismatch` and `equal_bytes?` compare 33 to 128 bytes with fewer branches. When
   the length is unpredictable, equal inputs take 0.30 to 0.45 of the time with AVX-512 and 0.76 on
   Zen 3. With AVX-512, 129 to 512 bytes take 0.76 to 0.87 of the time then, but 6 to 31% longer when
-  the same lengths keep repeating in the same order, and rows of 272 bytes can take 26% longer. `Auto` now
-  uses AVX-512 from 33 bytes, and a trace says so.
+  the same lengths keep repeating in the same order. `Auto` now uses AVX-512 from 33 bytes, and a
+  trace says so.
 - With AVX-512 `first_mismatch` on equal inputs of 33 to 64 bytes takes 0.86 to 0.93 of the time and on rows
   of 48 to 128 bytes 0.74 to 0.88. `equal_bytes?` there takes up to 9% longer on AMD and up to 17% less on
   Emerald Rapids.
+- With AVX-512 `first_mismatch` and `equal_bytes?` on equal rows of 272 and 528 bytes take 0.81 to 0.95 of
+  the time. Equal rows of 288 to 384 bytes can take 9% longer.
 - On Arm Linux with SVE, `first_mismatch` and `equal_bytes?` compare up to 16 bytes
   in one step that is the same for every length. On Neoverse, `equal_bytes?` on 1 to
   15 bytes of unpredictable length takes 1.4 to 1.8 ns, down from 5.2 to 5.6. At 32
