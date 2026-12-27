@@ -58,24 +58,19 @@ jobs:
       - name: Text
         if: ${{ !cancelled() }}
         run: ONLY='text, per match' tools/benchmark-versus-C.sh 9 | sed 's/^/TEXT /'
-      # find_byte on x86-64, each version with its specs first, with AVX-512 and then with AVX2.
-      # The first four or eight vectors are tested one by one, eight in a loop or unrolled (u),
-      # and the position in a wide step is found without branches.
+      # The SVE2 set search with a branch for every vector, loaded two at a time (pair) or
+      # four (front), each version with its specs first. x86-64 only runs the text cases.
       - name: Compare versions
-        if: ${{ !cancelled() && runner.arch == 'X64' }}
+        if: ${{ !cancelled() && runner.arch == 'ARM64' }}
         run: |
-          for kind in avx512 avx2; do
-            if [ $kind = avx2 ]; then export SIMD_DISABLE_FEATURES=avx512
-            elif ! grep -q avx512bw /proc/cpuinfo; then continue; fi
-            trees="now=."
-            for version in near4free near8free near8ufree; do
-              tree="$RUNNER_TEMP/$kind-$version"
-              git worktree add -q --detach "$tree" HEAD
-              git -C "$tree" apply "$PWD/variants/byte-$kind-$version.patch"
-              (cd "$tree" && ONLY= crystal spec spec/byte-set_spec.cr spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr \
-                spec/short-byte-scans_spec.cr) | sed "s/^/SPEC $kind-$version /"
-              trees+=" $version=$tree"
-            done
-            export ONLY='^find_byte (new|8 KiB) text|^memchr new|^set of 1, new|^find_byte (256|511|1024|8192) B, no match'
-            tools/time-offsets.sh 7 "$trees" 0 16 32 48 | sed "s/^/OFF$kind /"
+          trees="now=."
+          for version in sve-pair sve-front; do
+            tree="$RUNNER_TEMP/$version"
+            git worktree add -q --detach "$tree" HEAD
+            git -C "$tree" apply "$PWD/variants/$version.patch"
+            (cd "$tree" && crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/guard-pages_spec.cr \
+              spec/byte-scan-positions_spec.cr) | sed "s/^/SPEC $version /"
+            trees+=" $version=$tree"
           done
+          export ONLY='text, per match|^set of (3|4|6|26), (64|160|256|300|400|511|1024|8192) B, no match'
+          tools/time-offsets.sh 7 "$trees" 0 5 10 15 | sed 's/^/OFF /'

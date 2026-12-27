@@ -1,0 +1,74 @@
+diff --git n-main/src/SIMD/backends/ARM/SVE/byte-search.cr n-sve-pair/src/SIMD/backends/ARM/SVE/byte-search.cr
+index fbec772..6c6da94 100644
+--- n-main/src/SIMD/backends/ARM/SVE/byte-search.cr
++++ n-sve-pair/src/SIMD/backends/ARM/SVE/byte-search.cr
+@@ -73,16 +73,16 @@ module SIMD::ARM::SVE
+          add $3, $4, $1
+          ld1b {z0.b}, p2/z, [$3]
+          ld1b {z2.b}, p2/z, [$3, #1, mul vl]
++         match p1.b, p2/z, z0.b, z1.b
++         b.any 7f
++         match p1.b, p2/z, z2.b, z1.b
++         b.any 11f
+          ld1b {z3.b}, p2/z, [$3, #2, mul vl]
+          ld1b {z4.b}, p2/z, [$3, #3, mul vl]
+-         match p1.b, p2/z, z0.b, z1.b
+-         match p3.b, p2/z, z2.b, z1.b
+-         match p5.b, p2/z, z3.b, z1.b
+-         match p6.b, p2/z, z4.b, z1.b
+-         orr p4.b, p2/z, p1.b, p3.b
+-         orr p7.b, p2/z, p5.b, p6.b
+-         orrs p4.b, p2/z, p4.b, p7.b
+-         b.any 5f
++         match p1.b, p2/z, z3.b, z1.b
++         b.any 12f
++         match p1.b, p2/z, z4.b, z1.b
++         b.any 13f
+          add $1, $1, $2
+          add $3, $1, $2
+          cmp $3, $5
+@@ -96,9 +96,9 @@ module SIMD::ARM::SVE
+          ld1b {z0.b}, p2/z, [$3]
+          ld1b {z2.b}, p2/z, [$3, #1, mul vl]
+          match p1.b, p2/z, z0.b, z1.b
+-         match p3.b, p2/z, z2.b, z1.b
+-         orrs p4.b, p2/z, p1.b, p3.b
+-         b.any 5f
++         b.any 7f
++         match p1.b, p2/z, z2.b, z1.b
++         b.any 11f
+          add $1, $1, $2
+          4:
+          whilelt p0.b, $1, $5
+@@ -111,19 +111,12 @@ module SIMD::ARM::SVE
+          whilelt p0.b, $1, $5
+          b.first 6b
+          b 3f
+-         5:
+-         ptest p2, p1.b
+-         b.any 7f
++         13:
+          incb $1
+-         mov p1.b, p3.b
+-         ptest p2, p1.b
+-         b.any 7f
++         12:
+          incb $1
+-         mov p1.b, p5.b
+-         ptest p2, p1.b
+-         b.any 7f
++         11:
+          incb $1
+-         mov p1.b, p6.b
+          7:
+          mov p0.b, p2.b
+          2:
+@@ -133,7 +126,7 @@ module SIMD::ARM::SVE
+          3:"
+             : "=&r"(res), "=&r"(i), "=&r"(step), "=&r"(tmp)
+             : "r"(ptr), "r"(n), "r"(lo), "r"(hi)
+-            : "z0", "z1", "z2", "z3", "z4", "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "cc", "memory"
++            : "z0", "z1", "z2", "z3", "z4", "p0", "p1", "p2", "cc", "memory"
+             : "volatile")
+     res >= 0 ? res.to_i32 : nil
+   end
