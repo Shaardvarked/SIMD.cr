@@ -1,10 +1,46 @@
 require "./spec-helper"
 
+{% if flag?(:aarch64) && flag?(:linux) %}
+  # Holds twelve sums in registers during both comparisons, in a method built without SVE.
+  # It calls the kernels themselves, because a call to the dispatcher in here would make
+  # LLVM keep the sums in memory, and a missing clobber would go unnoticed.
+  @[NoInline]
+  private def products_around_comparison(left : Bytes, right : Bytes, values : Pointer(Float64), products : Pointer(Float64)) : {Bool, Int32?}
+    {% begin %}
+      {% for i in 0...12 %} sum{{i}} = values[{{i}}] + values[{{i + 1}}]
+      {% end %}
+      equal = SIMD::ARM::SVE.short_equal_bytes?(left, right)
+      at = SIMD::ARM::SVE.short_first_mismatch(left, right)
+      {% for i in 0...12 %} products[{{i}}] = sum{{i}} * sum{{(i + 1) % 12}}
+      {% end %}
+      {equal, at}
+    {% end %}
+  end
+{% end %}
+
 # 49..63 SSE2/AVX2 mismatch uses one opaque asm block with only in-bounds
 # unaligned loads. Every possible mismatch position must return the first hit.
 # Explicit AVX512 runs the AVX-512 kernel, one block loaded under a mask below
 # 64 bytes.
 describe "short first_mismatch" do
+  {% if flag?(:aarch64) && flag?(:linux) %}
+    it "keeps the caller's floating-point values when SVE compares in the caller" do
+      next unless SIMD::CPU.sve?
+      values = Array.new(13) { |i| 1.5 + i * i }
+      sums = Array.new(12) { |i| values[i] + values[i + 1] }
+      expected = Array.new(12) { |i| sums[i] * sums[(i + 1) % 12] }
+      products = Array.new(12, 0.0)
+      left = Bytes.new(16) { |i| (i &* 37).to_u8! }
+      [nil, 0, 7, 15].each do |at|
+        right = left.dup
+        right[at] ^= 0x10_u8 if at
+        products.fill(0.0)
+        products_around_comparison(left, right, values.to_unsafe, products.to_unsafe).should eq({at.nil?, at})
+        products.should eq(expected)
+      end
+    end
+  {% end %}
+
   # Under 16 bytes the inputs are compared as words that overlap. Two
   # differences at once show that the first is found from either word.
   it "finds the first of any two differences under 16 bytes" do

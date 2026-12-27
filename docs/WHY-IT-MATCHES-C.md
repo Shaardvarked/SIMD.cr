@@ -279,10 +279,10 @@ faster again, as described below.
 
 - **`find_byte` at 128 bytes** on Granite Rapids, by 0.5 ns. Ice Lake was 1.1 ns behind at 32 bytes and has not
   been timed since that changed.
-- **Comparisons under 16 bytes** on Neoverse, by up to 0.8 ns, and on Granite Rapids and Ice Lake, by up to
-  0.6. Zen 4 and Zen 5 are 0.3 behind at 1 byte. For 1 byte Neoverse N2 runs about 40
-  instructions, and 28 for the C. Most of the rest are checks the C does not make: that the lengths are
-  equal, and that tracing is off.
+- **Comparisons under 16 bytes** whose lengths the CPU has learned. The first difference between inputs that
+  differ takes 0.8 ns more than the C on Neoverse N2 and 0.4 on V3. Equal inputs of 1 byte are 0.2 behind on N2,
+  0.3 on Zen 3, Zen 4 and Zen 5, and up to 0.6 on Granite Rapids and Ice Lake. With new lengths in every sample
+  SIMD.cr is level with the C or ahead on every CPU timed.
 - **Equal inputs of 256 and 320 bytes** on Zen 4, by 0.5 to 0.6 ns, of 320 on Ice Lake by 0.5 to 0.6, and of
   256 on Granite Rapids by 0.6 to 0.8, in passes of 4 rows.
 - **`find_byte` in text that is new to the CPU** takes 7 to 10% longer per match than the C on Zen 4 and
@@ -395,6 +395,19 @@ Each cause belongs to some CPUs only, and so does each change:
 - **Sets on Zen 3 do not need small steps.** Three ways to test one 32-byte vector at a time took 0.80 to 1.01 of the
   time for sets of 4 and 26 in new text, and 1.11 to 1.13 for a set of 6. The kernel is 3 to 13% ahead
   of the C there as it is, so none of them was kept.
+- **Arm with SVE: short comparisons had to guess the length.** Under 16 bytes there is one way to compare 8 to 15
+  bytes, one for 4 to 7 and one for 1 to 3. A wrong guess costs about 4 ns, and with new lengths in every sample most
+  guesses are wrong, in the C too. An SVE load reads only the bytes that a predicate names, so the same few
+  instructions now do every length up to 16. `equal_bytes?` on 1 to 15 bytes with new lengths went from 5.6 to 1.8 ns on
+  Neoverse N2 and from 5.2 to 1.4 on V3, where the C takes 5.8 and 5.6. At one fixed length it takes 0.73 to
+  0.91 of the time on N2 and 0.69 to 0.86 on V3. `first_mismatch` takes 0.70 to 0.99 of the time for equal inputs of
+  one length, and 0.26 to 0.46 with new lengths. **The cost** is one more test for longer inputs. On N2
+  32 bytes take 6 to 14% longer, and 32% in one build with the same comparison, 48 and 64 up to 8%, and 160 up to 3%.
+  All of them stay ahead of the C. V3 takes 10%
+  longer for the first difference at 32 bytes and is level or faster at the other lengths. Short inputs that differ
+  take 14% longer on N2 when the CPU has learned their lengths, because the position is searched for separately.
+- **Arm with SVE: the position is worked out only when there is a difference.** The first version always did, and
+  equal inputs of 8 to 15 bytes took 15% longer on N2 than without SVE.
 - **Arm with SVE2: every set search built a table for `MATCH` first.** Up to 127 bytes, sets whose
   tables are exact now use the same NEON search as on Apple's cores. Above that `MATCH` is faster, and
   the set holds its table.
@@ -452,6 +465,8 @@ ns on Emerald Rapids and from 2.0 to 1.9 on Zen 4, and stayed at 1.3 on Zen 5.
     branches to guess looks as good as one with fewer.
 13. A list of lengths that repeats is learned as well. With new lengths in every sample, 1 to 31 bytes took two to four
     times as long as with 256 lengths in a fixed order, in the C too. Time both.
+14. Read the machine code from the compiler that the servers use. Another version of LLVM can inline a method
+    that this one calls.
 
 ## Run it again
 

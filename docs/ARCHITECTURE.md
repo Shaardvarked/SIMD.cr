@@ -142,6 +142,7 @@ size rules and runs the best kernel at or below its tier. `Auto` follows this or
 | AVX-512 | Elementwise operations | 256 bytes (`ELEMENTWISE_AVX512_MIN`), on CPUs that also have AVX-VNNI or AVX512-FP16 |
 | DotProd, I8MM | 8-bit dot products | 32 bytes (`NEON_DOT_EXT_MIN`) |
 | DotProd, I8MM | `gemv_u8_i8_i32` | 24 columns (`NEON_GEMV_EXT_MIN`) |
+| SVE | `first_mismatch`, `equal_bytes?` | 0 bytes, up to 16, on Linux (`CPU::SVE_COMPARE_UNDER`). NEON takes longer inputs. |
 | SVE | `exp_f32` | 16 elements |
 | SVE2 | `find_any2`, `find_any3`, `find_any_of` | 4 or 6 bytes, with a gap where NEON is faster (`SVE2_*` in `operations/byte-search.cr`). Prepared sets whose tables are exact start at 128 (`SVE2_MIN` in `byte/set.cr`) |
 | SME2 | 8-bit dot products | 8 KiB (`DOT_SME2_MIN`) |
@@ -157,9 +158,13 @@ To see the choice for a call, run the program with `SIMD_TRACE_DISPATCH=1`.
 **Four searches test `Auto`'s usual choice first.** `first_mismatch`, `equal_bytes?`, `find_byte` and
 `find_any_of` with a prepared set compare the length with one value and call the kernel. That
 value also stands for the CPU's features and for tracing being off: `CPU.untraced_neon?`,
-`CPU.direct_avx2_max`, `CPU.direct_avx512_over` and `Byte::Set#exact_limit`. Every other call goes
+`CPU.direct_sve_under`, `CPU.direct_avx2_max`, `CPU.direct_avx512_over` and `Byte::Set#exact_limit`. Every other call goes
 through the dispatcher. Both must choose the same kernel, and the specs can check only the
 dispatcher's choice, because tracing turns the first test off.
+
+The two comparisons have a method without `backend:` for this, marked `@[AlwaysInline]`, and one with it.
+Crystal drops that annotation from a method with named arguments. LLVM 22 on Linux had stopped inlining
+`first_mismatch` when it grew by one test, while LLVM 23 on macOS still did.
 
 ### AVX-512
 

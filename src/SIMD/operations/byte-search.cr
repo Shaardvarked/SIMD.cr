@@ -104,33 +104,40 @@ module SIMD
   end
 
   # Requires equal-length slices. Does not mutate either input.
-  def self.first_mismatch(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Int32?
+  @[AlwaysInline]
+  def self.first_mismatch(left : Bytes, right : Bytes) : Int32?
     # Without this, a caller's loop loads both slices' read-only flags for the calls below.
     left, right = Slice.new(left.to_unsafe, left.size), Slice.new(right.to_unsafe, right.size)
     # `Auto`'s usual choices, tested first. A negative size goes on to be rejected.
     # The hints keep the dispatcher's call out of the usual path, where it cost short
     # inputs two more taken branches on x86-64. LLVM loses a hint inside an `&&`, so
     # each one has an `if` of its own.
-    if backend.auto?
-      if LLVM.expect_i1(left.size == right.size, true)
-        {% if flag?(:aarch64) %}
-          return ARM::NEON.first_mismatch(left, right) if left.size >= 16 && CPU.untraced_neon?
-        {% end %}
-        # The limit is a constant, so that LLVM can move this test out of a loop over
-        # inputs of one length. One test with a variable that also stood for tracing
-        # stayed in the loop, and 16 bytes took up to 1 ns more.
-        if left.size.to_u32! < 16
-          return Scalar.short_first_mismatch(left, right) unless LLVM.expect_i1(CPU.trace?, false)
-        end
-        {% if flag?(:x86_64) %}
-          if LLVM.expect_i1(left.size >= 16, true)
-            return X86::AVX2.first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
-            return first_mismatch_over_avx2(left, right)
-          end
-        {% end %}
+    if LLVM.expect_i1(left.size == right.size, true)
+      {% if flag?(:aarch64) && flag?(:linux) %}
+        return ARM::SVE.short_first_mismatch(left, right) if left.size.to_u32! < CPU.direct_sve_under
+      {% end %}
+      {% if flag?(:aarch64) %}
+        return ARM::NEON.first_mismatch(left, right) if left.size >= 16 && CPU.untraced_neon?
+      {% end %}
+      # The limit is a constant, so that LLVM can move this test out of a loop over
+      # inputs of one length. One test with a variable that also stood for tracing
+      # stayed in the loop, and 16 bytes took up to 1 ns more.
+      if left.size.to_u32! < 16
+        return Scalar.short_first_mismatch(left, right) unless LLVM.expect_i1(CPU.trace?, false)
       end
+      {% if flag?(:x86_64) %}
+        if LLVM.expect_i1(left.size >= 16, true)
+          return X86::AVX2.first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
+          return first_mismatch_over_avx2(left, right)
+        end
+      {% end %}
     end
-    dispatch_first_mismatch(left, right, backend)
+    dispatch_first_mismatch(left, right, Backend::Auto)
+  end
+
+  # Finds the first differing byte on the chosen `backend`. Requires equal-length slices.
+  def self.first_mismatch(left : Bytes, right : Bytes, *, backend : Backend) : Int32?
+    backend.auto? ? first_mismatch(left, right) : dispatch_first_mismatch(left, right, backend)
   end
 
   {% if flag?(:x86_64) %}
@@ -151,6 +158,12 @@ module SIMD
     # Length and backend checks here, as before; the selection follows the trace.
     CPU.resolve(backend, left.size, 16)
     raise ArgumentError.new("length mismatch") unless left.size == right.size
+    {% if flag?(:aarch64) && flag?(:linux) %}
+      if left.size.to_u32! < CPU::SVE_COMPARE_UNDER && CPU.tier(backend) >= 2 && CPU.sve?
+        CPU.trace_dispatch("SIMD.first_mismatch", left.size, backend, "sve") if CPU.trace?
+        return ARM::SVE.short_first_mismatch(left, right)
+      end
+    {% end %}
     trace_resolve_wide("SIMD.first_mismatch", left.size, backend, 16, CPU::AVX512_SEARCH_MIN) if CPU.trace?
     selected = CPU.resolve_wide(backend, left.size, 16, CPU::AVX512_SEARCH_MIN)
     case selected
@@ -186,7 +199,14 @@ module SIMD
   # Finds the first differing byte between `left` and `right` over their raw
   # UTF-8 bytes (`String#to_slice`). Requires equal byte sizes and returns a
   # 0-based byte offset (not a Unicode codepoint index), or `nil` if equal.
-  def self.first_mismatch(left : String, right : String, *, backend : Backend = Backend::Auto) : Int32?
+  @[AlwaysInline]
+  def self.first_mismatch(left : String, right : String) : Int32?
+    first_mismatch(left.to_slice, right.to_slice)
+  end
+
+  # Finds the first differing byte of the raw UTF-8 bytes on the chosen `backend`.
+  # Requires equal byte sizes.
+  def self.first_mismatch(left : String, right : String, *, backend : Backend) : Int32?
     first_mismatch(left.to_slice, right.to_slice, backend: backend)
   end
 
@@ -214,28 +234,36 @@ module SIMD
 
   # Length mismatch is false, unlike first_mismatch which requires equal sizes.
   # Validate explicit ISA selections even for unequal lengths.
-  def self.equal_bytes?(left : Bytes, right : Bytes, *, backend : Backend = Backend::Auto) : Bool
+  @[AlwaysInline]
+  def self.equal_bytes?(left : Bytes, right : Bytes) : Bool
     # As `first_mismatch`, without working out where the difference is.
     left, right = Slice.new(left.to_unsafe, left.size), Slice.new(right.to_unsafe, right.size)
-    if backend.auto?
-      if LLVM.expect_i1(left.size == right.size, true)
-        {% if flag?(:aarch64) %}
-          return ARM::NEON.equal_bytes?(left, right) if left.size >= 16 && CPU.untraced_neon?
-        {% end %}
-        if left.size.to_u32! < 16
-          return Scalar.short_equal_bytes?(left, right) unless LLVM.expect_i1(CPU.trace?, false)
-        end
-        {% if flag?(:x86_64) %}
-          if LLVM.expect_i1(left.size >= 16, true)
-            return X86::AVX2.first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
-            return first_mismatch_over_avx2(left, right).nil?
-          end
-        {% elsif !flag?(:aarch64) %}
-          return dispatch_first_mismatch(left, right, backend).nil? if left.size >= 16
-        {% end %}
+    if LLVM.expect_i1(left.size == right.size, true)
+      {% if flag?(:aarch64) && flag?(:linux) %}
+        return ARM::SVE.short_equal_bytes?(left, right) if left.size.to_u32! < CPU.direct_sve_under
+      {% end %}
+      {% if flag?(:aarch64) %}
+        return ARM::NEON.equal_bytes?(left, right) if left.size >= 16 && CPU.untraced_neon?
+      {% end %}
+      if left.size.to_u32! < 16
+        return Scalar.short_equal_bytes?(left, right) unless LLVM.expect_i1(CPU.trace?, false)
       end
+      {% if flag?(:x86_64) %}
+        if LLVM.expect_i1(left.size >= 16, true)
+          return X86::AVX2.first_mismatch(left, right).nil? if LLVM.expect_i1(left.size <= CPU.direct_avx2_max, true)
+          return first_mismatch_over_avx2(left, right).nil?
+        end
+      {% elsif !flag?(:aarch64) %}
+        return dispatch_first_mismatch(left, right, Backend::Auto).nil? if left.size >= 16
+      {% end %}
     end
-    dispatch_equal_bytes?(left, right, backend)
+    dispatch_equal_bytes?(left, right, Backend::Auto)
+  end
+
+  # Compares two slices on the chosen `backend`, which is validated even when their
+  # lengths differ.
+  def self.equal_bytes?(left : Bytes, right : Bytes, *, backend : Backend) : Bool
+    backend.auto? ? equal_bytes?(left, right) : dispatch_equal_bytes?(left, right, backend)
   end
 
   @[NoInline]
@@ -249,7 +277,13 @@ module SIMD
 
   # Compares `left` and `right` for exact byte-wise equality over their raw
   # UTF-8 bytes (`String#to_slice`).
-  def self.equal_bytes?(left : String, right : String, *, backend : Backend = Backend::Auto) : Bool
+  @[AlwaysInline]
+  def self.equal_bytes?(left : String, right : String) : Bool
+    equal_bytes?(left.to_slice, right.to_slice)
+  end
+
+  # Compares the raw UTF-8 bytes for byte-wise equality on the chosen `backend`.
+  def self.equal_bytes?(left : String, right : String, *, backend : Backend) : Bool
     equal_bytes?(left.to_slice, right.to_slice, backend: backend)
   end
 

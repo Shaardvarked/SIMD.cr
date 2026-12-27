@@ -866,6 +866,17 @@ module SIMD::CPU
   # take seven instructions instead of two (docs/WHY-IT-MATCHES-C.md).
   class_getter? untraced_neon : Bool = FEATURES.neon? && @@dispatch_sink.nil?
 
+  # :nodoc: SVE compares inputs shorter than this, so up to one 128-bit vector.
+  SVE_COMPARE_UNDER = 17_u32
+
+  # :nodoc: `SVE_COMPARE_UNDER` where `Auto` may take that path without the dispatcher, and
+  # 0 without SVE or while a sink is installed.
+  class_getter direct_sve_under : UInt32 = direct_sve_length(@@dispatch_sink.nil?)
+
+  private def self.direct_sve_length(untraced : Bool) : UInt32
+    untraced && sve? ? SVE_COMPARE_UNDER : 0_u32
+  end
+
   # :nodoc: As `untraced_neon?`, for AVX2.
   class_getter? untraced_avx2 : Bool = FEATURES.avx2? && @@dispatch_sink.nil?
 
@@ -890,6 +901,7 @@ module SIMD::CPU
   private def self.dispatch_sink=(sink : Dispatch::Sink?) : Nil
     @@dispatch_sink = sink
     @@untraced_neon = FEATURES.neon? && sink.nil?
+    @@direct_sve_under = direct_sve_length(sink.nil?)
     @@untraced_avx2 = FEATURES.avx2? && sink.nil?
     @@direct_avx2_max = direct_avx2_length(sink.nil?)
     @@direct_avx512_over = direct_avx512_length(sink.nil?)

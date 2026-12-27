@@ -98,6 +98,12 @@ Homebrew's. x86-64 has no such floor.
 - `first_mismatch` and `equal_bytes?` compare inputs under 16 bytes as one or
   two words in place of byte by byte. On the M5 Pro, 15 equal bytes take 1 ns,
   down from 5 and 9.
+- On Arm Linux with SVE, `first_mismatch` and `equal_bytes?` compare up to 16 bytes
+  in one step that is the same for every length. On Neoverse, `equal_bytes?` on 1 to
+  15 bytes of unpredictable length takes 1.4 to 1.8 ns, down from 5.2 to 5.6. At 32
+  bytes `equal_bytes?` can take 0.2 to 0.6 ns longer. Explicit `SVE` uses it too.
+- `first_mismatch` and `equal_bytes?` on two `String`s are inlined into the caller like
+  those on `Bytes`.
 - On x86-64, `first_mismatch`, `equal_bytes?`, `find_byte` and searches with a
   `SIMD::Byte::Set` whose tables are exact take 23 to 49% fewer instructions
   from 16 to 64 bytes. From 8 to 15 bytes `find_byte` and those sets take 44 to
