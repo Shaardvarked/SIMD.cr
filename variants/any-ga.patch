@@ -1,0 +1,430 @@
+diff --git a/src/SIMD/backends/x86/AVX-512/byte-search.cr b/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index d44ce6d..1ee71dc 100644
+--- a/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ b/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -643,11 +643,13 @@ module SIMD::X86::AVX512
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
+-  # The first byte of `input` that is `first` or `second`. `input` must have at least 512 bytes.
+-  # The first four blocks are tested one by one, two of them computed at a time as in
+-  # `find_in_bitmap`, and a compare for each byte answers sooner than the table. Testing eight
+-  # took up to 6% less time in new text and up to 25% more at 1,024 bytes. In the loop
+-  # (label 1) a lane of `xor` is 0 where it matches, and the least of all the lanes is tested.
++  # The first byte of `input` that is `first` or `second`. `input` must have at least 128 bytes.
++  # Up to 256 bytes (label 10) are four blocks that overlap, and a longer input ends with its
++  # last 256 bytes, so that few branches depend on the length. From 512 bytes the first four
++  # blocks are tested one by one, two of them computed at a time as in `find_in_bitmap`, and a
++  # compare for each byte answers sooner than the table. Testing eight took up to 6% less time
++  # in new text and up to 25% more at 1,024 bytes. Elsewhere a lane of `xor` is 0 where it
++  # matches, and one test takes the least of all the lanes.
+   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
+   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+     base = input.to_unsafe
+@@ -659,6 +661,10 @@ module SIMD::X86::AVX512
+          vpbroadcastb ${6:k}, %zmm2
+          xorq $0, $0
+          leaq -256($4), $2
++         cmpq $$256, $4
++         jbe 10f
++         cmpq $$512, $4
++         jb 1f
+          vpcmpeqb ($3), %zmm1, %k1
+          vpcmpeqb ($3), %zmm2, %k2
+          vpcmpeqb 64($3), %zmm1, %k3
+@@ -717,25 +723,10 @@ module SIMD::X86::AVX512
+          addq $$256, $0
+          cmpq $2, $0
+          jbe 1b
+-         leaq -64($4), $2
+-         cmpq $2, $0
+-         ja 5f
+-       3:
+-         vpcmpeqb ($3,$0), %zmm1, %k1
+-         vpcmpeqb ($3,$0), %zmm2, %k2
+-         korq %k2, %k1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         cmpq $2, $0
+-         jbe 3b
+-       5:
+-         xorl ${1:k}, ${1:k}
+          cmpq $4, $0
+-         jae 9f
++         jae 8f
+          movq $2, $0
+-         jmp 3b
++         jmp 1b
+        7:
+          vptestnmb %zmm3, %zmm3, %k1
+          kmovq %k1, $1
+@@ -754,6 +745,47 @@ module SIMD::X86::AVX512
+          addq $$64, $0
+          vptestnmb %zmm6, %zmm6, %k1
+          kmovq %k1, $1
++         jmp 9f
++       10:
++         vmovdqu64 ($3), %zmm3
++         vmovdqu64 64($3), %zmm4
++         vmovdqu64 -128($3,$4), %zmm5
++         vmovdqu64 -64($3,$4), %zmm6
++         vpxorq %zmm3, %zmm1, %zmm7
++         vpxorq %zmm3, %zmm2, %zmm3
++         vpxorq %zmm4, %zmm1, %zmm8
++         vpxorq %zmm4, %zmm2, %zmm4
++         vpxorq %zmm5, %zmm1, %zmm9
++         vpxorq %zmm5, %zmm2, %zmm5
++         vpxorq %zmm6, %zmm1, %zmm10
++         vpxorq %zmm6, %zmm2, %zmm6
++         vpminub %zmm7, %zmm3, %zmm3
++         vpminub %zmm8, %zmm4, %zmm4
++         vpminub %zmm9, %zmm5, %zmm5
++         vpminub %zmm10, %zmm6, %zmm6
++         vpminub %zmm4, %zmm3, %zmm7
++         vpminub %zmm6, %zmm5, %zmm8
++         vpminub %zmm8, %zmm7, %zmm8
++         vptestnmb %zmm8, %zmm8, %k1
++         kortestq %k1, %k1
++         jz 8f
++         vptestnmb %zmm7, %zmm7, %k1
++         kortestq %k1, %k1
++         jnz 11f
++         vmovdqa64 %zmm5, %zmm3
++         vmovdqa64 %zmm6, %zmm4
++         leaq -128($4), $0
++       11:
++         vptestnmb %zmm3, %zmm3, %k1
++         kmovq %k1, $1
++         testq $1, $1
++         jnz 9f
++         addq $$64, $0
++         vptestnmb %zmm4, %zmm4, %k1
++         kmovq %k1, $1
++         jmp 9f
++       8:
++         xorl ${1:k}, ${1:k}
+        9:
+          vzeroupper"
+             : "=&r"(offset), "=&r"(bits), "=&r"(rest)
+@@ -765,6 +797,83 @@ module SIMD::X86::AVX512
+     bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+   end
+ 
++  # :nodoc: `find_any2` for 1 to 128 bytes, for a caller built without AVX-512.
++  @[AlwaysInline]
++  def self.short_find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
++    input.size <= 64 ? half_block_find_any2(input, first, second) : two_block_find_any2(input, first, second)
++  end
++
++  # :nodoc: `find_any2` for 1 to 64 bytes, for a caller built without AVX-512, in the steps of
++  # `half_block_find_in_bitmap`.
++  @[AlwaysInline]
++  def self.half_block_find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
++    base = input.to_unsafe
++    n = input.size.to_i64
++    tail = ::Math.max(n &- 32, 0_i64)
++    at = -1_i64
++    bits = 0_u64
++    asm("vpbroadcastb ${3:k}, %ymm18
++         vpbroadcastb ${4:k}, %ymm19
++         movq $$-1, $0
++         bzhil ${6:k}, ${0:k}, ${1:k}
++         kmovd ${1:k}, %k1
++         vmovdqu8 ($2), %ymm16 {%k1} {z}
++         vmovdqu8 ($2,$5), %ymm17 {%k1} {z}
++         vpcmpeqb %ymm18, %ymm16, %k2 {%k1}
++         vpcmpeqb %ymm19, %ymm16, %k4 {%k1}
++         vpcmpeqb %ymm18, %ymm17, %k3 {%k1}
++         vpcmpeqb %ymm19, %ymm17, %k5 {%k1}
++         kord %k4, %k2, %k2
++         kord %k5, %k3, %k3
++         kortestd %k3, %k2
++         jz 1f
++         kmovd %k3, ${0:k}
++         tzcntl ${0:k}, ${0:k}
++         addq $5, $0
++         kmovd %k2, ${1:k}
++         tzcntl ${1:k}, ${1:k}
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits)
++            : "r"(base), "r"(first.to_u32), "r"(second.to_u32), "r"(tail), "r"(n)
++            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
++              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "k2", "k3", "k4", "k5", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
++  end
++
++  # :nodoc: The same for 64 to 128 bytes, as two blocks of 64.
++  @[AlwaysInline]
++  def self.two_block_find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
++    base = input.to_unsafe
++    tail = input.size.to_i64 &- 64
++    at = -1_i64
++    bits = 0_u64
++    asm("vpbroadcastb ${3:k}, %zmm18
++         vpbroadcastb ${4:k}, %zmm19
++         movq $$-1, $0
++         vpcmpeqb ($2), %zmm18, %k1
++         vpcmpeqb ($2), %zmm19, %k3
++         vpcmpeqb ($2,$5), %zmm18, %k2
++         vpcmpeqb ($2,$5), %zmm19, %k4
++         korq %k3, %k1, %k1
++         korq %k4, %k2, %k2
++         kortestq %k2, %k1
++         jz 1f
++         kmovq %k2, $0
++         tzcntq $0, $0
++         addq $5, $0
++         kmovq %k1, $1
++         tzcntq $1, $1
++         cmovncq $1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits)
++            : "r"(base), "r"(first.to_u32), "r"(second.to_u32), "r"(tail)
++            : "xmm18", "xmm19", "ymm18", "ymm19", "zmm18", "zmm19", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
++    return nil if LLVM.expect_i1(at < 0, true)
++    at.to_i32!
++  end
++
+   # :nodoc: `find_byte` for 64 to 128 bytes, for a caller built without AVX-512: the first
+   # block and the last. The position is found as in `two_block_first_mismatch`.
+   @[AlwaysInline]
+diff --git a/src/SIMD/backends/x86/AVX2/byte-search.cr b/src/SIMD/backends/x86/AVX2/byte-search.cr
+index 212507c..f690218 100644
+--- a/src/SIMD/backends/x86/AVX2/byte-search.cr
++++ b/src/SIMD/backends/x86/AVX2/byte-search.cr
+@@ -2,6 +2,40 @@
+ # find_any_nibble_verified, which re-enters its asm after each candidate block the
+ # bitmap rejects; scalar tails are bounded and none of these operations writes the input.
+ module SIMD::X86::AVX2
++  # :nodoc: `find_any2` for 32 to 64 bytes, returning from the caller, for the same reasons
++  # and with the same limits as `return_match_to_64`.
++  macro return_match2_to_64(input, first, second)
++    %base = {{input}}.to_unsafe
++    %last = %base + ({{input}}.size &- 32)
++    %first = {{first}}.to_u64
++    %second = {{second}}.to_u64
++    %head = 0_u32
++    %tail = 0_u32
++    asm("vmovq $4, %xmm0
++         vpbroadcastb %xmm0, %ymm0
++         vmovq $5, %xmm1
++         vpbroadcastb %xmm1, %ymm1
++         vmovdqu ($2), %ymm2
++         vmovdqu ($3), %ymm3
++         vpcmpeqb %ymm0, %ymm2, %ymm4
++         vpcmpeqb %ymm1, %ymm2, %ymm2
++         vpcmpeqb %ymm0, %ymm3, %ymm5
++         vpcmpeqb %ymm1, %ymm3, %ymm3
++         vpor %ymm4, %ymm2, %ymm2
++         vpor %ymm5, %ymm3, %ymm3
++         vpmovmskb %ymm2, $0
++         vpmovmskb %ymm3, $1
++         vzeroupper"
++            : "=&r"(%head), "=&r"(%tail)
++            : "r"(%base), "r"(%last), "r"(%first), "r"(%second)
++            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
++            : "volatile")
++    SIMD::X86.finish_win64_avx
++    return %head.trailing_zeros_count.to_i32! if %head != 0_u32
++    return %tail.trailing_zeros_count.to_i32! &+ {{input}}.size &- 32 if %tail != 0_u32
++    return nil
++  end
++
+   @[TargetFeature("+avx2")]
+   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+     return SSE2.find_any2(input, first, second) if input.size < WIDTH
+diff --git a/src/SIMD/backends/x86/SSE2/byte-search.cr b/src/SIMD/backends/x86/SSE2/byte-search.cr
+index 6cc9c7c..1b51874 100644
+--- a/src/SIMD/backends/x86/SSE2/byte-search.cr
++++ b/src/SIMD/backends/x86/SSE2/byte-search.cr
+@@ -41,9 +41,45 @@ module SIMD::X86::SSE2
+     bits.trailing_zeros_count.to_i32!
+   end
+ 
++  @[AlwaysInline]
++  private def self.find_any2_short(input : Bytes, first : UInt8, second : UInt8) : Int32?
++    return_short_match(input,
++      "movq $3, %xmm1
++       pshufd $$0, %xmm1, %xmm1
++       movq $4, %xmm2
++       pshufd $$0, %xmm2, %xmm2
++       movdqa %xmm0, %xmm3
++       pcmpeqb %xmm1, %xmm0
++       pcmpeqb %xmm2, %xmm3
++       por %xmm3, %xmm0
++       pmovmskb %xmm0, $0",
++      [first.to_u64 &* 0x0101010101010101_u64, second.to_u64 &* 0x0101010101010101_u64], ["xmm1", "xmm2", "xmm3"])
++    return nil if input.empty?
++    # The first byte, the one at half the length and the last. Of 1 or 2 bytes the last
++    # comes more than once, and the lowest lane is still its index.
++    ptr = input.to_unsafe
++    word = ptr[0].to_u32 | ptr[input.size.unsafe_shr(1)].to_u32.unsafe_shl(8) | ptr[input.size &- 1].to_u32.unsafe_shl(16)
++    a = first.to_u64 &* 0x0101010101010101_u64
++    b = second.to_u64 &* 0x0101010101010101_u64
++    bits = 0_u32
++    asm("movd $1, %xmm0
++         movq $2, %xmm1
++         movq $3, %xmm2
++         movdqa %xmm0, %xmm3
++         pcmpeqb %xmm1, %xmm0
++         pcmpeqb %xmm2, %xmm3
++         por %xmm3, %xmm0
++         pmovmskb %xmm0, $0
++         andl $$7, $0"
++            : "=&r"(bits)
++            : "r"(word), "r"(a), "r"(b)
++            : "xmm0", "xmm1", "xmm2", "xmm3", "cc" : "volatile")
++    bits != 0_u32 ? bits.trailing_zeros_count.to_i32! : nil
++  end
++
+   @[AlwaysInline]
+   def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+-    return Scalar.find_any2(input, first, second) if input.size < WIDTH
++    return find_any2_short(input, first, second) if input.size < WIDTH
+ 
+     base = input.to_unsafe
+     last = (input.size - WIDTH).to_u64
+diff --git a/src/SIMD/operations/byte-search.cr b/src/SIMD/operations/byte-search.cr
+index ee54d71..7f335df 100644
+--- a/src/SIMD/operations/byte-search.cr
++++ b/src/SIMD/operations/byte-search.cr
+@@ -15,21 +15,27 @@ module SIMD
+ 
+   # Finds the earliest byte equal to either needle, including duplicate needles.
+   def self.find_any2(input : Bytes, first : UInt8, second : UInt8, *, backend : Backend = Backend::Auto) : Int32?
++    {% if flag?(:x86_64) %}
++      # `Auto`'s usual searches, in the order of `find_byte`.
++      if backend.auto? && input.size > 0
++        if LLVM.expect_i1(input.size <= CPU.direct_avx2_max, true)
++          return X86::AVX512.half_block_find_any2(input, first, second) if CPU.direct_comparison == 2
++          return X86::AVX2.find_any2(input, first, second) if LLVM.expect_i1(input.size > {{flag?(:win32) ? 31 : 64}}, true)
++          return X86::SSE2.find_any2(input, first, second) if input.size < 32
++          {% unless flag?(:win32) %}
++            X86::AVX2.return_match2_to_64(input, first, second)
++          {% end %}
++        end
++        if input.size > CPU.direct_avx512_over
++          return X86::AVX512.find_any2(input, first, second) if LLVM.expect_i1(input.size > 128, true)
++          return X86::AVX512.two_block_find_any2(input, first, second)
++        end
++      end
++      return dispatch_find_any2(input, first, second, backend)
++    {% end %}
+     trace_resolve_sve2("SIMD.find_any2", input.size, backend, 16, SVE2_FEW_LOW, SVE2_ANY2_HIGH) if CPU.trace?
+     selected = CPU.resolve(backend, input.size, 16)
+     case selected
+-    when .sse2?
+-      {% if flag?(:x86_64) %}
+-        X86::SSE2.find_any2(input, first, second)
+-      {% else %}
+-        Scalar.find_any2(input, first, second)
+-      {% end %}
+-    when .avx2?
+-      {% if flag?(:x86_64) %}
+-        X86::AVX2.find_any2(input, first, second)
+-      {% else %}
+-        Scalar.find_any2(input, first, second)
+-      {% end %}
+     when .neon?
+       {% if flag?(:aarch64) %}
+         if sve2_over_neon?(backend, input.size, SVE2_ANY2_HIGH)
+@@ -58,6 +64,34 @@ module SIMD
+     find_any2(input.to_slice, first, second, backend: backend)
+   end
+ 
++  {% if flag?(:x86_64) %}
++    # :nodoc: The searches above while tracing, and every other case. It is out of line, so that
++    # callers hold only the usual searches.
++    @[NoInline]
++    private def self.dispatch_find_any2(input : Bytes, first : UInt8, second : UInt8, backend : Backend) : Int32?
++      if backend.auto? && input.size > 0
++        if CPU.avx512_scans?
++          CPU.trace_dispatch("SIMD.find_any2", input.size, backend, "avx512") if CPU.trace?
++          return X86::AVX512.short_find_any2(input, first, second) if input.size <= 128
++          return X86::AVX512.find_any2(input, first, second)
++        elsif input.size < 16 && CPU::FEATURES.sse2?
++          CPU.trace_dispatch("SIMD.find_any2", input.size, backend, "sse2") if CPU.trace?
++          return X86::SSE2.find_any2(input, first, second)
++        end
++      end
++      trace_resolve_wide("SIMD.find_any2", input.size, backend, 16, 1) if CPU.trace?
++      case CPU.resolve_wide(backend, input.size, 16, 1)
++      when .avx512?
++        return nil if input.empty?
++        return X86::AVX512.short_find_any2(input, first, second) if input.size <= 128
++        X86::AVX512.find_any2(input, first, second)
++      when .avx2? then X86::AVX2.find_any2(input, first, second)
++      when .sse2? then X86::SSE2.find_any2(input, first, second)
++      else             Scalar.find_any2(input, first, second)
++      end
++    end
++  {% end %}
++
+   # Finds the earliest byte equal to any of three needles.
+   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+     trace_resolve_sve2("SIMD.find_any3", input.size, backend, 16, SVE2_FEW_LOW, SVE2_ANY3_HIGH) if CPU.trace?
+diff --git a/spec/byte-scan-positions_spec.cr b/spec/byte-scan-positions_spec.cr
+index 1590e83..dcc601e 100644
+--- a/spec/byte-scan-positions_spec.cr
++++ b/spec/byte-scan-positions_spec.cr
+@@ -97,21 +97,23 @@ describe "SIMD byte scans" do
+ 
+   # Over 1,024 bytes `Auto` compares with both members of a set of two if the CPU has AVX-512.
+   # These lengths leave every number of bytes after the loop, and the start moves in its line.
+-  it "find a set of two at every position of 1025 to 1345 bytes, alone and before others" do
++  # `find_any2` uses the same search over 256 bytes, whose loop starts at 512.
++  it "find two bytes at every position of 257 to 600 and 1025 to 1345 bytes, alone and before others" do
+     members = Bytes[0x22, 0x5c]
+     set = SIMD::Byte::Set.new(members)
+     storage = Bytes.new(1500)
+-    (1025..1345).each do |size|
++    ((257..600).to_a + (1025..1345).to_a).each do |size|
+       input = storage[32 + size * 5 % 64, size]
+       {0x67_u8, members[1]}.each do |after|
+         # The bytes outside match, so a read past either end would answer.
+         storage.fill(members[0])
+         input.fill(0x67_u8)
+         SIMD.find_any_of(input, set).should be_nil
++        SIMD.find_any2(input, members[0], members[1]).should be_nil
+         (size - 1).downto(0) do |position|
+           input[position] = members[position % 2]
+-          got = SIMD.find_any_of(input, set)
+-          fail "size=#{size} position=#{position}: got #{got}" unless got == position
++          got = {SIMD.find_any_of(input, set), SIMD.find_any2(input, members[0], members[1])}
++          fail "size=#{size} position=#{position}: got #{got}" unless got == {position, position}
+           input[position] = after
+         end
+       end
+diff --git a/spec/byte-set_spec.cr b/spec/byte-set_spec.cr
+index 2dbd0b4..b15e4dd 100644
+--- a/spec/byte-set_spec.cr
++++ b/spec/byte-set_spec.cr
+@@ -305,7 +305,7 @@ describe SIMD::Byte::Set do
+       find_byte = SIMD::CPU.avx512_scans? && limits[0] + 1 >= SIMD::CPU::AVX512_SEARCH_MIN ? "avx512" : "avx2"
+       above = {
+         {"SIMD.find_byte", find_byte},
+-        {"SIMD.find_any2", "avx2"},
++        {"SIMD.find_any2", SIMD::CPU.avx512_scans? ? "avx512" : "avx2"},
+         {"SIMD.find_any3", "avx2"},
+       }
+       4.times do |i|
+diff --git a/spec/explicit-tier_spec.cr b/spec/explicit-tier_spec.cr
+index e4670fc..3c83b63 100644
+--- a/spec/explicit-tier_spec.cr
++++ b/spec/explicit-tier_spec.cr
+@@ -1478,7 +1478,10 @@ private def byte_search_byte_rows : Array(Test::Tier::Explicit::Operation)
+   nibble = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3)
+   # Auto's SVE2 windows (docs/API.md section 3): two to four needles from 6
+   # to 15 bytes and from 96 (two), 80 (three) or 56 (four); five to 16 from 4.
+-  any2 = byte_search_rungs(16, sve2: {6, 96})
++  # On x86-64 `find_any2` uses AVX-512 from one byte, and SSE2 without it under 32.
++  any2 = byte_search_rungs(16, sve2: {6, 96}, avx512: 1).map do |rung|
++    rung.suffix == "sse2" ? rung.copy_with(auto_min: 1) : rung
++  end
+   any3 = byte_search_rungs(16, sve2: {6, 80})
+   any4 = byte_search_rungs(16, sve2: {6, 56})
+   match_nibble = [sets] + byte_search_rungs(16, sse2: false, tier2: ssse3, sve2: {4, 4})
