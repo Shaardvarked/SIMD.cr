@@ -69,7 +69,7 @@ jobs:
       - name: Versions
         if: ${{ !cancelled() }}
         env:
-          VERSIONS: ${{ matrix.os == 'ubuntu-latest' && 'cmov pair2' || 'sel' }}
+          VERSIONS: ${{ matrix.os == 'ubuntu-latest' && 'cmov' || 'sel' }}
         run: |
           trees="now=. again=."
           check() { # version tree
@@ -86,5 +86,14 @@ jobs:
           done
           wait
           for version in $VERSIONS; do cat "$RUNNER_TEMP/$version.txt"; done
+          # Copies broken on purpose, which the specs must catch where there is AVX-512.
+          for version in mutwa mutwb mutwc mutwd; do
+            tree="$RUNNER_TEMP/$version"
+            git worktree add -q --detach "$tree" HEAD
+            git -C "$tree" apply "$PWD/variants/$version.patch"
+            (cd "$tree"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$version"; crystal spec spec/byte-scan-positions_spec.cr 2>&1 | grep 'examples,\|size=\|rror' | head -4 | cut -c1-200 | sed "s/^/MUTANT $version /") > "$RUNNER_TEMP/$version.txt" &
+          done
+          wait
+          cat "$RUNNER_TEMP"/mutw?.txt
           export ONLY='^(find_any2|set of (2|3|26),) ?(new text|8 KiB text|matches|(300|511|700|1024|1100|1500|2048|8192|32768|262144) B|(256|512|1024|2048|200)-|16-64 B text)'
           tools/time-offsets.sh 6 "$trees" 0 16 32 48 | sed 's/^/OFF /'
