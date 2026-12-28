@@ -935,6 +935,16 @@ module SIMD::CPU
   # :nodoc:
   class_getter direct_avx512_over : Int32 = direct_avx512_length(@@dispatch_sink.nil?)
 
+  # :nodoc: The best kernels that `Auto` runs for a generated match without the full
+  # dispatcher: 3 AVX-512, 2 AVX2, 1 SSE2, and 0 for no SSE2 or an installed sink.
+  class_getter direct_match_tier : Int32 = direct_match_kind(@@dispatch_sink.nil?)
+
+  private def self.direct_match_kind(untraced : Bool) : Int32
+    return 0 unless untraced && FEATURES.sse2?
+    return 3 if avx512?
+    FEATURES.avx2? ? 2 : 1
+  end
+
   # SSSE3 is for the byte-set search, which uses `pshufb` below 32 bytes.
   private def self.direct_avx2_length(untraced : Bool) : Int32
     return 0 unless untraced && FEATURES.avx2? && ssse3?
@@ -967,6 +977,7 @@ module SIMD::CPU
     @@untraced_avx2 = FEATURES.avx2? && sink.nil?
     @@direct_comparison = direct_comparison_kind(sink.nil?)
     @@direct_avx2_max = direct_avx2_length(sink.nil?)
+    @@direct_match_tier = direct_match_kind(sink.nil?)
     @@direct_avx2_comparison_max = direct_avx2_comparison_length(sink.nil?)
     @@direct_avx512_over = direct_avx512_length(sink.nil?)
     @@direct_avx512_comparison_over = direct_avx512_comparison_length(sink.nil?)

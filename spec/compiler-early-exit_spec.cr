@@ -28,6 +28,14 @@ module Test::EarlyExit
     first_match(load(:input) == :value)
   end
 
+  # Two sources and a range, each with an error of its own.
+  {% for terminal in %w(first_match any_match all_match) %}
+    SIMD::Kernel::Compiler.compile_family :{{terminal.id}}_between,
+      params: {input: Bytes, lo: UInt8, hi: UInt8, src_other: Bytes} do
+      {{terminal.id}}(between(load(:input), :lo, :hi) & (load(:src_other) == :lo))
+    end
+  {% end %}
+
   {% if flag?(:x86_64) || flag?(:aarch64) %}
     {% for terminal in %w(first_match any_match all_match) %}
       SIMD::Kernel::Compiler.compile_family :{{terminal.id}}_lane,
@@ -168,6 +176,28 @@ describe "integer graphs that stop at the first match" do
             lanes[3 * position + 1] = 3_u8
           end
         end
+      end
+    end
+  end
+
+  # On x86-64 `Auto` calls the kernels without the full dispatcher, which has these checks.
+  it "rejects sources of other lengths and inverted ranges at every length" do
+    Test::EarlyExit.backends.each do |backend|
+      (0..140).each do |n|
+        input = Bytes.new(n, 3_u8)
+        {% for terminal in %w(first_match any_match all_match) %}
+          expected = {{terminal == "first_match" ? "n > 0 ? 0 : nil".id : (terminal == "any_match" ? "n > 0".id : "true".id)}}
+          Test::EarlyExit.{{terminal.id}}_between(input, 3_u8, 3_u8, input, backend: backend).should eq(expected)
+          [n - 1, n + 1].each do |other|
+            next if other < 0
+            expect_raises(ArgumentError, /source length/) do
+              Test::EarlyExit.{{terminal.id}}_between(input, 3_u8, 3_u8, Bytes.new(other, 3_u8), backend: backend)
+            end
+          end
+          expect_raises(ArgumentError, /invalid inclusive range/) do
+            Test::EarlyExit.{{terminal.id}}_between(input, 4_u8, 3_u8, input, backend: backend)
+          end
+        {% end %}
       end
     end
   end

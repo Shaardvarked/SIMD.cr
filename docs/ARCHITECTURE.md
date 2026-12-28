@@ -167,7 +167,12 @@ same two for comparisons (`CPU.direct_avx2_comparison_max`, `CPU.direct_avx512_c
 through the dispatcher. Both must choose the same kernel, and the specs can check only the
 dispatcher's choice, because tracing turns the first test off.
 
-Each has a method without `backend:` for this, marked `@[AlwaysInline]`, and one with it.
+**Generated matches do the same on x86-64.** A graph on whole slices without a store that ends in `first_match`,
+`any_match` or `all_match` reads `CPU.direct_match_tier` (3 for AVX-512, 2 for AVX2, 1 for SSE2) and calls that kernel. A call with
+an explicit backend, sources of different lengths, an inverted range or no elements goes to the full dispatcher, which has the
+checks and their errors.
+
+Each of the five searches has a method without `backend:` for this, marked `@[AlwaysInline]`, and one with it.
 Crystal drops that annotation from a method with named arguments. LLVM 22 on Linux had stopped inlining
 `first_mismatch` when it grew by one test, while LLVM 23 on macOS still did. Both had stopped inlining the byte
 searches in a program that calls them in several places.

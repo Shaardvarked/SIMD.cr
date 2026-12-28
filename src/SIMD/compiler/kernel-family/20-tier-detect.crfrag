@@ -3,7 +3,7 @@
     #   store_lane_counts
     # emits: avx2_vnni_call, avx2_vnni_name, avx512_always, avx512_bytes, avx512_ext_name,
     #   avx512_invoke, avx512_name, avx512_popcnt, avx512_vnni_call, avx512_vnni_name, avx_call,
-    #   avx_name, byte_cut, bytes_per_element, call_args, extra_dests, float_early, int_avx512,
+    #   avx_name, byte_cut, bytes_per_element, call_args, direct_from, direct_match, direct_sources, extra_dests, float_early, int_avx512,
     #   half_match, lane_count, lanes_used, match_early, multi_dest, n_expr, neon_bf16_call,
     #   neon_bf16_name, neon_call, neon_dotprod_call,
     #   neon_dotprod_name, neon_i8mm_call, neon_i8mm_name, neon_name, packed_store, scalar_call,
@@ -380,6 +380,11 @@
     # (private_kernels: false) may be called directly, so they keep LLVM's
     # choice.
     {% tier_inline = private_kernels %}
+    # Whether Auto goes to the kernels without the ladder (30-emit-dispatch),
+    # from which length to the AVX-512 one, and the sources beside input.
+    {% direct_match = flag?(:x86_64) && match_early > 0 && !lanes_used && !use_vnni && !sse2_scalar && !avx512_popcnt %}
+    {% direct_from = match_early < lane_count * 2 ? match_early : lane_count * 2 %}
+    {% direct_sources = params.keys.map(&.stringify).select { |k| k != "input" && (param_types_norm[k] == "Bytes" || param_types_norm[k].starts_with?("Slice(")) } %}
     {% if trace == true || trace == :family %}
       {% family_tiers = ["scalar"] %}
       {% if flag?(:x86_64) %}

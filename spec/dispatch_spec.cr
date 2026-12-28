@@ -106,6 +106,15 @@ describe SIMD do
       SIMD::CPU.capture_dispatch { limits.call.should eq({0, 0, Int32::MAX}) }
       limits.call.should eq(expected)
     end
+
+    it "sends a generated match straight to the best kernels of this CPU, and nowhere with a sink" do
+      next if SIMD::CPU.trace?
+      features = SIMD::CPU.features
+      expected = SIMD::CPU.avx512? ? 3 : (features.avx2? ? 2 : (features.sse2? ? 1 : 0))
+      SIMD::CPU.direct_match_tier.should eq(expected)
+      SIMD::CPU.capture_dispatch { SIMD::CPU.direct_match_tier.should eq(0) }
+      SIMD::CPU.direct_match_tier.should eq(expected)
+    end
   {% end %}
 
   it "supports SIMD_DISABLE_FEATURES aliases, independent VNNI flags, fma->AVX512 cascade, and all" do

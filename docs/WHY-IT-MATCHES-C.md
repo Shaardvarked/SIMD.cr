@@ -792,6 +792,9 @@ of the time to find nothing in 1 to 8 KiB, and inputs of 256 to 511 bytes with n
 19. Read the plain loops too. When a loop returns only whether it found something, LLVM reuses the comparison as the answer and
     stores it for every element: eight instructions on x86-64, against five when the loop returns a position. Setting the answer in
     an empty `asm` where the loop stops took up to 42% off generated matches on 1 to 5 bytes. It is no gain on AArch64.
+20. Time a call as callers write it. Our benchmark for generated matches passed a backend that is known only at run time, and LLVM
+    then keeps the whole dispatcher: 3 to 8 ns for 32 bytes, against 2 to 5 ns without `backend:`. Choosing the kernel from
+    one stored value took 36 to 53% off the first kind of call at 6 to 256 elements, and 10 to 26% off the second.
 
 ## Run it again
 
