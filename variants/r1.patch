@@ -1,0 +1,34 @@
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 3176954..30cc027 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -389,19 +389,20 @@ module SIMD::X86::AVX512
+          vptestnmb %zmm5, %zmm5, %k5
+          kmovq %k5, $1
+          tzcntq $1, $1
+-         addq $$64, $1
++         leaq 192($0,$1), $1
+          kmovq %k4, $2
+          tzcntq $2, $2
+-         cmovcq $1, $2
+-         addq $$64, $2
+-         kmovq %k3, $1
+-         tzcntq $1, $1
+-         cmovcq $2, $1
+-         addq $$64, $1
++         leaq 128($0,$2), $2
++         cmovncq $2, $1
++         kmovq %k3, $2
++         tzcntq $2, $2
++         leaq 64($0,$2), $2
++         cmovncq $2, $1
+          kmovq %k2, $2
+          tzcntq $2, $2
+-         cmovcq $1, $2
+-         addq $2, $0
++         leaq ($0,$2), $2
++         cmovncq $2, $1
++         movq $1, $0
+          movl $$1, ${1:k}
+          jmp 9f
+        10:

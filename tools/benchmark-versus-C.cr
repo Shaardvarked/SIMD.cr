@@ -219,7 +219,7 @@ macro chain_loop(name, used, unused, &call)
         result = position &+ hit.to_i32! &+ 1
         known = at.value
         at += 1
-        asm("movl $1, $0" : "=r"(position) : "r"({{used}}), "r"({{unused}}) : "cc" : "volatile")
+        asm({{flag?(:x86_64) ? "movl $1, $0" : "mov ${0:w}, ${1:w}"}} : "=r"(position) : "r"({{used}}), "r"({{unused}}) : "cc" : "volatile")
       end
     end
     total

@@ -1,0 +1,75 @@
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 3176954..900ea69 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -289,44 +289,36 @@ module SIMD::X86::AVX512
+          cmpq $$512, $4
+          jb 1f
+          vpcmpeqb ($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
++         kortestq %k1, %k1
++         jnz 11f
+          addq $$64, $0
+          vpcmpeqb 64($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
++         kortestq %k1, %k1
++         jnz 11f
+          addq $$64, $0
+          vpcmpeqb 128($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
++         kortestq %k1, %k1
++         jnz 11f
+          addq $$64, $0
+          vpcmpeqb 192($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
++         kortestq %k1, %k1
++         jnz 11f
+          addq $$64, $0
+          vpcmpeqb 256($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
++         kortestq %k1, %k1
++         jnz 11f
+          addq $$64, $0
+          vpcmpeqb 320($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
++         kortestq %k1, %k1
++         jnz 11f
+          addq $$64, $0
+          vpcmpeqb 384($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
++         kortestq %k1, %k1
++         jnz 11f
+          addq $$64, $0
+          vpcmpeqb 448($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
++         kortestq %k1, %k1
++         jnz 11f
+          leaq 448($3), $0
+          orq $$63, $0
+          subq $3, $0
+@@ -428,7 +420,8 @@ module SIMD::X86::AVX512
+          kmovq $1, %k7
+          vmovdqu8 ($3), %zmm0{%k7}{z}
+          vpcmpeqb %zmm0, %zmm1, %k1{%k7}
+-         kmovq %k1, $1
++       11:
++         kmovq %k2, $1
+          jmp 9f
+        8:
+          xorl ${1:k}, ${1:k}

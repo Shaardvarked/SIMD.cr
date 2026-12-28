@@ -1,0 +1,24 @@
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 3176954..a181b38 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -847,8 +847,8 @@ module SIMD::X86::AVX512
+        1:"
+             : "=&r"(at), "=&r"(bits)
+             : "r"(base), "r"(first.to_u32), "r"(second.to_u32), "r"(tail), "r"(n)
+-            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
+-              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "k2", "k3", "k4", "k5", "cc", "memory" : "volatile")
++            : "xmm16", "xmm17", "xmm19", "ymm16", "ymm17", "ymm19",
++              "zmm16", "zmm17", "zmm19", "k1", "k2", "k3", "k4", "k5", "cc", "memory" : "volatile")
+     return nil if LLVM.expect_i1(at < 0, true)
+     at.to_i32!
+   end
+@@ -880,7 +880,7 @@ module SIMD::X86::AVX512
+        1:"
+             : "=&r"(at), "=&r"(bits)
+             : "r"(base), "r"(first.to_u32), "r"(second.to_u32), "r"(tail)
+-            : "xmm18", "xmm19", "ymm18", "ymm19", "zmm18", "zmm19", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
++            : "xmm19", "ymm19", "zmm19", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
+     return nil if LLVM.expect_i1(at < 0, true)
+     at.to_i32!
+   end
