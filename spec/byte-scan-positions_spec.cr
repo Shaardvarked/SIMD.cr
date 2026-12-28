@@ -100,9 +100,10 @@ describe "SIMD byte scans" do
     end
   end
 
-  # From 8 KiB the AVX-512 kernel takes larger steps after the first 4 KiB. The sizes leave
+  # From 8 KiB some AVX-512 kernels take larger steps after the first 4 KiB. The sizes leave
   # different numbers of bytes after them.
-  it "find one byte at every position of 8 KiB and more, alone and before others" do
+  it "find one byte, two or six at every position of 8 KiB and more, alone and before others" do
+    six = SIMD::Byte::Set.new(Bytes[0x22, 0x5c, 0x0a, 0x7b, 0x2c, 0xe9])
     storage = Bytes.new(8600)
     ([SIMD::Backend::Auto] + explicit_backends).reject(&.scalar?).each do |backend|
       ([8191] + (8192..8460).step(19).to_a).each do |size|
@@ -111,11 +112,15 @@ describe "SIMD byte scans" do
           # The bytes outside match, so a read past either end would answer.
           storage.fill(0x22_u8)
           input.fill(0x67_u8)
-          SIMD.find_byte(input, 0x22_u8, backend: backend).should be_nil
+          search = -> do
+            {SIMD.find_byte(input, 0x22_u8, backend: backend), SIMD.find_any2(input, 0x5c_u8, 0x22_u8, backend: backend),
+             SIMD.find_any_of(input, six, backend: backend)}
+          end
+          search.call.should eq({nil, nil, nil})
           (size - 1).downto(0) do |position|
             input[position] = 0x22_u8
-            got = SIMD.find_byte(input, 0x22_u8, backend: backend)
-            fail "size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == position
+            got = search.call
+            fail "size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got.all?(position)
             input[position] = after
           end
         end

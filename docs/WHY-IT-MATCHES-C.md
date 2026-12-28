@@ -348,16 +348,15 @@ faster again, as described below.
 - **`first_mismatch` on equal rows** with AVX-512: of 320, 448 and 576 bytes by 0.3 to 0.5 ns on Zen 4, where the versions that catch up
   cost other CPUs more, and of 272 to 320 and 576 by
   0.1 to 0.3 on Zen 5. Ice Lake is 0.7 behind on 576. Without AVX-512, of 256 to 384 on Zen 3 by 0.3 to 0.4.
-- **`find_byte` in text.** In text that is new to the CPU it takes 8 to 13% longer per match than the C on Zen 4 and
-  Zen 5, 4 to 6% on Ice Lake, 3 to 4% on Neoverse N2 and 1% on V3. It is 2 to 5% ahead on Emerald Rapids, 8% on Granite Rapids and 26% on Zen 3, where it is also 5% ahead of `memchr`. In the 8 KiB text that is
-  searched again and again it is 7 to 13% behind on every x86-64 CPU. [Where that time goes](#where-the-time-goes-in-text)
+- **`find_byte` in the 8 KiB text that is searched again and again,** by 12% on Neoverse N2 and 3% on Zen 3. In text that is new to
+  the CPU it is ahead on every CPU timed, by 2 to 29% on x86-64 and 5% on N2. V3 has not been timed since the last changes.
+  [Where that time goes](#where-the-time-goes-in-text)
 - The benchmark first gave each side its own new text, and SIMD.cr's had 2.9% fewer bytes per match for one byte and 1.8% for two.
   Now they take turns. All CPUs above have been timed that way for one byte.
 - **Sets in the 8 KiB text** on Zen 3, by up to 1.9 ns per match. In text that is new to the CPU sets of three
   or more are 14% ahead to 2% behind on Granite Rapids, 3 to 17% ahead on AMD, and 2 to 35% ahead on Neoverse.
-- **`find_any2` in text that is new to the CPU** on Granite Rapids and Emerald Rapids, by 3% against the C for a set of two. It is
-  level on Ice Lake and 11 to 19% ahead on the AMD CPUs. A prepared set of two is 1 to 4% behind on the Intel CPUs and 9 to 18% ahead on
-  the others. `find_any2` on 1 byte again and again is 0.2 ns behind on Granite Rapids.
+- **`find_any2` on 1 byte again and again** on Granite Rapids, by 0.2 ns. In text that is new to the CPU `find_any2` and sets of two are 4 to 22% ahead on x86-64.
+- **A set of three** on Zen 5 when matches lie 1,025 to 2,048 bytes apart, by 1 to 3%.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
   bytes and below on some CPUs. At 8 KiB SIMD.cr is ahead on Intel and Zen 5 and 5% behind on Zen 3.
 
@@ -515,6 +514,8 @@ Each cause belongs to some CPUs only, and so does each change:
   stays 12 to 25% ahead of the C, and 3 to 4% with AVX2. Eight blocks with AVX2 saved 3% more in text and cost 10%.
 - **AVX-512: `find_byte` takes two blocks per step after the first eight,** and four only after 4 KiB. That closed
   [what was left of the gap in new text](#where-the-time-goes-in-text).
+- **AVX-512: sets and `find_any2` branched to the block with the match.** They now find the position without branches too, and
+  [still take four blocks per step](#where-the-time-goes-in-text).
 - **Sets on Zen 3 do not need small steps.** Three ways to test one 32-byte vector at a time took 0.80 to 1.01 of the
   time for sets of 4 and 26 in new text, and 1.11 to 1.13 for a set of 6. The kernel is 3 to 13% ahead
   of the C there as it is, so none of them was kept.
@@ -714,6 +715,13 @@ no longer comes from the first cache, there is no difference. All of these stay 
 Four other versions were timed. The C's own loop, one block per step, took 0.88 in new text on Zen 4, but 1.05 to 1.19 on Intel's CPUs and up to 1.89 without
 a match. Sixteen blocks one by one took 0.93 to 0.98. One test for two blocks took 0.96 to 0.99, as the position then needs two more. Two blocks per
 step up to 2 KiB and then four did as well in new text, but was 5 to 8% behind the C on Zen 5 where matches lie 2 to 4 KiB apart.
+
+**Sets and `find_any2` keep four blocks per step** and only lost the branches after it. On the CPUs with AVX-512 they take 0.92 to 0.98 of the time in new text and
+0.81 to 1.00 where matches lie 257 to 4,096 bytes apart. On Zen 5 they were up to 15% behind the C there and are now 3% behind at worst. Searches that find nothing
+take as long as before. **The cost** is in the 8 KiB text that is searched again and again, at 2 to 11%, which leaves them 3 to 11% ahead of the C.
+
+With two blocks per step, as in `find_byte`, new text took 0.88 to 0.92 for two bytes, and nothing was gained there for larger sets. On AMD's CPUs `find_any2` then took 1.15 to 1.70
+of the time to find nothing in 1 to 8 KiB, and inputs of 256 to 511 bytes with new lengths took 1.51 to 1.75 everywhere.
 
 ## Lessons for the next kernel
 

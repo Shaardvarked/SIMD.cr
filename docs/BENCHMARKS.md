@@ -116,7 +116,7 @@ At 16 to 128 bytes `first_mismatch` is ahead of the C there when lengths are new
 
 Those counts leave out text that the CPU has not seen before, which was added last. On x86-64 `find_byte` is
 2 to 29% ahead of the C there. Sets are level with it or ahead, by up to 36%. `find_any2` is
-level on Intel's CPUs and 10 to 21% ahead on AMD's. On Neoverse N2 `find_byte` is 5% ahead, and sets are 3 to 41% ahead.
+6 to 22% ahead. On Neoverse N2 `find_byte` is 5% ahead, and sets are 3 to 41% ahead.
 The byte searches have become faster since the counts above were made.
 [How](WHY-IT-MATCHES-C.md#where-the-time-goes-in-text)
 

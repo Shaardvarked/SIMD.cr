@@ -8,9 +8,8 @@
 # 32 bytes, SSE2 from 16, scalar below (src/SIMD/runtime/CPU.cr).
 #
 # `first_mismatch` has its own steps, described there. The other forward searches
-# take 256 bytes per step (label 1) using four 64-byte blocks
-# combined in vector registers and tested as one mask, a match then located
-# block by block (label 7). The 0 to 255 bytes left, or a whole input from
+# take 256 bytes per step (label 1) using four 64-byte blocks combined in vector
+# registers and tested as one mask. The 0 to 255 bytes left, or a whole input from
 # 64 to 255 bytes, run with no loop (label 2): two blocks if 128 or more are
 # left, then one if 64 or more, then, for the last 1 to 63, the block ending
 # at the input's end, overlapping bytes already searched. An input below 64
@@ -26,11 +25,13 @@
 # `find_byte` also tests its first eight blocks one by one from 512 bytes. Past them it takes
 # 128 bytes per step, compared straight into two masks (label 1), as a match in a step of
 # 256 took up to 9 ns longer. Inputs of 8 KiB and more go on with 256 bytes per step after
-# 4 KiB (label 14), as AMD's CPUs find nothing up to 1.75 times as fast that way. Both find the
-# position without branches (labels 7 and 15): `tzcnt` sets the carry flag for a
-# block without a match, and `cmovc` then takes the position from the blocks after it.
-# In text that is new to the CPU a match costs one wrongly guessed branch that way, not
-# two. `tzcnt` is part of BMI1, which the AVX-512 tier needs.
+# 4 KiB (label 14), as AMD's CPUs find nothing up to 1.75 times as fast that way. Sets and
+# `find_any2` keep to 256 bytes per step, which cost them more on AMD's CPUs to change.
+#
+# All of them find the position in a step without branches (labels 7 and 15): `tzcnt` sets the
+# carry flag for a block without a match, and `cmovc` then takes the position from the blocks
+# after it. In text that is new to the CPU a match costs one wrongly guessed branch that way,
+# not two. `tzcnt` is part of BMI1, which the AVX-512 tier needs.
 module SIMD::X86::AVX512
   # :nodoc: The comparisons of under 16 bytes, for a caller built without AVX-512. A masked
   # load reads the bytes of the slice only, so one sequence does every length. Registers
@@ -671,23 +672,26 @@ module SIMD::X86::AVX512
          movq $2, $0
          jmp 3b
        7:
-         vptestmb %zmm4, %zmm3, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestmb %zmm6, %zmm5, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestmb %zmm8, %zmm7, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestmb %zmm10, %zmm9, %k1
-         kmovq %k1, $1
+         vptestmb %zmm4, %zmm3, %k2
+         vptestmb %zmm6, %zmm5, %k3
+         vptestmb %zmm8, %zmm7, %k4
+         vptestmb %zmm10, %zmm9, %k5
+         kmovq %k5, $1
+         tzcntq $1, $1
+         addq $$64, $1
+         kmovq %k4, $2
+         tzcntq $2, $2
+         cmovcq $1, $2
+         addq $$64, $2
+         kmovq %k3, $1
+         tzcntq $1, $1
+         cmovcq $2, $1
+         addq $$64, $1
+         kmovq %k2, $2
+         tzcntq $2, $2
+         cmovcq $1, $2
+         addq $2, $0
+         movl $$1, ${1:k}
          jmp 9f
        10:
          cmpq $$128, $4
@@ -849,23 +853,26 @@ module SIMD::X86::AVX512
          kmovq %k1, $1
          jmp 9f
        7:
-         vptestnmb %zmm3, %zmm3, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestnmb %zmm4, %zmm4, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestnmb %zmm5, %zmm5, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 9f
-         addq $$64, $0
-         vptestnmb %zmm6, %zmm6, %k1
-         kmovq %k1, $1
+         vptestnmb %zmm3, %zmm3, %k2
+         vptestnmb %zmm4, %zmm4, %k3
+         vptestnmb %zmm5, %zmm5, %k4
+         vptestnmb %zmm6, %zmm6, %k5
+         kmovq %k5, $1
+         tzcntq $1, $1
+         addq $$64, $1
+         kmovq %k4, $2
+         tzcntq $2, $2
+         cmovcq $1, $2
+         addq $$64, $2
+         kmovq %k3, $1
+         tzcntq $1, $1
+         cmovcq $2, $1
+         addq $$64, $1
+         kmovq %k2, $2
+         tzcntq $2, $2
+         cmovcq $1, $2
+         addq $2, $0
+         movl $$1, ${1:k}
          jmp 9f
        10:
          vmovdqu64 ($3), %zmm3
