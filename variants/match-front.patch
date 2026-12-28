@@ -1,0 +1,103 @@
+diff --git i/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag w/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag
+index 1ca58f3..c533f9e 100644
+--- i/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag
++++ w/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag
+@@ -3,7 +3,7 @@
+     #   store_lane_counts
+     # emits: avx2_vnni_call, avx2_vnni_name, avx512_always, avx512_bytes, avx512_ext_name,
+     #   avx512_invoke, avx512_name, avx512_popcnt, avx512_vnni_call, avx512_vnni_name, avx_call,
+-    #   avx_name, byte_cut, bytes_per_element, call_args, extra_dests, float_early, int_avx512,
++    #   avx_name, byte_cut, bytes_per_element, call_args, direct_from, direct_match, direct_sources, extra_dests, float_early, int_avx512,
+     #   half_match, lane_count, lanes_used, match_early, multi_dest, n_expr, neon_bf16_call,
+     #   neon_bf16_name, neon_call, neon_dotprod_call,
+     #   neon_dotprod_name, neon_i8mm_call, neon_i8mm_name, neon_name, packed_store, scalar_call,
+@@ -380,6 +380,11 @@
+     # (private_kernels: false) may be called directly, so they keep LLVM's
+     # choice.
+     {% tier_inline = private_kernels %}
++    # Whether Auto goes to the kernels without the ladder (30-emit-dispatch),
++    # from which length to the AVX-512 one, and the sources beside input.
++    {% direct_match = flag?(:x86_64) && match_early > 0 && !lanes_used && !use_vnni && !sse2_scalar && !avx512_popcnt %}
++    {% direct_from = match_early < lane_count * 2 ? match_early : lane_count * 2 %}
++    {% direct_sources = params.keys.map(&.stringify).select { |k| k != "input" && (param_types_norm[k] == "Bytes" || param_types_norm[k].starts_with?("Slice(")) } %}
+     {% if trace == true || trace == :family %}
+       {% family_tiers = ["scalar"] %}
+       {% if flag?(:x86_64) %}
+diff --git i/src/SIMD/compiler/kernel-family/30-emit-dispatch.crfrag w/src/SIMD/compiler/kernel-family/30-emit-dispatch.crfrag
+index adef413..fce7b99 100644
+--- i/src/SIMD/compiler/kernel-family/30-emit-dispatch.crfrag
++++ w/src/SIMD/compiler/kernel-family/30-emit-dispatch.crfrag
+@@ -2,7 +2,7 @@
+     # (a private yielding ladder, which the dispatcher inlines, and its out-of-line traced copy).
+     # reads: avx2_vnni_call, avx2_vnni_name, avx512_always, avx512_bytes, avx512_ext_name,
+     #   avx512_invoke, avx512_name, avx512_popcnt, avx512_vnni_call, avx512_vnni_name, avx_call,
+-    #   avx_name, byte_cut, byte_mixed, bytes_per_element, call_args, element_type,
++    #   avx_name, byte_cut, byte_mixed, bytes_per_element, call_args, direct_from, direct_match, direct_sources, element_type,
+     #   element_type_norm, extra_dests, float_early, float_family, half_match, int_avx512, lane_count,
+     #   lane_counts, lanes_used, match_early, mixed, multi_dest, n_expr, neon_bf16_call,
+     #   neon_bf16_name, neon_call,
+@@ -107,6 +107,35 @@
+     # Author's ABI declaration is preserved verbatim, regardless of graph
+     # reachability, node scheduling or selected backend.
+     def self.{{name.id}}({% for param, type in params %}{{param.id}} : {{type}}, {% end %}*, backend : SIMD::Backend = SIMD::Backend::Auto) : {{ret_type.id}}
++      {% if direct_match %}
++        # Auto's choice from one value, which stands for the features and the
++        # sink. The full dispatcher took longer than a search of a few
++        # vectors. A call that would raise fails a condition here and gets
++        # its error there. LLVM turns the calls into jumps. An inlined kernel
++        # would bring a stack frame for all of them, so it is in _short.
++        if SIMD::LLVM.expect_i1(backend.auto?, true){% for source in direct_sources %} && {{source.id}}.size == input.size{% end %}{% for pair in ranges %} && {{pair[0].id}} <= {{pair[1].id}}{% end %}
++          _simd_tier = SIMD::CPU.direct_match_tier
++          return {{avx512_invoke.gsub(/yield "\w+"; /, "").id}} if input.size >= {{direct_from}} && _simd_tier == 3
++          return {{avx_call}}({{call_args.id}}) if input.size >= {{lane_count * 2}} && _simd_tier == 2
++          return _simd_{{name.id}}_short({{call_args.id}}) if input.size > 0 && _simd_tier > 0
++        end
++        _simd_{{name.id}}_dispatch({{call_args.id}}, backend)
++    end
++
++    # Auto below the lengths of the AVX-512 and AVX2 kernels, and at every
++    # length on a CPU without them.
++    @[NoInline]
++    private def self._simd_{{name.id}}_short({% for param, i in params.keys %}{{", ".id if i > 0}}{{param.id}} : {{params[param]}}{% end %}) : {{ret_type.id}}
++      if input.size >= {{half_match > 0 ? half_match : lane_count}}
++        {% if use_sse41 %}return {{sse41_call}}({{call_args.id}}) if SIMD::CPU.sse41?{% end %}
++        return {{sse_call}}({{call_args.id}})
++      end
++      {{scalar_call}}({{call_args.id}})
++    end
++
++    @[NoInline]
++    private def self._simd_{{name.id}}_dispatch({% for param, type in params %}{{param.id}} : {{type}}, {% end %}backend : SIMD::Backend) : {{ret_type.id}}
++      {% end %}
+       # Rule 1 of the shared error contract (docs/API.md section 2): an
+       # unsupported explicit backend is rejected before any buffer check, so the
+       # precedence never depends on the graph's shape. Auto never raises here.
+diff --git i/src/SIMD/runtime/CPU.cr w/src/SIMD/runtime/CPU.cr
+index 4a7fa55..882d5e5 100644
+--- i/src/SIMD/runtime/CPU.cr
++++ w/src/SIMD/runtime/CPU.cr
+@@ -935,6 +935,16 @@ module SIMD::CPU
+   # :nodoc:
+   class_getter direct_avx512_over : Int32 = direct_avx512_length(@@dispatch_sink.nil?)
+ 
++  # :nodoc: The best kernels that `Auto` runs for a generated match without the full
++  # dispatcher: 3 AVX-512, 2 AVX2, 1 SSE2, and 0 for no SSE2 or an installed sink.
++  class_getter direct_match_tier : Int32 = direct_match_kind(@@dispatch_sink.nil?)
++
++  private def self.direct_match_kind(untraced : Bool) : Int32
++    return 0 unless untraced && FEATURES.sse2?
++    return 3 if avx512?
++    FEATURES.avx2? ? 2 : 1
++  end
++
+   # SSSE3 is for the byte-set search, which uses `pshufb` below 32 bytes.
+   private def self.direct_avx2_length(untraced : Bool) : Int32
+     return 0 unless untraced && FEATURES.avx2? && ssse3?
+@@ -967,6 +977,7 @@ module SIMD::CPU
+     @@untraced_avx2 = FEATURES.avx2? && sink.nil?
+     @@direct_comparison = direct_comparison_kind(sink.nil?)
+     @@direct_avx2_max = direct_avx2_length(sink.nil?)
++    @@direct_match_tier = direct_match_kind(sink.nil?)
+     @@direct_avx2_comparison_max = direct_avx2_comparison_length(sink.nil?)
+     @@direct_avx512_over = direct_avx512_length(sink.nil?)
+     @@direct_avx512_comparison_over = direct_avx512_comparison_length(sink.nil?)
