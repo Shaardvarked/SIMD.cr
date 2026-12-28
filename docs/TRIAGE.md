@@ -13,8 +13,9 @@
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
 - The last CI run without a failure was on `4359350`. All 19 jobs that started passed, including AVX-512 on
-  Linux, Windows, Windows on Arm and SVE. GitHub had no free machine for the four Mac jobs. Intel Macs last passed on `4ceee30`, and the
-  Arm checks pass on an Apple M5 Pro.
+  Linux, Windows, Windows on Arm and SVE. The Macs have
+  [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed. Intel Macs last passed on
+  `4ceee30`. Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 

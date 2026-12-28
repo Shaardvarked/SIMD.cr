@@ -1,0 +1,68 @@
+name: Crystal SIMD on macOS
+# Apart from CI.yml, because GitHub often has no free Mac. It gives a job up after
+# 15 to 20 minutes and marks the run as failed, and CI.yml then failed without a
+# failing test. A red run here can mean only that: look at whether its jobs had a
+# runner. The daily run is another chance to get one.
+on:
+  push:
+    branches-ignore: ['bench/**']
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 9 * * *'
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+# See CI.yml for the `if:` of every job.
+jobs:
+  # The official macOS Crystal bundles LLVM 15, and AArch64 builds need
+  # LLVM 16 (src/SIMD/core.cr), so Apple silicon runs Homebrew's
+  # (current Crystal and LLVM) and the 1.20.0 floor runs on Linux.
+  verify:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    uses: ./.github/workflows/verify.yml
+    with:
+      os: macos-15
+      crystal: homebrew
+
+  native-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    uses: ./.github/workflows/native-ARM64.yml
+    with:
+      os: macos-15
+      crystal: homebrew
+
+  native-x64:
+    # Runs the sysctl AVX-512 path on a real Intel Mac. The specs skip
+    # their AVX-512 kernels when the runner's CPU has none. Its compile probes
+    # are the only ones on x86-64 macOS (14 allocatable GPRs), so they stay;
+    # the spec list is split across three runners instead. It keeps the official
+    # Crystal, on LLVM 15: x86-64 has no LLVM floor (src/SIMD/core.cr) and
+    # Homebrew has no Intel-macOS bottle; the specs that cross-compile to
+    # AArch64 report pending here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    name: native-x64 (part ${{ matrix.part }} of 3)
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+      - run: sysctl hw.optional.avx512f || true
+      - run: crystal run --warnings all --error-on-warnings tools/probes/CPU-detection/CPU-probe.cr
+      - shell: bash
+        run: |
+          set -euo pipefail
+          specs=()
+          while IFS= read -r line; do
+            [ -n "$line" ] && specs+=("$line")
+          done < <(awk -v part=${{ matrix.part }} '!/^[[:space:]]*(#|$)/ { if ((n++ % 3) == part) print $2 }' tools/spec-partitions.txt)
+          test "${#specs[@]}" -gt 0
+          crystal spec --warnings all --error-on-warnings "${specs[@]}"

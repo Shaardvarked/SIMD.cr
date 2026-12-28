@@ -1,0 +1,243 @@
+name: Verification checks
+# The steps of the verify jobs, for CI.yml (Linux) and macOS.yml (Apple silicon).
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      crystal:
+        type: string
+        required: true
+
+jobs:
+  checks:
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        if: inputs.crystal != 'homebrew'
+        with:
+          crystal: ${{ inputs.crystal }}
+      - name: Install Homebrew's Crystal
+        if: inputs.crystal == 'homebrew'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          brew install crystal
+          crystal --version
+      # Which tiers this runner executes natively (the rest only skip or
+      # compile-check): hosted runners change hardware without notice.
+      - name: Record CPU feature set
+        run: crystal eval 'require "./src/SIMD/core"; puts SIMD::CPU.features'
+      # Published before verify.sh so it exists when a compiler macro fails: a
+      # Crystal error's expanded line number can then be grepped in the joined
+      # file without a local checkout. The output is OS-independent, so one
+      # matrix entry uploads it (artifact names must be unique per run).
+      - name: Join the .crfrag compilers into single files
+        if: inputs.os == 'ubuntu-latest' && inputs.crystal == 'latest'
+        run: node tools/kernel-compiler-fragments.mjs --join "$RUNNER_TEMP/joined-compilers"
+      # Every upload keeps its artifact 7 days, not GitHub's default 90:
+      # nothing here is read after the run, and each CI run makes new ones.
+      - uses: actions/upload-artifact@v7
+        if: inputs.os == 'ubuntu-latest' && inputs.crystal == 'latest'
+        with:
+          name: joined-compilers
+          path: ${{ runner.temp }}/joined-compilers
+          retention-days: 7
+      - run: bash tools/verify.sh
+      - name: Check x86 vzeroupper and ymm clobbers
+        run: python3 tools/check-vzeroupper-clobbers.py
+      - name: Validate workflow YAML, docs links and examples, and crystal docs isolation
+        if: runner.os == 'Linux' && inputs.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          python3 -c "import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml') + ['shard.yml']]"
+          python3 tools/check-docs.py --examples
+          DOCS_JSON="$(mktemp)"
+          trap 'rm -f "$DOCS_JSON"' EXIT
+          crystal docs --format=json src/SIMD.cr src/SIMD/compiler.cr > "$DOCS_JSON"
+          python3 - "$DOCS_JSON" << 'PYEOF'
+          import json, re, sys
+
+          idx = json.load(open(sys.argv[1], encoding="utf-8"))
+
+          def walk(node):
+            out = []
+            if isinstance(node, dict):
+              name = node.get("full_name") or node.get("name") or ""
+              args_str = node.get("args_string") or ""
+              if name:
+                out.append(name)
+                if args_str:
+                  out.append(f"{name}{args_str}")
+              for k in ("types", "class_methods", "instance_methods", "macros", "constants", "constructors"):
+                for item in node.get(k, []) or []:
+                  out.extend(walk(item))
+              if "program" in node:
+                out.extend(walk(node["program"]))
+            return out
+
+          names = walk(idx)
+          if not names:
+            print("ERROR: crystal docs --format=json produced 0 symbols", file=sys.stderr)
+            sys.exit(1)
+          leak_re = re.compile(r'(SIMD::Precision|SIMD::XOR|SIMD::LLVM|SIMD::Kernel::Rounding|SIMD::Scalar|SIMD::X86|SIMD::ARM|define_|valid_scalar|Detail\b|find_escaped|_scalar\([^)]*Pointer)')
+          leaks = sorted({n for n in names if leak_re.search(n)})
+          if leaks:
+            for leak in leaks:
+              print(f"ERROR: crystal docs isolation leak: {leak}", file=sys.stderr)
+            sys.exit(1)
+          print(f"crystal docs isolation check PASS ({len(names)} symbols, 0 leaks)")
+          PYEOF
+      - name: Compile-check examples
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          examples=(examples/*.cr)
+          if [ "${#examples[@]}" -eq 0 ]; then
+            echo "ERROR: No examples/*.cr files found" >&2
+            exit 1
+          fi
+          for f in "${examples[@]}"; do
+            crystal build --no-codegen --warnings all --error-on-warnings "$f"
+          done
+          echo "Compile-check examples PASS (${#examples[@]} files)"
+      - name: Compile-check benchmark tools
+        run: |
+          set -euo pipefail
+          for f in tools/benchmark-versus-autovectorization.cr tools/benchmark-automatic-routing.cr; do
+            crystal build --no-codegen --warnings all --error-on-warnings "$f"
+          done
+          echo "Compile-check benchmark tools PASS"
+      # These two guard runs stay here, although the checkpoint shards run
+      # them too: they build the binaries the disassembly checks below read
+      # ($RUNNER_TEMP/{bit-ops,numeric}-guards/guards).
+      - name: Run PROT_NONE guard pages for the bit-op, shift and compress kernels (release)
+        if: runner.os == 'Linux' && inputs.crystal == 'latest'
+        env:
+          BIT_OPS_GUARDS_OUT: ${{ runner.temp }}/bit-ops-guards
+        run: node tools/run-bit-operations-guards.mjs --release
+      - name: Run PROT_NONE guard pages for the half-float, math, distance, complex and quant kernels (release)
+        if: runner.os == 'Linux' && inputs.crystal == 'latest'
+        env:
+          NUMERIC_GUARDS_OUT: ${{ runner.temp }}/numeric-guards
+        run: node tools/run-numeric-guards.mjs --release
+      - name: Check Win64 epilogues and x86-64 & ARM64 numeric disassembly
+        if: runner.os == 'Linux' && inputs.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          LLVM_OBJDUMP="$(command -v llvm-objdump || true)"
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            cand="$(compgen -c llvm-objdump- 2>/dev/null | sort -rV | head -n 1 || true)"
+            if [ -n "$cand" ]; then
+              LLVM_OBJDUMP="$(command -v "$cand" || true)"
+            fi
+          fi
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            echo "ERROR: llvm-objdump (or llvm-objdump-*) is required for the half-float, math, distance and quant x86-64/ARM64 --mattr=+bf16,+dotprod,+i8mm disassembly and was not found in PATH" >&2
+            exit 1
+          fi
+          python3 -I tools/check-Win64-epilogues.py --objdump "$LLVM_OBJDUMP"
+          X86_DISASM="${{ runner.temp }}/numeric-guards/guards.disasm"
+          "$LLVM_OBJDUMP" -d "${{ runner.temp }}/numeric-guards/guards" > "$X86_DISASM"
+          for insn in vcvtph2ps vdpbf16ps vpopcntq vpopcntb vfmaddsub231ps vpdpbusd vzeroupper; do
+            if ! grep -qE "\b${insn}\b" "$X86_DISASM"; then
+              echo "ERROR: Missing expected x86-64 half-float/math/distance/quant instruction: ${insn}" >&2
+              exit 1
+            fi
+          done
+          echo "x86-64 half-float/math/distance/quant disassembly check PASS"
+          ARM64_OBJ="${{ runner.temp }}/numeric-guards/numeric-ARM64-probe"
+          crystal build --cross-compile --target aarch64-unknown-linux-gnu --warnings all --error-on-warnings \
+            tools/probes/numeric-ARM64/native-conformance.cr -o "$ARM64_OBJ"
+          ARM64_DISASM="${{ runner.temp }}/numeric-guards/numeric-ARM64-probe.disasm"
+          # +dotprod,+i8mm,+sve: without them llvm-objdump does not decode the
+          # SIMD::Quantization sdot/usdot kernels or the SIMD::Mathematics SVE kernels.
+          "$LLVM_OBJDUMP" --mattr=+bf16,+dotprod,+i8mm,+sve -d "${ARM64_OBJ}.o" > "$ARM64_DISASM"
+          for insn in fcvtl fcvtn shll bfcvtn bfdot cnt addp uzp1 fmls sdot usdot whilelt; do
+            if ! grep -qE "\b${insn}\b" "$ARM64_DISASM"; then
+              echo "ERROR: Missing expected ARM64 half-float/math/distance/quant instruction: ${insn}" >&2
+              exit 1
+            fi
+          done
+          python3 - "$ARM64_DISASM" << 'PYEOF'
+          import re, sys
+          asm = open(sys.argv[1]).read()
+          numeric_re = re.compile(r'(Precision::Half|FP16|BF16|SIMD::Mathematics|Distances|Complex|Quantization|Normalization|Algebra::Linear)', re.I)
+          # Check inline-asm clobbers of callee-saved v8-v15 (d8-d15/q8-q15, and z8-z15, whose low 64 bits
+          # are d8-d15) without stp/str [sp save in the half-float, math, distance and quant symbols
+          sym_blocks = re.split(r'\n(?=[0-9a-f]+ <[^>]+>:)', asm)
+          matched_symbols = 0
+          bad = []
+          for blk in sym_blocks:
+            m = re.match(r'[0-9a-f]+ <([^>]+)>:', blk)
+            if not m or not numeric_re.search(m.group(1)):
+              continue
+            matched_symbols += 1
+            sym = m.group(1)
+            insns = [l.split('\t', 1)[1] for l in blk.splitlines()[1:] if '\t' in l]
+            saved = set()
+            for ins in insns:
+              if re.search(r'\b(stp|str)\b', ins) and re.search(r'\[sp\b', ins):
+                for r in re.findall(r'\b[dq](8|9|1[0-5])\b', ins.split('[sp', 1)[0]):
+                  saved.add(int(r))
+            for ins in insns:
+              touched = {int(r) for r in re.findall(r'\b[vqdshbz](8|9|1[0-5])\b', ins)}
+              unsaved = sorted(touched - saved)
+              if unsaved:
+                bad.append((sym, unsaved, ins.strip()))
+          if matched_symbols == 0:
+            print("ERROR: half-float/math/distance/quant ARM64 disassembly matched 0 symbols", file=sys.stderr)
+            sys.exit(1)
+          if bad:
+            for s, u, l in bad[:10]:
+              print(f"ERROR: unsaved v8-v15 ({u}) touch in {s}: {l}", file=sys.stderr)
+            sys.exit(1)
+          print(f"Half-float/math/distance/quant ARM64 disassembly & callee-saved v8-v15 check PASS ({matched_symbols} symbols)")
+          PYEOF
+      - name: Check Win64 --no-codegen of the half-float, math, distance, complex and quant kernels (5 specs + guard harness)
+        if: runner.os == 'Linux' && inputs.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          for f in \
+            spec/CPU-features-numeric_spec.cr \
+            spec/half-precision_spec.cr \
+            spec/mathematics_spec.cr \
+            spec/distances_spec.cr \
+            spec/complex_spec.cr \
+            tools/numeric-guard-pages.cr; do
+            crystal build --no-codegen --target x86_64-pc-windows-msvc --warnings all --error-on-warnings "$f"
+          done
+      - name: Check Zen 4 disassembly of compress (zero memory-dest vpcompress)
+        if: runner.os == 'Linux' && inputs.crystal == 'latest'
+        run: |
+          set -euo pipefail
+          LLVM_OBJDUMP="$(command -v llvm-objdump || true)"
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            cand="$(compgen -c llvm-objdump- 2>/dev/null | sort -rV | head -n 1 || true)"
+            if [ -n "$cand" ]; then
+              LLVM_OBJDUMP="$(command -v "$cand" || true)"
+            fi
+          fi
+          if [ -z "$LLVM_OBJDUMP" ]; then
+            echo "ERROR: llvm-objdump (or llvm-objdump-*) is required for the compress Zen 4 disassembly and was not found in PATH" >&2
+            exit 1
+          fi
+          DISASM="${{ runner.temp }}/bit-ops-guards/guards.disasm"
+          COMP_LINES="${{ runner.temp }}/bit-ops-guards/guards.compress"
+          "$LLVM_OBJDUMP" -d "${{ runner.temp }}/bit-ops-guards/guards" > "$DISASM"
+          REG_RE='\b(vpcompress[bwdq]|vcompressp[sd])[[:space:]]+%[xyz]mm[0-9]+,[[:space:]]*%[xyz]mm[0-9]+([[:space:]]|\{|$)'
+          grep -Ev '(:|<[^>]*>)[[:space:]]*$' "$DISASM" | grep -E '\b(vpcompress[bwdq]|vcompressp[sd])\b' > "$COMP_LINES" || true
+          REG_COUNT=$(grep -Ec "$REG_RE" "$COMP_LINES" || true)
+          if [ "$REG_COUNT" -lt 1 ]; then
+            echo "ERROR: Expected >= 1 register-destination vpcompress/vcompress instruction in disassembly" >&2
+            exit 1
+          fi
+          if grep -Ev "$REG_RE" "$COMP_LINES"; then
+            echo "ERROR: Found non-register-destination vpcompress/vcompress (violates Zen 4 rule)" >&2
+            exit 1
+          fi
+          echo "Zen 4 disassembly check PASS: ${REG_COUNT} register-destination vpcompress/vcompress, zero memory-destination"
