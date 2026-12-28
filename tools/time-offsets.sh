@@ -13,15 +13,27 @@ names=(); for tree in $trees; do names+=("${tree%%=*}"); done
 out="$(mktemp -d "${TMPDIR:-/tmp}/simd-offsets.XXXXXX")"
 trap 'rm -rf "$out"' EXIT
 kind=; [[ "$(uname -m)" = x86_64 ]] && kind=-x86
-for name in rows$kind search$kind short; do cc -O3 -std=c11 -DIDEAS=0 -c "tools/versus-C/$name.c" -o "$out/$name.o"; done
-export SIMD_VERSUS_C_OBJECTS="$out/rows$kind.o $out/search$kind.o $out/short.o" out
+# The C gets the same places as SIMD.cr.
+for offset in "$@"; do
+  mkdir "$out/c-$offset"
+  for name in rows$kind search$kind short; do
+    cc -O3 -std=c11 -DIDEAS=0 -S "tools/versus-C/$name.c" -o "$out/c-$offset/$name.s"
+    python3 -I tools/place-functions.py "$out/c-$offset/$name.s" "$out/c-$offset/$name.placed.s" "$offset" | sed "s/^/C $name: /"
+    cc -c "$out/c-$offset/$name.placed.s" -o "$out/c-$offset/$name.o"
+  done
+done
+# LLVM's text for Arm does not say which functions use newer instructions.
+march=; [[ "$(uname -m)" = aarch64 ]] && march=-march=armv9-a+sve2+sve2-aes+sve2-sha3+sve2-bitperm+aes+sha2+sha3+dotprod+i8mm+bf16+fp16+fp16fml+crypto
+export out kind march
 build() { # version tree offset
+  set -euo pipefail
   mkdir -p "$out/$1-$3/tools"
   cp -R "$2/src" "$out/$1-$3/"
   cp tools/benchmark-versus-C.cr "$out/$1-$3/tools/"
+  export SIMD_VERSUS_C_OBJECTS="$out/c-$3/rows$kind.o $out/c-$3/search$kind.o $out/c-$3/short.o"
   link="$(CRYSTAL_CACHE_DIR="$out/cache-$1-$3" crystal build --release --emit asm --cross-compile "$out/$1-$3/tools/benchmark-versus-C.cr" -o "$out/$1-$3/run" | tail -1)"
   python3 -I tools/place-functions.py "$out/$1-$3/run.s" "$out/$1-$3/placed.s" "$3" | sed "s/^/place $1-$3 /"
-  clang -c "$out/$1-$3/placed.s" -o "$out/$1-$3/run.o"
+  clang $march -c "$out/$1-$3/placed.s" -o "$out/$1-$3/run.o"
   eval "$link"
 }
 export -f build
@@ -48,7 +60,7 @@ done
 # Where the timed functions start in their cache lines: one number per version and offset, or the places differ.
 for offset in "$@"; do for version in "${names[@]}"; do
   echo "address $version-$offset $(nm "$out/$version-$offset/run" | python3 -Ic 'import re, sys
-print(sorted({int(l.split()[0], 16) % 64 for l in sys.stdin if re.search(r" [tT] \*(first_simd|changed_simd|short_\w+|SIMD::)", l)}))')"
+print(sorted({int(l.split()[0], 16) % 64 for l in sys.stdin if re.search(r" [tT] (\*(\w+_simd<|short_\w+|SIMD::)|c_\w+$)", l)}))')"
 done; done
 python3 -I - "$out" "$rounds" "${names[*]}" "$@" <<'PY'
 import statistics as st, sys
@@ -60,11 +72,12 @@ for version in versions:
             for line in open(f"{out}/{version}-{offset}/{n}"):
                 name, c, simd = line.rstrip("\n").split("\t")[:3]
                 case = times.setdefault(name, {})
-                case.setdefault("c", ([], []))[n % 2].append(float(c))
+                case.setdefault(("c", offset), ([], []))[n % 2].append(float(c))
                 case.setdefault((version, offset), ([], []))[n % 2].append(float(simd))
 middle = lambda halves: st.mean(st.median(half) for half in halves if half)
 print("case | C | " + " | ".join(versions) + ", ns at each offset")
 for name, case in times.items():
     row = [" ".join("%.2f" % middle(case[v, o]) for o in offsets) for v in versions]
-    print(f"{name} | {middle(case['c']):.2f} | " + " | ".join(row))
+    c = [middle(case["c", o]) for o in offsets]
+    print(f"{name} | {st.mean(c):.2f} | " + " | ".join(row) + " | C " + " ".join("%.2f" % x for x in c))
 PY

@@ -181,6 +181,12 @@ module SIMD::CPU
       _, b, c, d = cpuid(0_u32, 0_u32)
       b == 0x6874_7541_u32 && d == 0x6974_6E65_u32 && c == 0x444D_4163_u32
     end
+
+    # Family 0x1A, which leaf 1 spells as 0xF and an extended family of 0xB.
+    private def self.zen5? : Bool
+      a, _, _, _ = cpuid(1_u32, 0_u32)
+      amd? && (a & 0x0FF0_0F00_u32) == 0x00B0_0F00_u32
+    end
   {% end %}
 
   # L1 data cache size in bytes. On x86-64, read from CPUID's deterministic
@@ -886,13 +892,18 @@ module SIMD::CPU
   end
 
   # :nodoc: How `Auto` compares on x86-64 without the dispatcher: 2 is with AVX-512 below 16
-  # and above 32 bytes, 1 is without it, and 0 stands for a CPU without SSE2 and for an
+  # and above 32 bytes, 3 is the same on Zen 5, where `first_mismatch` has its own loads for 33
+  # to 128 bytes, 1 is without AVX-512, and 0 stands for a CPU without SSE2 and for an
   # installed sink.
   class_getter direct_comparison : Int32 = direct_comparison_kind(@@dispatch_sink.nil?)
 
   private def self.direct_comparison_kind(untraced : Bool) : Int32
     return 0 unless untraced && FEATURES.sse2?
-    avx512_scans? ? 2 : 1
+    return 1 unless avx512_scans?
+    {% if flag?(:x86_64) %}
+      return 3 if zen5?
+    {% end %}
+    2
   end
 
   # :nodoc: As `untraced_neon?`, for AVX2.

@@ -45,6 +45,10 @@ jobs:
           - {os: ubuntu-latest, sample: 18}
           - {os: ubuntu-latest, sample: 19}
           - {os: ubuntu-latest, sample: 20}
+          - {os: ubuntu-24.04-arm, sample: 1}
+          - {os: ubuntu-24.04-arm, sample: 2}
+          - {os: ubuntu-24.04-arm, sample: 3}
+          - {os: ubuntu-24.04-arm, sample: 4}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -60,34 +64,17 @@ jobs:
           lscpu | grep -E 'Model name|L1d|L2|L3|^CPU\(s\)' | sed 's/^/CPU /'
           echo "CPU $(cc --version | head -1); $(crystal --version | tr '\n' ' ')"
           crystal eval 'require "./src/SIMD/core"; puts "CPU features: #{SIMD::CPU.features}"; puts "CPU comparison: #{SIMD::CPU.direct_comparison}"'
+      - name: Assembler
+        run: command -v clang || (sudo apt-get -qq update && sudo apt-get -qq install -y clang)
       # Some of these machines have AVX-512, so this also checks its kernels.
       - name: Check
         run: |
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # `first_mismatch` on 33 to 128 bytes with both comparisons in one asm block: loads of 32 on Zen 5 and of 64 on
-      # the other CPUs with AVX-512 (one). Every function is at the same place in its cache line. `again` is the
-      # same code as `now`, so its difference is the noise. oneb needs one register less. mutoneb takes the wrong half.
-      - name: Compare versions
+      # Every case of the benchmark, main against C, with every function of both at the same place in its cache
+      # line and at four places. `again` is the same code as `now`, so its difference is the noise.
+      - name: Against C at four places
         if: ${{ !cancelled() }}
         run: |
-          trees="now=. again=."; offsets="0 16 32 48"; versions="one oneb mutoneb"
-          check() { # version tree: the specs, before anything is timed
-            cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
-            crystal spec spec/short-mismatch_spec.cr spec/guard-pages_spec.cr spec/dispatch_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
-            crystal spec --release spec/short-mismatch_spec.cr spec/guard-pages_spec.cr | sed "s/^/SPEC $1 release /" || echo "SPEC $1 ended with a failure"
-            crystal spec spec/explicit-tier_spec.cr spec/string-byte-search_spec.cr spec/short-byte-scans_spec.cr spec/find-any-of_spec.cr | sed "s/^/SPEC $1 more /" || echo "SPEC $1 ended with a failure"
-          }
-          for version in $versions; do
-            while (( $(jobs -rp | wc -l) >= 4 )); do wait -n || true; done
-            tree="$RUNNER_TEMP/$version"
-            git worktree add -q --detach "$tree" HEAD
-            git -C "$tree" apply "$PWD/variants/$version.patch"
-            (check "$version" "$tree") > "$RUNNER_TEMP/$version.txt" 2>&1 &
-            case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
-          done
-          wait
-          for version in $versions; do cat "$RUNNER_TEMP/$version.txt"; done
-          export ONLY='^(first_block|any_change|first difference|equality)'
-          tools/time-offsets.sh 10 "$trees" $offsets | sed 's/^/OFF /'
+          tools/time-offsets.sh 16 "now=. again=." 0 16 32 48 | sed 's/^/OFF /'

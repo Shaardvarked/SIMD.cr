@@ -19,7 +19,7 @@ module SIMD
       # `Auto`'s usual searches, in the order of `find_byte`.
       if backend.auto? && input.size > 0
         if LLVM.expect_i1(input.size <= CPU.direct_avx2_max, true)
-          return X86::AVX512.half_block_find_any2(input, first, second) if CPU.direct_comparison == 2
+          return X86::AVX512.half_block_find_any2(input, first, second) if CPU.direct_comparison > 1
           return X86::AVX2.find_any2(input, first, second) if LLVM.expect_i1(input.size > {{flag?(:win32) ? 31 : 64}}, true)
           return X86::SSE2.find_any2(input, first, second) if input.size < 32
           {% unless flag?(:win32) %}
@@ -171,7 +171,8 @@ module SIMD
             return X86::SSE2.short_first_mismatch(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
           end
           if left.size <= 128
-            return X86::AVX512.two_block_first_mismatch(left, right) if CPU.direct_comparison > 1
+            how = CPU.direct_comparison
+            return X86::AVX512.direct_first_mismatch(left, right, how) if how > 1
             return X86::AVX2.medium_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
           else
             return X86::AVX2.long_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)

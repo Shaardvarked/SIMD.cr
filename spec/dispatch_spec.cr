@@ -83,8 +83,11 @@ describe SIMD do
       features = SIMD::CPU.features
       wide = {features.avx512?, features.avx2?, features.bmi2?, features.popcnt?, features.ssse3?}.all?
       avx2 = features.avx2? && features.ssse3? && features.sse2?
+      # Zen 5 is AMD's family 26. Linux says what the CPU is, elsewhere either answer will do.
+      cpu = File.exists?("/proc/cpuinfo") ? File.read("/proc/cpuinfo") : nil
+      zen5 = cpu ? cpu.includes?("AuthenticAMD") && cpu.matches?(/^cpu family\s*: 26$/m) : SIMD::CPU.direct_comparison == 3
       expected = if wide
-                   {2, 64, 64}
+                   {zen5 ? 3 : 2, 64, 64}
                  else
                    {features.sse2? ? 1 : 0, avx2 ? Int32::MAX : 0, Int32::MAX}
                  end
