@@ -131,6 +131,15 @@ library def find_byte(input : Bytes, needle : UInt8) : Int64
   (SIMD.find_byte(input, needle) || -1).to_i64
 end
 
+# Programs call `find_byte` in several places. With one place LLVM copies even a large
+# search into it, and the cost of calling a shared copy does not show.
+@[NoInline]
+def find_byte_elsewhere(input : Bytes) : Int32?
+  SIMD.find_byte(input, 0_u8)
+end
+
+raise "find_byte found no byte in one" unless find_byte_elsewhere(Bytes.new(1)) == 0
+
 library def find_in_set(input : Bytes, set : SIMD::Byte::Set) : Int64
   (SIMD.find_any_of(input, set) || -1).to_i64
 end

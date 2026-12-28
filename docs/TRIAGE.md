@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- CI passed on `a29c30d`: all 19 Linux and Windows jobs, and every spec file on Intel Macs. The Macs have
+- CI passed on `d5feeb5`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
   [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
   Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
@@ -20,14 +20,14 @@
 
 ## Next
 
-1. Close the widest gap with C on servers, `find_byte` in text. In new text it is 11 to 13% behind on Zen 4 and Zen 5, and in the 8 KiB
-   text that repeats 9 to 13% on every x86-64 CPU. On Zen 4 and Zen 5 all of that is the wait for the last result.
+1. Close the gap with C on Neoverse for inputs of 16 to 128 bytes that differ. With new lengths `first_mismatch` takes about 3 ns longer
+   than C that compares word by word, at 33 to 128 bytes, and on N2 1.2 to 1.9 ns longer with learned ones. Add these cases to
+   `tools/benchmark-versus-C.cr`, which does not have them.
+2. Close the gap in `find_byte` in text. In new text it is 8 to 13% behind on Zen 4 and Zen 5, and in the 8 KiB
+   text that repeats 7 to 13% on every x86-64 CPU. On Zen 4 and Zen 5 all of that is the wait for the last result.
    [Where the time goes and what was tried](WHY-IT-MATCHES-C.md#where-the-time-goes-in-text)
    Short inputs that differ on Neoverse N2, up to 0.8 ns behind when their lengths repeat, stay as they are. The versions
    that help them slow equal inputs.
-2. Time again what was decided on x86-64 with code at [one position only](WHY-IT-MATCHES-C.md#on-servers): the two versions
-   for rows of 320 to 576 bytes on Zen 4, the AVX-512 `find_byte` without its checks on Zen 4, equal inputs of 33 to 64 bytes
-   on Granite Rapids, and the counts against C.
 3. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
    the 512-bit units on Intel too. They cost some Granite Rapids machines 2 ns. Zen 5 has such loads.
 4. Move the other byte searches to the same standard as `first_mismatch`, but only where a

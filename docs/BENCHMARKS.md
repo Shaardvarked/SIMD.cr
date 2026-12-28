@@ -108,14 +108,15 @@ prepared-set searches against C with NEON on AArch64, and with SSE, AVX2 or AVX-
 There it also times `find_byte` against the C library's `memchr`. A case counts as slower when
 SIMD.cr takes over 10% and 0.2 ns longer.
 
-On GitHub's servers on 26 December 2026, 3 to 17 of the 148 cases counted on six x86-64 CPUs,
-and 7 to 15 of 135 on Neoverse N2 and V3. Earlier that day it was 55 to 91, and 48 to 49 on N2.
-On Neoverse most of what is left is comparisons under 16 bytes.
+On GitHub's servers on 28 December 2026, 1 to 8 of the 148 cases counted on six x86-64 CPUs,
+and 1 to 3 of 135 on Neoverse N2 and V3. Two days earlier it was 55 to 91, and 48 to 49 on N2.
+On Neoverse what is left is comparisons under 16 bytes. Inputs of 16 to 128 bytes that differ are not among the cases.
+There the C is up to 3.5 ns ahead on Neoverse.
 [The times, causes and changes](WHY-IT-MATCHES-C.md#on-servers)
 
 Those counts leave out text that the CPU has not seen before, which was added last. On x86-64 `find_byte` is
 between 26% ahead of the C there and 13% behind. Sets are ahead of it or up to 2% behind, sets of two up to 4% behind on Intel's
-CPUs. `find_any2` is up to 3% behind on those and 11 to 19% ahead on AMD's. On Neoverse `find_byte` is level, and sets of three or more are 2 to 35% ahead.
+CPUs. `find_any2` is up to 3% behind on those and 11 to 19% ahead on AMD's. On Neoverse `find_byte` is level to 4% behind, and sets of three or more are 2 to 35% ahead.
 
 On an M5 Pro none of the 123 cases from 16 bytes up, or in a set or byte search, counts on its
 six fast cores. On its twelve slower ones sets at 160 bytes are at the limit, 3 cycles behind. Of the
