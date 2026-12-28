@@ -192,7 +192,8 @@ def inspect(ir, asm, arch, generic=True):
                 signature = name[len(AVX2):].split(">:")[0] + ">"
                 if signature in kernels or signature not in KERNELS or "asm sideeffect" not in body:
                     raise ValueError("unexpected, duplicate or empty kernel")
-                features = "+avx2,+popcnt" if signature.startswith(SHORT + "<") else "+avx2"
+                extra = {SHORT: ",+popcnt", "find_byte_over_64": ",-vzeroupper"}
+                features = "+avx2" + extra.get(signature.split("<")[0], "")
                 if ('"target-cpu"="x86-64"' not in attrs[attr] or
                         f'"target-features"="{features}"' not in attrs[attr]):
                     raise ValueError(f"incorrect AVX2 pin: {attrs[attr]}")

@@ -102,7 +102,8 @@ cmovaeq %rdi, %rcx
         calls = [f"call void @{helper}()"]
         for sig in sorted(adjacent.KERNELS):
             name = adjacent.AVX2 + sig + ':Nil"'
-            emit(name, 'call void asm sideeffect "..."', 2 if sig.startswith(adjacent.SHORT) else 1)
+            pin = 2 if sig.startswith(adjacent.SHORT) else 5 if sig.startswith("find_byte_over_64<") else 1
+            emit(name, 'call void asm sideeffect "..."', pin)
             calls.append(f"call void @{name}()")
         for op in sorted(adjacent.SCANS):
             name = adjacent.AVX512 + op + '<Slice(UInt8)>:Int32"'
@@ -111,7 +112,7 @@ cmovaeq %rdi, %rcx
         for root in sorted(adjacent.ROOTS):
             emit("check_" + root, "\n  ".join(calls) if root == "pack_mask_u16" else "ret void")
         scan = "+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2"
-        for i, pin in enumerate(("+avx2", "+avx2,+popcnt", scan, scan + ",+popcnt"), 1):
+        for i, pin in enumerate(("+avx2", "+avx2,+popcnt", scan, scan + ",+popcnt", "+avx2,-vzeroupper"), 1):
             ir.append(f'attributes #{i} = {{ "target-cpu"="x86-64" "target-features"="{pin}" }}')
         ir, asm = "\n".join(ir), "\n".join(asm)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -121,6 +122,7 @@ cmovaeq %rdi, %rcx
             ('"x86-64" "target-features"="+avx2"', '"x86-64-v3" "target-features"="+avx2"', "incorrect AVX2 pin"),
             (scan + ",+popcnt", scan, "AVX-512 scanner"),
             ("+avx2,+popcnt", "+avx2", "incorrect AVX2 pin"),
+            ("+avx2,-vzeroupper", "+avx2", "incorrect AVX2 pin"),
             ("check_sum_Float32", "other", "wrapper mismatch"),
             (calls[1], "", "incomplete"),
             (calls[0], "call void @unknown(ptr %a)", "unclassified call"),

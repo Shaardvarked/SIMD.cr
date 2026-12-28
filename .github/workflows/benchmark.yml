@@ -51,24 +51,24 @@ jobs:
         run: |
           lscpu | grep -E 'Model name|L1d|L2|L3|^CPU\(s\)' | sed 's/^/CPU /'
           echo "CPU $(cc --version | head -1); $(crystal --version | tr '\n' ' ')"
-          crystal eval 'require "./src/SIMD/core"; puts "CPU features: #{SIMD::CPU.features}"'
+          crystal eval 'require "./src/SIMD/core"; puts "CPU features: #{SIMD::CPU.features}"; puts "CPU comparison: #{SIMD::CPU.direct_comparison}"'
       # Some of these machines have AVX-512, so this also checks its kernels.
       - name: Check
         run: |
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # `find_byte` as a review proposed: r1 chooses between whole positions in a wide step, r2 leaves the masks
-      # where they are until one has a match, r3 has no overflow checks and no second `vzeroupper`.
+      # `first_mismatch` on 33 to 128 bytes with 32-byte loads, on Zen 5 only. z5h keeps them out of the path of
+      # the other CPUs. mutza to mutzc break the kernel, and mutzd takes Zen 4 for Zen 5.
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="r1 r2 r3 r13 r123 mut7 mut11 mutclob"
+          trees="now=."; offsets="0 16 32 48"; versions="z5 z5h mutza mutzb mutzc mutzd"
           check() { # version tree: the specs, before anything is timed
             cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
-            crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr spec/byte-set_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
-            crystal spec --release spec/byte-set_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr | sed "s/^/SPEC $1 release /" || echo "SPEC $1 ended with a failure"
-            crystal spec spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/string-byte-search_spec.cr spec/short-byte-scans_spec.cr spec/find-any-of_spec.cr | sed "s/^/SPEC $1 more /" || echo "SPEC $1 ended with a failure"
+            crystal spec spec/short-mismatch_spec.cr spec/guard-pages_spec.cr spec/dispatch_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
+            crystal spec --release spec/short-mismatch_spec.cr spec/guard-pages_spec.cr | sed "s/^/SPEC $1 release /" || echo "SPEC $1 ended with a failure"
+            crystal spec spec/explicit-tier_spec.cr spec/string-byte-search_spec.cr spec/short-byte-scans_spec.cr spec/find-any-of_spec.cr | sed "s/^/SPEC $1 more /" || echo "SPEC $1 ended with a failure"
           }
           for version in $versions; do
             while (( $(jobs -rp | wc -l) >= 4 )); do wait -n || true; done
@@ -80,5 +80,5 @@ jobs:
           done
           wait
           for version in $versions; do cat "$RUNNER_TEMP/$version.txt"; done
-          export ONLY='^(find_byte|memchr .*text|find_any2 new text|set of .* new text|set of 1, (136|300|511|1024) B)'
+          export ONLY='^(first_block|any_change|first difference|equality|find_any2 )'
           tools/time-offsets.sh 10 "$trees" $offsets | sed 's/^/OFF /'
