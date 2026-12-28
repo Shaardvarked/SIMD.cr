@@ -5,6 +5,8 @@
 # by over 40%. Up to run 82 this script put `nop`s in front of the code instead,
 # and an alignment inside a kernel undid that for the functions after it.
 #
+# BENCHMARK=FILE takes another program. variants/one-place.cr is that of main, which calls each search in one place.
+#
 #   tools/time-offsets.sh ROUNDS "NAME=TREE ..." OFFSET...    offsets in bytes, 0 to 63
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -29,7 +31,7 @@ build() { # version tree offset
   set -euo pipefail
   mkdir -p "$out/$1-$3/tools"
   cp -R "$2/src" "$out/$1-$3/"
-  cp tools/benchmark-versus-C.cr "$out/$1-$3/tools/"
+  cp "${BENCHMARK:-tools/benchmark-versus-C.cr}" "$out/$1-$3/tools/benchmark-versus-C.cr"
   export SIMD_VERSUS_C_OBJECTS="$out/c-$3/rows$kind.o $out/c-$3/search$kind.o $out/c-$3/short.o"
   link="$(CRYSTAL_CACHE_DIR="$out/cache-$1-$3" crystal build --release --emit asm --cross-compile "$out/$1-$3/tools/benchmark-versus-C.cr" -o "$out/$1-$3/run" | tail -1)"
   python3 -I tools/place-functions.py "$out/$1-$3/run.s" "$out/$1-$3/placed.s" "$3" | sed "s/^/place $1-$3 /"

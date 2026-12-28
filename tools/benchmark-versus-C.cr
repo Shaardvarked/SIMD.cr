@@ -678,6 +678,11 @@ compare_byte.call("129-255 B, no match", mixed.call(129, 255), 256)
 new_lengths.each do |name, lists|
   compare_new_lengths("find_byte #{name}", lists, ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
 end
+# Long searches of new lengths. With one length the CPU can learn when the wide loop ends.
+{ {1024, 2047}, {2048, 4095}, {4096, 8191} }.each do |low, high|
+  lists = Array.new(2 * SAMPLES + 1) { Array.new(512) { plain[100, random.rand(low..high)] } }
+  compare_new_lengths("find_byte #{low}-#{high} B, new lengths", lists, ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
+end
 # An input with one match, at a random place or last. All are parts of one buffer, which has a
 # single match in it, so that they stay in the first cache. With memory of their own the
 # first read of each took most of the time.

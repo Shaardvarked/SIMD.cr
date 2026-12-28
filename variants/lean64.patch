@@ -1,0 +1,32 @@
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 9b80827..d18ef82 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -344,7 +344,7 @@ module SIMD::X86::AVX512
+     equal != 0
+   end
+ 
+-  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
++  @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,-vzeroupper", cpu: "x86-64")]
+   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+     return nil if input.empty?
+     base = input.to_unsafe
+@@ -406,7 +406,7 @@ module SIMD::X86::AVX512
+          incq $0
+          cmpq $2, $0
+          ja 2f
+-         .p2align 5
++         .p2align 6
+        1:
+          vpxorq ($3,$0), %zmm1, %zmm2
+          vpxorq 64($3,$0), %zmm1, %zmm3
+@@ -513,7 +513,8 @@ module SIMD::X86::AVX512
+               "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
++    return nil if LLVM.expect_i1(bits == 0_u64, false)
++    offset.to_i32! &+ bits.trailing_zeros_count
+   end
+ 
+   # The first byte of `input` that is in the set with this 256-bit `bitmap`.

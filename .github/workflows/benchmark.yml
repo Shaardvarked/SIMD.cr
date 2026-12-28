@@ -37,14 +37,14 @@ jobs:
           - {os: ubuntu-latest, sample: 10}
           - {os: ubuntu-latest, sample: 11}
           - {os: ubuntu-latest, sample: 12}
-          - {os: ubuntu-latest, sample: 13}
-          - {os: ubuntu-latest, sample: 14}
-          - {os: ubuntu-latest, sample: 15}
-          - {os: ubuntu-latest, sample: 16}
-          - {os: ubuntu-latest, sample: 17}
-          - {os: ubuntu-latest, sample: 18}
-          - {os: ubuntu-latest, sample: 19}
-          - {os: ubuntu-latest, sample: 20}
+          - {os: ubuntu-24.04-arm, sample: 1}
+          - {os: ubuntu-24.04-arm, sample: 2}
+          - {os: ubuntu-24.04-arm, sample: 3}
+          - {os: ubuntu-24.04-arm, sample: 4}
+          - {os: ubuntu-24.04-arm, sample: 5}
+          - {os: ubuntu-24.04-arm, sample: 6}
+          - {os: ubuntu-24.04-arm, sample: 7}
+          - {os: ubuntu-24.04-arm, sample: 8}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -68,28 +68,31 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Three versions that were turned down when x86-64 code was timed at one place only. `row-u` and `row-v` compare
-      # only the blocks that are left at the end of a long row, and `lean` is `find_byte` with AVX-512 without overflow
-      # checks. `row-mutv` compares a wrong block, so its specs must fail with AVX-512.
+      # Arm: `find_byte` with the rare cases out of line. The first program calls it in several places and the
+      # second in one, where LLVM copies it into the caller either way.
+      # x86-64: `find_byte` with AVX-512 without overflow checks, and the same with its loop at the start of a cache line.
       - name: Versions
         if: ${{ !cancelled() }}
+        env:
+          VERSIONS: ${{ runner.arch == 'ARM64' && 'out' || 'lean lean64' }}
         run: |
           trees="now=. again=."
           check() { # version tree
-            cd "$2"
-            crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr spec/short-mismatch_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
-            crystal spec --release spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
-            crystal spec spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/string-byte-search_spec.cr spec/short-byte-scans_spec.cr | sed "s/^/SPEC $1-more /" || echo "SPEC $1 ended with a failure"
+            cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
+            crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/short-byte-scans_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
+            crystal spec --release spec/byte-scan-positions_spec.cr spec/string-byte-search_spec.cr | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
           }
-          versions="row-u row-v lean row-mutv"
-          for version in $versions; do
+          for version in $VERSIONS; do
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
             git -C "$tree" apply "$PWD/variants/$version.patch"
             (check "$version" "$tree") > "$RUNNER_TEMP/$version.txt" 2>&1 &
-            case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
+            trees+=" $version=$tree"
           done
           wait
-          for version in $versions; do cat "$RUNNER_TEMP/$version.txt"; done
-          export ONLY='^((first difference|equality) 129|first_block|any_change|find_byte|memchr)'
+          for version in $VERSIONS; do cat "$RUNNER_TEMP/$version.txt"; done
+          export ONLY='^(find_byte|memchr new|set of 1,)'
           tools/time-offsets.sh 14 "$trees" 0 16 32 48 | sed 's/^/OFF /'
+          if [ "$RUNNER_ARCH" = ARM64 ]; then
+            BENCHMARK=variants/one-place.cr tools/time-offsets.sh 14 "$trees" 0 16 32 48 | sed 's/^/ONE /'
+          fi
