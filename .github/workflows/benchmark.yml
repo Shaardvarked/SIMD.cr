@@ -64,7 +64,7 @@ jobs:
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
       # `find_byte` that passes a 64-bit position to its caller, which makes the `Int32?` from it. LLVM knows
-      # the range there, so the next search waits for no sign extension and no `cmov`.
+      # the range there, so the next search waits for no sign extension and no `cmov`. Every path of the search does so.
       - name: Versions
         if: ${{ !cancelled() }}
         env:
