@@ -1,14 +1,15 @@
-    # reads: allocation, avx512, dot_bias_vec, element_bytes, element_kind, isa, mixed_dot,
-    #   narrow_dst, need_zero, neon_lanes, nodes, nregs, owners, prefix, prologue,
-    #   reduce_biased, reduce_minmax, reg_order, role_storage, signed_kind, sse41, stored_roles,
-    #   terminal, used, widen_vec, zero
+    # reads: allocation, avx512, dot_bias_vec, early_match, element_bytes, element_kind,
+    #   isa, mixed_dot, narrow_dst, need_zero, neon_lanes, nodes, nregs, owners, prefix,
+    #   prologue, reduce_biased, reduce_minmax, reg_order, role_storage, signed_kind, sse41,
+    #   stored_roles, terminal, used, widen_vec, zero
     # emits: conv_zero, dot_bias, dot_corr, noff_shifts, sat_const, sum_acc, vnni_bias, vnni_q,
     #   vnni_s, widen_bias, widen_hi, widen_ones, widen_zero
 
     # NEON keeps every reduction in a vector accumulator, mask terminals and
     # sum_widen included (x86 folds mask terminals through GPRs, and
-    # sum_widen too when 52-pressure-estimate turns widen_vec off).
-    {% neon_acc = isa == :neon && ["count_match", "any_match", "all_match", "sum_widen"].includes?(terminal) %}
+    # sum_widen too when 52-pressure-estimate turns widen_vec off). A loop
+    # that leaves at the first match tests each block and keeps none.
+    {% neon_acc = isa == :neon && !early_match && ["count_match", "any_match", "all_match", "sum_widen"].includes?(terminal) %}
     {% if isa == :neon && (neon_acc || terminal == "sum_wrap" || terminal == "dot_widen" || reduce_minmax) %}
       {% sum_acc = -1 %}
       {% for r in reg_order %}{% if sum_acc == -1 && owners[r] == -1 %}{% sum_acc = r %}{% end %}{% end %}

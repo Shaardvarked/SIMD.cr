@@ -37,9 +37,6 @@ jobs:
           - {os: ubuntu-latest, sample: 10}
           - {os: ubuntu-latest, sample: 11}
           - {os: ubuntu-latest, sample: 12}
-          - {os: ubuntu-24.04-arm, sample: 1}
-          - {os: ubuntu-24.04-arm, sample: 2}
-          - {os: ubuntu-24.04-arm, sample: 3}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -63,12 +60,12 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # `find_byte`, `find_any2` and `find_any_of` with a set, passing a 64-bit position to their caller, which
-      # makes the `Int32?` from it. LLVM knows the range there, so the next search waits for no sign extension.
+      # Why `find_byte` in new text is behind the C with AVX-512. `loop` has the C's loop over 256 bytes, `n16` tests
+      # 16 blocks one by one before the wide step and `two` has a wide step of two blocks.
       - name: Versions
         if: ${{ !cancelled() }}
         env:
-          VERSIONS: position
+          VERSIONS: loop n16 two
         run: |
           trees="now=. again=."
           check() { # version tree
@@ -85,5 +82,5 @@ jobs:
           done
           wait
           for version in $VERSIONS; do cat "$RUNNER_TEMP/$version.txt"; done
-          export ONLY='^(find_byte|find_any2|memchr new|set of)'
+          export ONLY='^find_byte (matches|new text|8 KiB text|(300|700|1024|1500|2048|8192) B|(256|512|1024|2048|4096)-)'
           tools/time-offsets.sh 10 "$trees" 0 16 32 48 | sed 's/^/OFF /'

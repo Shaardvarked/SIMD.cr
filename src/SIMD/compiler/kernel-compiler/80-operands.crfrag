@@ -1,15 +1,15 @@
     # Builds the ordered LLVM operand list that @name@ placeholders resolve against: the asm operands, output names and clobbers.
-    # reads: allocation, avx512, body, bounds, element_bytes, element_kind, ilv_roles, isa,
-    #   isa_label, lane_roles, lane_table_prefix, need_unsigned_sign, nodes, noff_shifts,
-    #   optimized, packed, ppar_slots, reduce_minmax, shape, shuf_consts, sources,
-    #   store_lane_roles, store_table_prefix, stored_roles, tail_min, tail_mode,
-    #   tail_needs_loop, terminal, used, widen_bias, widen_ones
+    # reads: allocation, avx512, body, bounds, early_match, element_bytes, element_kind,
+    #   ilv_roles, isa, isa_label, lane_roles, lane_table_prefix, need_unsigned_sign, nodes,
+    #   noff_shifts, optimized, overlap_tail, packed, ppar_slots, reduce_minmax, shape,
+    #   shuf_consts, sources, store_lane_roles, store_table_prefix, stored_roles, tail_min,
+    #   tail_mode, tail_needs_loop, terminal, used, widen_bias, widen_ones
     # emits: body, clobbers, operands, output_names
 
     {% operands = [] of Nil %}
     {% output_names = ["offset"] %}
     {% output_names << "first" if terminal == "first_match" %}
-    {% output_names << "bits" if (packed && isa != :neon) || terminal == "first_match" || (isa != :neon && ["count_match", "any_match", "all_match"].includes?(terminal)) %}
+    {% output_names << "bits" if (packed && isa != :neon) || terminal == "first_match" || (isa != :neon && !early_match && ["count_match", "any_match", "all_match"].includes?(terminal)) %}
     {% output_names << "packed_offset" if packed %}
     {% output_names << "packed_tmp" if packed && element_kind == :u16 && isa == :avx2 && !avx512 %}
     {% if terminal == "count_match" %}{% output_names += (avx512 || isa == :neon ? ["count"] : ["count", "work"]) %}{% end %}
@@ -21,6 +21,8 @@
     # one-accumulator UInt8/UInt32 loop omits it.
     {% output_names << "widen_chunk" if (terminal == "sum_widen" || terminal == "dot_widen") && body.includes?("@widen_chunk") %}
     {% output_names << "widen_sum" if terminal == "dot_widen" %}
+    # NEON has no load at a register plus a register plus a constant.
+    {% for k in 1..3 %}{% output_names << "step#{k}" if body.includes?("@step#{k}@") %}{% end %}
     {% output_names << "reduce_native" if reduce_minmax %}
     {% output_names << "reduce_tmp" if isa == :neon && reduce_minmax && element_bytes == 8 %}
     {% for k in noff_shifts %}{% output_names << "noff#{k}" %}{% end %}
@@ -37,7 +39,7 @@
     # :dst first, then the other destinations in graph order.
     {% dest_roles = (stored_roles.includes?("dst") ? ["dst"] : [] of Nil) + stored_roles.reject { |r| r == "dst" } %}
     {% for role in sources + dest_roles + ["limit"] + (tail_mode ? ["tail"] : [] of StringLiteral) + (tail_mode && !noff_shifts.empty? ? ["tail_e"] : [] of StringLiteral) %}
-      {% expr = role == "dst" ? "_simd_dest" : (role == "limit" ? "_simd_limit" : (role == "tail" ? "_simd_tail" : "_simd_#{role.id}")) %}
+      {% expr = role == "dst" ? "_simd_dest" : (role == "limit" ? (overlap_tail ? "_simd_last" : "_simd_limit") : (role == "tail" ? "_simd_tail" : "_simd_#{role.id}")) %}
       {% operands << {:name => role, :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => expr.id} %}
     {% end %}
     {% if isa != :neon %}

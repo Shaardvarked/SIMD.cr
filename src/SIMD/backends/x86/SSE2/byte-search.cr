@@ -42,7 +42,7 @@ module SIMD::X86::SSE2
   end
 
   @[AlwaysInline]
-  private def self.find_any2_short(input : Bytes, first : UInt8, second : UInt8) : Int32?
+  private def self.short_any2_position(input : Bytes, first : UInt8, second : UInt8) : Int64
     return_short_match(input,
       "movq $3, %xmm1
        pshufd $$0, %xmm1, %xmm1
@@ -53,19 +53,19 @@ module SIMD::X86::SSE2
        pcmpeqb %xmm2, %xmm3
        por %xmm3, %xmm0
        pmovmskb %xmm0, $0",
-      [first.to_u64 &* 0x0101010101010101_u64, second.to_u64 &* 0x0101010101010101_u64], ["xmm1", "xmm2", "xmm3"])
+      [first.to_u64 &* 0x0101010101010101_u64, second.to_u64 &* 0x0101010101010101_u64], ["xmm1", "xmm2", "xmm3"], position: true)
     ptr = input.to_unsafe
-    i = 0
+    i = 0_i64
     while i < input.size
       return i if ptr[i] == first || ptr[i] == second
       i &+= 1
     end
-    nil
+    -1_i64
   end
 
   @[AlwaysInline]
-  def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
-    return find_any2_short(input, first, second) if input.size < WIDTH
+  def self.any2_position(input : Bytes, first : UInt8, second : UInt8) : Int64
+    return short_any2_position(input, first, second) if input.size < WIDTH
 
     base = input.to_unsafe
     last = (input.size - WIDTH).to_u64
@@ -100,9 +100,9 @@ module SIMD::X86::SSE2
               : "r"(base), "r"(last), "r"(a), "r"(b)
               : "xmm0", "xmm1", "xmm2", "xmm3", "cc", "memory"
               : "volatile")
-      return head.trailing_zeros_count.to_i if head != 0_u32
-      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
-      return nil
+      return head.trailing_zeros_count.to_i64! if head != 0_u32
+      return last.to_i64! &+ tail.trailing_zeros_count if tail != 0_u32
+      return -1_i64
     end
 
     # One 16-byte block per step (label 1). The block ending at the input's end
@@ -137,8 +137,12 @@ module SIMD::X86::SSE2
             : "r"(base), "r"(last), "r"(a), "r"(b)
             : "xmm0", "xmm1", "xmm2", "xmm3", "cc", "memory"
             : "volatile")
-    return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
-    nil
+    return offset.to_i64! &+ bits.trailing_zeros_count if bits != 0_u32
+    -1_i64
+  end
+
+  def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+    SIMD.position_or_nil(any2_position(input, first, second))
   end
 
   @[AlwaysInline]
@@ -340,7 +344,7 @@ module SIMD::X86::SSE2
   end
 
   @[TargetFeature("+ssse3")]
-  def self.find_any_nibble_exact_ssse3(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
+  def self.nibble_exact_position_ssse3(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int64
     if haystack.size < WIDTH
       return_short_match(haystack,
         "movdqu ($3), %xmm1
@@ -358,8 +362,8 @@ module SIMD::X86::SSE2
          pcmpeqb %xmm4, %xmm1
          pmovmskb %xmm1, $0
          notl $0",
-        [lo_lut, hi_lut, 0x0f0f0f0f0f0f0f0f_u64], ["xmm1", "xmm2", "xmm3", "xmm4"])
-      return Scalar.find_any_of_bitmap(haystack, bitmap)
+        [lo_lut, hi_lut, 0x0f0f0f0f0f0f0f0f_u64], ["xmm1", "xmm2", "xmm3", "xmm4"], position: true)
+      return SIMD.position_or_minus(Scalar.find_any_of_bitmap(haystack, bitmap))
     end
 
     base = haystack.to_unsafe
@@ -411,9 +415,9 @@ module SIMD::X86::SSE2
               : "r"(base), "r"(last), "r"(lo_lut), "r"(hi_lut), "r"(mask_0f)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "cc", "memory"
               : "volatile")
-      return head.trailing_zeros_count.to_i if head != 0_u32
-      return last.to_i + tail.trailing_zeros_count.to_i if tail != 0_u32
-      return nil
+      return head.trailing_zeros_count.to_i64! if head != 0_u32
+      return last.to_i64! &+ tail.trailing_zeros_count if tail != 0_u32
+      return -1_i64
     end
 
     # One 16-byte block per step (label 1). The block ending at the input's end
@@ -456,15 +460,15 @@ module SIMD::X86::SSE2
             : "r"(base), "r"(last), "r"(lo_lut), "r"(hi_lut), "r"(mask_0f)
             : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "cc", "memory"
             : "volatile")
-    return offset.to_i + bits.trailing_zeros_count if bits != 0_u32
-    nil
+    return offset.to_i64! &+ bits.trailing_zeros_count if bits != 0_u32
+    -1_i64
   end
 
   @[TargetFeature("+ssse3")]
   def self.find_any_nibble_verified_ssse3(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
     return Scalar.find_any_of_bitmap(haystack, bitmap) if haystack.size < WIDTH
 
-    # As find_any_nibble_exact_ssse3's loop, but a candidate byte is checked
+    # As nibble_exact_position_ssse3's loop, but a candidate byte is checked
     # against the bitmap and the scan resumes after its block when none passes.
     # The block ending at the input's end may be scanned again from a candidate
     # block before it; its candidates there already failed and fail again.

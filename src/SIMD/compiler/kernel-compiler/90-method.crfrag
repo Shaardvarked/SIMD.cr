@@ -1,10 +1,10 @@
-    # reads: avx512, body, bounds, clobbers, declared, element_bytes, element_kind, ilv_roles,
-    #   isa, lane_bytes, lane_roles, lane_slots, lane_table_prefix, mixed_dot,
-    #   need_unsigned_sign, nodes, noff_shifts, operands, output_names, packed, ppar_slots,
-    #   reduce_biased, reduce_minmax, role_storage, scalar_type, selection_inputs, shape,
-    #   shuf_consts, signed_kind, sources, sse41, store_lane_roles, store_table_prefix, stored,
-    #   stored_roles, tail_min, tail_mode, tail_needs_loop, terminal, vector_bytes, widen_bias,
-    #   widen_ones
+    # reads: avx512, body, bounds, clobbers, declared, early_match, element_bytes,
+    #   element_kind, ilv_roles, isa, lane_bytes, lane_roles, lane_slots, lane_table_prefix,
+    #   mixed_dot, need_unsigned_sign, nodes, noff_shifts, operands, output_names,
+    #   overlap_tail, packed, ppar_slots, reduce_biased, reduce_minmax, role_storage,
+    #   scalar_type, selection_inputs, shape, shuf_consts, signed_kind, sources, sse41,
+    #   store_lane_roles, store_table_prefix, stored, stored_roles, tail_min, tail_mode,
+    #   tail_needs_loop, terminal, vector_bytes, widen_bias, widen_ones
     # emits: (none)
 
     {% int_suffix = {"UInt8" => "u8", "Int8" => "i8", "UInt16" => "u16", "Int16" => "i16", "UInt32" => "u32", "Int32" => "i32", "UInt64" => "u64", "Int64" => "i64"} %}
@@ -79,8 +79,9 @@
       _simd_offset = 0_u64
       {% if terminal == "first_match" %}_simd_first = UInt64::MAX{% end %}
       {% if terminal == "count_match" %}_simd_count = 0_u64{% end %}
+      {% all_lanes = vector_bytes == 64 || (early_match && isa == :neon) ? 18446744073709551615_u64 : (vector_bytes == 32 ? 4294967295_u64 : 65535_u64) %}
       {% if terminal == "any_match" %}_simd_aggregate = 0_u64{% end %}
-      {% if terminal == "all_match" %}_simd_aggregate = {{vector_bytes == 64 ? 18446744073709551615_u64 : (vector_bytes == 32 ? 4294967295_u64 : 65535_u64)}}{% end %}
+      {% if terminal == "all_match" %}_simd_aggregate = {{all_lanes}}{% end %}
       {% if terminal == "sum_wrap" %}_simd_sum_native = 0_u64{% end %}
       {% if terminal == "sum_widen" || terminal == "dot_widen" %}_simd_widen_sum = 0_u64{% end %}
       {% if reduce_minmax %}
@@ -104,6 +105,8 @@
         _simd_ppar = _simd_params.to_unsafe
       {% end %}
       _simd_limit = (_simd_n.to_u64 // {{shape[:lanes]}}) * {{shape[:vector_bytes]}}.to_u64
+      # The last whole vector, negative when there is none.
+      {% if overlap_tail %}_simd_last = _simd_n.to_u64! &* {{element_bytes}} &- {{shape[:vector_bytes]}}{% end %}
       {% if tail_mode %}
         # Wrapping math: the tail is under 64 bytes, so the shift is in range.
         _simd_tail_bytes = _simd_n.to_u64! &* {{element_bytes}} &- _simd_limit
@@ -113,8 +116,10 @@
           _simd_tail_e = _simd_tail == 0 ? 0_u64 : 1_u64.unsafe_shl(_simd_tail_bytes // {{element_bytes}}) &- 1
         {% end %}
       {% end %}
-      {% if (packed && isa != :neon) || terminal == "first_match" || (isa != :neon && ["count_match", "any_match", "all_match"].includes?(terminal)) %}_simd_bits = 0_u64{% end %}
+      {% if (packed && isa != :neon) || terminal == "first_match" || (isa != :neon && !early_match && ["count_match", "any_match", "all_match"].includes?(terminal)) %}_simd_bits = 0_u64{% end %}
       {% if terminal == "count_match" %}_simd_work = 0_u64{% end %}
+      {% for k in 1..3 %}{% if output_names.includes?("step#{k}") %}{{"_simd_step#{k}".id}} = 0_u64{% end %}
+      {% end %}
       {% if terminal == "sum_widen" %}_simd_widen_chunk = 0_u64{% end %}
       {% if terminal == "dot_widen" && output_names.includes?("widen_chunk") %}_simd_widen_chunk = 0_u64{% end %}
       {% if reduce_minmax %}
@@ -134,6 +139,17 @@
         asm({{body}} : {% for operand, i in operands.select { |o| o[:role] == :output } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
           : {% for operand, i in operands.select { |o| o[:role] == :input } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
           : {% for clobber, i in clobbers %}{{",".id if i > 0}}{{clobber}}{% end %} : "volatile")
+        {% if overlap_tail %}
+          # No element is left to read, with or without a match.
+          {% if isa == :avx2 %}SIMD::X86.finish_win64_avx{% end %}
+          return {% if terminal == "first_match" %}_simd_first == UInt64::MAX ? nil : _simd_first.to_i!{% elsif terminal == "any_match" %}_simd_aggregate != 0{% else %}_simd_aggregate == {{all_lanes}}{% end %}
+        {% elsif early_match %}
+          # The elements after the match stay unread.
+          if {% if terminal == "first_match" %}_simd_first != UInt64::MAX{% elsif terminal == "any_match" %}_simd_aggregate != 0{% else %}_simd_aggregate != {{all_lanes}}{% end %}
+            {% if isa == :avx2 %}SIMD::X86.finish_win64_avx{% end %}
+            return {% if terminal == "first_match" %}_simd_first.to_i!{% else %}{{terminal == "any_match"}}{% end %}
+          end
+        {% end %}
         {% if reduce_minmax %}
           {% if reduce_biased %}_simd_reduce_native ^= {{element_bytes == 8 ? 0x8000000000000000_u64 : (element_bytes == 4 ? 0x80000000_u64 : (element_bytes == 2 ? 0x8000_u64 : 0x80_u64))}}{% end %}
           _simd_reduce = {% if element_kind == :i64 %}_simd_reduce_native.to_i64!{% elsif element_kind == :u64 %}_simd_reduce_native{% elsif element_kind == :i32 %}_simd_reduce_native.to_u32!.to_i32!{% elsif element_kind == :u32 %}_simd_reduce_native.to_u32!{% elsif element_kind == :i16 %}_simd_reduce_native.to_u16!.to_i16!{% elsif element_kind == :u16 %}_simd_reduce_native.to_u16!{% elsif element_kind == :i8 %}_simd_reduce_native.to_u8!.to_i8!{% else %}_simd_reduce_native.to_u8!{% end %}
@@ -145,7 +161,7 @@
       {% elsif terminal == "any_match" %}
         _simd_reduced = _simd_aggregate != 0
       {% elsif terminal == "all_match" %}
-        _simd_reduced = _simd_aggregate == {{vector_bytes == 64 ? 18446744073709551615_u64 : (vector_bytes == 32 ? 4294967295_u64 : 65535_u64)}}
+        _simd_reduced = _simd_aggregate == {{all_lanes}}
       {% elsif terminal == "sum_wrap" %}
         _simd_sum = {% if element_kind == :i64 %}_simd_sum_native.to_i64!{% elsif element_kind == :u64 %}_simd_sum_native{% elsif element_kind == :i32 %}_simd_sum_native.to_u32!.to_i32!{% elsif element_kind == :u32 %}_simd_sum_native.to_u32!{% elsif element_kind == :i16 %}_simd_sum_native.to_u16!.to_i16!{% elsif element_kind == :u16 %}_simd_sum_native.to_u16!{% elsif element_kind == :i8 %}_simd_sum_native.to_u8!.to_i8!{% else %}_simd_sum_native.to_u8!{% end %}
       {% elsif terminal == "sum_widen" || terminal == "dot_widen" %}
@@ -369,6 +385,16 @@
                 _simd_dest[_simd_i >> 3] = _simd_mask_byte
                 _simd_mask_byte = 0_u8
               end
+            {% elsif early_match && node[:op] == "first_match" %}
+              if {{a}}
+                _simd_first = _simd_i.to_u64
+                break
+              end
+            {% elsif early_match && (node[:op] == "any_match" || node[:op] == "all_match") %}
+              {% if node[:op] == "any_match" %}if{% else %}unless{% end %} {{a}}
+                _simd_reduced = {{node[:op] == "any_match"}}
+                break
+              end
             {% elsif node[:op] == "first_match" %}
               _simd_first = _simd_i.to_u64 if {{a}} && _simd_first == UInt64::MAX
             {% elsif node[:op] == "count_match" %}
@@ -404,7 +430,7 @@
         SIMD::X86.finish_win64_avx
       {% end %}
       {% if terminal == "first_match" %}
-        _simd_first == UInt64::MAX ? nil : _simd_first.to_i
+        _simd_first == UInt64::MAX ? nil : _simd_first.to_i!
       {% elsif terminal == "count_match" %}
         _simd_count.to_i
       {% elsif terminal == "any_match" || terminal == "all_match" %}

@@ -16,13 +16,13 @@
 # at the input's end, overlapping bytes already searched. An input below 64
 # bytes is one block loaded under a mask of its length (label 4), whose
 # masked-off bytes are neither read nor faulted on. `bits` is 0 when nothing
-# matched. `find_byte` and `find_in_bitmap` start the loop at a 64-byte boundary
+# matched. `find_byte` and `bitmap_position` start the loop at a 64-byte boundary
 # from 512 bytes, as elsewhere every load would cross a cache line.
 #
-# `find_byte` and `find_in_bitmap` search a whole input of 128 to 256 bytes as its first two
+# `find_byte` and `bitmap_position` search a whole input of 128 to 256 bytes as its first two
 # blocks and its last two, which overlap, so that no branch depends on the length (label 10).
-# `Auto` holds the search of 65 to 128 bytes itself (`two_block_find_byte` and
-# `two_block_find_in_bitmap`).
+# `Auto` holds the search of 65 to 128 bytes itself (`two_block_byte_position` and
+# `two_block_bitmap_position`).
 # `find_byte` also tests its first eight blocks one by one from 512 bytes. Past them it
 # finds the position in a step without branches (label 7): `tzcnt` sets the carry flag for
 # a block without a match, and `cmovc` then takes the position from the blocks after it.
@@ -345,8 +345,8 @@ module SIMD::X86::AVX512
   end
 
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,-vzeroupper", cpu: "x86-64")]
-  def self.find_byte(input : Bytes, needle : UInt8) : Int32?
-    return nil if input.empty?
+  def self.byte_position(input : Bytes, needle : UInt8) : Int64
+    return -1_i64 if input.empty?
     base = input.to_unsafe
     n = input.size.to_u64
     offset = 0_u64
@@ -513,8 +513,12 @@ module SIMD::X86::AVX512
               "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
             : "volatile")
     SIMD::X86.finish_win64_avx
-    return nil if LLVM.expect_i1(bits == 0_u64, false)
-    offset.to_i32! &+ bits.trailing_zeros_count
+    return -1_i64 if LLVM.expect_i1(bits == 0_u64, false)
+    (offset &+ bits.trailing_zeros_count).to_i64!
+  end
+
+  def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+    SIMD.position_or_nil(byte_position(input, needle))
   end
 
   # The first byte of `input` that is in the set with this 256-bit `bitmap`.
@@ -524,8 +528,8 @@ module SIMD::X86::AVX512
   # `c & 7`, from a table that repeats every 8 bytes. So nothing needs masking, and
   # the search is exact for every set.
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+avx512vbmi,+bmi2", cpu: "x86-64")]
-  def self.find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
-    return nil if input.empty?
+  def self.bitmap_position(input : Bytes, bitmap : Pointer(UInt64)) : Int64
+    return -1_i64 if input.empty?
     base = input.to_unsafe
     n = input.size.to_u64
     offset = 0_u64
@@ -714,18 +718,19 @@ module SIMD::X86::AVX512
               "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
             : "volatile")
     SIMD::X86.finish_win64_avx
-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+    return -1_i64 if LLVM.expect_i1(bits == 0_u64, false)
+    (offset &+ bits.trailing_zeros_count).to_i64!
   end
 
   # The first byte of `input` that is `first` or `second`. `input` must have at least 128 bytes.
   # Up to 256 bytes (label 10) are four blocks that overlap, and a longer input ends with its
   # last 256 bytes, or 64 if no more are left, so that few branches depend on the length. From
   # 512 bytes the first four blocks are tested one by one, two of them computed at a time as in
-  # `find_in_bitmap`, and a compare for each byte answers sooner than the table. Testing eight
+  # `bitmap_position`, and a compare for each byte answers sooner than the table. Testing eight
   # took up to 6% less time in new text and up to 25% more at 1,024 bytes. Elsewhere a lane of
   # `xor` is 0 where it matches, and one test takes the least of all the lanes.
   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2", cpu: "x86-64")]
-  def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+  def self.any2_position(input : Bytes, first : UInt8, second : UInt8) : Int64
     base = input.to_unsafe
     n = input.size.to_u64
     offset = 0_u64
@@ -879,19 +884,20 @@ module SIMD::X86::AVX512
               "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
             : "volatile")
     SIMD::X86.finish_win64_avx
-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+    return -1_i64 if LLVM.expect_i1(bits == 0_u64, false)
+    (offset &+ bits.trailing_zeros_count).to_i64!
   end
 
   # :nodoc: `find_any2` for 1 to 128 bytes, for a caller built without AVX-512.
   @[AlwaysInline]
-  def self.short_find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
-    input.size <= 64 ? half_block_find_any2(input, first, second) : two_block_find_any2(input, first, second)
+  def self.short_any2_position(input : Bytes, first : UInt8, second : UInt8) : Int64
+    input.size <= 64 ? half_block_any2_position(input, first, second) : two_block_any2_position(input, first, second)
   end
 
   # :nodoc: `find_any2` for 1 to 64 bytes, for a caller built without AVX-512, in the steps of
-  # `half_block_find_in_bitmap`.
+  # `half_block_bitmap_position`.
   @[AlwaysInline]
-  def self.half_block_find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+  def self.half_block_any2_position(input : Bytes, first : UInt8, second : UInt8) : Int64
     base = input.to_unsafe
     n = input.size.to_i64
     tail = ::Math.max(n &- 32, 0_i64)
@@ -923,13 +929,12 @@ module SIMD::X86::AVX512
             : "r"(base), "r"(first.to_u32), "r"(second.to_u32), "r"(tail), "r"(n)
             : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
               "zmm16", "zmm17", "zmm18", "zmm19", "k1", "k2", "k3", "k4", "k5", "cc", "memory" : "volatile")
-    return nil if LLVM.expect_i1(at < 0, true)
-    at.to_i32!
+    at
   end
 
   # :nodoc: The same for 64 to 128 bytes, as two blocks of 64.
   @[AlwaysInline]
-  def self.two_block_find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+  def self.two_block_any2_position(input : Bytes, first : UInt8, second : UInt8) : Int64
     base = input.to_unsafe
     tail = input.size.to_i64 &- 64
     at = -1_i64
@@ -955,14 +960,13 @@ module SIMD::X86::AVX512
             : "=&r"(at), "=&r"(bits)
             : "r"(base), "r"(first.to_u32), "r"(second.to_u32), "r"(tail)
             : "xmm18", "xmm19", "ymm18", "ymm19", "zmm18", "zmm19", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
-    return nil if LLVM.expect_i1(at < 0, true)
-    at.to_i32!
+    at
   end
 
   # :nodoc: `find_byte` for 64 to 128 bytes, for a caller built without AVX-512: the first
   # block and the last. The position is found as in `two_block_first_mismatch`.
   @[AlwaysInline]
-  def self.two_block_find_byte(input : Bytes, needle : UInt8) : Int32?
+  def self.two_block_byte_position(input : Bytes, needle : UInt8) : Int64
     base = input.to_unsafe
     second = input.size.to_i64 &- 64
     at = -1_i64
@@ -983,23 +987,22 @@ module SIMD::X86::AVX512
             : "=&r"(at), "=&r"(bits)
             : "r"(base), "r"(second), "r"(needle.to_u32)
             : "xmm16", "ymm16", "zmm16", "k1", "k2", "cc", "memory" : "volatile")
-    return nil if LLVM.expect_i1(at < 0, true)
-    at.to_i32!
+    at
   end
 
-  # :nodoc: `find_in_bitmap` for 1 to 128 bytes, for a caller built without AVX-512.
+  # :nodoc: `bitmap_position` for 1 to 128 bytes, for a caller built without AVX-512.
   @[AlwaysInline]
-  def self.short_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
-    input.size <= 64 ? half_block_find_in_bitmap(input, bitmap) : two_block_find_in_bitmap(input, bitmap)
+  def self.short_bitmap_position(input : Bytes, bitmap : Pointer(UInt64)) : Int64
+    input.size <= 64 ? half_block_bitmap_position(input, bitmap) : two_block_bitmap_position(input, bitmap)
   end
 
-  # :nodoc: `find_in_bitmap` for 1 to 64 bytes, for a caller built without AVX-512: a block of
+  # :nodoc: `bitmap_position` for 1 to 64 bytes, for a caller built without AVX-512: a block of
   # 32 from the start and one up to the end, with one mask for both. The bitmap fits one
   # register, and an index has the five bits it needs, so nothing is there twice. No branch
   # depends on the length, and 32-byte blocks do not wait for the 512-bit units. The position
   # is found as in `two_block_first_mismatch`.
   @[AlwaysInline]
-  def self.half_block_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+  def self.half_block_bitmap_position(input : Bytes, bitmap : Pointer(UInt64)) : Int64
     base = input.to_unsafe
     n = input.size.to_i64
     second = ::Math.max(n &- 32, 0_i64)
@@ -1033,14 +1036,13 @@ module SIMD::X86::AVX512
             : "r"(base), "r"(bitmap), "r"(0x8040201008040201_u64), "r"(second), "r"(n)
             : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21",
               "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "k1", "k2", "k3", "cc", "memory" : "volatile")
-    return nil if LLVM.expect_i1(at < 0, true)
-    at.to_i32!
+    at
   end
 
   # :nodoc: The same for 64 to 128 bytes, as two blocks of 64. They need no mask. The table is
-  # there twice, as in `find_in_bitmap`.
+  # there twice, as in `bitmap_position`.
   @[AlwaysInline]
-  def self.two_block_find_in_bitmap(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+  def self.two_block_bitmap_position(input : Bytes, bitmap : Pointer(UInt64)) : Int64
     base = input.to_unsafe
     second = input.size.to_i64 &- 64
     at = -1_i64
@@ -1071,8 +1073,7 @@ module SIMD::X86::AVX512
             : "r"(base), "r"(bitmap), "r"(0x8040201008040201_u64), "r"(second)
             : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21",
               "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "k1", "k2", "cc", "memory" : "volatile")
-    return nil if LLVM.expect_i1(at < 0, true)
-    at.to_i32!
+    at
   end
 
   # As `find_byte`, testing each byte's top bit.

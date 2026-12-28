@@ -196,74 +196,86 @@ module SIMD
   # NEON's `find_byte` reads 4 to 15 bytes as one vector.
   private FIND_BYTE_MIN = {{ flag?(:aarch64) ? 1 : 16 }}
 
-  def self.find_byte(input : Bytes, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+  @[AlwaysInline]
+  def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+    position_or_nil(byte_position(input, needle, Backend::Auto))
+  end
+
+  def self.find_byte(input : Bytes, needle : UInt8, *, backend : Backend) : Int32?
+    position_or_nil(byte_position(input, needle, backend))
+  end
+
+  # :nodoc: The search of `find_byte`, which returns a position as `position_or_nil` takes it.
+  # LLVM otherwise calls it in a program with several searches.
+  @[AlwaysInline]
+  def self.byte_position(input : Bytes, needle : UInt8, backend : Backend) : Int64
     # `Auto`'s usual choices, tested first with one load each.
     {% if flag?(:aarch64) %}
-      return ARM::NEON.find_byte(input, needle) if backend.auto? && input.size >= FIND_BYTE_MIN && CPU.untraced_neon?
+      return ARM::NEON.byte_position(input, needle) if backend.auto? && input.size >= FIND_BYTE_MIN && CPU.untraced_neon?
     {% elsif flag?(:x86_64) %}
       if backend.auto? && input.size > 0
         # The hint saves the usual path a taken branch around the other calls.
         if LLVM.expect_i1(input.size <= CPU.direct_avx2_max, true)
           # The AVX2 kernel would hand these over to SSE2.
-          return X86::SSE2.find_byte(input, needle) if input.size < 32
+          return X86::SSE2.byte_position(input, needle) if input.size < 32
           # On Windows an AVX search needs `SIMD::X86.finish_win64_avx`, which does not
           # compile in a caller built without AVX, so all lengths go to the kernel.
           {% if flag?(:win32) %}
-            return X86::AVX2.find_byte(input, needle)
+            return X86::AVX2.byte_position(input, needle)
           {% else %}
             if input.size <= 64
-              X86::AVX2.return_match_to_64(input, needle)
+              X86::AVX2.return_position_to_64(input, needle)
             end
-            return X86::AVX2.find_byte_over_64(input, needle)
+            return X86::AVX2.byte_position_over_64(input, needle)
           {% end %}
         end
         if input.size > CPU.direct_avx512_over
           # The hint gives the kernel the straight way. Without it 300 bytes took up to 13% longer.
-          return X86::AVX512.find_byte(input, needle) if LLVM.expect_i1(input.size > 128, true)
-          return X86::AVX512.two_block_find_byte(input, needle)
+          return X86::AVX512.byte_position(input, needle) if LLVM.expect_i1(input.size > 128, true)
+          return X86::AVX512.two_block_byte_position(input, needle)
         end
       end
     {% end %}
-    dispatch_find_byte(input, needle, backend)
+    dispatch_byte_position(input, needle, backend)
   end
 
-  # Out of line, so that callers hold only the usual search. With this in it `find_byte`
+  # Out of line, so that callers hold only the usual search. With this in it the search
   # was too large for LLVM to copy into a program that calls it in several places, and
   # the shared copy saved and restored five registers in every search.
   @[NoInline]
-  private def self.dispatch_find_byte(input : Bytes, needle : UInt8, backend : Backend) : Int32?
+  private def self.dispatch_byte_position(input : Bytes, needle : UInt8, backend : Backend) : Int64
     {% if flag?(:x86_64) %}
       # SSE2 also reads 4 to 15 bytes as one vector.
       if backend.auto? && 0 < input.size < 16 && CPU::FEATURES.sse2?
         trace_resolved("SIMD.find_byte", input.size, backend, Backend::SSE2) if CPU.trace?
-        return X86::SSE2.find_byte(input, needle)
+        return X86::SSE2.byte_position(input, needle)
       end
     {% end %}
     trace_resolve_wide("SIMD.find_byte", input.size, backend, FIND_BYTE_MIN, CPU::AVX512_SEARCH_MIN) if CPU.trace?
     selected = CPU.resolve_wide(backend, input.size, FIND_BYTE_MIN, CPU::AVX512_SEARCH_MIN)
     case selected
-    when .scalar? then Scalar.find_byte(input, needle)
+    when .scalar? then position_or_minus(Scalar.find_byte(input, needle))
     when .sse2?
       {% if flag?(:x86_64) %}
-        X86::SSE2.find_byte(input, needle)
+        X86::SSE2.byte_position(input, needle)
       {% else %}
         raise ArgumentError.new("SSE2 is not available on this architecture")
       {% end %}
     when .avx2?
       {% if flag?(:x86_64) %}
-        X86::AVX2.find_byte(input, needle)
+        X86::AVX2.byte_position(input, needle)
       {% else %}
         raise ArgumentError.new("AVX2 is not available on this architecture")
       {% end %}
     when .avx512?
       {% if flag?(:x86_64) %}
-        X86::AVX512.find_byte(input, needle)
+        X86::AVX512.byte_position(input, needle)
       {% else %}
         raise ArgumentError.new("AVX512 is not available on this architecture")
       {% end %}
     when .neon?
       {% if flag?(:aarch64) %}
-        ARM::NEON.find_byte(input, needle)
+        ARM::NEON.byte_position(input, needle)
       {% else %}
         raise ArgumentError.new("NEON is not available on this architecture")
       {% end %}
@@ -276,7 +288,7 @@ module SIMD
   # (`String#to_slice`). Returns a 0-based byte offset (not a Unicode codepoint
   # index), or `nil` if not found.
   def self.find_byte(input : String, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32?
-    find_byte(input.to_slice, needle, backend: backend)
+    position_or_nil(byte_position(input.to_slice, needle, backend))
   end
 
   def self.count_byte(input : Bytes, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32

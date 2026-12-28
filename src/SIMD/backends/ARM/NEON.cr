@@ -190,6 +190,8 @@ module SIMD::ARM::NEON
   # `find_byte` goes without: its matches are further apart, and at 256 bytes it
   # would lose up to 46% where there is none.
   #
+  # With `position` the result is what `SIMD.position_or_nil` takes.
+  #
   # The padding before label 5 is never run. It puts label 6, five instructions
   # on, at a multiple of 8 bytes. At other addresses, which is half of all
   # builds, Apple's fast cores took 41 cycles for 1 KiB in `find_byte`, not 37.
@@ -198,7 +200,7 @@ module SIMD::ARM::NEON
   # The layout follows from counting instructions: Apple's slower cores run
   # these loops at about six per cycle whatever they are, so a search of 16 to
   # 64 bytes costs what its bookkeeping costs (docs/WHY-IT-MATCHES-C.md).
-  private macro first_match(input, setup, classify, values, clobbers, near = true)
+  private macro first_match(input, setup, classify, values, clobbers, near = true, position = false)
     %ptr = {{input}}.to_unsafe
     %last = ({{input}}.size - WIDTH).to_i64
     %offset = 0_i64
@@ -317,14 +319,18 @@ module SIMD::ARM::NEON
             : "r"(%ptr), "r"(%last){% for value, k in values %}, "r"(%value{k}){% end %}
             : {{clobbers.splat}}, "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
             : "volatile")
-    %bits == 0_u64 ? nil : found(%offset)
+    {% if position %}
+      LLVM.expect_i1(%bits == 0_u64, false) ? -1_i64 : %offset
+    {% else %}
+      %bits == 0_u64 ? nil : found(%offset)
+    {% end %}
   end
 
   # :nodoc: As `first_match`, for `input` of 4 to 15 bytes; expands to nothing
   # for fewer. A load from each end fills one vector, v0, and where the two
   # overlap the lower lane of a byte comes first. `setup` reads `values` as `$3`
-  # and up.
-  private macro return_short_match(input, setup, classify, values, clobbers)
+  # and up. With `position` it returns what `SIMD.position_or_nil` takes.
+  private macro return_short_match(input, setup, classify, values, clobbers, position = false)
     {% for load in [{8, "d", "$0"}, {4, "s", "${0:w}"}] %}
       {% bytes, r, word = load[0], load[1].id, load[2].id %}
       if {{input}}.size >= {{bytes}}
@@ -345,8 +351,8 @@ module SIMD::ARM::NEON
                 : "r"(%front), "r"(%back){% for value, k in values %}, "r"(%value{k}){% end %}
                 : "v0", {{clobbers.splat}}, "v16", "memory"
                 : "volatile")
-        return nil if %bits == 0_u64
-        %lane = %bits.trailing_zeros_count.to_i32! >> 2
+        return {{position ? "-1_i64".id : nil}} if %bits == 0_u64
+        %lane = %bits.trailing_zeros_count.{{position ? "to_i64!".id : "to_i32!".id}} >> 2
         return %lane < {{bytes}} ? %lane : %lane &+ {{input}}.size &- {{bytes * 2}}
       end
     {% end %}
@@ -363,18 +369,23 @@ module SIMD::ARM::NEON
   end
 
   def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+    SIMD.position_or_nil(byte_position(input, needle))
+  end
+
+  # :nodoc: `find_byte`, which returns a position as `SIMD.position_or_nil` takes it.
+  def self.byte_position(input : Bytes, needle : UInt8) : Int64
     value = needle.to_u32
     if input.size >= WIDTH
-      return first_match(input, "dup v1.16b, ${7:w}", "cmeq @, @, v1.16b", [value], ["v1"], near: false)
+      return first_match(input, "dup v1.16b, ${7:w}", "cmeq @, @, v1.16b", [value], ["v1"], near: false, position: true)
     end
-    return_short_match(input, "dup v1.16b, ${3:w}", "cmeq v0.16b, v0.16b, v1.16b", [value], ["v1"])
+    return_short_match(input, "dup v1.16b, ${3:w}", "cmeq v0.16b, v0.16b, v1.16b", [value], ["v1"], position: true)
     ptr = input.to_unsafe
-    i = 0
+    i = 0_i64
     while i < input.size
       return i if ptr[i] == needle
       i &+= 1
     end
-    nil
+    -1_i64
   end
 
   def self.count_byte(input : Bytes, needle : UInt8) : Int32

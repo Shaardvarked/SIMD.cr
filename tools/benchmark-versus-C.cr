@@ -727,6 +727,20 @@ compare_new_text("find_byte new text, per match", new_text, ->(byte : UInt8) { b
     ->(work : Work) { memchr(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
 {% end %}
 
+# Matches a random distance apart, each sample with its own. Shows which part of the search a distance pays for.
+{ {1, 64}, {65, 256}, {257, 512}, {513, 1024}, {1025, 2048}, {2049, 4096} }.each do |low, high|
+  apart = Array.new(2 * SAMPLES + 1) do
+    Bytes.new(NEW_TEXT_SIZE // 2, 'e'.ord.to_u8).tap do |bytes|
+      at = -1
+      while (at += random.rand(low..high)) < bytes.size
+        bytes[at] = ','.ord.to_u8
+      end
+    end
+  end
+  compare_new_text("find_byte matches #{low}-#{high} B apart, per match", apart, ->(byte : UInt8) { byte == ','.ord.to_u8 },
+    ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
+end
+
 # `find_any2` itself, against the C for a set.
 pair = SETS[1][1]
 {1, 3, 5, 8, 12, 16, 24, 32, 48, 64, 65, 96, 128, 136, 160, 192, 256, 300, 400, 511, 700, 1024, 2048, 8192}.each do |size|

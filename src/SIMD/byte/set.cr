@@ -43,8 +43,9 @@ module SIMD
     # :nodoc: `Auto` calls the AVX-512 search for an input longer than this.
     getter avx512_over = Int32::MAX
 
-    # :nodoc: On x86-64 `Auto` searches an input longer than this for one byte, the only member.
-    getter find_byte_over = Int32::MAX
+    # :nodoc: On x86-64 `Auto` compares an input longer than this with the only member, or with
+    # both members of a set of two unless `compare_two_over` says when.
+    getter compare_over = Int32::MAX
 
     # :nodoc: With AVX-512 `Auto` compares an input longer than this with both members of a set of
     # two. From 257 to 1,023 bytes that takes 0.65 to 0.90 of the table's time when the length is
@@ -64,8 +65,11 @@ module SIMD
         @avx512_short_max = 128
         @avx512_over = 128 if @size > 1
       end
-      @find_byte_over = CPU.avx512_sets? ? 128 : 256 if @size == 1
-      @compare_two_over = 256 if @size == 2 && CPU.avx512_sets?
+      case {@size, CPU.avx512_sets?}
+      when {1, true}              then @compare_over = 128
+      when {1, false}, {2, false} then @compare_over = 256
+      when {2, true}              then @compare_two_over = 256
+      end
       if Byte::Set.build_exact_nibbles(bitmap_ptr, lo_ptr, hi_ptr)
         @exact = true
         @exact_limit = longest_table_search

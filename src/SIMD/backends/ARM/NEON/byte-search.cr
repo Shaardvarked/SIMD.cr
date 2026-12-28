@@ -42,14 +42,21 @@ module SIMD::ARM::NEON
   def self.equal_bytes?(left : Bytes, right : Bytes) : Bool
     return Scalar.short_equal_bytes?(left, right) if left.size < WIDTH
 
-    first_difference(left, right)[1] == 0_u64
+    !difference?(left, right)
   end
 
-  # The offset of the first of two slices' vectors that differ, with a nibble
-  # set in the second result per differing lane; zero there if all are equal.
-  # The slices have the same size, at least 16 bytes.
+  private BIT_OF_BYTE = StaticArray[
+    1_u8, 2_u8, 4_u8, 8_u8, 16_u8, 32_u8, 64_u8, 128_u8,
+    1_u8, 2_u8, 4_u8, 8_u8, 16_u8, 32_u8, 64_u8, 128_u8,
+  ]
+
+  # Both take slices of the same size, at least 16 bytes.
+  # `first_difference` returns an offset and a mask. The first difference is a
+  # quarter of the mask's trailing zeros after the offset, and there is none
+  # when the mask is zero. `difference?` only says whether there is one.
+  {% for position in [true, false] %}
   @[AlwaysInline]
-  private def self.first_difference(left : Bytes, right : Bytes) : {Int64, UInt64}
+  private def self.{{(position ? "first_difference" : "difference?").id}}(left : Bytes, right : Bytes) : {{(position ? "{Int64, UInt64}" : "Bool").id}}
     a = left.to_unsafe
     b = right.to_unsafe
     last = (left.size - WIDTH).to_i64
@@ -58,17 +65,19 @@ module SIMD::ARM::NEON
     left_step = 0_u64
     right_step = 0_u64
     # 16 to 32 bytes are one pair of vectors, the first and the last (label
-    # 7), and 33 to 63 are the first pair (label 5), then the last. 64 to 127
-    # take a 64-byte step (label 6), and longer inputs two per iteration
-    # (label 10), each tested on its own so that an early difference still
-    # leaves after 64 bytes. What a full step leaves over is one more pair up
-    # to 32 bytes, else a step ending at the input's end. Bytes read twice are
-    # already known to be equal. Every exit reaches label 2 with a nibble per
-    # differing lane of the vector at `offset` in `bits`, zero if all is equal.
+    # 7). 33 to 64 are the first 32 bytes and the last 32 with one test (label
+    # 13). 65 to 127 take a 64-byte step (label 6), and longer inputs two per
+    # iteration (label 10), each tested on its own so that an early difference
+    # still leaves after 64 bytes. What a full step leaves over is one more pair
+    # up to 32 bytes, else a step ending at the input's end. Bytes read twice are
+    # already known to be equal. Every exit reaches label 2 with zero in `bits`
+    # if all is equal.
     #
     # Steps load with `ldp`: on the Apple M5 Pro four-register `ld1` took
-    # 13-16% longer from 640 bytes to 3,200. Label 9 finds the difference
-    # vector by vector, `cmtst` turning each nonzero byte into a lane mask.
+    # 13-16% longer from 640 bytes to 3,200. The position is worked out without
+    # a branch, because where inputs differ is hard to predict: `cmtst` makes a
+    # lane mask of each nonzero byte, and label 9 gathers the 64 lanes into one
+    # bit each.
     {% begin %}
       {% merge2 = "eor v16.16b, v16.16b, v24.16b
          eor v17.16b, v17.16b, v25.16b
@@ -84,6 +93,23 @@ module SIMD::ARM::NEON
          orr v20.16b, v20.16b, v21.16b
          umaxp v20.16b, v20.16b, v20.16b
          fmov $1, d20" %}
+      # The place of the first nonzero byte of v16 to v19, 0 to 63.
+      {% position4 = "ldr q20, [$7]
+         cmtst v16.16b, v16.16b, v16.16b
+         cmtst v17.16b, v17.16b, v17.16b
+         cmtst v18.16b, v18.16b, v18.16b
+         cmtst v19.16b, v19.16b, v19.16b
+         and v16.16b, v16.16b, v20.16b
+         and v17.16b, v17.16b, v20.16b
+         and v18.16b, v18.16b, v20.16b
+         and v19.16b, v19.16b, v20.16b
+         addp v16.16b, v16.16b, v17.16b
+         addp v18.16b, v18.16b, v19.16b
+         addp v16.16b, v16.16b, v18.16b
+         addp v16.16b, v16.16b, v16.16b
+         fmov $1, d16
+         rbit $1, $1
+         clz $1, $1" %}
     asm("mov $0, #0
          cmp $6, #16
          b.hi 5f
@@ -93,15 +119,18 @@ module SIMD::ARM::NEON
          ldr q17, [$4, $6]
          ldr q25, [$5, $6]
          {{merge2.id}}
-         cbz $1, 2f
-         cmtst v16.16b, v16.16b, v16.16b
-         shrn v16.8b, v16.8h, #4
-         fmov $1, d16
-         cbnz $1, 2f
-         mov $0, $6
-         cmtst v17.16b, v17.16b, v17.16b
-         shrn v17.8b, v17.8h, #4
-         fmov $1, d17
+         {% if position %}
+           cbz $1, 2f
+           cmtst v16.16b, v16.16b, v16.16b
+           cmtst v17.16b, v17.16b, v17.16b
+           shrn v16.8b, v16.8h, #4
+           shrn v17.8b, v17.8h, #4
+           fmov $1, d16
+           fmov $2, d17
+           cmp $1, #0
+           csel $1, $1, $2, ne
+           csel $0, $0, $6, ne
+         {% end %}
          b 2f
          5:
          cmp $6, #112
@@ -114,13 +143,13 @@ module SIMD::ARM::NEON
          ldp q24, q25, [$3]
          ldp q26, q27, [$3, #32]
          {{merge4.id}}
-         cbnz $1, 9f
+         cbnz $1, {{(position ? "9f" : "2f").id}}
          ldp q16, q17, [$2, #64]
          ldp q18, q19, [$2, #96]
          ldp q24, q25, [$3, #64]
          ldp q26, q27, [$3, #96]
          {{merge4.id}}
-         cbnz $1, 11f
+         cbnz $1, {{(position ? "11f" : "2f").id}}
          add $0, $0, #128
          add $2, $0, #112
          cmp $2, $6
@@ -138,13 +167,24 @@ module SIMD::ARM::NEON
          b 7b
          13:
          cmp $6, #48
-         b.ge 6f
+         b.gt 6f
+         add $2, $4, $6
+         add $3, $5, $6
          ldp q16, q17, [$4]
          ldp q24, q25, [$5]
-         {{merge2.id}}
-         cbnz $1, 12f
-         sub $0, $6, #16
-         b 7b
+         ldp q18, q19, [$2, #-16]
+         ldp q26, q27, [$3, #-16]
+         {{merge4.id}}
+         {% if position %}
+           cbz $1, 2f
+           {{position4.id}}
+           sub $2, $6, #48
+           add $2, $2, $1
+           cmp $1, #32
+           csel $0, $1, $2, lo
+           mov $1, #1
+         {% end %}
+         b 2f
          6:
          add $2, $4, $0
          add $3, $5, $0
@@ -153,7 +193,7 @@ module SIMD::ARM::NEON
          ldp q24, q25, [$3]
          ldp q26, q27, [$3, #32]
          {{merge4.id}}
-         cbnz $1, 9f
+         cbnz $1, {{(position ? "9f" : "2f").id}}
          add $0, $0, #64
          add $2, $6, #16
          subs $1, $2, $0
@@ -164,37 +204,23 @@ module SIMD::ARM::NEON
          b.hi 6b
          sub $0, $6, #16
          b 7b
-         11:
-         add $0, $0, #64
-         9:
-         {% for r in [16, 17, 18] %}
-           cmtst v{{r}}.16b, v{{r}}.16b, v{{r}}.16b
-           shrn v{{r}}.8b, v{{r}}.8h, #4
-           fmov $1, d{{r}}
-           cbnz $1, 2f
-           add $0, $0, #16
+         {% if position %}
+           11:
+           add $0, $0, #64
+           9:
+           {{position4.id}}
+           add $0, $0, $1
+           mov $1, #1
          {% end %}
-         cmtst v19.16b, v19.16b, v19.16b
-         shrn v19.8b, v19.8h, #4
-         fmov $1, d19
-         b 2f
-         12:
-         cmtst v16.16b, v16.16b, v16.16b
-         shrn v16.8b, v16.8h, #4
-         fmov $1, d16
-         cbnz $1, 2f
-         mov $0, #16
-         cmtst v17.16b, v17.16b, v17.16b
-         shrn v17.8b, v17.8h, #4
-         fmov $1, d17
          2:"
             : "=&r"(offset), "=&r"(bits), "=&r"(left_step), "=&r"(right_step)
-            : "r"(a), "r"(b), "r"(last)
+            : "r"(a), "r"(b), "r"(last){% if position %}, "r"(BIT_OF_BYTE.to_unsafe){% end %}
             : "v16", "v17", "v18", "v19", "v20", "v21", "v24", "v25", "v26", "v27", "cc", "memory"
             : "volatile")
     {% end %}
-    {offset, bits}
+    {% if position %}{offset, bits}{% else %}bits != 0_u64{% end %}
   end
+  {% end %}
 
   # Scan from the right. Clamp the final block to byte zero. Any overlap
   # is already known equal. Each differing byte sets a four-bit nibble.
@@ -223,8 +249,8 @@ module SIMD::ARM::NEON
     bits.zero? ? nil : offset.to_i + ((63 - bits.leading_zeros_count) >> 2)
   end
 
-  def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
-    return Scalar.find_any2(input, first, second) if input.size < WIDTH
+  def self.any2_position(input : Bytes, first : UInt8, second : UInt8) : Int64
+    return SIMD.position_or_minus(Scalar.find_any2(input, first, second)) if input.size < WIDTH
 
     first_match(input,
       "dup v1.16b, ${7:w}
@@ -232,7 +258,11 @@ module SIMD::ARM::NEON
       "cmeq v0.16b, @, v1.16b
        cmeq @, @, v2.16b
        orr @, v0.16b, @",
-      [first.to_u32, second.to_u32], ["v0", "v1", "v2"])
+      [first.to_u32, second.to_u32], ["v0", "v1", "v2"], position: true)
+  end
+
+  def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+    SIMD.position_or_nil(any2_position(input, first, second))
   end
 
   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8) : Int32?
@@ -375,7 +405,7 @@ module SIMD::ARM::NEON
   # first. Each byte `c` takes byte `c >> 3` of the bitmap and tests bit
   # `c & 7`, which is exact for every set.
   @[AlwaysInline]
-  def self.find_any_bitmap_short(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+  def self.short_bitmap_position(input : Bytes, bitmap : Pointer(UInt64)) : Int64
     return_short_match(input,
       "ldp q1, q2, [$3]
        movi v3.16b, #7
@@ -385,22 +415,22 @@ module SIMD::ARM::NEON
        ushl v3.16b, v4.16b, v3.16b
        tbl v0.16b, {v1.16b, v2.16b}, v0.16b
        cmtst v0.16b, v0.16b, v3.16b",
-      [bitmap], ["v1", "v2", "v3", "v4"])
+      [bitmap], ["v1", "v2", "v3", "v4"], position: true)
     ptr = input.to_unsafe
-    i = 0
+    i = 0_i64
     while i < input.size
       byte = ptr[i]
       return i if bitmap[byte >> 6].bit(byte & 63) == 1
       i &+= 1
     end
-    nil
+    -1_i64
   end
 
   # :nodoc: The first byte of `input`, which has at least 16, whose two entries
   # in `tables` share a bit. The tables are 16 entries for a byte's low four
   # bits, then 16 for its high four.
   @[AlwaysInline]
-  def self.find_in_exact_tables(input : Bytes, tables : Pointer(UInt8)) : Int32?
+  def self.exact_tables_position(input : Bytes, tables : Pointer(UInt8)) : Int64
     first_match(input,
       "ldp q1, q2, [$7]
        movi v3.16b, #0x0f",
@@ -409,7 +439,7 @@ module SIMD::ARM::NEON
        tbl v0.16b, {v1.16b}, v0.16b
        tbl @, {v2.16b}, @
        cmtst @, v0.16b, @",
-      [tables], ["v0", "v1", "v2", "v3"])
+      [tables], ["v0", "v1", "v2", "v3"], position: true)
   end
 
   private def self.count_nibble_lut(input : Bytes, tables : Pointer(UInt8), byte_class : SIMD::Byte::Class) : Int32
@@ -518,16 +548,16 @@ module SIMD::ARM::NEON
     case byte_class
     when .ascii_whitespace?
       tables = WHITESPACE_TABLES
-      find_in_exact_tables(input, tables.to_unsafe)
+      SIMD.position_or_nil(exact_tables_position(input, tables.to_unsafe))
     when .ascii_hexadecimal_digit?
       tables = HEX_TABLES
-      find_in_exact_tables(input, tables.to_unsafe)
+      SIMD.position_or_nil(exact_tables_position(input, tables.to_unsafe))
     when .ascii_identifier_start?
       tables = ID_START_TABLES
-      find_in_exact_tables(input, tables.to_unsafe)
+      SIMD.position_or_nil(exact_tables_position(input, tables.to_unsafe))
     when .ascii_identifier_continue?
       tables = ID_CONT_TABLES
-      find_in_exact_tables(input, tables.to_unsafe)
+      SIMD.position_or_nil(exact_tables_position(input, tables.to_unsafe))
     else
       Scalar.find_byte_class(input, byte_class)
     end
@@ -555,15 +585,15 @@ module SIMD::ARM::NEON
     end
   end
 
-  # `tables` as `find_in_exact_tables` takes them, for the set in `bitmap`.
-  def self.find_any_nibble_exact(haystack : Bytes, tables : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
-    return find_any_bitmap_short(haystack, bitmap) if haystack.size < WIDTH
+  # `tables` as `exact_tables_position` takes them, for the set in `bitmap`.
+  def self.nibble_exact_position(haystack : Bytes, tables : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int64
+    return short_bitmap_position(haystack, bitmap) if haystack.size < WIDTH
 
-    find_in_exact_tables(haystack, tables)
+    exact_tables_position(haystack, tables)
   end
 
   def self.find_any_nibble_verified(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
-    return find_any_bitmap_short(haystack, bitmap) if haystack.size < WIDTH
+    return SIMD.position_or_nil(short_bitmap_position(haystack, bitmap)) if haystack.size < WIDTH
 
     # One 16-byte block per step (label 1) up to the block ending at the input's
     # end, which is taken last (label 3), so no scalar tail runs. A candidate

@@ -3,8 +3,8 @@
 # bitmap rejects; scalar tails are bounded and none of these operations writes the input.
 module SIMD::X86::AVX2
   # :nodoc: `find_any2` for 32 to 64 bytes, returning from the caller, for the same reasons
-  # and with the same limits as `return_match_to_64`.
-  macro return_match2_to_64(input, first, second)
+  # and with the same limits as `return_position_to_64`.
+  macro return_any2_position_to_64(input, first, second)
     %base = {{input}}.to_unsafe
     %last = %base + ({{input}}.size &- 32)
     %first = {{first}}.to_u64
@@ -31,14 +31,14 @@ module SIMD::X86::AVX2
             : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
     SIMD::X86.finish_win64_avx
-    return %head.trailing_zeros_count.to_i32! if %head != 0_u32
-    return %tail.trailing_zeros_count.to_i32! &+ {{input}}.size &- 32 if %tail != 0_u32
-    return nil
+    return %head.trailing_zeros_count.to_i64! if %head != 0_u32
+    return %tail.trailing_zeros_count.to_i64! &+ {{input}}.size &- 32 if %tail != 0_u32
+    return -1_i64
   end
 
   @[TargetFeature("+avx2")]
-  def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
-    return SSE2.find_any2(input, first, second) if input.size < WIDTH
+  def self.any2_position(input : Bytes, first : UInt8, second : UInt8) : Int64
+    return SSE2.any2_position(input, first, second) if input.size < WIDTH
 
     base = input.to_unsafe
     n = input.size.to_u64
@@ -196,7 +196,12 @@ module SIMD::X86::AVX2
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
     SIMD::X86.finish_win64_avx
-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+    return -1_i64 if LLVM.expect_i1(bits == 0_u64, false)
+    (offset &+ bits.trailing_zeros_count).to_i64!
+  end
+
+  def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+    SIMD.position_or_nil(any2_position(input, first, second))
   end
 
   # Keep the three needle vectors alive inside one opaque asm region. If
@@ -621,8 +626,8 @@ module SIMD::X86::AVX2
   # the high four bits 16 bytes after the other, and returns from the caller. The 16
   # bytes at each end share one vector. Where they overlap, the lower match comes
   # first. The `xmm` clobbers are for callers built without AVX, and Windows needs a
-  # caller built with it, as for `return_match_to_64`.
-  macro return_member_to_32(haystack, tables)
+  # caller built with it, as for `return_position_to_64`.
+  macro return_member_position_to_32(haystack, tables)
     %base = {{haystack}}.to_unsafe
     %last = %base + ({{haystack}}.size &- 16)
     %tables = {{tables}}
@@ -650,22 +655,22 @@ module SIMD::X86::AVX2
             : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
     SIMD::X86.finish_win64_avx
-    return nil if %bits == 0_u32
-    %lane = %bits.trailing_zeros_count.to_i32!
+    return -1_i64 if %bits == 0_u32
+    %lane = %bits.trailing_zeros_count.to_i64!
     return %lane < 16 ? %lane : %lane &+ {{haystack}}.size &- 32
   end
 
   # :nodoc: `SIMD.find_any_of` holds this search itself, except on Windows and while tracing.
   @[TargetFeature("+avx2")]
-  def self.find_in_exact_tables_to_32(haystack : Bytes, tables : Pointer(UInt8)) : Int32?
-    return_member_to_32(haystack, tables)
+  def self.exact_tables_position_to_32(haystack : Bytes, tables : Pointer(UInt8)) : Int64
+    return_member_position_to_32(haystack, tables)
   end
 
   @[TargetFeature("+avx2")]
-  def self.find_any_nibble_exact(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
+  def self.nibble_exact_position(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int64
     if haystack.size < WIDTH
-      return SSE2.find_any_nibble_exact_ssse3(haystack, lo_lut, hi_lut, bitmap) if CPU.ssse3?
-      return Scalar.find_any_of_bitmap(haystack, bitmap)
+      return SSE2.nibble_exact_position_ssse3(haystack, lo_lut, hi_lut, bitmap) if CPU.ssse3?
+      return SIMD.position_or_minus(Scalar.find_any_of_bitmap(haystack, bitmap))
     end
 
     base = haystack.to_unsafe
@@ -885,7 +890,8 @@ module SIMD::X86::AVX2
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
     SIMD::X86.finish_win64_avx
-    bits != 0_u64 ? offset.to_i + bits.trailing_zeros_count : nil
+    return -1_i64 if LLVM.expect_i1(bits == 0_u64, false)
+    (offset &+ bits.trailing_zeros_count).to_i64!
   end
 
   @[TargetFeature("+avx2")]

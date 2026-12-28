@@ -83,9 +83,36 @@ module SIMD
 
   # :nodoc: LLVM's `llvm.expect.i1`: `LLVM.expect_i1(test, false)` has LLVM
   # lay out the path where `test` is false as the one that falls through,
-  # as for a kernel's test for the lengths that run its wide version.
+  # as for a kernel's test for the lengths that run its wide version. LLVM may
+  # rely on what `LLVM.assume` is given.
   lib LLVM
     fun expect_i1 = "llvm.expect.i1"(value : Bool, expected : Bool) : Bool
+    fun assume = "llvm.assume"(value : Bool) : Nil
+  end
+
+  # :nodoc: What a program gets for a `position` from a search, -1 for none. A
+  # search that returned `Int32?` itself left its caller to widen it for the next
+  # address, and a search that starts where the last one ended waited for that. From
+  # the range given here LLVM knows that `position` is that number already, and also
+  # what `|| -1` gives. The hint keeps the test a branch, so that nothing waits for it.
+  # The empty `asm` makes `position` one value. Where LLVM has copied a search into its
+  # caller, it otherwise follows each way out of it apart and loses the range.
+  @[AlwaysInline]
+  def self.position_or_nil(position : Int64) : Int32?
+    asm("" : "=r"(position) : "0"(position))
+    # A debug build has a module for each type, and Crystal before 1.22.1 crashes when two of
+    # them call `llvm.assume`.
+    {% if flag?(:release) %}
+      LLVM.assume((position &+ 1).to_u64! <= 0x8000_0000_u64)
+    {% end %}
+    return nil if LLVM.expect_i1(position == -1, false)
+    position.to_i32!
+  end
+
+  # :nodoc: The other way, for a search that returns `Int32?`.
+  @[AlwaysInline]
+  def self.position_or_minus(position : Int32?) : Int64
+    position ? position.to_i64 : -1_i64
   end
 end
 

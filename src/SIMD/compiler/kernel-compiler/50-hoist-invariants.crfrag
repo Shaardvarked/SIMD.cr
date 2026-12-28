@@ -14,6 +14,7 @@
       {% end %}
     {% end %}
     {% tail_mode = false %}
+    {% overlap_tail = false %}
     {% tail_min = 0 %}
     {% tail_needs_loop = false %}
     {% need_unsigned_sign = false %}

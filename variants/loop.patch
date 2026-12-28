@@ -1,0 +1,83 @@
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 921ad35..b2e9ef4 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -358,69 +358,19 @@ module SIMD::X86::AVX512
+          jb 4f
+          cmpq $$256, $4
+          jbe 10f
+-         leaq -256($4), $2
+-         cmpq $$512, $4
+-         jb 1f
+-         vpcmpeqb ($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vpcmpeqb 64($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vpcmpeqb 128($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vpcmpeqb 192($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vpcmpeqb 256($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vpcmpeqb 320($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vpcmpeqb 384($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vpcmpeqb 448($3), %zmm1, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         leaq 448($3), $0
+-         orq $$63, $0
+-         subq $3, $0
+-         incq $0
+-         cmpq $2, $0
+-         ja 2f
++         leaq -64($4), $2
+          .p2align 5
+        1:
+-         vpxorq ($3,$0), %zmm1, %zmm2
+-         vpxorq 64($3,$0), %zmm1, %zmm3
+-         vpxorq 128($3,$0), %zmm1, %zmm4
+-         vpxorq 192($3,$0), %zmm1, %zmm5
+-         vpminub %zmm3, %zmm2, %zmm6
+-         vpminub %zmm5, %zmm4, %zmm7
+-         vpminub %zmm7, %zmm6, %zmm6
+-         vptestnmb %zmm6, %zmm6, %k1
+-         kortestq %k1, %k1
+-         jnz 7f
+-         addq $$256, $0
++         vpcmpeqb ($3,$0), %zmm1, %k1
++         kmovq %k1, $1
++         testq $1, $1
++         jnz 9f
++         addq $$64, $0
+          cmpq $2, $0
+          jbe 1b
++         movq $4, $2
++         subq $0, $2
++         jmp 5f
+        2:
+          movq $4, $2
+          subq $0, $2

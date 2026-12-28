@@ -1,0 +1,66 @@
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 921ad35..37b32c3 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -358,7 +358,7 @@ module SIMD::X86::AVX512
+          jb 4f
+          cmpq $$256, $4
+          jbe 10f
+-         leaq -256($4), $2
++         leaq -128($4), $2
+          cmpq $$512, $4
+          jb 1f
+          vpcmpeqb ($3), %zmm1, %k1
+@@ -408,17 +408,11 @@ module SIMD::X86::AVX512
+          ja 2f
+          .p2align 5
+        1:
+-         vpxorq ($3,$0), %zmm1, %zmm2
+-         vpxorq 64($3,$0), %zmm1, %zmm3
+-         vpxorq 128($3,$0), %zmm1, %zmm4
+-         vpxorq 192($3,$0), %zmm1, %zmm5
+-         vpminub %zmm3, %zmm2, %zmm6
+-         vpminub %zmm5, %zmm4, %zmm7
+-         vpminub %zmm7, %zmm6, %zmm6
+-         vptestnmb %zmm6, %zmm6, %k1
+-         kortestq %k1, %k1
++         vpcmpeqb ($3,$0), %zmm1, %k1
++         vpcmpeqb 64($3,$0), %zmm1, %k2
++         kortestq %k2, %k1
+          jnz 7f
+-         addq $$256, $0
++         subq $$-128, $0
+          cmpq $2, $0
+          jbe 1b
+        2:
+@@ -456,25 +450,13 @@ module SIMD::X86::AVX512
+          kmovq %k2, $1
+          jmp 9f
+        7:
+-         vptestnmb %zmm2, %zmm2, %k2
+-         vptestnmb %zmm3, %zmm3, %k3
+-         vptestnmb %zmm4, %zmm4, %k4
+-         vptestnmb %zmm5, %zmm5, %k5
+-         kmovq %k5, $1
+-         tzcntq $1, $1
+-         addq $$64, $1
+-         kmovq %k4, $2
+-         tzcntq $2, $2
+-         cmovcq $1, $2
+-         addq $$64, $2
+-         kmovq %k3, $1
+-         tzcntq $1, $1
+-         cmovcq $2, $1
+-         addq $$64, $1
++         kmovq %k1, $1
+          kmovq %k2, $2
+          tzcntq $2, $2
+-         cmovcq $1, $2
+-         addq $2, $0
++         addq $$64, $2
++         tzcntq $1, $1
++         cmovcq $2, $1
++         addq $1, $0
+          movl $$1, ${1:k}
+          jmp 9f
+        10:
