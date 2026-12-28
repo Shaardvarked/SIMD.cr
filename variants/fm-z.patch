@@ -1,0 +1,95 @@
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index ffa7aa2..8d86cd3 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -132,54 +132,46 @@ module SIMD::X86::AVX512
+     kind = how.to_u32!.to_u64!
+     at = -1_i64
+     bits = 0_u64
+-    asm("movq $$-1, $0
+-         cmpl $$3, ${1:k}
+-         je 2f
+-         bzhiq $4, $0, $1
+-         kmovq $1, %k1
+-         vmovdqu8 ($2), %zmm16 {%k1} {z}
+-         vmovdqu8 ($2,$5), %zmm17 {%k1} {z}
+-         vpcmpneqb ($3), %zmm16, %k2 {%k1}
+-         vpcmpneqb ($3,$5), %zmm17, %k3 {%k1}
+-         kortestq %k3, %k2
+-         jz 1f
+-         kmovq %k3, $0
+-         tzcntq $0, $0
+-         addq $5, $0
+-         kmovq %k2, $1
+-         tzcntq $1, $1
+-         cmovncq $1, $0
+-         jmp 1f
+-       2:
+-         leaq -32($4), $1
+-         subq $5, $1
+-         vmovdqu64 ($2), %ymm16
+-         vmovdqu64 ($2,$1), %ymm17
+-         vmovdqu64 ($2,$5), %ymm18
+-         vmovdqu64 -32($2,$4), %ymm19
+-         vpxorq ($3), %ymm16, %ymm16
+-         vpternlogq $$0xDE, ($3,$1), %ymm16, %ymm17
+-         vpternlogq $$0xDE, ($3,$5), %ymm17, %ymm18
+-         vpternlogq $$0xDE, -32($3,$4), %ymm18, %ymm19
+-         vptestmb %ymm19, %ymm19, %k1
+-         kortestd %k1, %k1
+-         jz 1f
+-         vptestmb %ymm17, %ymm17, %k2
+-         kmovd %k2, ${0:k}
+-         shlxq $1, $0, $0
+-         vptestmb %ymm16, %ymm16, %k2
+-         kmovd %k2, ${1:k}
++    tmp = 0_u64
++    asm("leaq -32($5), $2
++         subq $6, $2
++         vmovdqu ($3), %ymm0
++         vmovdqu ($3,$2), %ymm1
++         vmovdqu ($3,$6), %ymm2
++         vmovdqu -32($3,$5), %ymm3
++         vpcmpeqb ($4), %ymm0, %ymm0
++         vpcmpeqb ($4,$2), %ymm1, %ymm1
++         vpcmpeqb ($4,$6), %ymm2, %ymm2
++         vpcmpeqb -32($4,$5), %ymm3, %ymm3
++         vpand %ymm0, %ymm1, %ymm4
++         vpand %ymm2, %ymm3, %ymm5
++         vpand %ymm4, %ymm5, %ymm4
++         vpmovmskb %ymm4, ${1:k}
++         movq $$-1, $0
++         incl ${1:k}
++         jz 4f
++         vpmovmskb %ymm1, ${0:k}
++         notl ${0:k}
++         shlxq $2, $0, $0
++         vpmovmskb %ymm0, ${1:k}
++         notl ${1:k}
+          orq $1, $0
+-         vptestmb %ymm18, %ymm18, %k2
+-         kunpckdq %k2, %k1, %k1
+-         kmovq %k1, $1
++         vpmovmskb %ymm3, ${1:k}
++         notl ${1:k}
++         shlq $$32, $1
++         vpmovmskb %ymm2, ${2:k}
++         notl ${2:k}
++         orq $2, $1
+          tzcntq $1, $1
+-         addq $5, $1
++         addq $6, $1
+          tzcntq $0, $0
+          cmovcq $1, $0
+-       1:"
+-            : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n), "r"(last), "1"(kind)
+-            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
++       4:
++         vzeroupper"
++            : "=&r"(at), "=&r"(bits), "=&r"(tmp) : "r"(a), "r"(b), "r"(n), "r"(last), "1"(kind)
++            : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5",
++              "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
++              "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
+               "zmm16", "zmm17", "zmm18", "zmm19", "k1", "k2", "k3", "cc", "memory" : "volatile")
+     # As in `two_block_first_mismatch`.
+     return nil if LLVM.expect_i1(at < 0, true)

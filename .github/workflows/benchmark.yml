@@ -65,35 +65,29 @@ jobs:
         run: |
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
-            spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
-      # Generated graphs that end in first_match, any_match or all_match.
-      # This tree chooses Auto's kernel from one value. `prev` is main before that, `old` is from before the graphs stopped at the match.
-      - name: Versions
+            spec/explicit-tier_spec.cr
+      # `first_mismatch` on 33 to 128 bytes with four loads of 32 bytes that read the position with vpmovmskb, in place of two loads
+      # of 64: on every CPU with AVX-512 but Zen 5 (fm-y), and on all of them (fm-z). `again` is the same code as `now`, so its
+      # difference is the noise. fm-muty adds the wrong offset in its second half.
+      - name: Compare versions
+        if: ${{ !cancelled() }}
         run: |
-          check() { # version
-            cd "$RUNNER_TEMP/tree-$1"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
-            specs="spec/compiler-early-exit_spec.cr spec/compiler-mask-reduction_spec.cr spec/compiler-masked-tail_spec.cr spec/compiler-AVX-512-integer_spec.cr spec/compiler-int64_spec.cr spec/compiler-matrix-coverage_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr"
-            if [ $1 = none ]; then
-              crystal spec $specs | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
-              crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
-            fi
-            crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
+          trees="now=. again=."; offsets="0 16 32 48"; versions="fm-y fm-z fm-muty"
+          check() { # version tree: the specs, before anything is timed
+            cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
+            crystal spec spec/short-mismatch_spec.cr spec/guard-pages_spec.cr spec/dispatch_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
+            crystal spec --release spec/short-mismatch_spec.cr spec/guard-pages_spec.cr | sed "s/^/SPEC $1 release /" || echo "SPEC $1 ended with a failure"
+            crystal spec spec/explicit-tier_spec.cr spec/string-byte-search_spec.cr spec/short-byte-scans_spec.cr spec/find-any-of_spec.cr | sed "s/^/SPEC $1 more /" || echo "SPEC $1 ended with a failure"
           }
-          versions="prev old"
           for version in $versions; do
-            git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
-            [ $version = same ] || git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
-            (check $version) > "$RUNNER_TEMP/$version.txt" 2>&1 &
+            while (( $(jobs -rp | wc -l) >= 4 )); do wait -n || true; done
+            tree="$RUNNER_TEMP/$version"
+            git worktree add -q --detach "$tree" HEAD
+            git -C "$tree" apply "$PWD/variants/$version.patch"
+            (check "$version" "$tree") > "$RUNNER_TEMP/$version.txt" 2>&1 &
+            case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
           done
-          crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/now"
           wait
           for version in $versions; do cat "$RUNNER_TEMP/$version.txt"; done
-          files() { ls "$RUNNER_TEMP/$1"-[0-9].txt | paste -sd,; }
-          order="now $versions"
-          for round in 1 2 3 4 5; do
-            for version in $order; do
-              "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> /dev/null
-            done
-            order="${order#* } ${order%% *}"
-          done
-          python3 -I tools/compare-generated-matches.py "now=$(files now)" "prev=$(files prev)" "old=$(files old)"
+          export ONLY='^(first_block|any_change|first difference|equality)'
+          tools/time-offsets.sh 10 "$trees" $offsets | sed 's/^/OFF /'
