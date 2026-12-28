@@ -64,18 +64,18 @@ jobs:
             crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
             crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
           }
-          for version in quad nest; do
+          for version in quad mask; do
             git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
             git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
             (check $version) > "$RUNNER_TEMP/$version.txt" 2>&1 &
           done
           crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/now"
           wait
-          cat "$RUNNER_TEMP/quad.txt" "$RUNNER_TEMP/nest.txt"
+          cat "$RUNNER_TEMP/quad.txt" "$RUNNER_TEMP/mask.txt"
           files() { ls "$RUNNER_TEMP/$1"-[0-9].txt | paste -sd,; }
           for round in 1 2 3 4 5; do
-            for version in now quad nest; do
+            for version in now quad mask; do
               "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> /dev/null
             done
           done
-          python3 -I tools/compare-generated-matches.py "now=$(files now)" "quad=$(files quad)" "nest=$(files nest)"
+          python3 -I tools/compare-generated-matches.py "now=$(files now)" "quad=$(files quad)" "mask=$(files mask)"
