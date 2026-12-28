@@ -1,4 +1,4 @@
-name: Which Macs are free
+name: Against C
 # Times byte comparison and byte search against C on GitHub's x86-64 and Arm
 # runners. Only this bench branch has this version of the file. Results go to
 # the job log, and nothing is uploaded.
@@ -18,52 +18,68 @@ concurrency:
   group: bench-${{ github.ref }}
   cancel-in-progress: true
 
-# This commit only looks for what hangs on an Intel Mac with macOS 26, and asks for macOS 15 beside it.
 jobs:
-  mac:
+  bench:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel]
-        sample: [1, 2, 3]
+        # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
+        include:
+          - {os: ubuntu-latest, sample: 1}
+          - {os: ubuntu-latest, sample: 2}
+          - {os: ubuntu-latest, sample: 3}
+          - {os: ubuntu-latest, sample: 4}
+          - {os: ubuntu-latest, sample: 5}
+          - {os: ubuntu-latest, sample: 6}
+          - {os: ubuntu-latest, sample: 7}
+          - {os: ubuntu-latest, sample: 8}
+          - {os: ubuntu-latest, sample: 9}
+          - {os: ubuntu-latest, sample: 10}
+          - {os: ubuntu-latest, sample: 11}
+          - {os: ubuntu-latest, sample: 12}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 28
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
-      - name: Tool for commands that hang
+      - name: Machine
         run: |
-          cat > "$RUNNER_TEMP/limit" <<'SH'
-          #!/bin/bash
-          # limit SECONDS COMMAND...: run it, and after SECONDS show what every process below it does, then stop them
-          seconds=$1; shift; echo "+ $*"; SECONDS=0
-          exec 3<&0; "$@" <&3 & main=$! # with the input of the step, which a command in the background does not get
-          below() { local child; for child in $(pgrep -P "$1"); do echo "$child"; below "$child"; done; }
-          while kill -0 $main 2>/dev/null; do
-            if (( SECONDS >= seconds )); then
-              echo "HANGS after $SECONDS s"; all="$main $(below $main)"
-              for p in $all; do ps -o pid,ppid,stat,etime,time,command -p $p | tail -1 | cut -c1-300; done
-              for p in $all; do sample $p 2 -mayDie 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -45; done
-              kill -9 $all 2>/dev/null; exit 1
-            fi
-            sleep 1
-          done
-          wait $main; code=$?; echo "exit $code after $SECONDS s"; exit $code
-          SH
-          chmod +x "$RUNNER_TEMP/limit"
-          sw_vers; sysctl -n machdep.cpu.brand_string; sysctl -n hw.ncpu; xcodebuild -version | head -1; cc --version | head -1
-      # The commands of the run that hung, in its order, again and again until one hangs or 18 minutes are over.
-      - name: Again and again
+          lscpu | grep -E 'Model name|L1d|L2|L3|^CPU\(s\)' | sed 's/^/CPU /'
+          echo "CPU $(cc --version | head -1); $(crystal --version | tr '\n' ' ')"
+          crystal eval 'require "./src/SIMD/core"; puts "CPU features: #{SIMD::CPU.features}"; puts "CPU comparison: #{SIMD::CPU.direct_comparison}"'
+      # Some of these machines have AVX-512, so this also checks its kernels.
+      - name: Check
         run: |
-          start=$SECONDS; hung=0; rounds=0
-          while (( SECONDS - start < 1080 && hung == 0 )); do
-            rounds=$((rounds + 1)); echo "== round $rounds"
-            rm -rf ~/.cache/crystal
-            "$RUNNER_TEMP/limit" 30 crystal --version || hung=1
-            "$RUNNER_TEMP/limit" 150 crystal eval 'require "./src/SIMD/core"; puts "CPU features: #{SIMD::CPU.features}"' || hung=1
-            SIMD_SKIP_COMPILE_PROBES=1 "$RUNNER_TEMP/limit" 300 crystal spec spec/byte-scan-positions_spec.cr spec/byte-set_spec.cr spec/short-mismatch_spec.cr spec/guard-pages_spec.cr spec/dispatch_spec.cr || hung=1
+          crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
+            spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
+            spec/explicit-tier_spec.cr
+      # Two versions of run 82 again, now with every function at the same place in its cache line. z6 has the
+      # comparison for Zen 5 in the caller and z7 in a function. `again` is the same code as `now`, so its
+      # difference is the noise. mutze takes Zen 4 for Zen 5.
+      - name: Compare versions
+        if: ${{ !cancelled() }}
+        run: |
+          trees="now=. again=."; offsets="0 16 32 48"; versions="z6 z7 mutze"
+          check() { # version tree: the specs, before anything is timed
+            cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
+            crystal spec spec/short-mismatch_spec.cr spec/guard-pages_spec.cr spec/dispatch_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
+            crystal spec --release spec/short-mismatch_spec.cr spec/guard-pages_spec.cr | sed "s/^/SPEC $1 release /" || echo "SPEC $1 ended with a failure"
+            crystal spec spec/explicit-tier_spec.cr spec/string-byte-search_spec.cr spec/short-byte-scans_spec.cr spec/find-any-of_spec.cr | sed "s/^/SPEC $1 more /" || echo "SPEC $1 ended with a failure"
+          }
+          for version in $versions; do
+            while (( $(jobs -rp | wc -l) >= 4 )); do wait -n || true; done
+            tree="$RUNNER_TEMP/$version"
+            git worktree add -q --detach "$tree" HEAD
+            git -C "$tree" apply "$PWD/variants/$version.patch"
+            (check "$version" "$tree") > "$RUNNER_TEMP/$version.txt" 2>&1 &
+            case $version in *mut*) ;; *) trees+=" $version=$tree" ;; esac
           done
-          echo "rounds: $rounds, hung or failed: $hung"; exit $hung
+          wait
+          for version in $versions; do cat "$RUNNER_TEMP/$version.txt"; done
+          export ONLY='^(first_block|any_change|first difference|equality)'
+          tools/time-offsets.sh 10 "$trees" $offsets | sed 's/^/OFF /'

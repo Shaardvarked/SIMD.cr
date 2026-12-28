@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Only on this bench branch. Times versions of SIMD.cr against C on one
-# machine, each with its code moved by several offsets, because the address of a
-# loop alone changes some times by 10% or more.
+# machine. Every function of every version starts at the same place in its cache
+# line, at one place after the other, because the place alone changes some times
+# by over 40%. Up to run 82 this script put `nop`s in front of the code instead,
+# and an alignment inside a kernel undid that for the functions after it.
 #
-#   tools/time-offsets.sh ROUNDS "NAME=TREE ..." OFFSET...    offsets in `nop`s
+#   tools/time-offsets.sh ROUNDS "NAME=TREE ..." OFFSET...    offsets in bytes, 0 to 63
 set -euo pipefail
 cd "$(dirname "$0")/.."
 rounds=$1 trees=$2; shift 2
@@ -16,8 +18,11 @@ export SIMD_VERSUS_C_OBJECTS="$out/rows$kind.o $out/search$kind.o $out/short.o" 
 build() { # version tree offset
   mkdir -p "$out/$1-$3/tools"
   cp -R "$2/src" "$out/$1-$3/"
-  python3 -I tools/shift-code.py tools/benchmark-versus-C.cr "$out/$1-$3/tools/benchmark-versus-C.cr" "$3" "$(uname -m)"
-  CRYSTAL_CACHE_DIR="$out/cache-$1-$3" crystal build --release "$out/$1-$3/tools/benchmark-versus-C.cr" -o "$out/$1-$3/run"
+  cp tools/benchmark-versus-C.cr "$out/$1-$3/tools/"
+  link="$(CRYSTAL_CACHE_DIR="$out/cache-$1-$3" crystal build --release --emit asm --cross-compile "$out/$1-$3/tools/benchmark-versus-C.cr" -o "$out/$1-$3/run" | tail -1)"
+  python3 -I tools/place-functions.py "$out/$1-$3/run.s" "$out/$1-$3/placed.s" "$3" | sed "s/^/place $1-$3 /"
+  clang -c "$out/$1-$3/placed.s" -o "$out/$1-$3/run.o"
+  eval "$link"
 }
 export -f build
 for offset in "$@"; do for tree in $trees; do echo "${tree%%=*} ${tree#*=} $offset"; done; done | xargs -P 4 -L 1 bash -c 'build "$@"' _
@@ -40,9 +45,10 @@ for ((round = 1; round <= rounds; round++)); do
     for version in "${names[@]}"; do "$out/$version-$offset/run" > "$out/$version-$offset/$round"; done
   done
 done
-# Where the AVX2 byte search starts in its cache line, to go with its times.
+# Where the timed functions start in their cache lines: one number per version and offset, or the places differ.
 for offset in "$@"; do for version in "${names[@]}"; do
-  echo "address $version-$offset $(nm "$out/$version-$offset/run" | awk '/X86::AVX2::find_byte</ {print $1; exit}')"
+  echo "address $version-$offset $(nm "$out/$version-$offset/run" | python3 -Ic 'import re, sys
+print(sorted({int(l.split()[0], 16) % 64 for l in sys.stdin if re.search(r" [tT] \*(first_simd|changed_simd|short_\w+|SIMD::)", l)}))')"
 done; done
 python3 -I - "$out" "$rounds" "${names[*]}" "$@" <<'PY'
 import statistics as st, sys
