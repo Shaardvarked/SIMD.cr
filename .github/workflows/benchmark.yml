@@ -66,20 +66,20 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Generated graphs that end in first_match, any_match or all_match on inputs of half a vector or more.
-      # `two` tests the first and last 8 bytes in one vector, for elements of 1 and 2 bytes. `old` is from before the graphs stopped at the match.
+      # Generated graphs that end in first_match, any_match or all_match on inputs shorter than one vector.
+      # `loop` hides the answer of the plain loop from LLVM, so that each element takes five instructions and not eight. `old` is from before the graphs stopped at the match.
       - name: Versions
         run: |
           check() { # version
             cd "$RUNNER_TEMP/tree-$1"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
             specs="spec/compiler-early-exit_spec.cr spec/compiler-mask-reduction_spec.cr spec/compiler-masked-tail_spec.cr spec/compiler-AVX-512-integer_spec.cr spec/compiler-int64_spec.cr spec/compiler-matrix-coverage_spec.cr"
-            if [ $1 = two ]; then
+            if [ $1 = loop ]; then
               crystal spec $specs | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
               crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
             fi
             crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
           }
-          versions="same old two"
+          versions="same old loop"
           for version in $versions; do
             git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
             [ $version = same ] || git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
@@ -96,4 +96,4 @@ jobs:
             done
             order="${order#* } ${order%% *}"
           done
-          python3 -I tools/compare-generated-matches.py "now=$(files now)" "same=$(files same)" "old=$(files old)" "two=$(files two)"
+          python3 -I tools/compare-generated-matches.py "now=$(files now)" "same=$(files same)" "old=$(files old)" "loop=$(files loop)"

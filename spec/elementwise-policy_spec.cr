@@ -5,6 +5,7 @@ describe "elementwise dispatch policy" do
     ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       { {-1, -1, "SIMD length must be non-negative (got -1)"}, {0, -1, "SIMD minimum must be non-negative (got -1)"} }.each do |n, minimum, message|
         expect_raises(ArgumentError) { SIMD::CPU.resolve(backend, n, minimum) }.message.should eq(message)
+        expect_raises(ArgumentError) { SIMD::CPU.resolve_half(backend, n, minimum) }.message.should eq(message)
         expect_raises(ArgumentError) { SIMD::CPU.resolve_wide(backend, n, minimum, 512) }.message.should eq(message)
         expect_raises(ArgumentError) { SIMD::CPU.resolve_wide_inline(backend, n, minimum, 64) }.message.should eq(message)
       end
@@ -29,6 +30,7 @@ describe "elementwise dispatch policy" do
         minimum = n.zero? ? -1 : 4
         expected = "unsupported SIMD backend for this CPU/OS: #{backend}"
         expect_raises(ArgumentError) { SIMD::CPU.resolve(backend, n, minimum) }.message.should eq(expected)
+        expect_raises(ArgumentError) { SIMD::CPU.resolve_half(backend, n, minimum) }.message.should eq(expected)
         expect_raises(ArgumentError) { SIMD::CPU.resolve_wide(backend, n, minimum, 512) }.message.should eq(expected)
         expect_raises(ArgumentError) { SIMD::CPU.resolve_wide_inline(backend, n, minimum, 64) }.message.should eq(expected)
         if n < 0

@@ -1,7 +1,7 @@
     # reads: avx512, early_match, element_bytes, ilv_roles, instructions, isa, lane_roles,
     #   noff_shifts, packed, prefix, reduce_minmax, shape, sources, store_lane_roles,
     #   stride, sum_acc, terminal, vector_bytes
-    # emits: clean_insns, increment, increment2, init, instructions, loop_guard,
+    # emits: clean_insns, half_block, increment, increment2, init, instructions, loop_guard,
     #   neon_increment, overlap_tail, tail_body, tail_min, tail_mode, tail_needs_loop
 
     # 5. Region control and the one ordered list of LLVM operands. No backend
@@ -90,6 +90,10 @@
     # then the offset of that vector. An interleaved or narrow source has more
     # than one offset to move back and keeps the scalar tail.
     {% overlap_tail = early_match && lane_roles.empty? && noff_shifts.empty? %}
+    # An SSE kernel of that kind also takes 8 to 15 bytes: the first and the
+    # last 8, which may overlap, fill one vector. For wider elements the plain
+    # loop has few steps and is often faster.
+    {% half_block = overlap_tail && (isa == :sse2 || isa == :sse41) && element_bytes == 1 %}
     {% tail_body = "" %}
     {% unless tail_mode %}
       {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
@@ -150,4 +154,4 @@
       {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
     {% end %}
     {% clean_insns = instructions.join("\n").split("@DISP@").join("").split("@DISP1@").join("").split("@DISP2@").join("").split("@DISP3@").join("").split("@DISPK2@").join("").split("@DISPK4@").join("") %}
-    {% loop_guard = tail_mode ? (overlap_tail ? "\ntestq @limit@, @limit@\njs 5f" : "\ncmpq @limit@, @offset@\njae 5f") : "" %}
+    {% loop_guard = tail_mode ? (overlap_tail ? "\ntestq @limit@, @limit@\njs 5f" : "\ncmpq @limit@, @offset@\njae 5f") : (half_block ? "\ntestq @limit@, @limit@\njs 5f" : "") %}

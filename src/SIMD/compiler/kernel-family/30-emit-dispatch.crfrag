@@ -3,7 +3,7 @@
     # reads: avx2_vnni_call, avx2_vnni_name, avx512_always, avx512_bytes, avx512_ext_name,
     #   avx512_invoke, avx512_name, avx512_popcnt, avx512_vnni_call, avx512_vnni_name, avx_call,
     #   avx_name, byte_cut, byte_mixed, bytes_per_element, call_args, element_type,
-    #   element_type_norm, extra_dests, float_early, float_family, int_avx512, lane_count,
+    #   element_type_norm, extra_dests, float_early, float_family, half_match, int_avx512, lane_count,
     #   lane_counts, lanes_used, match_early, mixed, multi_dest, n_expr, neon_bf16_call,
     #   neon_bf16_name, neon_call,
     #   neon_dotprod_call, neon_dotprod_name, neon_i8mm_call, neon_i8mm_name, neon_name,
@@ -228,6 +228,8 @@
         # called out of line (see _simd_<family>_projection).
         return _simd_{{name.id}}_projection({{call_args.id}}) if backend.auto?
         _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+      {% elsif half_match > 0 %}
+        _simd_selected = SIMD::CPU.resolve_half(backend, {{n_expr.id}}, {{half_match}})
       {% else %}
         _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
       {% end %}
