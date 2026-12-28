@@ -604,12 +604,12 @@ ns on Emerald Rapids and from 2.0 to 1.9 on Zen 4, and stayed at 1.3 on Zen 5.
 ## Run it again
 
 ```sh
-tools/benchmark-versus-C.sh 7                   # the C as it was
-IDEAS=2 tools/benchmark-versus-C.sh 7           # the C with the first two methods
-CFLAGS=-DLD1 IDEAS=2 tools/benchmark-versus-C.sh 7
-CALLED=1 tools/benchmark-versus-C.sh 7          # SIMD.cr behind a call
-BACKGROUND=1 tools/benchmark-versus-C.sh 7      # the slower cores
-CYCLES=1 tools/benchmark-versus-C.sh 7          # cycles and instructions, both kinds of core
+tools/benchmark-versus-C.sh 8                   # the C as it was
+IDEAS=2 tools/benchmark-versus-C.sh 8           # the C with the first two methods
+CFLAGS=-DLD1 IDEAS=2 tools/benchmark-versus-C.sh 8
+CALLED=1 tools/benchmark-versus-C.sh 8          # SIMD.cr behind a call
+BACKGROUND=1 tools/benchmark-versus-C.sh 8      # the slower cores
+CYCLES=1 tools/benchmark-versus-C.sh 8          # cycles and instructions, both kinds of core
 ```
 
 `ROWS_C`, `SEARCH_C` and `SHORT_C` name other C files to compare with. The gap was first measured against

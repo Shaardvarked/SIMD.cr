@@ -57,6 +57,12 @@ if ARGV[0]? == "summary" && ENV["CYCLES"]?
   exit
 end
 
+# The median of the runs with SWAP=1 and that of the others, and the mean of the two.
+def middle(runs : Array(Float64)) : Float64
+  halves = {0, 1}.map { |half| runs.each_with_index.select { |(_, run)| run % 2 == half }.map(&.[0]).to_a }.reject(&.empty?)
+  halves.sum { |half| half.sort[half.size // 2] } / halves.size
+end
+
 if ARGV[0]? == "summary"
   runs = Hash(String, Array({Float64, Float64})).new { |hash, key| hash[key] = [] of {Float64, Float64} }
   ARGV[1..].each do |path|
@@ -69,9 +75,9 @@ if ARGV[0]? == "summary"
   counted = 0
   puts "%-38s %9s %9s %8s" % {"median ns per call", "C", "SIMD.cr", "ratio"}
   runs.each do |name, times|
-    c = times.map(&.[0]).sort![times.size // 2]
-    simd = times.map(&.[1]).sort![times.size // 2]
-    ratio = times.map { |pair| pair[1] / pair[0] }.sort![times.size // 2]
+    c = middle(times.map(&.[0]))
+    simd = middle(times.map(&.[1]))
+    ratio = middle(times.map { |pair| pair[1] / pair[0] })
     plain = name.ends_with?(PLAIN_LOOP)
     behind = !plain && ratio > SLOWER_RATIO && simd - c > SLOWER_NS
     counted += 1 unless plain
@@ -221,6 +227,11 @@ end
 
 SAMPLES = 25
 
+# With SWAP=1 SIMD.cr goes first and takes the inputs that the C has without it, in the cases
+# whose samples have inputs of their own. In one of the two sets a search for one byte has 3%
+# fewer bytes per match. tools/benchmark-versus-C.sh swaps them in every second run.
+SWAP = ENV["SWAP"]? == "1" ? 1 : 0
+
 # Repeats both sides until the C takes about 25 us a sample, then alternates.
 def compare(name : String, calls : Int32, c : Int32 -> Int64, simd : Int32 -> Int64) : Nil
   raise "#{name}: C and SIMD.cr disagree" unless c.call(1) == simd.call(1)
@@ -256,8 +267,8 @@ def compare_new_text(name : String, texts : Array(Bytes), match : UInt8 -> Bool,
   sides = {c, simd}
   times = {[] of Float64, [] of Float64}
   SAMPLES.times do |sample|
-    counts = sides.map_with_index do |side, i|
-      text = texts[2 * sample + i]
+    counts = {0, 1}.map do |turn|
+      side, text = sides[turn ^ SWAP], texts[2 * sample + turn]
       calls = text.count { |byte| match.call(byte) } + 1
       if ENV["CYCLES"]?
         cycles, instructions, core = counted { side.call([text]) }
@@ -266,6 +277,7 @@ def compare_new_text(name : String, texts : Array(Bytes), match : UInt8 -> Bool,
         {elapsed { side.call([text]) } / calls, 0.0, nil}
       end
     end
+    counts = counts.reverse if SWAP == 1
     if ENV["CYCLES"]?
       next if counts[0][2].nil? || counts[0][2] != counts[1][2]
       puts "#{name}\t#{counts[0][2]}\t#{counts[0][0]}\t#{counts[0][1]}\t#{counts[1][0]}\t#{counts[1][1]}"
