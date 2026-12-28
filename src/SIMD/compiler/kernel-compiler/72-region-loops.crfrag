@@ -1,13 +1,17 @@
     # Emits the loop nests from the lowered instructions: NEON dot/i8mm variants, the main vector loop and its unrolled accumulators.
-    # reads: allocation, avx512, clean_insns, element_bytes, element_kind, increment,
-    #   increment2, init, instructions, isa, loop_guard, mixed_dot, mov_a, neon_dot_scratch,
-    #   neon_increment, neon_lanes, neon_scalar, noff_shifts, owners, packed, prefix, prologue,
-    #   pxor_op, reduce_minmax, reg_order, signed_kind, spare_limit, store_lane_roles, stored,
-    #   stored_roles, stride, sum_acc, tail_body, tail_mode, terminal, used, vector_bytes,
-    #   vnni_q, vnni_s, widen_vec
+    # reads: allocation, avx512, clean_insns, early_match, element_bytes, element_kind,
+    #   increment, increment2, init, instructions, isa, loop_guard, mixed_dot, mov_a,
+    #   neon_dot_scratch, neon_increment, neon_lanes, neon_scalar, noff_shifts,
+    #   overlap_tail, owners, packed, prefix, prologue, pxor_op, reduce_minmax, reg_order,
+    #   signed_kind, spare_limit, store_lane_roles, stored, stored_roles, stride, sum_acc,
+    #   tail_body, tail_mode, terminal, used, vector_bytes, vnni_q, vnni_s, widen_vec
     # emits: accs
 
-    {% if isa == :neon %}
+    {% if overlap_tail && isa == :neon %}
+      {% body = prologue.join("\n") + "\n" + init + "\n1:\n" + clean_insns + "\nadd @offset@, @offset@, ##{stride}\ncmp @offset@, @limit@\nb.ls 1b\nsub @offset@, @offset@, @limit@\ncmp @offset@, ##{stride}\nb.eq 8f\nmov @offset@, @limit@\nb 1b" %}
+    {% elsif overlap_tail %}
+      {% body = prologue.join("\n") + "\n" + init + loop_guard + "\n1:\n" + clean_insns + "\naddq $$#{stride}, @offset@\ncmpq @limit@, @offset@\njbe 1b\nsubq @limit@, @offset@\ncmpq $$#{stride}, @offset@\nje 8f\nmovq @limit@, @offset@\njmp 1b" + tail_body %}
+    {% elsif isa == :neon %}
       {% neon_dot_ext = terminal == "dot_widen" && ((dotprod && !mixed_dot && (element_kind == :u8 || element_kind == :i8)) || (i8mm && mixed_dot)) %}
       {% if neon_dot_ext %}
         {% neon_dot_spare = [] of Nil %}
@@ -50,7 +54,7 @@
         {% else %}
           {% body += "\nuaddlv d#{sum_acc}, #{acc.id}.4s\nfmov @count@, d#{sum_acc}" %}
         {% end %}
-      {% elsif terminal == "any_match" || terminal == "all_match" %}
+      {% elsif !early_match && (terminal == "any_match" || terminal == "all_match") %}
         {% body += "\n#{(terminal == "any_match" ? "umaxv" : "uminv").id} h#{sum_acc}, #{acc.id}.8h\numov @aggregate:w@, #{acc.id}.h[0]" %}
       {% elsif terminal == "sum_wrap" %}
         {% if element_bytes == 8 %}

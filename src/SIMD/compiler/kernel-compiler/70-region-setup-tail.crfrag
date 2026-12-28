@@ -1,8 +1,8 @@
-    # reads: avx512, element_bytes, ilv_roles, instructions, isa, lane_roles, noff_shifts,
-    #   packed, prefix, reduce_minmax, shape, sources, store_lane_roles, stride, sum_acc,
-    #   terminal, vector_bytes
-    # emits: clean_insns, increment, increment2, init, instructions, loop_guard, neon_increment,
-    #   tail_body, tail_min, tail_mode, tail_needs_loop
+    # reads: avx512, early_match, element_bytes, ilv_roles, instructions, isa, lane_roles,
+    #   noff_shifts, packed, prefix, reduce_minmax, shape, sources, store_lane_roles,
+    #   stride, sum_acc, terminal, vector_bytes
+    # emits: clean_insns, increment, increment2, init, instructions, loop_guard,
+    #   neon_increment, overlap_tail, tail_body, tail_min, tail_mode, tail_needs_loop
 
     # 5. Region control and the one ordered list of LLVM operands. No backend
     # rule knows a numeric LLVM operand index. Packed output has no size input.
@@ -11,8 +11,8 @@
     {% if isa != :neon %}
       {% init += "\nxorq @count@, @count@" if terminal == "count_match" %}
       {% init += "\nxorq @widen_sum@, @widen_sum@" if terminal == "sum_widen" %}
-      {% init += "\nxorl @aggregate:k@, @aggregate:k@" if terminal == "any_match" %}
-      {% init += (vector_bytes == 64 ? "\nmovq $$-1, @aggregate@" : (vector_bytes == 32 ? "\nmovl $$-1, @aggregate:k@" : "\nmovl $$65535, @aggregate:k@")) if terminal == "all_match" %}
+      {% init += "\nxorl @aggregate:k@, @aggregate:k@" if terminal == "any_match" && !early_match %}
+      {% init += (vector_bytes == 64 ? "\nmovq $$-1, @aggregate@" : (vector_bytes == 32 ? "\nmovl $$-1, @aggregate:k@" : "\nmovl $$65535, @aggregate:k@")) if terminal == "all_match" && !early_match %}
     {% end %}
     {% increment = "" %}
     {% neon_increment = "" %}
@@ -84,6 +84,12 @@
       {% end %}
       {% tail_mode = false if tail_min >= shape[:lanes] %}
     {% end %}
+    # A loop that leaves at the first match ends on the last whole vector of
+    # the input, which may repeat elements of the block before: those did not
+    # match, so they change no answer, and no scalar tail follows. @limit@ is
+    # then the offset of that vector. An interleaved or narrow source has more
+    # than one offset to move back and keeps the scalar tail.
+    {% overlap_tail = early_match && lane_roles.empty? && noff_shifts.empty? %}
     {% tail_body = "" %}
     {% unless tail_mode %}
       {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
@@ -116,7 +122,7 @@
           {% tail_zeroed << line.split(", ").last %}
         {% elsif line =~ /^vmovdqu64 (%zmm\d+), \((@dst(?:_[a-z0-9_]+)?@),@offset@\)$/ %}
           {% tail_lines << "vmovdqu8 #{line[10..-1].id}{%k2}" %}
-        {% elsif line == "kmovq %k1, @bits@" %}
+        {% elsif line == "kmovq %k1, @bits@" || line == "kmovq %k1, @aggregate@" %}
           {% tail_lines << (terminal == "all_match" ? "knotq %k1, %k1\nkandq %k2, %k1, %k1\nknotq %k1, %k1" : "kandq %k2, %k1, %k1") %}
           {% tail_lines << line %}
         {% else %}
@@ -144,4 +150,4 @@
       {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
     {% end %}
     {% clean_insns = instructions.join("\n").split("@DISP@").join("").split("@DISP1@").join("").split("@DISP2@").join("").split("@DISP3@").join("").split("@DISPK2@").join("").split("@DISPK4@").join("") %}
-    {% loop_guard = tail_mode ? "\ncmpq @limit@, @offset@\njae 5f" : "" %}
+    {% loop_guard = tail_mode ? (overlap_tail ? "\ntestq @limit@, @limit@\njs 5f" : "\ncmpq @limit@, @offset@\njae 5f") : "" %}

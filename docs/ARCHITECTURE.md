@@ -309,6 +309,7 @@ Crystal sees one contiguous macro definition — character-for-character identic
   - `15-desugar`: Single-source iterative desugarer (max depth 8, 128 steps) shared by all three macros; flat SSA bypasses the worklist.
   - `32-parse-CSE` / `35-linear-fold`: Pure value numbering / algebraic CSE and optional compile-time linear-expression folding (`fold_linear: true`).
   - `50-hoist-invariants` / `52-pressure-estimate` / `54-allocate-fixed`: Packs live scalars and inline literals into a single `_simd_ppar` `StaticArray(UInt64, N)`, hoists shuffle/sign/zero/bias constants, estimates peak register pressure, and reserves fixed reduction accumulators.
+  - `70-region-setup-tail` / `72-region-loops` / `74-region-folds`: Build the loop and its tail. A graph without a store that ends in `first_match`, `any_match` or `all_match` tests every block and leaves at label `7:`. Its last block is the last whole vector of the input. It may overlap the block before, which had no match, so no scalar tail follows. Interleaved and narrow sources keep the scalar tail.
   - `75-EVEX`: Rewrites VEX-only AVX2 idioms into EVEX AVX-512 forms (`vpternlogd`, `vpcmp*` -> `k1` -> `vpmovm2*` with dead round-trip elimination, `vextracti32x4`/`vmovd`/`vmovq` for `zmm16..zmm31`) and fails compilation if any unmapped VEX-only mnemonic survives.
 
 #### Float Pipeline (`src/SIMD/compiler/floating-point-kernel-compiler.cr` — 9 fragments + shared `15-desugar`)

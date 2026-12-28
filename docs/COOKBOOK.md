@@ -140,7 +140,7 @@ Example::Image::Kernels.brighten_rgba_to_bgra(bgra, rgba, 20_u8, 16_u8, 245_u8)
 
 ## Recipe 4: Vectorized Affine + Clamp + Opt-In FMA & Outlier Detection
 
-On `Float32` and `Float64` graphs, `fuse_fma: true` contracts `x * :scale + :bias` into `mul_add_float`. The vector kernels use FMA3 on eligible x86-64 CPUs and `fmla` on AArch64. Scalar code uses `::Math.fma` for the same single rounding. Float graphs also support early-exit predicates (`any_match`, `first_match`, `all_match`).
+On `Float32` and `Float64` graphs, `fuse_fma: true` contracts `x * :scale + :bias` into `mul_add_float`. The vector kernels use FMA3 on eligible x86-64 CPUs and `fmla` on AArch64. Scalar code uses `::Math.fma` for the same single rounding. Float graphs stop at the first match with `any_match`, `first_match` and `all_match`, as integer graphs without a store do.
 
 ```crystal
 require "SIMD/compiler"

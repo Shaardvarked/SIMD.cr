@@ -1,7 +1,7 @@
       # reads: assigned, call, declared, element_bytes, element_kind, inputs, is_store,
       #   is_terminal, key, max_graph_ops, meta, names, native_minmax, nodes, op, op_params,
-      #   optimized, pure_values, signed_kind, stored_roles
-      # emits: packed, stored
+      #   optimized, pure_values, signed_kind, stored_roles, terminal
+      # emits: early_match, packed, stored
 
       # High-level pure operations are lowered into existing
       # canonical primitive SSA before liveness and physical allocation.
@@ -158,6 +158,9 @@
       {% if nodes.size > max_graph_ops %}{% call.raise "SIMD kernel: graph exceeds #{max_graph_ops} normalized operations" %}{% end %}
     {% end %}
     {% unless stored || terminal_seen %}{% block.body.raise "SIMD kernel: graph has no observable output" %}{% end %}
+    # Without a store nothing after the deciding element matters, so these
+    # three reductions leave their loop there. With one, every block runs.
+    {% early_match = !stored && ["first_match", "any_match", "all_match"].includes?(terminal) %}
     {% if params.is_a?(NamedTupleLiteral) && stored != declared.any? { |p| p[:name] == "dst" } %}
       {% params.raise "SIMD kernel: destination declaration must match the presence of a store" %}
     {% end %}

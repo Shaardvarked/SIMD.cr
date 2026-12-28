@@ -1,7 +1,7 @@
-        # reads: a, args, b, bound_regs, d, element_bytes, element_kind, id, instructions, isa,
-        #   lane_base, lane_leader, mixed_dot, neon_lanes, node, nodes, op, result,
-        #   role_storage, sat_const, scratch, scratch2, shuf_regs, signed_kind, store_base,
-        #   sum_acc
+        # reads: a, args, b, bound_regs, d, early_match, element_bytes, element_kind, id,
+        #   instructions, isa, lane_base, lane_leader, mixed_dot, neon_lanes, node, nodes, op,
+        #   result, role_storage, sat_const, scratch, scratch2, shuf_regs, signed_kind,
+        #   store_base, sum_acc, terminal
         # emits: neon_dot_scratch
 
         # 4. Small instruction-family lowerings, independent of kernel names
@@ -185,6 +185,16 @@
               {% instructions << "ushr v#{scratch}.8h, #{a.id}.8h, #15\nuadalp #{acc.id}.4s, v#{scratch}.8h" %}
             {% else %}
               {% instructions << "ushr v#{scratch}.16b, #{a.id}.16b, #7\nuaddlp v#{scratch}.8h, v#{scratch}.16b\nuadalp #{acc.id}.4s, v#{scratch}.8h" %}
+            {% end %}
+          {% elsif early_match && op == terminal %}
+            # Only this test reads the mask, so its register is free. A
+            # match goes to 7:, which 74-region-folds places after the loop.
+            {% if op == "first_match" %}
+              {% instructions << "shrn #{a.id}.8b, #{a.id}.8h, #4\nfmov @bits@, #{a.split("v").join("d").id}\ncbnz @bits@, 7f" %}
+            {% elsif op == "any_match" %}
+              {% instructions << "umaxp #{a.id}.4s, #{a.id}.4s, #{a.id}.4s\nfmov @aggregate@, #{a.split("v").join("d").id}\ncbnz @aggregate@, 7f" %}
+            {% else %}
+              {% instructions << "uminp #{a.id}.4s, #{a.id}.4s, #{a.id}.4s\nfmov @aggregate@, #{a.split("v").join("d").id}\ncmn @aggregate@, #1\nb.ne 7f" %}
             {% end %}
           {% elsif op == "any_match" || op == "all_match" %}
             {% instructions << "#{(op == "any_match" ? "orr" : "and").id} v#{sum_acc}.16b, v#{sum_acc}.16b, #{a.id}.16b" %}

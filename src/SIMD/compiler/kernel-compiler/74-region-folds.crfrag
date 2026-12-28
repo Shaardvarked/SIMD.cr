@@ -1,6 +1,7 @@
     # Emits the post-loop folds that reduce the accumulators, per tier and terminal op.
-    # reads: accs, avx512, dot_bias, dot_corr, element_bytes, element_kind, isa, owners, prefix,
-    #   reduce_minmax, signed_kind, sse41, sum_acc, terminal, used, widen_hi, widen_vec
+    # reads: accs, avx512, dot_bias, dot_corr, early_match, element_bytes, element_kind,
+    #   isa, overlap_tail, owners, prefix, reduce_minmax, signed_kind, sse41, sum_acc,
+    #   tail_mode, terminal, used, widen_hi, widen_vec
     # emits: body
 
     {% if isa == :neon %}
@@ -179,5 +180,25 @@
         {% end %}
       {% end %}
       {% body += element_bytes == 8 ? "\nmovq #{acc.id}, @reduce_native@" : "\nmovd #{acc.id}, @reduce_native:k@" %}
+    {% end %}
+    # A match arrives at 7: and a finished loop at 8:. any_match and
+    # all_match already hold their answer; first_match works out the index.
+    {% if early_match %}
+      {% index_shift = element_bytes == 8 ? 3 : (element_bytes == 4 ? 2 : (element_bytes == 2 ? 1 : 0)) %}
+      {% if terminal == "first_match" %}
+        # Only a scalar or a masked tail falls through to here.
+        {% body += (isa == :neon ? "\nb 8f" : "\njmp 8f") if tail_mode || !overlap_tail %}
+        {% if isa == :neon %}
+          # Four mask bits per byte.
+          {% body += "\n7:\nrbit @bits@, @bits@\nclz @bits@, @bits@\nadd @first@, @offset@, @bits@, lsr #2" %}
+          {% body += "\nlsr @first@, @first@, ##{index_shift}" if index_shift > 0 %}
+        {% else %}
+          {% body += "\n7:\nbsfq @bits@, @first@\naddq @offset@, @first@" %}
+          {% body += "\nshrq $$#{index_shift}, @first@" if index_shift > 0 %}
+        {% end %}
+      {% else %}
+        {% body += "\n7:" %}
+      {% end %}
+      {% body += "\n8:" %}
     {% end %}
     {% body += "\nvzeroupper" if isa == :avx2 %}

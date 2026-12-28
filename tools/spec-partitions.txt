@@ -94,6 +94,7 @@ compiler-commutative-cse spec/compiler-commutative-CSE_spec.cr
 
 # x86 graph reduction terminals and optional stores.
 compiler-mask-reduction spec/compiler-mask-reduction_spec.cr
+compiler-early-exit spec/compiler-early-exit_spec.cr
 compiler-sum-reduction spec/compiler-sum-reduction_spec.cr
 compiler-output-contract spec/compiler-output-contract_spec.cr
 
