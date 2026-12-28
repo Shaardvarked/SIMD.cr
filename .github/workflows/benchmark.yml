@@ -25,12 +25,20 @@ jobs:
       matrix:
         # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
         include:
-          - {os: ubuntu-24.04-arm, sample: 1}
-          - {os: ubuntu-24.04-arm, sample: 2}
-          - {os: ubuntu-24.04-arm, sample: 3}
-          - {os: ubuntu-24.04-arm, sample: 4}
-          - {os: ubuntu-24.04-arm, sample: 5}
-          - {os: ubuntu-24.04-arm, sample: 6}
+          - {os: ubuntu-latest, sample: 1}
+          - {os: ubuntu-latest, sample: 2}
+          - {os: ubuntu-latest, sample: 3}
+          - {os: ubuntu-latest, sample: 4}
+          - {os: ubuntu-latest, sample: 5}
+          - {os: ubuntu-latest, sample: 6}
+          - {os: ubuntu-latest, sample: 7}
+          - {os: ubuntu-latest, sample: 8}
+          - {os: ubuntu-latest, sample: 9}
+          - {os: ubuntu-latest, sample: 10}
+          - {os: ubuntu-latest, sample: 11}
+          - {os: ubuntu-latest, sample: 12}
+          - {os: ubuntu-latest, sample: 13}
+          - {os: ubuntu-latest, sample: 14}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -54,27 +62,33 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # `find_any2` and sets with NEON. `allsel` selects the vector with the match in a step of 64 bytes, and
-      # `s1024` and `s2048` also stay with steps of 32 for that many bytes, in place of 512.
+      # Generated graphs that end in first_match, any_match or all_match. `old` is from before they stopped at
+      # the match. `elem` tests AVX-512 masks at one bit per element, `two` also takes one test for one or two
+      # vectors, and `al` also puts both loops at a multiple of 32 bytes.
       - name: Versions
-        if: ${{ !cancelled() }}
-        env:
-          VERSIONS: allsel s1024 s2048
         run: |
-          trees="now=. again=."
-          check() { # version tree
-            cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
-            crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/short-byte-scans_spec.cr spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/x86-byte-hot_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
-            crystal spec --release spec/byte-scan-positions_spec.cr spec/string-byte-search_spec.cr spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
+          check() { # version
+            cd "$RUNNER_TEMP/tree-$1"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
+            specs="spec/compiler-early-exit_spec.cr spec/compiler-mask-reduction_spec.cr spec/compiler-masked-tail_spec.cr spec/compiler-AVX-512-integer_spec.cr spec/compiler-int64_spec.cr spec/compiler-matrix-coverage_spec.cr"
+            if [ $1 != old ]; then
+              crystal spec $specs | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
+              crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
+            fi
+            crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
           }
-          for version in $VERSIONS; do
-            tree="$RUNNER_TEMP/$version"
-            git worktree add -q --detach "$tree" HEAD
-            git -C "$tree" apply "$PWD/variants/$version.patch"
-            (check "$version" "$tree") > "$RUNNER_TEMP/$version.txt" 2>&1 &
-            trees+=" $version=$tree"
+          versions="old elem two al"
+          for version in $versions; do
+            git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
+            git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
+            (check $version) > "$RUNNER_TEMP/$version.txt" 2>&1 &
           done
+          crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/now"
           wait
-          for version in $VERSIONS; do cat "$RUNNER_TEMP/$version.txt"; done
-          export ONLY='^set of (6|26),? ?(new text|8 KiB text|matches|(1024|2048|8192) B|512-)'
-          tools/time-offsets.sh 6 "$trees" 0 16 32 48 | sed 's/^/OFF /'
+          for version in $versions; do cat "$RUNNER_TEMP/$version.txt"; done
+          files() { ls "$RUNNER_TEMP/$1"-[0-9].txt | paste -sd,; }
+          for round in 1 2 3 4 5; do
+            for version in now $versions; do
+              "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> /dev/null
+            done
+          done
+          python3 -I tools/compare-generated-matches.py "now=$(files now)" "old=$(files old)" "elem=$(files elem)" "two=$(files two)" "al=$(files al)"

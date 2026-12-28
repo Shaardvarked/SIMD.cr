@@ -100,13 +100,14 @@ describe "SIMD byte scans" do
     end
   end
 
-  # From 8 KiB some AVX-512 kernels take larger steps after the first 4 KiB. The sizes leave
-  # different numbers of bytes after them.
-  it "find one byte, two or six at every position of 8 KiB and more, alone and before others" do
+  # The NEON searches for two or more bytes take larger steps after the first 2 KiB, and from
+  # 8 KiB some AVX-512 kernels do after the first 4 KiB. The sizes leave different numbers of
+  # bytes after them.
+  it "find one byte, two or six at every position of about 2 KiB and of 8 KiB and more, alone and before others" do
     six = SIMD::Byte::Set.new(Bytes[0x22, 0x5c, 0x0a, 0x7b, 0x2c, 0xe9])
     storage = Bytes.new(8600)
     ([SIMD::Backend::Auto] + explicit_backends).reject(&.scalar?).each do |backend|
-      ([8191] + (8192..8460).step(19).to_a).each do |size|
+      ((2033..2190).step(5).to_a + [2047, 2049, 2111, 2112, 8191] + (8192..8460).step(19).to_a).each do |size|
         input = storage[32 + size * 5 % 64, size]
         {0x67_u8, 0x22_u8}.each do |after|
           # The bytes outside match, so a read past either end would answer.

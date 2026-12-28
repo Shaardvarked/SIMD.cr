@@ -182,16 +182,19 @@ module SIMD::ARM::NEON
   # left; 32 or fewer go through label 1. Vectors that overlap only read again
   # what held no match. Label 9 finds the first vector with a match in a step.
   #
-  # With `near`, inputs of 128 bytes and more take their first 512 in steps of 32
-  # with a test for each vector (label 7). A match then costs one wrongly guessed
-  # branch where the 64-byte step costs two: the end of the loop and the vector.
-  # Text that is new to the CPU took 19 to 33% less time per match on an M5 Pro. A
-  # search that finds nothing took up to 7 cycles more at 256 bytes and 17 at 1 KiB.
+  # It selects the vector instead of branching to it, as a branch is guessed wrongly in
+  # text that is new to the CPU. In `find_byte` new text took 8 to 18% fewer cycles per
+  # match that way, and an 8 KiB text that the CPU knows by heart up to 24% more, as the
+  # CPU no longer guesses the position.
+  #
+  # With `near`, inputs of 128 bytes and more take their first 512, or 2,048 on macOS,
+  # in steps of 32 with a test for each vector (label 7). A match there costs one wrongly
+  # guessed branch, and past them two, the end of each loop. With 512 an M5 Pro was 16%
+  # behind C where matches lay 513 to 1,024 bytes apart. With 2,048 it is level, and a
+  # search of 1 to 2 KiB that finds nothing takes up to 12% longer. Neoverse N2 lost more
+  # that way, up to 19%, than it gained, 4%, and was ahead of C before.
   # `find_byte` goes without: its matches are further apart, and at 256 bytes it
-  # would lose up to 46% where there is none. It finds the vector with the match by
-  # selection instead of branches. New text took 8 to 18% fewer cycles per match that
-  # way, and an 8 KiB text that the CPU knows by heart up to 24% more, as the CPU no
-  # longer guesses the position. The searches with `near` gain nothing from it.
+  # would lose up to 46% where there is none.
   #
   # With `position` the result is what `SIMD.position_or_nil` takes.
   #
@@ -242,7 +245,7 @@ module SIMD::ARM::NEON
            b.lt 6f
            add $0, $6, #16
            and $0, $0, #0xffffffffffffffe0
-           mov $1, #512
+           mov $1, {{(flag?(:darwin) ? "#2048" : "#512").id}}
            cmp $0, $1
            csel $0, $0, $1, lo
            add $3, $5, $0
@@ -297,47 +300,28 @@ module SIMD::ARM::NEON
          csel $0, $6, $0, hi
          b 1b
          9:
-         {% if near %}
-           sub $0, $2, $5
-           shrn v16.8b, v16.8h, #4
-           fmov $1, d16
-           cbnz $1, 2f
-           add $0, $0, #16
-           shrn v17.8b, v17.8h, #4
-           fmov $1, d17
-           cbnz $1, 2f
-           sub $0, $3, $5
-           add $0, $0, #32
-           shrn v18.8b, v18.8h, #4
-           fmov $1, d18
-           cbnz $1, 2f
-           add $0, $0, #16
-           shrn v19.8b, v19.8h, #4
-           fmov $1, d19
-         {% else %}
-           shrn v16.8b, v16.8h, #4
-           shrn v17.8b, v17.8h, #4
-           shrn v18.8b, v18.8h, #4
-           shrn v19.8b, v19.8h, #4
-           sub $2, $2, $5
-           sub $3, $3, $5
-           fmov $1, d16
-           fmov $4, d17
-           add x16, $2, #16
-           cmp $1, #0
-           csel $1, $1, $4, ne
-           csel $2, $2, x16, ne
-           fmov $4, d18
-           fmov x17, d19
-           add $0, $3, #32
-           add $3, $3, #48
-           cmp $4, #0
-           csel $4, $4, x17, ne
-           csel $0, $0, $3, ne
-           cmp $1, #0
-           csel $1, $1, $4, ne
-           csel $0, $2, $0, ne
-         {% end %}
+         shrn v16.8b, v16.8h, #4
+         shrn v17.8b, v17.8h, #4
+         shrn v18.8b, v18.8h, #4
+         shrn v19.8b, v19.8h, #4
+         sub $2, $2, $5
+         sub $3, $3, $5
+         fmov $1, d16
+         fmov $4, d17
+         add x16, $2, #16
+         cmp $1, #0
+         csel $1, $1, $4, ne
+         csel $2, $2, x16, ne
+         fmov $4, d18
+         fmov x17, d19
+         add $0, $3, #32
+         add $3, $3, #48
+         cmp $4, #0
+         csel $4, $4, x17, ne
+         csel $0, $0, $3, ne
+         cmp $1, #0
+         csel $1, $1, $4, ne
+         csel $0, $2, $0, ne
          2:
          rbit $4, $1
          clz $4, $4
@@ -345,7 +329,7 @@ module SIMD::ARM::NEON
          4:"
             : "=&r"(%offset), "=&r"(%bits), "=&r"(%front), "=&r"(%back), "=&r"(%limit)
             : "r"(%ptr), "r"(%last){% for value, k in values %}, "r"(%value{k}){% end %}
-            : {{clobbers.splat}}, "v16", "v17", "v18", "v19", "v20", "v21", {% unless near %} "x16", "x17", {% end %} "cc", "memory"
+            : {{clobbers.splat}}, "v16", "v17", "v18", "v19", "v20", "v21", "x16", "x17", "cc", "memory"
             : "volatile")
     {% if position %}
       LLVM.expect_i1(%bits == 0_u64, false) ? -1_i64 : %offset
