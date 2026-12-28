@@ -1,0 +1,135 @@
+diff --git i/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag w/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag
+index 023a524..2a32fc7 100644
+--- i/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag
+@@ -1,7 +1,7 @@
+     # reads: avx512, early_match, element_bytes, ilv_roles, instructions, isa, lane_roles,
+     #   noff_shifts, packed, prefix, reduce_minmax, shape, sources, store_lane_roles,
+     #   stride, sum_acc, terminal, vector_bytes
+-    # emits: clean_insns, increment, increment2, init, instructions, loop_guard,
++    # emits: clean_insns, half_block, increment, increment2, init, instructions, loop_guard,
+     #   neon_increment, overlap_tail, tail_body, tail_min, tail_mode, tail_needs_loop
+ 
+     # 5. Region control and the one ordered list of LLVM operands. No backend
+@@ -90,6 +90,9 @@
+     # then the offset of that vector. An interleaved or narrow source has more
+     # than one offset to move back and keeps the scalar tail.
+     {% overlap_tail = early_match && lane_roles.empty? && noff_shifts.empty? %}
++    # An SSE kernel of that kind also takes an input of half a vector or more:
++    # the first and the last 8 bytes, which may overlap, fill one vector.
++    {% half_block = overlap_tail && (isa == :sse2 || isa == :sse41) && element_bytes <= 4 %}
+     {% tail_body = "" %}
+     {% unless tail_mode %}
+       {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
+@@ -150,4 +153,4 @@
+       {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
+     {% end %}
+     {% clean_insns = instructions.join("\n").split("@DISP@").join("").split("@DISP1@").join("").split("@DISP2@").join("").split("@DISP3@").join("").split("@DISPK2@").join("").split("@DISPK4@").join("") %}
+-    {% loop_guard = tail_mode ? (overlap_tail ? "\ntestq @limit@, @limit@\njs 5f" : "\ncmpq @limit@, @offset@\njae 5f") : "" %}
++    {% loop_guard = tail_mode ? (overlap_tail ? "\ntestq @limit@, @limit@\njs 5f" : "\ncmpq @limit@, @offset@\njae 5f") : (half_block ? "\ntestq @limit@, @limit@\njs 5f" : "") %}
+diff --git i/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
+index 7d4a6f3..aa3331a 100644
+--- i/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
+@@ -1,6 +1,6 @@
+     # Emits the loop nests from the lowered instructions: NEON dot/i8mm variants, the main vector loop and its unrolled accumulators.
+     # reads: allocation, avx512, clean_insns, early_match, element_bytes, element_kind,
+-    #   increment, increment2, init, instructions, isa, loop_guard, match_mask, mixed_dot,
++    #   half_block, increment, increment2, init, instructions, isa, loop_guard, match_mask, mixed_dot,
+     #   mov_a, neon_dot_scratch, neon_increment, neon_lanes, neon_scalar, noff_shifts,
+     #   overlap_tail, owners, packed, prefix, prologue, pxor_op, reduce_minmax, reg_order,
+     #   signed_kind, sources, spare_limit, store_lane_roles, stored, stored_roles, stride,
+@@ -99,6 +99,25 @@
+         {% if avx512 %}
+           {% body += "\n9:\n" + (terminal == "first_match" ? "kmovq %k1, @bits@\nbsfq @bits@, @first@" + (element_bytes > 1 ? "\nshrq $$#{element_bytes == 8 ? 3 : (element_bytes == 4 ? 2 : 1)}, @offset@" : "") + "\naddq @offset@, @first@" : (match_any ? "movl $$1, @aggregate:k@" : "xorl @aggregate:k@, @aggregate:k@")) + "\njmp 8f" %}
+         {% end %}
++        {% if half_block %}
++          # @offset@ is 0 here and @limit@ is negative: the length less 16.
++          {% body += "\n5:" %}
++          {% half_lines = clean_insns.split("\n") %}
++          {% for line, i in half_lines %}
++            {% if line =~ /^movdqu \(@\w+@,@offset@\), %xmm\d+$/ %}
++              {% source = line.split(" ")[1].split(",")[0] %}
++              {% body += "\nmovq #{source.id}), #{line.split(", ")[1].id}\nmovhps 8#{source.id},@limit@), #{line.split(", ")[1].id}" %}
++            {% elsif i < half_lines.size - 1 %}
++              {% raise "SIMD kernel: a half block cannot read `#{line.id}`" if line.includes?("@offset@") %}
++              {% body += "\n" + line %}
++            {% end %}
++          {% end %}
++          {% if terminal == "first_match" %}
++            # Bits from 8 up belong to the last 8 bytes.
++            {% body += "\njz 8f\nbsfq @bits@, @first@\nleaq (@first@,@limit@), @bits@\ncmpq $$8, @first@\ncmovaeq @bits@, @first@" + (element_bytes > 1 ? "\nshrq $$#{element_bytes == 4 ? 2 : 1}, @first@" : "") %}
++          {% end %}
++          {% body += "\njmp 8f" %}
++        {% end %}
+         {% body += tail_body %}
+       {% end %}
+     {% elsif isa == :neon %}
+diff --git i/src/SIMD/compiler/kernel-compiler/90-method.crfrag w/src/SIMD/compiler/kernel-compiler/90-method.crfrag
+index 6e83c0e..c192df8 100644
+--- i/src/SIMD/compiler/kernel-compiler/90-method.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/90-method.crfrag
+@@ -1,5 +1,5 @@
+     # reads: avx512, body, bounds, clobbers, declared, early_match, element_bytes,
+-    #   element_kind, ilv_roles, isa, lane_bytes, lane_roles, lane_slots, lane_table_prefix,
++    #   element_kind, half_block, ilv_roles, isa, lane_bytes, lane_roles, lane_slots, lane_table_prefix,
+     #   mixed_dot, need_unsigned_sign, nodes, noff_shifts, operands, output_names,
+     #   overlap_tail, packed, ppar_slots, reduce_biased, reduce_minmax, role_storage,
+     #   scalar_type, selection_inputs, shape, shuf_consts, signed_kind, sources, sse41,
+@@ -135,7 +135,7 @@
+       {% end %}{% elsif ilv_roles.values.includes?(3) %}_simd_ioff3 = 0_u64{% end %}
+       {% if packed %}_simd_packed_offset = 0_u64{% end %}
+       {% if packed && element_kind == :u16 && isa == :avx2 && !avx512 %}_simd_packed_tmp = 0_u64{% end %}
+-      if _simd_limit > 0{% if tail_mode %} || _simd_tail != 0{% end %}
++      if {% if half_block %}_simd_n >= {{shape[:lanes] // 2}}{% else %}_simd_limit > 0{% end %}{% if tail_mode %} || _simd_tail != 0{% end %}
+         asm({{body}} : {% for operand, i in operands.select { |o| o[:role] == :output } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
+           : {% for operand, i in operands.select { |o| o[:role] == :input } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
+           : {% for clobber, i in clobbers %}{{",".id if i > 0}}{{clobber}}{% end %} : "volatile")
+diff --git i/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag w/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag
+index 8bc3bca..aac086f 100644
+--- i/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag
++++ w/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag
+@@ -4,7 +4,7 @@
+     # emits: avx2_vnni_call, avx2_vnni_name, avx512_always, avx512_bytes, avx512_ext_name,
+     #   avx512_invoke, avx512_name, avx512_popcnt, avx512_vnni_call, avx512_vnni_name, avx_call,
+     #   avx_name, byte_cut, bytes_per_element, call_args, extra_dests, float_early, int_avx512,
+-    #   lane_count, lanes_used, match_early, multi_dest, n_expr, neon_bf16_call,
++    #   half_match, lane_count, lanes_used, match_early, multi_dest, n_expr, neon_bf16_call,
+     #   neon_bf16_name, neon_call, neon_dotprod_call,
+     #   neon_dotprod_name, neon_i8mm_call, neon_i8mm_name, neon_name, packed_store, scalar_call,
+     #   scalar_name, sparse_avx2, sparse_lanes, sse2_scalar, sse41_call, sse41_name, sse_call, sse_invoke,
+@@ -332,6 +332,12 @@
+     {% sparse_match = stores == 0 && ["count_match", "first_match", "any_match", "all_match"].includes?(terminal) %}
+     {% sparse_avx2 = sparse_lanes && ((lane_count >= 8 && (stores > 0 || sparse_match)) || (lane_count == 4 && sparse_match)) %}
+     {% match_early = 0 if sparse_avx2 %}
++    # A match over plain sources of the element's own type runs the SSE kernel
++    # from half a vector on, which it tests as its first and last 8 bytes.
++    {% half_match = 0 %}
++    {% if flag?(:x86_64) && sparse_match && terminal != "count_match" && !float_family && !lanes_used && !sse2_scalar && lane_count >= 4 && param_types_norm.values.all? { |t| !t.starts_with?("Slice(") || t == "Slice(#{element_type_norm.id})" } %}
++      {% half_match = lane_count // 2 %}
++    {% end %}
+     {% int_reduction = int_avx512 && stores == 0 && ["sum_wrap", "sum_widen", "dot_widen", "min_reduce", "max_reduce"].includes?(terminal) %}
+     {% byte_cut = 0 %}
+     {% if int_reduction && lane_count == 16 %}
+diff --git i/src/SIMD/compiler/kernel-family/30-emit-dispatch.crfrag w/src/SIMD/compiler/kernel-family/30-emit-dispatch.crfrag
+index c23d10d..b016b85 100644
+--- i/src/SIMD/compiler/kernel-family/30-emit-dispatch.crfrag
++++ w/src/SIMD/compiler/kernel-family/30-emit-dispatch.crfrag
+@@ -3,7 +3,7 @@
+     # reads: avx2_vnni_call, avx2_vnni_name, avx512_always, avx512_bytes, avx512_ext_name,
+     #   avx512_invoke, avx512_name, avx512_popcnt, avx512_vnni_call, avx512_vnni_name, avx_call,
+     #   avx_name, byte_cut, byte_mixed, bytes_per_element, call_args, element_type,
+-    #   element_type_norm, extra_dests, float_early, float_family, int_avx512, lane_count,
++    #   element_type_norm, extra_dests, float_early, float_family, half_match, int_avx512, lane_count,
+     #   lane_counts, lanes_used, match_early, mixed, multi_dest, n_expr, neon_bf16_call,
+     #   neon_bf16_name, neon_call,
+     #   neon_dotprod_call, neon_dotprod_name, neon_i8mm_call, neon_i8mm_name, neon_name,
+@@ -228,6 +228,8 @@
+         # called out of line (see _simd_<family>_projection).
+         return _simd_{{name.id}}_projection({{call_args.id}}) if backend.auto?
+         _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
++      {% elsif half_match > 0 %}
++        _simd_selected = backend.auto? && {{n_expr.id}} >= {{half_match}} && {{n_expr.id}} < {{lane_count}} ? SIMD::Backend::SSE2 : SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+       {% else %}
+         _simd_selected = SIMD::CPU.resolve(backend, {{n_expr.id}}, {{lane_count}})
+       {% end %}
