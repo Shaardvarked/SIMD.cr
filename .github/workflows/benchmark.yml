@@ -25,13 +25,18 @@ jobs:
       matrix:
         # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
         include:
-          - {os: ubuntu-24.04, sample: 1}
-          - {os: ubuntu-24.04, sample: 2}
-          - {os: ubuntu-24.04, sample: 3}
-          - {os: ubuntu-24.04, sample: 4}
-          - {os: ubuntu-24.04, sample: 5}
-          - {os: ubuntu-24.04, sample: 6}
-          - {os: ubuntu-24.04, sample: 7}
+          - {os: ubuntu-latest, sample: 1}
+          - {os: ubuntu-latest, sample: 2}
+          - {os: ubuntu-latest, sample: 3}
+          - {os: ubuntu-latest, sample: 4}
+          - {os: ubuntu-latest, sample: 5}
+          - {os: ubuntu-latest, sample: 6}
+          - {os: ubuntu-latest, sample: 7}
+          - {os: ubuntu-latest, sample: 8}
+          - {os: ubuntu-latest, sample: 9}
+          - {os: ubuntu-latest, sample: 10}
+          - {os: ubuntu-latest, sample: 11}
+          - {os: ubuntu-latest, sample: 12}
           - {os: ubuntu-24.04-arm, sample: 1}
           - {os: ubuntu-24.04-arm, sample: 2}
           - {os: ubuntu-24.04-arm, sample: 3}
@@ -52,30 +57,33 @@ jobs:
           crystal eval 'require "./src/SIMD/core"; puts "CPU features: #{SIMD::CPU.features}"; puts "CPU comparison: #{SIMD::CPU.direct_comparison}"'
       - name: Assembler
         run: command -v clang || (sudo apt-get -qq update && sudo apt-get -qq install -y clang)
-      # Generated integer graphs that leave their loop at the first match, against the compiler before.
-      # match-quad shares one test between four vectors after the first four. match-mask also leaves the masks at one bit per element there.
       # Some of these machines have AVX-512, so this also checks its kernels.
-      - name: Versions
+      - name: Check
         run: |
-          check() { # version
-            cd "$RUNNER_TEMP/tree-$1"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
-            specs="spec/compiler-early-exit_spec.cr spec/compiler-mask-reduction_spec.cr spec/compiler-masked-tail_spec.cr spec/compiler-AVX-512-integer_spec.cr spec/compiler-int64_spec.cr spec/compiler-matrix-coverage_spec.cr"
-            crystal spec $specs | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
-            crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
-            crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
+          crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
+            spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
+            spec/explicit-tier_spec.cr
+      # `find_byte` that passes a 64-bit position to its caller, which makes the `Int32?` from it. LLVM knows
+      # the range there, so the next search waits for no sign extension and no `cmov`.
+      - name: Versions
+        if: ${{ !cancelled() }}
+        env:
+          VERSIONS: position
+        run: |
+          trees="now=. again=."
+          check() { # version tree
+            cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
+            crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/short-byte-scans_spec.cr spec/byte-set_spec.cr spec/x86-byte-hot_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
+            crystal spec --release spec/byte-scan-positions_spec.cr spec/string-byte-search_spec.cr | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
           }
-          for version in quad mask; do
-            git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
-            git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
-            (check $version) > "$RUNNER_TEMP/$version.txt" 2>&1 &
+          for version in $VERSIONS; do
+            tree="$RUNNER_TEMP/$version"
+            git worktree add -q --detach "$tree" HEAD
+            git -C "$tree" apply "$PWD/variants/$version.patch"
+            (check "$version" "$tree") > "$RUNNER_TEMP/$version.txt" 2>&1 &
+            trees+=" $version=$tree"
           done
-          crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/now"
           wait
-          cat "$RUNNER_TEMP/quad.txt" "$RUNNER_TEMP/mask.txt"
-          files() { ls "$RUNNER_TEMP/$1"-[0-9].txt | paste -sd,; }
-          for round in 1 2 3 4 5; do
-            for version in now quad mask; do
-              "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> /dev/null
-            done
-          done
-          python3 -I tools/compare-generated-matches.py "now=$(files now)" "quad=$(files quad)" "mask=$(files mask)"
+          for version in $VERSIONS; do cat "$RUNNER_TEMP/$version.txt"; done
+          export ONLY='^(find_byte|memchr new|set of 1,)'
+          tools/time-offsets.sh 14 "$trees" 0 16 32 48 | sed 's/^/OFF /'

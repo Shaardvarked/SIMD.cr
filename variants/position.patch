@@ -1,0 +1,201 @@
+diff --git c/src/SIMD.cr w/src/SIMD.cr
+index c1c0904..ae29ade 100644
+--- c/src/SIMD.cr
++++ w/src/SIMD.cr
+@@ -196,35 +196,67 @@ module SIMD
+   # NEON's `find_byte` reads 4 to 15 bytes as one vector.
+   private FIND_BYTE_MIN = {{ flag?(:aarch64) ? 1 : 16 }}
+ 
+-  def self.find_byte(input : Bytes, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32?
++  # :nodoc: The position as programs get it. LLVM knows its range from this, so using it
++  # as an index costs no sign extension, and `|| -1` costs nothing.
++  @[AlwaysInline]
++  def self.position_or_nil(position : Int64) : Int32?
++    LLVM.assume((position &+ 1).to_u64! <= 0x8000_0000_u64)
++    return nil if LLVM.expect_i1(position == -1, false)
++    position.to_i32!
++  end
++
++  # :nodoc:
++  @[AlwaysInline]
++  def self.position_or_minus(position : Int32?) : Int64
++    position ? position.to_i64 : -1_i64
++  end
++
++  {% if flag?(:x86_64) && !flag?(:win32) %}
++    @[AlwaysInline]
++    private def self.byte_to_64(input : Bytes, needle : UInt8) : Int32?
++      X86::AVX2.return_match_to_64(input, needle)
++    end
++  {% end %}
++
++  @[AlwaysInline]
++  def self.find_byte(input : Bytes, needle : UInt8) : Int32?
++    position_or_nil(byte_position(input, needle, Backend::Auto))
++  end
++
++  def self.find_byte(input : Bytes, needle : UInt8, *, backend : Backend) : Int32?
++    position_or_nil(byte_position(input, needle, backend))
++  end
++
++  # :nodoc:
++  def self.byte_position(input : Bytes, needle : UInt8, backend : Backend) : Int64
+     # `Auto`'s usual choices, tested first with one load each.
+     {% if flag?(:aarch64) %}
+-      return ARM::NEON.find_byte(input, needle) if backend.auto? && input.size >= FIND_BYTE_MIN && CPU.untraced_neon?
++      return ARM::NEON.byte_position(input, needle) if backend.auto? && input.size >= FIND_BYTE_MIN && CPU.untraced_neon?
+     {% elsif flag?(:x86_64) %}
+       if backend.auto? && input.size > 0
+         # The hint saves the usual path a taken branch around the other calls.
+         if LLVM.expect_i1(input.size <= CPU.direct_avx2_max, true)
+           # The AVX2 kernel would hand these over to SSE2.
+-          return X86::SSE2.find_byte(input, needle) if input.size < 32
++          return position_or_minus(X86::SSE2.find_byte(input, needle)) if input.size < 32
+           # On Windows an AVX search needs `SIMD::X86.finish_win64_avx`, which does not
+           # compile in a caller built without AVX, so all lengths go to the kernel.
+           {% if flag?(:win32) %}
+-            return X86::AVX2.find_byte(input, needle)
++            return position_or_minus(X86::AVX2.find_byte(input, needle))
+           {% else %}
+             if input.size <= 64
+-              X86::AVX2.return_match_to_64(input, needle)
++              return position_or_minus(byte_to_64(input, needle))
+             end
+-            return X86::AVX2.find_byte_over_64(input, needle)
++            return X86::AVX2.byte_position_over_64(input, needle)
+           {% end %}
+         end
+         if input.size > CPU.direct_avx512_over
+           # The hint gives the kernel the straight way. Without it 300 bytes took up to 13% longer.
+-          return X86::AVX512.find_byte(input, needle) if LLVM.expect_i1(input.size > 128, true)
+-          return X86::AVX512.two_block_find_byte(input, needle)
++          return X86::AVX512.byte_position(input, needle) if LLVM.expect_i1(input.size > 128, true)
++          return position_or_minus(X86::AVX512.two_block_find_byte(input, needle))
+         end
+       end
+     {% end %}
+-    dispatch_find_byte(input, needle, backend)
++    position_or_minus(dispatch_find_byte(input, needle, backend))
+   end
+ 
+   # Out of line, so that callers hold only the usual search. With this in it `find_byte`
+diff --git c/src/SIMD/backends/ARM/NEON.cr w/src/SIMD/backends/ARM/NEON.cr
+index 1599abb..c6b62db 100644
+--- c/src/SIMD/backends/ARM/NEON.cr
++++ w/src/SIMD/backends/ARM/NEON.cr
+@@ -198,7 +198,7 @@ module SIMD::ARM::NEON
+   # The layout follows from counting instructions: Apple's slower cores run
+   # these loops at about six per cycle whatever they are, so a search of 16 to
+   # 64 bytes costs what its bookkeeping costs (docs/WHY-IT-MATCHES-C.md).
+-  private macro first_match(input, setup, classify, values, clobbers, near = true)
++  private macro first_match(input, setup, classify, values, clobbers, near = true, position = false)
+     %ptr = {{input}}.to_unsafe
+     %last = ({{input}}.size - WIDTH).to_i64
+     %offset = 0_i64
+@@ -317,7 +317,11 @@ module SIMD::ARM::NEON
+             : "r"(%ptr), "r"(%last){% for value, k in values %}, "r"(%value{k}){% end %}
+             : {{clobbers.splat}}, "v16", "v17", "v18", "v19", "v20", "v21", "cc", "memory"
+             : "volatile")
+-    %bits == 0_u64 ? nil : found(%offset)
++    {% if position %}
++      LLVM.expect_i1(%bits == 0_u64, false) ? -1_i64 : %offset
++    {% else %}
++      %bits == 0_u64 ? nil : found(%offset)
++    {% end %}
+   end
+ 
+   # :nodoc: As `first_match`, for `input` of 4 to 15 bytes; expands to nothing
+@@ -362,11 +366,20 @@ module SIMD::ARM::NEON
+     offset.to_i32!
+   end
+ 
+-  def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+-    value = needle.to_u32
++  def self.byte_position(input : Bytes, needle : UInt8) : Int64
+     if input.size >= WIDTH
+-      return first_match(input, "dup v1.16b, ${7:w}", "cmeq @, @, v1.16b", [value], ["v1"], near: false)
++      value = needle.to_u32
++      return first_match(input, "dup v1.16b, ${7:w}", "cmeq @, @, v1.16b", [value], ["v1"], near: false, position: true)
+     end
++    SIMD.position_or_minus(short_find_byte(input, needle))
++  end
++
++  def self.find_byte(input : Bytes, needle : UInt8) : Int32?
++    SIMD.position_or_nil(byte_position(input, needle))
++  end
++
++  private def self.short_find_byte(input : Bytes, needle : UInt8) : Int32?
++    value = needle.to_u32
+     return_short_match(input, "dup v1.16b, ${3:w}", "cmeq v0.16b, v0.16b, v1.16b", [value], ["v1"])
+     ptr = input.to_unsafe
+     i = 0
+diff --git c/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index b174be2..ba5f177 100644
+--- c/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -345,8 +345,8 @@ module SIMD::X86::AVX512
+   end
+ 
+   @[TargetFeature("+avx512f,+avx512bw,+avx512dq,+avx512vl,+bmi2,-vzeroupper", cpu: "x86-64")]
+-  def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+-    return nil if input.empty?
++  def self.byte_position(input : Bytes, needle : UInt8) : Int64
++    return -1_i64 if input.empty?
+     base = input.to_unsafe
+     n = input.size.to_u64
+     offset = 0_u64
+@@ -513,8 +513,12 @@ module SIMD::X86::AVX512
+               "k1", "k2", "k3", "k4", "k5", "k6", "k7", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    return nil if LLVM.expect_i1(bits == 0_u64, false)
+-    offset.to_i32! &+ bits.trailing_zeros_count
++    return -1_i64 if LLVM.expect_i1(bits == 0_u64, false)
++    (offset &+ bits.trailing_zeros_count).to_i64!
++  end
++
++  def self.find_byte(input : Bytes, needle : UInt8) : Int32?
++    SIMD.position_or_nil(byte_position(input, needle))
+   end
+ 
+   # The first byte of `input` that is in the set with this 256-bit `bitmap`.
+diff --git c/src/SIMD/backends/x86/AVX2.cr w/src/SIMD/backends/x86/AVX2.cr
+index 9b5a064..bd6be99 100644
+--- c/src/SIMD/backends/x86/AVX2.cr
++++ w/src/SIMD/backends/x86/AVX2.cr
+@@ -56,7 +56,7 @@ module SIMD::X86::AVX2
+   # needs no overflow checks. Without the three, text takes 2 to 3% less time on Zen 3. The
+   # hint keeps the test for a match a branch, where LLVM would pick two `cmov`.
+   @[TargetFeature("+avx2,-vzeroupper", cpu: "x86-64")]
+-  def self.find_byte_over_64(input : Bytes, needle : UInt8) : Int32?
++  def self.byte_position_over_64(input : Bytes, needle : UInt8) : Int64
+     # 128 bytes per step (label 1): four compares or-ed into one mask to
+     # test, a match then located in the step (label 7). The 1 to 127 bytes
+     # left, or a whole input of 65 to 128 bytes, run with no loop. This takes
+@@ -231,8 +231,12 @@ module SIMD::X86::AVX2
+             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "r11", "cc", "memory"
+             : "volatile")
+     SIMD::X86.finish_win64_avx
+-    return nil if LLVM.expect_i1(bits == 0_u64, false)
+-    offset.to_i32! &+ bits.trailing_zeros_count
++    return -1_i64 if LLVM.expect_i1(bits == 0_u64, false)
++    (offset &+ bits.trailing_zeros_count).to_i64!
++  end
++
++  def self.find_byte_over_64(input : Bytes, needle : UInt8) : Int32?
++    SIMD.position_or_nil(byte_position_over_64(input, needle))
+   end
+ 
+   @[TargetFeature("+avx2", cpu: "x86-64")]
+diff --git c/src/SIMD/core.cr w/src/SIMD/core.cr
+index 7c1e535..5a70bd3 100644
+--- c/src/SIMD/core.cr
++++ w/src/SIMD/core.cr
+@@ -86,6 +86,7 @@ module SIMD
+   # as for a kernel's test for the lengths that run its wide version.
+   lib LLVM
+     fun expect_i1 = "llvm.expect.i1"(value : Bool, expected : Bool) : Bool
++    fun assume = "llvm.assume"(value : Bool) : Nil
+   end
+ end
+ 
