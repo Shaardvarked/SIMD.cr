@@ -522,6 +522,11 @@ Each cause belongs to some CPUs only, and so does each change:
   33 to 64 bytes on Ice Lake, 12% on Granite Rapids, 15% on Emerald Rapids at learned lengths and 4% on Zen 4, and 18% for rows of 64 bytes on
   Emerald Rapids. `first_mismatch` did not get the same loads. Equal inputs took 0.85 to 1.12 of the time, but inputs that differ
   1.05 to 1.19 everywhere but on Zen 5 (0.84), because the position is in one of four blocks. Three ways to find it were timed.
+- **AVX-512: `first_mismatch` did not get those loads on Zen 5 alone either.** Six versions were timed. With a test for Zen 5 first, 33 to 128
+  bytes took 0.67 to 0.85 of the time there. But equal inputs took 8 to 12% longer on Zen 4 and 3 to 9% on Zen 3. With a limit for each CPU
+  in place of the test that was there, the other CPUs make no more tests than before, and Zen 5 took 0.78 to 0.94. But rows of one length took up to 18% longer on
+  Zen 4 and 31% on Granite Rapids, where the caller's loop now holds both comparisons. With the one for Zen 5 in a
+  function, rows of 48 to 128 bytes took 21 to 31% longer on Zen 5 itself. Hints for the layout did not help.
 - **AVX-512: comparing only the blocks that are left was not kept.** Over 256 bytes the last step compares 256 bytes up to the end,
   even when 64 are left. Two versions compared one to four blocks of 64 instead, one with branches on what is left and one with a computed
   jump. Both bring rows of 320, 448 and 576 bytes on Zen 4 within 0.1 ns of the C or ahead, at 0.88 to 0.93 of the time. But equal inputs with
