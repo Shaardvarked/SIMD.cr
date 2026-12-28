@@ -216,6 +216,28 @@ at 1 KiB and 1 to 3% at 8 KiB. The other searches pay about the same number, 2 t
 which for a range is up to 38%. `find_byte` keeps the large steps, because small ones cost it up to 46% at
 256 bytes and saved 12% in text.
 
+### 9. Select the vector instead of branching to it
+
+`find_byte` was still 4 to 7% behind the C in new text on the M5 Pro, although it ran fewer instructions. Timing texts whose
+matches lie a set distance apart showed why: it lost about 6 cycles per match whether they were 30 bytes apart or 3,000. That
+rules out the steps between matches. After a step with a match, the kernel tested one vector after the other, and
+the CPU guessed one of those branches wrong in most searches. The C selects the position with `csel`. Now `find_byte` does too.
+Cycles per match, C / before / now:
+
+| Case | Fast cores | Slower cores |
+| --- | ---: | ---: |
+| New text, matches about 480 bytes apart | 89 / 94 / 85 | 97 / 101 / 92 |
+| Matches 1 to 64 bytes apart | 33 / 39 / 32 | 34 / 40 / 32 |
+| Matches 257 to 512 bytes apart | 83 / 90 / 80 | 91 / 95 / 87 |
+| Matches 2,049 to 4,096 bytes apart | 266 / 271 / 259 | 327 / 332 / 330 |
+| 8 KiB text, searched again and again | 40 / 35 / 38 | 57 / 46 / 54 |
+
+On Neoverse N2 new text takes 0.93 of the time, which is 5% ahead of the C and not 2% behind. Matches 1 to 64 bytes apart take 0.88.
+
+**It has a cost.** In a text that the CPU knows by heart, it guessed the position right and went on. Now it waits for it, which takes
+11 to 24% longer on the fast cores and 17% on the slower ones. On N2 it takes 10% longer, and there that is 12% behind the C. Searches without a match take the same time. Searches for two or more
+values gain nothing from the selection, as small steps already leave them one such branch.
+
 ## What did not help
 
 - **Nibble tables alone.** They replace the 32-byte bitmap with two 16-byte tables and look
@@ -229,7 +251,8 @@ which for a range is up to 38%. `find_byte` keeps the large steps, because small
   be mispredicted, and took 48 cycles per match in the 8 KiB text against 39. With branches the CPU
   guesses the position and goes on. Without them it has to wait for it. In text it has not seen
   before, sets took 2 to 5% fewer cycles that way, and [small steps](#8-small-steps-before-large-ones)
-  save far more.
+  save far more. `find_byte` has no small steps, and there [it does help](#9-select-the-vector-instead-of-branching-to-it).
+- **One mask for all 64 bytes** in `find_byte`, made with `and` and three `addp`. It took 1 to 13% more cycles than the selection in new text.
 
 ## Where SIMD.cr is still slower
 
@@ -490,6 +513,8 @@ Each cause belongs to some CPUs only, and so does each change:
   and both together 30%, and on Zen 4 and Granite Rapids 19%. With AVX2 it is four blocks, which saves 13% on
   Zen 3. **The cost** is a search of 1 KiB that finds nothing. It takes 15 to 27% longer with AVX-512, where it
   stays 12 to 25% ahead of the C, and 3 to 4% with AVX2. Eight blocks with AVX2 saved 3% more in text and cost 10%.
+- **AVX-512: `find_byte` takes two blocks per step after the first eight,** and four only after 4 KiB. That closed
+  [what was left of the gap in new text](#where-the-time-goes-in-text).
 - **Sets on Zen 3 do not need small steps.** Three ways to test one 32-byte vector at a time took 0.80 to 1.01 of the
   time for sets of 4 and 26 in new text, and 1.11 to 1.13 for a set of 6. The kernel is 3 to 13% ahead
   of the C there as it is, so none of them was kept.
@@ -661,12 +686,34 @@ reads the next position from a list, so it need not wait. In ns per match, in th
   first, LLVM 22 on the servers copied the search into the loop, followed each way out of it apart and forgot the range. The whole gain
   was lost, while LLVM 23 on the Mac kept it.
 - **On Zen 3 the rest is work,** not the wait: 17% without the wait, in the text that repeats.
-- **In text that the CPU has not seen before** a match takes 0.97 to 0.99 of the time. `find_byte` is still 11% behind the C there on Zen 5 and 6% on
-  Zen 4, for a reason not found yet.
+- **In text that the CPU has not seen before** a match takes 0.97 to 0.99 of the time.
 - **What did not help.** The first block before any test of the length took 0.98 to 1.00 of the time in text, and up to 1.26 at 129 to 511
   bytes without a match. One test of the length for inputs from 512 bytes took as long in text and up to 1.09 there. In the wide step, a choice between
   whole positions, with no additions in between, took 0.98 on Zen 4 and Zen 5 and 1.01 on Granite Rapids, and new text took as long as
   before. `kortest` in the first eight blocks, so that only a match moves its mask, took 1.01 to 1.07.
+
+**In new text the step size was the cause.** `find_byte` stayed 8 to 10% behind the C on Zen 5 and 4 to 5% on Zen 4. Texts whose matches lie a set distance
+apart showed where. Up to 1 KiB apart it was level or ahead, and beyond that up to 13% behind. That is where it took four blocks per step. The CPU
+has to load and combine all four before it knows that there is a match, and then test each again for the position. With two
+blocks per step, compared straight into two masks, the position comes from the masks that ended the loop. In ns per match or search, C / before / now:
+
+| Case | Zen 5 | Zen 4 | Emerald Rapids | Granite Rapids |
+| --- | ---: | ---: | ---: | ---: |
+| New text, matches about 480 bytes apart | 15.8 / 17.2 / 15.4 | 22.2 / 23.1 / 21.1 | 25.8 / 23.9 / 22.0 | 20.5 / 18.7 / 16.6 |
+| Matches 1,025 to 2,048 bytes apart | 25.0 / 27.6 / 23.6 | 35.2 / 35.8 / 33.8 | 39.8 / 35.6 / 33.1 | 30.9 / 26.7 / 24.0 |
+| Matches 2,049 to 4,096 bytes apart | 34.5 / 37.7 / 32.8 | 56.0 / 54.2 / 46.3 | 62.3 / 51.5 / 45.0 | 45.5 / 38.9 / 32.9 |
+| 8 KiB text, searched again and again | 6.2 / 6.0 / 5.6 | 9.5 / 9.9 / 9.3 | 11.2 / 11.2 / 10.6 | 8.6 / 8.7 / 8.2 |
+| 2 KiB without a match | 11.2 / 8.1 / 8.9 | 26.8 / 14.8 / 18.7 | 23.0 / 15.1 / 16.1 | 16.6 / 12.5 / 12.0 |
+| 8 KiB without a match | 42.0 / 20.5 / 26.1 | 102.2 / 47.5 / 52.8 | 73.3 / 51.9 / 47.0 | 70.4 / 45.0 / 38.0 |
+| 32 KiB without a match | 174 / 74 / 80 | 419 / 190 / 198 | 290 / 200 / 196 | 224 / 160 / 159 |
+
+**The cost** is on AMD's CPUs, for searches that find nothing. 1 to 2 KiB take up to 26% longer on Zen 4 and 10% on Zen 5. Inputs of 8 KiB and more go back to four
+blocks per step after 4 KiB. Without that, 32 KiB took 1.75 times as long on Zen 5. With it 8 KiB take 27% longer there and 32 KiB 8%. From 64 KiB, where the data
+no longer comes from the first cache, there is no difference. All of these stay ahead of the C, and Intel's CPUs take 0.84 to 1.08 of the time.
+
+Four other versions were timed. The C's own loop, one block per step, took 0.88 in new text on Zen 4, but 1.05 to 1.19 on Intel's CPUs and up to 1.89 without
+a match. Sixteen blocks one by one took 0.93 to 0.98. One test for two blocks took 0.96 to 0.99, as the position then needs two more. Two blocks per
+step up to 2 KiB and then four did as well in new text, but was 5 to 8% behind the C on Zen 5 where matches lie 2 to 4 KiB apart.
 
 ## Lessons for the next kernel
 

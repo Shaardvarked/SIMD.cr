@@ -100,6 +100,29 @@ describe "SIMD byte scans" do
     end
   end
 
+  # From 8 KiB the AVX-512 kernel takes larger steps after the first 4 KiB. The sizes leave
+  # different numbers of bytes after them.
+  it "find one byte at every position of 8 KiB and more, alone and before others" do
+    storage = Bytes.new(8600)
+    ([SIMD::Backend::Auto] + explicit_backends).reject(&.scalar?).each do |backend|
+      ([8191] + (8192..8460).step(19).to_a).each do |size|
+        input = storage[32 + size * 5 % 64, size]
+        {0x67_u8, 0x22_u8}.each do |after|
+          # The bytes outside match, so a read past either end would answer.
+          storage.fill(0x22_u8)
+          input.fill(0x67_u8)
+          SIMD.find_byte(input, 0x22_u8, backend: backend).should be_nil
+          (size - 1).downto(0) do |position|
+            input[position] = 0x22_u8
+            got = SIMD.find_byte(input, 0x22_u8, backend: backend)
+            fail "size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == position
+            input[position] = after
+          end
+        end
+      end
+    end
+  end
+
   # Over 256 bytes `Auto` compares with both members of a set of two if the CPU has AVX-512, as
   # `find_any2` does. These lengths leave every number of bytes after the loop, which follows
   # four single blocks from 512 bytes, and the start moves in its line.

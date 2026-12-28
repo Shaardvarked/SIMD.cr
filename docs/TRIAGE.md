@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- CI passed on `5b1529d`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
+- CI passed on `e76dd66`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
   [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
   Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
@@ -20,9 +20,9 @@
 
 ## Next
 
-1. Find out why `find_byte` in new text is 11% behind the C on Zen 5 and 6% on Zen 4. The wait for the last result is gone.
-   In the 8 KiB text that repeats it is level with the C, but 4% behind on Zen 3 and Zen 4.
-   [Where the time goes and what was tried](WHY-IT-MATCHES-C.md#where-the-time-goes-in-text)
+1. Try two blocks per step in the AVX-512 searches for sets and in `find_any2`, with the position from the masks that ended the loop. They take
+   four and then branch to the block with the match. In `find_byte` the change took 7 to 11% off a match in new text. On Intel's CPUs
+   `find_any2` and sets of two are only level with the C there. [What it did for `find_byte`](WHY-IT-MATCHES-C.md#where-the-time-goes-in-text)
 2. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
    the 512-bit units on Intel too. They cost some Granite Rapids machines 2 ns. Zen 5 has such loads.
 3. Speed up generated `any_match` and `all_match` graphs on short x86-64 inputs without a match. Since they stop at the match, 5 `Int32` elements
