@@ -53,7 +53,7 @@ jobs:
       - name: Assembler
         run: command -v clang || (sudo apt-get -qq update && sudo apt-get -qq install -y clang)
       # Generated integer graphs that leave their loop at the first match, against the compiler before.
-      # match-quad shares one test between four vectors after the first four. match-nest also tests once per 16 elements in scalar loops.
+      # match-quad shares one test between four vectors after the first four. match-mask also leaves the masks at one bit per element there.
       # Some of these machines have AVX-512, so this also checks its kernels.
       - name: Versions
         run: |
