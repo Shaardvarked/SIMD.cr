@@ -1,0 +1,83 @@
+diff --git i/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
+index b25850f..68bb9ce 100644
+--- i/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
+@@ -25,6 +25,11 @@
+       {% end %}
+       {% if match_quad && trace %}{% allocation << "match loop four blocks per test" %}{% end %}
+       {% match_any = terminal != "all_match" %}
++      {% mask_width = element_bytes == 8 ? "b" : (element_bytes == 4 ? "w" : (element_bytes == 2 ? "d" : "q")) %}
++      {% mask_lane = element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b")) %}
++      # Where a match goes: 7: works out the index from one bit per byte, and
++      # 9: from one per element.
++      {% hit = avx512 ? "9f" : "7f" %}
+       {% quad = "" %}
+       {% if match_quad && isa == :neon %}
+         {% owners[match_acc] = -2 %}{% used << match_acc %}
+@@ -38,15 +43,13 @@
+         {% quad += "\nadd @offset@, @offset@, ##{4 * stride}\nadd @step3@, @offset@, ##{3 * stride}\ncmp @step3@, @limit@\nb.ls 2b\ncmp @offset@, @limit@" %}
+       {% elsif match_quad %}
+         {% spare_gpr = terminal == "first_match" ? "bits" : "aggregate" %}
+-        {% quad_fits = "\nleaq #{3 * stride}(@offset@), @#{spare_gpr.id}@\ncmpq @limit@, @#{spare_gpr.id}@" %}
+-        {% quad = "\ntestq $$#{4 * stride - 1}, @offset@\njnz 1b" + quad_fits + "\nja 1b\n2:" %}
+         {% unless avx512 %}{% owners[match_acc] = -2 %}{% used << match_acc %}{% end %}
+         {% acc = "#{prefix.id}#{match_acc}" %}{% mask = match_mask.split(",")[0] %}
+         {% for k in 0..3 %}
+           {% quad += "\n" + match_block.split("@DISP@").join(k == 0 ? "" : "#{k * stride}") %}
+           {% if avx512 %}
+             # One bit per element is enough here, and free after a comparison.
+-            {% quad += "\nvpmov#{(element_bytes == 8 ? "q" : (element_bytes == 4 ? "d" : (element_bytes == 2 ? "w" : "b"))).id}2m #{match_mask.id}\n" %}
++            {% quad += "\nvpmov#{mask_lane.id}2m #{match_mask.id}\n" %}
+             {% quad += k == 0 ? "kmovq %k1, %k2" : (match_any ? (k == 3 ? "kortestq %k1, %k2" : "korq %k1, %k2, %k2") : "kandq %k1, %k2, %k2") %}
+           {% elsif isa == :avx2 %}
+             {% quad += k == 0 ? "\nvmovdqa #{mask.id}, #{acc.id}" : "\n#{(match_any ? "vpor" : "vpand").id} #{mask.id}, #{acc.id}, #{acc.id}" %}
+@@ -54,19 +57,43 @@
+             {% quad += k == 0 ? "\nmovdqa #{mask.id}, #{acc.id}" : "\n#{(match_any ? "por" : "pand").id} #{mask.id}, #{acc.id}" %}
+           {% end %}
+         {% end %}
++        # any_match and all_match know their answer when the four have it.
++        {% quad_hit = terminal == "first_match" ? "1b" : hit %}
+         {% if avx512 %}
+-          {% quad += match_any ? "\njnz 1b" : "\nkortest#{(element_bytes == 8 ? "b" : (element_bytes == 4 ? "w" : (element_bytes == 2 ? "d" : "q"))).id} %k2, %k2\njnc 1b" %}
++          {% quad += match_any ? "\njnz #{quad_hit.id}" : "\nkortest#{mask_width.id} %k2, %k2\njnc #{quad_hit.id}" %}
+         {% else %}
+-          {% quad += "\n#{(isa == :avx2 ? "vpmovmskb" : "pmovmskb").id} #{acc.id}, @#{spare_gpr.id}:k@\n" + (match_any ? "testl @#{spare_gpr.id}:k@, @#{spare_gpr.id}:k@\njnz 1b" : "cmpl $$#{isa == :avx2 ? -1 : 65535}, @aggregate:k@\njne 1b") %}
++          {% quad += "\n#{(isa == :avx2 ? "vpmovmskb" : "pmovmskb").id} #{acc.id}, @#{spare_gpr.id}:k@\n" + (match_any ? "testl @#{spare_gpr.id}:k@, @#{spare_gpr.id}:k@\njnz #{quad_hit.id}" : "cmpl $$#{isa == :avx2 ? -1 : 65535}, @aggregate:k@\njne #{quad_hit.id}") %}
+         {% end %}
+-        {% quad += "\naddq $$#{4 * stride}, @offset@" + quad_fits + "\njbe 2b\ncmpq @limit@, @offset@" %}
+       {% end %}
+       {% if isa == :neon %}
+         {% body = prologue.join("\n") + "\n" + init + "\n1:\n" + clean_insns + "\nadd @offset@, @offset@, ##{stride}\ncmp @offset@, @limit@" + (match_quad ? "\nb.hi 3f" : "") + quad + "\nb.ls 1b\n3:\nsub @offset@, @offset@, @limit@\ncmp @offset@, ##{stride}\nb.eq 8f\nmov @offset@, @limit@\nb 1b" %}
+       {% else %}
+-        # The four-block loop leaves an offset in @aggregate@.
+-        {% no_match = match_quad && terminal != "first_match" ? (match_any ? "\nmovl $$0, @aggregate:k@" : (vector_bytes == 64 ? "\nmovq $$-1, @aggregate@" : (vector_bytes == 32 ? "\nmovl $$-1, @aggregate:k@" : "\nmovl $$65535, @aggregate:k@"))) : "" %}
+-        {% body = prologue.join("\n") + "\n" + init + loop_guard + "\n1:\n" + clean_insns + "\naddq $$#{stride}, @offset@\ncmpq @limit@, @offset@" + (match_quad ? "\nja 3f" : "") + quad + "\njbe 1b\n3:\nsubq @limit@, @offset@\ncmpq $$#{stride}, @offset@" + no_match + "\nje 8f\nmovq @limit@, @offset@\njmp 1b" + tail_body %}
++        {% one = clean_insns %}
++        {% if avx512 %}
++          # One bit per element says whether there is a match. Only the masked
++          # tail needs one per byte.
++          {% one = clean_insns.split("\n# test\n")[0] + "\nvpmov#{mask_lane.id}2m #{match_mask.id}\nkortest#{mask_width.id} %k1, %k1\n#{(match_any ? "jnz" : "jnc").id} 9f" %}
++        {% end %}
++        {% no_match = (match_quad || avx512) && terminal != "first_match" ? (match_any ? "\nmovl $$0, @aggregate:k@" : (vector_bytes == 64 ? "\nmovq $$-1, @aggregate@" : (vector_bytes == 32 ? "\nmovl $$-1, @aggregate:k@" : "\nmovl $$65535, @aggregate:k@"))) : "" %}
++        {% body = prologue.join("\n") + "\n" + init + loop_guard %}
++        {% if match_quad %}
++          # A jump that is taken costs more than a vector here, so up to seven
++          # vectors run straight through: 1: is all but the last, which 3: tests
++          # after the loop. From eight on 4: tests four one by one, then 2:
++          # four at a time, and 1: and 3: finish.
++          {% step = "\naddq $$#{stride}, @offset@" %}
++          {% body += "\ncmpq $$#{7 * stride}, @limit@\njge 4f\n1:\n" + one + step + "\ncmpq @limit@, @offset@\njl 1b\n3:\nmovq @limit@, @offset@\n" + one + "\n10:" + no_match + "\njmp 8f" %}
++          {% body += "\n4:\n" + one + step + "\ncmpq $$#{4 * stride}, @offset@\njne 4b\n2:" + quad %}
++          {% body += "\naddq $$#{4 * stride}, @offset@\nleaq #{3 * stride}(@offset@), @#{spare_gpr.id}@\ncmpq @limit@, @#{spare_gpr.id}@\njle 2b" %}
++          # Nothing is left when the last four ended with the input.
++          {% body += "\ncmpq @limit@, @offset@\njl 1b\nsubq $$#{stride}, @offset@\njmp 10b" %}
++        {% else %}
++          {% body += "\n1:\n" + one + "\naddq $$#{stride}, @offset@\ncmpq @limit@, @offset@\njbe 1b\nsubq @limit@, @offset@\ncmpq $$#{stride}, @offset@\nje 10f\nmovq @limit@, @offset@\njmp 1b\n10:" + no_match + "\njmp 8f" %}
++        {% end %}
++        {% if avx512 %}
++          {% body += "\n9:\n" + (terminal == "first_match" ? "kmovq %k1, @bits@\nbsfq @bits@, @first@" + (element_bytes > 1 ? "\nshrq $$#{element_bytes == 8 ? 3 : (element_bytes == 4 ? 2 : 1)}, @offset@" : "") + "\naddq @offset@, @first@" : (match_any ? "movl $$1, @aggregate:k@" : "xorl @aggregate:k@, @aggregate:k@")) + "\njmp 8f" %}
++        {% end %}
++        {% body += tail_body %}
+       {% end %}
+     {% elsif isa == :neon %}
+       {% neon_dot_ext = terminal == "dot_widen" && ((dotprod && !mixed_dot && (element_kind == :u8 || element_kind == :i8)) || (i8mm && mixed_dot)) %}
