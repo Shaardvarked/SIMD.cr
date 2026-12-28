@@ -116,10 +116,10 @@ index 13eae26..24911b6 100644
      previous_def
    end
 diff --git c/src/SIMD.cr w/src/SIMD.cr
-index c1c0904..51b350e 100644
+index c1c0904..20095cc 100644
 --- c/src/SIMD.cr
 +++ w/src/SIMD.cr
-@@ -196,74 +196,84 @@ module SIMD
+@@ -196,74 +196,86 @@ module SIMD
    # NEON's `find_byte` reads 4 to 15 bytes as one vector.
    private FIND_BYTE_MIN = {{ flag?(:aarch64) ? 1 : 16 }}
  
@@ -134,6 +134,8 @@ index c1c0904..51b350e 100644
 +  end
 +
 +  # :nodoc: The search of `find_byte`, which returns a position as `position_or_nil` takes it.
++  # LLVM otherwise calls it in a program with several searches.
++  @[AlwaysInline]
 +  def self.byte_position(input : Bytes, needle : UInt8, backend : Backend) : Int64
      # `Auto`'s usual choices, tested first with one load each.
      {% if flag?(:aarch64) %}
@@ -221,7 +223,7 @@ index c1c0904..51b350e 100644
        {% else %}
          raise ArgumentError.new("NEON is not available on this architecture")
        {% end %}
-@@ -276,7 +286,7 @@ module SIMD
+@@ -276,7 +288,7 @@ module SIMD
    # (`String#to_slice`). Returns a 0-based byte offset (not a Unicode codepoint
    # index), or `nil` if not found.
    def self.find_byte(input : String, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32?
@@ -428,6 +430,36 @@ index b354f70..761a963 100644
  
      # One 16-byte block per step (label 1) up to the block ending at the input's
      # end, which is taken last (label 3), so no scalar tail runs. A candidate
+diff --git c/src/SIMD/backends/ARM/SVE/byte-search.cr w/src/SIMD/backends/ARM/SVE/byte-search.cr
+index 356660a..2aba2ed 100644
+--- c/src/SIMD/backends/ARM/SVE/byte-search.cr
++++ w/src/SIMD/backends/ARM/SVE/byte-search.cr
+@@ -66,7 +66,7 @@ module SIMD::ARM::SVE
+   end
+ 
+   # `needles` (1 to 16 bytes, read up to `count`) as the two words
+-  # `find_any_match` takes: bytes 0-7 and 8-15 of the table, the last needle
++  # `any_match_position` takes: bytes 0-7 and 8-15 of the table, the last needle
+   # repeated past `count`.
+   def self.needle_words(needles : Pointer(UInt8), count : Int32) : {UInt64, UInt64}
+     last = count - 1
+@@ -82,7 +82,7 @@ module SIMD::ARM::SVE
+   # The earliest byte of `input` equal to any byte of the 16-byte needle
+   # table whose bytes 0-7 are `lo` and 8-15 are `hi`.
+   @[TargetFeature("+sve2")]
+-  def self.find_any_match(input : Bytes, lo : UInt64, hi : UInt64) : Int32?
++  def self.any_match_position(input : Bytes, lo : UInt64, hi : UInt64) : Int64
+     ptr = input.to_unsafe
+     n = input.size.to_i64
+     res = 0_i64
+@@ -166,6 +166,6 @@ module SIMD::ARM::SVE
+             : "r"(ptr), "r"(n), "r"(lo), "r"(hi)
+             : "z0", "z1", "z2", "z3", "z4", "p0", "p1", "p2", "cc", "memory"
+             : "volatile")
+-    res >= 0 ? res.to_i32 : nil
++    res
+   end
+ end
 diff --git c/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
 index b174be2..921ad35 100644
 --- c/src/SIMD/backends/x86/AVX-512/byte-search.cr
@@ -1000,6 +1032,36 @@ index caade40..8fd0ff9 100644
      # against the bitmap and the scan resumes after its block when none passes.
      # The block ending at the input's end may be scanned again from a candidate
      # block before it; its candidates there already failed and fail again.
+diff --git c/src/SIMD/byte/set.cr w/src/SIMD/byte/set.cr
+index 952f879..cf4b106 100644
+--- c/src/SIMD/byte/set.cr
++++ w/src/SIMD/byte/set.cr
+@@ -43,8 +43,9 @@ module SIMD
+     # :nodoc: `Auto` calls the AVX-512 search for an input longer than this.
+     getter avx512_over = Int32::MAX
+ 
+-    # :nodoc: On x86-64 `Auto` searches an input longer than this for one byte, the only member.
+-    getter find_byte_over = Int32::MAX
++    # :nodoc: On x86-64 `Auto` compares an input longer than this with the only member, or with
++    # both members of a set of two unless `compare_two_over` says when.
++    getter compare_over = Int32::MAX
+ 
+     # :nodoc: With AVX-512 `Auto` compares an input longer than this with both members of a set of
+     # two. From 257 to 1,023 bytes that takes 0.65 to 0.90 of the table's time when the length is
+@@ -64,8 +65,11 @@ module SIMD
+         @avx512_short_max = 128
+         @avx512_over = 128 if @size > 1
+       end
+-      @find_byte_over = CPU.avx512_sets? ? 128 : 256 if @size == 1
+-      @compare_two_over = 256 if @size == 2 && CPU.avx512_sets?
++      case {@size, CPU.avx512_sets?}
++      when {1, true}              then @compare_over = 128
++      when {1, false}, {2, false} then @compare_over = 256
++      when {2, true}              then @compare_two_over = 256
++      end
+       if Byte::Set.build_exact_nibbles(bitmap_ptr, lo_ptr, hi_ptr)
+         @exact = true
+         @exact_limit = longest_table_search
 diff --git c/src/SIMD/core.cr w/src/SIMD/core.cr
 index 7c1e535..083d0ef 100644
 --- c/src/SIMD/core.cr
@@ -1039,10 +1101,10 @@ index 7c1e535..083d0ef 100644
  end
  
 diff --git c/src/SIMD/operations/byte-search.cr w/src/SIMD/operations/byte-search.cr
-index aa8e7bc..2b412f6 100644
+index aa8e7bc..d702ec7 100644
 --- c/src/SIMD/operations/byte-search.cr
 +++ w/src/SIMD/operations/byte-search.cr
-@@ -14,24 +14,34 @@ module SIMD
+@@ -14,83 +14,93 @@ module SIMD
    private SVE2_MANY_LOW  =  4
  
    # Finds the earliest byte equal to either needle, including duplicate needles.
@@ -1057,9 +1119,13 @@ index aa8e7bc..2b412f6 100644
 +  end
 +
 +  # :nodoc: The search of `find_any2`, which returns a position as `position_or_nil` takes it.
++  # It holds `Auto`'s usual searches. LLVM otherwise makes it a function as soon as a program
++  # has two calls, and that took up to 20% longer under 65 bytes on Zen 3.
++  @[AlwaysInline]
 +  def self.any2_position(input : Bytes, first : UInt8, second : UInt8, backend : Backend) : Int64
      {% if flag?(:x86_64) %}
-       # `Auto`'s usual searches, in the order of `find_byte`.
+-      # `Auto`'s usual searches, in the order of `find_byte`.
++      # In the order of `find_byte`.
        if backend.auto? && input.size > 0
          if LLVM.expect_i1(input.size <= CPU.direct_avx2_max, true)
 -          return X86::AVX512.half_block_find_any2(input, first, second) if CPU.direct_comparison > 1
@@ -1081,37 +1147,41 @@ index aa8e7bc..2b412f6 100644
          end
        end
 -      return dispatch_find_any2(input, first, second, backend)
-+      return dispatch_any2_position(input, first, second, backend)
++    {% elsif flag?(:aarch64) %}
++      if backend.auto? && CPU.untraced_neon?
++        if CPU.sve2? && (input.size >= 16 ? input.size >= SVE2_ANY2_HIGH : input.size >= SVE2_FEW_LOW)
++          word = first.to_u64 | second.to_u64 &* 0x0101_0101_0101_0100_u64
++          return ARM::SVE.any_match_position(input, word, word)
++        end
++        return ARM::NEON.any2_position(input, first, second)
++      end
      {% end %}
-     trace_resolve_sve2("SIMD.find_any2", input.size, backend, 16, SVE2_FEW_LOW, SVE2_ANY2_HIGH) if CPU.trace?
-     selected = CPU.resolve(backend, input.size, 16)
-@@ -40,20 +50,20 @@ module SIMD
-       {% if flag?(:aarch64) %}
-         if sve2_over_neon?(backend, input.size, SVE2_ANY2_HIGH)
-           word = first.to_u64 | second.to_u64 &* 0x0101_0101_0101_0100_u64
+-    trace_resolve_sve2("SIMD.find_any2", input.size, backend, 16, SVE2_FEW_LOW, SVE2_ANY2_HIGH) if CPU.trace?
+-    selected = CPU.resolve(backend, input.size, 16)
+-    case selected
+-    when .neon?
+-      {% if flag?(:aarch64) %}
+-        if sve2_over_neon?(backend, input.size, SVE2_ANY2_HIGH)
+-          word = first.to_u64 | second.to_u64 &* 0x0101_0101_0101_0100_u64
 -          return ARM::SVE.find_any_match(input, word, word)
-+          return position_or_minus(ARM::SVE.find_any_match(input, word, word))
-         end
+-        end
 -        ARM::NEON.find_any2(input, first, second)
-+        ARM::NEON.any2_position(input, first, second)
-       {% else %}
+-      {% else %}
 -        Scalar.find_any2(input, first, second)
-+        position_or_minus(Scalar.find_any2(input, first, second))
-       {% end %}
-     else
-       {% if flag?(:aarch64) %}
-         if sve2_over_scalar?(backend, input.size, SVE2_FEW_LOW)
-           word = first.to_u64 | second.to_u64 &* 0x0101_0101_0101_0100_u64
+-      {% end %}
+-    else
+-      {% if flag?(:aarch64) %}
+-        if sve2_over_scalar?(backend, input.size, SVE2_FEW_LOW)
+-          word = first.to_u64 | second.to_u64 &* 0x0101_0101_0101_0100_u64
 -          return ARM::SVE.find_any_match(input, word, word)
-+          return position_or_minus(ARM::SVE.find_any_match(input, word, word))
-         end
-       {% end %}
+-        end
+-      {% end %}
 -      Scalar.find_any2(input, first, second)
-+      position_or_minus(Scalar.find_any2(input, first, second))
-     end
+-    end
++    dispatch_any2_position(input, first, second, backend)
    end
  
-@@ -61,33 +71,33 @@ module SIMD
+   # Finds the earliest byte equal to `first` or `second` in `input`'s raw UTF-8
    # bytes (`String#to_slice`). Returns a 0-based byte offset (not a Unicode
    # codepoint index), or `nil` if not found.
    def self.find_any2(input : String, first : UInt8, second : UInt8, *, backend : Backend = Backend::Auto) : Int32?
@@ -1119,12 +1189,16 @@ index aa8e7bc..2b412f6 100644
 +    position_or_nil(any2_position(input.to_slice, first, second, backend))
    end
  
-   {% if flag?(:x86_64) %}
-     # :nodoc: The searches above while tracing, and every other case. It is out of line, so that
-     # callers hold only the usual searches.
-     @[NoInline]
+-  {% if flag?(:x86_64) %}
+-    # :nodoc: The searches above while tracing, and every other case. It is out of line, so that
+-    # callers hold only the usual searches.
+-    @[NoInline]
 -    private def self.dispatch_find_any2(input : Bytes, first : UInt8, second : UInt8, backend : Backend) : Int32?
-+    private def self.dispatch_any2_position(input : Bytes, first : UInt8, second : UInt8, backend : Backend) : Int64
++  # :nodoc: The searches above while tracing, and every other case. It is out of line, so that
++  # callers hold only the usual searches.
++  @[NoInline]
++  private def self.dispatch_any2_position(input : Bytes, first : UInt8, second : UInt8, backend : Backend) : Int64
++    {% if flag?(:x86_64) %}
        if backend.auto? && input.size > 0
          if CPU.avx512_scans?
            CPU.trace_dispatch("SIMD.find_any2", input.size, backend, "avx512") if CPU.trace?
@@ -1154,9 +1228,61 @@ index aa8e7bc..2b412f6 100644
 +      when .sse2? then X86::SSE2.any2_position(input, first, second)
 +      else             position_or_minus(Scalar.find_any2(input, first, second))
        end
-     end
-   {% end %}
-@@ -617,15 +627,25 @@ module SIMD
+-    end
+-  {% end %}
++    {% else %}
++      trace_resolve_sve2("SIMD.find_any2", input.size, backend, 16, SVE2_FEW_LOW, SVE2_ANY2_HIGH) if CPU.trace?
++      selected = CPU.resolve(backend, input.size, 16)
++      {% if flag?(:aarch64) %}
++        if sve2_rung?(selected, backend, input.size, SVE2_FEW_LOW, SVE2_ANY2_HIGH)
++          word = first.to_u64 | second.to_u64 &* 0x0101_0101_0101_0100_u64
++          return ARM::SVE.any_match_position(input, word, word)
++        end
++        return ARM::NEON.any2_position(input, first, second) if selected.neon?
++      {% end %}
++      position_or_minus(Scalar.find_any2(input, first, second))
++    {% end %}
++  end
+ 
+   # Finds the earliest byte equal to any of three needles.
+   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8, *, backend : Backend = Backend::Auto) : Int32?
+@@ -113,7 +123,7 @@ module SIMD
+       {% if flag?(:aarch64) %}
+         if sve2_over_neon?(backend, input.size, SVE2_ANY3_HIGH)
+           word = first.to_u64 | second.to_u64 << 8 | third.to_u64 &* 0x0101_0101_0101_0000_u64
+-          return ARM::SVE.find_any_match(input, word, word)
++          return position_or_nil(ARM::SVE.any_match_position(input, word, word))
+         end
+         ARM::NEON.find_any3(input, first, second, third)
+       {% else %}
+@@ -123,7 +133,7 @@ module SIMD
+       {% if flag?(:aarch64) %}
+         if sve2_over_scalar?(backend, input.size, SVE2_FEW_LOW)
+           word = first.to_u64 | second.to_u64 << 8 | third.to_u64 &* 0x0101_0101_0101_0000_u64
+-          return ARM::SVE.find_any_match(input, word, word)
++          return position_or_nil(ARM::SVE.any_match_position(input, word, word))
+         end
+       {% end %}
+       Scalar.find_any3(input, first, second, third)
+@@ -571,7 +581,7 @@ module SIMD
+       {% if flag?(:aarch64) %}
+         if sve2_over_neon?(backend, haystack.size, SVE2_ANY4_HIGH)
+           word = n0.to_u64 | n1.to_u64 << 8 | n2.to_u64 << 16 | n3.to_u64 &* 0x0101_0101_0100_0000_u64
+-          return ARM::SVE.find_any_match(haystack, word, word)
++          return position_or_nil(ARM::SVE.any_match_position(haystack, word, word))
+         end
+         ARM::NEON.find_any4(haystack, n0, n1, n2, n3)
+       {% else %}
+@@ -581,7 +591,7 @@ module SIMD
+       {% if flag?(:aarch64) %}
+         if sve2_over_scalar?(backend, haystack.size, SVE2_FEW_LOW)
+           word = n0.to_u64 | n1.to_u64 << 8 | n2.to_u64 << 16 | n3.to_u64 &* 0x0101_0101_0100_0000_u64
+-          return ARM::SVE.find_any_match(haystack, word, word)
++          return position_or_nil(ARM::SVE.any_match_position(haystack, word, word))
+         end
+       {% end %}
+       Scalar.find_any4(haystack, n0, n1, n2, n3)
+@@ -617,15 +627,26 @@ module SIMD
    # `haystack` or `set` is empty or no byte matches. Dispatch uses the
    # distinct count and reuses the prepared tables, so repeated bytes in the
    # set cost nothing. docs/API.md lists the kernel for each count and length.
@@ -1171,6 +1297,7 @@ index aa8e7bc..2b412f6 100644
 +  end
 +
 +  # :nodoc: The search of `find_any_of`, which returns a position as `position_or_nil` takes it.
++  @[AlwaysInline]
 +  def self.set_position(haystack : Bytes, set : Byte::Set, backend : Backend) : Int64
      # `Auto`'s usual searches, tested first and small enough to inline. Every
      # other case takes the full dispatcher.
@@ -1185,7 +1312,7 @@ index aa8e7bc..2b412f6 100644
          end
        end
      {% elsif flag?(:x86_64) %}
-@@ -634,28 +654,28 @@ module SIMD
+@@ -634,48 +655,63 @@ module SIMD
            # Longer inputs take one test here. Another one cost them 4% on Zen 3.
            if haystack.size <= 32
              if haystack.size < 16
@@ -1216,29 +1343,52 @@ index aa8e7bc..2b412f6 100644
          end
        end
 -      return route_set_search(haystack, set, backend)
-+      return route_set_position(haystack, set, backend)
      {% end %}
 -    find_any_of_set(haystack, set, backend)
-+    dispatch_set_position(haystack, set, backend)
++    route_set_position(haystack, set, backend)
    end
  
-   {% if flag?(:x86_64) %}
-@@ -663,19 +683,19 @@ module SIMD
-     # choose, and everything else to the full dispatcher. It is a function of jumps alone. In
-     # the dispatcher these tests came after it had saved its registers.
-     @[NoInline]
+-  {% if flag?(:x86_64) %}
+-    # :nodoc: Sends a set of one in a long input straight to the search that `find_byte` would
+-    # choose, and everything else to the full dispatcher. It is a function of jumps alone. In
+-    # the dispatcher these tests came after it had saved its registers.
+-    @[NoInline]
 -    private def self.route_set_search(haystack : Bytes, set : Byte::Set, backend : Backend) : Int32?
-+    private def self.route_set_position(haystack : Bytes, set : Byte::Set, backend : Backend) : Int64
-       if haystack.size > set.find_byte_over && backend.auto?
+-      if haystack.size > set.find_byte_over && backend.auto?
 -        return X86::AVX512.find_byte(haystack, set.uniq_ptr[0]) if haystack.size > CPU.direct_avx512_over
 -        return X86::AVX2.find_byte(haystack, set.uniq_ptr[0]) if haystack.size <= CPU.direct_avx2_max
-+        return X86::AVX512.byte_position(haystack, set.uniq_ptr[0]) if haystack.size > CPU.direct_avx512_over
-+        return X86::AVX2.byte_position(haystack, set.uniq_ptr[0]) if haystack.size <= CPU.direct_avx2_max
++  # :nodoc: Sends a long input straight to the search that `find_byte` or `find_any2` would
++  # choose for a set of one or two, or to SVE2's, and everything else to the full dispatcher.
++  # It is a function of jumps alone. In the dispatcher these tests came after it had saved
++  # its registers.
++  @[NoInline]
++  private def self.route_set_position(haystack : Bytes, set : Byte::Set, backend : Backend) : Int64
++    {% if flag?(:x86_64) %}
++      if haystack.size > set.compare_over && backend.auto?
++        if haystack.size > CPU.direct_avx512_over
++          return X86::AVX512.byte_position(haystack, set.uniq_ptr[0]) if set.size == 1
++          return X86::AVX512.any2_position(haystack, set.uniq_ptr[0], set.uniq_ptr[1])
++        elsif haystack.size <= CPU.direct_avx2_max
++          return X86::AVX2.byte_position(haystack, set.uniq_ptr[0]) if set.size == 1
++          return X86::AVX2.any2_position(haystack, set.uniq_ptr[0], set.uniq_ptr[1])
++        end
        end
 -      find_any_of_set(haystack, set, backend)
-+      dispatch_set_position(haystack, set, backend)
-     end
-   {% end %}
+-    end
+-  {% end %}
++    {% elsif flag?(:aarch64) %}
++      # Past the limit of its tables a set of three or more has at most 16 members, and SVE2.
++      if 0 < set.exact_limit < haystack.size && backend.auto? && CPU.untraced_neon?
++        return ARM::NEON.byte_position(haystack, set.uniq_ptr[0]) if set.size == 1
++        if CPU.sve2?
++          words = set.uniq_ptr.as(UInt64*)
++          return ARM::SVE.any_match_position(haystack, words[0], words[1])
++        end
++        return ARM::NEON.any2_position(haystack, set.uniq_ptr[0], set.uniq_ptr[1])
++      end
++    {% end %}
++    dispatch_set_position(haystack, set, backend)
++  end
  
    # :nodoc: The full dispatcher for a prepared set. Inlined into the method
    # above, it made callers spill registers around the usual search.
@@ -1248,7 +1398,7 @@ index aa8e7bc..2b412f6 100644
      {% if flag?(:aarch64) %}
        # `Auto`'s searches above, for a set whose tables are not exact and while
        # tracing. One or two members in over 128 bytes go on to `find_byte` and
-@@ -684,28 +704,29 @@ module SIMD
+@@ -684,28 +720,30 @@ module SIMD
        if backend.auto? && haystack.size > 0 && 0 < set.size < 256 && CPU::FEATURES.neon? &&
           (haystack.size < 16 || (set.exact? ? haystack.size <= set.exact_limit : set.size > 16 || !CPU.sve2?))
          CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, "neon") if CPU.trace?
@@ -1261,7 +1411,7 @@ index aa8e7bc..2b412f6 100644
        # The searches above with AVX-512, while tracing.
        if backend.auto? && haystack.size > 0 && set.avx512_short_max > 0
 -        return find_byte(haystack, set.uniq_ptr[0]) if haystack.size > set.find_byte_over
-+        return byte_position(haystack, set.uniq_ptr[0], backend) if haystack.size > set.find_byte_over
++        return dispatch_byte_position(haystack, set.uniq_ptr[0], backend) if haystack.size > set.compare_over
          CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, "avx512") if CPU.trace?
 -        return X86::AVX512.short_find_in_bitmap(haystack, set.bitmap_ptr) if haystack.size <= set.avx512_short_max
 -        return X86::AVX512.find_any2(haystack, set.uniq_ptr[0], set.uniq_ptr[1]) if haystack.size > set.compare_two_over
@@ -1283,12 +1433,22 @@ index aa8e7bc..2b412f6 100644
 -    return nil if haystack.empty? || set.empty?
 -    find_any_of_built(haystack, set.size, set.uniq_ptr, set.bitmap_ptr, set.lo_ptr, set.hi_ptr, set.exact?, backend)
 +    return -1_i64 if haystack.empty? || set.empty?
-+    return byte_position(haystack, set.uniq_ptr[0], backend) if set.size == 1
++    return dispatch_byte_position(haystack, set.uniq_ptr[0], backend) if set.size == 1
++    return dispatch_any2_position(haystack, set.uniq_ptr[0], set.uniq_ptr[1], backend) if set.size == 2
 +    position_or_minus(find_any_of_built(haystack, set.size, set.uniq_ptr, set.bitmap_ptr, set.lo_ptr, set.hi_ptr, set.exact?, backend))
    end
  
    # Finds the earliest byte in `haystack`'s raw UTF-8 bytes (`String#to_slice`)
-@@ -759,7 +780,7 @@ module SIMD
+@@ -750,7 +788,7 @@ module SIMD
+         trace_resolve_sve2("SIMD.find_any_of", haystack.size, backend, 16, SVE2_MANY_LOW, SVE2_MANY_LOW) if CPU.trace?
+         # A prepared set has filled its 16 entries already.
+         words_lo, words_hi = needles ? ARM::SVE.needle_words(uniq, count) : {uniq.as(UInt64*)[0], uniq.as(UInt64*)[1]}
+-        return ARM::SVE.find_any_match(haystack, words_lo, words_hi)
++        return position_or_nil(ARM::SVE.any_match_position(haystack, words_lo, words_hi))
+       end
+     {% end %}
+ 
+@@ -759,7 +797,7 @@ module SIMD
        # Explicit `AVX512` takes it for the counts that a raw list brings here.
        if avx512_set?(haystack.size, backend) || (backend.avx512? && CPU.avx512_sets?)
          CPU.trace_dispatch("SIMD.find_any_of", haystack.size, backend, "avx512") if CPU.trace?
@@ -1297,7 +1457,7 @@ index aa8e7bc..2b412f6 100644
        end
      {% end %}
  
-@@ -777,19 +798,19 @@ module SIMD
+@@ -777,19 +815,19 @@ module SIMD
        case selected
        when .avx2?
          {% if flag?(:x86_64) %}
