@@ -18,34 +18,63 @@ concurrency:
   group: bench-${{ github.ref }}
   cancel-in-progress: true
 
-# This commit only asks for one machine of every free Mac type. The commit before it has the timing jobs.
+# This commit only looks for what hangs on an Intel Mac with macOS 26, and asks for macOS 15 beside it.
 jobs:
   mac:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, xcode-27, macos-15-intel, macos-26-intel]
+        os: [macos-26-intel, macos-15-intel]
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v7
-      - name: Machine
-        run: |
-          sw_vers; uname -m; sysctl -n machdep.cpu.brand_string; sysctl hw.optional.avx512f || true
       - uses: crystal-lang/install-crystal@v1
-        if: endsWith(matrix.os, '-intel')
         with:
           crystal: latest
-      - name: Install Homebrew's Crystal
-        if: ${{ !endsWith(matrix.os, '-intel') }}
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
-          HOMEBREW_NO_INSTALL_CLEANUP: 1
-          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
-        run: brew install crystal
-      - name: Byte searches and comparisons
+      - name: Tool for commands that hang
         run: |
-          crystal --version
-          crystal eval 'require "./src/SIMD/core"; puts "CPU features: #{SIMD::CPU.features}"'
-          SIMD_SKIP_COMPILE_PROBES=1 crystal spec spec/byte-scan-positions_spec.cr spec/byte-set_spec.cr spec/short-mismatch_spec.cr spec/guard-pages_spec.cr spec/dispatch_spec.cr
+          cat > "$RUNNER_TEMP/limit" <<'SH'
+          #!/bin/bash
+          # limit SECONDS COMMAND...: run it, and after SECONDS show what every process below it does, then stop them
+          seconds=$1; shift; echo "+ $*"; SECONDS=0
+          "$@" & main=$!
+          below() { local child; for child in $(pgrep -P "$1"); do echo "$child"; below "$child"; done; }
+          while kill -0 $main 2>/dev/null; do
+            if (( SECONDS >= seconds )); then
+              echo "HANGS after $SECONDS s"; all="$main $(below $main)"
+              for p in $all; do ps -o pid,ppid,stat,etime,time,command -p $p | tail -1 | cut -c1-300; done
+              for p in $all; do sample $p 2 -mayDie 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -45; done
+              kill -9 $all 2>/dev/null; exit 1
+            fi
+            sleep 1
+          done
+          wait $main; code=$?; echo "exit $code after $SECONDS s"; exit $code
+          SH
+          chmod +x "$RUNNER_TEMP/limit"
+          sw_vers; sysctl -n machdep.cpu.brand_string; sysctl -n hw.ncpu; xcodebuild -version | head -1; cc --version | head -1
+      - name: Crystal starts
+        run: |
+          "$RUNNER_TEMP/limit" 60 crystal --version
+      - name: A program of one line
+        if: ${{ !cancelled() }}
+        run: |
+          echo 'puts "it runs"' > "$RUNNER_TEMP/one.cr"
+          "$RUNNER_TEMP/limit" 120 crystal build "$RUNNER_TEMP/one.cr" -o "$RUNNER_TEMP/one"
+          "$RUNNER_TEMP/limit" 20 "$RUNNER_TEMP/one"
+      - name: CPU features
+        if: ${{ !cancelled() }}
+        run: |
+          echo 'require "'$PWD'/src/SIMD/core.cr"; puts "CPU features: #{SIMD::CPU.features}"' > "$RUNNER_TEMP/features.cr"
+          "$RUNNER_TEMP/limit" 120 crystal build "$RUNNER_TEMP/features.cr" -o "$RUNNER_TEMP/features"
+          "$RUNNER_TEMP/limit" 20 "$RUNNER_TEMP/features"
+      - name: Specs, one file at a time
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          for spec in short-mismatch dispatch byte-scan-positions byte-set guard-pages; do
+            "$RUNNER_TEMP/limit" 240 crystal build --stats "spec/${spec}_spec.cr" -o "$RUNNER_TEMP/$spec" 2>&1 | grep -vE '^(Parse|Semantic)' || failed=1
+            [ -x "$RUNNER_TEMP/$spec" ] && { SIMD_SKIP_COMPILE_PROBES=1 "$RUNNER_TEMP/limit" 120 "$RUNNER_TEMP/$spec" --verbose || failed=1; }
+          done
+          exit $failed
