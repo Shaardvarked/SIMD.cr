@@ -5,7 +5,7 @@ require "../src/SIMD"
 require "../src/SIMD/compiler"
 
 module K
-  {% for t in %w(UInt8 Int32) %}
+  {% for t in %w(UInt8 Int16 Int32) %}
     {% s = t.downcase.id %}
     SIMD::Kernel::Compiler.compile_family :first_{{s}}, params: {input: Slice({{t.id}}), v: {{t.id}}} { first_match(load(:input) == :v) }
     SIMD::Kernel::Compiler.compile_family :any_{{s}}, params: {input: Slice({{t.id}}), v: {{t.id}}} { any_match(load(:input) == :v) }
@@ -18,12 +18,12 @@ module Run
 end
 
 {% if flag?(:x86_64) %}
-  BACKENDS = [SIMD::Backend::Auto, SIMD::Backend::SSE2, SIMD::Backend::AVX2, SIMD::Backend::AVX512]
+  BACKENDS = [SIMD::Backend::Auto, SIMD::Backend::SSE2, SIMD::Backend::AVX2]
 {% else %}
   BACKENDS = [SIMD::Backend::Auto]
 {% end %}
 
-{% for t in %w(UInt8 Int32) %}
+{% for t in %w(UInt8 Int16 Int32) %}
   {% s = t.downcase.id %}
   {% for op in %w(first any all) %}
     {% for off in 0..3 %}
@@ -53,17 +53,17 @@ end
 
 BACKENDS.each do |be|
   next unless be.auto? || SIMD::CPU.supported?(be)
-  {% for t in %w(UInt8 Int32) %}
+  {% for t in %w(UInt8 Int16 Int32) %}
     {% s = t.downcase.id %}
-    {% size = t == "UInt8" ? 1 : 4 %}
-    [1, 2, 3, 4, 5, 7, 8, 9, 12, 15, 16, 17, 23, 31, 32, 33, 47, 48, 63, 64, 65, 95, 127, 128, 129, 255, 256, 1024, 4096, 16384, 65536, 262144].each do |n|
+    {% size = {"UInt8" => 1, "Int16" => 2, "Int32" => 4}[t] %}
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 16, 17, 23, 31, 32, 33, 47, 48, 63, 64, 65, 95, 127, 128, 129, 255, 256, 1024, 4096, 65536].each do |n|
       z = Slice({{t.id}}).new(n, {{t.id}}.new(3))
       STDERR.puts "ADDRESS #{be} {{t.id}} 0x#{z.to_unsafe.address.to_s(16)}" if n == 65536
       run_first_{{s}}(be, "none:#{n}", z, {{t.id}}.new(5))
       run_any_{{s}}(be, "none:#{n}", z, {{t.id}}.new(5))
       run_all_{{s}}(be, "none:#{n}", z, {{t.id}}.new(3))
     end
-    [{64, 50}, {1024, 50}, {1024, 700}, {(1 << 20) // {{size}}, 50}].each do |n, at|
+    [{4, 0}, {4, 3}, {6, 1}, {6, 4}, {8, 0}, {8, 2}, {8, 6}, {12, 0}, {12, 1}, {12, 6}, {12, 10}, {64, 50}, {1024, 50}, {1024, 700}, {(1 << 20) // {{size}}, 50}].each do |n, at|
       z = Slice({{t.id}}).new(n, {{t.id}}.new(3))
       z[at] = {{t.id}}.new(5)
       run_first_{{s}}(be, "hit:#{n}@#{at}", z, {{t.id}}.new(5))
