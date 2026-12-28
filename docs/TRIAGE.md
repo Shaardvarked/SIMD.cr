@@ -23,17 +23,12 @@
 1. Test several blocks at once in generated `any_match`, `all_match` and `first_match` graphs. They test every
    vector since they stop at the match. On x86-64 `any_match` and `all_match` on inputs without a match can
    take up to 1.7 times as long as before, most often from 1 KiB, and on Zen 3 up to 1.4 times at 8 to 15 bytes.
-2. Close the gap with C on Neoverse for inputs of 16 to 128 bytes that differ. With new lengths `first_mismatch` takes about 3 ns longer
-   than C that compares word by word, at 33 to 128 bytes, and on N2 1.2 to 1.9 ns longer with learned ones. Add these cases to
-   `tools/benchmark-versus-C.cr`, which does not have them.
-3. Close the gap in `find_byte` in text. In new text it is 8 to 13% behind on Zen 4 and Zen 5, and in the 8 KiB
+2. Close the gap in `find_byte` in text. In new text it is 8 to 13% behind on Zen 4 and Zen 5, and in the 8 KiB
    text that repeats 7 to 13% on every x86-64 CPU. On Zen 4 and Zen 5 all of that is the wait for the last result.
    [Where the time goes and what was tried](WHY-IT-MATCHES-C.md#where-the-time-goes-in-text)
-   Short inputs that differ on Neoverse N2, up to 0.8 ns behind when their lengths repeat, stay as they are. The versions
-   that help them slow equal inputs.
-4. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
+3. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
    the 512-bit units on Intel too. They cost some Granite Rapids machines 2 ns. Zen 5 has such loads.
-5. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+4. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
 ## Waiting on the owner
@@ -48,6 +43,8 @@
 - **A faster NEON loop for `last_mismatch`,** including candidate R.
   [Why](PLAN.md#byte-comparison)
 - **A combined first and last mismatch call.** [Why](PLAN.md#byte-comparison)
+- **`first_mismatch` on Neoverse for inputs that differ and whose lengths repeat.** The versions that help them slow equal inputs
+  or inputs with new lengths. [The trade](WHY-IT-MATCHES-C.md#on-servers)
 - **Loops in place of the AVX2 addition kernels.** [Why](PLAN.md#avx2-addition)
 - **The held Win64 and NEON multiply changes,** unless their stated cause is gone.
   [Why](PLAN.md#held-and-deferred)

@@ -110,8 +110,8 @@ SIMD.cr takes over 10% and 0.2 ns longer.
 
 On GitHub's servers on 28 December 2026, 1 to 8 of the 148 cases counted on six x86-64 CPUs,
 and 1 to 3 of 135 on Neoverse N2 and V3. Two days earlier it was 55 to 91, and 48 to 49 on N2.
-On Neoverse what is left is comparisons under 16 bytes. Inputs of 16 to 128 bytes that differ are not among the cases.
-There the C is up to 3.5 ns ahead on Neoverse.
+On Neoverse what is left is comparisons under 16 bytes. Inputs of 16 bytes and more that differ were added to the cases later.
+At 16 to 128 bytes `first_mismatch` is ahead of the C there when lengths are new, and up to 3.7 ns behind on N2 when the CPU has learned them.
 [The times, causes and changes](WHY-IT-MATCHES-C.md#on-servers)
 
 Those counts leave out text that the CPU has not seen before, which was added last. On x86-64 `find_byte` is

@@ -17,6 +17,8 @@ lib DirectC
   fun c_fill_blocks(buffer : UInt8*, block : UInt8*, blocks : Int32) : Void
   fun c_short_first(a : UInt8*, b : UInt8*, size : Int64) : Int64
   fun c_short_equal(a : UInt8*, b : UInt8*, size : Int64) : Int32
+  fun c_library_first(a : UInt8*, b : UInt8*, size : Int64) : Int64
+  fun c_words_first(a : UInt8*, b : UInt8*, size : Int64) : Int64
   fun c_find_byte(input : UInt8*, size : Int64, needle : UInt8) : Int64
   fun c_find_in_set(input : UInt8*, size : Int64, set : UInt8*) : Int64
   {% if flag?(:x86_64) %}
@@ -180,6 +182,9 @@ pairs_loop(:short_first_c) { DirectC.c_short_first(a, b, a.size.to_i64) }
 pairs_loop(:short_first_simd) { short_first(a, b) }
 pairs_loop(:short_equal_c) { DirectC.c_short_equal(a, b, a.size.to_i64) }
 pairs_loop(:short_equal_simd) { short_equal(a, b) }
+pairs_loop(:library_first) { DirectC.c_library_first(a, b, a.size.to_i64) }
+pairs_loop(:library_equal) { 0_i64 &- DirectC.c_library_first(a, b, a.size.to_i64) }
+pairs_loop(:words_first) { DirectC.c_words_first(a, b, a.size.to_i64) }
 
 # Counts every match in every input by searching again after each one.
 macro search_loop(name, needle_type, &call)
@@ -295,6 +300,23 @@ def compare_new_text(name : String, texts : Array(Bytes), match : UInt8 -> Bool,
     end
   end
   return if ENV["CYCLES"]?
+  puts "#{name}\t#{times[0].sort![SAMPLES // 2]}\t#{times[1].sort![SAMPLES // 2]}"
+end
+
+# As `compare`, but each sample has its own list of pairs, because a CPU learns which lengths
+# follow each other in a list that repeats. The last list is only for the check.
+def compare_new_pairs(name : String, lists : Array(Pairs), c : Pairs -> Int64, simd : Pairs -> Int64) : Nil
+  raise "#{name}: C and SIMD.cr disagree" unless c.call(lists.last) == simd.call(lists.last)
+  return if ENV["CYCLES"]?
+  times = {[] of Float64, [] of Float64}
+  SAMPLES.times do |sample|
+    2.times do |turn|
+      side, list = turn ^ SWAP, lists[2 * sample + turn]
+      # Reads every input, so that it comes from the cache.
+      raise "wrong input" if list.sum { |(a, b)| a.sum(0_i64) &+ b.sum(0_i64) } < 0
+      times[side] << elapsed { {c, simd}[side].call(list) } / list.size
+    end
+  end
   puts "#{name}\t#{times[0].sort![SAMPLES // 2]}\t#{times[1].sort![SAMPLES // 2]}"
 end
 
@@ -428,6 +450,30 @@ end
 {1, 2, 3, 4, 8, 12, 15}.each { |size| compare_pairs.call("#{size} B, equal", false, -> { size }) }
 compare_pairs.call("1-15 B, equal", false, -> { 1 + random.rand(15) })
 compare_pairs.call("1-15 B, one byte off", true, -> { 1 + random.rand(15) })
+
+# Longer inputs of mixed lengths, in one order that repeats and with new pairs in every sample.
+# The C is `memcmp`, or compares words where the place of a difference counts. "Early" means
+# that the byte is more often near the start.
+{ {16, 32}, {33, 64}, {33, 128}, {129, 512} }.each do |(least, most)|
+  {"equal", "one byte off", "one early byte off"}.each do |kind|
+    lists = Array.new(2 * SAMPLES + 1) do
+      Array.new(1024) do
+        a = Bytes.new(least + random.rand(most - least + 1)) { random.rand(256).to_u8! }
+        b = a.dup
+        b[random.rand(kind == "one byte off" ? b.size : random.rand(b.size) + 1)] ^= 0x20 unless kind == "equal"
+        {a, b}
+      end
+    end
+    pairs = lists.last
+    name = "#{least}-#{most} B, #{kind}"
+    first = kind == "equal" ? ->library_first(Pairs, Int32) : ->words_first(Pairs, Int32)
+    compare("first difference #{name}", 1024, ->(n : Int32) { first.call(pairs, n) }, ->(n : Int32) { short_first_simd(pairs, n) })
+    compare_new_pairs("first difference #{name}, new lengths", lists, ->(list : Pairs) { first.call(list, 1) }, ->(list : Pairs) { short_first_simd(list, 1) })
+    next if kind == "one early byte off"
+    compare("equality #{name}", 1024, ->(n : Int32) { library_equal(pairs, n) }, ->(n : Int32) { short_equal_simd(pairs, n) })
+    compare_new_pairs("equality #{name}, new lengths", lists, ->(list : Pairs) { library_equal(list, 1) }, ->(list : Pairs) { short_equal_simd(list, 1) })
+  end
+end
 
 {1, 4, 10, 80, 200, 2000}.each do |blocks|
   buffer = Pointer(Block).malloc(blocks)

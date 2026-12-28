@@ -296,10 +296,10 @@ faster again, as described below.
 
 **What is still slower:**
 
-- **`first_mismatch` on inputs of 16 to 128 bytes that differ** on Neoverse, against C that compares word by word. With new
-  lengths 33 to 128 bytes take 14.9 ns on N2 and 15.4 on V3, where the C takes 11.4 and 12.2. When the CPU has learned the lengths N2 is
-  1.2 to 1.9 ns behind and V3 0.2 to 0.3. At 16 to 32 bytes Ice Lake is 1.3 ns behind that way, Zen 5 0.6 and Emerald Rapids 0.4.
-  The benchmark in this repository does not have these cases, so the counts leave them out.
+- **`first_mismatch` on inputs of 16 to 128 bytes that differ,** against C that compares word by word, but only when the CPU has
+  learned the lengths and the places. Neoverse N2 is 1.4 to 3.7 ns behind that way and V3 0.4 to 1.5. At 16 to 32 bytes Ice Lake
+  is 1.3 ns behind, Zen 5 0.6 and Emerald Rapids 0.4. With new lengths SIMD.cr is ahead.
+  The benchmark got inputs of 16 bytes and more that differ after these runs, so the counts leave them out.
 - **Comparisons under 16 bytes** whose lengths the CPU has learned. The first difference between inputs that
   differ takes 0.9 ns more than the C on Neoverse N2 and 0.4 on V3. Equal inputs of 1 byte are 0.1 to 0.3 behind on
   N2, Zen 5 and Granite Rapids and 0.3 to 0.4 on Zen 3. With new lengths in every
@@ -594,6 +594,20 @@ Each cause belongs to some CPUs only, and so does each change:
   itself, so it takes no more instructions. A match takes 0.77 to 0.80 of the time on Neoverse N2 and 0.70 to 0.75
   on V3, and a search from 160 bytes that finds nothing 0.86 to 0.95 and 0.74 to 0.92. It is
   now faster than the tables from 128 bytes, not 160. Starting there saves 8 to 22% on N2 and 26 to 37% on V3.
+- **Arm: inputs that differ had to guess where.** The NEON comparison looked for the difference vector by vector, with a branch
+  after each, and 33 to 64 bytes took a branch on the length first. Now 33 to 64 bytes are one step of the first 32 bytes and the last 32,
+  the place in a step is worked out without a branch, and `equal_bytes?` leaves that work out. Times in ns with new lengths, C / before / after:
+
+  | Case | Neoverse N2 | Neoverse V3 | M5 Pro |
+  | --- | ---: | ---: | ---: |
+  | `first_mismatch`, 16 to 32 bytes | 7.8 / 6.6 / 4.2 | 8.3 / 5.9 / 3.0 | 5.6 / 4.2 / 1.3 |
+  | `first_mismatch`, 33 to 64 bytes | 10.1 / 10.6 / 6.2 | 10.3 / 10.8 / 4.0 | 7.5 / 7.7 / 2.0 |
+  | `first_mismatch`, 33 to 128 bytes | 11.4 / 14.9 / 11.0 | 12.0 / 15.2 / 9.5 | 8.4 / 11.6 / 6.7 |
+  | `equal_bytes?`, 33 to 128 bytes | 12.3 / 14.6 / 9.4 | 12.5 / 14.8 / 8.7 | 10.2 / 11.5 / 6.1 |
+
+  Equal inputs of 33 to 64 bytes take 0.88 to 0.97 of the time. **It has a cost:** when the CPU has learned the lengths and the places,
+  `first_mismatch` takes 1.04 to 1.38 times as long on Neoverse, and rows that change in their first block 1.29 on N2 and 1.48 on V3.
+  Such rows are still ahead of the C. Taking 65 to 128 bytes in one step as well made rows of 96 bytes 18 to 20% slower.
 
 **A change that helps one CPU can slow another.** Moving the fallback of `find_byte` out of line
 saves instructions on x86-64. On Apple's cores it cost 3 cycles at 1 KiB, wherever the code was

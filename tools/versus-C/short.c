@@ -44,3 +44,18 @@ int c_short_equal(const uint8_t *a, const uint8_t *b, int64_t size) {
         if (a[i] != b[i]) return 0;
     return 1;
 }
+
+// For longer inputs of mixed lengths, all equal: the C library's comparison.
+int64_t c_library_first(const uint8_t *a, const uint8_t *b, int64_t size) {
+    return memcmp(a, b, size) ? 0 : -1;
+}
+
+// The first differing byte of 8 bytes or more, word by word, or -1.
+int64_t c_words_first(const uint8_t *a, const uint8_t *b, int64_t size) {
+    for (int64_t at = 0; at + 8 <= size; at += 8) {
+        uint64_t bits = differ8(a, b, at);
+        if (bits) return at + (__builtin_ctzll(bits) >> 3);
+    }
+    uint64_t bits = differ8(a, b, size - 8);
+    return bits ? size - 8 + (__builtin_ctzll(bits) >> 3) : -1;
+}

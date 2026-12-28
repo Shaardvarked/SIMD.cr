@@ -122,6 +122,9 @@ Homebrew's. x86-64 has no such floor.
   in one step that is the same for every length. On Neoverse, `equal_bytes?` on 1 to
   15 bytes of unpredictable length takes 1.4 to 1.8 ns, down from 5.2 to 5.6. At 32
   bytes `equal_bytes?` can take 0.2 to 0.6 ns longer. Explicit `SVE` uses it too.
+- On Arm `first_mismatch` and `equal_bytes?` find a difference with fewer branches. When 16 to 64 bytes
+  differ in any place and the lengths are new to the CPU, they take 36 to 69% less time on Neoverse and 69 to 79% less on an M5 Pro.
+  When the CPU has learned the lengths and the places, `first_mismatch` takes up to 1.4 times as long on Neoverse.
 - `first_mismatch` and `equal_bytes?` on two `String`s are inlined into the caller like
   those on `Bytes`.
 - On x86-64, `first_mismatch`, `equal_bytes?`, `find_byte` and searches with a
