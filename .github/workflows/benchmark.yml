@@ -62,34 +62,27 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Generated graphs that end in first_match, any_match or all_match, running straight through for up to
-      # seven vectors, with the loop of one vector at the start of a 64-byte line. fN puts the loop of four
-      # vectors N bytes into a line. f32s and f32t also put the loop before it at a multiple of 32 and 64.
-      # `old` is from before the graphs stopped at the match.
+      # Is a difference on 65,536 Int32 real? `same` is a second build of the same source, `copy` and
+      # `placed2` are the programs `now` and `placed` under another name, and each round starts with another one.
       - name: Versions
         run: |
-          check() { # version
-            cd "$RUNNER_TEMP/tree-$1"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
-            specs="spec/compiler-early-exit_spec.cr spec/compiler-mask-reduction_spec.cr spec/compiler-masked-tail_spec.cr spec/compiler-AVX-512-integer_spec.cr spec/compiler-int64_spec.cr spec/compiler-matrix-coverage_spec.cr"
-            if [ $1 != old ]; then
-              crystal spec $specs | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
-              crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
-            fi
-            crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
-          }
-          versions="old f32 f32s f32t f16"
-          for version in $versions; do
-            git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
-            git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
-            (check $version) > "$RUNNER_TEMP/$version.txt" 2>&1 &
+          (git worktree add -q --detach "$RUNNER_TEMP/tree-same" HEAD; git worktree add -q --detach "$RUNNER_TEMP/tree-placed" HEAD)
+          git -C "$RUNNER_TEMP/tree-placed" apply "$PWD/variants/match-f32t.patch"
+          for version in same placed; do
+            (cd "$RUNNER_TEMP/tree-$version" && CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$version" crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$version") &
           done
           crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/now"
           wait
-          for version in $versions; do cat "$RUNNER_TEMP/$version.txt"; done
+          cp "$RUNNER_TEMP/now" "$RUNNER_TEMP/copy"; cp "$RUNNER_TEMP/placed" "$RUNNER_TEMP/placed2"
           files() { ls "$RUNNER_TEMP/$1"-[0-9].txt | paste -sd,; }
+          cat /sys/kernel/mm/transparent_hugepage/enabled
+          order="now same copy placed placed2"
           for round in 1 2 3 4 5; do
-            for version in now $versions; do
-              "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> /dev/null
+            for version in $order; do
+              "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> "$RUNNER_TEMP/$version-$round.log"
+              grep 'ADDRESS A.* Int32' "$RUNNER_TEMP/$version-$round.log" | sed "s/^/$version $round /"
+              grep '^AVX512 any Int32 none:65536' "$RUNNER_TEMP/$version-$round.txt" | sed "s/^/ROUND $version $round /" || true
             done
+            order="${order#* } ${order%% *}"
           done
-          python3 -I tools/compare-generated-matches.py "now=$(files now)" "old=$(files old)" "f32=$(files f32)" "f32s=$(files f32s)" "f32t=$(files f32t)" "f16=$(files f16)"
+          python3 -I tools/compare-generated-matches.py "now=$(files now)" "same=$(files same)" "copy=$(files copy)" "placed=$(files placed)" "placed2=$(files placed2)"

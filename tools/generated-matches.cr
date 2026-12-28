@@ -58,6 +58,7 @@ BACKENDS.each do |be|
     {% size = t == "UInt8" ? 1 : 4 %}
     [1, 5, 8, 15, 16, 17, 23, 31, 32, 33, 47, 48, 63, 64, 65, 95, 127, 128, 129, 255, 256, 1024, 4096, 65536].each do |n|
       z = Slice({{t.id}}).new(n, {{t.id}}.new(3))
+      STDERR.puts "ADDRESS #{be} {{t.id}} 0x#{z.to_unsafe.address.to_s(16)}" if n == 65536
       run_first_{{s}}(be, "none:#{n}", z, {{t.id}}.new(5))
       run_any_{{s}}(be, "none:#{n}", z, {{t.id}}.new(5))
       run_all_{{s}}(be, "none:#{n}", z, {{t.id}}.new(3))
