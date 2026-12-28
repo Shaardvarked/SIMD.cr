@@ -1,0 +1,22 @@
+diff --git i/src/SIMD/backends/ARM/NEON.cr w/src/SIMD/backends/ARM/NEON.cr
+index 66c94ab..c96a0fe 100644
+--- i/src/SIMD/backends/ARM/NEON.cr
++++ w/src/SIMD/backends/ARM/NEON.cr
+@@ -297,7 +297,7 @@ module SIMD::ARM::NEON
+          csel $0, $6, $0, hi
+          b 1b
+          9:
+-         {% if near %}
++         {% if false %}
+            sub $0, $2, $5
+            shrn v16.8b, v16.8h, #4
+            fmov $1, d16
+@@ -345,7 +345,7 @@ module SIMD::ARM::NEON
+          4:"
+             : "=&r"(%offset), "=&r"(%bits), "=&r"(%front), "=&r"(%back), "=&r"(%limit)
+             : "r"(%ptr), "r"(%last){% for value, k in values %}, "r"(%value{k}){% end %}
+-            : {{clobbers.splat}}, "v16", "v17", "v18", "v19", "v20", "v21", {% unless near %} "x16", "x17", {% end %} "cc", "memory"
++            : {{clobbers.splat}}, "v16", "v17", "v18", "v19", "v20", "v21", "x16", "x17", "cc", "memory"
+             : "volatile")
+     {% if position %}
+       LLVM.expect_i1(%bits == 0_u64, false) ? -1_i64 : %offset

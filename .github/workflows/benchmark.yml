@@ -25,22 +25,10 @@ jobs:
       matrix:
         # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
         include:
-          - {os: ubuntu-latest, sample: 1}
-          - {os: ubuntu-latest, sample: 2}
-          - {os: ubuntu-latest, sample: 3}
-          - {os: ubuntu-latest, sample: 4}
-          - {os: ubuntu-latest, sample: 5}
-          - {os: ubuntu-latest, sample: 6}
-          - {os: ubuntu-latest, sample: 7}
-          - {os: ubuntu-latest, sample: 8}
-          - {os: ubuntu-latest, sample: 9}
-          - {os: ubuntu-latest, sample: 10}
-          - {os: ubuntu-latest, sample: 11}
-          - {os: ubuntu-latest, sample: 12}
-          - {os: ubuntu-latest, sample: 13}
-          - {os: ubuntu-latest, sample: 14}
-          - {os: ubuntu-latest, sample: 15}
-          - {os: ubuntu-latest, sample: 16}
+          - {os: ubuntu-24.04-arm, sample: 1}
+          - {os: ubuntu-24.04-arm, sample: 2}
+          - {os: ubuntu-24.04-arm, sample: 3}
+          - {os: ubuntu-24.04-arm, sample: 4}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -64,12 +52,12 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # `find_any2` and sets with AVX-512. `pair2` takes two blocks per step up to 4 KiB, as `find_byte` does, and
-      # `cmov` finds the position in a step of four blocks without branches.
+      # `find_any2` and sets with NEON. `allsel` selects the vector with the match in a step of 64 bytes, and
+      # `s1024` and `s2048` also stay with steps of 32 for that many bytes, in place of 512.
       - name: Versions
         if: ${{ !cancelled() }}
         env:
-          VERSIONS: ${{ matrix.os == 'ubuntu-latest' && 'cmov' || 'sel' }}
+          VERSIONS: allsel s1024 s2048
         run: |
           trees="now=. again=."
           check() { # version tree
@@ -86,14 +74,5 @@ jobs:
           done
           wait
           for version in $VERSIONS; do cat "$RUNNER_TEMP/$version.txt"; done
-          # Copies broken on purpose, which the specs must catch where there is AVX-512.
-          for version in mutwa mutwb mutwc mutwd; do
-            tree="$RUNNER_TEMP/$version"
-            git worktree add -q --detach "$tree" HEAD
-            git -C "$tree" apply "$PWD/variants/$version.patch"
-            (cd "$tree"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$version"; crystal spec spec/byte-scan-positions_spec.cr 2>&1 | grep 'examples,\|size=\|rror' | head -4 | cut -c1-200 | sed "s/^/MUTANT $version /") > "$RUNNER_TEMP/$version.txt" &
-          done
-          wait
-          cat "$RUNNER_TEMP"/mutw?.txt
           export ONLY='^(find_any2|set of (2|3|26),) ?(new text|8 KiB text|matches|(300|511|700|1024|1100|1500|2048|8192|32768|262144) B|(256|512|1024|2048|200)-|16-64 B text)'
           tools/time-offsets.sh 6 "$trees" 0 16 32 48 | sed 's/^/OFF /'
