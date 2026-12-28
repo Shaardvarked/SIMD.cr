@@ -63,8 +63,8 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # `find_byte` that passes a 64-bit position to its caller, which makes the `Int32?` from it. LLVM knows
-      # the range there, so the next search waits for no sign extension and no `cmov`. Every path of the search does so.
+      # `find_byte`, `find_any2` and `find_any_of` with a set, passing a 64-bit position to their caller, which
+      # makes the `Int32?` from it. LLVM knows the range there, so the next search waits for no sign extension.
       - name: Versions
         if: ${{ !cancelled() }}
         env:
@@ -73,8 +73,8 @@ jobs:
           trees="now=. again=."
           check() { # version tree
             cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
-            crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/short-byte-scans_spec.cr spec/byte-set_spec.cr spec/x86-byte-hot_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
-            crystal spec --release spec/byte-scan-positions_spec.cr spec/string-byte-search_spec.cr | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
+            crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/short-byte-scans_spec.cr spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/x86-byte-hot_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
+            crystal spec --release spec/byte-scan-positions_spec.cr spec/string-byte-search_spec.cr spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
           }
           for version in $VERSIONS; do
             tree="$RUNNER_TEMP/$version"
@@ -85,5 +85,5 @@ jobs:
           done
           wait
           for version in $VERSIONS; do cat "$RUNNER_TEMP/$version.txt"; done
-          export ONLY='^(find_byte|memchr new|set of 1,)'
-          tools/time-offsets.sh 14 "$trees" 0 16 32 48 | sed 's/^/OFF /'
+          export ONLY='^(find_byte|find_any2|memchr new|set of)'
+          tools/time-offsets.sh 10 "$trees" 0 16 32 48 | sed 's/^/OFF /'
