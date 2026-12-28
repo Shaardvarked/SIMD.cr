@@ -727,6 +727,10 @@ compare_new_text("find_byte new text, per match", new_text, ->(byte : UInt8) { b
     ->(work : Work) { memchr(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
 {% end %}
 
+# Inputs from the first cache to the last.
+long = Bytes.new((1 << 20) + 100, 'e'.ord.to_u8)
+{16_384, 32_768, 65_536, 262_144, 1 << 20}.each { |size| compare_byte.call("#{size} B, no match", [long[100, size]], 1) }
+
 # Matches a random distance apart, each sample with its own. Shows which part of the search a distance pays for.
 { {1, 64}, {65, 256}, {257, 512}, {513, 1024}, {1025, 2048}, {2049, 4096} }.each do |low, high|
   apart = Array.new(2 * SAMPLES + 1) do
