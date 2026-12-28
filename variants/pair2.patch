@@ -1,0 +1,283 @@
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index 3ee69f3..a4e087e 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -577,7 +577,7 @@ module SIMD::X86::AVX512
+          jb 4f
+          cmpq $$256, $4
+          jbe 10f
+-         leaq -256($4), $2
++         leaq -128($4), $2
+          cmpq $$512, $4
+          jb 1f
+          vmovdqu64 ($3), %zmm3
+@@ -619,35 +619,31 @@ module SIMD::X86::AVX512
+          orq $$63, $0
+          subq $3, $0
+          incq $0
++         cmpq $$8192, $4
++         jb 12f
++         movl $$3968, ${2:k}
++       12:
+          .p2align 5
+        1:
+          vmovdqu64 ($3,$0), %zmm3
+          vmovdqu64 64($3,$0), %zmm5
+-         vmovdqu64 128($3,$0), %zmm7
+-         vmovdqu64 192($3,$0), %zmm9
+          vpsrlw $$3, %zmm3, %zmm4
+          vpsrlw $$3, %zmm5, %zmm6
+-         vpsrlw $$3, %zmm7, %zmm8
+-         vpsrlw $$3, %zmm9, %zmm10
+          vpermb %zmm1, %zmm4, %zmm4
+          vpermb %zmm1, %zmm6, %zmm6
+-         vpermb %zmm1, %zmm8, %zmm8
+-         vpermb %zmm1, %zmm10, %zmm10
+          vpermb %zmm2, %zmm3, %zmm3
+          vpermb %zmm2, %zmm5, %zmm5
+-         vpermb %zmm2, %zmm7, %zmm7
+-         vpermb %zmm2, %zmm9, %zmm9
+-         vpandq %zmm4, %zmm3, %zmm11
+-         vpandq %zmm8, %zmm7, %zmm12
+-         vpternlogq $$0xF8, %zmm6, %zmm5, %zmm11
+-         vpternlogq $$0xF8, %zmm10, %zmm9, %zmm12
+-         vporq %zmm12, %zmm11, %zmm11
+-         vptestmb %zmm11, %zmm11, %k1
+-         kortestq %k1, %k1
++         vptestmb %zmm4, %zmm3, %k1
++         vptestmb %zmm6, %zmm5, %k2
++         kortestq %k2, %k1
+          jnz 7f
+-         addq $$256, $0
++         subq $$-128, $0
+          cmpq $2, $0
+          jbe 1b
++       16:
++         leaq -256($4), $2
++         cmpq $2, $0
++         jbe 13f
+        2:
+          leaq -64($4), $2
+          cmpq $2, $0
+@@ -671,23 +667,68 @@ module SIMD::X86::AVX512
+          movq $2, $0
+          jmp 3b
+        7:
+-         vptestmb %zmm4, %zmm3, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestmb %zmm6, %zmm5, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestmb %zmm8, %zmm7, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestmb %zmm10, %zmm9, %k1
+          kmovq %k1, $1
++         kmovq %k2, $2
++         tzcntq $2, $2
++         addq $$64, $2
++         tzcntq $1, $1
++         cmovcq $2, $1
++         addq $1, $0
++         movl $$1, ${1:k}
++         jmp 9f
++       13:
++         leaq -256($4), $2
++         .p2align 5
++       14:
++         vmovdqu64 ($3,$0), %zmm3
++         vmovdqu64 64($3,$0), %zmm5
++         vmovdqu64 128($3,$0), %zmm7
++         vmovdqu64 192($3,$0), %zmm9
++         vpsrlw $$3, %zmm3, %zmm4
++         vpsrlw $$3, %zmm5, %zmm6
++         vpsrlw $$3, %zmm7, %zmm8
++         vpsrlw $$3, %zmm9, %zmm10
++         vpermb %zmm1, %zmm4, %zmm4
++         vpermb %zmm1, %zmm6, %zmm6
++         vpermb %zmm1, %zmm8, %zmm8
++         vpermb %zmm1, %zmm10, %zmm10
++         vpermb %zmm2, %zmm3, %zmm3
++         vpermb %zmm2, %zmm5, %zmm5
++         vpermb %zmm2, %zmm7, %zmm7
++         vpermb %zmm2, %zmm9, %zmm9
++         vpandq %zmm4, %zmm3, %zmm11
++         vpandq %zmm8, %zmm7, %zmm12
++         vpternlogq $$0xF8, %zmm6, %zmm5, %zmm11
++         vpternlogq $$0xF8, %zmm10, %zmm9, %zmm12
++         vporq %zmm12, %zmm11, %zmm11
++         vptestmb %zmm11, %zmm11, %k1
++         kortestq %k1, %k1
++         jnz 15f
++         addq $$256, $0
++         cmpq $2, $0
++         jbe 14b
++         jmp 16b
++       15:
++         vptestmb %zmm4, %zmm3, %k2
++         vptestmb %zmm6, %zmm5, %k3
++         vptestmb %zmm8, %zmm7, %k4
++         vptestmb %zmm10, %zmm9, %k5
++         kmovq %k5, $1
++         tzcntq $1, $1
++         addq $$64, $1
++         kmovq %k4, $2
++         tzcntq $2, $2
++         cmovcq $1, $2
++         addq $$64, $2
++         kmovq %k3, $1
++         tzcntq $1, $1
++         cmovcq $2, $1
++         addq $$64, $1
++         kmovq %k2, $2
++         tzcntq $2, $2
++         cmovcq $1, $2
++         addq $2, $0
++         movl $$1, ${1:k}
+          jmp 9f
+        10:
+          cmpq $$128, $4
+@@ -770,7 +811,7 @@ module SIMD::X86::AVX512
+     asm("vpbroadcastb ${5:k}, %zmm1
+          vpbroadcastb ${6:k}, %zmm2
+          xorq $0, $0
+-         leaq -256($4), $2
++         leaq -128($4), $2
+          cmpq $$256, $4
+          jbe 10f
+          cmpq $$512, $4
+@@ -806,8 +847,59 @@ module SIMD::X86::AVX512
+          orq $$63, $0
+          subq $3, $0
+          incq $0
++         cmpq $$8192, $4
++         jb 12f
++         movl $$3968, ${2:k}
++       12:
+          .p2align 5
+        1:
++         vmovdqu64 ($3,$0), %zmm3
++         vmovdqu64 64($3,$0), %zmm4
++         vpcmpeqb %zmm3, %zmm1, %k1
++         vpcmpeqb %zmm3, %zmm2, %k3
++         vpcmpeqb %zmm4, %zmm1, %k2
++         vpcmpeqb %zmm4, %zmm2, %k4
++         korq %k3, %k1, %k1
++         korq %k4, %k2, %k2
++         kortestq %k2, %k1
++         jnz 7f
++         subq $$-128, $0
++         cmpq $2, $0
++         jbe 1b
++       16:
++         movq $4, $2
++         subq $0, $2
++         jz 8f
++         cmpq $$64, $2
++         jbe 5f
++         cmpq $$256, $2
++         jae 13f
++         leaq -128($4), $2
++         cmpq $2, $0
++         jbe 1b
++         movq $2, $0
++         jmp 1b
++       5:
++         leaq -64($4), $0
++         vpcmpeqb ($3,$0), %zmm1, %k1
++         vpcmpeqb ($3,$0), %zmm2, %k2
++         korq %k2, %k1, %k1
++         kmovq %k1, $1
++         jmp 9f
++       7:
++         kmovq %k1, $1
++         kmovq %k2, $2
++         tzcntq $2, $2
++         addq $$64, $2
++         tzcntq $1, $1
++         cmovcq $2, $1
++         addq $1, $0
++         movl $$1, ${1:k}
++         jmp 9f
++       13:
++         leaq -256($4), $2
++         .p2align 5
++       14:
+          vmovdqu64 ($3,$0), %zmm3
+          vmovdqu64 64($3,$0), %zmm4
+          vmovdqu64 128($3,$0), %zmm5
+@@ -829,43 +921,32 @@ module SIMD::X86::AVX512
+          vpminub %zmm8, %zmm7, %zmm7
+          vptestnmb %zmm7, %zmm7, %k1
+          kortestq %k1, %k1
+-         jnz 7f
++         jnz 15f
+          addq $$256, $0
+          cmpq $2, $0
+-         jbe 1b
+-         movq $4, $2
+-         subq $0, $2
+-         jz 8f
+-         cmpq $$64, $2
+-         jbe 5f
+-         leaq -256($4), $0
+-         movq $0, $2
+-         jmp 1b
+-       5:
+-         leaq -64($4), $0
+-         vpcmpeqb ($3,$0), %zmm1, %k1
+-         vpcmpeqb ($3,$0), %zmm2, %k2
+-         korq %k2, %k1, %k1
+-         kmovq %k1, $1
+-         jmp 9f
+-       7:
+-         vptestnmb %zmm3, %zmm3, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestnmb %zmm4, %zmm4, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestnmb %zmm5, %zmm5, %k1
+-         kmovq %k1, $1
+-         testq $1, $1
+-         jnz 9f
+-         addq $$64, $0
+-         vptestnmb %zmm6, %zmm6, %k1
+-         kmovq %k1, $1
++         jbe 14b
++         jmp 16b
++       15:
++         vptestnmb %zmm3, %zmm3, %k2
++         vptestnmb %zmm4, %zmm4, %k3
++         vptestnmb %zmm5, %zmm5, %k4
++         vptestnmb %zmm6, %zmm6, %k5
++         kmovq %k5, $1
++         tzcntq $1, $1
++         addq $$64, $1
++         kmovq %k4, $2
++         tzcntq $2, $2
++         cmovcq $1, $2
++         addq $$64, $2
++         kmovq %k3, $1
++         tzcntq $1, $1
++         cmovcq $2, $1
++         addq $$64, $1
++         kmovq %k2, $2
++         tzcntq $2, $2
++         cmovcq $1, $2
++         addq $2, $0
++         movl $$1, ${1:k}
+          jmp 9f
+        10:
+          vmovdqu64 ($3), %zmm3

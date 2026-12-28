@@ -743,6 +743,16 @@ long = Bytes.new((1 << 20) + 100, 'e'.ord.to_u8)
   end
   compare_new_text("find_byte matches #{low}-#{high} B apart, per match", apart, ->(byte : UInt8) { byte == ','.ord.to_u8 },
     ->(work : Work) { byte_c(work, ','.ord.to_u8, 1) }, ->(work : Work) { byte_simd(work, ','.ord.to_u8, 1) })
+  next if high < 512
+  ampersands = apart.map { |bytes| bytes.map { |byte| byte == 0x2c_u8 ? 0x26_u8 : byte } }
+  compare_new_text("find_any2 matches #{low}-#{high} B apart, per match", ampersands, ->(byte : UInt8) { byte == 0x26_u8 },
+    ->(work : Work) { set_c(work, SETS[1][1], 1) }, ->(work : Work) { any2_simd(work, SETS[1][1], 1) })
+  compare_new_text("set of 3, matches #{low}-#{high} B apart, per match", ampersands, ->(byte : UInt8) { byte == 0x26_u8 },
+    ->(work : Work) { set_c(work, SETS[2][1], 1) }, ->(work : Work) { set_simd(work, SETS[2][1], 1) })
+end
+{32_768, 262_144}.each do |size|
+  compare("find_any2 #{size} B, no match", 1, ->(n : Int32) { set_c([long[100, size]], SETS[1][1], n) }, ->(n : Int32) { any2_simd([long[100, size]], SETS[1][1], n) })
+  compare("set of 3, #{size} B, no match", 1, ->(n : Int32) { set_c([long[100, size]], SETS[2][1], n) }, ->(n : Int32) { set_simd([long[100, size]], SETS[2][1], n) })
 end
 
 # `find_any2` itself, against the C for a set.

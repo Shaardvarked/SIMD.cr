@@ -64,12 +64,12 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # `find_byte` in new text. With AVX-512 `two` has a wide step of two blocks, `xor2` the same with one test
-      # for both, and `mix4` takes four blocks at a time after 4 KiB. On Arm `sel` selects the vector with the match.
+      # `find_any2` and sets with AVX-512. `pair2` takes two blocks per step up to 4 KiB, as `find_byte` does, and
+      # `cmov` finds the position in a step of four blocks without branches.
       - name: Versions
         if: ${{ !cancelled() }}
         env:
-          VERSIONS: ${{ matrix.os == 'ubuntu-latest' && 'mix4' || 'sel' }}
+          VERSIONS: ${{ matrix.os == 'ubuntu-latest' && 'cmov pair2' || 'sel' }}
         run: |
           trees="now=. again=."
           check() { # version tree
@@ -86,14 +86,5 @@ jobs:
           done
           wait
           for version in $VERSIONS; do cat "$RUNNER_TEMP/$version.txt"; done
-          # Copies broken on purpose, which the specs must catch where there is AVX-512.
-          for version in mutwa mutwb mutwc mutwd; do
-            tree="$RUNNER_TEMP/$version"
-            git worktree add -q --detach "$tree" HEAD
-            git -C "$tree" apply "$PWD/variants/$version.patch"
-            (cd "$tree"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$version"; crystal spec spec/byte-scan-positions_spec.cr 2>&1 | grep 'examples,\|size=\|rror' | head -4 | cut -c1-200 | sed "s/^/MUTANT $version /") > "$RUNNER_TEMP/$version.txt" &
-          done
-          wait
-          cat "$RUNNER_TEMP"/mutw?.txt
-          export ONLY='^find_byte (matches (513|1025|2049)|new text, per|8 KiB text, per|(1024|2048|8192|16384|32768|65536|262144|1048576) B)'
+          export ONLY='^(find_any2|set of (2|3|26),) ?(new text|8 KiB text|matches|(300|511|700|1024|1100|1500|2048|8192|32768|262144) B|(256|512|1024|2048|200)-|16-64 B text)'
           tools/time-offsets.sh 6 "$trees" 0 16 32 48 | sed 's/^/OFF /'
