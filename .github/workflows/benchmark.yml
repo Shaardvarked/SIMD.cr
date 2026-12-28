@@ -37,6 +37,14 @@ jobs:
           - {os: ubuntu-latest, sample: 10}
           - {os: ubuntu-latest, sample: 11}
           - {os: ubuntu-latest, sample: 12}
+          - {os: ubuntu-latest, sample: 13}
+          - {os: ubuntu-latest, sample: 14}
+          - {os: ubuntu-latest, sample: 15}
+          - {os: ubuntu-latest, sample: 16}
+          - {os: ubuntu-latest, sample: 17}
+          - {os: ubuntu-latest, sample: 18}
+          - {os: ubuntu-latest, sample: 19}
+          - {os: ubuntu-latest, sample: 20}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -50,19 +58,21 @@ jobs:
       - name: Machine
         run: |
           lscpu | grep -E 'Model name|L1d|L2|L3|^CPU\(s\)' | sed 's/^/CPU /'
+          lscpu | grep -E '^CPU family: +26$' && echo "ZEN5=1" >> "$GITHUB_ENV" || echo "not Zen 5: nothing is timed"
           echo "CPU $(cc --version | head -1); $(crystal --version | tr '\n' ' ')"
           crystal eval 'require "./src/SIMD/core"; puts "CPU features: #{SIMD::CPU.features}"; puts "CPU comparison: #{SIMD::CPU.direct_comparison}"'
       # Some of these machines have AVX-512, so this also checks its kernels.
       - name: Check
+        if: ${{ env.ZEN5 == '1' }}
         run: |
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
       # Two versions of run 82 again, now with every function at the same place in its cache line. z6 has the
       # comparison for Zen 5 in the caller and z7 in a function. `again` is the same code as `now`, so its
-      # difference is the noise. mutze takes Zen 4 for Zen 5.
+      # difference is the noise. Run 83 had every CPU but Zen 5, so only Zen 5 is timed here. mutze takes Zen 4 for Zen 5.
       - name: Compare versions
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.ZEN5 == '1' }}
         run: |
           trees="now=. again=."; offsets="0 16 32 48"; versions="z6 z7 mutze"
           check() { # version tree: the specs, before anything is timed
