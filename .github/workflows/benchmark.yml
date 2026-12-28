@@ -63,20 +63,21 @@ jobs:
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
       # Generated graphs that end in first_match, any_match or all_match, running straight through for up to
-      # seven vectors. qN puts the loop of four vectors N bytes into a 64-byte line, and q0s also puts the
-      # loop before it at a multiple of 32 bytes. `old` is from before the graphs stopped at the match.
+      # seven vectors, with the loop of one vector at the start of a 64-byte line. fN puts the loop of four
+      # vectors N bytes into a line. f32s and f32t also put the loop before it at a multiple of 32 and 64.
+      # `old` is from before the graphs stopped at the match.
       - name: Versions
         run: |
           check() { # version
             cd "$RUNNER_TEMP/tree-$1"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
             specs="spec/compiler-early-exit_spec.cr spec/compiler-mask-reduction_spec.cr spec/compiler-masked-tail_spec.cr spec/compiler-AVX-512-integer_spec.cr spec/compiler-int64_spec.cr spec/compiler-matrix-coverage_spec.cr"
-            if [ $1 = q0 ] || [ $1 = q0s ]; then
+            if [ $1 != old ]; then
               crystal spec $specs | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
               crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
             fi
             crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
           }
-          versions="old q0 q16 q32 q48 q0s"
+          versions="old f32 f32s f32t f16"
           for version in $versions; do
             git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
             git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
@@ -91,4 +92,4 @@ jobs:
               "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> /dev/null
             done
           done
-          python3 -I tools/compare-generated-matches.py "now=$(files now)" "old=$(files old)" "q0=$(files q0)" "q16=$(files q16)" "q32=$(files q32)" "q48=$(files q48)" "q0s=$(files q0s)"
+          python3 -I tools/compare-generated-matches.py "now=$(files now)" "old=$(files old)" "f32=$(files f32)" "f32s=$(files f32s)" "f32t=$(files f32t)" "f16=$(files f16)"
