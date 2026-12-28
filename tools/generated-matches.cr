@@ -34,6 +34,15 @@ end
         count.times { r &+= {% if op == "first" %}(K.first_{{s}}(z, v, backend: be) || -1){% else %}(K.{{op.id}}_{{s}}(z, v, backend: be) ? 1 : 0){% end %} }
         Run.sink &+= r
       end
+
+      # As most callers write it, without a backend.
+      @[NoInline]
+      def {{op.id}}_{{s}}_plain_{{off}}(z : Slice({{t.id}}), v : {{t.id}}, count : Int32) : Nil
+        {% if off > 0 %}asm("{{(["nop"] * (off * (flag?(:x86_64) ? 16 : 4))).join("\n").id}}" :::: "volatile"){% end %}
+        r = 0_i64
+        count.times { r &+= {% if op == "first" %}(K.first_{{s}}(z, v) || -1){% else %}(K.{{op.id}}_{{s}}(z, v) ? 1 : 0){% end %} }
+        Run.sink &+= r
+      end
     {% end %}
 
     def run_{{op.id}}_{{s}}(be, label, z : Slice({{t.id}}), v : {{t.id}})
@@ -47,6 +56,16 @@ end
         {% end %}
       end
       puts "#{be} {{op.id}} {{t.id}} #{label} #{times.to_a.sort.map(&.round(2)).join(" ")}"
+      return unless be.auto?
+      times = StaticArray(Float64, 4).new(Float64::MAX)
+      9.times do
+        {% for off in 0..3 %}
+          t = Time.instant
+          {{op.id}}_{{s}}_plain_{{off}}(z, v, count)
+          times[{{off}}] = Math.min(times[{{off}}], (Time.instant - t).total_nanoseconds / count)
+        {% end %}
+      end
+      puts "Default {{op.id}} {{t.id}} #{label} #{times.to_a.sort.map(&.round(2)).join(" ")}"
     end
   {% end %}
 {% end %}
