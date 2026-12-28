@@ -69,6 +69,24 @@ describe "guard-page boundary safety across lengths 0..130" do
     end
   end
 
+  {% if flag?(:x86_64) %}
+    # `Auto` takes the first of these on most CPUs with AVX-512 and the second on Zen 5.
+    it "keeps both AVX-512 comparisons in the caller within bounds at lengths 32..128" do
+      next unless SIMD::CPU.avx512_scans?
+      Guard.with_both_guards do |p1, p2, _, at_end|
+        (32..128).each do |n|
+          left = Guard.slice_at(p1, n, at_end, UInt8)
+          right = Guard.slice_at(p2, n, at_end, UInt8)
+          n.times { |i| left[i] = right[i] = (i &* 7 &+ 3).to_u8! }
+          {2, 3}.each { |how| SIMD::X86::AVX512.direct_first_mismatch(left, right, how).should be_nil }
+          right[n - 1] ^= 1
+          {2, 3}.each { |how| SIMD::X86::AVX512.direct_first_mismatch(left, right, how).should eq(n - 1) }
+          right[n - 1] ^= 1
+        end
+      end
+    end
+  {% end %}
+
   # Comparisons end with vectors that reach the last byte at each of these lengths. AVX-512
   # changes from two blocks to four at 129, to its loop at 257, and from two blocks after
   # the loop to four at 385.

@@ -246,6 +246,11 @@ For Emerald Rapids they are from before set searches started AVX-512 at 64 bytes
 machines or runs. The counts leave out the text that is new to the CPU, which came later, and the changes
 that followed it.
 
+**Differences between versions in x86-64 comparisons from before 28 December 2026 can be position alone.** Those runs were meant to time each version at four
+positions in memory, but an alignment inside a kernel put every comparison after it back at one position, and at another one in each version.
+The same instructions came out up to 43% slower that way. Byte searches had two positions of the four, and all functions on Arm had
+all four. The entries on [`first_mismatch` for Zen 5](#on-servers) are from after the correction.
+
 | CPU | Cases slower than C, before | After | Time after / before |
 | --- | ---: | ---: | ---: |
 | Zen 3 (EPYC 7763) | 69 to 70 of 148 | 3 | 0.73 |
@@ -292,7 +297,9 @@ faster again, as described below.
   fourteen with a 6975P, where the others are 0.6 to 1.3 behind, and by up to 0.7 on Emerald Rapids. With 32-byte loads the 6973P took
   2.6 to 3.1 ns in place of 4.6 to 4.8, so its 512-bit units are the likely cause. `first_mismatch` keeps the
   64-byte loads, as inputs that differ got slower.
-- **`first_mismatch` on equal inputs of 65 to 128 bytes** on Zen 5, by 0.1 to 0.2 ns against `memcmp`, when no shorter ones are among them.
+- **`first_mismatch` on inputs of 33 to 128 bytes that differ** on Zen 5, by 0.2 to 0.5 ns when it has learned the lengths. With new lengths it is
+  far ahead of the C. Equal inputs of 65 to 128 bytes were 0.1 to 0.2 behind when no shorter ones were among them, and have not been
+  timed alone since the new loads.
 - **Equal inputs of 129 to 512 bytes** against `memcmp`: with AVX-512 by 9 to 14% on Zen 5 and 2 to 8% on the other CPUs when they
   have learned the lengths, and by 10 to 11% on Zen 3 when they are new. With AVX-512 and new lengths SIMD.cr is ahead.
 - **`first_mismatch` on equal rows** with AVX-512: of 320, 448 and 576 bytes by 0.3 to 0.5 ns on Zen 4, where the versions that catch up
@@ -522,11 +529,15 @@ Each cause belongs to some CPUs only, and so does each change:
   33 to 64 bytes on Ice Lake, 12% on Granite Rapids, 15% on Emerald Rapids at learned lengths and 4% on Zen 4, and 18% for rows of 64 bytes on
   Emerald Rapids. `first_mismatch` did not get the same loads. Equal inputs took 0.85 to 1.12 of the time, but inputs that differ
   1.05 to 1.19 everywhere but on Zen 5 (0.84), because the position is in one of four blocks. Three ways to find it were timed.
-- **AVX-512: `first_mismatch` did not get those loads on Zen 5 alone either.** Six versions were timed. With a test for Zen 5 first, 33 to 128
-  bytes took 0.67 to 0.85 of the time there. But equal inputs took 8 to 12% longer on Zen 4 and 3 to 9% on Zen 3. With a limit for each CPU
-  in place of the test that was there, the other CPUs make no more tests than before, and Zen 5 took 0.78 to 0.94. But rows of one length took up to 18% longer on
-  Zen 4 and 31% on Granite Rapids, where the caller's loop now holds both comparisons. With the one for Zen 5 in a
-  function, rows of 48 to 128 bytes took 21 to 31% longer on Zen 5 itself. Hints for the layout did not help.
+- **Zen 5: `first_mismatch` on 33 to 128 bytes now has loads of 32 bytes too.** Inputs of new or learned lengths take 0.70 to 0.88 of the
+  time there, and rows of 48 to 128 bytes 0.89 to 0.96. The other CPUs keep the 64-byte loads. With 32-byte loads they
+  took up to 24% longer when the inputs differ. **The cost** is one more test for them: equal inputs of 33 to 128 bytes take 6 to 9% longer on
+  Zen 4, about a cycle, where they stay 28 to 51% ahead of the C. Intel's CPUs are within 6%.
+- **Both comparisons had to be in one `asm`.** LLVM makes a loop of its own for rows of 33 bytes and more when all rows
+  have one length, so that a row does not test it again. It does that only while the loop is small. With two `asm` blocks and a branch in Crystal it
+  stopped, and rows that never reached the new code took up to 20% longer on Zen 4. LLVM counts an `asm` as
+  one instruction, so the choice between the two is inside it. In a function of its own the new comparison took 24 to 35% longer
+  for rows of 48 to 128 bytes on Zen 5, because of the call.
 - **AVX-512: comparing only the blocks that are left was not kept.** Over 256 bytes the last step compares 256 bytes up to the end,
   even when 64 are left. Two versions compared one to four blocks of 64 instead, one with branches on what is left and one with a computed
   jump. Both bring rows of 320, 448 and 576 bytes on Zen 4 within 0.1 ns of the C or ahead, at 0.88 to 0.93 of the time. But equal inputs with
@@ -626,7 +637,9 @@ reads the next position from a list, so it need not wait. In ns per match, in th
    10% on Zen 3 and Zen 4. On AArch64 the two pointers were the better form.
    [Log](history/BENCHMARKS.md#scatter-on-x86-64-and-arm-servers)
 10. Time a change with the code at several addresses, in steps of 4 bytes on Arm and 16 on x86-64.
-    `find_byte` seemed to lose 10% twice, in builds where its own code had not changed.
+    `find_byte` seemed to lose 10% twice, in builds where its own code had not changed. Set the address of every
+    function in the assembly and check it in the program. Padding in front of the code does not get past an alignment
+    inside a kernel. Time a second copy of the old version too: what it differs by is noise.
 11. For the shortest inputs of a kernel, count the instructions around the search too. A search of
     two vectors can sit in the caller.
     [How to do that safely](ARCHITECTURE.md#rules-for-hand-written-assembly)

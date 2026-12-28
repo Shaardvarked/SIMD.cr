@@ -1,6 +1,6 @@
 # Current work and checks
 
-**Updated 27 December 2026.** Finished items leave this page and are recorded in the
+**Updated 28 December 2026.** Finished items leave this page and are recorded in the
 [changelog](../CHANGELOG.md).
 
 ## State
@@ -12,10 +12,9 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last CI run without a failure was on `4359350`. All 19 jobs that started passed, including AVX-512 on
-  Linux, Windows, Windows on Arm and SVE. The Macs have
-  [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed. Intel Macs last passed on
-  `4ceee30`. Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
+- CI passed on `a29c30d`: all 19 Linux and Windows jobs, and every spec file on Intel Macs. The Macs have
+  [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
+  Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
@@ -26,10 +25,12 @@
    [Where the time goes and what was tried](WHY-IT-MATCHES-C.md#where-the-time-goes-in-text)
    Short inputs that differ on Neoverse N2, up to 0.8 ns behind when their lengths repeat, stay as they are. The versions
    that help them slow equal inputs.
-2. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
-   the 512-bit units, which cost some Granite Rapids machines 2 ns. Time rows of one length as well:
-   [versions for Zen 5 alone](WHY-IT-MATCHES-C.md#on-servers) slowed those, and the cause is not known.
-3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+2. Time again what was decided on x86-64 with code at [one position only](WHY-IT-MATCHES-C.md#on-servers): the two versions
+   for rows of 320 to 576 bytes on Zen 4, the AVX-512 `find_byte` without its checks on Zen 4, equal inputs of 33 to 64 bytes
+   on Granite Rapids, and the counts against C.
+3. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
+   the 512-bit units on Intel too. They cost some Granite Rapids machines 2 ns. Zen 5 has such loads.
+4. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
 ## Waiting on the owner

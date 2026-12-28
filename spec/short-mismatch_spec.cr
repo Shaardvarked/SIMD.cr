@@ -29,6 +29,8 @@ require "./spec-helper"
                            avx512_first:        {24, avx512, "AVX512.short_first_mismatch"},
                            avx512_to_128_equal: {24, avx512, "AVX512.half_block_equal_bytes?"},
                            avx512_to_128_first: {24, avx512, "AVX512.two_block_first_mismatch"},
+                           avx512_direct_first: {24, avx512, "AVX512.direct_first_mismatch", 2},
+                           avx512_zen5_first:   {24, avx512, "AVX512.direct_first_mismatch", 3},
                            avx512_to_256_first: {24, avx512, "AVX512.four_block_first_mismatch"},
                            avx512_to_512_first: {24, avx512, "AVX512.wide_first_mismatch"},
                          } %}
@@ -38,7 +40,7 @@ require "./spec-helper"
       sum0 = values[0]
       {% for i in 1...traits[0] %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
       {% end %}
-      result = SIMD::X86::{{traits[2].id}}(left, right)
+      result = SIMD::X86::{{traits[2].id}}(left, right{% if traits[3] %}, {{traits[3]}}{% end %})
       total = 0.0
       {% for i in 0...traits[0] %} total = total * 0.5 + sum{{i}}
         sums[{{i}}] = total
@@ -108,6 +110,40 @@ describe "short first_mismatch" do
                   end
           first.should eq(at)
           sums.first(count).should eq(totals.first(count))
+          next unless (33..128).includes?(n)
+          sums.fill(0.0)
+          sums_around_avx512_direct_first(left, right, values.to_unsafe, sums.to_unsafe).should eq(at)
+          sums.should eq(totals)
+          sums.fill(0.0)
+          sums_around_avx512_zen5_first(left, right, values.to_unsafe, sums.to_unsafe).should eq(at)
+          sums.should eq(totals)
+        end
+      end
+    end
+  {% end %}
+
+  {% if flag?(:x86_64) %}
+    # `Auto` takes one of these for each CPU, so both are called here on every CPU that can run them.
+    it "finds the first of any two differences in 32 to 128 bytes with both AVX-512 comparisons in the caller" do
+      next unless SIMD::CPU.avx512_scans?
+      (32..128).each do |n|
+        # The bytes around the two inputs differ everywhere.
+        left_raw = Bytes.new(n + 40) { |i| (i &* 37 &+ n).to_u8! }
+        right_raw = Bytes.new(n + 40) { |i| ~left_raw[i] }
+        left, right = left_raw[7, n], right_raw[8, n]
+        right.copy_from(left)
+        {2, 3}.each { |how| SIMD::X86::AVX512.direct_first_mismatch(left, right, how).should be_nil }
+        n.times do |first|
+          right[first] ^= 0x80_u8
+          (first...n).each do |second|
+            right[second] ^= 0x01_u8
+            {2, 3}.each do |how|
+              got = SIMD::X86::AVX512.direct_first_mismatch(left, right, how)
+              fail "how=#{how} n=#{n} first=#{first} second=#{second}: got #{got.inspect}" unless got == first
+            end
+            right[second] ^= 0x01_u8
+          end
+          right[first] ^= 0x80_u8
         end
       end
     end

@@ -85,8 +85,8 @@ module SIMD::X86::AVX512
   # start and two up to the end, which are the same two up to 64 bytes. No branch depends on
   # the length or the content. The blocks are combined as in `four_block_first_mismatch`.
   # 32-byte loads do not wait for the 512-bit units, which cost Emerald Rapids up to 0.9 ns
-  # when the inputs are new. `first_mismatch` keeps its two loads of 64, as finding the
-  # position in four blocks took longer than this saves on most CPUs.
+  # when the inputs are new. `first_mismatch` keeps its two loads of 64 but on Zen 5, as finding
+  # the position in four blocks took longer than this saves on the other CPUs.
   @[AlwaysInline]
   def self.half_block_equal_bytes?(left : Bytes, right : Bytes) : Bool
     a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
@@ -107,6 +107,79 @@ module SIMD::X86::AVX512
             : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
               "zmm16", "zmm17", "zmm18", "zmm19", "k1", "memory" : "volatile")
     equal != 0
+  end
+
+  # :nodoc: 33 to 128 bytes, for a caller built without AVX-512. `how` is
+  # `CPU.direct_comparison`: 3, for Zen 5, compares with the loads of `half_block_equal_bytes?`,
+  # and 2 with those of `two_block_first_mismatch`. The loads of 32 take Zen 5 0.70 to 0.88 of
+  # the time, and the other CPUs up to 24% longer when there is a difference.
+  #
+  # Both are in one asm block because LLVM counts it as one instruction. With two blocks and a
+  # branch in Crystal it no longer made a loop of its own for rows of one length, and every row
+  # over 128 bytes took up to 20% longer.
+  #
+  # Each combined block of 32 has the first difference only if the ones before it are equal, so
+  # the masks of the first two, moved to their places, give a position in the first half and
+  # those of the last two one in the second half.
+  @[AlwaysInline]
+  def self.direct_first_mismatch(left : Bytes, right : Bytes, how : Int32) : Int32?
+    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
+    last = ::Math.max(n &- 64, 0_i64)
+    kind = how.to_u32!.to_u64!
+    at = -1_i64
+    bits = 0_u64
+    asm("movq $$-1, $0
+         cmpl $$3, ${1:k}
+         je 2f
+         bzhiq $4, $0, $1
+         kmovq $1, %k1
+         vmovdqu8 ($2), %zmm16 {%k1} {z}
+         vmovdqu8 ($2,$5), %zmm17 {%k1} {z}
+         vpcmpneqb ($3), %zmm16, %k2 {%k1}
+         vpcmpneqb ($3,$5), %zmm17, %k3 {%k1}
+         kortestq %k3, %k2
+         jz 1f
+         kmovq %k3, $0
+         tzcntq $0, $0
+         addq $5, $0
+         kmovq %k2, $1
+         tzcntq $1, $1
+         cmovncq $1, $0
+         jmp 1f
+       2:
+         leaq -32($4), $1
+         subq $5, $1
+         vmovdqu64 ($2), %ymm16
+         vmovdqu64 ($2,$1), %ymm17
+         vmovdqu64 ($2,$5), %ymm18
+         vmovdqu64 -32($2,$4), %ymm19
+         vpxorq ($3), %ymm16, %ymm16
+         vpternlogq $$0xDE, ($3,$1), %ymm16, %ymm17
+         vpternlogq $$0xDE, ($3,$5), %ymm17, %ymm18
+         vpternlogq $$0xDE, -32($3,$4), %ymm18, %ymm19
+         vptestmb %ymm19, %ymm19, %k1
+         kortestd %k1, %k1
+         jz 1f
+         vptestmb %ymm17, %ymm17, %k2
+         kmovd %k2, ${0:k}
+         shlxq $1, $0, $0
+         vptestmb %ymm16, %ymm16, %k2
+         kmovd %k2, ${1:k}
+         orq $1, $0
+         vptestmb %ymm18, %ymm18, %k2
+         kunpckdq %k2, %k1, %k1
+         kmovq %k1, $1
+         tzcntq $1, $1
+         addq $5, $1
+         tzcntq $0, $0
+         cmovcq $1, $0
+       1:"
+            : "=&r"(at), "=&r"(bits) : "r"(a), "r"(b), "r"(n), "r"(last), "1"(kind)
+            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
+              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "k2", "k3", "cc", "memory" : "volatile")
+    # As in `two_block_first_mismatch`.
+    return nil if LLVM.expect_i1(at < 0, true)
+    at.to_i32!
   end
 
   # :nodoc: 128 to 256 bytes as two blocks from the start and two up to the end. A function
