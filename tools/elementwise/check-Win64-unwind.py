@@ -163,7 +163,8 @@ def inventory(probe, dis, unwind):
                 if at in relocations:
                     target = relocations[at]
                     require(op.startswith("jmp ") and target.startswith(("*SIMD::X86::SSE2::sum_widened<",
-                            "*SIMD::X86::AVX2::short_count_byte_popcnt<")), "unexpected external jump")
+                            "*SIMD::X86::SSE2::byte_position<", "*SIMD::X86::AVX2::byte_position_over_64<",
+                            "*SIMD::X86::AVX2::short_count_byte_popcnt<")), "unexpected external jump to " + target)
                     tails[at-start] = target
                     raw = raw.split()[0]
                 else:

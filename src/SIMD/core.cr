@@ -100,7 +100,11 @@ module SIMD
   @[AlwaysInline]
   def self.position_or_nil(position : Int64) : Int32?
     asm("" : "=r"(position) : "0"(position))
-    LLVM.assume((position &+ 1).to_u64! <= 0x8000_0000_u64)
+    # A debug build has a module for each type, and Crystal before 1.22.1 crashes when two of
+    # them call `llvm.assume`.
+    {% if flag?(:release) %}
+      LLVM.assume((position &+ 1).to_u64! <= 0x8000_0000_u64)
+    {% end %}
     return nil if LLVM.expect_i1(position == -1, false)
     position.to_i32!
   end

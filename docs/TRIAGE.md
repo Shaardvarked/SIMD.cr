@@ -67,8 +67,10 @@ everything this host supports. CI covers the rest.
 | `require` path or public API changed | `bash tools/verify-consumer.sh` |
 | Spec file added, removed or renamed | `bash tools/verify-spec-inventory.sh` |
 | x86 assembly edited | `python3 tools/check-vzeroupper-clobbers.py`, and `python3 -I tools/check-Win64-epilogues.py` if an AVX exit path changed |
+| How an x86 kernel ends or what it returns changed | `python3 -I tools/elementwise/check-Win64-unwind.py NEW_DIRECTORY`, with LLVM's tools on the `PATH`. CI runs it on Windows. |
 | x86 kernels moved | `crystal run tools/x86-backend-layout.cr -- --lint` |
 | **Before a push, any host** | `bash tools/verify.sh` |
+| **Before a push, with Docker** | The debug specs on Crystal 1.20.0, the oldest supported: `docker run --rm -v "$PWD:/src:ro" crystallang/crystal:1.20.0 bash -c 'cp -R /src /tmp/w && cd /tmp/w && SIMD_SKIP_COMPILE_PROBES=1 crystal spec'`. A debug build has several modules, and an LLVM intrinsic that works in the newest Crystal can crash an older one there. |
 | x86 backend or fragment changed, on Apple silicon | `SIMD_ROSETTA_MASKS="none avx2 ssse3 all" tools/Rosetta-spec.sh`. It covers SSE2 to AVX2. Failures listed in `tools/Rosetta-known.txt` are Rosetta's own. |
 | NEON or SVE kernel changed, on AArch64 Linux | `node tools/run-NEON-guards.mjs` and `node tools/run-numeric-guards.mjs --release` |
 | SVE or SME changed, with Docker | `tools/SVE-spec.sh SPEC...`. See [below](#scalable-test-geometry). |
