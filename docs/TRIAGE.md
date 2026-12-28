@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- CI passed on `3c29990`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
+- CI passed on `51ee2b5`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
   [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
   Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
@@ -28,8 +28,6 @@
 3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own. `find_any3`, the raw-needle `find_any_of`, `find_byte_range`, `find_byte_class`
    and `first_mismatch` still return an `Int32?` from their kernels.
-4. Find out why sets are up to 19% behind the C on an M5 Pro when matches lie 513 to 1,024 bytes apart. That is just after the small steps end.
-   Selecting the vector, as `find_byte` does, took 0.93 of the time there and gained nothing at other distances.
 
 ## Waiting on the owner
 

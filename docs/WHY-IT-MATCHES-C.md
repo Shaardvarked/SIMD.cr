@@ -198,8 +198,8 @@ match than the C. A step of 64 bytes has two branches that the CPU can guess wro
 has a match, and in which vector. The C tests one vector at a time and has one. In this text most matches
 are less than 256 bytes away, so the large steps rarely paid.
 
-Searches for two or more values now test the first 512 bytes in steps of 32, each vector with a
-branch of its own, and only then take 64 at a time. Cycles per match, C / before / now:
+Searches for two or more values then tested the first 512 bytes in steps of 32, each vector with a
+branch of its own, and only after that took 64 at a time. On macOS it is 2,048 bytes since [the change below](#10-change-to-large-steps-late). Cycles per match, C / before / now:
 
 | Case | Fast cores | Slower cores |
 | --- | ---: | ---: |
@@ -236,7 +236,33 @@ On Neoverse N2 new text takes 0.93 of the time, which is 5% ahead of the C and n
 
 **It has a cost.** In a text that the CPU knows by heart, it guessed the position right and went on. Now it waits for it, which takes
 11 to 24% longer on the fast cores and 17% on the slower ones. On N2 it takes 10% longer, and there that is 12% behind the C. Searches without a match take the same time. Searches for two or more
-values gain nothing from the selection, as small steps already leave them one such branch.
+values gain nothing from the selection alone, as small steps already leave them one such branch.
+
+### 10. Change to large steps late
+
+Sets were still 16% behind the C on the M5 Pro where matches lie 513 to 1,024 bytes apart, just past the small steps. The CPU has to guess when
+the small steps end, when the large steps end, and which vector has the match. The C has small steps only and guesses once. On macOS the small steps now go on for
+2,048 bytes, and the vector is selected without a branch as in `find_byte`. Cycles for a set of 3, C / before / now:
+
+| Case | Fast cores | Slower cores |
+| --- | ---: | ---: |
+| New text, matches about 160 bytes apart | 63 / 67 / 64 | 70 / 72 / 72 |
+| Matches 257 to 512 bytes apart | 104 / 106 / 102 | 120 / 122 / 123 |
+| Matches 513 to 1,024 bytes apart | 168 / 194 / 167 | 198 / 224 / 200 |
+| Matches 1,025 to 2,048 bytes apart | 288 / 315 / 292 | 358 / 376 / 359 |
+| Matches 2,049 to 4,096 bytes apart | 524 / 540 / 535 | 668 / 665 / 678 |
+| 8 KiB text, searched again and again | 38 / 39 / 39 | 44 / 44 / 44 |
+| 2 KiB without a match | 235 / 214 / 232 | 337 / 293 / 320 |
+| 8 KiB without a match | 937 / 839 / 854 | 1,280 / 1,133 / 1,159 |
+
+`find_any2` gains 16% at 513 to 1,024 bytes and 5% at 1,025 to 2,048.
+
+**It has a cost.** Searches of 700 bytes to 2 KiB that find nothing take 2 to 12% longer, and of 8 KiB 2 to 5%. They stay ahead of the C. A change after 1,024 bytes costs less there,
+but gains only 2% for sets at 1,025 to 2,048 bytes. After 4,096 bytes it gains no more, and 8 KiB takes 5 to 7% longer. Without small steps new text takes 22 to 27% longer.
+
+**Arm servers still change after 512 bytes.** A set of 26 was 3 to 25% ahead of the C there before. With 2,048 bytes it took 0.93 to 0.96 of the time where matches lie 513 to 1,024
+bytes apart, but on Neoverse N2 1.08 to 1.11 beyond that and up to 1.19 for 2 KiB without a match. Selecting the vector takes 0.97 to 1.00 for a set of 26, and
+sets of 2 and 3 take 5% longer in texts of 16 to 64 bytes, at 0.69 of the C or less. `find_any2` and small sets use SVE2 for longer inputs and do not change.
 
 ## What did not help
 
