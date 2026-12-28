@@ -4,18 +4,18 @@ require "./spec-helper"
 # `SIMD.find_any_of` that of 16 to 32 for a set with exact tables, except on Windows.
 {% if flag?(:x86_64) && !flag?(:win32) %}
   @[AlwaysInline]
-  private def search_in_caller(input : Bytes, needle : UInt8) : Int32?
-    SIMD::X86::AVX2.return_match_to_64(input, needle)
+  private def position_in_caller(input : Bytes, needle : UInt8) : Int64
+    SIMD::X86::AVX2.return_position_to_64(input, needle)
   end
 
   @[AlwaysInline]
-  private def search_in_caller(input : Bytes, pair : {UInt8, UInt8}) : Int32?
-    SIMD::X86::AVX2.return_match2_to_64(input, pair[0], pair[1])
+  private def position_in_caller(input : Bytes, pair : {UInt8, UInt8}) : Int64
+    SIMD::X86::AVX2.return_any2_position_to_64(input, pair[0], pair[1])
   end
 
   @[AlwaysInline]
-  private def search_in_caller(input : Bytes, set : SIMD::Byte::Set) : Int32?
-    SIMD::X86::AVX2.return_member_to_32(input, set.lo_ptr)
+  private def position_in_caller(input : Bytes, set : SIMD::Byte::Set) : Int64
+    SIMD::X86::AVX2.return_member_position_to_32(input, set.lo_ptr)
   end
 
   # Holds twelve sums in registers during the search, in a method built without AVX. With
@@ -26,7 +26,7 @@ require "./spec-helper"
     {% begin %}
       {% for i in 0...12 %} sum{{i}} = values[{{i}}] + values[{{i + 1}}]
       {% end %}
-      at = search_in_caller(input, wanted)
+      at = SIMD.position_or_nil(position_in_caller(input, wanted))
       {% for i in 0...12 %} products[{{i}}] = sum{{i}} * sum{{(i + 1) % 12}}
       {% end %}
       at

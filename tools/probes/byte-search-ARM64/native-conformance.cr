@@ -529,7 +529,7 @@ require "../../../src/SIMD/compiler"
         end
       end
 
-      # 2. byte_search, find_any_of (6 needles -> find_any_nibble_exact, or SVE2 MATCH), predicates,
+      # 2. byte_search, find_any_of (6 needles -> nibble_exact_position, or SVE2 MATCH), predicates,
       #    packed_masks, numeric, logical, lookup, integer_helpers, clamp
       SIZES.each do |n|
         a = Bytes.new(n) { |i| ((i * 37 + 11) & 0x7F).to_u8 }

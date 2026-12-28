@@ -17,14 +17,14 @@ end
 {% if flag?(:x86_64) %}
   # Each holds 24 sums in registers during one search that is written into its caller, some of
   # them in xmm16 to xmm31. spec/short-mismatch_spec.cr explains the method.
-  {% for search in {"half_block_find_in_bitmap", "two_block_find_in_bitmap"} %}
+  {% for search in {"half_block_bitmap_position", "two_block_bitmap_position"} %}
     @[NoInline]
     @[TargetFeature("+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl,+avx512vbmi")]
     private def sums_around_{{search.id}}(input : Bytes, bitmap : Pointer(UInt64), values : Pointer(Float64), sums : Pointer(Float64))
       sum0 = values[0]
       {% for i in 1...24 %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
       {% end %}
-      result = SIMD::X86::AVX512.{{search.id}}(input, bitmap)
+      result = SIMD.position_or_nil(SIMD::X86::AVX512.{{search.id}}(input, bitmap))
       total = 0.0
       {% for i in 0...24 %} total = total * 0.5 + sum{{i}}
         sums[{{i}}] = total
@@ -33,14 +33,18 @@ end
     end
   {% end %}
 
-  {% for search in {"two_block_find_byte", "half_block_find_any2", "two_block_find_any2"} %}
+  {% for search in {"two_block_byte_position", "half_block_any2_position", "two_block_any2_position"} %}
     @[NoInline]
     @[TargetFeature("+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl")]
     private def sums_around_{{search.id}}(input : Bytes, first : UInt8, second : UInt8, values : Pointer(Float64), sums : Pointer(Float64))
       sum0 = values[0]
       {% for i in 1...24 %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
       {% end %}
-      result = SIMD::X86::AVX512.{{search.id}}(input, first{% unless search == "two_block_find_byte" %}, second{% end %})
+      {% if search == "two_block_byte_position" %}
+        result = SIMD.position_or_nil(SIMD::X86::AVX512.two_block_byte_position(input, first))
+      {% else %}
+        result = SIMD.position_or_nil(SIMD::X86::AVX512.{{search.id}}(input, first, second))
+      {% end %}
       total = 0.0
       {% for i in 0...24 %} total = total * 0.5 + sum{{i}}
         sums[{{i}}] = total
@@ -168,12 +172,12 @@ describe SIMD::Byte::Set do
           input[at] = 0x26_u8 if at
           if n <= 64
             sums.fill(0.0)
-            sums_around_half_block_find_in_bitmap(input, set.bitmap_ptr, values.to_unsafe, sums.to_unsafe).should eq(at)
+            sums_around_half_block_bitmap_position(input, set.bitmap_ptr, values.to_unsafe, sums.to_unsafe).should eq(at)
             sums.should eq(totals)
           end
           if n >= 64
             sums.fill(0.0)
-            sums_around_two_block_find_in_bitmap(input, set.bitmap_ptr, values.to_unsafe, sums.to_unsafe).should eq(at)
+            sums_around_two_block_bitmap_position(input, set.bitmap_ptr, values.to_unsafe, sums.to_unsafe).should eq(at)
             sums.should eq(totals)
           end
         end
@@ -190,7 +194,7 @@ describe SIMD::Byte::Set do
         {nil, 0, n // 2, n - 1}.each do |at|
           input = Bytes.new(n, 0x61_u8)
           input[at] = 0x26_u8 if at
-          {% for search in {"half_block_find_any2", "two_block_find_any2", "two_block_find_byte"} %}
+          {% for search in {"half_block_any2_position", "two_block_any2_position", "two_block_byte_position"} %}
             if {% if search.starts_with?("half") %} n <= 64 {% else %} n >= 64 {% end %}
               sums.fill(0.0)
               sums_around_{{search.id}}(input, 0x26_u8, 0x3c_u8, values.to_unsafe, sums.to_unsafe).should eq(at)

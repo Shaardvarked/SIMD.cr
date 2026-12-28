@@ -233,7 +233,7 @@ require "./probes/NEON-compiler/graphs"
     SETS = {Bytes[0x9A], Bytes[0x5A, 0x6B, 0x9A], Bytes[0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC], Bytes.new(26) { |i| (0x90 + i).to_u8 }}.map { |bytes| SIMD::Byte::Set.new(bytes) }
 
     def self.test_byte_search_guards(n : Int32, edge : Symbol, backend : SIMD::Backend) : Nil
-      # Byte search and numeric ops: shrn movemask searches, find_any_nibble_exact (6 needles), clamp, packed_masks, store_packed, dot_widen
+      # Byte search and numeric ops: shrn movemask searches, nibble_exact_position (6 needles), clamp, packed_masks, store_packed, dot_widen
       mapped(n, edge) do |buf|
         mapped(n, edge) do |other|
           mapped(n, edge) do |dst|

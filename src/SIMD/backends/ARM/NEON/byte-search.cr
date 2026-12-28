@@ -249,8 +249,8 @@ module SIMD::ARM::NEON
     bits.zero? ? nil : offset.to_i + ((63 - bits.leading_zeros_count) >> 2)
   end
 
-  def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
-    return Scalar.find_any2(input, first, second) if input.size < WIDTH
+  def self.any2_position(input : Bytes, first : UInt8, second : UInt8) : Int64
+    return SIMD.position_or_minus(Scalar.find_any2(input, first, second)) if input.size < WIDTH
 
     first_match(input,
       "dup v1.16b, ${7:w}
@@ -258,7 +258,11 @@ module SIMD::ARM::NEON
       "cmeq v0.16b, @, v1.16b
        cmeq @, @, v2.16b
        orr @, v0.16b, @",
-      [first.to_u32, second.to_u32], ["v0", "v1", "v2"])
+      [first.to_u32, second.to_u32], ["v0", "v1", "v2"], position: true)
+  end
+
+  def self.find_any2(input : Bytes, first : UInt8, second : UInt8) : Int32?
+    SIMD.position_or_nil(any2_position(input, first, second))
   end
 
   def self.find_any3(input : Bytes, first : UInt8, second : UInt8, third : UInt8) : Int32?
@@ -401,7 +405,7 @@ module SIMD::ARM::NEON
   # first. Each byte `c` takes byte `c >> 3` of the bitmap and tests bit
   # `c & 7`, which is exact for every set.
   @[AlwaysInline]
-  def self.find_any_bitmap_short(input : Bytes, bitmap : Pointer(UInt64)) : Int32?
+  def self.short_bitmap_position(input : Bytes, bitmap : Pointer(UInt64)) : Int64
     return_short_match(input,
       "ldp q1, q2, [$3]
        movi v3.16b, #7
@@ -411,22 +415,22 @@ module SIMD::ARM::NEON
        ushl v3.16b, v4.16b, v3.16b
        tbl v0.16b, {v1.16b, v2.16b}, v0.16b
        cmtst v0.16b, v0.16b, v3.16b",
-      [bitmap], ["v1", "v2", "v3", "v4"])
+      [bitmap], ["v1", "v2", "v3", "v4"], position: true)
     ptr = input.to_unsafe
-    i = 0
+    i = 0_i64
     while i < input.size
       byte = ptr[i]
       return i if bitmap[byte >> 6].bit(byte & 63) == 1
       i &+= 1
     end
-    nil
+    -1_i64
   end
 
   # :nodoc: The first byte of `input`, which has at least 16, whose two entries
   # in `tables` share a bit. The tables are 16 entries for a byte's low four
   # bits, then 16 for its high four.
   @[AlwaysInline]
-  def self.find_in_exact_tables(input : Bytes, tables : Pointer(UInt8)) : Int32?
+  def self.exact_tables_position(input : Bytes, tables : Pointer(UInt8)) : Int64
     first_match(input,
       "ldp q1, q2, [$7]
        movi v3.16b, #0x0f",
@@ -435,7 +439,7 @@ module SIMD::ARM::NEON
        tbl v0.16b, {v1.16b}, v0.16b
        tbl @, {v2.16b}, @
        cmtst @, v0.16b, @",
-      [tables], ["v0", "v1", "v2", "v3"])
+      [tables], ["v0", "v1", "v2", "v3"], position: true)
   end
 
   private def self.count_nibble_lut(input : Bytes, tables : Pointer(UInt8), byte_class : SIMD::Byte::Class) : Int32
@@ -544,16 +548,16 @@ module SIMD::ARM::NEON
     case byte_class
     when .ascii_whitespace?
       tables = WHITESPACE_TABLES
-      find_in_exact_tables(input, tables.to_unsafe)
+      SIMD.position_or_nil(exact_tables_position(input, tables.to_unsafe))
     when .ascii_hexadecimal_digit?
       tables = HEX_TABLES
-      find_in_exact_tables(input, tables.to_unsafe)
+      SIMD.position_or_nil(exact_tables_position(input, tables.to_unsafe))
     when .ascii_identifier_start?
       tables = ID_START_TABLES
-      find_in_exact_tables(input, tables.to_unsafe)
+      SIMD.position_or_nil(exact_tables_position(input, tables.to_unsafe))
     when .ascii_identifier_continue?
       tables = ID_CONT_TABLES
-      find_in_exact_tables(input, tables.to_unsafe)
+      SIMD.position_or_nil(exact_tables_position(input, tables.to_unsafe))
     else
       Scalar.find_byte_class(input, byte_class)
     end
@@ -581,15 +585,15 @@ module SIMD::ARM::NEON
     end
   end
 
-  # `tables` as `find_in_exact_tables` takes them, for the set in `bitmap`.
-  def self.find_any_nibble_exact(haystack : Bytes, tables : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
-    return find_any_bitmap_short(haystack, bitmap) if haystack.size < WIDTH
+  # `tables` as `exact_tables_position` takes them, for the set in `bitmap`.
+  def self.nibble_exact_position(haystack : Bytes, tables : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int64
+    return short_bitmap_position(haystack, bitmap) if haystack.size < WIDTH
 
-    find_in_exact_tables(haystack, tables)
+    exact_tables_position(haystack, tables)
   end
 
   def self.find_any_nibble_verified(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
-    return find_any_bitmap_short(haystack, bitmap) if haystack.size < WIDTH
+    return SIMD.position_or_nil(short_bitmap_position(haystack, bitmap)) if haystack.size < WIDTH
 
     # One 16-byte block per step (label 1) up to the block ending at the input's
     # end, which is taken last (label 3), so no scalar tail runs. A candidate

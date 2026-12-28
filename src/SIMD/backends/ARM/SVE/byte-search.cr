@@ -66,7 +66,7 @@ module SIMD::ARM::SVE
   end
 
   # `needles` (1 to 16 bytes, read up to `count`) as the two words
-  # `find_any_match` takes: bytes 0-7 and 8-15 of the table, the last needle
+  # `any_match_position` takes: bytes 0-7 and 8-15 of the table, the last needle
   # repeated past `count`.
   def self.needle_words(needles : Pointer(UInt8), count : Int32) : {UInt64, UInt64}
     last = count - 1
@@ -82,7 +82,7 @@ module SIMD::ARM::SVE
   # The earliest byte of `input` equal to any byte of the 16-byte needle
   # table whose bytes 0-7 are `lo` and 8-15 are `hi`.
   @[TargetFeature("+sve2")]
-  def self.find_any_match(input : Bytes, lo : UInt64, hi : UInt64) : Int32?
+  def self.any_match_position(input : Bytes, lo : UInt64, hi : UInt64) : Int64
     ptr = input.to_unsafe
     n = input.size.to_i64
     res = 0_i64
@@ -166,6 +166,6 @@ module SIMD::ARM::SVE
             : "r"(ptr), "r"(n), "r"(lo), "r"(hi)
             : "z0", "z1", "z2", "z3", "z4", "p0", "p1", "p2", "cc", "memory"
             : "volatile")
-    res >= 0 ? res.to_i32 : nil
+    res
   end
 end

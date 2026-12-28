@@ -92,9 +92,10 @@ Homebrew's. x86-64 has no such floor.
   searches with a `SIMD::Byte::Set` now run at the speed of hand-written NEON
   at the lengths tested, on its fast and its slower cores. The exceptions are
   comparisons of one fixed length under 16 bytes, which take up to 0.5 ns
-  longer, and text with many matches, where a match takes up to 10% longer. A
-  prepared set of one or two bytes takes up to 1 ns longer than before on
-  inputs over 128 bytes.
+  longer, and text with many matches, where a match takes up to 10% longer.
+- `find_byte`, `find_any2` and `find_any_of` with a prepared set always put their
+  usual search into the caller. That is faster for short inputs and makes each
+  call larger in the program, by 80 to 260 instructions on x86-64.
 - `first_mismatch` and `equal_bytes?` compare inputs under 16 bytes as one or
   two words in place of byte by byte. On the M5 Pro, 15 equal bytes take 1 ns,
   down from 5 and 9.

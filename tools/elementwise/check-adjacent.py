@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 codegen = import_module("check-code-generation")
 
-SCANS = {"find_byte", "first_non_ascii", "count_byte"}
+SCANS = {"byte_position", "first_non_ascii", "count_byte"}
 SHORT = "short_count_byte_popcnt"
 AVX2 = '"*SIMD::X86::AVX2::'
 AVX512 = '"*SIMD::X86::AVX512::'
@@ -31,12 +31,13 @@ KERNELS = {
     "validate_mask_lanes!<Slice(UInt16)>",
     "pack_mask_u16<Slice(UInt8), Slice(UInt16)>",
     "sum_widened<Slice(Int16)>", "sum_widened<Slice(UInt8)>",
-    "first_non_ascii<Slice(UInt8)>", "find_byte<Slice(UInt8), UInt8>",
-    "find_byte_over_64<Slice(UInt8), UInt8>",
+    "first_non_ascii<Slice(UInt8)>", "byte_position<Slice(UInt8), UInt8>",
+    "byte_position_over_64<Slice(UInt8), UInt8>",
     "count_byte<Slice(UInt8), UInt8>", SHORT + "<Slice(UInt8), UInt8>",
 }
-ROOTS = SCANS | {"pack_mask_u16", "unpack_mask_u16", "select_mask_packed_u16",
-                 "sum_Int16", "sum_UInt8", "sum_Float32", "sum_Float64"}
+ROOTS = {"find_byte", "first_non_ascii", "count_byte",
+         "pack_mask_u16", "unpack_mask_u16", "select_mask_packed_u16",
+         "sum_Int16", "sum_UInt8", "sum_Float32", "sum_Float64"}
 for sign in ("Int", "UInt"):
     ROOTS.update((f"mul_widened_{sign}16", f"narrow_saturating_{sign}16"))
     KERNELS.update((f"mul_widened<Slice({sign}32), Slice({sign}16), Slice({sign}16)>",
@@ -44,12 +45,12 @@ for sign in ("Int", "UInt"):
 for fp in ("Float32", "Float64"):
     KERNELS.add(f"sum_avx2<Pointer({fp}), Int64, Int64, Pointer({fp})>")
 
-# `SIMD.find_byte` holds these two searches itself. The AVX2 one runs only after a test of
+# `SIMD.byte_position` holds these two searches itself. The AVX2 one runs only after a test of
 # `CPU.direct_avx2_max`, which is 0 on a CPU without AVX2. The AVX-512 one runs only for an input
 # longer than `CPU.direct_avx512_over`, and without AVX-512 no input is.
 IN_CALLER = ("vmovq vpbroadcastb vpcmpeqb vpcmpeqb vpmovmskb vpmovmskb vzeroupper".split(),
              "vpbroadcastb movq vpcmpeqb vpcmpeqb kortestq je kmovq tzcntq addq kmovq tzcntq cmovaeq".split())
-HOLDS_SEARCH = ("check_find_byte", '"*SIMD::find_byte<')
+HOLDS_SEARCH = ("check_find_byte", '"*SIMD::byte_position<')
 
 SYMBOL = r'("[^"\n]+"|[\w.]+)'
 FUNCTION = re.compile(r'^define [^\n]*?@' + SYMBOL + r'\([^\n]*?#(\d+)[^\n]*\n(.*?)^\}', re.M | re.S)
@@ -117,7 +118,7 @@ def callees(body):
 
 
 def without_search(name, code):
-    """Drop the two blocks allowed in `SIMD.find_byte`, matched by their instructions."""
+    """Drop the two blocks allowed in `SIMD.byte_position`, matched by their instructions."""
     if not name.startswith(HOLDS_SEARCH):
         return code
 
@@ -180,7 +181,7 @@ def inspect(ir, asm, arch, generic=True):
                 # These three scans share the public wrappers. LLVM 20 can
                 # reject their ZMM operands if they inherit a v3 build CPU.
                 op = name[len(AVX512):].split("<")[0]
-                extra = {"count_byte": ",+popcnt", "find_byte": ",-vzeroupper"}
+                extra = {"count_byte": ",+popcnt", "byte_position": ",-vzeroupper"}
                 features = codegen.FEATURES["AVX512"] + ",+bmi2" + extra.get(op, "")
                 if (op not in SCANS or op in scans or "asm sideeffect" not in body or
                         '"target-cpu"="x86-64"' not in attrs[attr] or
@@ -193,7 +194,7 @@ def inspect(ir, asm, arch, generic=True):
                 signature = name[len(AVX2):].split(">:")[0] + ">"
                 if signature in kernels or signature not in KERNELS or "asm sideeffect" not in body:
                     raise ValueError("unexpected, duplicate or empty kernel")
-                extra = {SHORT: ",+popcnt", "find_byte_over_64": ",-vzeroupper"}
+                extra = {SHORT: ",+popcnt", "byte_position_over_64": ",-vzeroupper"}
                 features = "+avx2" + extra.get(signature.split("<")[0], "")
                 if ('"target-cpu"="x86-64"' not in attrs[attr] or
                         f'"target-features"="{features}"' not in attrs[attr]):

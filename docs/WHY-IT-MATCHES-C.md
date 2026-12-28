@@ -139,6 +139,9 @@ every search. With that code in its own function each caller gets the search its
 | Neoverse V3, up to 128 bytes | 0.76 to 0.91 |
 | M5 Pro, up to 128 bytes | 0.70 to 0.81 on the fast cores, 0.69 to 0.90 on the slower ones |
 
+Since the same day `find_byte`, `find_any2` and `find_any_of` with a prepared set are marked `@[AlwaysInline]`, because LLVM still called them in a
+program with four searches of each. A call takes about 80 instructions in its caller for `find_byte` on x86-64 and up to 260 for the others.
+
 From 1,024 bytes up it makes no difference. **The cost** is for a program that calls it in one place: 4 to 16 bytes take up to 12% longer
 on Neoverse, 0.1 to 0.2 ns, and up to 0.8 cycles longer on the M5 Pro.
 
@@ -237,7 +240,8 @@ Never by more than about a nanosecond:
   lengths are equal and not negative, and that tracing is off. When lengths vary the two are
   level on the fast cores, and SIMD.cr is about a cycle behind on the slower ones.
 - **C that has every method** (`IDEAS=5`) wins at a set of one member and 160 bytes, 3.5 ns
-  against 4.5. SIMD.cr takes the full dispatcher there to reach `find_byte`. Using the tables
+  against 4.5. SIMD.cr took the full dispatcher there to reach `find_byte`. Now it goes straight there, in 14.6 cycles
+  and not 17.6 on the fast cores, and has not been timed against this C since. Using the tables
   for longer inputs instead was slower on both kinds of core.
 - **C that only reports which 16-byte block differs** wins at 16 and 128 bytes on the slower
   cores, and when the first byte of a long row differs, by about one cycle. SIMD.cr finds the
@@ -635,20 +639,30 @@ ns on Emerald Rapids and from 2.0 to 1.9 on Zen 4, and stayed at 1.3 on Zen 5.
 ### Where the time goes in text
 
 Each search for `,` starts where the last match was, so the CPU cannot start it before it knows that position. A second loop does the same work but
-reads the next position from a list, so it need not wait. In ns per match, in the 8 KiB text that repeats:
+reads the next position from a list, so it need not wait. In ns per match, in the 8 KiB text that repeats, before and after 28 December 2026:
 
-| CPU | C | SIMD.cr | Difference | C, no wait | SIMD.cr, no wait | Difference |
-| --- | --- | --- | --- | --- | --- | --- |
-| Zen 4 | 9.69 | 10.43 | 0.74 | 5.75 | 5.63 | -0.12 |
-| Zen 5 | 6.28 | 6.67 | 0.39 | 3.66 | 3.48 | -0.18 |
-| Granite Rapids | 7.99 | 8.96 | 0.97 | 4.42 | 4.81 | 0.39 |
-| Zen 3, before its last change | 9.64 | 11.52 | 1.88 | 6.15 | 7.86 | 1.71 |
+| CPU | C | Before | Now | C, no wait | Before, no wait | Now, no wait |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zen 3 | 9.76 | 10.96 | 10.29 | 6.15 | 7.66 | 7.21 |
+| Zen 4 | 9.74 | 10.19 | 9.72 | 5.55 | 5.15 | 4.89 |
+| Zen 5 | 6.78 | 6.93 | 6.48 | 3.83 | 3.48 | 3.37 |
+| Ice Lake | 10.28 | 10.87 | 10.10 | 6.70 | 6.99 | 6.16 |
+| Emerald Rapids | 10.89 | 11.74 | 11.08 | 5.83 | 6.10 | 5.63 |
+| Granite Rapids | 8.57 | 8.98 | 8.48 | 4.51 | 4.47 | 4.16 |
+| Neoverse N2 | 15.82 | 16.75 | 16.44 | 11.47 | 11.64 | 11.40 |
 
-- **On Zen 4 and Zen 5 all of the difference is the wait.** The steps from the matching vector to the next address take longer than in
-  the C. On Granite Rapids that is 60% of it.
-- **On Zen 3 it is work.** Only 9% is the wait.
-- **The benchmark adds some.** It turns `nil` into the -1 that the C returns, and the next search waits for that. With a test for `nil`, as a
-  program has, SIMD.cr is 5 to 14% behind in this text, where it is 9 to 16% with the -1.
+- **The next search waited for the form of the result.** The kernels returned an `Int32?`. A caller that used it as an index had to widen it, and
+  one that turned `nil` into -1 as the C does had to choose between two values. The next search waited for both. Now the kernels return
+  the position as an `Int64`, with -1 for no match, and `SIMD.position_or_nil` makes the `Int32?` in the caller. LLVM knows the range of the
+  position there and needs neither step.
+- **It helps short searches more.** Without a match `find_byte` takes 0.83 to 0.97 of the time up to 256 bytes on x86-64 and 0.90 to 0.98 on N2.
+  `find_any2` and searches with a set return positions too, and on x86-64 sets take a median of 0.92 to 0.99 of the time.
+- **It needs three things.** LLVM has to see one value, learn its range before the test for -1, and have a hint that the test is a branch. Without the
+  first, LLVM 22 on the servers copied the search into the loop, followed each way out of it apart and forgot the range. The whole gain
+  was lost, while LLVM 23 on the Mac kept it.
+- **On Zen 3 the rest is work,** not the wait: 17% without the wait, in the text that repeats.
+- **In text that the CPU has not seen before** a match takes 0.97 to 0.99 of the time. `find_byte` is still 11% behind the C there on Zen 5 and 6% on
+  Zen 4, for a reason not found yet.
 - **What did not help.** The first block before any test of the length took 0.98 to 1.00 of the time in text, and up to 1.26 at 129 to 511
   bytes without a match. One test of the length for inputs from 512 bytes took as long in text and up to 1.09 there. In the wide step, a choice between
   whole positions, with no additions in between, took 0.98 on Zen 4 and Zen 5 and 1.01 on Granite Rapids, and new text took as long as
@@ -665,7 +679,8 @@ reads the next position from a list, so it need not wait. In ns per match, in th
 6. After adding a path for one length, time the others again, and check that the public method
    is still inlined.
 7. Count instructions as well as time. Fast cores hide waste that slower ones pay for.
-8. Read what LLVM does with the result of the `asm`, not only the `asm`.
+8. Read what LLVM does with the result of the `asm`, not only the `asm`. Read it from the compiler that your users have:
+   LLVM 22 on Linux and LLVM 23 on macOS inline differently.
 9. Count the loop's own instructions in plain Crystal too. In `scatter` on x86-64, moving two
    pointers and a count took seven a step and one index for both took three, which was worth
    10% on Zen 3 and Zen 4. On AArch64 the two pointers were the better form.

@@ -275,7 +275,7 @@ module Probe::SVE
           lo[b & 0x0F] |= 1_u8 << k
           hi[b >> 4] |= 1_u8 << k
         end
-        SIMD::ARM::NEON.find_any_nibble_exact(hay, lo, bm.to_unsafe)
+        SIMD.position_or_nil(SIMD::ARM::NEON.nibble_exact_position(hay, lo, bm.to_unsafe))
       else
         needles.each do |b|
           bit = 1_u8 << ((b >> 4) & 7)

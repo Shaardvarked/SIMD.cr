@@ -6,7 +6,7 @@ module SIMD::X86::SSE2
   class_getter search_calls = [] of Symbol
 
   @[TargetFeature("+ssse3")]
-  def self.find_any_nibble_exact_ssse3(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int32?
+  def self.nibble_exact_position_ssse3(haystack : Bytes, lo_lut : Pointer(UInt8), hi_lut : Pointer(UInt8), bitmap : Pointer(UInt64)) : Int64
     search_calls << :exact
     previous_def
   end

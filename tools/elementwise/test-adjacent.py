@@ -102,12 +102,12 @@ cmovaeq %rdi, %rcx
         calls = [f"call void @{helper}()"]
         for sig in sorted(adjacent.KERNELS):
             name = adjacent.AVX2 + sig + ':Nil"'
-            pin = 2 if sig.startswith(adjacent.SHORT) else 5 if sig.startswith("find_byte_over_64<") else 1
+            pin = 2 if sig.startswith(adjacent.SHORT) else 5 if sig.startswith("byte_position_over_64<") else 1
             emit(name, 'call void asm sideeffect "..."', pin)
             calls.append(f"call void @{name}()")
         for op in sorted(adjacent.SCANS):
             name = adjacent.AVX512 + op + '<Slice(UInt8)>:Int32"'
-            emit(name, 'call void asm sideeffect "..."', {"count_byte": 4, "find_byte": 6}.get(op, 3))
+            emit(name, 'call void asm sideeffect "..."', {"count_byte": 4, "byte_position": 6}.get(op, 3))
             calls.append(f"call void @{name}()")
         for root in sorted(adjacent.ROOTS):
             emit("check_" + root, "\n  ".join(calls) if root == "pack_mask_u16" else "ret void")

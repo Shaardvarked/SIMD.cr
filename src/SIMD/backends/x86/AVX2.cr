@@ -13,13 +13,13 @@ module SIMD::X86::AVX2
   private COUNT_TAIL_MASK = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"
 
   # :nodoc: Searches 32 to 64 bytes, the vector at each end, and returns from the
-  # caller. `SIMD.find_byte` holds this code itself, as the call to a kernel and its
+  # caller. `SIMD.byte_position` holds this code itself, as the call to a kernel and its
   # tests of the length took longer than the search.
   #
   # The caller may be built without AVX. LLVM then ignores a clobber of `ymm0` without
   # an error, so the registers written here are also listed as `xmm0` to `xmm2`. On
   # Windows the caller must be built with AVX, because of `finish_win64_avx`.
-  macro return_match_to_64(input, needle)
+  macro return_position_to_64(input, needle)
     %base = {{input}}.to_unsafe
     %last = %base + ({{input}}.size &- 32)
     %byte = {{needle}}.to_u64
@@ -37,18 +37,22 @@ module SIMD::X86::AVX2
             : "xmm0", "xmm1", "xmm2", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory"
             : "volatile")
     SIMD::X86.finish_win64_avx
-    return %head.trailing_zeros_count.to_i32! if %head != 0_u32
-    return %tail.trailing_zeros_count.to_i32! &+ {{input}}.size &- 32 if %tail != 0_u32
-    return nil
+    return %head.trailing_zeros_count.to_i64! if %head != 0_u32
+    return %tail.trailing_zeros_count.to_i64! &+ {{input}}.size &- 32 if %tail != 0_u32
+    return -1_i64
   end
 
   @[TargetFeature("+avx2", cpu: "x86-64")]
-  def self.find_byte(input : Bytes, needle : UInt8) : Int32?
-    return SSE2.find_byte(input, needle) if LLVM.expect_i1(input.size < WIDTH, false)
+  def self.byte_position(input : Bytes, needle : UInt8) : Int64
+    return SSE2.byte_position(input, needle) if LLVM.expect_i1(input.size < WIDTH, false)
     if input.size <= 2 * WIDTH
-      return_match_to_64(input, needle)
+      return_position_to_64(input, needle)
     end
-    find_byte_over_64(input, needle)
+    byte_position_over_64(input, needle)
+  end
+
+  def self.find_byte(input : Bytes, needle : UInt8) : Int32?
+    SIMD.position_or_nil(byte_position(input, needle))
   end
 
   # :nodoc: The input must have more than 64 bytes. The assembly ends with `vzeroupper`, and
@@ -56,7 +60,7 @@ module SIMD::X86::AVX2
   # needs no overflow checks. Without the three, text takes 2 to 3% less time on Zen 3. The
   # hint keeps the test for a match a branch, where LLVM would pick two `cmov`.
   @[TargetFeature("+avx2,-vzeroupper", cpu: "x86-64")]
-  def self.find_byte_over_64(input : Bytes, needle : UInt8) : Int32?
+  def self.byte_position_over_64(input : Bytes, needle : UInt8) : Int64
     # 128 bytes per step (label 1): four compares or-ed into one mask to
     # test, a match then located in the step (label 7). The 1 to 127 bytes
     # left, or a whole input of 65 to 128 bytes, run with no loop. This takes
@@ -231,8 +235,8 @@ module SIMD::X86::AVX2
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "r11", "cc", "memory"
             : "volatile")
     SIMD::X86.finish_win64_avx
-    return nil if LLVM.expect_i1(bits == 0_u64, false)
-    offset.to_i32! &+ bits.trailing_zeros_count
+    return -1_i64 if LLVM.expect_i1(bits == 0_u64, false)
+    (offset &+ bits.trailing_zeros_count).to_i64!
   end
 
   @[TargetFeature("+avx2", cpu: "x86-64")]

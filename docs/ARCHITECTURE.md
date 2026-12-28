@@ -157,18 +157,24 @@ other limits, such as shifts and `count_byte_class`, are described in [API.md](A
 Generated families have their own [size policy](OPERATIONS.md#1-baseline-size-policy-simdcpuresolve).
 To see the choice for a call, run the program with `SIMD_TRACE_DISPATCH=1`.
 
-**Four searches test `Auto`'s usual choice first.** `first_mismatch`, `equal_bytes?`, `find_byte` and
+**Five searches test `Auto`'s usual choice first.** `first_mismatch`, `equal_bytes?`, `find_byte`, `find_any2` and
 `find_any_of` with a prepared set compare the length with one value and call the kernel. That
 value also stands for the CPU's features and for tracing being off: `CPU.untraced_neon?`,
 `CPU.direct_comparison`, `CPU.direct_sve_under`, `CPU.direct_avx2_max`, `CPU.direct_avx512_over`, the
 same two for comparisons (`CPU.direct_avx2_comparison_max`, `CPU.direct_avx512_comparison_over`) and
-`Byte::Set#exact_limit`, `#avx512_over`, `#avx512_short_max` and `#find_byte_over`. Every other call goes
+`Byte::Set#exact_limit`, `#avx512_over`, `#avx512_short_max` and `#compare_over`. Every other call goes
 through the dispatcher. Both must choose the same kernel, and the specs can check only the
 dispatcher's choice, because tracing turns the first test off.
 
-The two comparisons have a method without `backend:` for this, marked `@[AlwaysInline]`, and one with it.
+Each has a method without `backend:` for this, marked `@[AlwaysInline]`, and one with it.
 Crystal drops that annotation from a method with named arguments. LLVM 22 on Linux had stopped inlining
-`first_mismatch` when it grew by one test, while LLVM 23 on macOS still did.
+`first_mismatch` when it grew by one test, while LLVM 23 on macOS still did. Both had stopped inlining the byte
+searches in a program that calls them in several places.
+
+**The three byte searches pass a position, not an `Int32?`.** Their kernels and dispatchers return an `Int64`, with -1 for
+no match, and the public method makes the `Int32?` with `SIMD.position_or_nil`. That tells LLVM the range of the position, so
+a caller that uses it as an index has no sign extension to wait for.
+[What it is worth](WHY-IT-MATCHES-C.md#where-the-time-goes-in-text)
 
 ### AVX-512
 
@@ -237,7 +243,7 @@ search that finds nothing.
 `SIMD::X86.finish_win64_avx` need that call for Windows unwinding, so keep it.
 
 **AVX in a caller.** LLVM accepts AVX instructions in the `asm` of a method without `@[TargetFeature]`, so a very short
-search can sit in its caller (`return_match_to_64` in `src/SIMD/backends/x86/AVX2.cr`, `return_member_to_32` in
+search can sit in its caller (`return_position_to_64` in `src/SIMD/backends/x86/AVX2.cr`, `return_member_position_to_32` in
 `AVX2/byte-search.cr`). In code built without AVX, LLVM
 ignores a clobber of `ymm0` and gives no error. The caller's floating-point values are then overwritten. List `xmm0`,
 `xmm1` and so on for every register the `asm` writes, and all of `ymm0` to `ymm15` as well for callers built with AVX.
