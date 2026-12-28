@@ -68,11 +68,11 @@ jobs:
             spec/explicit-tier_spec.cr
       # `first_mismatch` on 33 to 128 bytes with both comparisons in one asm block: loads of 32 on Zen 5 and of 64 on
       # the other CPUs with AVX-512 (one). Every function is at the same place in its cache line. `again` is the
-      # same code as `now`, so its difference is the noise. mutone1 loads one byte off, mutone2 takes Zen 4 for Zen 5.
+      # same code as `now`, so its difference is the noise. oneb needs one register less. mutoneb takes the wrong half.
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=. again=."; offsets="0 16 32 48"; versions="one mutone1 mutone2"
+          trees="now=. again=."; offsets="0 16 32 48"; versions="one oneb mutoneb"
           check() { # version tree: the specs, before anything is timed
             cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
             crystal spec spec/short-mismatch_spec.cr spec/guard-pages_spec.cr spec/dispatch_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
