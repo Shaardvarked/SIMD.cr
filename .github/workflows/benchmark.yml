@@ -58,12 +58,13 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # `first_mismatch` on 33 to 128 bytes with 32-byte loads, on Zen 5 only. z5h keeps them out of the path of
-      # the other CPUs. mutza to mutzc break the kernel, and mutzd takes Zen 4 for Zen 5.
+      # `first_mismatch` on 33 to 128 bytes with 32-byte loads, on Zen 5 only, without another test on the other
+      # CPUs. z6 has them in the caller and z7 in a function. z6h and z7h have a hint that keeps today's layout.
+      # mutze takes Zen 4 for Zen 5.
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions="z5 z5h mutza mutzb mutzc mutzd"
+          trees="now=."; offsets="0 16 32 48"; versions="z6 z6h z7 z7h mutze"
           check() { # version tree: the specs, before anything is timed
             cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
             crystal spec spec/short-mismatch_spec.cr spec/guard-pages_spec.cr spec/dispatch_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
