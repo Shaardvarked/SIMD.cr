@@ -298,14 +298,15 @@ faster again, as described below.
 - **`first_mismatch` on equal rows** with AVX-512: of 320, 448 and 576 bytes by 0.3 to 0.5 ns on Zen 4, where the versions that catch up
   cost other CPUs more, and of 272 to 320 and 576 by
   0.1 to 0.3 on Zen 5. Without AVX-512, of 160 to 1,280 on Zen 3 by up to 0.7. Ice Lake was 0.5 to 0.6 behind on 320 when it was last timed, in passes of 4 rows.
-- **`find_byte` in text that is new to the CPU** takes 7 to 11% longer per match than the C on Zen 4 and
-  Zen 5. It is 9 to 10% ahead on Emerald Rapids and Granite Rapids, 27% on Zen 3, where it is also 5% ahead
-  of `memchr`, and level on Neoverse. In the 8 KiB text that is searched again and again it is up to 13%
-  behind with AVX-512 and 16% without.
+- **`find_byte` in text.** In text that is new to the CPU it takes 11 to 13% longer per match than the C on Zen 4 and
+  Zen 5. It is 9% ahead on Granite Rapids and 26% on Zen 3, where it is also 5% ahead of `memchr`. In the 8 KiB text that is
+  searched again and again it is 9 to 13% behind on every x86-64 CPU. [Where that time goes](#where-the-time-goes-in-text)
+- The benchmark first gave each side its own new text, and SIMD.cr's had 2.9% fewer bytes per match for one byte and 1.8% for two.
+  Now they take turns. Emerald Rapids (6% ahead), Ice Lake and Neoverse (level) have not been timed with that text since.
 - **Sets in the 8 KiB text** on Zen 3, by up to 1.9 ns per match. In text that is new to the CPU sets of three
-  or more are level with the C or up to 18% ahead on x86-64, and 2 to 35% ahead on Neoverse.
-- **`find_any2` in text that is new to the CPU** on Granite Rapids and Emerald Rapids, by 2 to 3% against the C for a set of two. It is
-  level on Ice Lake and 11 to 24% ahead on the AMD CPUs. A prepared set of two is 1 to 4% behind on the Intel CPUs and 10 to 22% ahead on
+  or more are 14% ahead to 2% behind on Granite Rapids, 3 to 17% ahead on AMD, and 2 to 35% ahead on Neoverse.
+- **`find_any2` in text that is new to the CPU** on Granite Rapids and Emerald Rapids, by 3% against the C for a set of two. It is
+  level on Ice Lake and 11 to 19% ahead on the AMD CPUs. A prepared set of two is 1 to 4% behind on the Intel CPUs and 9 to 18% ahead on
   the others. `find_any2` on 1 byte again and again is 0.2 ns behind on Granite Rapids.
 - **`memchr`** can read past the end of its input and SIMD.cr cannot, so it stays ahead at 32
   bytes and below on some CPUs. At 8 KiB SIMD.cr is ahead on Intel and Zen 5 and 5% behind on Zen 3.
@@ -447,6 +448,11 @@ Each cause belongs to some CPUs only, and so does each change:
   the wide steps keep what they found. In text that is new to the CPU this takes 0.81 to 0.94 of the time on
   Zen 4, Zen 5 and Emerald Rapids, and a search without a match takes the same time as before. Testing eight
   blocks one by one saved up to 5% more on some of them, and cost 5 to 17% at 1 KiB on Emerald Rapids and Zen 5.
+- **AVX2: `find_byte` did needless work after a match.** LLVM added a second `vzeroupper` and a stack frame, and the position had two
+  overflow checks. Each alone was not worth removing. Without all of them text takes 2 to 3% less time on Zen 3, and
+  65 to 256 bytes with new lengths 2 to 4% less. 192 and 255 bytes take 0.15 ns longer. **With AVX-512** the same change took
+  8 to 11% off 129 to 256 bytes with new lengths and the match at the end, and up to 3% off text on Zen 4. But there 1,024 bytes without a match took 9% longer, 1,500
+  19% and 8 KiB 6%, so it was not kept. The cause is unknown. It was the same at four code addresses.
 - **x86-64: `find_byte` guessed twice for each match.** In text that is new to the CPU it was 12% behind the C
   on Granite Rapids, 14 to 20% on Emerald Rapids, 33 to 34% on Zen 4 and 57 to 59% on Zen 5. The CPU had to guess
   when the wide steps end and then which vector has the match. With AVX-512 the first eight blocks are now tested
@@ -469,7 +475,10 @@ Each cause belongs to some CPUs only, and so does each change:
   longer for the first difference at 32 bytes and is level or faster at the other lengths. Short inputs that differ
   take 14% longer on N2 when the CPU has learned their lengths, because the position is searched for separately.
 - **Arm with SVE: the position is worked out only when there is a difference.** The first version always did, and
-  equal inputs of 8 to 15 bytes took 15% longer on N2 than without SVE.
+  equal inputs of 8 to 15 bytes took 15% longer on N2 than without SVE. The search for the position loads and compares
+  the input again, because Crystal's inline assembly cannot return a predicate. With lengths of 1 to 15 bytes that the N2 has learned, that is 1.92 ns for equal inputs and
+  2.65 for inputs that differ. One comparison with a branch around the position took 2.26 and 2.51. The code for
+  the position cannot go to the end of the code section either: a conditional branch reaches 1 MiB, and a larger program does not assemble.
 - **x86-64: short comparisons had to guess the length too.** AVX-512 has loads that read only the bytes a mask
   names, and under 16 bytes one of them now does every length. The kernel is six instructions in the
   caller. It uses a register from 16 on, so the caller needs no `vzeroupper`. On 1 to 15 bytes with new lengths
@@ -573,6 +582,28 @@ for a while. That saved time at each of those lengths, but needs a branch for 1 
 lengths from 1 to 15 mixed it took 0.2 to 0.3 ns more on Zen 3, Ice Lake and Emerald Rapids. Without
 it, and with short lengths tested before long ones, equal inputs of mixed lengths went from 2.7 to 2.4
 ns on Emerald Rapids and from 2.0 to 1.9 on Zen 4, and stayed at 1.3 on Zen 5.
+
+### Where the time goes in text
+
+Each search for `,` starts where the last match was, so the CPU cannot start it before it knows that position. A second loop does the same work but
+reads the next position from a list, so it need not wait. In ns per match, in the 8 KiB text that repeats:
+
+| CPU | C | SIMD.cr | Difference | C, no wait | SIMD.cr, no wait | Difference |
+| --- | --- | --- | --- | --- | --- | --- |
+| Zen 4 | 9.69 | 10.43 | 0.74 | 5.75 | 5.63 | -0.12 |
+| Zen 5 | 6.28 | 6.67 | 0.39 | 3.66 | 3.48 | -0.18 |
+| Granite Rapids | 7.99 | 8.96 | 0.97 | 4.42 | 4.81 | 0.39 |
+| Zen 3, before its last change | 9.64 | 11.52 | 1.88 | 6.15 | 7.86 | 1.71 |
+
+- **On Zen 4 and Zen 5 all of the difference is the wait.** The steps from the matching vector to the next address take longer than in
+  the C. On Granite Rapids that is 60% of it.
+- **On Zen 3 it is work.** Only 9% is the wait.
+- **The benchmark adds some.** It turns `nil` into the -1 that the C returns, and the next search waits for that. With a test for `nil`, as a
+  program has, SIMD.cr is 5 to 14% behind in this text, where it is 9 to 16% with the -1.
+- **What did not help.** The first block before any test of the length took 0.98 to 1.00 of the time in text, and up to 1.26 at 129 to 511
+  bytes without a match. One test of the length for inputs from 512 bytes took as long in text and up to 1.09 there. In the wide step, a choice between
+  whole positions, with no additions in between, took 0.98 on Zen 4 and Zen 5 and 1.01 on Granite Rapids, and new text took as long as
+  before. `kortest` in the first eight blocks, so that only a match moves its mask, took 1.01 to 1.07.
 
 ## Lessons for the next kernel
 

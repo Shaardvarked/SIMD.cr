@@ -12,18 +12,19 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last CI run without a failure was on `f9d3488`. All 19 jobs that started passed, including AVX-512 on Linux and
-  Windows, Windows on Arm and SVE. GitHub had no free machine for the four Mac jobs. Intel Macs last passed on `4ceee30`, and the
+- The last CI run without a failure was on `a6f7e5c`. All 19 jobs that started passed, including AVX-512 on
+  Linux, Windows, Windows on Arm and SVE. GitHub had no free machine for the four Mac jobs. Intel Macs last passed on `4ceee30`, and the
   Arm checks pass on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `f9d3488`.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
 ## Next
 
-1. Close the widest gaps with C on servers: the first difference in short inputs that differ on Neoverse N2, up to
-   0.8 ns behind when their lengths repeat, and `find_byte` in text. In new text it is 7 to 11% behind on Zen 4 and Zen 5, and in the 8 KiB
-   text that repeats 9 to 16% on every x86-64 CPU.
-   [What is known](WHY-IT-MATCHES-C.md#on-servers)
+1. Close the widest gap with C on servers, `find_byte` in text. In new text it is 11 to 13% behind on Zen 4 and Zen 5, and in the 8 KiB
+   text that repeats 9 to 13% on every x86-64 CPU. On Zen 4 and Zen 5 all of that is the wait for the last result.
+   [Where the time goes and what was tried](WHY-IT-MATCHES-C.md#where-the-time-goes-in-text)
+   Short inputs that differ on Neoverse N2, up to 0.8 ns behind when their lengths repeat, stay as they are. The versions
+   that help them slow equal inputs.
 2. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
    the 512-bit units, which cost some Granite Rapids machines 2 ns.
 3. Move the other byte searches to the same standard as `first_mismatch`, but only where a

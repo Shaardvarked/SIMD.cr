@@ -114,8 +114,8 @@ On Neoverse most of what is left is comparisons under 16 bytes.
 [The times, causes and changes](WHY-IT-MATCHES-C.md#on-servers)
 
 Those counts leave out text that the CPU has not seen before, which was added last. On x86-64 `find_byte` is
-between 27% ahead of the C there and 11% behind. Sets are ahead of it or level, sets of two up to 4% behind on Intel's
-CPUs. `find_any2` is up to 3% behind on those and 11 to 24% ahead on AMD's. On Neoverse `find_byte` is level, and sets of three or more are 2 to 35% ahead.
+between 26% ahead of the C there and 13% behind. Sets are ahead of it or up to 2% behind, sets of two up to 4% behind on Intel's
+CPUs. `find_any2` is up to 3% behind on those and 11 to 19% ahead on AMD's. On Neoverse `find_byte` is level, and sets of three or more are 2 to 35% ahead.
 
 On an M5 Pro none of the 123 cases from 16 bytes up, or in a set or byte search, counts on its
 six fast cores. On its twelve slower ones sets at 160 bytes are at the limit, 3 cycles behind. Of the
