@@ -437,7 +437,9 @@ jobs:
             }
           $start = [Array]::IndexOf($specs, 'spec/compiler-AVX-512_spec.cr')
           if ($start -lt 0) { throw 'spec/compiler-AVX-512_spec.cr not found in tools/spec-partitions.txt' }
-          crystal spec --warnings all --error-on-warnings @($specs[$start..($specs.Length - 1)])
+          # These two come before it. They find every match position of the byte searches.
+          $searches = 'spec/byte-scan-positions_spec.cr', 'spec/byte-set_spec.cr'
+          crystal spec --warnings all --error-on-warnings @($searches + $specs[$start..($specs.Length - 1)])
 
   native-win-arm64:
     # Windows on Arm. Crystal publishes Windows AArch64 builds (labelled

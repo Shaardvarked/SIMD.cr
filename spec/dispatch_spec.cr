@@ -75,6 +75,25 @@ describe SIMD do
     SIMD::CPU.resolve(SIMD::Backend::Auto, Int32::MAX, (Int32::MAX // 2) + 1).should eq(expected_narrow)
   end
 
+  {% if flag?(:x86_64) %}
+    # A search inside `capture_dispatch` takes the full dispatcher, so no trace shows these.
+    it "sends a search straight to AVX2 or AVX-512 only with their features and without a sink" do
+      next if SIMD::CPU.trace?
+      limits = -> { {SIMD::CPU.direct_comparison, SIMD::CPU.direct_avx2_max, SIMD::CPU.direct_avx512_over} }
+      features = SIMD::CPU.features
+      wide = {features.avx512?, features.avx2?, features.bmi2?, features.popcnt?, features.ssse3?}.all?
+      avx2 = features.avx2? && features.ssse3? && features.sse2?
+      expected = if wide
+                   {2, 64, 64}
+                 else
+                   {features.sse2? ? 1 : 0, avx2 ? Int32::MAX : 0, Int32::MAX}
+                 end
+      limits.call.should eq(expected)
+      SIMD::CPU.capture_dispatch { limits.call.should eq({0, 0, Int32::MAX}) }
+      limits.call.should eq(expected)
+    end
+  {% end %}
+
   it "supports SIMD_DISABLE_FEATURES aliases, independent VNNI flags, fma->AVX512 cascade, and all" do
     repo_root = File.expand_path("..", __DIR__)
     src_path = File.join(repo_root, "src")

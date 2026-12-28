@@ -27,7 +27,7 @@
 # finds the position in a step without branches (label 7): `tzcnt` sets the carry flag for
 # a block without a match, and `cmovc` then takes the position from the blocks after it.
 # In text that is new to the CPU a match costs one wrongly guessed branch that way, not
-# two. CPUs with AVX-512 have `tzcnt`.
+# two. `tzcnt` is part of BMI1, which the AVX-512 tier needs.
 module SIMD::X86::AVX512
   # :nodoc: The comparisons of under 16 bytes, for a caller built without AVX-512. A masked
   # load reads the bytes of the slice only, so one sequence does every length. Registers

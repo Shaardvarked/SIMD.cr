@@ -71,8 +71,8 @@ everything this host supports. CI covers the rest.
 | Hardware this host lacks | `node tools/remote-check.mjs CHECK...` on another machine |
 
 Keep `TMPDIR` outside the checkout. A new spec goes near related ones in
-`tools/spec-partitions.txt`, because the Windows x64 job runs only the entries from
-`spec/compiler-AVX-512_spec.cr` on.
+`tools/spec-partitions.txt`, because the Windows x64 job runs only `byte-scan-positions`, `byte-set`
+and the entries from `spec/compiler-AVX-512_spec.cr` on.
 
 ### Scalable test geometry
 

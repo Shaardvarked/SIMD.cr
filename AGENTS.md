@@ -71,7 +71,7 @@ them all.
 - **Keep `TMPDIR` outside the checkout.** The specs that check compiler errors fail when it
   is inside.
 - **A new spec file must be in `tools/spec-partitions.txt`,** near related specs. Windows CI
-  runs only the entries from `spec/compiler-AVX-512_spec.cr` on.
+  runs only `byte-scan-positions`, `byte-set` and the entries from `spec/compiler-AVX-512_spec.cr` on.
 - **A skipped example fails CI.** Its runs with CPU features turned off need `0 pending`. When a
   feature is missing, leave the example with `next unless`, not `pending!`.
 - **Macro parameters are named by role.** `input:` is the first source, `src_<name>:` any

@@ -119,7 +119,7 @@ end
 ```
 
 **Partition.** Add the file to `tools/spec-partitions.txt`. Put it near related specs, not
-at the end: Windows CI runs only the entries from `spec/compiler-AVX-512_spec.cr` on.
+at the end: Windows CI runs only `byte-scan-positions`, `byte-set` and the entries from `spec/compiler-AVX-512_spec.cr` on.
 
 ```text
 find-last-byte spec/find-last-byte_spec.cr
