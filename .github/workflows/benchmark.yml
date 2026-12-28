@@ -29,6 +29,8 @@ jobs:
           - {os: ubuntu-24.04-arm, sample: 2}
           - {os: ubuntu-24.04-arm, sample: 3}
           - {os: ubuntu-24.04-arm, sample: 4}
+          - {os: ubuntu-24.04-arm, sample: 5}
+          - {os: ubuntu-24.04-arm, sample: 6}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -74,5 +76,5 @@ jobs:
           done
           wait
           for version in $VERSIONS; do cat "$RUNNER_TEMP/$version.txt"; done
-          export ONLY='^(find_any2|set of (2|3|26),) ?(new text|8 KiB text|matches|(300|511|700|1024|1100|1500|2048|8192|32768|262144) B|(256|512|1024|2048|200)-|16-64 B text)'
+          export ONLY='^set of (6|26),? ?(new text|8 KiB text|matches|(1024|2048|8192) B|512-)'
           tools/time-offsets.sh 6 "$trees" 0 16 32 48 | sed 's/^/OFF /'
