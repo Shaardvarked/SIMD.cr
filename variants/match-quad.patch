@@ -1,0 +1,686 @@
+diff --git c/spec/compiler-early-exit_spec.cr w/spec/compiler-early-exit_spec.cr
+new file mode 100644
+index 0000000..21a9a4f
+--- /dev/null
++++ w/spec/compiler-early-exit_spec.cr
+@@ -0,0 +1,191 @@
++require "./spec-helper"
++require "./support/guard-page"
++require "../src/SIMD/compiler"
++
++# Integer graphs without a store stop at the element that decides
++# first_match, any_match and all_match. A graph with a store writes its whole
++# output first.
++module Test::EarlyExit
++  {% begin %}
++    {% types = %w(UInt8 Int8 UInt16 Int16 UInt32 Int32 UInt64 Int64) %}
++    {% for type in types %}
++      {% for terminal in %w(first_match any_match all_match) %}
++        SIMD::Kernel::Compiler.compile_family :{{terminal.id}}_{{type.downcase.id}},
++          params: {input: Slice({{type.id}}), value: {{type.id}}} do
++          {{terminal.id}}(load(:input) == :value)
++        end
++      {% end %}
++    {% end %}
++  {% end %}
++
++  # Two sources, and a load widened from a narrower slice.
++  SIMD::Kernel::Compiler.compile_family :first_difference,
++    params: {input: Bytes, src_other: Bytes} do
++    first_match(load(:input) != load(:src_other))
++  end
++  SIMD::Kernel::Compiler.compile_family :first_wide,
++    params: {input: Bytes, value: Int32}, element_type: Int32 do
++    first_match(load(:input) == :value)
++  end
++
++  {% if flag?(:x86_64) || flag?(:aarch64) %}
++    {% for terminal in %w(first_match any_match all_match) %}
++      SIMD::Kernel::Compiler.compile_family :{{terminal.id}}_lane,
++        params: {input: Bytes, value: UInt8} do
++        {{terminal.id}}(load_lane(:input, 1, 3) == :value)
++      end
++    {% end %}
++  {% end %}
++
++  SIMD::Kernel::Compiler.compile_family :store_first,
++    params: {input: Bytes, value: UInt8, dst: Bytes} do
++    x = load(:input)
++    store(:dst, x ^ :value)
++    first_match(x == :value)
++  end
++  SIMD::Kernel::Compiler.compile_family :store_any,
++    params: {input: Bytes, value: UInt8, dst: Bytes} do
++    x = load(:input)
++    store(:dst, x ^ :value)
++    any_match(x == :value)
++  end
++
++  def self.backends : Array(SIMD::Backend)
++    all = [SIMD::Backend::Auto, SIMD::Backend::Scalar]
++    {% if flag?(:x86_64) %}
++      all += [SIMD::Backend::SSE2, SIMD::Backend::SSE41, SIMD::Backend::AVX2, SIMD::Backend::AVX512]
++    {% elsif flag?(:aarch64) %}
++      all << SIMD::Backend::NEON
++    {% end %}
++    all.select { |backend| backend.auto? || backend.scalar? || SIMD::CPU.supported?(backend) }
++  end
++
++  # The most that a kernel reads at once, four of the longest vectors.
++  BLOCK = 4 * 64
++
++  # Every length up to three of the longest vectors, then lengths around whole
++  # groups of four vectors, in bytes.
++  LENGTHS = (0..193).to_a + [255, 256, 257, 320, 383, 384, 385, 511, 512, 513, 575, 576, 577, 640, 767, 768, 769, 1100]
++end
++
++describe "integer graphs that stop at the first match" do
++  # Each slice claims thousands of elements more than are mapped. Reading on
++  # after the vectors that decide the answer would fault.
++  {% for type in %w(UInt8 Int8 UInt16 Int16 UInt32 Int32 UInt64 Int64) %}
++    {% suffix = type.downcase.id %}
++    it "reads at most four vectors at once and nothing after the match in {{type.id}} graphs" do
++      Test::Support.with_guarded_end do |edge|
++        size = sizeof({{type.id}})
++        mapped = 4 * Test::EarlyExit::BLOCK // size
++        input = Slice({{type.id}}).new((edge - mapped * size).as({{type.id}}*), mapped + 4096)
++        Test::EarlyExit.backends.each do |backend|
++          mapped.times { |i| input.to_unsafe[i] = {{type.id}}.new(3) }
++          (3 * Test::EarlyExit::BLOCK // size).times do |position|
++            input.to_unsafe[position] = {{type.id}}.new(5)
++            Test::EarlyExit.first_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should eq(position)
++            Test::EarlyExit.any_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should be_true
++            Test::EarlyExit.all_match_{{suffix}}(input, {{type.id}}.new(3), backend: backend).should be_false
++            input.to_unsafe[position] = {{type.id}}.new(3)
++          end
++        end
++      end
++    end
++
++    it "gives a plain loop's answer at every length and position in {{type.id}} graphs, within bounds" do
++      size = sizeof({{type.id}})
++      Test::Support.with_guarded_end do |edge|
++        Test::Support.with_guarded_start do |start|
++          Test::EarlyExit.backends.each do |backend|
++            Test::EarlyExit::LENGTHS.map { |bytes| (bytes + size - 1) // size }.uniq!.each do |n|
++              [(edge - n * size), start].each do |base|
++                input = Slice({{type.id}}).new(base.as({{type.id}}*), n)
++                input.fill({{type.id}}.new(3))
++                Test::EarlyExit.first_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should be_nil
++                Test::EarlyExit.any_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should be_false
++                Test::EarlyExit.all_match_{{suffix}}(input, {{type.id}}.new(3), backend: backend).should be_true
++                n.times do |position|
++                  input[position] = {{type.id}}.new(5)
++                  Test::EarlyExit.first_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should eq(position)
++                  Test::EarlyExit.any_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should be_true
++                  Test::EarlyExit.all_match_{{suffix}}(input, {{type.id}}.new(3), backend: backend).should be_false
++                  input[position] = {{type.id}}.new(3)
++                end
++                # Every element after the first match matches too.
++                (n - 1).downto(0) do |position|
++                  input[position] = {{type.id}}.new(5)
++                  Test::EarlyExit.first_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should eq(position)
++                end
++              end
++            end
++          end
++        end
++      end
++    end
++  {% end %}
++
++  it "stops with two sources, a widened source and an interleaved source" do
++    Test::Support.with_guarded_end do |edge|
++      Test::Support.with_guarded_end do |other_edge|
++        mapped = 12 * Test::EarlyExit::BLOCK
++        a = Slice(UInt8).new(edge - mapped, mapped + 4098)
++        b = Slice(UInt8).new(other_edge - mapped, mapped + 4098)
++        Test::EarlyExit.backends.each do |backend|
++          mapped.times { |i| a.to_unsafe[i] = b.to_unsafe[i] = 3_u8 }
++          (2 * Test::EarlyExit::BLOCK + 9).times do |position|
++            a.to_unsafe[position] = 5_u8
++            Test::EarlyExit.first_difference(a, b, backend: backend).should eq(position)
++            Test::EarlyExit.first_wide(a, 5, backend: backend).should eq(position)
++            a.to_unsafe[position] = 3_u8
++            a.to_unsafe[3 * position + 1] = 5_u8
++            Test::EarlyExit.first_match_lane(a, 5_u8, backend: backend).should eq(position)
++            Test::EarlyExit.any_match_lane(a, 5_u8, backend: backend).should be_true
++            Test::EarlyExit.all_match_lane(a, 3_u8, backend: backend).should be_false
++            a.to_unsafe[3 * position + 1] = 3_u8
++          end
++        end
++      end
++    end
++  end
++
++  it "gives a plain loop's answer for those sources at every length" do
++    Test::EarlyExit.backends.each do |backend|
++      Test::EarlyExit::LENGTHS.each do |n|
++        input = Bytes.new(n, 3_u8)
++        other = Bytes.new(n, 3_u8)
++        lanes = Bytes.new(3 * n, 3_u8)
++        ([nil] + (0...n).to_a).each do |position|
++          if position
++            input[position] = 5_u8
++            lanes[3 * position + 1] = 5_u8
++          end
++          Test::EarlyExit.first_difference(input, other, backend: backend).should eq(position)
++          Test::EarlyExit.first_wide(input, 5, backend: backend).should eq(position)
++          Test::EarlyExit.first_match_lane(lanes, 5_u8, backend: backend).should eq(position)
++          Test::EarlyExit.any_match_lane(lanes, 5_u8, backend: backend).should eq(!position.nil?)
++          Test::EarlyExit.all_match_lane(lanes, 3_u8, backend: backend).should eq(position.nil?)
++          if position
++            input[position] = 3_u8
++            lanes[3 * position + 1] = 3_u8
++          end
++        end
++      end
++    end
++  end
++
++  it "still writes the whole output of a graph with a store" do
++    Test::EarlyExit.backends.each do |backend|
++      [1, 15, 16, 33, 64, 100, 257].each do |n|
++        n.times do |position|
++          input = Bytes.new(n) { |i| i >= position ? 5_u8 : 3_u8 }
++          expected = input.map { |x| x ^ 5_u8 }
++          output = Bytes.new(n, 0xAA_u8)
++          Test::EarlyExit.store_first(input, 5_u8, output, backend: backend).should eq(position)
++          output.should eq(expected)
++          output.fill(0xAA_u8)
++          Test::EarlyExit.store_any(input, 5_u8, output, backend: backend).should be_true
++          output.should eq(expected)
++        end
++      end
++    end
++  end
++end
+diff --git c/src/SIMD/compiler/kernel-compiler/32-parse-CSE.crfrag w/src/SIMD/compiler/kernel-compiler/32-parse-CSE.crfrag
+index 8577efe..0f488eb 100644
+--- c/src/SIMD/compiler/kernel-compiler/32-parse-CSE.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/32-parse-CSE.crfrag
+@@ -1,7 +1,7 @@
+       # reads: assigned, call, declared, element_bytes, element_kind, inputs, is_store,
+       #   is_terminal, key, max_graph_ops, meta, names, native_minmax, nodes, op, op_params,
+-      #   optimized, pure_values, signed_kind, stored_roles
+-      # emits: packed, stored
++      #   optimized, pure_values, signed_kind, stored_roles, terminal
++      # emits: early_match, packed, stored
+ 
+       # High-level pure operations are lowered into existing
+       # canonical primitive SSA before liveness and physical allocation.
+@@ -158,6 +158,9 @@
+       {% if nodes.size > max_graph_ops %}{% call.raise "SIMD kernel: graph exceeds #{max_graph_ops} normalized operations" %}{% end %}
+     {% end %}
+     {% unless stored || terminal_seen %}{% block.body.raise "SIMD kernel: graph has no observable output" %}{% end %}
++    # Without a store nothing after the deciding element matters, so these
++    # three reductions leave their loop there. With one, every block runs.
++    {% early_match = !stored && ["first_match", "any_match", "all_match"].includes?(terminal) %}
+     {% if params.is_a?(NamedTupleLiteral) && stored != declared.any? { |p| p[:name] == "dst" } %}
+       {% params.raise "SIMD kernel: destination declaration must match the presence of a store" %}
+     {% end %}
+diff --git c/src/SIMD/compiler/kernel-compiler/50-hoist-invariants.crfrag w/src/SIMD/compiler/kernel-compiler/50-hoist-invariants.crfrag
+index 3f3a0ee..8b39df3 100644
+--- c/src/SIMD/compiler/kernel-compiler/50-hoist-invariants.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/50-hoist-invariants.crfrag
+@@ -14,6 +14,7 @@
+       {% end %}
+     {% end %}
+     {% tail_mode = false %}
++    {% overlap_tail = false %}
+     {% tail_min = 0 %}
+     {% tail_needs_loop = false %}
+     {% need_unsigned_sign = false %}
+diff --git c/src/SIMD/compiler/kernel-compiler/54-allocate-fixed.crfrag w/src/SIMD/compiler/kernel-compiler/54-allocate-fixed.crfrag
+index 05c61ec..b4aa5f9 100644
+--- c/src/SIMD/compiler/kernel-compiler/54-allocate-fixed.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/54-allocate-fixed.crfrag
+@@ -1,14 +1,15 @@
+-    # reads: allocation, avx512, dot_bias_vec, element_bytes, element_kind, isa, mixed_dot,
+-    #   narrow_dst, need_zero, neon_lanes, nodes, nregs, owners, prefix, prologue,
+-    #   reduce_biased, reduce_minmax, reg_order, role_storage, signed_kind, sse41, stored_roles,
+-    #   terminal, used, widen_vec, zero
++    # reads: allocation, avx512, dot_bias_vec, early_match, element_bytes, element_kind,
++    #   isa, mixed_dot, narrow_dst, need_zero, neon_lanes, nodes, nregs, owners, prefix,
++    #   prologue, reduce_biased, reduce_minmax, reg_order, role_storage, signed_kind, sse41,
++    #   stored_roles, terminal, used, widen_vec, zero
+     # emits: conv_zero, dot_bias, dot_corr, noff_shifts, sat_const, sum_acc, vnni_bias, vnni_q,
+     #   vnni_s, widen_bias, widen_hi, widen_ones, widen_zero
+ 
+     # NEON keeps every reduction in a vector accumulator, mask terminals and
+     # sum_widen included (x86 folds mask terminals through GPRs, and
+-    # sum_widen too when 52-pressure-estimate turns widen_vec off).
+-    {% neon_acc = isa == :neon && ["count_match", "any_match", "all_match", "sum_widen"].includes?(terminal) %}
++    # sum_widen too when 52-pressure-estimate turns widen_vec off). A loop
++    # that leaves at the first match tests each block and keeps none.
++    {% neon_acc = isa == :neon && !early_match && ["count_match", "any_match", "all_match", "sum_widen"].includes?(terminal) %}
+     {% if isa == :neon && (neon_acc || terminal == "sum_wrap" || terminal == "dot_widen" || reduce_minmax) %}
+       {% sum_acc = -1 %}
+       {% for r in reg_order %}{% if sum_acc == -1 && owners[r] == -1 %}{% sum_acc = r %}{% end %}{% end %}
+diff --git c/src/SIMD/compiler/kernel-compiler/61-lower-NEON.crfrag w/src/SIMD/compiler/kernel-compiler/61-lower-NEON.crfrag
+index 4144674..a8aef95 100644
+--- c/src/SIMD/compiler/kernel-compiler/61-lower-NEON.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/61-lower-NEON.crfrag
+@@ -1,7 +1,7 @@
+-        # reads: a, args, b, bound_regs, d, element_bytes, element_kind, id, instructions, isa,
+-        #   lane_base, lane_leader, mixed_dot, neon_lanes, node, nodes, op, result,
+-        #   role_storage, sat_const, scratch, scratch2, shuf_regs, signed_kind, store_base,
+-        #   sum_acc
++        # reads: a, args, b, bound_regs, d, early_match, element_bytes, element_kind, id,
++        #   instructions, isa, lane_base, lane_leader, mixed_dot, neon_lanes, node, nodes, op,
++        #   result, role_storage, sat_const, scratch, scratch2, shuf_regs, signed_kind,
++        #   store_base, sum_acc, terminal
+         # emits: neon_dot_scratch
+ 
+         # 4. Small instruction-family lowerings, independent of kernel names
+@@ -186,6 +186,19 @@
+             {% else %}
+               {% instructions << "ushr v#{scratch}.16b, #{a.id}.16b, #7\nuaddlp v#{scratch}.8h, v#{scratch}.16b\nuadalp #{acc.id}.4s, v#{scratch}.8h" %}
+             {% end %}
++          {% elsif early_match && op == terminal %}
++            # Only this test reads the mask, so its register is free. A
++            # match goes to 7:, which 74-region-folds places after the loop.
++            # The comment ends the part that 72-region-loops repeats.
++            {% match_mask = a %}
++            {% instructions << "# test" %}
++            {% if op == "first_match" %}
++              {% instructions << "shrn #{a.id}.8b, #{a.id}.8h, #4\nfmov @bits@, #{a.split("v").join("d").id}\ncbnz @bits@, 7f" %}
++            {% elsif op == "any_match" %}
++              {% instructions << "umaxp #{a.id}.4s, #{a.id}.4s, #{a.id}.4s\nfmov @aggregate@, #{a.split("v").join("d").id}\ncbnz @aggregate@, 7f" %}
++            {% else %}
++              {% instructions << "uminp #{a.id}.4s, #{a.id}.4s, #{a.id}.4s\nfmov @aggregate@, #{a.split("v").join("d").id}\ncmn @aggregate@, #1\nb.ne 7f" %}
++            {% end %}
+           {% elsif op == "any_match" || op == "all_match" %}
+             {% instructions << "#{(op == "any_match" ? "orr" : "and").id} v#{sum_acc}.16b, v#{sum_acc}.16b, #{a.id}.16b" %}
+           {% elsif op == "sum_wrap" %}
+diff --git c/src/SIMD/compiler/kernel-compiler/64-lower-x86-outputs.crfrag w/src/SIMD/compiler/kernel-compiler/64-lower-x86-outputs.crfrag
+index f9648f5..4436c2f 100644
+--- c/src/SIMD/compiler/kernel-compiler/64-lower-x86-outputs.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/64-lower-x86-outputs.crfrag
+@@ -1,8 +1,9 @@
+         # x86 lowering chain, continued: store, store_lanes and the packed/narrowing output projections.
+-        # reads: a, args, avx512, element_bytes, element_kind, id, instructions, isa, mov_u,
+-        #   node, nodes, op, por_op, prefix, pxor_op, reduce_biased, role_storage, sat_const,
+-        #   scratch, scratch2, signed_kind, sse41, store_scratch, unsigned_sign, vector_bytes
+-        # emits: (none)
++        # reads: a, args, avx512, early_match, element_bytes, element_kind, id, instructions,
++        #   isa, mov_u, node, nodes, op, por_op, prefix, pxor_op, reduce_biased, role_storage,
++        #   sat_const, scratch, scratch2, signed_kind, sse41, store_scratch, terminal,
++        #   unsigned_sign, vector_bytes
++        # emits: match_mask
+ 
+         {% elsif op == "store" %}
+           {% instructions << "#{mov_u.id} #{a.id}, @DISP@(@#{node[:params][0].id}@,@offset@)" %}
+@@ -213,6 +214,20 @@
+             {% instructions << (isa == :avx2 ? "movl @bits:k@, (@dst@,@packed_offset@)" : "movw @bits:w@, (@dst@,@packed_offset@)") %}
+           {% end %}
+           {% cached_mask = args[0] %}
++        {% elsif early_match && op == terminal %}
++          # A match goes to 7:, which 74-region-folds places after the loop.
++          # any_match and all_match return the last mask they read.
++          # The comment ends the part that 72-region-loops repeats.
++          {% mask_out = op == "first_match" ? "bits" : "aggregate" %}
++          {% match_mask = a + (avx512 && nodes[args[0]][:last] == id ? ", %k1 # dies" : ", %k1") %}
++          {% instructions << "# test" %}
++          {% if avx512 %}
++            {% instructions << "vpmovb2m #{a.id}, %k1#{(nodes[args[0]][:last] == id ? " # dies" : "").id}\nkmovq %k1, @#{mask_out.id}@" %}
++            {% instructions << (op == "all_match" ? "cmpq $$-1, @aggregate@\njne 7f" : "testq @#{mask_out.id}@, @#{mask_out.id}@\njnz 7f") %}
++          {% else %}
++            {% instructions << "#{(isa == :avx2 ? "vpmovmskb" : "pmovmskb").id} #{a.id}, @#{mask_out.id}:k@" %}
++            {% instructions << (op == "all_match" ? "cmpl $$#{isa == :avx2 ? -1 : 65535}, @aggregate:k@\njne 7f" : "testl @#{mask_out.id}:k@, @#{mask_out.id}:k@\njnz 7f") %}
++          {% end %}
+         {% elsif op == "first_match" %}
+           {% if cached_mask != args[0] %}{% instructions << (avx512 ? "vpmovb2m #{a.id}, %k1#{(nodes[args[0]][:last] == id ? " # dies" : "").id}\nkmovq %k1, @bits@" : "#{(isa == :avx2 ? "vpmovmskb" : "pmovmskb").id} #{a.id}, @bits:k@") %}{% end %}
+           {% first_offset = element_bytes == 2 && cached_mask == args[0] ? "\nleaq (@offset@,@bits@,2), @bits@\nshrq $$1, @bits@" : (element_bytes == 8 ? "\naddq @offset@, @bits@\nshrq $$3, @bits@" : (element_bytes == 4 ? "\naddq @offset@, @bits@\nshrq $$2, @bits@" : (element_bytes == 2 ? "\naddq @offset@, @bits@\nshrq $$1, @bits@" : "\naddq @offset@, @bits@"))) %}
+diff --git c/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag w/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag
+index 400bd1f..023a524 100644
+--- c/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag
+@@ -1,8 +1,8 @@
+-    # reads: avx512, element_bytes, ilv_roles, instructions, isa, lane_roles, noff_shifts,
+-    #   packed, prefix, reduce_minmax, shape, sources, store_lane_roles, stride, sum_acc,
+-    #   terminal, vector_bytes
+-    # emits: clean_insns, increment, increment2, init, instructions, loop_guard, neon_increment,
+-    #   tail_body, tail_min, tail_mode, tail_needs_loop
++    # reads: avx512, early_match, element_bytes, ilv_roles, instructions, isa, lane_roles,
++    #   noff_shifts, packed, prefix, reduce_minmax, shape, sources, store_lane_roles,
++    #   stride, sum_acc, terminal, vector_bytes
++    # emits: clean_insns, increment, increment2, init, instructions, loop_guard,
++    #   neon_increment, overlap_tail, tail_body, tail_min, tail_mode, tail_needs_loop
+ 
+     # 5. Region control and the one ordered list of LLVM operands. No backend
+     # rule knows a numeric LLVM operand index. Packed output has no size input.
+@@ -11,8 +11,8 @@
+     {% if isa != :neon %}
+       {% init += "\nxorq @count@, @count@" if terminal == "count_match" %}
+       {% init += "\nxorq @widen_sum@, @widen_sum@" if terminal == "sum_widen" %}
+-      {% init += "\nxorl @aggregate:k@, @aggregate:k@" if terminal == "any_match" %}
+-      {% init += (vector_bytes == 64 ? "\nmovq $$-1, @aggregate@" : (vector_bytes == 32 ? "\nmovl $$-1, @aggregate:k@" : "\nmovl $$65535, @aggregate:k@")) if terminal == "all_match" %}
++      {% init += "\nxorl @aggregate:k@, @aggregate:k@" if terminal == "any_match" && !early_match %}
++      {% init += (vector_bytes == 64 ? "\nmovq $$-1, @aggregate@" : (vector_bytes == 32 ? "\nmovl $$-1, @aggregate:k@" : "\nmovl $$65535, @aggregate:k@")) if terminal == "all_match" && !early_match %}
+     {% end %}
+     {% increment = "" %}
+     {% neon_increment = "" %}
+@@ -84,6 +84,12 @@
+       {% end %}
+       {% tail_mode = false if tail_min >= shape[:lanes] %}
+     {% end %}
++    # A loop that leaves at the first match ends on the last whole vector of
++    # the input, which may repeat elements of the block before: those did not
++    # match, so they change no answer, and no scalar tail follows. @limit@ is
++    # then the offset of that vector. An interleaved or narrow source has more
++    # than one offset to move back and keeps the scalar tail.
++    {% overlap_tail = early_match && lane_roles.empty? && noff_shifts.empty? %}
+     {% tail_body = "" %}
+     {% unless tail_mode %}
+       {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
+@@ -116,7 +122,7 @@
+           {% tail_zeroed << line.split(", ").last %}
+         {% elsif line =~ /^vmovdqu64 (%zmm\d+), \((@dst(?:_[a-z0-9_]+)?@),@offset@\)$/ %}
+           {% tail_lines << "vmovdqu8 #{line[10..-1].id}{%k2}" %}
+-        {% elsif line == "kmovq %k1, @bits@" %}
++        {% elsif line == "kmovq %k1, @bits@" || line == "kmovq %k1, @aggregate@" %}
+           {% tail_lines << (terminal == "all_match" ? "knotq %k1, %k1\nkandq %k2, %k1, %k1\nknotq %k1, %k1" : "kandq %k2, %k1, %k1") %}
+           {% tail_lines << line %}
+         {% else %}
+@@ -144,4 +150,4 @@
+       {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
+     {% end %}
+     {% clean_insns = instructions.join("\n").split("@DISP@").join("").split("@DISP1@").join("").split("@DISP2@").join("").split("@DISP3@").join("").split("@DISPK2@").join("").split("@DISPK4@").join("") %}
+-    {% loop_guard = tail_mode ? "\ncmpq @limit@, @offset@\njae 5f" : "" %}
++    {% loop_guard = tail_mode ? (overlap_tail ? "\ntestq @limit@, @limit@\njs 5f" : "\ncmpq @limit@, @offset@\njae 5f") : "" %}
+diff --git c/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
+index 11595fa..8b0a685 100644
+--- c/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
+@@ -1,13 +1,72 @@
+     # Emits the loop nests from the lowered instructions: NEON dot/i8mm variants, the main vector loop and its unrolled accumulators.
+-    # reads: allocation, avx512, clean_insns, element_bytes, element_kind, increment,
+-    #   increment2, init, instructions, isa, loop_guard, mixed_dot, mov_a, neon_dot_scratch,
+-    #   neon_increment, neon_lanes, neon_scalar, noff_shifts, owners, packed, prefix, prologue,
+-    #   pxor_op, reduce_minmax, reg_order, signed_kind, spare_limit, store_lane_roles, stored,
+-    #   stored_roles, stride, sum_acc, tail_body, tail_mode, terminal, used, vector_bytes,
+-    #   vnni_q, vnni_s, widen_vec
++    # reads: allocation, avx512, clean_insns, early_match, element_bytes, element_kind,
++    #   increment, increment2, init, instructions, isa, loop_guard, match_mask, mixed_dot,
++    #   mov_a, neon_dot_scratch, neon_increment, neon_lanes, neon_scalar, noff_shifts,
++    #   overlap_tail, owners, packed, prefix, prologue, pxor_op, reduce_minmax, reg_order,
++    #   signed_kind, sources, spare_limit, store_lane_roles, stored, stored_roles, stride,
++    #   sum_acc, tail_body, tail_mode, terminal, used, vector_bytes, vnni_q, vnni_s,
++    #   widen_vec
+     # emits: accs
+ 
+-    {% if isa == :neon %}
++    {% if overlap_tail %}
++      # One vector per test finds an early match soonest, and four per test
++      # read a long input fastest. So the first four vectors have a test each
++      # (1:), and after them four share one (2:). When that one finds
++      # something, 1: goes over the same four to find out where. Reading in
++      # fours needs a free register to collect the masks, and a long graph
++      # gains nothing from it.
++      {% raw = instructions.join("\n") %}
++      {% match_block = raw.split("\n# test\n")[0] %}
++      {% match_acc = -1 %}
++      {% for r in reg_order %}{% if match_acc == -1 && owners[r] == -1 && !used.includes?(r) && r < spare_limit %}{% match_acc = r %}{% end %}{% end %}
++      {% match_quad = match_acc >= 0 && sources.size <= 4 && match_block.split("\n").reject { |line| line.starts_with?("#") }.size <= 24 %}
++      {% for line in match_block.split("\n") %}
++        {% match_quad = false if isa != :neon && line.includes?("@offset@") && !line.includes?("@DISP@(") %}
++      {% end %}
++      {% if match_quad && trace %}{% allocation << "match loop four blocks per test" %}{% end %}
++      {% match_any = terminal != "all_match" %}
++      {% quad = "" %}
++      {% if match_quad && isa == :neon %}
++        {% owners[match_acc] = -2 %}{% used << match_acc %}
++        {% quad = "\ntst @offset@, ##{4 * stride - 1}\nb.ne 1b\nadd @step3@, @offset@, ##{3 * stride}\ncmp @step3@, @limit@\nb.hi 1b\n2:\nadd @step1@, @offset@, ##{stride}\nadd @step2@, @offset@, ##{2 * stride}" %}
++        {% for k in 0..3 %}
++          {% quad += "\n" + (k == 0 ? match_block : match_block.split("@offset@").join("@step#{k}@")) %}
++          {% quad += k == 0 ? "\nmov v#{match_acc}.16b, #{match_mask.id}.16b" : "\n#{(match_any ? "orr" : "and").id} v#{match_acc}.16b, v#{match_acc}.16b, #{match_mask.id}.16b" %}
++        {% end %}
++        {% found = terminal == "first_match" ? "bits" : "aggregate" %}
++        {% quad += "\n#{(match_any ? "umaxp" : "uminp").id} v#{match_acc}.4s, v#{match_acc}.4s, v#{match_acc}.4s\nfmov @#{found.id}@, d#{match_acc}\n#{(match_any ? "cbnz @#{found.id}@, 1b" : "cmn @#{found.id}@, #1\nb.ne 1b").id}" %}
++        {% quad += "\nadd @offset@, @offset@, ##{4 * stride}\nadd @step3@, @offset@, ##{3 * stride}\ncmp @step3@, @limit@\nb.ls 2b\ncmp @offset@, @limit@" %}
++      {% elsif match_quad %}
++        {% spare_gpr = terminal == "first_match" ? "bits" : "aggregate" %}
++        {% quad_fits = "\nleaq #{3 * stride}(@offset@), @#{spare_gpr.id}@\ncmpq @limit@, @#{spare_gpr.id}@" %}
++        {% quad = "\ntestq $$#{4 * stride - 1}, @offset@\njnz 1b" + quad_fits + "\nja 1b\n2:" %}
++        {% unless avx512 %}{% owners[match_acc] = -2 %}{% used << match_acc %}{% end %}
++        {% acc = "#{prefix.id}#{match_acc}" %}{% mask = match_mask.split(",")[0] %}
++        {% for k in 0..3 %}
++          {% quad += "\n" + match_block.split("@DISP@").join(k == 0 ? "" : "#{k * stride}") %}
++          {% if avx512 %}
++            {% quad += "\nvpmovb2m #{match_mask.id}\n" + (k == 0 ? "kmovq %k1, %k2" : "#{(match_any ? "korq" : "kandq").id} %k1, %k2, %k2") %}
++          {% elsif isa == :avx2 %}
++            {% quad += k == 0 ? "\nvmovdqa #{mask.id}, #{acc.id}" : "\n#{(match_any ? "vpor" : "vpand").id} #{mask.id}, #{acc.id}, #{acc.id}" %}
++          {% else %}
++            {% quad += k == 0 ? "\nmovdqa #{mask.id}, #{acc.id}" : "\n#{(match_any ? "por" : "pand").id} #{mask.id}, #{acc.id}" %}
++          {% end %}
++        {% end %}
++        {% if avx512 %}
++          {% quad += "\nkortestq %k2, %k2\n" + (match_any ? "jnz 1b" : "jnc 1b") %}
++        {% else %}
++          {% quad += "\n#{(isa == :avx2 ? "vpmovmskb" : "pmovmskb").id} #{acc.id}, @#{spare_gpr.id}:k@\n" + (match_any ? "testl @#{spare_gpr.id}:k@, @#{spare_gpr.id}:k@\njnz 1b" : "cmpl $$#{isa == :avx2 ? -1 : 65535}, @aggregate:k@\njne 1b") %}
++        {% end %}
++        {% quad += "\naddq $$#{4 * stride}, @offset@" + quad_fits + "\njbe 2b\ncmpq @limit@, @offset@" %}
++      {% end %}
++      {% if isa == :neon %}
++        {% body = prologue.join("\n") + "\n" + init + "\n1:\n" + clean_insns + "\nadd @offset@, @offset@, ##{stride}\ncmp @offset@, @limit@" + (match_quad ? "\nb.hi 3f" : "") + quad + "\nb.ls 1b\n3:\nsub @offset@, @offset@, @limit@\ncmp @offset@, ##{stride}\nb.eq 8f\nmov @offset@, @limit@\nb 1b" %}
++      {% else %}
++        # The four-block loop leaves an offset in @aggregate@.
++        {% no_match = match_quad && terminal != "first_match" ? (match_any ? "\nmovl $$0, @aggregate:k@" : (vector_bytes == 64 ? "\nmovq $$-1, @aggregate@" : (vector_bytes == 32 ? "\nmovl $$-1, @aggregate:k@" : "\nmovl $$65535, @aggregate:k@"))) : "" %}
++        {% body = prologue.join("\n") + "\n" + init + loop_guard + "\n1:\n" + clean_insns + "\naddq $$#{stride}, @offset@\ncmpq @limit@, @offset@" + (match_quad ? "\nja 3f" : "") + quad + "\njbe 1b\n3:\nsubq @limit@, @offset@\ncmpq $$#{stride}, @offset@" + no_match + "\nje 8f\nmovq @limit@, @offset@\njmp 1b" + tail_body %}
++      {% end %}
++    {% elsif isa == :neon %}
+       {% neon_dot_ext = terminal == "dot_widen" && ((dotprod && !mixed_dot && (element_kind == :u8 || element_kind == :i8)) || (i8mm && mixed_dot)) %}
+       {% if neon_dot_ext %}
+         {% neon_dot_spare = [] of Nil %}
+@@ -50,7 +109,7 @@
+         {% else %}
+           {% body += "\nuaddlv d#{sum_acc}, #{acc.id}.4s\nfmov @count@, d#{sum_acc}" %}
+         {% end %}
+-      {% elsif terminal == "any_match" || terminal == "all_match" %}
++      {% elsif !early_match && (terminal == "any_match" || terminal == "all_match") %}
+         {% body += "\n#{(terminal == "any_match" ? "umaxv" : "uminv").id} h#{sum_acc}, #{acc.id}.8h\numov @aggregate:w@, #{acc.id}.h[0]" %}
+       {% elsif terminal == "sum_wrap" %}
+         {% if element_bytes == 8 %}
+diff --git c/src/SIMD/compiler/kernel-compiler/74-region-folds.crfrag w/src/SIMD/compiler/kernel-compiler/74-region-folds.crfrag
+index c3f6faa..a21f7cc 100644
+--- c/src/SIMD/compiler/kernel-compiler/74-region-folds.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/74-region-folds.crfrag
+@@ -1,6 +1,7 @@
+     # Emits the post-loop folds that reduce the accumulators, per tier and terminal op.
+-    # reads: accs, avx512, dot_bias, dot_corr, element_bytes, element_kind, isa, owners, prefix,
+-    #   reduce_minmax, signed_kind, sse41, sum_acc, terminal, used, widen_hi, widen_vec
++    # reads: accs, avx512, dot_bias, dot_corr, early_match, element_bytes, element_kind,
++    #   isa, overlap_tail, owners, prefix, reduce_minmax, signed_kind, sse41, sum_acc,
++    #   tail_mode, terminal, used, widen_hi, widen_vec
+     # emits: body
+ 
+     {% if isa == :neon %}
+@@ -180,4 +181,24 @@
+       {% end %}
+       {% body += element_bytes == 8 ? "\nmovq #{acc.id}, @reduce_native@" : "\nmovd #{acc.id}, @reduce_native:k@" %}
+     {% end %}
++    # A match arrives at 7: and a finished loop at 8:. any_match and
++    # all_match already hold their answer; first_match works out the index.
++    {% if early_match %}
++      {% index_shift = element_bytes == 8 ? 3 : (element_bytes == 4 ? 2 : (element_bytes == 2 ? 1 : 0)) %}
++      {% if terminal == "first_match" %}
++        # Only a scalar or a masked tail falls through to here.
++        {% body += (isa == :neon ? "\nb 8f" : "\njmp 8f") if tail_mode || !overlap_tail %}
++        {% if isa == :neon %}
++          # Four mask bits per byte.
++          {% body += "\n7:\nrbit @bits@, @bits@\nclz @bits@, @bits@\nadd @first@, @offset@, @bits@, lsr #2" %}
++          {% body += "\nlsr @first@, @first@, ##{index_shift}" if index_shift > 0 %}
++        {% else %}
++          {% body += "\n7:\nbsfq @bits@, @first@\naddq @offset@, @first@" %}
++          {% body += "\nshrq $$#{index_shift}, @first@" if index_shift > 0 %}
++        {% end %}
++      {% else %}
++        {% body += "\n7:" %}
++      {% end %}
++      {% body += "\n8:" %}
++    {% end %}
+     {% body += "\nvzeroupper" if isa == :avx2 %}
+diff --git c/src/SIMD/compiler/kernel-compiler/80-operands.crfrag w/src/SIMD/compiler/kernel-compiler/80-operands.crfrag
+index 94a8bae..add8190 100644
+--- c/src/SIMD/compiler/kernel-compiler/80-operands.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/80-operands.crfrag
+@@ -1,15 +1,15 @@
+     # Builds the ordered LLVM operand list that @name@ placeholders resolve against: the asm operands, output names and clobbers.
+-    # reads: allocation, avx512, body, bounds, element_bytes, element_kind, ilv_roles, isa,
+-    #   isa_label, lane_roles, lane_table_prefix, need_unsigned_sign, nodes, noff_shifts,
+-    #   optimized, packed, ppar_slots, reduce_minmax, shape, shuf_consts, sources,
+-    #   store_lane_roles, store_table_prefix, stored_roles, tail_min, tail_mode,
+-    #   tail_needs_loop, terminal, used, widen_bias, widen_ones
++    # reads: allocation, avx512, body, bounds, early_match, element_bytes, element_kind,
++    #   ilv_roles, isa, isa_label, lane_roles, lane_table_prefix, need_unsigned_sign, nodes,
++    #   noff_shifts, optimized, overlap_tail, packed, ppar_slots, reduce_minmax, shape,
++    #   shuf_consts, sources, store_lane_roles, store_table_prefix, stored_roles, tail_min,
++    #   tail_mode, tail_needs_loop, terminal, used, widen_bias, widen_ones
+     # emits: body, clobbers, operands, output_names
+ 
+     {% operands = [] of Nil %}
+     {% output_names = ["offset"] %}
+     {% output_names << "first" if terminal == "first_match" %}
+-    {% output_names << "bits" if (packed && isa != :neon) || terminal == "first_match" || (isa != :neon && ["count_match", "any_match", "all_match"].includes?(terminal)) %}
++    {% output_names << "bits" if (packed && isa != :neon) || terminal == "first_match" || (isa != :neon && !early_match && ["count_match", "any_match", "all_match"].includes?(terminal)) %}
+     {% output_names << "packed_offset" if packed %}
+     {% output_names << "packed_tmp" if packed && element_kind == :u16 && isa == :avx2 && !avx512 %}
+     {% if terminal == "count_match" %}{% output_names += (avx512 || isa == :neon ? ["count"] : ["count", "work"]) %}{% end %}
+@@ -21,6 +21,8 @@
+     # one-accumulator UInt8/UInt32 loop omits it.
+     {% output_names << "widen_chunk" if (terminal == "sum_widen" || terminal == "dot_widen") && body.includes?("@widen_chunk") %}
+     {% output_names << "widen_sum" if terminal == "dot_widen" %}
++    # NEON has no load at a register plus a register plus a constant.
++    {% for k in 1..3 %}{% output_names << "step#{k}" if body.includes?("@step#{k}@") %}{% end %}
+     {% output_names << "reduce_native" if reduce_minmax %}
+     {% output_names << "reduce_tmp" if isa == :neon && reduce_minmax && element_bytes == 8 %}
+     {% for k in noff_shifts %}{% output_names << "noff#{k}" %}{% end %}
+@@ -37,7 +39,7 @@
+     # :dst first, then the other destinations in graph order.
+     {% dest_roles = (stored_roles.includes?("dst") ? ["dst"] : [] of Nil) + stored_roles.reject { |r| r == "dst" } %}
+     {% for role in sources + dest_roles + ["limit"] + (tail_mode ? ["tail"] : [] of StringLiteral) + (tail_mode && !noff_shifts.empty? ? ["tail_e"] : [] of StringLiteral) %}
+-      {% expr = role == "dst" ? "_simd_dest" : (role == "limit" ? "_simd_limit" : (role == "tail" ? "_simd_tail" : "_simd_#{role.id}")) %}
++      {% expr = role == "dst" ? "_simd_dest" : (role == "limit" ? (overlap_tail ? "_simd_last" : "_simd_limit") : (role == "tail" ? "_simd_tail" : "_simd_#{role.id}")) %}
+       {% operands << {:name => role, :role => :input, :constraint => "r", :class => :gpr, :early => false, :expr => expr.id} %}
+     {% end %}
+     {% if isa != :neon %}
+diff --git c/src/SIMD/compiler/kernel-compiler/90-method.crfrag w/src/SIMD/compiler/kernel-compiler/90-method.crfrag
+index 664ad7b..6e83c0e 100644
+--- c/src/SIMD/compiler/kernel-compiler/90-method.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/90-method.crfrag
+@@ -1,10 +1,10 @@
+-    # reads: avx512, body, bounds, clobbers, declared, element_bytes, element_kind, ilv_roles,
+-    #   isa, lane_bytes, lane_roles, lane_slots, lane_table_prefix, mixed_dot,
+-    #   need_unsigned_sign, nodes, noff_shifts, operands, output_names, packed, ppar_slots,
+-    #   reduce_biased, reduce_minmax, role_storage, scalar_type, selection_inputs, shape,
+-    #   shuf_consts, signed_kind, sources, sse41, store_lane_roles, store_table_prefix, stored,
+-    #   stored_roles, tail_min, tail_mode, tail_needs_loop, terminal, vector_bytes, widen_bias,
+-    #   widen_ones
++    # reads: avx512, body, bounds, clobbers, declared, early_match, element_bytes,
++    #   element_kind, ilv_roles, isa, lane_bytes, lane_roles, lane_slots, lane_table_prefix,
++    #   mixed_dot, need_unsigned_sign, nodes, noff_shifts, operands, output_names,
++    #   overlap_tail, packed, ppar_slots, reduce_biased, reduce_minmax, role_storage,
++    #   scalar_type, selection_inputs, shape, shuf_consts, signed_kind, sources, sse41,
++    #   store_lane_roles, store_table_prefix, stored, stored_roles, tail_min, tail_mode,
++    #   tail_needs_loop, terminal, vector_bytes, widen_bias, widen_ones
+     # emits: (none)
+ 
+     {% int_suffix = {"UInt8" => "u8", "Int8" => "i8", "UInt16" => "u16", "Int16" => "i16", "UInt32" => "u32", "Int32" => "i32", "UInt64" => "u64", "Int64" => "i64"} %}
+@@ -79,8 +79,9 @@
+       _simd_offset = 0_u64
+       {% if terminal == "first_match" %}_simd_first = UInt64::MAX{% end %}
+       {% if terminal == "count_match" %}_simd_count = 0_u64{% end %}
++      {% all_lanes = vector_bytes == 64 || (early_match && isa == :neon) ? 18446744073709551615_u64 : (vector_bytes == 32 ? 4294967295_u64 : 65535_u64) %}
+       {% if terminal == "any_match" %}_simd_aggregate = 0_u64{% end %}
+-      {% if terminal == "all_match" %}_simd_aggregate = {{vector_bytes == 64 ? 18446744073709551615_u64 : (vector_bytes == 32 ? 4294967295_u64 : 65535_u64)}}{% end %}
++      {% if terminal == "all_match" %}_simd_aggregate = {{all_lanes}}{% end %}
+       {% if terminal == "sum_wrap" %}_simd_sum_native = 0_u64{% end %}
+       {% if terminal == "sum_widen" || terminal == "dot_widen" %}_simd_widen_sum = 0_u64{% end %}
+       {% if reduce_minmax %}
+@@ -104,6 +105,8 @@
+         _simd_ppar = _simd_params.to_unsafe
+       {% end %}
+       _simd_limit = (_simd_n.to_u64 // {{shape[:lanes]}}) * {{shape[:vector_bytes]}}.to_u64
++      # The last whole vector, negative when there is none.
++      {% if overlap_tail %}_simd_last = _simd_n.to_u64! &* {{element_bytes}} &- {{shape[:vector_bytes]}}{% end %}
+       {% if tail_mode %}
+         # Wrapping math: the tail is under 64 bytes, so the shift is in range.
+         _simd_tail_bytes = _simd_n.to_u64! &* {{element_bytes}} &- _simd_limit
+@@ -113,8 +116,10 @@
+           _simd_tail_e = _simd_tail == 0 ? 0_u64 : 1_u64.unsafe_shl(_simd_tail_bytes // {{element_bytes}}) &- 1
+         {% end %}
+       {% end %}
+-      {% if (packed && isa != :neon) || terminal == "first_match" || (isa != :neon && ["count_match", "any_match", "all_match"].includes?(terminal)) %}_simd_bits = 0_u64{% end %}
++      {% if (packed && isa != :neon) || terminal == "first_match" || (isa != :neon && !early_match && ["count_match", "any_match", "all_match"].includes?(terminal)) %}_simd_bits = 0_u64{% end %}
+       {% if terminal == "count_match" %}_simd_work = 0_u64{% end %}
++      {% for k in 1..3 %}{% if output_names.includes?("step#{k}") %}{{"_simd_step#{k}".id}} = 0_u64{% end %}
++      {% end %}
+       {% if terminal == "sum_widen" %}_simd_widen_chunk = 0_u64{% end %}
+       {% if terminal == "dot_widen" && output_names.includes?("widen_chunk") %}_simd_widen_chunk = 0_u64{% end %}
+       {% if reduce_minmax %}
+@@ -134,6 +139,17 @@
+         asm({{body}} : {% for operand, i in operands.select { |o| o[:role] == :output } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
+           : {% for operand, i in operands.select { |o| o[:role] == :input } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
+           : {% for clobber, i in clobbers %}{{",".id if i > 0}}{{clobber}}{% end %} : "volatile")
++        {% if overlap_tail %}
++          # No element is left to read, with or without a match.
++          {% if isa == :avx2 %}SIMD::X86.finish_win64_avx{% end %}
++          return {% if terminal == "first_match" %}_simd_first == UInt64::MAX ? nil : _simd_first.to_i!{% elsif terminal == "any_match" %}_simd_aggregate != 0{% else %}_simd_aggregate == {{all_lanes}}{% end %}
++        {% elsif early_match %}
++          # The elements after the match stay unread.
++          if {% if terminal == "first_match" %}_simd_first != UInt64::MAX{% elsif terminal == "any_match" %}_simd_aggregate != 0{% else %}_simd_aggregate != {{all_lanes}}{% end %}
++            {% if isa == :avx2 %}SIMD::X86.finish_win64_avx{% end %}
++            return {% if terminal == "first_match" %}_simd_first.to_i!{% else %}{{terminal == "any_match"}}{% end %}
++          end
++        {% end %}
+         {% if reduce_minmax %}
+           {% if reduce_biased %}_simd_reduce_native ^= {{element_bytes == 8 ? 0x8000000000000000_u64 : (element_bytes == 4 ? 0x80000000_u64 : (element_bytes == 2 ? 0x8000_u64 : 0x80_u64))}}{% end %}
+           _simd_reduce = {% if element_kind == :i64 %}_simd_reduce_native.to_i64!{% elsif element_kind == :u64 %}_simd_reduce_native{% elsif element_kind == :i32 %}_simd_reduce_native.to_u32!.to_i32!{% elsif element_kind == :u32 %}_simd_reduce_native.to_u32!{% elsif element_kind == :i16 %}_simd_reduce_native.to_u16!.to_i16!{% elsif element_kind == :u16 %}_simd_reduce_native.to_u16!{% elsif element_kind == :i8 %}_simd_reduce_native.to_u8!.to_i8!{% else %}_simd_reduce_native.to_u8!{% end %}
+@@ -145,7 +161,7 @@
+       {% elsif terminal == "any_match" %}
+         _simd_reduced = _simd_aggregate != 0
+       {% elsif terminal == "all_match" %}
+-        _simd_reduced = _simd_aggregate == {{vector_bytes == 64 ? 18446744073709551615_u64 : (vector_bytes == 32 ? 4294967295_u64 : 65535_u64)}}
++        _simd_reduced = _simd_aggregate == {{all_lanes}}
+       {% elsif terminal == "sum_wrap" %}
+         _simd_sum = {% if element_kind == :i64 %}_simd_sum_native.to_i64!{% elsif element_kind == :u64 %}_simd_sum_native{% elsif element_kind == :i32 %}_simd_sum_native.to_u32!.to_i32!{% elsif element_kind == :u32 %}_simd_sum_native.to_u32!{% elsif element_kind == :i16 %}_simd_sum_native.to_u16!.to_i16!{% elsif element_kind == :u16 %}_simd_sum_native.to_u16!{% elsif element_kind == :i8 %}_simd_sum_native.to_u8!.to_i8!{% else %}_simd_sum_native.to_u8!{% end %}
+       {% elsif terminal == "sum_widen" || terminal == "dot_widen" %}
+@@ -369,6 +385,16 @@
+                 _simd_dest[_simd_i >> 3] = _simd_mask_byte
+                 _simd_mask_byte = 0_u8
+               end
++            {% elsif early_match && node[:op] == "first_match" %}
++              if {{a}}
++                _simd_first = _simd_i.to_u64
++                break
++              end
++            {% elsif early_match && (node[:op] == "any_match" || node[:op] == "all_match") %}
++              {% if node[:op] == "any_match" %}if{% else %}unless{% end %} {{a}}
++                _simd_reduced = {{node[:op] == "any_match"}}
++                break
++              end
+             {% elsif node[:op] == "first_match" %}
+               _simd_first = _simd_i.to_u64 if {{a}} && _simd_first == UInt64::MAX
+             {% elsif node[:op] == "count_match" %}
+@@ -404,7 +430,7 @@
+         SIMD::X86.finish_win64_avx
+       {% end %}
+       {% if terminal == "first_match" %}
+-        _simd_first == UInt64::MAX ? nil : _simd_first.to_i
++        _simd_first == UInt64::MAX ? nil : _simd_first.to_i!
+       {% elsif terminal == "count_match" %}
+         _simd_count.to_i
+       {% elsif terminal == "any_match" || terminal == "all_match" %}
+diff --git c/tools/spec-partitions.txt w/tools/spec-partitions.txt
+index bcdff9f..56a85af 100644
+--- c/tools/spec-partitions.txt
++++ w/tools/spec-partitions.txt
+@@ -94,6 +94,7 @@ compiler-commutative-cse spec/compiler-commutative-CSE_spec.cr
+ 
+ # x86 graph reduction terminals and optional stores.
+ compiler-mask-reduction spec/compiler-mask-reduction_spec.cr
++compiler-early-exit spec/compiler-early-exit_spec.cr
+ compiler-sum-reduction spec/compiler-sum-reduction_spec.cr
+ compiler-output-contract spec/compiler-output-contract_spec.cr
+ 

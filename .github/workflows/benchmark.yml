@@ -53,28 +53,29 @@ jobs:
       - name: Assembler
         run: command -v clang || (sudo apt-get -qq update && sudo apt-get -qq install -y clang)
       # Generated integer graphs that leave their loop at the first match, against the compiler before.
+      # match-quad shares one test between four vectors after the first four. match-nest also tests once per 16 elements in scalar loops.
       # Some of these machines have AVX-512, so this also checks its kernels.
       - name: Versions
         run: |
-          tree="$RUNNER_TEMP/early"
-          git worktree add -q --detach "$tree" HEAD
-          git -C "$tree" apply "$PWD/variants/early.patch"
-          check() {
-            cd "$tree"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-early"
+          check() { # version
+            cd "$RUNNER_TEMP/tree-$1"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
             specs="spec/compiler-early-exit_spec.cr spec/compiler-mask-reduction_spec.cr spec/compiler-masked-tail_spec.cr spec/compiler-AVX-512-integer_spec.cr spec/compiler-int64_spec.cr spec/compiler-matrix-coverage_spec.cr"
-            crystal spec $specs | sed "s/^/SPEC early /" || echo "SPEC early ended with a failure"
-            crystal spec --release $specs | sed "s/^/SPEC early-release /" || echo "SPEC early ended with a failure"
-            crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/new"
+            crystal spec $specs | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
+            crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
+            crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
           }
-          check > "$RUNNER_TEMP/early.txt" 2>&1 &
+          for version in quad nest; do
+            git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
+            git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
+            (check $version) > "$RUNNER_TEMP/$version.txt" 2>&1 &
+          done
           crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/now"
           wait
-          cat "$RUNNER_TEMP/early.txt"
-          now= new=
+          cat "$RUNNER_TEMP/quad.txt" "$RUNNER_TEMP/nest.txt"
+          files() { ls "$RUNNER_TEMP/$1"-[0-9].txt | paste -sd,; }
           for round in 1 2 3 4 5; do
-            for version in now new; do
+            for version in now quad nest; do
               "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> /dev/null
             done
-            now+=",$RUNNER_TEMP/now-$round.txt" new+=",$RUNNER_TEMP/new-$round.txt"
           done
-          python3 -I tools/compare-generated-matches.py "now=${now#,}" "new=${new#,}"
+          python3 -I tools/compare-generated-matches.py "now=$(files now)" "quad=$(files quad)" "nest=$(files nest)"
