@@ -39,6 +39,10 @@ jobs:
           - {os: ubuntu-latest, sample: 12}
           - {os: ubuntu-latest, sample: 13}
           - {os: ubuntu-latest, sample: 14}
+          - {os: ubuntu-latest, sample: 15}
+          - {os: ubuntu-latest, sample: 16}
+          - {os: ubuntu-latest, sample: 17}
+          - {os: ubuntu-latest, sample: 18}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -62,27 +66,34 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Is a difference on 65,536 Int32 real? `same` is a second build of the same source, `copy` and
-      # `placed2` are the programs `now` and `placed` under another name, and each round starts with another one.
+      # Why do Intel's CPUs take longer for 65,536 Int32 with AVX-512? `f32` is the new layout. `g` counts with
+      # one instruction fewer in its AVX-512 loop of four vectors. `s` tests the first four vectors as `now` does.
       - name: Versions
         run: |
-          (git worktree add -q --detach "$RUNNER_TEMP/tree-same" HEAD; git worktree add -q --detach "$RUNNER_TEMP/tree-placed" HEAD)
-          git -C "$RUNNER_TEMP/tree-placed" apply "$PWD/variants/match-f32t.patch"
-          for version in same placed; do
-            (cd "$RUNNER_TEMP/tree-$version" && CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$version" crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$version") &
+          check() { # version
+            cd "$RUNNER_TEMP/tree-$1"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
+            specs="spec/compiler-early-exit_spec.cr spec/compiler-mask-reduction_spec.cr spec/compiler-masked-tail_spec.cr spec/compiler-AVX-512-integer_spec.cr spec/compiler-int64_spec.cr spec/compiler-matrix-coverage_spec.cr"
+            if [ $1 != same ]; then
+              crystal spec $specs | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
+              crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
+            fi
+            crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
+          }
+          versions="same f32 g s"
+          for version in $versions; do
+            git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
+            [ $version = same ] || git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
+            (check $version) > "$RUNNER_TEMP/$version.txt" 2>&1 &
           done
           crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/now"
           wait
-          cp "$RUNNER_TEMP/now" "$RUNNER_TEMP/copy"; cp "$RUNNER_TEMP/placed" "$RUNNER_TEMP/placed2"
+          for version in $versions; do cat "$RUNNER_TEMP/$version.txt"; done
           files() { ls "$RUNNER_TEMP/$1"-[0-9].txt | paste -sd,; }
-          cat /sys/kernel/mm/transparent_hugepage/enabled
-          order="now same copy placed placed2"
+          order="now $versions"
           for round in 1 2 3 4 5; do
             for version in $order; do
-              "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> "$RUNNER_TEMP/$version-$round.log"
-              grep 'ADDRESS A.* Int32' "$RUNNER_TEMP/$version-$round.log" | sed "s/^/$version $round /"
-              grep '^AVX512 any Int32 none:65536' "$RUNNER_TEMP/$version-$round.txt" | sed "s/^/ROUND $version $round /" || true
+              "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> /dev/null
             done
             order="${order#* } ${order%% *}"
           done
-          python3 -I tools/compare-generated-matches.py "now=$(files now)" "same=$(files same)" "copy=$(files copy)" "placed=$(files placed)" "placed2=$(files placed2)"
+          python3 -I tools/compare-generated-matches.py "now=$(files now)" "same=$(files same)" "f32=$(files f32)" "g=$(files g)" "s=$(files s)"
