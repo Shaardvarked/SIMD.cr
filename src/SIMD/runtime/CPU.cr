@@ -292,8 +292,11 @@ module SIMD::CPU
             end
             # The AVX-512 tier needs F (16), DQ (17), BW (30) and VL (31),
             # and XCR0 opmask, ZMM_Hi256 and Hi16_ZMM state (bits 5-7), or on
-            # macOS the sysctl that stands for them (`avx512_os_state?`).
-            avx512 = 0xC003_0000_u32
+            # macOS the sysctl that stands for them (`avx512_os_state?`). It also
+            # needs BMI1 (3), as its searches test the carry that `tzcnt` sets.
+            # Without BMI1 that instruction is `bsf`, which leaves the carry
+            # undefined. Every CPU with AVX-512 has BMI1, but a virtual machine can hide it.
+            avx512 = 0xC003_0008_u32
             if result.avx2? && (ebx7 & avx512) == avx512 && avx512_os_state?
               result |= Feature::AVX512
               # AVX512-VNNI is leaf 7 ECX bit 11.
@@ -449,7 +452,7 @@ module SIMD::CPU
     FEATURES.sse41? && FEATURES.ssse3? && FEATURES.sse2?
   end
 
-  # AVX-512 F/BW/DQ/VL and AVX2 enabled with OS support. Kernel selection
+  # AVX-512 F/BW/DQ/VL, AVX2 and BMI1 enabled with OS support. Kernel selection
   # also depends on the operation, requested tier and length policy.
   def self.avx512? : Bool
     FEATURES.avx512? && FEATURES.avx2?

@@ -13,21 +13,24 @@ describe "SIMD byte scans" do
   # From 512 bytes some loops start at a 32- or 64-byte boundary, after one
   # block at the input's own address.
   it "find a match from every address" do
-    sets = [Bytes[0x22], "\"\\\n".to_slice, "{}[]:,".to_slice].map { |bytes| SIMD::Byte::Set.new(bytes) }
+    sets = [Bytes[0x22], Bytes[0x22, 0x5c], "\"\\\n".to_slice, "{}[]:,".to_slice].map { |bytes| SIMD::Byte::Set.new(bytes) }
     storage = Bytes.new(1400, 0x67_u8)
     ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       64.times do |start|
-        {511, 512, 513, 640, 703, 1100}.each do |size|
+        {511, 512, 513, 575, 576, 577, 640, 703, 768, 832, 1024, 1100}.each do |size|
           input = storage[64 + start, size]
           {0, 31, 32, 33, 63, 64, 65, 255, 256, 287, 319, 320, size - 65, size - 33, size - 1, size}.each do |position|
             storage.fill(0x22_u8)
             input.fill(0x67_u8)
             input[position] = 0x22_u8 if position < size
+            # A later match, which only the searches for two or more bytes look for.
+            input[position + 1] = 0x5c_u8 if position + 1 < size
             expected = position < size ? position : nil
-            got = [SIMD.find_byte(input, 0x22_u8, backend: backend)] + sets.first(2).map { |set| SIMD.find_any_of(input, set, backend: backend) }
+            got = [SIMD.find_byte(input, 0x22_u8, backend: backend), SIMD.find_any2(input, 0x5c_u8, 0x22_u8, backend: backend)] +
+                  sets.first(3).map { |set| SIMD.find_any_of(input, set, backend: backend) }
             fail "start=#{start} size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got.all?(expected)
             input[position] = 0x3a_u8 if position < size
-            got = SIMD.find_any_of(input, sets[2], backend: backend)
+            got = SIMD.find_any_of(input, sets[3], backend: backend)
             fail "set of 6 start=#{start} size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == expected
           end
         end
@@ -39,6 +42,7 @@ describe "SIMD byte scans" do
   # that the step tests later.
   it "find the first of several matches" do
     six = SIMD::Byte::Set.new("{}[]:,")
+    two = SIMD::Byte::Set.new(":,")
     storage = Bytes.new(1400)
     ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       {0, 1, 33}.each do |start|
@@ -49,8 +53,9 @@ describe "SIMD byte scans" do
               input.fill(0x67_u8)
               input[position] = 0x3a_u8
               input[position + gap] = 0x3a_u8 if position + gap < size
-              got = {SIMD.find_byte(input, 0x3a_u8, backend: backend), SIMD.find_any_of(input, six, backend: backend)}
-              next if got == {position, position}
+              got = {SIMD.find_byte(input, 0x3a_u8, backend: backend), SIMD.find_any_of(input, six, backend: backend),
+                     SIMD.find_any2(input, 0x2c_u8, 0x3a_u8, backend: backend), SIMD.find_any_of(input, two, backend: backend)}
+              next if got.all?(position)
               fail "start=#{start} size=#{size} position=#{position} gap=#{gap} backend=#{backend}: got #{got}"
             end
           end

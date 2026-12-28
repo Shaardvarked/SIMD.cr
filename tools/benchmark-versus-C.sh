@@ -3,6 +3,8 @@
 #
 #   tools/benchmark-versus-C.sh [runs]
 #
+# An even number of runs, 6 by default, gives both sides the same inputs equally often.
+#
 # The C is in tools/versus-C: rows.c and search.c in NEON, rows-x86.c and
 # search-x86.c for x86-64, and short.c for both. These variables change the run:
 #
@@ -27,7 +29,7 @@
 # which core it was.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-runs="${1:-5}"
+runs="${1:-6}"
 [[ "$runs" =~ ^[1-9][0-9]*$ ]] || { echo "usage: tools/benchmark-versus-C.sh [runs]" >&2; exit 2; }
 # shellcheck disable=SC2086
 case "$(${CC:-cc} -dM -E -x c /dev/null)" in
@@ -56,6 +58,7 @@ fi
 
 files=()
 for ((run = 1; run <= runs; run++)); do
+  export SWAP=$((run % 2))
   ${BACKGROUND:+taskpolicy -c background} "$out/benchmark" > "$out/run.$run"
   if [[ -n "${CYCLES:-}" ]]; then taskpolicy -c background "$out/benchmark" >> "$out/run.$run"; fi
   files+=("$out/run.$run")

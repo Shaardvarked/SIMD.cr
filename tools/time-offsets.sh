@@ -35,6 +35,7 @@ if [[ -n "${ROWS:-}" ]]; then
   exit
 fi
 for ((round = 1; round <= rounds; round++)); do
+  export SWAP=$((round % 2)) # the C and SIMD.cr change inputs, so use an even number of rounds
   for offset in "$@"; do
     for version in "${names[@]}"; do "$out/$version-$offset/run" > "$out/$version-$offset/$round"; done
   done
@@ -53,10 +54,11 @@ for version in versions:
             for line in open(f"{out}/{version}-{offset}/{n}"):
                 name, c, simd = line.rstrip("\n").split("\t")[:3]
                 case = times.setdefault(name, {})
-                case.setdefault("c", []).append(float(c))
-                case.setdefault((version, offset), []).append(float(simd))
+                case.setdefault("c", ([], []))[n % 2].append(float(c))
+                case.setdefault((version, offset), ([], []))[n % 2].append(float(simd))
+middle = lambda halves: st.mean(st.median(half) for half in halves if half)
 print("case | C | " + " | ".join(versions) + ", ns at each offset")
 for name, case in times.items():
-    row = [" ".join("%.2f" % st.median(case[v, o]) for o in offsets) for v in versions]
-    print(f"{name} | {st.median(case['c']):.2f} | " + " | ".join(row))
+    row = [" ".join("%.2f" % middle(case[v, o]) for o in offsets) for v in versions]
+    print(f"{name} | {middle(case['c']):.2f} | " + " | ".join(row))
 PY

@@ -58,11 +58,12 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # `find_byte` in text, with the -1 that the C returns and with a test for `nil`.
+      # `find_byte` as a review proposed: r1 chooses between whole positions in a wide step, r2 leaves the masks
+      # where they are until one has a match, r3 has no overflow checks and no second `vzeroupper`.
       - name: Compare versions
         if: ${{ !cancelled() }}
         run: |
-          trees="now=."; offsets="0 16 32 48"; versions=""
+          trees="now=."; offsets="0 16 32 48"; versions="r1 r2 r3 r13 r123 mut7 mut11 mutclob"
           check() { # version tree: the specs, before anything is timed
             cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
             crystal spec spec/guard-pages_spec.cr spec/byte-scan-positions_spec.cr spec/byte-set_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
@@ -70,6 +71,7 @@ jobs:
             crystal spec spec/explicit-tier_spec.cr spec/dispatch_spec.cr spec/string-byte-search_spec.cr spec/short-byte-scans_spec.cr spec/find-any-of_spec.cr | sed "s/^/SPEC $1 more /" || echo "SPEC $1 ended with a failure"
           }
           for version in $versions; do
+            while (( $(jobs -rp | wc -l) >= 4 )); do wait -n || true; done
             tree="$RUNNER_TEMP/$version"
             git worktree add -q --detach "$tree" HEAD
             git -C "$tree" apply "$PWD/variants/$version.patch"
@@ -78,5 +80,5 @@ jobs:
           done
           wait
           for version in $versions; do cat "$RUNNER_TEMP/$version.txt"; done
-          export ONLY='^(find_byte|memchr) .*text'
-          tools/time-offsets.sh 25 "$trees" $offsets | sed 's/^/OFF /'
+          export ONLY='^(find_byte|memchr .*text|find_any2 new text|set of .* new text|set of 1, (136|300|511|1024) B)'
+          tools/time-offsets.sh 10 "$trees" $offsets | sed 's/^/OFF /'

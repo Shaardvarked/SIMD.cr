@@ -33,19 +33,21 @@ end
     end
   {% end %}
 
-  @[NoInline]
-  @[TargetFeature("+avx2,+bmi,+avx512f,+avx512bw,+avx512dq,+avx512vl")]
-  private def sums_around_two_block_find_byte(input : Bytes, needle : UInt8, values : Pointer(Float64), sums : Pointer(Float64))
-    sum0 = values[0]
-    {% for i in 1...24 %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
-    {% end %}
-    result = SIMD::X86::AVX512.two_block_find_byte(input, needle)
-    total = 0.0
-    {% for i in 0...24 %} total = total * 0.5 + sum{{i}}
-      sums[{{i}}] = total
-    {% end %}
-    result
-  end
+  {% for search in {"two_block_find_byte", "half_block_find_any2", "two_block_find_any2"} %}
+    @[NoInline]
+    @[TargetFeature("+avx2,+bmi,+bmi2,+avx512f,+avx512bw,+avx512dq,+avx512vl")]
+    private def sums_around_{{search.id}}(input : Bytes, first : UInt8, second : UInt8, values : Pointer(Float64), sums : Pointer(Float64))
+      sum0 = values[0]
+      {% for i in 1...24 %} sum{{i}} = sum{{i - 1}} * 0.5 + values[{{i}}]
+      {% end %}
+      result = SIMD::X86::AVX512.{{search.id}}(input, first{% unless search == "two_block_find_byte" %}, second{% end %})
+      total = 0.0
+      {% for i in 0...24 %} total = total * 0.5 + sum{{i}}
+        sums[{{i}}] = total
+      {% end %}
+      result
+    end
+  {% end %}
 {% end %}
 
 describe SIMD::Byte::Set do
@@ -178,19 +180,23 @@ describe SIMD::Byte::Set do
       end
     end
 
-    it "keeps them when AVX-512 searches for one byte in the caller" do
+    it "keeps them when AVX-512 searches for one byte or two in the caller" do
       next unless SIMD::CPU.avx512_scans?
       values = Array.new(24) { |i| 1.5 + i * i }
       sum = total = 0.0
       totals = values.map { |value| sum = sum * 0.5 + value }.map { |value| total = total * 0.5 + value }
       sums = Array.new(24, 0.0)
-      {64, 65, 100, 128}.each do |n|
-        {nil, 0, 63, n - 1}.each do |at|
+      {1, 20, 33, 64, 65, 100, 128}.each do |n|
+        {nil, 0, n // 2, n - 1}.each do |at|
           input = Bytes.new(n, 0x61_u8)
           input[at] = 0x26_u8 if at
-          sums.fill(0.0)
-          sums_around_two_block_find_byte(input, 0x26_u8, values.to_unsafe, sums.to_unsafe).should eq(at)
-          sums.should eq(totals)
+          {% for search in {"half_block_find_any2", "two_block_find_any2", "two_block_find_byte"} %}
+            if {% if search.starts_with?("half") %} n <= 64 {% else %} n >= 64 {% end %}
+              sums.fill(0.0)
+              sums_around_{{search.id}}(input, 0x26_u8, 0x3c_u8, values.to_unsafe, sums.to_unsafe).should eq(at)
+              sums.should eq(totals)
+            end
+          {% end %}
         end
       end
     end
@@ -283,6 +289,9 @@ describe SIMD::Byte::Set do
   {% if flag?(:x86_64) %}
     it "changes the search Auto runs for a prepared set at its limits" do
       next unless SIMD::CPU.features.avx2? && SIMD::CPU.ssse3?
+      # A set of two traces the same on both sides of this limit.
+      pair = SIMD::Byte::Set.new(needle_bytes(2, 11))
+      pair.compare_two_over.should eq(SIMD::CPU.avx512_sets? ? 256 : Int32::MAX)
       event = ->(len : Int32, count : Int32) do
         set = SIMD::Byte::Set.new(needle_bytes(count, 11))
         set.exact?.should be_true

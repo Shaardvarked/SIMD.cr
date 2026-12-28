@@ -1,11 +1,16 @@
 require "./spec-helper"
 
-# `SIMD.find_byte` holds the search of 32 to 64 bytes itself, and `SIMD.find_any_of` that
-# of 16 to 32 for a set with exact tables, except on Windows.
+# `SIMD.find_byte` and `SIMD.find_any2` hold the search of 32 to 64 bytes themselves, and
+# `SIMD.find_any_of` that of 16 to 32 for a set with exact tables, except on Windows.
 {% if flag?(:x86_64) && !flag?(:win32) %}
   @[AlwaysInline]
   private def search_in_caller(input : Bytes, needle : UInt8) : Int32?
     SIMD::X86::AVX2.return_match_to_64(input, needle)
+  end
+
+  @[AlwaysInline]
+  private def search_in_caller(input : Bytes, pair : {UInt8, UInt8}) : Int32?
+    SIMD::X86::AVX2.return_match2_to_64(input, pair[0], pair[1])
   end
 
   @[AlwaysInline]
@@ -67,6 +72,9 @@ describe "short AVX2 byte scans" do
           # One call for each search, as a union of the two would share one method, in which
           # LLVM picked other registers and a missing clobber went unnoticed.
           products_around_search(input, 0xfd_u8, values.to_unsafe, products.to_unsafe).should eq(at)
+          products.should eq(expected)
+          products.fill(0.0)
+          products_around_search(input, {0x7b_u8, 0xfd_u8}, values.to_unsafe, products.to_unsafe).should eq(at)
           products.should eq(expected)
           next if at == 47 || at == 31
           products_around_search(input[0, 24], set, values.to_unsafe, products.to_unsafe).should eq(at)

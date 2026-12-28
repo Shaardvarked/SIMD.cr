@@ -59,6 +59,12 @@ if ARGV[0]? == "summary" && ENV["CYCLES"]?
   exit
 end
 
+# The median of the runs with SWAP=1 and that of the others, and the mean of the two.
+def middle(runs : Array(Float64)) : Float64
+  halves = {0, 1}.map { |half| runs.each_with_index.select { |(_, run)| run % 2 == half }.map(&.[0]).to_a }.reject(&.empty?)
+  halves.sum { |half| half.sort[half.size // 2] } / halves.size
+end
+
 if ARGV[0]? == "summary"
   runs = Hash(String, Array({Float64, Float64})).new { |hash, key| hash[key] = [] of {Float64, Float64} }
   ARGV[1..].each do |path|
@@ -71,9 +77,9 @@ if ARGV[0]? == "summary"
   counted = 0
   puts "%-38s %9s %9s %8s" % {"median ns per call", "C", "SIMD.cr", "ratio"}
   runs.each do |name, times|
-    c = times.map(&.[0]).sort![times.size // 2]
-    simd = times.map(&.[1]).sort![times.size // 2]
-    ratio = times.map { |pair| pair[1] / pair[0] }.sort![times.size // 2]
+    c = middle(times.map(&.[0]))
+    simd = middle(times.map(&.[1]))
+    ratio = middle(times.map { |pair| pair[1] / pair[0] })
     plain = name.ends_with?(PLAIN_LOOP)
     behind = !plain && ratio > SLOWER_RATIO && simd - c > SLOWER_NS
     counted += 1 unless plain
@@ -195,6 +201,36 @@ end
 search_loop(:byte_c, UInt8) { DirectC.c_find_byte(rest.to_unsafe, rest.size.to_i64, needle) }
 search_loop(:byte_simd, UInt8) { find_byte(rest, needle) }
 
+# Searches one input from match to match, with the place of every next search also in `nexts`.
+# `chained` goes on from the result, as a program does. `replayed` goes on from `nexts`, so the
+# CPU can start a search before the last one ends. Both do the same work.
+macro chain_loop(name, used, unused, &call)
+  @[NoInline]
+  def {{name.id}}(input : Bytes, nexts : Pointer(Int32), needle : UInt8, repeats : Int32) : Int64
+    total = 0_i64
+    repeats.times do
+      position = 0
+      at = nexts
+      while position < input.size
+        rest = Slice.new(input.to_unsafe + position, input.size &- position)
+        hit = ({{call.body}})
+        break if hit < 0
+        total = total &* 31 &+ hit
+        result = position &+ hit.to_i32! &+ 1
+        known = at.value
+        at += 1
+        asm("movl $1, $0" : "=r"(position) : "r"({{used}}), "r"({{unused}}) : "cc" : "volatile")
+      end
+    end
+    total
+  end
+end
+
+chain_loop(:chained_c, result, known) { DirectC.c_find_byte(rest.to_unsafe, rest.size.to_i64, needle) }
+chain_loop(:chained_simd, result, known) { find_byte(rest, needle) }
+chain_loop(:replayed_c, known, result) { DirectC.c_find_byte(rest.to_unsafe, rest.size.to_i64, needle) }
+chain_loop(:replayed_simd, known, result) { find_byte(rest, needle) }
+
 # `byte_simd` as a program would write it: a test for `nil`, and no -1 as in the C. Making the
 # -1 takes two steps that the next search waits for.
 @[NoInline]
@@ -246,6 +282,11 @@ end
 
 SAMPLES = 25
 
+# With SWAP=1 SIMD.cr goes first and takes the inputs that the C has without it, in the cases
+# whose samples have inputs of their own. In one of the two sets a search for one byte has 3%
+# fewer bytes per match. tools/benchmark-versus-C.sh swaps them in every second run.
+SWAP = ENV["SWAP"]? == "1" ? 1 : 0
+
 # Repeats both sides until the C takes about 25 us a sample, then alternates.
 def compare(name : String, calls : Int32, c : Int32 -> Int64, simd : Int32 -> Int64) : Nil
   # Only on this bench branch: ONLY=REGEX picks cases by name.
@@ -285,8 +326,8 @@ def compare_new_text(name : String, texts : Array(Bytes), match : UInt8 -> Bool,
   sides = {c, simd}
   times = {[] of Float64, [] of Float64}
   SAMPLES.times do |sample|
-    counts = sides.map_with_index do |side, i|
-      text = texts[2 * sample + i]
+    counts = {0, 1}.map do |turn|
+      side, text = sides[turn ^ SWAP], texts[2 * sample + turn]
       calls = text.count { |byte| match.call(byte) } + 1
       if ENV["CYCLES"]?
         cycles, instructions, core = counted { side.call([text]) }
@@ -295,6 +336,7 @@ def compare_new_text(name : String, texts : Array(Bytes), match : UInt8 -> Bool,
         {elapsed { side.call([text]) } / calls, 0.0, nil}
       end
     end
+    counts = counts.reverse if SWAP == 1
     if ENV["CYCLES"]?
       next if counts[0][2].nil? || counts[0][2] != counts[1][2]
       puts "#{name}\t#{counts[0][2]}\t#{counts[0][0]}\t#{counts[0][1]}\t#{counts[1][0]}\t#{counts[1][1]}"
@@ -313,11 +355,11 @@ def compare_new_lengths(name : String, lists : Array(T), c : T -> Int64, simd : 
   raise "#{name}: C and SIMD.cr disagree" unless c.call(lists.last) == simd.call(lists.last)
   times = {[] of Float64, [] of Float64}
   SAMPLES.times do |sample|
-    {c, simd}.each_with_index do |side, i|
-      list = lists[2 * sample + i]
+    2.times do |turn|
+      side, list = turn ^ SWAP, lists[2 * sample + turn]
       # Reads every input, so that it comes from the cache.
       raise "wrong input" if list.sum { |input| input.is_a?(Bytes) ? input.sum(0_i64) : input[0].sum(0_i64) &+ input[1].sum(0_i64) } < 0
-      times[i] << elapsed { side.call(list) } / list.size
+      times[side] << elapsed { {c, simd}[side].call(list) } / list.size
     end
   end
   puts "#{name}\t#{times[0].sort![SAMPLES // 2]}\t#{times[1].sort![SAMPLES // 2]}"
@@ -657,6 +699,12 @@ compare_byte.call("16-96 B, no match", mixed.call(16, 96), 256)
 pieces = Array.new(4096) { |i| text[i * 71 % (text.size - 64), random.rand(32..64)] }
 compare_byte.call("32-64 B text, per input", pieces, 4096)
 compare_byte.call("8 KiB text, per match", [text[0, 8192]], text[0, 8192].count(','.ord.to_u8) + 1)
+chain = text[0, 8192]
+nexts = chain.each_with_index.select { |(byte, _)| byte == ','.ord }.map { |(_, i)| i + 1 }.to_a
+compare("find_byte 8 KiB text chained, per match", nexts.size + 1,
+  ->(n : Int32) { chained_c(chain, nexts.to_unsafe, ','.ord.to_u8, n) }, ->(n : Int32) { chained_simd(chain, nexts.to_unsafe, ','.ord.to_u8, n) })
+compare("find_byte 8 KiB text replayed, per match", nexts.size + 1,
+  ->(n : Int32) { replayed_c(chain, nexts.to_unsafe, ','.ord.to_u8, n) }, ->(n : Int32) { replayed_simd(chain, nexts.to_unsafe, ','.ord.to_u8, n) })
 compare("find_byte 8 KiB text, nil tested, per match", text[0, 8192].count(','.ord.to_u8) + 1,
   ->(n : Int32) { byte_c([text[0, 8192]], ','.ord.to_u8, n) }, ->(n : Int32) { byte_simd_nil([text[0, 8192]], ','.ord.to_u8, n) })
 compare_new_text("find_byte new text, nil tested, per match", new_text, ->(byte : UInt8) { byte == ','.ord.to_u8 },
