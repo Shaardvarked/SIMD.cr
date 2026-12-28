@@ -1,26 +1,36 @@
 # Current work and checks
 
-**Updated 26 December 2026.** Finished items leave this page and are recorded in the
+**Updated 28 December 2026.** Finished items leave this page and are recorded in the
 [changelog](../CHANGELOG.md).
 
 ## State
 
 - `first_mismatch`, `equal_bytes?`, `find_byte` and prepared-set searches run as fast as
-  hand-written NEON on both kinds of core of an Apple M5 Pro. The exception is comparing inputs
-  of one fixed length under 16 bytes, by up to 0.5 ns. [Why](WHY-IT-MATCHES-C.md)
-- On x86-64 servers and Neoverse they are slower than C in about a fortieth to a sixth of the cases,
-  down from a third to over half. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- The last hosted CI run was on `6fcff48`. All 21 jobs that started passed, including AVX-512,
-  Windows on x64 and Arm, SVE and both Intel Macs. GitHub had no free machine for the two Arm Mac
-  jobs, whose checks pass on an Apple M5 Pro.
+  hand-written NEON on both kinds of core of an Apple M5 Pro, with three exceptions. Comparing inputs
+  of one fixed length under 16 bytes takes up to 0.5 ns longer. In text that the CPU has not seen before
+  a match takes up to 10% longer. Sets at 160 bytes take 3 cycles more on the slower cores.
+  [Why](WHY-IT-MATCHES-C.md)
+- On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
+  down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
+- CI passed on `d5feeb5`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
+  [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
+  Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
+- GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
 - Nothing has been released. `shard.yml` says 0.3.0 and there is no tag.
 
 ## Next
 
-1. Find out why 256 equal bytes got slower on Granite Rapids. Then try the order of the new AVX2 `find_byte`,
-   short inputs first, on the set searches. At 64 bytes they are 0.3 to 0.7 ns behind C on most x86-64 CPUs.
-   [What is known](WHY-IT-MATCHES-C.md#on-servers)
-2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+1. Close the gap with C on Neoverse for inputs of 16 to 128 bytes that differ. With new lengths `first_mismatch` takes about 3 ns longer
+   than C that compares word by word, at 33 to 128 bytes, and on N2 1.2 to 1.9 ns longer with learned ones. Add these cases to
+   `tools/benchmark-versus-C.cr`, which does not have them.
+2. Close the gap in `find_byte` in text. In new text it is 8 to 13% behind on Zen 4 and Zen 5, and in the 8 KiB
+   text that repeats 7 to 13% on every x86-64 CPU. On Zen 4 and Zen 5 all of that is the wait for the last result.
+   [Where the time goes and what was tried](WHY-IT-MATCHES-C.md#where-the-time-goes-in-text)
+   Short inputs that differ on Neoverse N2, up to 0.8 ns behind when their lengths repeat, stay as they are. The versions
+   that help them slow equal inputs.
+3. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
+   the 512-bit units on Intel too. They cost some Granite Rapids machines 2 ns. Zen 5 has such loads.
+4. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 
 ## Waiting on the owner
@@ -65,8 +75,8 @@ everything this host supports. CI covers the rest.
 | Hardware this host lacks | `node tools/remote-check.mjs CHECK...` on another machine |
 
 Keep `TMPDIR` outside the checkout. A new spec goes near related ones in
-`tools/spec-partitions.txt`, because the Windows x64 job runs only the entries from
-`spec/compiler-AVX-512_spec.cr` on.
+`tools/spec-partitions.txt`, because the Windows x64 job runs only `byte-scan-positions`, `byte-set`
+and the entries from `spec/compiler-AVX-512_spec.cr` on.
 
 ### Scalable test geometry
 

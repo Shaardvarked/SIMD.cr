@@ -227,10 +227,10 @@ module SIMD
     dispatch_find_byte(input, needle, backend)
   end
 
-  # On x86-64 this is out of line, so that callers hold only the usual search. On
-  # AArch64 that made `find_byte` up to 1.3 cycles slower on Apple's slower cores and
-  # 3 cycles at 1 KiB on its fast ones, so it stays in the caller there.
-  {% if flag?(:x86_64) %} @[NoInline] {% else %} @[AlwaysInline] {% end %}
+  # Out of line, so that callers hold only the usual search. With this in it `find_byte`
+  # was too large for LLVM to copy into a program that calls it in several places, and
+  # the shared copy saved and restored five registers in every search.
+  @[NoInline]
   private def self.dispatch_find_byte(input : Bytes, needle : UInt8, backend : Backend) : Int32?
     {% if flag?(:x86_64) %}
       # SSE2 also reads 4 to 15 bytes as one vector.

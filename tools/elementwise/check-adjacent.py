@@ -180,7 +180,8 @@ def inspect(ir, asm, arch, generic=True):
                 # These three scans share the public wrappers. LLVM 20 can
                 # reject their ZMM operands if they inherit a v3 build CPU.
                 op = name[len(AVX512):].split("<")[0]
-                features = codegen.FEATURES["AVX512"] + ",+bmi2" + (",+popcnt" if op == "count_byte" else "")
+                extra = {"count_byte": ",+popcnt", "find_byte": ",-vzeroupper"}
+                features = codegen.FEATURES["AVX512"] + ",+bmi2" + extra.get(op, "")
                 if (op not in SCANS or op in scans or "asm sideeffect" not in body or
                         '"target-cpu"="x86-64"' not in attrs[attr] or
                         f'"target-features"="{features}"' not in attrs[attr]):
