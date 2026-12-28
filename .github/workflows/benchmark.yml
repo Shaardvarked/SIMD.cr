@@ -58,23 +58,21 @@ jobs:
       - name: Machine
         run: |
           lscpu | grep -E 'Model name|L1d|L2|L3|^CPU\(s\)' | sed 's/^/CPU /'
-          lscpu | grep -E '^CPU family: +26$' && echo "ZEN5=1" >> "$GITHUB_ENV" || echo "not Zen 5: nothing is timed"
           echo "CPU $(cc --version | head -1); $(crystal --version | tr '\n' ' ')"
           crystal eval 'require "./src/SIMD/core"; puts "CPU features: #{SIMD::CPU.features}"; puts "CPU comparison: #{SIMD::CPU.direct_comparison}"'
       # Some of these machines have AVX-512, so this also checks its kernels.
       - name: Check
-        if: ${{ env.ZEN5 == '1' }}
         run: |
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr
-      # Two versions of run 82 again, now with every function at the same place in its cache line. z6 has the
-      # comparison for Zen 5 in the caller and z7 in a function. `again` is the same code as `now`, so its
-      # difference is the noise. Run 83 had every CPU but Zen 5, so only Zen 5 is timed here. mutze takes Zen 4 for Zen 5.
+      # `first_mismatch` on 33 to 128 bytes with four loads of 32 bytes in place of two of 64, on every CPU with
+      # AVX-512 (hb), with every function at the same place in its cache line. `again` is the same code as `now`,
+      # so its difference is the noise. muthb places its third load wrong.
       - name: Compare versions
-        if: ${{ !cancelled() && env.ZEN5 == '1' }}
+        if: ${{ !cancelled() }}
         run: |
-          trees="now=. again=."; offsets="0 16 32 48"; versions="z6 z7 mutze"
+          trees="now=. again=."; offsets="0 16 32 48"; versions="hb muthb"
           check() { # version tree: the specs, before anything is timed
             cd "$2"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
             crystal spec spec/short-mismatch_spec.cr spec/guard-pages_spec.cr spec/dispatch_spec.cr | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"

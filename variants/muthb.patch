@@ -1,0 +1,165 @@
+diff --git i/spec/guard-pages_spec.cr w/spec/guard-pages_spec.cr
+index 941bd15..624f474 100644
+--- i/spec/guard-pages_spec.cr
++++ w/spec/guard-pages_spec.cr
+@@ -69,6 +69,24 @@ describe "guard-page boundary safety across lengths 0..130" do
+     end
+   end
+ 
++  {% if flag?(:x86_64) %}
++    # `Auto` takes this comparison on Zen 5 only.
++    it "keeps the comparison for Zen 5 within bounds at lengths 32..128" do
++      next unless SIMD::CPU.avx512_scans?
++      Guard.with_both_guards do |p1, p2, _, at_end|
++        (32..128).each do |n|
++          left = Guard.slice_at(p1, n, at_end, UInt8)
++          right = Guard.slice_at(p2, n, at_end, UInt8)
++          n.times { |i| left[i] = right[i] = (i &* 7 &+ 3).to_u8! }
++          SIMD::X86::AVX512.half_block_first_mismatch(left, right).should be_nil
++          right[n - 1] ^= 1
++          SIMD::X86::AVX512.half_block_first_mismatch(left, right).should eq(n - 1)
++          right[n - 1] ^= 1
++        end
++      end
++    end
++  {% end %}
++
+   # Comparisons end with vectors that reach the last byte at each of these lengths. AVX-512
+   # changes from two blocks to four at 129, to its loop at 257, and from two blocks after
+   # the loop to four at 385.
+diff --git i/spec/short-mismatch_spec.cr w/spec/short-mismatch_spec.cr
+index 91366d2..ed52b28 100644
+--- i/spec/short-mismatch_spec.cr
++++ w/spec/short-mismatch_spec.cr
+@@ -29,6 +29,7 @@ require "./spec-helper"
+                            avx512_first:        {24, avx512, "AVX512.short_first_mismatch"},
+                            avx512_to_128_equal: {24, avx512, "AVX512.half_block_equal_bytes?"},
+                            avx512_to_128_first: {24, avx512, "AVX512.two_block_first_mismatch"},
++                           avx512_zen5_first:   {24, avx512, "AVX512.half_block_first_mismatch"},
+                            avx512_to_256_first: {24, avx512, "AVX512.four_block_first_mismatch"},
+                            avx512_to_512_first: {24, avx512, "AVX512.wide_first_mismatch"},
+                          } %}
+@@ -108,6 +109,35 @@ describe "short first_mismatch" do
+                   end
+           first.should eq(at)
+           sums.first(count).should eq(totals.first(count))
++          next unless (33..128).includes?(n)
++          sums.fill(0.0)
++          sums_around_avx512_zen5_first(left, right, values.to_unsafe, sums.to_unsafe).should eq(at)
++          sums.should eq(totals)
++        end
++      end
++    end
++  {% end %}
++
++  {% if flag?(:x86_64) %}
++    # `Auto` takes this comparison on Zen 5 only, so it is called here on every CPU that can run it.
++    it "finds the first of any two differences in 32 to 128 bytes with the comparison for Zen 5" do
++      next unless SIMD::CPU.avx512_scans?
++      (32..128).each do |n|
++        # The bytes around the two inputs differ everywhere.
++        left_raw = Bytes.new(n + 40) { |i| (i &* 37 &+ n).to_u8! }
++        right_raw = Bytes.new(n + 40) { |i| ~left_raw[i] }
++        left, right = left_raw[7, n], right_raw[8, n]
++        right.copy_from(left)
++        SIMD::X86::AVX512.half_block_first_mismatch(left, right).should be_nil
++        n.times do |first|
++          right[first] ^= 0x80_u8
++          (first...n).each do |second|
++            right[second] ^= 0x01_u8
++            got = SIMD::X86::AVX512.half_block_first_mismatch(left, right)
++            fail "n=#{n} first=#{first} second=#{second}: got #{got.inspect}" unless got == first
++            right[second] ^= 0x01_u8
++          end
++          right[first] ^= 0x80_u8
+         end
+       end
+     end
+diff --git i/src/SIMD/backends/x86/AVX-512/byte-search.cr w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+index f0bda41..8e78b0b 100644
+--- i/src/SIMD/backends/x86/AVX-512/byte-search.cr
++++ w/src/SIMD/backends/x86/AVX-512/byte-search.cr
+@@ -85,8 +85,8 @@ module SIMD::X86::AVX512
+   # start and two up to the end, which are the same two up to 64 bytes. No branch depends on
+   # the length or the content. The blocks are combined as in `four_block_first_mismatch`.
+   # 32-byte loads do not wait for the 512-bit units, which cost Emerald Rapids up to 0.9 ns
+-  # when the inputs are new. `first_mismatch` keeps its two loads of 64, as finding the
+-  # position in four blocks took longer than this saves on most CPUs.
++  # when the inputs are new. `first_mismatch` keeps its two loads of 64 but on Zen 5, as finding
++  # the position in four blocks took longer than this saves on the other CPUs.
+   @[AlwaysInline]
+   def self.half_block_equal_bytes?(left : Bytes, right : Bytes) : Bool
+     a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
+@@ -109,6 +109,59 @@ module SIMD::X86::AVX512
+     equal != 0
+   end
+ 
++  # :nodoc: 33 to 128 bytes on Zen 5, for a caller built without AVX-512. The loads are those of
++  # `half_block_equal_bytes?`. Each combined block has the first difference only if the ones
++  # before it are equal, so the masks of the first two, moved to their places, give a position
++  # in the first half and those of the last two one in the second half. Other CPUs took up to
++  # 19% longer to find a difference this way than with `two_block_first_mismatch`.
++  @[AlwaysInline]
++  def self.half_block_first_mismatch(left : Bytes, right : Bytes) : Int32?
++    a, b, n = left.to_unsafe, right.to_unsafe, left.size.to_i64
++    at = 0_i64
++    bits = 0_u64
++    more = 0_u64
++    second = 0_i64
++    third = 0_i64
++    equal = 0_u32
++    asm("xorl ${0:k}, ${0:k}
++         movq $8, $4
++         subq $$63, $4
++         cmovbq $0, $4
++         leaq -32($8), $3
++         subq $4, $3
++         vmovdqu64 ($6), %ymm16
++         vmovdqu64 ($6,$3), %ymm17
++         vmovdqu64 ($6,$4), %ymm18
++         vmovdqu64 -32($6,$8), %ymm19
++         vpxorq ($7), %ymm16, %ymm16
++         vpternlogq $$0xDE, ($7,$3), %ymm16, %ymm17
++         vpternlogq $$0xDE, ($7,$4), %ymm17, %ymm18
++         vpternlogq $$0xDE, -32($7,$8), %ymm18, %ymm19
++         vptestmb %ymm19, %ymm19, %k1
++         kortestd %k1, %k1
++         jz 1f
++         vptestmb %ymm18, %ymm18, %k2
++         kunpckdq %k2, %k1, %k1
++         kmovq %k1, $0
++         tzcntq $0, $0
++         addq $4, $0
++         vptestmb %ymm17, %ymm17, %k1
++         kmovd %k1, ${1:k}
++         shlxq $3, $1, $1
++         vptestmb %ymm16, %ymm16, %k1
++         kmovd %k1, ${2:k}
++         orq $2, $1
++         tzcntq $1, $1
++         cmovncq $1, $0
++         cmpq $$-1, $0
++       1:"
++            : "=&r"(at), "=&r"(bits), "=&r"(more), "=&r"(second), "=&r"(third), "={@ccz}"(equal) : "r"(a), "r"(b), "r"(n)
++            : "xmm16", "xmm17", "xmm18", "xmm19", "ymm16", "ymm17", "ymm18", "ymm19",
++              "zmm16", "zmm17", "zmm18", "zmm19", "k1", "k2", "memory" : "volatile")
++    return nil if LLVM.expect_i1(equal != 0, true)
++    at.to_i32!
++  end
++
+   # :nodoc: 128 to 256 bytes as two blocks from the start and two up to the end. A function
+   # of its own, so that `Auto` jumps to it and to `wide_first_mismatch`. With one of them
+   # inline it called the other and returned, and Zen 5 took 23 to 34% longer for some rows.
+diff --git i/src/SIMD/operations/byte-search.cr w/src/SIMD/operations/byte-search.cr
+index 7f335df..67980e7 100644
+--- i/src/SIMD/operations/byte-search.cr
++++ w/src/SIMD/operations/byte-search.cr
+@@ -171,7 +171,7 @@ module SIMD
+             return X86::SSE2.short_first_mismatch(left, right) if LLVM.expect_i1(CPU.direct_comparison > 0, true)
+           end
+           if left.size <= 128
+-            return X86::AVX512.two_block_first_mismatch(left, right) if CPU.direct_comparison > 1
++            return X86::AVX512.half_block_first_mismatch(left, right) if CPU.direct_comparison > 1
+             return X86::AVX2.medium_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
+           else
+             return X86::AVX2.long_first_mismatch(left, right) if LLVM.expect_i1(left.size <= CPU.direct_avx2_comparison_max, true)
