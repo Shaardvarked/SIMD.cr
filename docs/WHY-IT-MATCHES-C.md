@@ -779,6 +779,14 @@ of the time to find nothing in 1 to 8 KiB, and inputs of 256 to 511 bytes with n
     times as long as with 256 lengths in a fixed order, in the C too. Time both.
 14. Read the machine code from the compiler that the servers use. Another version of LLVM can inline a method
     that this one calls.
+15. For a handful of vectors, count the jumps that are taken before the instructions. Generated matches on 5 to 7 vectors took
+    18 to 39% less time on machines with AVX-512 once a single short loop ran them, placed at the start of a 64-byte line,
+    and the last vector had a test of its own.
+16. Choose where a loop starts and time it at every 16 bytes of a 64-byte line. The start of a line is the usual choice. For the
+    loop of four SSE2 or AVX2 vectors it is the only slow place on Zen 5, by 23 to 50%.
+17. Look at what runs before a loop as well. On Intel's CPUs an AVX-512 loop took up to 19% longer with the same instructions at
+    the same place, because the four vectors before it had a shorter test. We found that by putting the old test back, and do not
+    know the reason. A second build of the old version showed that it was not noise.
 
 ## Run it again
 
