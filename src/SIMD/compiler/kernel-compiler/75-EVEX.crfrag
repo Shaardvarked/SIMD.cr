@@ -47,6 +47,8 @@
       {% end %}
       {% body = kept.join("\n") %}
       {% body = body.gsub(/ # dies\n/, "\n").gsub(/ # dies$/, "") %}
+      # Four blocks per test: the first comparison can write k2 itself.
+      {% body = body.gsub(/(\nvpcmp[^\n]*), %k1\n((?:#[^\n]*\n|\n)*)kmovq %k1, %k2\n/, "\\1, %k2\n\\2") %}
       {% if body =~ /\b(?:vpmovmskb|vpblendd|vpblendvb|vpacksswb|vperm2i128|vinserti128|vptest|vpsign[bwd]|vpxor|vpand|vpandn|vpor|vmovdq[au]|vbroadcasti128)\b|\bvextracti128 \$\$1, %zmm/ %}
         {% raise "SIMD kernel: #{name.id} :avx512 integer lowering not implemented for this graph (needs an EVEX form of a VEX-only AVX2 instruction)" %}
       {% end %}

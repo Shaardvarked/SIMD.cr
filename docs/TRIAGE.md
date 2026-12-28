@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- CI passed on `d5feeb5`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
+- CI passed on `b7b2f2e`: all 19 Linux and Windows jobs, one of them on a second try after Crystal's compiler crashed. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
   [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
   Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
@@ -20,14 +20,14 @@
 
 ## Next
 
-1. Test several blocks at once in generated `any_match`, `all_match` and `first_match` graphs. They test every
-   vector since they stop at the match. On x86-64 `any_match` and `all_match` on inputs without a match can
-   take up to 1.7 times as long as before, most often from 1 KiB, and on Zen 3 up to 1.4 times at 8 to 15 bytes.
-2. Close the gap in `find_byte` in text. In new text it is 8 to 13% behind on Zen 4 and Zen 5, and in the 8 KiB
+1. Close the gap in `find_byte` in text. In new text it is 8 to 13% behind on Zen 4 and Zen 5, and in the 8 KiB
    text that repeats 7 to 13% on every x86-64 CPU. On Zen 4 and Zen 5 all of that is the wait for the last result.
    [Where the time goes and what was tried](WHY-IT-MATCHES-C.md#where-the-time-goes-in-text)
-3. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
+2. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
    the 512-bit units on Intel too. They cost some Granite Rapids machines 2 ns. Zen 5 has such loads.
+3. Speed up generated `any_match` and `all_match` graphs on short x86-64 inputs without a match. Since they stop at the match, 5 `Int32` elements
+   take up to 1.5 times as long on Intel's CPUs, 65 to 127 of them up to 1.4 times, and 8 to 15 bytes up to 1.4 times on Zen 3.
+   One test per 16 elements in the scalar loop helped one of the two and slowed the other.
 4. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own.
 

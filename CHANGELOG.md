@@ -174,9 +174,9 @@ Homebrew's. x86-64 has no such floor.
 - Generated integer graphs without a store that end in `first_match`, `any_match` or `all_match` stop at the
   match, as float graphs already did. They used to read the whole input. A match at byte 50 of 1 MiB takes 3 to 9 ns on
   the CPUs tested, down from 6,500 to 41,000. Inputs that do not fill their last vector no longer end in a scalar
-  loop, except below one vector and with interleaved or narrow sources. When nothing matches, the median case takes
-  5 to 11% less time on six of seven server CPUs and as long as before on Zen 5, but `any_match` and `all_match`
-  can take up to 1.7 times as long on x86-64.
+  loop, except below one vector and with interleaved or narrow sources. After four vectors with a test each,
+  four share one. When nothing matches, the median case takes 5 to 16% less time on seven server CPUs
+  and inputs from 1 KiB take 0.37 to 1.04 of the time. Some shorter ones take up to 1.5 times as long on x86-64.
 - Windows x64 could lose the caller while unwinding through some AVX kernels.
 - `cosine_similarity_f64` and `cosine_distance_f64` are correct for vectors whose
   squares underflow or overflow, which gave a similarity of 0.0 or NaN.

@@ -189,6 +189,9 @@
           {% elsif early_match && op == terminal %}
             # Only this test reads the mask, so its register is free. A
             # match goes to 7:, which 74-region-folds places after the loop.
+            # The comment ends the part that 72-region-loops repeats.
+            {% match_mask = a %}
+            {% instructions << "# test" %}
             {% if op == "first_match" %}
               {% instructions << "shrn #{a.id}.8b, #{a.id}.8h, #4\nfmov @bits@, #{a.split("v").join("d").id}\ncbnz @bits@, 7f" %}
             {% elsif op == "any_match" %}

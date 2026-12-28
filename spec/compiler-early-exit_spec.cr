@@ -60,27 +60,32 @@ module Test::EarlyExit
     all.select { |backend| backend.auto? || backend.scalar? || SIMD::CPU.supported?(backend) }
   end
 
-  # The longest vector. A kernel may read the whole block the match is in.
-  BLOCK = 64
+  # The most that a kernel reads at once, four of the longest vectors.
+  BLOCK = 4 * 64
+
+  # Every length up to three of the longest vectors, then lengths around whole
+  # groups of four vectors, in bytes.
+  LENGTHS = (0..193).to_a + [255, 256, 257, 320, 383, 384, 385, 511, 512, 513, 575, 576, 577, 640, 767, 768, 769, 1100]
 end
 
 describe "integer graphs that stop at the first match" do
   # Each slice claims thousands of elements more than are mapped. Reading on
-  # after the block that decides the answer would fault.
+  # after the vectors that decide the answer would fault.
   {% for type in %w(UInt8 Int8 UInt16 Int16 UInt32 Int32 UInt64 Int64) %}
     {% suffix = type.downcase.id %}
-    it "reads nothing after the block with the match in {{type.id}} graphs" do
+    it "reads at most four vectors at once and nothing after the match in {{type.id}} graphs" do
       Test::Support.with_guarded_end do |edge|
         size = sizeof({{type.id}})
         mapped = 4 * Test::EarlyExit::BLOCK // size
         input = Slice({{type.id}}).new((edge - mapped * size).as({{type.id}}*), mapped + 4096)
         Test::EarlyExit.backends.each do |backend|
+          mapped.times { |i| input.to_unsafe[i] = {{type.id}}.new(3) }
           (3 * Test::EarlyExit::BLOCK // size).times do |position|
-            mapped.times { |i| input.to_unsafe[i] = {{type.id}}.new(3) }
             input.to_unsafe[position] = {{type.id}}.new(5)
             Test::EarlyExit.first_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should eq(position)
             Test::EarlyExit.any_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should be_true
             Test::EarlyExit.all_match_{{suffix}}(input, {{type.id}}.new(3), backend: backend).should be_false
+            input.to_unsafe[position] = {{type.id}}.new(3)
           end
         end
       end
@@ -91,7 +96,7 @@ describe "integer graphs that stop at the first match" do
       Test::Support.with_guarded_end do |edge|
         Test::Support.with_guarded_start do |start|
           Test::EarlyExit.backends.each do |backend|
-            (0..(3 * Test::EarlyExit::BLOCK // size + 1)).each do |n|
+            Test::EarlyExit::LENGTHS.map { |bytes| (bytes + size - 1) // size }.uniq!.each do |n|
               [(edge - n * size), start].each do |base|
                 input = Slice({{type.id}}).new(base.as({{type.id}}*), n)
                 input.fill({{type.id}}.new(3))
@@ -99,15 +104,16 @@ describe "integer graphs that stop at the first match" do
                 Test::EarlyExit.any_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should be_false
                 Test::EarlyExit.all_match_{{suffix}}(input, {{type.id}}.new(3), backend: backend).should be_true
                 n.times do |position|
-                  # Every element from here on matches, so a later one must not win.
-                  (position...n).each { |i| input[i] = {{type.id}}.new(5) }
-                  Test::EarlyExit.first_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should eq(position)
-                  input.fill({{type.id}}.new(3))
                   input[position] = {{type.id}}.new(5)
                   Test::EarlyExit.first_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should eq(position)
                   Test::EarlyExit.any_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should be_true
                   Test::EarlyExit.all_match_{{suffix}}(input, {{type.id}}.new(3), backend: backend).should be_false
                   input[position] = {{type.id}}.new(3)
+                end
+                # Every element after the first match matches too.
+                (n - 1).downto(0) do |position|
+                  input[position] = {{type.id}}.new(5)
+                  Test::EarlyExit.first_match_{{suffix}}(input, {{type.id}}.new(5), backend: backend).should eq(position)
                 end
               end
             end
@@ -120,12 +126,12 @@ describe "integer graphs that stop at the first match" do
   it "stops with two sources, a widened source and an interleaved source" do
     Test::Support.with_guarded_end do |edge|
       Test::Support.with_guarded_end do |other_edge|
-        mapped = 6 * Test::EarlyExit::BLOCK
+        mapped = 12 * Test::EarlyExit::BLOCK
         a = Slice(UInt8).new(edge - mapped, mapped + 4098)
         b = Slice(UInt8).new(other_edge - mapped, mapped + 4098)
         Test::EarlyExit.backends.each do |backend|
-          (Test::EarlyExit::BLOCK + 9).times do |position|
-            mapped.times { |i| a.to_unsafe[i] = b.to_unsafe[i] = 3_u8 }
+          mapped.times { |i| a.to_unsafe[i] = b.to_unsafe[i] = 3_u8 }
+          (2 * Test::EarlyExit::BLOCK + 9).times do |position|
             a.to_unsafe[position] = 5_u8
             Test::EarlyExit.first_difference(a, b, backend: backend).should eq(position)
             Test::EarlyExit.first_wide(a, 5, backend: backend).should eq(position)
@@ -134,6 +140,7 @@ describe "integer graphs that stop at the first match" do
             Test::EarlyExit.first_match_lane(a, 5_u8, backend: backend).should eq(position)
             Test::EarlyExit.any_match_lane(a, 5_u8, backend: backend).should be_true
             Test::EarlyExit.all_match_lane(a, 3_u8, backend: backend).should be_false
+            a.to_unsafe[3 * position + 1] = 3_u8
           end
         end
       end
@@ -142,7 +149,7 @@ describe "integer graphs that stop at the first match" do
 
   it "gives a plain loop's answer for those sources at every length" do
     Test::EarlyExit.backends.each do |backend|
-      (0..150).each do |n|
+      Test::EarlyExit::LENGTHS.each do |n|
         input = Bytes.new(n, 3_u8)
         other = Bytes.new(n, 3_u8)
         lanes = Bytes.new(3 * n, 3_u8)

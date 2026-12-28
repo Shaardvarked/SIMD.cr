@@ -21,6 +21,8 @@
     # one-accumulator UInt8/UInt32 loop omits it.
     {% output_names << "widen_chunk" if (terminal == "sum_widen" || terminal == "dot_widen") && body.includes?("@widen_chunk") %}
     {% output_names << "widen_sum" if terminal == "dot_widen" %}
+    # NEON has no load at a register plus a register plus a constant.
+    {% for k in 1..3 %}{% output_names << "step#{k}" if body.includes?("@step#{k}@") %}{% end %}
     {% output_names << "reduce_native" if reduce_minmax %}
     {% output_names << "reduce_tmp" if isa == :neon && reduce_minmax && element_bytes == 8 %}
     {% for k in noff_shifts %}{% output_names << "noff#{k}" %}{% end %}

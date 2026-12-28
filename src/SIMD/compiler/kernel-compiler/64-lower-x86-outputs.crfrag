@@ -3,7 +3,7 @@
         #   isa, mov_u, node, nodes, op, por_op, prefix, pxor_op, reduce_biased, role_storage,
         #   sat_const, scratch, scratch2, signed_kind, sse41, store_scratch, terminal,
         #   unsigned_sign, vector_bytes
-        # emits: (none)
+        # emits: match_mask
 
         {% elsif op == "store" %}
           {% instructions << "#{mov_u.id} #{a.id}, @DISP@(@#{node[:params][0].id}@,@offset@)" %}
@@ -217,7 +217,10 @@
         {% elsif early_match && op == terminal %}
           # A match goes to 7:, which 74-region-folds places after the loop.
           # any_match and all_match return the last mask they read.
+          # The comment ends the part that 72-region-loops repeats.
           {% mask_out = op == "first_match" ? "bits" : "aggregate" %}
+          {% match_mask = a + (avx512 && nodes[args[0]][:last] == id ? ", %k1 # dies" : ", %k1") %}
+          {% instructions << "# test" %}
           {% if avx512 %}
             {% instructions << "vpmovb2m #{a.id}, %k1#{(nodes[args[0]][:last] == id ? " # dies" : "").id}\nkmovq %k1, @#{mask_out.id}@" %}
             {% instructions << (op == "all_match" ? "cmpq $$-1, @aggregate@\njne 7f" : "testq @#{mask_out.id}@, @#{mask_out.id}@\njnz 7f") %}

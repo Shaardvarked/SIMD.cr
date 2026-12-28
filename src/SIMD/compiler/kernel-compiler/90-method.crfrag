@@ -118,6 +118,8 @@
       {% end %}
       {% if (packed && isa != :neon) || terminal == "first_match" || (isa != :neon && !early_match && ["count_match", "any_match", "all_match"].includes?(terminal)) %}_simd_bits = 0_u64{% end %}
       {% if terminal == "count_match" %}_simd_work = 0_u64{% end %}
+      {% for k in 1..3 %}{% if output_names.includes?("step#{k}") %}{{"_simd_step#{k}".id}} = 0_u64{% end %}
+      {% end %}
       {% if terminal == "sum_widen" %}_simd_widen_chunk = 0_u64{% end %}
       {% if terminal == "dot_widen" && output_names.includes?("widen_chunk") %}_simd_widen_chunk = 0_u64{% end %}
       {% if reduce_minmax %}
