@@ -789,6 +789,9 @@ of the time to find nothing in 1 to 8 KiB, and inputs of 256 to 511 bytes with n
     know the reason. A second build of the old version showed that it was not noise.
 18. Do not add a length test in front of a dispatcher. Every call pays for it: one that sent 8 to 15 bytes to a vector kernel made
     searches of 1 to 5 bytes take up to 73% longer. Lowering the limit of the test that was already there cost them nothing.
+19. Read the plain loops too. When a loop returns only whether it found something, LLVM reuses the comparison as the answer and
+    stores it for every element: eight instructions on x86-64, against five when the loop returns a position. Setting the answer in
+    an empty `asm` where the loop stops took up to 42% off generated matches on 1 to 5 bytes. It is no gain on AArch64.
 
 ## Run it again
 

@@ -178,7 +178,8 @@ Homebrew's. x86-64 has no such floor.
   loop, except below one vector (below 8 bytes in byte graphs on x86-64) and with interleaved or narrow
   sources. After four vectors with a test each, four share one. When nothing matches, the median case takes
   5 to 16% less time on seven server CPUs and inputs from 1 KiB take 0.37 to 1.04 of the time. On x86-64,
-  2 to 7 bytes without a match take up to 1.6 times as long.
+  inputs shorter than one vector without a match take up to 1.2 times as long with bytes and up to 1.5 times
+  with 16-bit elements.
 - Windows x64 could lose the caller while unwinding through some AVX kernels.
 - `cosine_similarity_f64` and `cosine_distance_f64` are correct for vectors whose
   squares underflow or overflow, which gave a similarity of 0.0 or NaN.

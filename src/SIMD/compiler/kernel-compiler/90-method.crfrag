@@ -232,6 +232,7 @@
       {% for proj_cone in proj_passes %}
       _simd_i = {% if proj_split %}_simd_blk{% else %}_simd_offset >= _simd_n.to_u64 &* {{shape[:element_bytes]}} ? _simd_n : (_simd_offset // {{shape[:element_bytes]}}).to_i{% end %}
       {% if packed %}_simd_mask_byte = 0_u8{% end %}
+      {% if early_match && terminal != "first_match" %}_simd_stopped = 0_u32{% end %}
       while _simd_i < {% if proj_split %}_simd_blk_end{% else %}_simd_n{% end %}
         {% for node in nodes %}
           {% if node[:live] && proj_cone.includes?(node[:id]) %}
@@ -392,7 +393,12 @@
               end
             {% elsif early_match && (node[:op] == "any_match" || node[:op] == "all_match") %}
               {% if node[:op] == "any_match" %}if{% else %}unless{% end %} {{a}}
-                _simd_reduced = {{node[:op] == "any_match"}}
+                # LLVM reuses the comparison as the answer if it can see it. On
+                # x86-64 it then stores the comparison for each element, in
+                # eight instructions in place of five. On AArch64 it does not,
+                # and the asm would keep the dispatcher out of its callers.
+                # Wider elements take few steps here, and did not gain.
+                {% if flag?(:x86_64) && element_bytes == 1 %}asm("" : "=r"(_simd_stopped) : "0"(1_u32)){% else %}_simd_stopped = 1_u32{% end %}
                 break
               end
             {% elsif node[:op] == "first_match" %}
@@ -418,6 +424,7 @@
         {% end %}
         _simd_i += 1
       end
+      {% if early_match && terminal != "first_match" %}_simd_reduced = _simd_stopped {{(terminal == "any_match" ? "!=" : "==").id}} 0{% end %}
       {% end %}
       {% if proj_split %}
         _simd_blk = _simd_blk_end

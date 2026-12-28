@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- CI passed on `c5a1fc9`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
+- CI passed on `57ce557`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
   [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
   Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
@@ -22,12 +22,12 @@
 
 1. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
    the 512-bit units on Intel too. They cost some Granite Rapids machines 2 ns. Zen 5 has such loads.
-2. Speed up generated `any_match` and `all_match` graphs on 2 to 7 bytes on x86-64. Since they stop at the match, those without one
-   take up to 1.6 times as long there, about 2 ns more. They run a plain loop. Try the first and last 4 bytes in one vector, as
-   8 to 15 bytes do with 8. For 16-bit elements that was faster at 6 and 7 elements and mostly slower at 4, so only bytes have it.
-3. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own. `find_any3`, the raw-needle `find_any_of`, `find_byte_range`, `find_byte_class`
    and `first_mismatch` still return an `Int32?` from their kernels.
+3. Speed up generated `any_match` and `all_match` graphs on 2 to 7 elements of 16 bits on x86-64. Since they stop at the match, those
+   without one take up to 1.5 times as long, about 1.6 ns more. Two changes that helped bytes did not help here: the first and last
+   8 bytes in one vector was faster at 6 and 7 elements and mostly slower at 4, and a plain loop with fewer instructions was level.
 
 ## Waiting on the owner
 
