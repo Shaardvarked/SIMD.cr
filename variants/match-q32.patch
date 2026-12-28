@@ -1,5 +1,5 @@
 diff --git i/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
-index b25850f..923e88c 100644
+index b25850f..0088fa7 100644
 --- i/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
 +++ w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
 @@ -25,6 +25,11 @@
@@ -66,8 +66,8 @@ index b25850f..923e88c 100644
 +          # after the loop. From eight on 4: tests four one by one, then 2:
 +          # four at a time, and 1: and 3: finish.
 +          {% step = "\naddq $$#{stride}, @offset@" %}
-+          {% body += "\ncmpq $$#{6 * stride}, @limit@\njge 4f\n1:\n" + one + step + "\ncmpq @limit@, @offset@\njl 1b\n3:\nmovq @limit@, @offset@\n" + one + "\n10:" + no_match + "\njmp 8f" %}
-+          {% body += "\n4:\n" + one + step + "\ncmpq $$#{4 * stride}, @offset@\njne 4b\n2:" + quad %}
++          {% body += "\ncmpq $$#{7 * stride}, @limit@\njge 4f\n.p2align 5\n1:\n" + one + step + "\ncmpq @limit@, @offset@\njl 1b\n3:\nmovq @limit@, @offset@\n" + one + "\n10:" + no_match + "\njmp 8f" %}
++          {% body += "\n4:\n" + one + step + "\ncmpq $$#{4 * stride}, @offset@\njne 4b\n.p2align 6\n.byte 0x66,0x0f,0x1f,0x84,0,0,0,0,0\n.byte 0x0f,0x1f,0x80,0,0,0,0\n.byte 0x66,0x0f,0x1f,0x84,0,0,0,0,0\n.byte 0x0f,0x1f,0x80,0,0,0,0\n2:" + quad %}
 +          {% body += "\naddq $$#{4 * stride}, @offset@\nleaq #{3 * stride}(@offset@), @#{spare_gpr.id}@\ncmpq @limit@, @#{spare_gpr.id}@\njle 2b" %}
 +          # Nothing is left when the last four ended with the input.
 +          {% body += "\ncmpq @limit@, @offset@\njl 1b\nsubq $$#{stride}, @offset@\ncmpq @limit@, @offset@\njne 3b\njmp 10b" %}

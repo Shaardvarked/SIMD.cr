@@ -1,5 +1,5 @@
 diff --git i/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
-index b25850f..e0b2431 100644
+index b25850f..0ab09b4 100644
 --- i/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
 +++ w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
 @@ -25,6 +25,11 @@
@@ -36,7 +36,7 @@ index b25850f..e0b2431 100644
            {% end %}
          {% end %}
 +        # any_match and all_match know their answer when the four have it.
-+        {% quad_hit = terminal == "first_match" ? "3b" : hit %}
++        {% quad_hit = terminal == "first_match" ? "1b" : hit %}
          {% if avx512 %}
 -          {% quad += match_any ? "\njnz 1b" : "\nkortest#{(element_bytes == 8 ? "b" : (element_bytes == 4 ? "w" : (element_bytes == 2 ? "d" : "q"))).id} %k2, %k2\njnc 1b" %}
 +          {% quad += match_any ? "\njnz #{quad_hit.id}" : "\nkortest#{mask_width.id} %k2, %k2\njnc #{quad_hit.id}" %}
@@ -66,8 +66,8 @@ index b25850f..e0b2431 100644
 +          # after the loop. From eight on 4: tests four one by one, then 2:
 +          # four at a time, and 1: and 3: finish.
 +          {% step = "\naddq $$#{stride}, @offset@" %}
-+          {% body += "\ncmpq $$#{7 * stride}, @limit@\njge 4f\n1:\n" + one + step + "\ncmpq @limit@, @offset@\njl 1b\n3:\nmovq @limit@, @offset@\n" + one + "\n10:" + no_match + "\njmp 8f" %}
-+          {% body += "\n4:\n" + one + step + "\ncmpq $$#{4 * stride}, @offset@\njne 4b\n2:" + quad %}
++          {% body += "\ncmpq $$#{7 * stride}, @limit@\njge 4f\n.p2align 5\n1:\n" + one + step + "\ncmpq @limit@, @offset@\njl 1b\n3:\nmovq @limit@, @offset@\n" + one + "\n10:" + no_match + "\njmp 8f" %}
++          {% body += "\n.p2align 5\n4:\n" + one + step + "\ncmpq $$#{4 * stride}, @offset@\njne 4b\n.p2align 6\n2:" + quad %}
 +          {% body += "\naddq $$#{4 * stride}, @offset@\nleaq #{3 * stride}(@offset@), @#{spare_gpr.id}@\ncmpq @limit@, @#{spare_gpr.id}@\njle 2b" %}
 +          # Nothing is left when the last four ended with the input.
 +          {% body += "\ncmpq @limit@, @offset@\njl 1b\nsubq $$#{stride}, @offset@\ncmpq @limit@, @offset@\njne 3b\njmp 10b" %}
