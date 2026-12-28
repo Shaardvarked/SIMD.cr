@@ -8,6 +8,7 @@ not all ISA requirements or all control-flow paths.
 
 import argparse
 from collections import Counter
+import os
 from pathlib import Path
 import platform
 import re
@@ -265,7 +266,9 @@ def main():
                         "--release", "--cross-compile", "--target", f"{args.arch}-unknown-linux-gnu",
                         "--emit", "llvm-ir,asm", "-o", str(output),
                         *([] if args.with_debug_info else ["--no-debug"])],
-                       check=True, stdout=subprocess.DEVNULL)
+                       check=True, stdout=subprocess.DEVNULL,
+                       # check-adjacent.py says why.
+                       env=dict(os.environ, GC_DONT_GC="1"))
         ir = output.with_suffix(".ll").read_text()
         inspect(ir, output.with_suffix(".s").read_text(), args.arch, args.compiler_cleanup)
 

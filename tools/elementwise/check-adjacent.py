@@ -220,11 +220,14 @@ def main():
         variants = [()]
         if arch == "x86_64":
             variants += [("--mattr=+popcnt",), ("--mcpu=x86-64-v3", "--mattr=-avx2")]
+        # Without garbage collection, because Crystal 1.22.3 can destroy the LLVM
+        # target machine while LLVM still uses it, which crashed two CI runs here.
+        environment = dict(os.environ, GC_DONT_GC="1")
         for flags in variants:
             subprocess.run(["crystal", "build", HERE / "adjacent.cr", "--release", "--no-debug",
                             "--cross-compile", "--target", arch + "-unknown-linux-gnu",
                             "--emit", "llvm-ir,asm", *flags, "-o", dest],
-                           check=True, stdout=subprocess.DEVNULL)
+                           check=True, stdout=subprocess.DEVNULL, env=environment)
             print(" ".join(flags) or "generic", end=" ")
             inspect(dest.with_suffix(".ll").read_text(), dest.with_suffix(".s").read_text(), arch, not flags)
         if arch == native == "x86_64":
