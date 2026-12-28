@@ -172,6 +172,23 @@ describe "integer graphs that stop at the first match" do
     end
   end
 
+  {% if flag?(:x86_64) %}
+    it "runs the SSE2 kernel from 8 bytes on, and from one vector on for wider elements" do
+      # With AVX-512, `Auto` takes its masked kernel from 6 elements on.
+      next if !SIMD::CPU.features.sse2? || SIMD::CPU.supported?(SIMD::Backend::AVX512)
+      (1..15).each do |n|
+        {% for type, size in {UInt8: 1, Int8: 1, UInt16: 2, Int16: 2, UInt32: 4} %}
+          input = Slice({{type.id}}).new(n) { {{type.id}}.new(3) }
+          expected = n >= 16 // {{size}} // {{size == 1 ? 2 : 1}} ? (n >= 32 // {{size}} && SIMD::CPU.features.avx2? ? "avx2" : "sse2") : "scalar"
+          {% for terminal in %w(first_match any_match all_match) %}
+            events = SIMD::CPU.capture_dispatch { Test::EarlyExit.{{terminal.id}}_{{type.stringify.downcase.id}}(input, {{type.id}}.new(5)) }
+            events.map(&.ran).should eq([expected])
+          {% end %}
+        {% end %}
+      end
+    end
+  {% end %}
+
   it "still writes the whole output of a graph with a store" do
     Test::EarlyExit.backends.each do |backend|
       [1, 15, 16, 33, 64, 100, 257].each do |n|

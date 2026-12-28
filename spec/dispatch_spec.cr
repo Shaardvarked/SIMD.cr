@@ -51,6 +51,17 @@ describe SIMD do
     SIMD::CPU.resolve(SIMD::Backend::Scalar, 4_096, 16).should eq(SIMD::Backend::Scalar)
   end
 
+  it "starts generated matches on bytes at half a vector on x86-64" do
+    features = SIMD::CPU.features
+    # Both are false on AArch64, where these graphs keep `resolve`.
+    narrow = features.sse2? ? SIMD::Backend::SSE2 : SIMD::Backend::Scalar
+    wide = features.avx2? ? SIMD::Backend::AVX2 : narrow
+    { {0, SIMD::Backend::Scalar}, {7, SIMD::Backend::Scalar}, {8, narrow}, {31, narrow}, {32, wide}, {Int32::MAX, wide} }.each do |n, expected|
+      SIMD::CPU.resolve_half(SIMD::Backend::Auto, n, 8).should eq(expected)
+    end
+    explicit_backends.each { |backend| SIMD::CPU.resolve_half(backend, 1, 8).should eq(backend.family) }
+  end
+
   it "guards negative lengths/minimums and Int32 overflow in SIMD::CPU.resolve" do
     expect_raises(ArgumentError, /SIMD minimum must be non-negative/) do
       SIMD::CPU.resolve(SIMD::Backend::Auto, 0, -1)

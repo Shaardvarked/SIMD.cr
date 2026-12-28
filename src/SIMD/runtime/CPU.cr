@@ -770,6 +770,24 @@ module SIMD::CPU
     end
   end
 
+  # :nodoc: `resolve` for generated matches on bytes, whose SSE2 kernels start
+  # at half a vector: `half` elements. AVX2 still starts at two vectors. A
+  # second condition around `resolve` instead made every short call slower.
+  def self.resolve_half(requested : SIMD::Backend, length : Int32, half : Int32) : SIMD::Backend
+    reject_resolution(requested, length, half) if length < 0 || half < 0
+    if requested.auto?
+      return SIMD::Backend::Scalar if length < half
+      {% if flag?(:x86_64) %}
+        return SIMD::Backend::AVX2 if FEATURES.avx2? && length.to_i64 >= half.to_i64 * 4_i64
+        return SIMD::Backend::SSE2 if FEATURES.sse2?
+      {% end %}
+      SIMD::Backend::Scalar
+    else
+      validate!(requested)
+      requested.family
+    end
+  end
+
   # :nodoc: `resolve` for an operation whose AVX2 family has an AVX-512 kernel
   # above it (`find_byte`, `count_byte`, `first_non_ascii` and both mismatch scans).
   # With the AVX-512 tier, BMI2 and POPCNT enabled, `Auto` selects `AVX512`

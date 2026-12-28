@@ -787,6 +787,8 @@ of the time to find nothing in 1 to 8 KiB, and inputs of 256 to 511 bytes with n
 17. Look at what runs before a loop as well. On Intel's CPUs an AVX-512 loop took up to 19% longer with the same instructions at
     the same place, because the four vectors before it had a shorter test. We found that by putting the old test back, and do not
     know the reason. A second build of the old version showed that it was not noise.
+18. Do not add a length test in front of a dispatcher. Every call pays for it: one that sent 8 to 15 bytes to a vector kernel made
+    searches of 1 to 5 bytes take up to 73% longer. Lowering the limit of the test that was already there cost them nothing.
 
 ## Run it again
 

@@ -1,5 +1,5 @@
     # reads: avx512, body, bounds, clobbers, declared, early_match, element_bytes,
-    #   element_kind, ilv_roles, isa, lane_bytes, lane_roles, lane_slots, lane_table_prefix,
+    #   element_kind, half_block, ilv_roles, isa, lane_bytes, lane_roles, lane_slots, lane_table_prefix,
     #   mixed_dot, need_unsigned_sign, nodes, noff_shifts, operands, output_names,
     #   overlap_tail, packed, ppar_slots, reduce_biased, reduce_minmax, role_storage,
     #   scalar_type, selection_inputs, shape, shuf_consts, signed_kind, sources, sse41,
@@ -135,7 +135,7 @@
       {% end %}{% elsif ilv_roles.values.includes?(3) %}_simd_ioff3 = 0_u64{% end %}
       {% if packed %}_simd_packed_offset = 0_u64{% end %}
       {% if packed && element_kind == :u16 && isa == :avx2 && !avx512 %}_simd_packed_tmp = 0_u64{% end %}
-      if _simd_limit > 0{% if tail_mode %} || _simd_tail != 0{% end %}
+      if {% if half_block %}_simd_n >= 8{% else %}_simd_limit > 0{% end %}{% if tail_mode %} || _simd_tail != 0{% end %}
         asm({{body}} : {% for operand, i in operands.select { |o| o[:role] == :output } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
           : {% for operand, i in operands.select { |o| o[:role] == :input } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
           : {% for clobber, i in clobbers %}{{",".id if i > 0}}{{clobber}}{% end %} : "volatile")
