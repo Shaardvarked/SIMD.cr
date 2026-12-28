@@ -65,21 +65,21 @@ jobs:
         run: |
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
-            spec/explicit-tier_spec.cr
+            spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
       # Generated graphs that end in first_match, any_match or all_match.
-      # `front` and `nest` choose Auto's kernel from one value, without the full dispatcher. `nest` tests that value first and the length after it.
+      # This tree chooses Auto's kernel from one value. `prev` is main before that, `old` is from before the graphs stopped at the match.
       - name: Versions
         run: |
           check() { # version
             cd "$RUNNER_TEMP/tree-$1"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
             specs="spec/compiler-early-exit_spec.cr spec/compiler-mask-reduction_spec.cr spec/compiler-masked-tail_spec.cr spec/compiler-AVX-512-integer_spec.cr spec/compiler-int64_spec.cr spec/compiler-matrix-coverage_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr"
-            if [ $1 != same ]; then
+            if [ $1 = none ]; then
               crystal spec $specs | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
               crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
             fi
             crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
           }
-          versions="front nest"
+          versions="prev old"
           for version in $versions; do
             git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
             [ $version = same ] || git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
@@ -96,4 +96,4 @@ jobs:
             done
             order="${order#* } ${order%% *}"
           done
-          python3 -I tools/compare-generated-matches.py "now=$(files now)" "front=$(files front)" "nest=$(files nest)"
+          python3 -I tools/compare-generated-matches.py "now=$(files now)" "prev=$(files prev)" "old=$(files old)"
