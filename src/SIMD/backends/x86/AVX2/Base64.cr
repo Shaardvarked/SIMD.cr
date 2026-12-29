@@ -79,62 +79,80 @@ module SIMD::X86::Base64
   # AVX2 decode (32B -> 24B, 24B stored as 16B + 8B, nothing written past it)
   # =========================================================================
 
+  # Decodes all `n` characters like the SSSE3 kernel, which also takes up to 32. 128 at a time while more are left, and then
+  # the last 64 at least. Blocks overlap at the end.
+  @[NoInline]
   @[TargetFeature("+avx2")]
-  def self.decode_avx2(dst : Pointer(UInt8), src : Pointer(UInt8), full_body_len : Int32, urlsafe : Bool) : Tuple(Int32, Int32, Bool)
-    return {0, 0, true} if full_body_len < 32
-    limit = (full_body_len - 32).to_i64
-    tables_ptr = urlsafe ? DEC_URL_TABLES.to_unsafe : DEC_STD_TABLES.to_unsafe
-    consts_ptr = DEC_CONSTS_32.to_unsafe
-    s_idx = 0_i64
-    d_idx = 0_i64
-    err = 0_i32
-    asm("xorq $0, $0
-         xorq $1, $1
-         xorl $2, $2
-         vmovdqu ($5), %ymm3
-         vmovdqu 32($5), %ymm4
-         vmovdqu 64($5), %ymm5
-         vmovdqu 96($5), %ymm11
-         vmovdqu 128($5), %ymm12
-         vmovdqu ($6), %ymm6
-         vmovdqu 32($6), %ymm7
-         vmovdqu 64($6), %ymm8
-         vmovdqu 96($6), %ymm9
-         vmovdqu 128($6), %ymm10
-         1:
-         vmovdqu ($4, $0), %ymm0
-         vpand %ymm6, %ymm0, %ymm1
-         vpsrld $$4, %ymm0, %ymm2
-         vpand %ymm6, %ymm2, %ymm2
-         vpshufb %ymm1, %ymm3, %ymm13
-         vpshufb %ymm2, %ymm4, %ymm14
-         vptest %ymm13, %ymm14
-         jnz 2f
-         vpshufb %ymm2, %ymm5, %ymm13
-         vpcmpeqb %ymm11, %ymm0, %ymm14
-         vpand %ymm12, %ymm14, %ymm14
-         vpaddb %ymm14, %ymm13, %ymm13
-         vpaddb %ymm13, %ymm0, %ymm0
-         vpmaddubsw %ymm7, %ymm0, %ymm0
-         vpmaddwd %ymm8, %ymm0, %ymm0
-         vpshufb %ymm9, %ymm0, %ymm0
-         vpermd %ymm0, %ymm10, %ymm0
-         vmovdqu %xmm0, ($3, $1)
-         vextracti128 $$1, %ymm0, %xmm1
-         vmovq %xmm1, 16($3, $1)
-         addq $$32, $0
-         addq $$24, $1
-         cmpq $7, $0
-         jle 1b
-         jmp 3f
-         2:
-         movl $$1, $2
-         3:
-         vzeroupper"
-            : "=&r"(s_idx), "=&r"(d_idx), "=&r"(err)
-            : "r"(dst), "r"(src), "r"(tables_ptr), "r"(consts_ptr), "r"(limit)
-            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+  def self.decode_avx2(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Bool
+    return decode_ssse3(dst, src, n, size, urlsafe) if n <= 32
+    tables = urlsafe ? URL_DECODE.to_unsafe : STD_DECODE.to_unsafe
+    lack = (0_u64 &- n) & 3
+    at = 0_u64
+    left = 0_u64
+    to = 0_u64
+    rest = 0_u64
+    bad = 0_u32
+    {% begin %}
+      {% values = DECODE_VALUES_256.gsub(/IN/, "%ymm0") %}
+      {% join = DECODE_JOIN_256.gsub(/IN/, "%ymm0") %}
+      {% block = values + join + "\nvpermd %ymm0, %ymm4, %ymm0" %}
+      asm({{(DECODE_SETUP_256.gsub(/LUT/, "$8") + "
+           cmpq $$64, $1
+           jbe 3f
+           cmpq $$128, $1
+           jbe 2f
+           1:
+           vmovdqu ($0), %ymm0" + block + "
+           vmovdqu %ymm0, ($2)
+           vmovdqu 32($0), %ymm0" + block + "
+           vmovdqu %ymm0, 24($2)
+           vmovdqu 64($0), %ymm0" + block + "
+           vmovdqu %ymm0, 48($2)
+           vmovdqu 96($0), %ymm0" + block + "
+           vextracti128 $$1, %ymm0, %xmm1
+           vmovdqu %xmm0, 72($2)
+           vmovq %xmm1, 88($2)
+           subq $$-128, $0
+           addq $$96, $2
+           addq $$-128, $1
+           cmpq $$128, $1
+           ja 1b
+           cmpq $$64, $1
+           jbe 3f
+           2:
+           vmovdqu ($0), %ymm0" + block + "
+           vmovdqu %ymm0, ($2)
+           vmovdqu 32($0), %ymm0" + block + "
+           vextracti128 $$1, %ymm0, %xmm1
+           vmovdqu %xmm0, 24($2)
+           vmovq %xmm1, 40($2)
+           3:
+           leaq -64($6), $0
+           cmpq $9, $0
+           cmovbq $9, $0
+           leaq -48($7), $2
+           cmpq $5, $2
+           cmovbq $5, $2
+           vmovdqu ($0), %ymm0" + block + "
+           vextracti128 $$1, %ymm0, %xmm1
+           vmovdqu %xmm0, ($2)
+           vmovq %xmm1, 16($2)
+           vmovdqu -32($6), %xmm0
+           vinserti128 $$1, ($10), %ymm0, %ymm0" + values + "
+           vpshufb 256($8, $11), %ymm0, %ymm0" + join + "
+           vextracti128 $$1, %ymm0, %xmm1
+           vmovdqu %xmm0, -24($7)
+           vmovq %xmm1, -12($7)
+           vpsrldq $$4, %xmm1, %xmm1
+           vmovq %xmm1, $3
+           vpmovmskb %ymm15, $4
+           vzeroupper").split("\n").map(&.strip).join("\n")}}
+              : "=&r"(at), "=&r"(left), "=&r"(to), "=&r"(rest), "=&r"(bad)
+              : "r"(dst), "r"(src + n + lack), "r"(dst + size + lack), "r"(tables), "r"(src), "r"(src + n - 16), "r"(lack &* 32), "0"(src), "1"(n), "2"(dst)
+              : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
+    {% end %}
+    result = decode_end?(dst + size, lack, rest, bad)
     SIMD::X86.finish_win64_avx
-    {s_idx.to_i32, d_idx.to_i32, err == 0}
+    result
   end
 end

@@ -283,6 +283,68 @@ describe SIMD::Base64 do
       SIMD::Base64.decode_to_bytes("AAE").should eq(Bytes[0x00_u8, 0x01_u8])
     end
 
+    # The kernels decode the end of an input with blocks that overlap, so a wrong limit would leave a few characters
+    # unchecked at some lengths only.
+    it "finds one bad character at every position of every length" do
+      dst = Bytes.new(300)
+      (2..330).each do |n|
+        next if n % 4 == 1
+        good = ::Base64.strict_encode(Fixture.bytes(260, seed: n.to_u32)).to_slice[0, n].dup
+        good[n - 1] = 'A'.ord.to_u8 # no bits left over
+        active_base64_backends.each do |backend|
+          SIMD::Base64.decode(dst, good, backend: backend).should eq(n * 3 // 4)
+          n.times do |i|
+            kept = good[i]
+            good[i] = {'*'.ord.to_u8, 0xC1_u8, '='.ord.to_u8}[i % 3]
+            found = begin
+              SIMD::Base64.decode(dst, good, backend: backend)
+              ""
+            rescue error : SIMD::Base64::Error
+              error.message
+            end
+            fail "n=#{n} i=#{i} backend=#{backend}: #{found.inspect}" unless found == "invalid base64 character" || i >= n - 2 && n % 4 == 0 && found
+            good[i] = kept
+          end
+        end
+      end
+    end
+
+    it "rejects every bit left over in the last character at every length" do
+      alphabet = std_alphabet_bytes
+      dst = Bytes.new(150)
+      (2..200).each do |n|
+        unused = {2 => 15, 3 => 3}[n % 4]? || next
+        src = ::Base64.strict_encode(Fixture.bytes(160, seed: n.to_u32)).to_slice[0, n].dup
+        active_base64_backends.each do |backend|
+          64.times do |number|
+            src[n - 1] = alphabet[number]
+            if number & unused == 0
+              SIMD::Base64.decode(dst, src, backend: backend).should eq(n * 3 // 4)
+            else
+              expect_raises(SIMD::Base64::Error, "non-canonical trailing base64 padding bits") { SIMD::Base64.decode(dst, src, backend: backend) }
+            end
+          end
+        end
+      end
+    end
+
+    # A kernel that reports an error where there is none would only be slow: the scalar code then decodes the input.
+    it "decodes and encodes everything in the vector kernel at every length" do
+      dst = Bytes.new(600)
+      (1..420).each do |n|
+        raw = Fixture.bytes(n, seed: n.to_u32)
+        {::Base64.strict_encode(raw), ::Base64.urlsafe_encode(raw, padding: false)}.each_with_index do |text, i|
+          active_base64_backends.each do |backend|
+            events = SIMD::CPU.capture_dispatch do
+              i == 0 ? SIMD::Base64.decode(dst, text.to_slice, backend: backend) : SIMD::Base64.decode_urlsafe(dst, text.to_slice, backend: backend)
+              i == 0 ? SIMD::Base64.encode(dst, raw, backend: backend) : SIMD::Base64.encode_urlsafe(dst, raw, padding: false, backend: backend)
+            end
+            events.map(&.done).should eq(events.map { |event| event.ran == "scalar" ? 0 : event.n })
+          end
+        end
+      end
+    end
+
     it "rejects invalid padding and length mod 4 == 1" do
       malformed = [
         "=",
@@ -404,10 +466,9 @@ describe SIMD::Base64 do
   end
 end
 
-# Encode and decode beside guard pages at every backend, at the lengths
-# around each kernel's blocks (encode: 12, 24 and 48 source bytes; decode:
-# 16, 32 and 64 characters), so every kernel an explicit backend runs is
-# checked against both ends of its buffers on every host;
+# Encode and decode beside guard pages at every backend and every length up to
+# several rounds of the longest loop (256 characters), so every kernel an
+# explicit backend runs is checked against both ends of its buffers on every host;
 # tools/encoding-guard-pages.cr does the same on Linux x86-64 under each
 # feature mask.
 describe "SIMD::Base64 beside guard pages" do

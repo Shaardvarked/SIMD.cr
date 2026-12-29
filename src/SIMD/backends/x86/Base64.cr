@@ -11,70 +11,6 @@
 # - Verified bit-extraction constants (0x0FC0_FC00, 0x0400_0040, 0x003F_03F0,
 #   0x0100_0010) and AVX-512VBMI vpermi2b + raw bit-7 OR decode validation.
 module SIMD::X86::Base64
-  # --- Static 64-byte alphabets (AVX-512VBMI vpermb) ---
-  # AVX-512VBMI encode shuffle: expands 16 x 3-byte triplets (48B) into 16 x [b1, b0, b2, b1] dwords (64B).
-  private macro build_avx512_enc_shuf
-    StaticArray[
-      {% for g in 0...16 %}
-        {{g * 3 + 1}}_u8, {{g * 3}}_u8, {{g * 3 + 2}}_u8, {{g * 3 + 1}}_u8,
-      {% end %}
-    ]
-  end
-
-  # AVX-512VBMI decode compaction shuffle: extracts 16 x [b0, b1, b2] from 16 x [b2, b1, b0, 0] dwords.
-  private macro build_avx512_dec_pack
-    StaticArray[
-      {% for g in 0...16 %}
-        {{g * 4 + 2}}_u8, {{g * 4 + 1}}_u8, {{g * 4}}_u8,
-      {% end %}
-      {% for _ in 0...16 %}
-        0_u8,
-      {% end %}
-    ]
-  end
-
-  private macro build_dec_lut_lo(urlsafe)
-    StaticArray[
-      {% for c in 0...64 %}
-        {% if c >= 48 && c <= 57 %}
-          {{c - 48 + 52}}_u8,
-        {% elsif !urlsafe && c == 43 %}
-          62_u8,
-        {% elsif !urlsafe && c == 47 %}
-          63_u8,
-        {% elsif urlsafe && c == 45 %}
-          62_u8,
-        {% else %}
-          0x80_u8,
-        {% end %}
-      {% end %}
-    ]
-  end
-
-  private macro build_dec_lut_hi(urlsafe)
-    StaticArray[
-      {% for i in 0...64 %}
-        {% c = i + 64 %}
-        {% if c >= 65 && c <= 90 %}
-          {{c - 65}}_u8,
-        {% elsif c >= 97 && c <= 122 %}
-          {{c - 97 + 26}}_u8,
-        {% elsif urlsafe && c == 95 %}
-          63_u8,
-        {% else %}
-          0x80_u8,
-        {% end %}
-      {% end %}
-    ]
-  end
-
-  private AVX512_ENC_SHUF = build_avx512_enc_shuf
-  private AVX512_DEC_PACK = build_avx512_dec_pack
-  private DEC_LUT_STD_LO  = build_dec_lut_lo(false)
-  private DEC_LUT_STD_HI  = build_dec_lut_hi(false)
-  private DEC_LUT_URL_LO  = build_dec_lut_lo(true)
-  private DEC_LUT_URL_HI  = build_dec_lut_hi(true)
-
   # --- Encoding ---
   # One table for each alphabet, with everything that the SSSE3 and AVX2 encoders load.
   private macro encode_tables(plus, slash)
@@ -208,69 +144,132 @@ module SIMD::X86::Base64
   private STD_ENCODE_512 = encode_tables_512(['+', '/'])
   private URL_ENCODE_512 = encode_tables_512(['-', '_'])
 
-  # --- Packed AVX2 / SSSE3 decode alphabet tables (5 x 32B = 160B, single base GPR) ---
-  #   0:   DEC_LO (lo-nibble invalid mask)
-  #   32:  DEC_HI (hi-nibble invalid mask)
-  #   64:  DEC_OFF (hi-nibble base offset)
-  #   96:  special_ch (0x2F '/' for std, 0x5F '_' for url)
-  #   128: special_delta (0xFD -3 for std, 0x21 +33 for url)
-  private DEC_STD_TABLES = StaticArray[
-    # 0: DEC_LO_STD
-    0x15_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x13_u8, 0x1A_u8, 0x1B_u8, 0x1B_u8, 0x1B_u8, 0x1A_u8,
-    0x15_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x13_u8, 0x1A_u8, 0x1B_u8, 0x1B_u8, 0x1B_u8, 0x1A_u8,
-    # 32: DEC_HI_STD
-    0x10_u8, 0x10_u8, 0x01_u8, 0x02_u8, 0x04_u8, 0x08_u8, 0x04_u8, 0x08_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8,
-    0x10_u8, 0x10_u8, 0x01_u8, 0x02_u8, 0x04_u8, 0x08_u8, 0x04_u8, 0x08_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8,
-    # 64: DEC_OFF_STD
-    0_u8, 0_u8, 19_u8, 4_u8, 0xBF_u8, 0xBF_u8, 0xB9_u8, 0xB9_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
-    0_u8, 0_u8, 19_u8, 4_u8, 0xBF_u8, 0xBF_u8, 0xB9_u8, 0xB9_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
-    # 96: 0x2F ('/')
-    0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8,
-    0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8, 0x2F_u8,
-    # 128: 0xFD (-3)
-    0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8,
-    0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8, 0xFD_u8,
-  ]
+  # --- Decoding ---
+  # One table for each alphabet, with everything that the SSSE3 and AVX2 decoders load. `by_low` and `by_low_check` give,
+  # for the low 4 bits of a character, a number to average with the character shifted right by 3. The average is the index
+  # into `offsets`, whose entry makes the character a number from 0 to 63, and into `limits`, whose entry added to the
+  # character is negative when the character is not in the alphabet. `spec/Base64_spec.cr` tests all 256 bytes.
+  private macro decode_tables(by_low, by_low_check, offsets, limits)
+    {% pack = [2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, 128, 128, 128, 128] %}
+    StaticArray[
+      # Offsets 0, 32, 64 and 96
+      {% for lane in [by_low, by_low, by_low_check, by_low_check, offsets, offsets, limits, limits] %}
+        {% for byte in lane %} {{byte}}_u8, {% end %}
+      {% end %}
+      # Offsets 128 and 160: factors that join 4 numbers of 6 bits
+      {% for four in [[0x40, 0x01, 0x40, 0x01], [0x00, 0x10, 0x01, 0x00]] %}
+        {% for _ in 0...8 %} {% for byte in four %} {{byte}}_u8, {% end %} {% end %}
+      {% end %}
+      # Offset 192: indexes that put the 3 bytes of each word in order, and offset 224 words that close the gap between lanes
+      {% for lane in [pack, pack] %} {% for byte in lane %} {{byte}}_u8, {% end %} {% end %}
+      {% for word in [0, 1, 2, 4, 5, 6, 3, 7] %} {{word}}_u8, 0_u8, 0_u8, 0_u8, {% end %}
+      # Offset 256: for a last group that lacks 0, 1 or 2 characters, indexes that move the upper lane by as many bytes
+      {% for lack in [0, 1, 2] %}
+        {% for i in 0...16 %} {{i}}_u8, {% end %} {% for i in 0...16 %} {{i + lack > 15 ? 128 : i + lack}}_u8, {% end %}
+      {% end %}
+      # Offset 352: 16 zeros, then the character for 0
+      {% for _ in 0...16 %} 0_u8, {% end %} {% for _ in 0...16 %} 65_u8, {% end %}
+    ]
+  end
 
-  private DEC_URL_TABLES = StaticArray[
-    # 0: DEC_LO_URL
-    0x15_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x13_u8, 0x3B_u8, 0x3B_u8, 0x3A_u8, 0x3B_u8, 0x33_u8,
-    0x15_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x11_u8, 0x13_u8, 0x3B_u8, 0x3B_u8, 0x3A_u8, 0x3B_u8, 0x33_u8,
-    # 32: DEC_HI_URL
-    0x10_u8, 0x10_u8, 0x01_u8, 0x02_u8, 0x04_u8, 0x08_u8, 0x04_u8, 0x20_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8,
-    0x10_u8, 0x10_u8, 0x01_u8, 0x02_u8, 0x04_u8, 0x08_u8, 0x04_u8, 0x20_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8, 0x10_u8,
-    # 64: DEC_OFF_URL
-    0_u8, 0_u8, 17_u8, 4_u8, 0xBF_u8, 0xBF_u8, 0xB9_u8, 0xB9_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
-    0_u8, 0_u8, 17_u8, 4_u8, 0xBF_u8, 0xBF_u8, 0xB9_u8, 0xB9_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
-    # 96: 0x5F ('_')
-    0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8,
-    0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8, 0x5F_u8,
-    # 128: 0x21 (+33)
-    0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8,
-    0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8, 0x21_u8,
-  ]
+  private STD_DECODE = decode_tables(
+    [0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 12, 0, 0, 0, 14],
+    [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 6, 10, 10, 10, 6],
+    [0, 0, 0, 4, 4, 191, 191, 185, 185, 19, 16, 191, 191, 185, 185, 0],
+    [128, 128, 128, 207, 200, 184, 213, 166, 181, 134, 180, 128, 148, 128, 128, 128])
+  private URL_DECODE = decode_tables(
+    [0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 12, 0, 12],
+    [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 6, 6, 6, 14, 14],
+    [0, 0, 0, 4, 4, 191, 191, 185, 185, 17, 0, 191, 224, 185, 0, 0],
+    [128, 128, 128, 207, 200, 184, 211, 166, 181, 134, 149, 128, 178, 161, 146, 128])
 
-  # Contiguous 5 x 32B = 160B shared decode constants (single base GPR):
-  #   0:   0x0F repeated x32
-  #   32:  MADD1 = 0x0140_0140
-  #   64:  MADD2 = 0x0001_1000
-  #   96:  DEC_PACK_SHUF_32
-  #   128: DEC_PERMD_32 = [0, 1, 2, 4, 5, 6, 3, 7] (u32 LE)
-  private DEC_CONSTS_32 = StaticArray[
-    # 0: 0x0F
-    0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8,
-    0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8, 0x0F_u8,
-    # 32: MADD1 = 0x0140_0140
-    0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8,
-    0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8,
-    # 64: MADD2 = 0x0001_1000
-    0x00_u8, 0x10_u8, 0x01_u8, 0x00_u8, 0x00_u8, 0x10_u8, 0x01_u8, 0x00_u8, 0x00_u8, 0x10_u8, 0x01_u8, 0x00_u8, 0x00_u8, 0x10_u8, 0x01_u8, 0x00_u8,
-    0x00_u8, 0x10_u8, 0x01_u8, 0x00_u8, 0x00_u8, 0x10_u8, 0x01_u8, 0x00_u8, 0x00_u8, 0x10_u8, 0x01_u8, 0x00_u8, 0x00_u8, 0x10_u8, 0x01_u8, 0x00_u8,
-    # 96: DEC_PACK_SHUF_32
-    2_u8, 1_u8, 0_u8, 6_u8, 5_u8, 4_u8, 10_u8, 9_u8, 8_u8, 14_u8, 13_u8, 12_u8, 0x80_u8, 0x80_u8, 0x80_u8, 0x80_u8,
-    2_u8, 1_u8, 0_u8, 6_u8, 5_u8, 4_u8, 10_u8, 9_u8, 8_u8, 14_u8, 13_u8, 12_u8, 0x80_u8, 0x80_u8, 0x80_u8, 0x80_u8,
-    # 128: DEC_PERMD_32 = [0, 1, 2, 4, 5, 6, 3, 7]
-    0_u8, 0_u8, 0_u8, 0_u8, 1_u8, 0_u8, 0_u8, 0_u8, 2_u8, 0_u8, 0_u8, 0_u8, 4_u8, 0_u8, 0_u8, 0_u8,
-    5_u8, 0_u8, 0_u8, 0_u8, 6_u8, 0_u8, 0_u8, 0_u8, 3_u8, 0_u8, 0_u8, 0_u8, 7_u8, 0_u8, 0_u8, 0_u8,
-  ]
+  private DECODE_SETUP = "
+    movdqu (LUT), %xmm8
+    movdqu 32(LUT), %xmm9
+    movdqu 64(LUT), %xmm10
+    movdqu 96(LUT), %xmm11
+    movdqu 128(LUT), %xmm12
+    movdqu 160(LUT), %xmm13
+    movdqu 192(LUT), %xmm14
+    pxor %xmm15, %xmm15"
+
+  # Turns 16 characters of IN into numbers. Bytes of register 15 turn negative for characters outside the alphabet. Uses
+  # the registers 5 to 7.
+  private DECODE_VALUES = "
+    movdqa IN, %xmm5
+    psrld $$3, %xmm5
+    movdqa %xmm8, %xmm6
+    pshufb IN, %xmm6
+    pavgb %xmm5, %xmm6
+    movdqa %xmm9, %xmm7
+    pshufb IN, %xmm7
+    pavgb %xmm5, %xmm7
+    movdqa %xmm10, %xmm5
+    pshufb %xmm6, %xmm5
+    movdqa %xmm11, %xmm6
+    pshufb %xmm7, %xmm6
+    paddsb IN, %xmm6
+    por %xmm6, %xmm15
+    paddsb %xmm5, IN"
+
+  # Joins 16 numbers of IN into 12 bytes, followed by zeros.
+  private DECODE_JOIN = "
+    pmaddubsw %xmm12, IN
+    pmaddwd %xmm13, IN
+    pshufb %xmm14, IN"
+
+  private DECODE_SETUP_256 = "
+    vmovdqu (LUT), %ymm8
+    vmovdqu 32(LUT), %ymm9
+    vmovdqu 64(LUT), %ymm10
+    vmovdqu 96(LUT), %ymm11
+    vmovdqu 128(LUT), %ymm12
+    vmovdqu 160(LUT), %ymm13
+    vmovdqu 192(LUT), %ymm14
+    vmovdqu 224(LUT), %ymm4
+    vpxor %xmm15, %xmm15, %xmm15"
+
+  private DECODE_VALUES_256 = "
+    vpsrld $$3, IN, %ymm5
+    vpshufb IN, %ymm8, %ymm6
+    vpavgb %ymm5, %ymm6, %ymm6
+    vpshufb IN, %ymm9, %ymm7
+    vpavgb %ymm5, %ymm7, %ymm7
+    vpshufb %ymm6, %ymm10, %ymm6
+    vpshufb %ymm7, %ymm11, %ymm7
+    vpaddsb IN, %ymm7, %ymm7
+    vpor %ymm7, %ymm15, %ymm15
+    vpaddsb %ymm6, IN, IN"
+
+  private DECODE_JOIN_256 = "
+    vpmaddubsw %ymm12, IN, IN
+    vpmaddwd %ymm13, IN, IN
+    vpshufb %ymm14, IN, IN"
+
+  # The end of a decoder. `rest` holds the last 8 of the 12 bytes of the last 4 groups, of which `lack` do not exist: they
+  # must be zero. Writes the last 4 bytes that exist. The kernel has written those before.
+  @[AlwaysInline]
+  private def self.decode_end?(end_of_output : Pointer(UInt8), lack : UInt64, rest : UInt64, bad : UInt32) : Bool
+    last = rest.unsafe_shr((4_u64 &- lack) &* 8).to_u32!
+    asm("movl $1, ($0)" :: "r"(end_of_output - 4), "r"(last) : "memory" : "volatile")
+    (rest.unsafe_shr(32).unsafe_shl(lack &* 8).unsafe_shr(32) | bad) == 0
+  end
+
+  # The same for AVX-512 with VBMI. A character is the index of its number. Others get 0x80, and so do bytes over 127 from
+  # their own top bit.
+  private macro decode_tables_512(alphabet)
+    StaticArray[
+      {% numbers = {} of Nil => Nil %}
+      {% for char, i in alphabet.chars %} {% numbers[char.ord] = i %} {% end %}
+      {% for c in 0...128 %} {{numbers[c] || 0x80}}_u8, {% end %}
+      # Offset 128: indexes that put the 3 bytes of each word in order. Offset 192: factors that join 4 numbers of 6 bits
+      {% for i in 0...16 %} {{i * 4 + 2}}_u8, {{i * 4 + 1}}_u8, {{i * 4}}_u8, {% end %} {% for _ in 0...16 %} 0_u8, {% end %}
+      0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x00_u8, 0x10_u8, 0x01_u8, 0x00_u8,
+      # Offset 200: the character for 0
+      65_u8,
+    ]
+  end
+
+  private STD_DECODE_512 = decode_tables_512("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+  private URL_DECODE_512 = decode_tables_512("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 end

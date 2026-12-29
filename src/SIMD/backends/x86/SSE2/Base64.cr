@@ -136,69 +136,153 @@ module SIMD::X86::Base64
   # SSSE3 decode (16B -> 12B, 12B stored with movq + psrldq + movd)
   # =========================================================================
 
+  # Decodes all `n` characters, at least 2 and without padding, into `size` bytes. False when one is not in the alphabet or
+  # the last has bits that no byte takes. What it has written then has no meaning.
+  @[NoInline]
   @[TargetFeature("+ssse3")]
-  def self.decode_ssse3(dst : Pointer(UInt8), src : Pointer(UInt8), full_body_len : Int32, urlsafe : Bool) : Tuple(Int32, Int32, Bool)
-    return {0, 0, true} if full_body_len < 16
-    limit = (full_body_len - 16).to_i64
-    tables_ptr = urlsafe ? DEC_URL_TABLES.to_unsafe : DEC_STD_TABLES.to_unsafe
-    consts_ptr = DEC_CONSTS_32.to_unsafe
-    s_idx = 0_i64
-    d_idx = 0_i64
-    err = 0_i32
-    asm("xorq $0, $0
-         xorq $1, $1
-         xorl $2, $2
-         movdqu ($5), %xmm3
-         movdqu 32($5), %xmm4
-         movdqu 64($5), %xmm5
-         movdqu 96($5), %xmm10
-         movdqu 128($5), %xmm11
-         movdqu ($6), %xmm6
-         movdqu 32($6), %xmm7
-         movdqu 64($6), %xmm8
-         movdqu 96($6), %xmm9
-         pxor %xmm15, %xmm15
-         1:
-         movdqu ($4, $0), %xmm0
-         movdqa %xmm0, %xmm1
-         pand %xmm6, %xmm1
-         movdqa %xmm0, %xmm2
-         psrld $$4, %xmm2
-         pand %xmm6, %xmm2
-         movdqa %xmm3, %xmm12
-         pshufb %xmm1, %xmm12
-         movdqa %xmm4, %xmm13
-         pshufb %xmm2, %xmm13
-         pand %xmm13, %xmm12
-         pcmpeqb %xmm15, %xmm12
-         pmovmskb %xmm12, %eax
-         cmpl $$0xFFFF, %eax
-         jne 2f
-         movdqa %xmm5, %xmm12
-         pshufb %xmm2, %xmm12
-         movdqa %xmm0, %xmm13
-         pcmpeqb %xmm10, %xmm13
-         pand %xmm11, %xmm13
-         paddb %xmm13, %xmm12
-         paddb %xmm12, %xmm0
-         pmaddubsw %xmm7, %xmm0
-         pmaddwd %xmm8, %xmm0
-         pshufb %xmm9, %xmm0
-         movq %xmm0, ($3, $1)
-         psrldq $$8, %xmm0
-         movd %xmm0, 8($3, $1)
-         addq $$16, $0
-         addq $$12, $1
-         cmpq $7, $0
-         jle 1b
-         jmp 3f
-         2:
-         movl $$1, $2
-         3:"
-            : "=&r"(s_idx), "=&r"(d_idx), "=&r"(err)
-            : "r"(dst), "r"(src), "r"(tables_ptr), "r"(consts_ptr), "r"(limit)
-            : "rax", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
-              "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm15", "cc", "memory" : "volatile")
-    {s_idx.to_i32, d_idx.to_i32, err == 0}
+  def self.decode_ssse3(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Bool
+    tables = urlsafe ? URL_DECODE.to_unsafe : STD_DECODE.to_unsafe
+    return decode_under_16?(dst, src, n, size, tables) if n < 16
+    lack = (0_u64 &- n) & 3
+    return decode_long?(dst, src, n, size, lack, tables) if n > 32
+    rest = 0_u64
+    bad = 0_u32
+    {% begin %}
+      {% values = DECODE_VALUES.gsub(/IN/, "%xmm0") %}
+      {% join = DECODE_JOIN.gsub(/IN/, "%xmm0") %}
+      asm({{(DECODE_SETUP.gsub(/LUT/, "$6") + "
+           movdqu ($3), %xmm0" + values + join + "
+           movq %xmm0, ($2)
+           psrldq $$8, %xmm0
+           movd %xmm0, 8($2)
+           movdqu -16($4), %xmm0" + values + "
+           movdqu 272($6, $7), %xmm1
+           pshufb %xmm1, %xmm0" + join + "
+           movq %xmm0, -12($5)
+           psrldq $$4, %xmm0
+           movq %xmm0, $0
+           pmovmskb %xmm15, $1").split("\n").map(&.strip).join("\n")}}
+              : "=&r"(rest), "=&r"(bad)
+              : "r"(dst), "r"(src), "r"(src + n), "r"(dst + size + lack), "r"(tables), "r"(lack &* 32)
+              : "xmm0", "xmm1", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
+    {% end %}
+    decode_end?(dst + size, lack, rest, bad)
+  end
+
+  # The characters, followed by as many "A" as 16 need, in one vector.
+  @[NoInline]
+  @[TargetFeature("+ssse3")]
+  private def self.decode_under_16?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, tables : Pointer(UInt8)) : Bool
+    upper = 0_u64
+    if n > 8
+      lower = word(src, UInt64)
+      upper = word(src + n - 8, UInt64).unsafe_shr((16_u64 &- n) &* 8)
+    elsif n >= 4
+      lower = word(src, UInt32).to_u64! | word(src + n - 4, UInt32).to_u64!.unsafe_shl((n &- 4) &* 8)
+    else
+      lower = src[0].to_u64! | src[1].to_u64!.unsafe_shl(8) | src[n &- 1].to_u64!.unsafe_shl((n &- 1) &* 8)
+    end
+    first = 0_u64
+    rest = 0_u64
+    bad = 0_u32
+    {% begin %}
+      asm({{(DECODE_SETUP.gsub(/LUT/, "$5") + "
+           movq $3, %xmm0
+           movq $4, %xmm1
+           punpcklqdq %xmm1, %xmm0
+           movdqu 368($6), %xmm1
+           por %xmm1, %xmm0" + DECODE_VALUES.gsub(/IN/, "%xmm0") + DECODE_JOIN.gsub(/IN/, "%xmm0") + "
+           movq %xmm0, $0
+           psrldq $$8, %xmm0
+           movq %xmm0, $1
+           pmovmskb %xmm15, $2").split("\n").map(&.strip).join("\n")}}
+              : "=&r"(first), "=&r"(rest), "=&r"(bad)
+              : "r"(lower), "r"(upper), "r"(tables), "r"(tables - n)
+              : "xmm0", "xmm1", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
+    {% end %}
+    if size >= 8
+      store(dst, first)
+      left = (size &- 8) &* 8
+      store(dst + size - 4, (first.unsafe_shr(32) | rest.unsafe_shl(32)).unsafe_shr(left).to_u32!)
+      over = rest.unsafe_shr(left)
+    else
+      if size >= 4
+        store(dst, first.to_u32!)
+        store(dst + size - 4, first.unsafe_shr((size &- 4) &* 8).to_u32!)
+      else
+        dst[0] = first.to_u8!
+        middle = size.unsafe_shr(1)
+        dst[middle] = first.unsafe_shr(middle &* 8).to_u8!
+        dst[size &- 1] = first.unsafe_shr((size &- 1) &* 8).to_u8!
+      end
+      over = first.unsafe_shr(size &* 8)
+    end
+    (over | bad) == 0
+  end
+
+  # Writes a word at any address.
+  private macro store(address, word)
+    asm("mov $1, ($0)" :: "r"({{address}}), "r"({{word}}) : "memory" : "volatile")
+  end
+
+  # 64 characters at a time while more are left. Then the last 64, or the first 32 and the last 32 when there are fewer,
+  # which overlap. `n` is at least 33.
+  @[NoInline]
+  @[TargetFeature("+ssse3")]
+  private def self.decode_long?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, lack : UInt64, tables : Pointer(UInt8)) : Bool
+    at = 0_u64
+    left = 0_u64
+    to = 0_u64
+    rest = 0_u64
+    bad = 0_u32
+    {% begin %}
+      {% values = DECODE_VALUES.gsub(/IN/, "%xmm0") %}
+      {% block = values + DECODE_JOIN.gsub(/IN/, "%xmm0") %}
+      asm({{(DECODE_SETUP.gsub(/LUT/, "$8") + "
+           cmpq $$64, $1
+           jbe 1f
+           2:
+           movdqu ($0), %xmm0" + block + "
+           movdqu %xmm0, ($2)
+           movdqu 16($0), %xmm0" + block + "
+           movdqu %xmm0, 12($2)
+           movdqu 32($0), %xmm0" + block + "
+           movdqu %xmm0, 24($2)
+           movdqu 48($0), %xmm0" + block + "
+           movq %xmm0, 36($2)
+           psrldq $$8, %xmm0
+           movd %xmm0, 44($2)
+           addq $$64, $0
+           addq $$48, $2
+           subq $$64, $1
+           cmpq $$64, $1
+           ja 2b
+           1:
+           leaq -64($6), $0
+           cmpq $9, $0
+           cmovbq $9, $0
+           leaq -48($7), $2
+           cmpq $5, $2
+           cmovbq $5, $2
+           movdqu ($0), %xmm0" + block + "
+           movdqu %xmm0, ($2)
+           movdqu 16($0), %xmm0" + block + "
+           movq %xmm0, 12($2)
+           psrldq $$8, %xmm0
+           movd %xmm0, 20($2)
+           movdqu -32($6), %xmm0" + block + "
+           movdqu %xmm0, -24($7)
+           movdqu ($10), %xmm0" + values + "
+           movdqu 272($8, $11), %xmm1
+           pshufb %xmm1, %xmm0" + DECODE_JOIN.gsub(/IN/, "%xmm0") + "
+           movq %xmm0, -12($7)
+           psrldq $$4, %xmm0
+           movq %xmm0, $3
+           pmovmskb %xmm15, $4").split("\n").map(&.strip).join("\n")}}
+              : "=&r"(at), "=&r"(left), "=&r"(to), "=&r"(rest), "=&r"(bad)
+              : "r"(dst), "r"(src + n + lack), "r"(dst + size + lack), "r"(tables), "r"(src), "r"(src + n - 16), "r"(lack &* 32), "0"(src), "1"(n), "2"(dst)
+              : "xmm0", "xmm1", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
+    {% end %}
+    decode_end?(dst + size, lack, rest, bad)
   end
 end

@@ -267,72 +267,205 @@ module SIMD::ARM::NEON::Base64
     {% end %}
   end
 
-  # Decodes `blocks * 64` full-body input bytes into `blocks * 48` output bytes
-  # with `ld4`, the two 4-register `tbl` halves (`v16..v19` for 0x00..0x3F,
-  # `v20..v23` for 0x40..0x7F), an OR of the raw bytes checked at bit 7, and `st3`.
-  # The error check follows the last store. Even on invalid input the kernel
-  # reports all `blocks * 64` source bytes consumed and writes `blocks * 48` bytes.
-  def self.decode(dst : Pointer(UInt8), src : Pointer(UInt8), full_body_len : Int32, urlsafe : Bool) : Tuple(Int32, Int32, Bool)
-    blocks = (full_body_len // 64).to_i64
-    return {0, 0, true} if blocks == 0
-    lo_ptr = urlsafe ? DEC_LUT_URL_LO.to_unsafe : DEC_LUT_STD_LO.to_unsafe
-    hi_ptr = urlsafe ? DEC_LUT_URL_HI.to_unsafe : DEC_LUT_STD_HI.to_unsafe
-    s_ptr = src
-    d_ptr = dst
-    rem = blocks
-    err_byte = 0_u32
-    asm("ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$4]
-         ld1 {v20.16b, v21.16b, v22.16b, v23.16b}, [$5]
-         movi v24.16b, #0x40
-         movi v25.16b, #0
-         1:
-         ld4 {v0.16b, v1.16b, v2.16b, v3.16b}, [$0], #64
-         orr v25.16b, v25.16b, v0.16b
-         orr v25.16b, v25.16b, v1.16b
-         orr v25.16b, v25.16b, v2.16b
-         orr v25.16b, v25.16b, v3.16b
+  # One table for each alphabet, with everything that the decoder loads.
+  private macro decode_tables(alphabet)
+    {% pack = [2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12] %}
+    StaticArray[
+      {% numbers = {} of Nil => Nil %}
+      {% for char, i in alphabet.chars %} {% numbers[char.ord] = i %} {% end %}
+      # The number of each character plus 64, or 0
+      {% for c in 0...128 %} {{numbers[c] ? numbers[c] + 64 : 0}}_u8, {% end %}
+      # Offset 128: indexes that put the 3 bytes of each word in order. Offsets 144 and 160: the same for two vectors
+      {% for i in pack %} {{i}}_u8, {% end %} 255_u8, 255_u8, 255_u8, 255_u8,
+      {% for i in pack %} {{i}}_u8, {% end %} 18_u8, 17_u8, 16_u8, 22_u8,
+      21_u8, 20_u8, 26_u8, 25_u8, 24_u8, 30_u8, 29_u8, 28_u8, {% for _ in 0...8 %} 255_u8, {% end %}
+      # Offset 176: 16 zeros, then the character for 0
+      {% for _ in 0...16 %} 0_u8, {% end %} {% for _ in 0...16 %} 65_u8, {% end %}
+      # Offset 208: indexes that move a vector by as many bytes as are added to the address
+      {% for i in 0...16 %} {{i}}_u8, {% end %} 255_u8, 255_u8, 255_u8, 255_u8,
+    ]
+  end
 
-         tbl v26.16b, {v16.16b, v17.16b, v18.16b, v19.16b}, v0.16b
-         sub v27.16b, v0.16b, v24.16b
-         tbl v28.16b, {v20.16b, v21.16b, v22.16b, v23.16b}, v27.16b
-         orr v0.16b, v26.16b, v28.16b
-         orr v25.16b, v25.16b, v0.16b
+  private STD_DECODE = decode_tables("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+  private URL_DECODE = decode_tables("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 
-         tbl v26.16b, {v16.16b, v17.16b, v18.16b, v19.16b}, v1.16b
-         sub v27.16b, v1.16b, v24.16b
-         tbl v28.16b, {v20.16b, v21.16b, v22.16b, v23.16b}, v27.16b
-         orr v1.16b, v26.16b, v28.16b
-         orr v25.16b, v25.16b, v1.16b
+  private DECODE_SETUP = "
+    ldp q16, q17, [LUT]
+    ldp q18, q19, [LUT, #32]
+    ldp q20, q21, [LUT, #64]
+    ldp q22, q23, [LUT, #96]
+    movi v24.16b, #0x40
+    movi v25.16b, #255"
 
-         tbl v26.16b, {v16.16b, v17.16b, v18.16b, v19.16b}, v2.16b
-         sub v27.16b, v2.16b, v24.16b
-         tbl v28.16b, {v20.16b, v21.16b, v22.16b, v23.16b}, v27.16b
-         orr v2.16b, v26.16b, v28.16b
-         orr v25.16b, v25.16b, v2.16b
+  # Turns 16 characters of vIN into numbers with bit 6 set. Others, also those over 127, turn into 0, which register 25
+  # keeps as the least byte. Uses the registers 26 and 27.
+  private DECODE_VALUES = "
+    sub v27.16b, vIN.16b, v24.16b
+    tbl v26.16b, {v16.16b, v17.16b, v18.16b, v19.16b}, vIN.16b
+    tbl v27.16b, {v20.16b, v21.16b, v22.16b, v23.16b}, v27.16b
+    orr vIN.16b, v26.16b, v27.16b
+    umin v25.16b, v25.16b, vIN.16b"
 
-         tbl v26.16b, {v16.16b, v17.16b, v18.16b, v19.16b}, v3.16b
-         sub v27.16b, v3.16b, v24.16b
-         tbl v28.16b, {v20.16b, v21.16b, v22.16b, v23.16b}, v27.16b
-         orr v3.16b, v26.16b, v28.16b
-         orr v25.16b, v25.16b, v3.16b
+  # Joins the 4 numbers in each word of vIN. The 3 low bytes are the result, the first of them on top. Bit 6 of the
+  # numbers ends above them or gets lost. Uses register 26.
+  private DECODE_JOIN = "
+    ushr v26.8h, vIN.8h, #8
+    sli v26.8h, vIN.8h, #6
+    ushr vIN.4s, v26.4s, #16
+    sli vIN.4s, v26.4s, #12"
 
-         shl v4.16b, v0.16b, #2
-         usra v4.16b, v1.16b, #4
-         shl v5.16b, v1.16b, #4
-         usra v5.16b, v2.16b, #2
-         shl v6.16b, v2.16b, #6
-         orr v6.16b, v6.16b, v3.16b
+  # The last 4 groups, of which LACK characters do not exist. Writes 8 of the 12 bytes and returns the last 8.
+  {% begin %}
+    private DECODE_END = {{"
+    ldur q3, [END, #-16]
+    add x9, LUT, LACK
+    ldur q2, [x9, #208]" + DECODE_VALUES.gsub(/IN/, "3") + "
+    tbl v3.16b, {v3.16b}, v2.16b" + DECODE_JOIN.gsub(/IN/, "3") + "
+    ldr q2, [LUT, #128]
+    tbl v3.16b, {v3.16b}, v2.16b
+    stur d3, [TO, #-12]
+    ext v3.16b, v3.16b, v3.16b, #4
+    fmov REST, d3
+    uminv b25, v25.16b
+    fmov LEAST, s25"}}
+  {% end %}
 
-         st3 {v4.16b, v5.16b, v6.16b}, [$1], #48
-         subs $2, $2, #1
-         b.ne 1b
-         umaxv b25, v25.16b
-         umov ${3:w}, v25.b[0]"
-            : "=r"(s_ptr), "=r"(d_ptr), "=r"(rem), "=r"(err_byte)
-            : "r"(lo_ptr), "r"(hi_ptr), "0"(s_ptr), "1"(d_ptr), "2"(rem)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6",
-              "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
-              "v24", "v25", "v26", "v27", "v28", "cc", "memory" : "volatile")
-    {(blocks * 64).to_i32, (blocks * 48).to_i32, (err_byte & 0x80_u32) == 0_u32}
+  # Decodes all `n` characters, at least 2 and without padding, into `size` bytes. False when one is not in the alphabet or
+  # the last has bits that no byte takes. What it has written then has no meaning.
+  @[NoInline]
+  def self.decode(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Bool
+    tables = urlsafe ? URL_DECODE.to_unsafe : STD_DECODE.to_unsafe
+    return decode_under_16?(dst, src, n, size, tables) if n < 16
+    lack = (0_u64 &- n) & 3
+    return decode_long?(dst, src, n, size, lack, tables) if n > 32
+    rest = 0_u64
+    least = 0_u32
+    {% begin %}
+      asm({{(DECODE_SETUP.gsub(/LUT/, "$6") + "
+           ldr q0, [$3]" + DECODE_VALUES.gsub(/IN/, "0") + DECODE_JOIN.gsub(/IN/, "0") + "
+           ldr q1, [$6, #128]
+           tbl v0.16b, {v0.16b}, v1.16b
+           str d0, [$2]
+           add x9, $2, #8
+           st1 {v0.s}[2], [x9]" + DECODE_END.gsub(/LUT/, "$6").gsub(/END/, "$4").gsub(/LACK/, "$7").gsub(/TO/, "$5").gsub(/REST/, "$0").gsub(/LEAST/, "${1:w}")).split("\n").map(&.strip).join("\n")}}
+              : "=&r"(rest), "=&r"(least)
+              : "r"(dst), "r"(src), "r"(src + n), "r"(dst + size + lack), "r"(tables), "r"(lack)
+              : "x9", "v0", "v1", "v2", "v3", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "memory" : "volatile")
+    {% end %}
+    decode_end?(dst + size, lack, rest, least)
+  end
+
+  # The end of a decoder. `rest` holds the last 8 of the 12 bytes of the last 4 groups, of which `lack` do not exist: they
+  # must be zero. `least` is 0 after a bad character. Writes the last 4 bytes that exist.
+  @[AlwaysInline]
+  private def self.decode_end?(end_of_output : Pointer(UInt8), lack : UInt64, rest : UInt64, least : UInt32) : Bool
+    store(end_of_output - 4, rest.unsafe_shr((4_u64 &- lack) &* 8).to_u32!)
+    least != 0 && rest.unsafe_shr(32).unsafe_shl(lack &* 8).unsafe_shr(32) == 0
+  end
+
+  # Writes a word at any address.
+  private macro store(address, word)
+    asm({{word.stringify.ends_with?("u32!") ? "str ${1:w}, [$0]" : "str $1, [$0]"}} :: "r"({{address}}), "r"({{word}}) : "memory" : "volatile")
+  end
+
+  # The characters, followed by as many "A" as 16 need, in one vector.
+  @[NoInline]
+  private def self.decode_under_16?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, tables : Pointer(UInt8)) : Bool
+    upper = 0_u64
+    if n > 8
+      lower = word(src, UInt64)
+      upper = word(src + n - 8, UInt64).unsafe_shr((16_u64 &- n) &* 8)
+    elsif n >= 4
+      lower = word(src, UInt32).to_u64! | word(src + n - 4, UInt32).to_u64!.unsafe_shl((n &- 4) &* 8)
+    else
+      lower = src[0].to_u64! | src[1].to_u64!.unsafe_shl(8) | src[n &- 1].to_u64!.unsafe_shl((n &- 1) &* 8)
+    end
+    first = 0_u64
+    rest = 0_u64
+    least = 0_u32
+    {% begin %}
+      asm({{(DECODE_SETUP.gsub(/LUT/, "$5") + "
+           fmov d0, $3
+           mov v0.d[1], $4
+           ldr q1, [$6, #192]
+           orr v0.16b, v0.16b, v1.16b" + DECODE_VALUES.gsub(/IN/, "0") + DECODE_JOIN.gsub(/IN/, "0") + "
+           ldr q1, [$5, #128]
+           tbl v0.16b, {v0.16b}, v1.16b
+           fmov $0, d0
+           mov $1, v0.d[1]
+           uminv b25, v25.16b
+           fmov ${2:w}, s25").split("\n").map(&.strip).join("\n")}}
+              : "=&r"(first), "=&r"(rest), "=&r"(least)
+              : "r"(lower), "r"(upper), "r"(tables), "r"(tables - n)
+              : "v0", "v1", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "memory" : "volatile")
+    {% end %}
+    if size >= 8
+      store(dst, first)
+      left = (size &- 8) &* 8
+      store(dst + size - 4, (first.unsafe_shr(32) | rest.unsafe_shl(32)).unsafe_shr(left).to_u32!)
+      over = rest.unsafe_shr(left)
+    else
+      if size >= 4
+        store(dst, first.to_u32!)
+        store(dst + size - 4, first.unsafe_shr((size &- 4) &* 8).to_u32!)
+      else
+        dst[0] = first.to_u8!
+        middle = size.unsafe_shr(1)
+        dst[middle] = first.unsafe_shr(middle &* 8).to_u8!
+        dst[size &- 1] = first.unsafe_shr((size &- 1) &* 8).to_u8!
+      end
+      over = first.unsafe_shr(size &* 8)
+    end
+    least != 0 && over == 0
+  end
+
+  # 64 characters at a time while more are left. Then the last 64, or the first 32 and the last 32 when there are fewer,
+  # which overlap. `n` is at least 33.
+  @[NoInline]
+  private def self.decode_long?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, lack : UInt64, tables : Pointer(UInt8)) : Bool
+    at = 0_u64
+    left = 0_u64
+    to = 0_u64
+    rest = 0_u64
+    least = 0_u32
+    {% begin %}
+      asm({{(DECODE_SETUP.gsub(/LUT/, "$8") + "
+           cmp $1, #64
+           b.ls 1f
+           2:
+           ld4 {v3.16b, v4.16b, v5.16b, v6.16b}, [$0]
+           add $0, $0, #64
+           sub $1, $1, #64" + DECODE_VALUES.gsub(/IN/, "3") + DECODE_VALUES.gsub(/IN/, "4") + DECODE_VALUES.gsub(/IN/, "5") + DECODE_VALUES.gsub(/IN/, "6") + "
+           sli v6.16b, v5.16b, #6
+           ushr v5.16b, v5.16b, #2
+           sli v5.16b, v4.16b, #4
+           ushr v4.16b, v4.16b, #4
+           sli v4.16b, v3.16b, #2
+           st3 {v4.16b, v5.16b, v6.16b}, [$2]
+           add $2, $2, #48
+           cmp $1, #64
+           b.hi 2b
+           1:
+           sub $0, $6, #64
+           cmp $0, $9
+           csel $0, $0, $9, hi
+           sub $2, $7, #48
+           cmp $2, $5
+           csel $2, $2, $5, hi
+           ldp q0, q1, [$0]
+           ldur q4, [$6, #-32]" + DECODE_VALUES.gsub(/IN/, "0") + DECODE_JOIN.gsub(/IN/, "0") + DECODE_VALUES.gsub(/IN/, "1") + DECODE_JOIN.gsub(/IN/, "1") + DECODE_VALUES.gsub(/IN/, "4") + DECODE_JOIN.gsub(/IN/, "4") + "
+           ldp q5, q6, [$8, #128]
+           ldr q7, [$8, #160]
+           tbl v6.16b, {v0.16b, v1.16b}, v6.16b
+           tbl v7.16b, {v0.16b, v1.16b}, v7.16b
+           tbl v4.16b, {v4.16b}, v5.16b
+           str q6, [$2]
+           str d7, [$2, #16]
+           stur q4, [$7, #-24]" + DECODE_END.gsub(/LUT/, "$8").gsub(/END/, "$10").gsub(/LACK/, "$11").gsub(/TO/, "$7").gsub(/REST/, "$3").gsub(/LEAST/, "${4:w}")).split("\n").map(&.strip).join("\n")}}
+              : "=&r"(at), "=&r"(left), "=&r"(to), "=&r"(rest), "=&r"(least)
+              : "r"(dst), "r"(src + n + lack), "r"(dst + size + lack), "r"(tables), "r"(src), "r"(src + n), "r"(lack), "0"(src), "1"(n), "2"(dst)
+              : "x9", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "cc", "memory" : "volatile")
+    {% end %}
+    decode_end?(dst + size, lack, rest, least)
   end
 end

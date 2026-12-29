@@ -144,7 +144,7 @@ module SIMD::Base64
     CPU.validate!(backend)
     raise ArgumentError.new("slice length must be non-negative") if bytes.size < 0
     return Bytes.empty if bytes.empty?
-    _, _, out_len = parse_decode_layout(bytes)
+    _, out_len = decode_layout(bytes)
     dst = Bytes.new(out_len)
     written = decode_impl(dst, bytes, urlsafe: urlsafe, backend: backend)
     dst[0, written]
@@ -244,28 +244,19 @@ module SIMD::Base64
 
   # Pre-parses input length and trailing '=' padding to compute:
   # {full_body_len, tail_chars, exact_out_len}.
-  private def self.parse_decode_layout(src : Bytes) : Tuple(Int32, Int32, Int32)
+  # How many characters there are without the padding, and how many bytes they make.
+  private def self.decode_layout(src : Bytes) : Tuple(Int32, Int32)
     n = src.size
     raise ArgumentError.new("slice length must be non-negative") if n < 0
-    rem = n & 3
-    raise Error.new("invalid base64 length: #{n} (mod 4 == 1)") if rem == 1
-
-    data_len = n
-    if rem == 0
-      p = src.to_unsafe
-      if p[n - 1] == '='.ord.to_u8
-        if p[n - 2] == '='.ord.to_u8
-          data_len = n - 2
-        else
-          data_len = n - 1
-        end
-      end
+    raise Error.new("invalid base64 length: #{n} (mod 4 == 1)") if n & 3 == 1
+    padding = 0
+    if n & 3 == 0
+      last = src.to_unsafe + n
+      one = last[-1] == '='.ord.to_u8 ? 1 : 0
+      padding = one &+ (last[-2] == '='.ord.to_u8 ? one : 0)
     end
-
-    full_quads = data_len // 4
-    tail_chars = data_len & 3
-    out_len = full_quads * 3 + (tail_chars == 0 ? 0 : tail_chars - 1)
-    {full_quads * 4, tail_chars, out_len}
+    n &-= padding
+    {n, n &- (n &+ 3).unsafe_shr(2)}
   end
 
   private def self.decode_impl(dst : Bytes, src : Bytes, *, urlsafe : Bool, backend : Backend) : Int32
@@ -274,63 +265,56 @@ module SIMD::Base64
     raise ArgumentError.new("destination must not overlap source") if SIMD::Validation.regions_overlap?(dst, src)
     return 0 if src.empty?
 
-    full_body_len, tail_chars, out_len = parse_decode_layout(src)
-    raise ArgumentError.new("destination buffer too small (need #{out_len}, got #{dst.size})") if dst.size < out_len
+    n, size = decode_layout(src)
+    raise ArgumentError.new("destination buffer too small (need #{size}, got #{dst.size})") if dst.size < size
 
-    dst_ptr = dst.to_unsafe
-    src_ptr = src.to_unsafe
-    s_idx, d_idx, ok = CPU.trace? ? decode_traced(dst_ptr, src_ptr, src.size, full_body_len, urlsafe, backend) : decode_by_tier(dst_ptr, src_ptr, full_body_len, urlsafe, backend) { }
-    raise Error.new("invalid base64 character") unless ok
-
-    decode_scalar_tail(dst_ptr, src_ptr, full_body_len, tail_chars, s_idx, d_idx, urlsafe: urlsafe)
+    ok = CPU.trace? ? decode_traced(dst.to_unsafe, src.to_unsafe, src.size, n, size, urlsafe, backend) : decode_by_tier(dst.to_unsafe, src.to_unsafe, n, size, urlsafe, backend) { }
+    decode_scalar(dst.to_unsafe, src.to_unsafe, n, urlsafe) unless ok
+    size
   end
 
   # `decode_by_tier` while a dispatch sink is installed: reports the kernel
   # and the source bytes it consumed (docs/PLAN.md D8), before an invalid
   # character raises. Out of line, so the untraced path stays as it was.
   @[NoInline]
-  private def self.decode_traced(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, full_body_len : Int32, urlsafe : Bool, backend : Backend) : Tuple(Int32, Int32, Bool)
+  private def self.decode_traced(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, n : Int32, size : Int32, urlsafe : Bool, backend : Backend) : Bool
     ran = "scalar"
-    result = decode_by_tier(dst, src, full_body_len, urlsafe, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch(urlsafe ? "Base64.decode_urlsafe" : "Base64.decode", src_len, backend, ran, result[0])
-    result
+    ok = decode_by_tier(dst, src, n, size, urlsafe, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch(urlsafe ? "Base64.decode_urlsafe" : "Base64.decode", src_len, backend, ran, ok ? src_len : 0)
+    ok
   end
 
-  # Yields the vector kernel's suffix even when `full_body_len` is zero.
-  # Returns source bytes consumed, bytes written and whether the blocks
-  # were valid. Scalar returns `{0, 0, true}` without yielding. On success
-  # the scalar tail decodes the rest.
-  private def self.decode_by_tier(dst : Pointer(UInt8), src : Pointer(UInt8), full_body_len : Int32, urlsafe : Bool, backend : Backend, &) : Tuple(Int32, Int32, Bool)
+  # Yields the vector kernel's suffix. True when a kernel decoded everything. After false the scalar code decodes
+  # everything, and raises the error if the kernel found one.
+  private def self.decode_by_tier(dst : Pointer(UInt8), src : Pointer(UInt8), n : Int32, size : Int32, urlsafe : Bool, backend : Backend, &) : Bool
     t = CPU.tier(backend)
     {% if flag?(:x86_64) %}
       if t >= 4 && CPU.avx512_vbmi?
         yield "avx512vbmi"
-        X86::Base64.decode_avx512vbmi(dst, src, full_body_len, urlsafe)
+        return X86::Base64.decode_avx512vbmi(dst, src, n.to_u64!, size.to_u64!, urlsafe)
       elsif t >= 3 && CPU.supported?(Backend::AVX2)
         yield "avx2"
-        X86::Base64.decode_avx2(dst, src, full_body_len, urlsafe)
+        return X86::Base64.decode_avx2(dst, src, n.to_u64!, size.to_u64!, urlsafe)
       elsif t >= 2 && CPU.ssse3?
         yield "ssse3"
-        X86::Base64.decode_ssse3(dst, src, full_body_len, urlsafe)
-      else
-        {0, 0, true}
+        return X86::Base64.decode_ssse3(dst, src, n.to_u64!, size.to_u64!, urlsafe)
       end
     {% elsif flag?(:aarch64) %}
       if t >= 1 && CPU.supported?(Backend::NEON)
         yield "neon"
-        ARM::NEON::Base64.decode(dst, src, full_body_len, urlsafe)
-      else
-        {0, 0, true}
+        return ARM::NEON::Base64.decode(dst, src, n.to_u64!, size.to_u64!, urlsafe)
       end
-    {% else %}
-      {0, 0, true}
     {% end %}
+    false
   end
 
-  private def self.decode_scalar_tail(dst : Pointer(UInt8), src : Pointer(UInt8), full_body_len : Int32, tail_chars : Int32, s_idx : Int32, d_idx : Int32, *, urlsafe : Bool) : Int32
+  @[NoInline]
+  private def self.decode_scalar(dst : Pointer(UInt8), src : Pointer(UInt8), n : Int32, urlsafe : Bool) : Nil
+    tail_chars = n & 3
+    full_body_len = n &- tail_chars
     tbl = urlsafe ? URL_DECODE_TABLE.to_unsafe : STD_DECODE_TABLE.to_unsafe
-    s = s_idx
-    d = d_idx
+    s = 0
+    d = 0
     while s < full_body_len
       v0 = tbl[src[s]]
       v1 = tbl[src[s + 1]]
@@ -371,7 +355,5 @@ module SIMD::Base64
       dst[d + 1] = (((v1 & 0x0F_u8) << 4) | (v2 >> 2)).to_u8
       d += 2
     end
-
-    d
   end
 end

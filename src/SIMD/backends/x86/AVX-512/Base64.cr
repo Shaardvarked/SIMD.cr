@@ -75,53 +75,78 @@ module SIMD::X86::Base64
   # AVX-512VBMI decode (64B -> 48B, vpermi2b + raw bit-7 OR + masked store)
   # =========================================================================
 
+  # Decodes all `n` characters, at least 2 and without padding, into `size` bytes. False when one is not in the alphabet or
+  # the last has bits that no byte takes. What it has written then has no meaning. 64 characters make 48 bytes. The last 1 to
+  # 64 go through a masked load, which leaves "A" after them, and a masked store.
+  @[NoInline]
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
-  def self.decode_avx512vbmi(dst : Pointer(UInt8), src : Pointer(UInt8), full_body_len : Int32, urlsafe : Bool) : Tuple(Int32, Int32, Bool)
-    return {0, 0, true} if full_body_len < 64
-    limit = (full_body_len - 64).to_i64
-    lo_ptr = urlsafe ? DEC_LUT_URL_LO.to_unsafe : DEC_LUT_STD_LO.to_unsafe
-    hi_ptr = urlsafe ? DEC_LUT_URL_HI.to_unsafe : DEC_LUT_STD_HI.to_unsafe
-    pack_ptr = AVX512_DEC_PACK.to_unsafe
-    s_idx = 0_i64
-    d_idx = 0_i64
-    err = 0_i32
-    asm("xorq $0, $0
-         xorq $1, $1
-         xorl $2, $2
-         movabsq $$0x0000FFFFFFFFFFFF, %rax
-         kmovq %rax, %k1
-         vmovdqu8 ($5), %zmm3
-         vmovdqu8 ($6), %zmm4
-         vmovdqu8 ($7), %zmm5
-         movl $$0x01400140, %eax
-         vpbroadcastd %eax, %zmm6
-         movl $$0x00011000, %eax
-         vpbroadcastd %eax, %zmm7
-         1:
-         vmovdqu8 ($4, $0), %zmm0
-         vmovdqa64 %zmm0, %zmm1
-         vpermi2b %zmm4, %zmm3, %zmm1
-         vporq %zmm0, %zmm1, %zmm2
-         vpmovb2m %zmm2, %k2
-         kortestq %k2, %k2
-         jnz 2f
-         vpmaddubsw %zmm6, %zmm1, %zmm1
-         vpmaddwd %zmm7, %zmm1, %zmm1
-         vpermb %zmm1, %zmm5, %zmm1
-         vmovdqu8 %zmm1, ($3, $1){%k1}
-         addq $$64, $0
-         addq $$48, $1
-         cmpq $8, $0
-         jle 1b
-         jmp 3f
-         2:
-         movl $$1, $2
-         3:
-         vzeroupper"
-            : "=&r"(s_idx), "=&r"(d_idx), "=&r"(err)
-            : "r"(dst), "r"(src), "r"(lo_ptr), "r"(hi_ptr), "r"(pack_ptr), "r"(limit)
-            : "rax", "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "k2", "cc", "memory" : "volatile")
-    SIMD::X86.finish_win64_avx
-    {s_idx.to_i32, d_idx.to_i32, err == 0}
+  def self.decode_avx512vbmi(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Bool
+    tables = urlsafe ? URL_DECODE_512.to_unsafe : STD_DECODE_512.to_unsafe
+    blocks = (n &- 1).unsafe_shr(6)
+    write = size &- blocks &* 48
+    lack = (0_u64 &- n) & 3
+    at = 0_u64
+    to = 0_u64
+    left = 0_u64
+    bad = 0_u64
+    over = 0_u64
+    {% begin %}
+      {% block = "
+           vmovdqa64 REG, %zmm24
+           vpermi2b %zmm17, %zmm16, REG
+           vpternlogd $$0xfe, REG, %zmm24, %zmm21
+           vpmaddubsw %zmm19, REG, REG
+           vpmaddwd %zmm20, REG, REG
+           vpermb REG, %zmm18, REG" %}
+      asm({{("
+           vmovdqu64 ($9), %zmm16
+           vmovdqu64 64($9), %zmm17
+           vmovdqu64 128($9), %zmm18
+           vpbroadcastd 192($9), %zmm19
+           vpbroadcastd 196($9), %zmm20
+           vpxord %xmm21, %xmm21, %xmm21
+           kmovq $8, %k3
+           subq $$4, $2
+           jb 2f
+           1:
+           vmovdqu64 ($0), %zmm22" + block.gsub(/REG/, "%zmm22") + "
+           vmovdqu64 %zmm22, ($1)
+           vmovdqu64 64($0), %zmm23" + block.gsub(/REG/, "%zmm23") + "
+           vmovdqu64 %zmm23, 48($1)
+           vmovdqu64 128($0), %zmm22" + block.gsub(/REG/, "%zmm22") + "
+           vmovdqu64 %zmm22, 96($1)
+           vmovdqu64 192($0), %zmm23" + block.gsub(/REG/, "%zmm23") + "
+           vmovdqu8 %zmm23, 144($1){%k3}
+           addq $$256, $0
+           addq $$192, $1
+           subq $$4, $2
+           jae 1b
+           2:
+           addq $$4, $2
+           jz 4f
+           3:
+           vmovdqu64 ($0), %zmm22" + block.gsub(/REG/, "%zmm22") + "
+           vmovdqu8 %zmm22, ($1){%k3}
+           addq $$64, $0
+           addq $$48, $1
+           decq $2
+           jnz 3b
+           4:
+           kmovq $5, %k1
+           kmovq $6, %k2
+           vpbroadcastb 200($9), %zmm22
+           vmovdqu8 ($0), %zmm22{%k1}" + block.gsub(/REG/, "%zmm22") + "
+           vmovdqu8 %zmm22, ($1){%k2}
+           kmovq $7, %k1
+           vptestmb %zmm22, %zmm22, %k2{%k1}
+           vpmovb2m %zmm21, %k1
+           kmovq %k1, $3
+           kmovq %k2, $4").split("\n").map(&.strip).join("\n")}}
+              : "=&r"(at), "=&r"(to), "=&r"(left), "=&r"(bad), "=&r"(over)
+              : "r"(UInt64::MAX.unsafe_shr(63_u64 &- ((n &- 1) & 63))), "r"(UInt64::MAX.unsafe_shr(64_u64 &- write)),
+                "r"(1_u64.unsafe_shl(lack).&-(1).unsafe_shl(write)), "r"(0xffff_ffff_ffff_u64), "r"(tables), "0"(src), "1"(dst), "2"(blocks)
+              : "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "k1", "k2", "k3", "cc", "memory" : "volatile")
+    {% end %}
+    (bad | over) == 0
   end
 end
