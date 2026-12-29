@@ -2,10 +2,6 @@
 # Split from src/SIMD/backends/x86/Base64.cr by tools/x86-backend-layout.cr.
 # See "Backend Directory Layout" in docs/ARCHITECTURE.md.
 module SIMD::X86::Base64
-  # =========================================================================
-  # SSSE3 encode (12B -> 16B, guard src_idx + 16 <= src_len, no over-read)
-  # =========================================================================
-
   # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding.
   @[NoInline]
   @[TargetFeature("+ssse3")]
@@ -46,12 +42,12 @@ module SIMD::X86::Base64
            movq $0, %xmm0
            movq $1, %xmm1
            punpcklqdq %xmm1, %xmm0" + ENCODE.gsub(/IN/, "%xmm0").gsub(/IDX/, "%xmm8") + "
-           movdqu 464($5), %xmm3
+           movdqu 512($5), %xmm3
            pxor %xmm3, %xmm0
            cmpq $$8, $3
            jb 1f
            movq %xmm0, ($2)
-           movdqu 472($4, $3), %xmm3
+           movdqu 520($4, $3), %xmm3
            pshufb %xmm3, %xmm0
            movq %xmm0, -8($2, $3)
            jmp 3f
@@ -60,13 +56,13 @@ module SIMD::X86::Base64
            cmpq $$4, $3
            jb 2f
            movl %eax, ($2)
-           movdqu 476($4, $3), %xmm3
+           movdqu 524($4, $3), %xmm3
            pshufb %xmm3, %xmm0
            movd %xmm0, -4($2, $3)
            jmp 3f
            2:
            movw %ax, ($2)
-           movdqu 478($4, $3), %xmm3
+           movdqu 526($4, $3), %xmm3
            pshufb %xmm3, %xmm0
            movd %xmm0, %eax
            movw %ax, -2($2, $3)
@@ -132,10 +128,6 @@ module SIMD::X86::Base64
     {% end %}
   end
 
-  # =========================================================================
-  # SSSE3 decode (16B -> 12B, 12B stored with movq + psrldq + movd)
-  # =========================================================================
-
   # Decodes all `n` characters, at least 2 and without padding, into `size` bytes. False when one is not in the alphabet or
   # the last has bits that no byte takes. What it has written then has no meaning.
   @[NoInline]
@@ -160,11 +152,10 @@ module SIMD::X86::Base64
            pshufb %xmm1, %xmm0" + join + "
            movq %xmm0, -12($5)
            psrldq $$4, %xmm0
-           movq %xmm0, $0
-           pmovmskb %xmm15, $1").split("\n").map(&.strip).join("\n")}}
+           movq %xmm0, $0" + DECODE_BAD.gsub(/BAD/, "$1")).split("\n").map(&.strip).join("\n")}}
               : "=&r"(rest), "=&r"(bad)
               : "r"(dst), "r"(src), "r"(src + n), "r"(dst + size + lack), "r"(tables), "r"(lack &* 32)
-              : "xmm0", "xmm1", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
+              : "xmm0", "xmm1", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
     {% end %}
     decode_end?(dst + size, lack, rest, bad)
   end
@@ -173,15 +164,7 @@ module SIMD::X86::Base64
   @[NoInline]
   @[TargetFeature("+ssse3")]
   private def self.decode_under_16?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, tables : Pointer(UInt8)) : Bool
-    upper = 0_u64
-    if n > 8
-      lower = word(src, UInt64)
-      upper = word(src + n - 8, UInt64).unsafe_shr((16_u64 &- n) &* 8)
-    elsif n >= 4
-      lower = word(src, UInt32).to_u64! | word(src + n - 4, UInt32).to_u64!.unsafe_shl((n &- 4) &* 8)
-    else
-      lower = src[0].to_u64! | src[1].to_u64!.unsafe_shl(8) | src[n &- 1].to_u64!.unsafe_shl((n &- 1) &* 8)
-    end
+    lower, upper = short_words(src, n)
     first = 0_u64
     rest = 0_u64
     bad = 0_u32
@@ -194,12 +177,32 @@ module SIMD::X86::Base64
            por %xmm1, %xmm0" + DECODE_VALUES.gsub(/IN/, "%xmm0") + DECODE_JOIN.gsub(/IN/, "%xmm0") + "
            movq %xmm0, $0
            psrldq $$8, %xmm0
-           movq %xmm0, $1
-           pmovmskb %xmm15, $2").split("\n").map(&.strip).join("\n")}}
+           movq %xmm0, $1" + DECODE_BAD.gsub(/BAD/, "$2")).split("\n").map(&.strip).join("\n")}}
               : "=&r"(first), "=&r"(rest), "=&r"(bad)
               : "r"(lower), "r"(upper), "r"(tables), "r"(tables - n)
-              : "xmm0", "xmm1", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
+              : "xmm0", "xmm1", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
     {% end %}
+    store_under_12?(dst, size, first, rest, bad)
+  end
+
+  # `n` characters, 2 to 15, in two registers, followed by zeros.
+  @[AlwaysInline]
+  private def self.short_words(src : Pointer(UInt8), n : UInt64) : Tuple(UInt64, UInt64)
+    upper = 0_u64
+    if n > 8
+      lower = word(src, UInt64)
+      upper = word(src + n - 8, UInt64).unsafe_shr((16_u64 &- n) &* 8)
+    elsif n >= 4
+      lower = word(src, UInt32).to_u64! | word(src + n - 4, UInt32).to_u64!.unsafe_shl((n &- 4) &* 8)
+    else
+      lower = src[0].to_u64! | src[1].to_u64!.unsafe_shl(8) | src[n &- 1].to_u64!.unsafe_shl((n &- 1) &* 8)
+    end
+    {lower, upper}
+  end
+
+  # Writes the first `size` of 12 bytes, 1 to 11. The others must be zero.
+  @[AlwaysInline]
+  private def self.store_under_12?(dst : Pointer(UInt8), size : UInt64, first : UInt64, rest : UInt64, bad : UInt32) : Bool
     if size >= 8
       store(dst, first)
       left = (size &- 8) &* 8
@@ -277,11 +280,10 @@ module SIMD::X86::Base64
            pshufb %xmm1, %xmm0" + DECODE_JOIN.gsub(/IN/, "%xmm0") + "
            movq %xmm0, -12($7)
            psrldq $$4, %xmm0
-           movq %xmm0, $3
-           pmovmskb %xmm15, $4").split("\n").map(&.strip).join("\n")}}
+           movq %xmm0, $3" + DECODE_BAD.gsub(/BAD/, "$4")).split("\n").map(&.strip).join("\n")}}
               : "=&r"(at), "=&r"(left), "=&r"(to), "=&r"(rest), "=&r"(bad)
               : "r"(dst), "r"(src + n + lack), "r"(dst + size + lack), "r"(tables), "r"(src), "r"(src + n - 16), "r"(lack &* 32), "0"(src), "1"(n), "2"(dst)
-              : "xmm0", "xmm1", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
+              : "xmm0", "xmm1", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
     {% end %}
     decode_end?(dst + size, lack, rest, bad)
   end

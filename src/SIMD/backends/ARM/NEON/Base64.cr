@@ -1,77 +1,13 @@
 # AArch64 NEON Base64 encode and decode kernels.
 #
-# - Decode looks bytes up in two 4-register `tbl` tables in `v16..v23`: 0x00..0x3F
-#   directly, 0x40..0x7F after `sub #0x40`, with an OR of the raw bytes checked at bit 7.
-#   It does not use one 4-register `tbl` over 0x20..0x7F.
-# - Post-increment `ld3`/`st4`/`ld4`/`st3` pass the pointer as `"=r"(ptr)` with a
-#   matching `"0"(ptr)` input; `"+r"` segfaulted under Crystal 1.22.3.
-# - Only caller-saved `v0..v7` and `v16..v28` are used, never `v8..v15`.
+# - A kernel takes the whole input. It has no scalar tail and reads and writes nothing outside the buffers: the last block
+#   ends where the input ends and overlaps the one before it.
+# - Up to 11 bytes (encoding) or 15 characters (decoding) are put together in two registers from loads that overlap.
+# - The decoder looks characters up in two tables of 64 bytes, the second for characters from 64. An index outside a table
+#   gives 0, which also marks characters that are not in the alphabet, so the least byte tells whether all are.
+# - Only caller-saved registers are used, never v8 to v15.
 module SIMD::ARM::NEON::Base64
-  private STD_ALPHABET = StaticArray[
-    'A'.ord.to_u8, 'B'.ord.to_u8, 'C'.ord.to_u8, 'D'.ord.to_u8, 'E'.ord.to_u8, 'F'.ord.to_u8, 'G'.ord.to_u8, 'H'.ord.to_u8,
-    'I'.ord.to_u8, 'J'.ord.to_u8, 'K'.ord.to_u8, 'L'.ord.to_u8, 'M'.ord.to_u8, 'N'.ord.to_u8, 'O'.ord.to_u8, 'P'.ord.to_u8,
-    'Q'.ord.to_u8, 'R'.ord.to_u8, 'S'.ord.to_u8, 'T'.ord.to_u8, 'U'.ord.to_u8, 'V'.ord.to_u8, 'W'.ord.to_u8, 'X'.ord.to_u8,
-    'Y'.ord.to_u8, 'Z'.ord.to_u8, 'a'.ord.to_u8, 'b'.ord.to_u8, 'c'.ord.to_u8, 'd'.ord.to_u8, 'e'.ord.to_u8, 'f'.ord.to_u8,
-    'g'.ord.to_u8, 'h'.ord.to_u8, 'i'.ord.to_u8, 'j'.ord.to_u8, 'k'.ord.to_u8, 'l'.ord.to_u8, 'm'.ord.to_u8, 'n'.ord.to_u8,
-    'o'.ord.to_u8, 'p'.ord.to_u8, 'q'.ord.to_u8, 'r'.ord.to_u8, 's'.ord.to_u8, 't'.ord.to_u8, 'u'.ord.to_u8, 'v'.ord.to_u8,
-    'w'.ord.to_u8, 'x'.ord.to_u8, 'y'.ord.to_u8, 'z'.ord.to_u8, '0'.ord.to_u8, '1'.ord.to_u8, '2'.ord.to_u8, '3'.ord.to_u8,
-    '4'.ord.to_u8, '5'.ord.to_u8, '6'.ord.to_u8, '7'.ord.to_u8, '8'.ord.to_u8, '9'.ord.to_u8, '+'.ord.to_u8, '/'.ord.to_u8,
-  ]
-
-  private URL_ALPHABET = StaticArray[
-    'A'.ord.to_u8, 'B'.ord.to_u8, 'C'.ord.to_u8, 'D'.ord.to_u8, 'E'.ord.to_u8, 'F'.ord.to_u8, 'G'.ord.to_u8, 'H'.ord.to_u8,
-    'I'.ord.to_u8, 'J'.ord.to_u8, 'K'.ord.to_u8, 'L'.ord.to_u8, 'M'.ord.to_u8, 'N'.ord.to_u8, 'O'.ord.to_u8, 'P'.ord.to_u8,
-    'Q'.ord.to_u8, 'R'.ord.to_u8, 'S'.ord.to_u8, 'T'.ord.to_u8, 'U'.ord.to_u8, 'V'.ord.to_u8, 'W'.ord.to_u8, 'X'.ord.to_u8,
-    'Y'.ord.to_u8, 'Z'.ord.to_u8, 'a'.ord.to_u8, 'b'.ord.to_u8, 'c'.ord.to_u8, 'd'.ord.to_u8, 'e'.ord.to_u8, 'f'.ord.to_u8,
-    'g'.ord.to_u8, 'h'.ord.to_u8, 'i'.ord.to_u8, 'j'.ord.to_u8, 'k'.ord.to_u8, 'l'.ord.to_u8, 'm'.ord.to_u8, 'n'.ord.to_u8,
-    'o'.ord.to_u8, 'p'.ord.to_u8, 'q'.ord.to_u8, 'r'.ord.to_u8, 's'.ord.to_u8, 't'.ord.to_u8, 'u'.ord.to_u8, 'v'.ord.to_u8,
-    'w'.ord.to_u8, 'x'.ord.to_u8, 'y'.ord.to_u8, 'z'.ord.to_u8, '0'.ord.to_u8, '1'.ord.to_u8, '2'.ord.to_u8, '3'.ord.to_u8,
-    '4'.ord.to_u8, '5'.ord.to_u8, '6'.ord.to_u8, '7'.ord.to_u8, '8'.ord.to_u8, '9'.ord.to_u8, '-'.ord.to_u8, '_'.ord.to_u8,
-  ]
-
-  private macro build_dec_lut_lo(urlsafe)
-    StaticArray[
-      {% for c in 0...64 %}
-        {% if c >= 48 && c <= 57 %}
-          {{c - 48 + 52}}_u8,
-        {% elsif !urlsafe && c == 43 %}
-          62_u8,
-        {% elsif !urlsafe && c == 47 %}
-          63_u8,
-        {% elsif urlsafe && c == 45 %}
-          62_u8,
-        {% else %}
-          0x80_u8,
-        {% end %}
-      {% end %}
-    ]
-  end
-
-  private macro build_dec_lut_hi(urlsafe)
-    StaticArray[
-      {% for i in 0...64 %}
-        {% c = i + 64 %}
-        {% if c >= 65 && c <= 90 %}
-          {{c - 65}}_u8,
-        {% elsif c >= 97 && c <= 122 %}
-          {{c - 97 + 26}}_u8,
-        {% elsif urlsafe && c == 95 %}
-          63_u8,
-        {% else %}
-          0x80_u8,
-        {% end %}
-      {% end %}
-    ]
-  end
-
-  private DEC_LUT_STD_LO = build_dec_lut_lo(false)
-  private DEC_LUT_STD_HI = build_dec_lut_hi(false)
-  private DEC_LUT_URL_LO = build_dec_lut_lo(true)
-  private DEC_LUT_URL_HI = build_dec_lut_hi(true)
-
-  # Encodes `blocks * 48` input bytes into `blocks * 64` output bytes with
-  # exact-length `ld3`, a 4-register `tbl` and `st4`; it reads and writes
-  # nothing past those bytes.
+  # --- Encoding ---
   # One table for each alphabet, with everything that the encoder loads.
   private macro encode_tables(last)
     StaticArray[
@@ -267,6 +203,7 @@ module SIMD::ARM::NEON::Base64
     {% end %}
   end
 
+  # --- Decoding ---
   # One table for each alphabet, with everything that the decoder loads.
   private macro decode_tables(alphabet)
     {% pack = [2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12] %}

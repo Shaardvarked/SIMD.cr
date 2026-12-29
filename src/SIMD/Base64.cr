@@ -11,8 +11,8 @@
 #
 # `SIMD_TRACE_DISPATCH=1` reports `Base64.encode`, `Base64.encode_urlsafe`,
 # `Base64.decode` or `Base64.decode_urlsafe`. Both `n` (input length) and
-# `done` (whole blocks consumed before the scalar tail) count source bytes.
-# `done` can be zero even when a vector kernel was selected.
+# `done` count source bytes. A vector kernel takes the whole input, so `done`
+# is `n`, or 0 after scalar code or when a decoder found an error.
 
 require "./core"
 

@@ -39,10 +39,9 @@ jobs:
           - {os: ubuntu-latest, sample: 12}
           - {os: ubuntu-latest, sample: 13}
           - {os: ubuntu-latest, sample: 14}
-          - {os: ubuntu-24.04-arm, sample: 15}
-          - {os: ubuntu-24.04-arm, sample: 16}
-          - {os: ubuntu-24.04-arm, sample: 17}
-          - {os: ubuntu-24.04-arm, sample: 18}
+          - {os: ubuntu-latest, sample: 15}
+          - {os: ubuntu-latest, sample: 16}
+          - {os: ubuntu-latest, sample: 17}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50

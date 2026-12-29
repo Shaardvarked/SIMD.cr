@@ -2,10 +2,6 @@
 # Split from src/SIMD/backends/x86/Base64.cr by tools/x86-backend-layout.cr.
 # See "Backend Directory Layout" in docs/ARCHITECTURE.md.
 module SIMD::X86::Base64
-  # =========================================================================
-  # AVX-512VBMI encode (48B -> 64B, exact masked load, single vpermb lookup)
-  # =========================================================================
-
   # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding. 48 bytes make 64
   # characters. The last 1 to 48 bytes go through a masked load and a masked store. Registers 16 and up need no
   # `vzeroupper`.
@@ -70,10 +66,6 @@ module SIMD::X86::Base64
               : "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "k1", "k2", "k3", "cc", "memory" : "volatile")
     {% end %}
   end
-
-  # =========================================================================
-  # AVX-512VBMI decode (64B -> 48B, vpermi2b + raw bit-7 OR + masked store)
-  # =========================================================================
 
   # Decodes all `n` characters, at least 2 and without padding, into `size` bytes. False when one is not in the alphabet or
   # the last has bits that no byte takes. What it has written then has no meaning. 64 characters make 48 bytes. The last 1 to

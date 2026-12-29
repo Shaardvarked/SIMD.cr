@@ -1,5 +1,6 @@
 # Times Base64 in SIMD.cr (before, now, another version) and simdutf at one length and at lengths that change.
 require "../spec/base64-old"
+{% if flag?(:x86_64) %} require "../spec/base64-run2" {% end %}
 require "base64"
 
 {% begin %}
@@ -19,8 +20,8 @@ R   = Random::PCG32.new(3_u64)
 SRC = R.random_bytes(1 << 20)
 DST = Bytes.new(2 << 20)
 
-# One tier below on x86-64, and the loop with table lookups in place of `st4` on Arm
-BELOW = {% if flag?(:x86_64) %} SIMD::CPU.avx512_vbmi? ? SIMD::Backend::AVX2 : SIMD::Backend::SSE41 {% else %} SIMD::Backend::Auto {% end %}
+# With AVX-512 the AVX2 kernels, and without it the versions of the last run
+WIDE = {% if flag?(:x86_64) %} SIMD::CPU.avx512_vbmi? {% else %} false {% end %}
 
 @[NoInline]
 def side0(d : Bytes, s : Bytes) : Int32
@@ -35,7 +36,7 @@ end
 @[NoInline]
 def side2(d : Bytes, s : Bytes) : Int32
   {% if flag?(:x86_64) %}
-    SIMD::Base64.encode(d, s, backend: BELOW)
+    WIDE ? SIMD::Base64.encode(d, s, backend: SIMD::Backend::AVX2) : SIMD::Run2Base64.encode(d, s)
   {% else %}
     size = SIMD::Base64.encoded_size(s.size)
     SIMD::ARM::NEON::TblBase64.encode(d.to_unsafe, s.to_unsafe, s.size.to_u64!, size.to_u64!, false)
@@ -61,7 +62,11 @@ end
 
 @[NoInline]
 def side6(d : Bytes, s : Bytes) : Int32
-  SIMD::Base64.decode(d, s, backend: BELOW)
+  {% if flag?(:x86_64) %}
+    WIDE ? SIMD::Base64.decode(d, s, backend: SIMD::Backend::AVX2) : SIMD::Run2Base64.decode(d, s)
+  {% else %}
+    SIMD::Base64.decode(d, s)
+  {% end %}
 end
 
 @[NoInline]
