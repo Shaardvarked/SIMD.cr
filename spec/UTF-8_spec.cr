@@ -1,4 +1,5 @@
 require "./spec-helper"
+require "./support/guard-page"
 
 # Auto and every explicit backend this CPU accepts. An explicit backend runs
 # the best available kernel at or below its tier even on empty input
@@ -300,6 +301,72 @@ describe "SIMD::UTF8.valid? / SIMD.valid_utf8?" do
           buf[64] = b2
           buf[65] = 0x80_u8
           assert_all_backends(buf, expected, "4b [#{b0.to_s(16)}, #{b1.to_s(16)}, #{b2.to_s(16)}, 80]")
+        end
+      end
+    end
+  end
+
+  # Each kernel has its own code for several ranges of lengths, and most of it uses overlapping vectors.
+  it "matches String#valid_encoding? at every length, next to a guard page before or after the input" do
+    random = Random::PCG32.new(8_u64)
+    samples = ["a", "z", " ", "é", "\u{80}", "\u{7FF}", "漢", "\u{800}", "\u{D7FF}", "\u{E000}", "\u{FFFF}", "🌍", "\u{10000}", "\u{10FFFF}"]
+    # Bytes at the limits of what may start or continue a character
+    limits = [0x00, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xED, 0xEF, 0xF0, 0xF4, 0xF5, 0xFF]
+    texts = [0, 150, 20, 2, 1].map do |spacing|
+      String.build do |io|
+        while io.bytesize < 8192
+          io << (spacing > 0 && random.rand(spacing) == 0 ? samples.sample(random) : "a")
+        end
+      end.to_slice
+    end
+    guards = [] of Tuple(Pointer(UInt8), Bool)
+    guards << {Test::Support.guarded_end, true}
+    guards << {Test::Support.guarded_start, false}
+    begin
+      ((0..600).to_a + Array.new(100) { random.rand(601..4096) }).each do |n|
+        texts.each do |text|
+          # Starts and ends anywhere, so about half of these are cut inside a character.
+          input = text[random.rand(text.size - n), n].dup
+          3.times do |broken|
+            input[random.rand(n)] = (random.rand(4) == 0 ? random.rand(256) : limits.sample(random)).to_u8 if broken > 0 && n > 0
+            expected = utf8_oracle(input)
+            guards.each do |address, at_end|
+              copy = Bytes.new(at_end ? address - n : address, n)
+              copy.copy_from(input)
+              utf8_available_backends.each do |backend|
+                next if SIMD::UTF8.valid?(copy, backend: backend) == expected
+                fail "SIMD::UTF8.valid? mismatch for backend=#{backend} (len=#{n}, guard #{at_end ? "after" : "before"}): expected #{expected}, bytes=#{input.hexstring}"
+              end
+            end
+          end
+        end
+      end
+    ensure
+      Test::Support.release_guarded_end(guards[0][0])
+      Test::Support.release_guarded_start(guards[1][0])
+    end
+  end
+
+  # The rest of the input is ASCII, or has an "é" every so many bytes.
+  it "finds one bad character at every position" do
+    character = "🌍".to_slice
+    [0, 100, 12].each do |spacing|
+      clean = Bytes.new(300, 'a'.ord.to_u8)
+      (spacing == 0 ? 0 : clean.size // spacing).times { |i| (clean + (i * spacing + 5)).copy_from("é".to_slice) }
+      input = clean.dup
+      (1..input.size).each do |n|
+        n.times do |at|
+          size = Math.min(4, n - at)
+          # The first bytes of the character, all of them where they fit, and a byte that continues nothing
+          {character[0, size], character[0, Math.min(3, size)], character[3, 1]}.each do |bytes|
+            (input + at).copy_from(bytes)
+            expected = utf8_oracle(input[0, n])
+            utf8_available_backends.each do |backend|
+              next if SIMD::UTF8.valid?(input[0, n], backend: backend) == expected
+              fail "SIMD::UTF8.valid? mismatch for backend=#{backend} (len=#{n}, #{bytes.hexstring} at #{at}, spacing #{spacing}): expected #{expected}"
+            end
+            (input + at).copy_from(clean[at, bytes.size])
+          end
         end
       end
     end

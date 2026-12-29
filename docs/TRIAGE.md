@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- CI passed on `9250e5c`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
+- CI passed on `be8b0e1`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
   [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
   Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
@@ -25,8 +25,9 @@
    and `first_mismatch` still return an `Int32?` from their kernels.
 2. Catch up with [simdutf](https://github.com/simdutf/simdutf) 9.6.0. Timed for the first time on 28 December 2026, on 18 servers and an
    Apple M5 Pro:
-   - `UTF8.valid?` takes 1.2 to 3.4 times as long on ASCII text from 256 bytes, and mostly 1.1 to 1.9 times on other text. New kernels
-     are being timed.
+   - `UTF8.valid?` was behind on ASCII text from 256 bytes and on most other text. With the new kernels it takes 0.3 to 1 times as long
+     nearly everywhere. Behind it: ASCII text of 65 to 256 bytes on Zen 5 (up to 1.24 times) and 256 bytes on Intel with AVX-512
+     (1.09 to 1.2). The SSSE3 kernel is still the old one.
    - Base64 takes 1.4 to 3.3 times as long to encode 12 to 24 bytes on every machine. On Zen 3 it takes 1.3 to 3 times as long at every size
      from 12 bytes, and with AVX-512 1.2 to 1.65 times from 768 bytes to 12 KiB. Decoding is mostly ahead under 1 KiB, and takes 1.1 to
      1.3 times as long from 4 KiB on x86-64.

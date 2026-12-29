@@ -1,109 +1,216 @@
-# x86-64 UTF-8 kernels in AVX-512/.
-# Split from src/SIMD/backends/x86/UTF-8.cr by tools/x86-backend-layout.cr.
-# See "Backend Directory Layout" in docs/ARCHITECTURE.md.
+# x86-64 UTF-8 kernels in AVX-512/. They need AVX-512 VBMI for `vpermb`. A CPU without it runs the AVX2 kernels.
 module SIMD::X86::UTF8
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl")]
+  # Registers 16 and up need no `vzeroupper`.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
   def self.valid_avx512(ptr : Pointer(UInt8), len : Int32) : Bool
-    full_blocks = (len // 64).to_u64
-    rem = len % 64
-    tail = StaticArray(UInt8, 64).new(0_u8)
-    if rem > 0
-      tail.to_unsafe.copy_from(ptr + (full_blocks.to_i32 * 64), rem)
+    ok = 0_u64
+    n = len.to_u64!
+    if n &- 1 < 64
+      # One masked load that ends with the input, whatever its length.
+      {% begin %}
+        asm({{("
+             kmovq $2, %k1
+             vmovdqu8 -64($1), %zmm16{%k1}{z}
+             vpmovb2m %zmm16, %k2
+             kortestq %k2, %k2
+             jz 1f" + SETUP_512.gsub(/LUT/, "$3") + CHECK_512_FIRST.gsub(/CUR/, "%zmm16") + "
+             vpsubusb 64($3), %zmm16, %zmm16
+             vporq %zmm16, %zmm22, %zmm22
+             vpmovb2m %zmm22, %k2
+             kortestq %k2, %k2
+             1:
+             sete ${0:b}").split("\n").map(&.strip).join("\n")}}
+                : "=q"(ok) : "r"(ptr + n), "r"(UInt64::MAX.unsafe_shl(64_u64 &- n)), "r"(TABLES_512.to_unsafe), "0"(0_u64)
+                : "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "zmm25", "zmm26", "zmm27", "zmm31", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
+      {% end %}
+      return ok != 0
     end
-    has_tail = rem > 0 ? 1_u64 : 0_u64
-    tail_ptr = tail.to_unsafe
-    lut_ptr = LUT_AVX512.to_unsafe
+    return true if n == 0
+    return valid_long_512(ptr, n) if n >= 272
+    # The kernels for the other lengths would look at bytes before the input.
+    return valid_avx2(ptr, len) if n < 67 || n > 256
+    n <= 128 ? valid_two_512(ptr, n) : valid_four_512(ptr, n)
+  end
 
-    ok = 0_u32
-    tmp_mask = 0_u64
-    cur_ptr = ptr
-    count = full_blocks
-    has_t = has_tail
+  # 67 to 128 bytes: the first 64 and the last 64.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  def self.valid_two_512(ptr : Pointer(UInt8), n : UInt64) : Bool
+    ok = 0_u64
+    {% begin %}
+      {% at = CHECK_512_AT.gsub(/DSP/, "0") %}
+      asm({{("
+           vmovdqu64 ($1), %zmm16
+           vmovdqu64 ($2), %zmm17
+           vporq %zmm16, %zmm17, %zmm20
+           vpmovb2m %zmm20, %k1
+           kortestq %k1, %k1
+           jz 1f" + SETUP_512.gsub(/LUT/, "$3") + CHECK_512_FIRST.gsub(/CUR/, "%zmm16") + "
+           vmovdqa64 %zmm22, %zmm31" + at.gsub(/PTR/, "$2").gsub(/CUR/, "%zmm17") + "
+           vpsubusb 64($3), %zmm17, %zmm17
+           vporq %zmm17, %zmm31, %zmm31
+           vpmovb2m %zmm31, %k1
+           kortestq %k1, %k1
+           1:
+           sete ${0:b}").split("\n").map(&.strip).join("\n")}}
+              : "=q"(ok) : "r"(ptr), "r"(ptr + n - 64), "r"(TABLES_512.to_unsafe), "0"(0_u64)
+              : "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "zmm25", "zmm26", "zmm27", "zmm31", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
+    {% end %}
+    ok != 0
+  end
 
-    asm("vmovdqu8 0($9), %zmm8
-         vmovdqu8 64($9), %zmm9
-         vmovdqu8 128($9), %zmm10
-         vmovdqu8 192($9), %zmm11
-         vmovdqu8 256($9), %zmm12
-         vmovdqu8 320($9), %zmm13
-         vmovdqu8 384($9), %zmm14
-         vmovdqu8 448($9), %zmm15
-         vpxorq %zmm1, %zmm1, %zmm1
-         vpxorq %zmm2, %zmm2, %zmm2
-         vpxorq %zmm3, %zmm3, %zmm3
-         testq $3, $3
-         jz 4f
-         1:
-         vmovdqu8 ($2), %zmm0
-         addq $$64, $2
-         vpmovb2m %zmm0, %k1
-         kmovq %k1, $1
-         testq $1, $1
-         jnz 2f
-         vporq %zmm3, %zmm2, %zmm2
-         vpxorq %zmm1, %zmm1, %zmm1
-         vpxorq %zmm3, %zmm3, %zmm3
-         jmp 3f
-         2:
-         valignd $$12, %zmm1, %zmm0, %zmm4
-         vpalignr $$15, %zmm4, %zmm0, %zmm5
-         vpalignr $$14, %zmm4, %zmm0, %zmm6
-         vpalignr $$13, %zmm4, %zmm0, %zmm7
-         vpsrlw $$4, %zmm5, %zmm4
-         vpandq %zmm11, %zmm4, %zmm4
-         vpshufb %zmm4, %zmm8, %zmm4
-         vpandq %zmm11, %zmm5, %zmm5
-         vpshufb %zmm5, %zmm9, %zmm5
-         vpandq %zmm5, %zmm4, %zmm4
-         vpsrlw $$4, %zmm0, %zmm5
-         vpandq %zmm11, %zmm5, %zmm5
-         vpshufb %zmm5, %zmm10, %zmm5
-         vpandq %zmm5, %zmm4, %zmm4
-         vpsubusb %zmm12, %zmm6, %zmm6
-         vpsubusb %zmm13, %zmm7, %zmm7
-         vporq %zmm7, %zmm6, %zmm6
-         vpxorq %zmm7, %zmm7, %zmm7
-         vpcmpgtb %zmm7, %zmm6, %k1
-         vmovdqu8 %zmm14, %zmm6{%k1}{z}
-         vpxorq %zmm6, %zmm4, %zmm4
-         vporq %zmm4, %zmm2, %zmm2
-         vmovdqa64 %zmm0, %zmm1
-         vpsubusb %zmm15, %zmm0, %zmm3
-         3:
-         decq $3
-         testq $$3, $3
-         jnz 1b
-         vpxorq %zmm4, %zmm4, %zmm4
-         vpcmpeqb %zmm4, %zmm2, %k1
-         kmovq %k1, $1
-         cmpq $$-1, $1
-         jne 9f
-         testq $3, $3
-         jnz 1b
-         4:
-         testq $4, $4
-         jz 5f
-         movq $8, $2
-         xorq $4, $4
-         movq $$1, $3
-         jmp 1b
-         5:
-         vporq %zmm3, %zmm2, %zmm2
-         9:
-         vpxorq %zmm4, %zmm4, %zmm4
-         vpcmpeqb %zmm4, %zmm2, %k1
-         kmovq %k1, $1
-         xorl $0, $0
-         cmpq $$-1, $1
-         jne 10f
-         movl $$1, $0
-         10:
-         vzeroupper"
-            : "=&r"(ok), "=&r"(tmp_mask), "=r"(cur_ptr), "=r"(count), "=r"(has_t)
-            : "2"(ptr), "3"(full_blocks), "4"(has_tail), "r"(tail_ptr), "r"(lut_ptr)
-            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7", "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15", "k1", "cc", "memory" : "volatile")
-    SIMD::X86.finish_win64_avx
+  # 129 to 256 bytes: the first 128 and the last 128. Up to 192 the first 128 and the last 64 are enough, and the block
+  # between them could have less than 3 bytes before it.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  def self.valid_four_512(ptr : Pointer(UInt8), n : UInt64) : Bool
+    ok = 0_u64
+    {% begin %}
+      {% at = CHECK_512_AT %}
+      asm({{("
+           vmovdqu64 ($1), %zmm16
+           vmovdqu64 64($1), %zmm17
+           vmovdqu64 ($2), %zmm18
+           vmovdqu64 64($2), %zmm19
+           vporq %zmm16, %zmm17, %zmm20
+           vpternlogq $$0xfe, %zmm18, %zmm19, %zmm20
+           vpmovb2m %zmm20, %k1
+           kortestq %k1, %k1
+           jz 1f" + SETUP_512.gsub(/LUT/, "$3") + CHECK_512_FIRST.gsub(/CUR/, "%zmm16") + "
+           vmovdqa64 %zmm22, %zmm31" + at.gsub(/PTR/, "$1").gsub(/DSP/, "64").gsub(/CUR/, "%zmm17") + "
+           cmpq $$192, $4
+           jbe 2f" + at.gsub(/PTR/, "$2").gsub(/DSP/, "0").gsub(/CUR/, "%zmm18") + "
+           2:" + at.gsub(/PTR/, "$2").gsub(/DSP/, "64").gsub(/CUR/, "%zmm19") + "
+           vpsubusb 64($3), %zmm19, %zmm19
+           vporq %zmm19, %zmm31, %zmm31
+           vpmovb2m %zmm31, %k1
+           kortestq %k1, %k1
+           1:
+           sete ${0:b}").split("\n").map(&.strip).join("\n")}}
+              : "=q"(ok) : "r"(ptr), "r"(ptr + n - 128), "r"(TABLES_512.to_unsafe), "r"(n), "0"(0_u64)
+              : "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "zmm25", "zmm26", "zmm27", "zmm31", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
+    {% end %}
+    ok != 0
+  end
 
-    ok != 0_u32
+  # 256 bytes at a time, each time either all ASCII or not, from an address that is a multiple of 64. The last 256
+  # overlap those before them and look at the 16 bytes before that, so `n` is at least 272.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  def self.valid_long_512(ptr : Pointer(UInt8), n : UInt64) : Bool
+    ok = 0_u64
+    left = 0_u64
+    one = Pointer(UInt8).null
+    two = Pointer(UInt8).null
+    {% begin %}
+      {% at = CHECK_512_AT.gsub(/PTR/, "$1") %}
+      {% setup = SETUP_512.gsub(/LUT/, "$6") %}
+      {% ascii = "
+           vmovdqu64 ($1), %zmm16
+           vmovdqu64 64($1), %zmm17
+           vmovdqu64 128($1), %zmm18
+           vmovdqu64 192($1), %zmm19
+           vporq %zmm16, %zmm17, %zmm20
+           vpternlogq $$0xfe, %zmm18, %zmm19, %zmm20
+           vpmovb2m %zmm20, %k1
+           kortestq %k1, %k1" %}
+      asm({{("
+           vpxorq %xmm31, %xmm31, %xmm31
+           vmovdqu64 ($1), %zmm16
+           vmovdqu64 64($1), %zmm17
+           vporq %zmm16, %zmm17, %zmm20
+           vpmovb2m %zmm20, %k1
+           kortestq %k1, %k1
+           jnz 3f
+           subq $$-128, $1
+           andq $$-64, $1
+           movq $5, $2
+           subq $1, $2
+           cmpq $$256, $2
+           jb 2f
+           .p2align 4
+           1:" + ascii + "
+           jnz 50f
+           addq $$256, $1
+           subq $$256, $2
+           cmpq $$256, $2
+           jae 1b
+           2:
+           leaq -64($5), $2
+           leaq 64($1), $3
+           leaq 128($1), $4
+           cmpq $2, $1
+           cmovaq $2, $1
+           cmpq $2, $3
+           cmovaq $2, $3
+           cmpq $2, $4
+           cmovaq $2, $4
+           vmovdqu64 ($1), %zmm16
+           vporq ($3), %zmm16, %zmm16
+           vmovdqu64 ($4), %zmm17
+           vpternlogq $$0xfe, ($2), %zmm17, %zmm16
+           vpmovb2m %zmm16, %k1
+           kortestq %k1, %k1
+           jz 10f
+           leaq -256($5), $1
+           movl $$256, ${2:k}" + ascii + "
+           50:" + setup + "
+           jmp 5f
+           3:" + setup + CHECK_512_FIRST.gsub(/CUR/, "%zmm16") + "
+           vmovdqa64 %zmm22, %zmm31" + at.gsub(/DSP/, "64").gsub(/CUR/, "%zmm17") + "
+           subq $$-128, $1
+           andq $$-64, $1
+           movq $5, $2
+           subq $1, $2
+           cmpq $$256, $2
+           jb 6f
+           .p2align 4
+           4:" + ascii + "
+           jz 7f
+           5:" + at.gsub(/DSP/, "0").gsub(/CUR/, "%zmm16") + at.gsub(/DSP/, "64").gsub(/CUR/, "%zmm17") +
+              at.gsub(/DSP/, "128").gsub(/CUR/, "%zmm18") + at.gsub(/DSP/, "192").gsub(/CUR/, "%zmm19") + "
+           addq $$256, $1
+           subq $$256, $2
+           testl $$0xf00, ${2:k}
+           jz 8f
+           cmpq $$256, $2
+           jae 4b
+           6:
+           testq $2, $2
+           jz 9f
+           leaq -256($5), $1
+           movl $$256, ${2:k}
+           jmp 4b
+           7:
+           vmovdqu8 -16($1), %xmm20
+           vpsubusb 112($6), %xmm20, %xmm20
+           vporq %zmm20, %zmm31, %zmm31
+           addq $$256, $1
+           subq $$256, $2
+           cmpq $$256, $2
+           jae 1b
+           jmp 2b
+           8:
+           vpmovb2m %zmm31, %k1
+           kortestq %k1, %k1
+           jnz 10f
+           cmpq $$256, $2
+           jae 4b
+           jmp 6b
+           9:
+           vmovdqu8 -16($5), %xmm20
+           vpsubusb 112($6), %xmm20, %xmm20
+           vporq %zmm20, %zmm31, %zmm31
+           10:
+           xorl ${0:k}, ${0:k}
+           vpmovb2m %zmm31, %k1
+           kortestq %k1, %k1
+           sete ${0:b}").split("\n").map(&.strip).join("\n")}}
+              : "=&q"(ok), "=&r"(ptr), "=&r"(left), "=&r"(one), "=&r"(two)
+              : "r"(ptr + n), "r"(TABLES_512.to_unsafe), "1"(ptr)
+              : "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "zmm25", "zmm26", "zmm27", "zmm31", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
+    {% end %}
+    ok != 0
   end
 end

@@ -16,6 +16,7 @@ Other CPUs will differ, so run the programs below before relying on a ratio.
 | Byte searches and counts | **Use from 16 bytes.** Below that a plain loop or `memchr` is up to about 2 ns faster. |
 | `first_mismatch`, `equal_bytes?` | **Use at any length.** From 4 bytes they match or beat a byte loop and `==`. Below that a byte loop is up to about 0.7 ns faster. |
 | `find_any_of` with a prepared `SIMD::Byte::Set` | **Use at any length** when the set is reused. It matches hand-written C from 4 bytes. |
+| `UTF8.valid?` | **Use at any length.** `Unicode.valid?` takes 1.6 to 3 times as long at 8 to 16 bytes of mostly ASCII text, and 4 to 18 times as long from 1 KiB. At 8 bytes of Chinese text it is up to 0.3 ns faster. Measured on 28 December 2026. |
 | `sum`, `dot_f32` and the other float reductions | **Use from about 32 elements.** LLVM does not vectorize a float reduction, so the gap grows with length. Only `sum` and `dot_f32` were timed here. |
 | `dot_u8_i8`, `dot_i8_i8` | **Use from 128 elements.** Below that a plain loop is up to 1.4 times as fast at multiples of 16 and up to 1.4 times as slow in between. |
 | `gemv_u8_i8_i32` | **Use from 24 columns.** |
@@ -182,6 +183,7 @@ since.
 | Is a kernel faster than my loop here? | `crystal run --release tools/benchmark-versus-autovectorization.cr` |
 | What does each backend do per size? | `crystal run --release examples/benchmark.cr` |
 | Did a byte-search change fall behind C? | `tools/benchmark-versus-C.sh [runs]` |
+| How does it compare with Rust's `memchr` crate and simdutf? | `tools/benchmark-versus-libraries.sh [runs]` |
 | Is `gather` faster than my loop here? | `crystal run --release tools/benchmark-indexed-access.cr` |
 | Is `scatter`? | `OPERATION=scatter crystal run --release tools/benchmark-indexed-access.cr` |
 | Do elementwise dispatch and kernels still match? | `crystal run --release tools/benchmark-elementwise.cr` |

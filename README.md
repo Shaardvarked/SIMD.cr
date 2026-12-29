@@ -276,7 +276,7 @@ Both support signed and unsigned 8-, 16-, 32- and 64-bit integers, `Float32` and
 ### CLMUL/GF(2), CRC32C, UTF-8, Base64 & JSON
 
 - **Carry-less, GF(2), & CRC32C (`require "SIMD/CLMUL"`):** `SIMD.clmul64(a, b)` → `{lo, hi}`, `SIMD.prefix_xor(mask)` / `SIMD.prefix_xor(dst, src)`, `SIMD.crc32c(data, init = 0_u32)` (`Bytes` & `String`), `SIMD.gf2p8affine(dst, src, matrix, imm = 0_u8)`, and `SIMD.bit_reverse_bytes(dst, src)` with PCLMULQDQ/VPCLMULQDQ, GFNI, AVX2/SSSE3, ARM64 PMULL/NEON and Scalar paths. Legacy PCLMULQDQ, GFNI and SSSE3 start at the `SSE41` tier.
-- **`SIMD::UTF8` (`require "SIMD/UTF-8"`):** Strict RFC 3629 UTF-8 validation via `SIMD::UTF8.valid?(input)` (alias `SIMD.valid_utf8?`) for `Bytes` and `String` across AVX-512, AVX2, SSSE3 (`SSE41` tier), NEON and Scalar. Explicit `SSE2` uses Scalar.
+- **`SIMD::UTF8` (`require "SIMD/UTF-8"`):** Strict RFC 3629 UTF-8 validation via `SIMD::UTF8.valid?(input)` (alias `SIMD.valid_utf8?`) for `Bytes` and `String` across AVX-512 with VBMI, AVX2, SSSE3 (`SSE41` tier), NEON and Scalar. Explicit `SSE2` uses Scalar.
 - **`SIMD::Base64` (`require "SIMD/Base64"`):** Strict RFC 4648 standard and URL-safe `encode`, `encode_urlsafe`, `decode`, `decode_urlsafe`, `encode_to_string`, `decode_to_bytes`, `encoded_size`, and `max_decoded_size` across AVX-512VBMI, AVX2, SSSE3, NEON, and Scalar.
 - **`SIMD::JSON` (`require "SIMD/JSON"`):** Stage-1 structural indexer processing 64-byte blocks (`SIMD::JSON.index_structural`, `SIMD::JSON.index_structural_copy`) producing sorted `UInt32` byte offsets of structural tokens, string openings, and primitive starts, with upfront UTF-8 validation (`validate_utf8: true` by default) and `SIMD::JSON::Error` on unclosed strings or unescaped control characters.
 

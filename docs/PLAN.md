@@ -34,6 +34,28 @@ The contract of `last_mismatch`, which any new kernel must keep:
 
 The [archived notes](history/MISMATCH-BOUNDS.md) explain which loads cross a page.
 
+## UTF-8 validation
+
+**A byte is judged by itself and the 3 bytes before it.** Vectors can therefore overlap
+in any order and still give the right answer. The kernels end with a vector that ends
+with the input, and load the bytes before a vector from memory. Only the SSSE3 kernel still
+copies the last bytes to the stack, which costs more than the check itself on short inputs.
+
+**Text decides the speed, so time several kinds.** Random text with an accent in 2% of
+the words is the hardest: a branch on "is this block ASCII" is then often mispredicted.
+CPUs learn a text that repeats, so give every sample its own.
+
+- The NEON kernel for long inputs finds the first vector that is not ASCII and checks
+  that one, without a branch. Only two or more in 64 bytes make it check all 64.
+- From 80 to 130 bytes NEON checks every byte, because a mispredicted branch costs more.
+- The AVX-512 kernel aligns its loads from 272 bytes. A load that crosses a cache line
+  made ASCII text take up to twice as long on Intel.
+
+**Each kernel has a smallest input.** The last block overlaps the one before it and reads
+up to 16 bytes before its own start, so a shorter input would be read before its
+beginning. The comments in the kernels give the limits. The spec places inputs of every
+length next to a guard page, and that is how two wrong limits were found.
+
 ## AVX2 addition
 
 **Keep the handwritten `UInt8` and `Float32` kernels.** Replacing either body with a

@@ -518,19 +518,18 @@ private def compile_family_rows : Array(Test::Tier::Explicit::Operation)
   [oracle_dot_row, oracle_count_row, oracle_mixed_dot_row] + oracle_policy_rows
 end
 
-# UTF-8 validation (src/SIMD/UTF-8.cr header, docs/API.md): Auto runs
-# AVX-512BW from 64 bytes, AVX2 from 32, SSSE3 from 16 and NEON from 16, else
-# Scalar. Each kernel returns a Bool, so its event has no `done` (D8); each
-# runs `len // w` full blocks and then its zero-padded tail block, so at the
-# long length every kernel runs at least two full blocks.
+# UTF-8 validation (src/SIMD/UTF-8.cr header, docs/API.md): the AVX-512,
+# AVX2 and NEON kernels run at every length, 0 included. Auto runs SSSE3 from
+# 16 bytes, else Scalar. Each kernel returns a Bool, so its event has no `done`
+# (D8).
 private UTF8_ORACLE_INPUT = Bytes.new(512) { |i| (i % 95 + 0x20).to_u8 }
 
 private def utf8_row : Test::Tier::Explicit::Operation
   Test::Tier::Explicit::Operation.new("UTF8.valid?", [
-    Test::Tier::Explicit::Rung.new("avx512", 4, -> { SIMD::CPU.avx512? }, 64, auto_min: 64),
-    Test::Tier::Explicit::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 32, auto_min: 32),
+    Test::Tier::Explicit::Rung.new("avx512", 4, -> { SIMD::CPU.avx512_vbmi? }, 64),
+    Test::Tier::Explicit::Rung.new("avx2", 3, -> { SIMD::CPU.features.avx2? }, 32),
     Test::Tier::Explicit::Rung.new("ssse3", 2, -> { SIMD::CPU.ssse3? }, 16, auto_min: 16),
-    Test::Tier::Explicit::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 16, auto_min: 16),
+    Test::Tier::Explicit::Rung.new("neon", 1, -> { SIMD::CPU.features.neon? }, 16),
   ], ->(n : Int32, backend : SIMD::Backend) {
     SIMD::UTF8.valid?(UTF8_ORACLE_INPUT[0, n], backend: backend)
     nil

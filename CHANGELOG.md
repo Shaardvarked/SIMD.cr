@@ -93,6 +93,12 @@ Homebrew's. x86-64 has no such floor.
   at the lengths tested, on its fast and its slower cores. The exceptions are
   comparisons of one fixed length under 16 bytes, which take up to 0.5 ns
   longer, and text with many matches, where a match takes up to 10% longer.
+- `UTF8.valid?` has new AVX-512, AVX2 and NEON kernels, which also check inputs
+  under 16 bytes. They take 0.2 to 0.9 times as long as before at most lengths.
+  The exceptions are 4 bytes of Chinese or Japanese text, which take up to 1.6 ns
+  longer, and 64 to 256 bytes with an accent here and there on Neoverse, up to
+  2.5 ns longer. The AVX-512 kernel needs VBMI. CPUs that have AVX-512 without it
+  run the AVX2 kernel.
 - `find_byte`, `find_any2` and `find_any_of` with a prepared set always put their
   usual search into the caller. That is faster for short inputs and makes each
   call larger in the program, by 80 to 260 instructions on x86-64.
