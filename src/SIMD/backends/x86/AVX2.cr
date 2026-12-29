@@ -74,13 +74,19 @@ module SIMD::X86::AVX2
     # Inputs up to 128 bytes come first and longer ones jump to label 50. Those from
     # 512 bytes go on to label 51, so that the others start the loop with one jump.
     #
-    # From 512 bytes it tests four blocks one by one, then steps to a 32-byte boundary,
-    # so that no load of the loop crosses a cache line. At an odd address half of them
-    # would, and each counts as two loads. In the loop `offset` holds the address, as a
-    # load with an index cannot stay part of the comparison on Intel CPUs.
+    # From 512 bytes it tests the first two blocks together. From 768 it then steps to a
+    # 32-byte boundary, so that no load of the loop crosses a cache line. At an odd address
+    # half of them would, and each counts as two loads. In the loop `offset` holds the
+    # address, as a load with an index cannot stay part of the comparison on Intel CPUs.
     #
-    # The four blocks, and the `cmov`s in place of a branch at label 7, save wrongly
-    # guessed branches in text that is new to the CPU. Zen 3 takes 13% less time there.
+    # The two blocks, and the `cmov`s in place of a branch at label 7, save wrongly guessed
+    # branches in text that is new to the CPU. Testing four blocks one by one took 7 to 16%
+    # less time where matches lie 1 to 16 bytes apart, but 18 to 30% more up to 32, 64 or
+    # 100 bytes apart, where the CPU has to guess which block has the match.
+    #
+    # The padding before label 50 is never run. It puts the loop, 20 or 21 bytes on, at the
+    # start of a 64-byte line of code. At other places the search took up to 28% longer on
+    # Zen 3 and 13% on Zen 4.
     base = input.to_unsafe
     n = input.size.to_u64
     offset = 0_u64
@@ -119,6 +125,8 @@ module SIMD::X86::AVX2
          jz 69f
          addq $$64, $0
          jmp 9f
+         .p2align 6
+         .skip 43, 0xcc
        50:
          cmpq $$512, $4
          jae 51f
@@ -157,25 +165,16 @@ module SIMD::X86::AVX2
          jmp 9f
        51:
          vpcmpeqb ($3), %ymm1, %ymm8
+         vpcmpeqb 32($3), %ymm1, %ymm9
          vpmovmskb %ymm8, ${1:k}
-         testl ${1:k}, ${1:k}
+         vpmovmskb %ymm9, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
          jnz 9f
-         addq $$32, $0
-         vpcmpeqb 32($3), %ymm1, %ymm8
-         vpmovmskb %ymm8, ${1:k}
-         testl ${1:k}, ${1:k}
-         jnz 9f
-         addq $$32, $0
-         vpcmpeqb 64($3), %ymm1, %ymm8
-         vpmovmskb %ymm8, ${1:k}
-         testl ${1:k}, ${1:k}
-         jnz 9f
-         addq $$32, $0
-         vpcmpeqb 96($3), %ymm1, %ymm8
-         vpmovmskb %ymm8, ${1:k}
-         testl ${1:k}, ${1:k}
-         jnz 9f
-         leaq 96($3), $0
+         addq $$64, $0
+         cmpq $$768, $4
+         jb 5b
+         leaq 32($3), $0
          orq $$31, $0
          subq $3, $0
          incq $0

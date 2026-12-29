@@ -10,14 +10,14 @@ require "./support/mismatch-guards"
 # each multiple of 64 up to 576 cross those. The bytes around each slice
 # match too, so a read past either end would answer.
 describe "SIMD byte scans" do
-  # From 512 bytes some loops start at a 32- or 64-byte boundary, after one
-  # block at the input's own address.
+  # From 512, 768, 1,024 or 2,048 bytes some loops start at a 16-, 32- or 64-byte boundary, after
+  # one or two blocks at the input's own address.
   it "find a match from every address" do
     sets = [Bytes[0x22], Bytes[0x22, 0x5c], "\"\\\n".to_slice, "{}[]:,".to_slice].map { |bytes| SIMD::Byte::Set.new(bytes) }
-    storage = Bytes.new(1400, 0x67_u8)
+    storage = Bytes.new(2300, 0x67_u8)
     ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
       64.times do |start|
-        {511, 512, 513, 575, 576, 577, 640, 703, 768, 832, 1024, 1100}.each do |size|
+        {511, 512, 513, 575, 576, 577, 640, 703, 767, 768, 832, 1024, 1100, 2047, 2048, 2100}.each do |size|
           input = storage[64 + start, size]
           {0, 31, 32, 33, 63, 64, 65, 255, 256, 287, 319, 320, size - 65, size - 33, size - 1, size}.each do |position|
             storage.fill(0x22_u8)
@@ -27,11 +27,16 @@ describe "SIMD byte scans" do
             input[position + 1] = 0x5c_u8 if position + 1 < size
             expected = position < size ? position : nil
             got = [SIMD.find_byte(input, 0x22_u8, backend: backend), SIMD.find_any2(input, 0x5c_u8, 0x22_u8, backend: backend)] +
-                  sets.first(3).map { |set| SIMD.find_any_of(input, set, backend: backend) }
+                  sets.first(3).map { |set| SIMD.find_any_of(input, set, backend: backend) } +
+                  [SIMD.find_any3(input, 0x5c_u8, 0x0a_u8, 0x22_u8, backend: backend), SIMD.find_any_of(input, "}\\{\"".to_slice, backend: backend),
+                   SIMD.find_byte_range(input, 0x21_u8, 0x23_u8, backend: backend)]
             fail "start=#{start} size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got.all?(expected)
             input[position] = 0x3a_u8 if position < size
             got = SIMD.find_any_of(input, sets[3], backend: backend)
             fail "set of 6 start=#{start} size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == expected
+            input[position] = 0x20_u8 if position < size
+            got = SIMD.find_byte_class(input, SIMD::Byte::Class::ASCIIWhitespace, backend: backend)
+            fail "class start=#{start} size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == expected
           end
         end
       end
@@ -129,9 +134,31 @@ describe "SIMD byte scans" do
     end
   end
 
+  # Past the length limits of its tables `Auto` hands each member of a small set to another search.
+  it "find every member of a set of 1 to 5 around the limits of its searches" do
+    storage = Bytes.new(2200)
+    (1..5).each do |count|
+      members = Bytes.new(count) { |i| "\"\\\n{,".to_slice[i] }
+      set = SIMD::Byte::Set.new(members)
+      {127, 128, 129, 256, 257, 512, 513, 600, 2100}.each do |size|
+        input = storage[32, size]
+        members.each_with_index do |member, k|
+          storage.fill(member)
+          input.fill(0x67_u8)
+          SIMD.find_any_of(input, set).should be_nil
+          {size - 1, size // 2, 33, 0}.each do |position|
+            input[position] = member
+            got = {SIMD.find_any_of(input, set), SIMD.find_any_of(input, members)}
+            fail "member #{k} of #{count}, size=#{size} position=#{position}: got #{got}" unless got == {position, position}
+          end
+        end
+      end
+    end
+  end
+
   # Over 256 bytes `Auto` compares with both members of a set of two if the CPU has AVX-512, as
-  # `find_any2` does. These lengths leave every number of bytes after the loop, which follows
-  # four single blocks from 512 bytes, and the start moves in its line.
+  # `find_any2` does. These lengths leave every number of bytes after the loop, which from
+  # 512 bytes follows blocks tested before it, and the start moves in its line.
   it "find two bytes at every position of 257 to 600 and 1025 to 1345 bytes, alone and before others" do
     members = Bytes[0x22, 0x5c]
     set = SIMD::Byte::Set.new(members)

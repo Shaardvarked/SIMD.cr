@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- CI passed on `f1d4735`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
+- CI passed on `1276771`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
   [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
   Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
@@ -21,8 +21,8 @@
 ## Next
 
 1. Move the other byte searches to the same standard as `first_mismatch`, but only where a
-   consumer has a faster version of its own. `find_any3`, the raw-needle `find_any_of`, `find_byte_range`, `find_byte_class`
-   and `first_mismatch` still return an `Int32?` from their kernels.
+   consumer has a faster version of its own. Outside AVX2, `find_any3`, the raw-needle `find_any_of`, `find_byte_range` and
+   `find_byte_class` still return an `Int32?` from their kernels, and so does `first_mismatch` everywhere.
 2. Catch up with [simdutf](https://github.com/simdutf/simdutf) 9.6.0. Timed for the first time on 28 December 2026, on 18 servers and an
    Apple M5 Pro:
    - `UTF8.valid?` was behind on ASCII text from 256 bytes and on most other text. With the new kernels it takes 0.3 to 1 times as long
@@ -32,9 +32,11 @@
      3 bytes on Zen 3 (up to 1.24 times), 49 and 100 bytes on Neoverse when the length repeats (1.15 to 1.6), and decoding 16 KiB on
      Zen 5 (1.16). [How they work](PLAN.md#base64)
 3. Close what is left against Rust's [`memchr`](https://github.com/BurntSushi/memchr) 2.8.4, timed on the same machines. Up to 256 bytes `find_byte`
-   takes 0.2 to 0.9 times as long, except for a single byte on Neoverse, and `count_byte` 0.2 to 0.6 times from 16 bytes on. Behind it: `count_byte` when an
-   input of 1 to 3 bytes repeats (up to 1.5 times, about 1 ns), `find_byte` from 512 bytes on Neoverse N2 (1.12 to 1.28), and
-   prepared sets of three from 512 bytes on Zen 3 (1.10 to 1.23).
+   takes 0.2 to 0.9 times as long, except for a single byte on Neoverse, and `count_byte` 0.2 to 0.6 times from 16 bytes on. `find_byte` on
+   Neoverse N2 and sets of three on x86-64 have caught up from 512 bytes since [their steps changed](WHY-IT-MATCHES-C.md#steps-without-avx-512).
+   Behind it: `count_byte` when an input of 1 to 3 bytes repeats (up to 1.5 times, about 1 ns), and without AVX-512 `find_any3` and sets of
+   three when matches lie 1 to 16 bytes apart (1.13 to 1.34).
+4. White space without AVX-512 would take another 10 to 20% less time if `find_byte_class` tested single blocks first.
 
 ## Waiting on the owner
 

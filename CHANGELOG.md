@@ -166,6 +166,13 @@ Homebrew's. x86-64 has no such floor.
   CPU has not seen the text before. Without AVX-512, 5 to 64 bytes take 4 to 52% less. An input of 1 or
   3 bytes whose length never changes can take up to 31% longer, at most 1 ns. On Zen 4 text that is searched again and
   again takes 9% longer. A trace under `Auto` now says `avx512`, or `sse2` under 16 bytes without it.
+- On x86-64 without AVX-512, `find_byte`, `find_any2`, `find_any3`, `find_any_of`, `find_byte_range` and `find_byte_class` search inputs
+  from 512 bytes in new steps. In source code, JSON, Markdown and JavaScript that the CPU has not seen before, finding line ends
+  takes 8 to 15% less time, quotes 3 to 8% less and a set of three 9 to 31% less. Commas take 1% less to 3% more. `find_any2` and ranges
+  take 9 to 25% less at 64 KiB, except on Zen 5. **The cost:** `find_byte` takes 4 to 12% longer in a text of 8 KiB that is searched again and
+  again, and the other searches up to 11% longer on 600 to 1,024 bytes without a match, 16% for ranges on Ice Lake.
+- On Linux on Arm, `find_byte` reads from 16-byte boundaries from 1 KiB. On Neoverse N2 it takes 14 to 21% less time once the data
+  no longer fits the first cache.
 - On Arm CPUs with SVE2, searches with such a set use NEON up to 127 bytes, with
   24 to 85% fewer instructions from 8 to 64 bytes. On Neoverse N2 a set of six
   takes 3 ns at 16 bytes, down from 10.

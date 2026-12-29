@@ -201,7 +201,17 @@ module SIMD::ARM::NEON
   # The padding before label 5 is never run. It puts label 6, five instructions
   # on, at a multiple of 8 bytes. At other addresses, which is half of all
   # builds, Apple's fast cores took 41 cycles for 1 KiB in `find_byte`, not 37.
-  # Windows goes without, as LLVM must know a function's length there.
+  # On Linux label 6, there seven instructions on, is 24 bytes past a multiple of 32.
+  # At a multiple of 32 `find_any2` and sets took 10% longer on Neoverse V3.
+  # Windows goes without, as LLVM must know a function's length there. Each `nop` has
+  # a line of its own, because LLVM counts lines to estimate a function's length.
+  #
+  # On Linux `find_byte` tests one vector of an input from 1 KiB, then starts the loop at
+  # a multiple of 16 bytes (label 12), so that no load crosses a cache line. That takes 14
+  # to 21% less time on Neoverse N2 where the data is not in the L1 cache, and up to 0.1 ns
+  # more under 128 bytes. The bytes of a `String` start 12 past such a multiple. Neoverse
+  # V3 gains nothing, and an M5 Pro took up to 38% longer. The other searches gained
+  # nothing on either Neoverse.
   #
   # The layout follows from counting instructions: Apple's slower cores run
   # these loops at about six per cycle whatever they are, so a search of 16 to
@@ -232,7 +242,9 @@ module SIMD::ARM::NEON
          b.hs 4f
          mov $0, $6
          b 1b
-         {% unless flag?(:win32) %} .p2align 3
+         {% if !near && flag?(:linux) %} .p2align 5
+         {{("nop\n" * 7).id}}
+         {% elsif !flag?(:win32) %} .p2align 3
          nop {% end %}
          5:
          mov $2, $5
@@ -269,7 +281,12 @@ module SIMD::ARM::NEON
            10:
            sub $0, $2, $5
            b 2f
-           {% unless flag?(:win32) %} .p2align 3 {% end %}
+           {% if flag?(:linux) %} .p2align 5
+           {{("nop\n" * 6).id}}
+           {% elsif !flag?(:win32) %} .p2align 3 {% end %}
+         {% elsif flag?(:linux) %}
+           cmp $6, #1008
+           b.ge 12f
          {% end %}
          6:
          ldp q16, q17, [$2]
@@ -299,6 +316,19 @@ module SIMD::ARM::NEON
          cmp $0, $6
          csel $0, $6, $0, hi
          b 1b
+         {% if !near && flag?(:linux) %}
+           12:
+           ldr q16, [$5]
+           {{c16.id}}
+           shrn v16.8b, v16.8h, #4
+           fmov $1, d16
+           mov $0, #0
+           cbnz $1, 2f
+           add $2, $5, #16
+           and $2, $2, #0xfffffffffffffff0
+           mov $3, $2
+           b 6b
+         {% end %}
          9:
          shrn v16.8b, v16.8h, #4
          shrn v17.8b, v17.8h, #4

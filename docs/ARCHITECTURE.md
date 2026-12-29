@@ -240,6 +240,13 @@ some cores.
 Leave out `.p2align` on Windows, with `{% unless flag?(:win32) %}`. LLVM has to know a function's length there and stops
 with "Failed to evaluate function length in SEH unwind info". Windows on x64 has no such limit.
 
+LLVM counts every line of an AArch64 `asm` as 4 bytes. `.p2align 6` or `.fill` makes the function longer than that, and in a large
+program the assembler then stops with "fixup value out of range", because a short branch cannot reach its target. Use `.p2align 5` at most and
+write each `nop` on a line of its own.
+
+Where a loop starts matters on Neoverse V3, which takes 10 to 12% longer for a two-byte search that starts at a multiple of 32. The loop of
+`first_match` starts 24 bytes after one on Linux. macOS keeps it where it falls, because aligning it cost an Apple M5 Pro up to 38%.
+
 A search for the first match uses the `first_match` macro in `src/SIMD/backends/ARM/NEON.cr`, which needs only the
 instructions that classify a byte. Return its position through `found`, or LLVM adds about ten instructions to every
 search that finds nothing.
@@ -247,6 +254,10 @@ search that finds nothing.
 **x86-64.** Load with `movdqu` or `vmovdqu`. End an AVX block with `vzeroupper` and clobber all of `ymm0` to `ymm15`, or
 `zmm0` to `zmm15` in AVX-512 code, because `vzeroupper` changes them all. Kernels that return through
 `SIMD::X86.finish_win64_avx` need that call for Windows unwinding, so keep it.
+
+The AVX2 searches for several bytes, ranges and classes share the macro `return_first_match` in `AVX2/byte-search.cr`. A search gives it the
+instructions that classify a vector. The macro also puts the loop at the start of a 64-byte line, which was the best single place on the five
+kinds of CPU timed. If you change an instruction before the loop, check the place again.
 
 **AVX in a caller.** LLVM accepts AVX instructions in the `asm` of a method without `@[TargetFeature]`, so a very short
 search can sit in its caller (`return_position_to_64` in `src/SIMD/backends/x86/AVX2.cr`, `return_member_position_to_32` in
