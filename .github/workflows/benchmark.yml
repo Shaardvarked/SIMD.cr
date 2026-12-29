@@ -39,10 +39,10 @@ jobs:
           - {os: ubuntu-latest, sample: 12}
           - {os: ubuntu-latest, sample: 13}
           - {os: ubuntu-latest, sample: 14}
-          - {os: ubuntu-24.04-arm, sample: 15}
-          - {os: ubuntu-24.04-arm, sample: 16}
-          - {os: ubuntu-24.04-arm, sample: 17}
-          - {os: ubuntu-24.04-arm, sample: 18}
+          - {os: ubuntu-latest, sample: 15}
+          - {os: ubuntu-latest, sample: 16}
+          - {os: ubuntu-latest, sample: 17}
+          - {os: ubuntu-latest, sample: 18}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -66,8 +66,14 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
-      # Rust's memchr crate and simdutf.
-      - name: Libraries
+      # The UTF-8 kernel now, new ones (AVX2, AVX-512 from 80 bytes, AVX-512 from 256 bytes), and simdutf.
+      - name: UTF-8
         run: |
-          cargo --version; c++ --version | head -1
-          tools/benchmark-versus-libraries.sh 7
+          crystal spec spec/utf-new_spec.cr
+          crystal spec --release spec/utf-new_spec.cr
+          curl -sSfL -o "$RUNNER_TEMP/s.zip" https://github.com/simdutf/simdutf/releases/download/v9.6.0/singleheader.zip
+          echo "80f15da5e637e1adf215a06771708eefed34924da2df1928b9d121d72e7b01ba  $RUNNER_TEMP/s.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/s.zip" -d "$RUNNER_TEMP/s"
+          c++ -O3 -std=c++17 -c "$RUNNER_TEMP/s/simdutf.cpp" -o "$RUNNER_TEMP/s.o"
+          LIBS="$RUNNER_TEMP/s.o" crystal build --release tools/utf8-candidates.cr -o "$RUNNER_TEMP/utf"
+          for i in 1 2 3 4 5; do "$RUNNER_TEMP/utf"; done
