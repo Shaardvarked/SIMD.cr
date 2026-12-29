@@ -1,57 +1,5 @@
 # x86-64 UTF-8 kernels in AVX-512/. They need AVX-512 VBMI for `vpermb`. A CPU without it runs the AVX2 kernels.
 module SIMD::X86::UTF8
-  {% begin %}
-    private TABLES_512 = StaticArray[
-      # Offset 0: what to subtract from the byte after a lead byte, by the low 6 bits of the lead. The result is under
-      # 0x80 when that byte may follow. The idea of this table comes from ffutf by Peter Fors (MIT license), which
-      # simdutf uses too.
-      {% for i in 0...64 %}
-        {{i < 2 || i > 52 ? 0xc0 : i == 32 ? 0xa0 : i == 45 ? 0x20 : i == 48 ? 0x90 : i == 52 ? 0x10 : 0x80}}_u8,
-      {% end %}
-      # Offset 64: the same limits for the last 3 bytes of the input, which nothing follows
-      {% for _ in 0...61 %} 0xff_u8, {% end %} 0x70_u8, 0x60_u8, 0x40_u8,
-      # Offsets 128, 132 and 136: what turns lead bytes of at least 2, 3 and 4 bytes into 0x80 and up
-      {% for byte in [0x40, 0x60, 0x70] %} {{byte}}_u8, {{byte}}_u8, {{byte}}_u8, {{byte}}_u8, {% end %}
-    ]
-  {% end %}
-
-  private SETUP_512 = "
-    vmovdqu64 (LUT), %zmm24
-    vpbroadcastd 128(LUT), %zmm25
-    vpbroadcastd 132(LUT), %zmm26
-    vpbroadcastd 136(LUT), %zmm27"
-
-  # The vector CUR, with the bytes 1, 2 and 3 places before it in 20, 22 and 23. Bit 7 of each byte of 22 says whether it
-  # is wrong: it continues a character and must not, or the other way round, or it is out of the range after its lead byte.
-  private CHECK_512 = "
-    vpsubusb %zmm25, %zmm20, %zmm21
-    vpermb %zmm24, %zmm20, %zmm20
-    vpsubusb %zmm26, %zmm22, %zmm22
-    vpsubusb %zmm27, %zmm23, %zmm23
-    vpternlogq $$0xfe, %zmm21, %zmm23, %zmm22
-    vpaddb %zmm25, CUR, %zmm23
-    vpsubb %zmm20, CUR, %zmm20
-    vpternlogq $$0x78, CUR, %zmm23, %zmm22
-    vpternlogq $$0xf8, %zmm20, %zmm21, %zmm22"
-
-  {% begin %}
-    private CHECK_512_AT = {{"
-    vmovdqu64 DSP-1(PTR), %zmm20
-    vmovdqu64 DSP-2(PTR), %zmm22
-    vmovdqu64 DSP-3(PTR), %zmm23" + CHECK_512 + "
-    vporq %zmm22, %zmm31, %zmm31"}}
-  {% end %}
-
-  # The first 64 bytes, in CUR. Zeros stand for the bytes before them.
-  {% begin %}
-    private CHECK_512_FIRST = {{"
-    vpxorq %xmm21, %xmm21, %xmm21
-    valignd $$12, %zmm21, CUR, %zmm23
-    vpalignr $$15, %zmm23, CUR, %zmm20
-    vpalignr $$14, %zmm23, CUR, %zmm22
-    vpalignr $$13, %zmm23, CUR, %zmm23" + CHECK_512}}
-  {% end %}
-
   # Registers 16 and up need no `vzeroupper`.
   @[NoInline]
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]

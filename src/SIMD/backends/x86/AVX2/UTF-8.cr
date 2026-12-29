@@ -1,75 +1,5 @@
 # x86-64 UTF-8 kernels in AVX2/, with the three lookup tables described in ../UTF-8.cr.
 module SIMD::X86::UTF8
-  {% begin %}
-    private TABLES = StaticArray[
-      # Offsets 0, 32 and 64: the three lookup tables, once for each lane
-      {% for table in [
-                        [0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x80, 0x80, 0x80, 0x80, 0x21, 0x01, 0x15, 0x49],
-                        [0xe7, 0xa3, 0x83, 0x83, 0x8b, 0xcb, 0xcb, 0xcb, 0xcb, 0xcb, 0xcb, 0xcb, 0xcb, 0xdb, 0xcb, 0xcb],
-                        [0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0xe6, 0xae, 0xba, 0xba, 0x01, 0x01, 0x01, 0x01],
-                      ] %}
-        {% for byte in table + table %} {{byte}}_u8, {% end %}
-      {% end %}
-      # Offsets 96, 128, 160 and 192: the same byte 32 times
-      {% for byte in [0x0f, 0x60, 0x70, 0x80] %}
-        {% for _ in 0...32 %} {{byte}}_u8, {% end %}
-      {% end %}
-      # Offset 224: a byte above its limit starts a character that the vector cuts off
-      {% for _ in 0...13 %} 0xff_u8, {% end %} 0xef_u8, 0xdf_u8, 0xbf_u8,
-      # Offset 240: `vpshufb` indexes that move the end of a vector to its start. From 0x80 up they give 0.
-      {% for i in 0...16 %} {{i}}_u8, {% end %}
-      {% for _ in 0...16 %} 0x80_u8, {% end %}
-    ]
-  {% end %}
-
-  # The vector IN, with the bytes 1, 2 and 3 places before it in registers 4, 5 and 6. Errors go to 7.
-  private CHECK = "
-    vpsrlw $$4, %ymm4, %ymm2
-    vpand %ymm11, %ymm4, %ymm4
-    vpand %ymm11, %ymm2, %ymm2
-    vpshufb %ymm4, %ymm9, %ymm4
-    vpshufb %ymm2, %ymm8, %ymm2
-    vpsrlw $$4, IN, %ymm3
-    vpand %ymm11, %ymm3, %ymm3
-    vpand %ymm4, %ymm2, %ymm2
-    vpshufb %ymm3, %ymm10, %ymm3
-    vpsubusb %ymm12, %ymm5, %ymm5
-    vpsubusb %ymm13, %ymm6, %ymm6
-    vpand %ymm3, %ymm2, %ymm2
-    vpor %ymm6, %ymm5, %ymm5
-    vpand %ymm14, %ymm5, %ymm5
-    vpxor %ymm5, %ymm2, %ymm2
-    vpor %ymm2, %ymm7, %ymm7"
-
-  # The same for the vector at DSP from the input pointer PTR, which has 3 bytes before it.
-  {% begin %}
-    private CHECK_AT = {{"
-    vmovdqu DSP-1(PTR), %ymm4
-    vmovdqu DSP-2(PTR), %ymm5
-    vmovdqu DSP-3(PTR), %ymm6
-    vmovdqu DSP(PTR), %ymm3" + CHECK.gsub(/IN/, "%ymm3")}}
-  {% end %}
-
-  # The first vector of the input. Zeros stand for the bytes before it.
-  {% begin %}
-    private CHECK_FIRST = {{"
-    vmovdqu (PTR), %ymm0
-    vperm2i128 $$0x08, %ymm0, %ymm0, %ymm3
-    vpalignr $$15, %ymm3, %ymm0, %ymm4
-    vpalignr $$14, %ymm3, %ymm0, %ymm5
-    vpalignr $$13, %ymm3, %ymm0, %ymm6" + CHECK.gsub(/IN/, "%ymm0")}}
-  {% end %}
-
-  private SETUP = "
-    vmovdqu (LUT), %ymm8
-    vmovdqu 32(LUT), %ymm9
-    vmovdqu 64(LUT), %ymm10
-    vmovdqu 96(LUT), %ymm11
-    vmovdqu 128(LUT), %ymm12
-    vmovdqu 160(LUT), %ymm13
-    vmovdqu 192(LUT), %ymm14
-    vpxor %xmm7, %xmm7, %xmm7"
-
   # True when 16 to 128 bytes are all ASCII.
   @[AlwaysInline]
   def self.ascii?(ptr : Pointer(UInt8), n : UInt64) : Bool
@@ -120,7 +50,7 @@ module SIMD::X86::UTF8
     n = len.to_u64!
     if len < 16
       upper = 0_u64
-      if len >= 8
+      if len > 8
         lower = word(ptr, UInt64)
         upper = word(ptr + n - 8, UInt64).unsafe_shr((16_u64 &- n) &* 8)
       elsif len >= 4
@@ -143,16 +73,16 @@ module SIMD::X86::UTF8
   def self.valid_under_16(lower : UInt64, upper : UInt64) : Bool
     ok = 0_u32
     {% begin %}
-      asm({{(SETUP.gsub(/LUT/, "$3").gsub(/ymm/, "xmm") + "
+      asm({{(SETUP_256.gsub(/LUT/, "$3").gsub(/ymm/, "xmm") + "
            vmovq $1, %xmm0
            vpinsrq $$1, $2, %xmm0, %xmm0
            vpslldq $$1, %xmm0, %xmm4
            vpslldq $$2, %xmm0, %xmm5
-           vpslldq $$3, %xmm0, %xmm6" + CHECK.gsub(/ymm/, "xmm").gsub(/IN/, "%xmm0") + "
+           vpslldq $$3, %xmm0, %xmm6" + CHECK_256.gsub(/ymm/, "xmm").gsub(/IN/, "%xmm0") + "
            xorl $0, $0
            vptest %xmm7, %xmm7
            sete ${0:b}").split("\n").map(&.strip).join("\n")}}
-              : "=&q"(ok) : "r"(lower), "r"(upper), "r"(TABLES.to_unsafe)
+              : "=&q"(ok) : "r"(lower), "r"(upper), "r"(TABLES_256.to_unsafe)
               : "xmm0", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "cc", "memory" : "volatile")
     {% end %}
     ok != 0
@@ -168,9 +98,9 @@ module SIMD::X86::UTF8
       {% check = "
            vpalignr $$15, %xmm1, %xmm0, %xmm4
            vpalignr $$14, %xmm1, %xmm0, %xmm5
-           vpalignr $$13, %xmm1, %xmm0, %xmm6" + CHECK.gsub(/ymm/, "xmm").gsub(/IN/, "%xmm0") + "
+           vpalignr $$13, %xmm1, %xmm0, %xmm6" + CHECK_256.gsub(/ymm/, "xmm").gsub(/IN/, "%xmm0") + "
            vmovdqa %xmm0, %xmm1" %}
-      asm({{(SETUP.gsub(/LUT/, "$7").gsub(/ymm/, "xmm") + "
+      asm({{(SETUP_256.gsub(/LUT/, "$7").gsub(/ymm/, "xmm") + "
            vpxor %xmm1, %xmm1, %xmm1
            1:
            vmovdqu ($1), %xmm0
@@ -188,7 +118,7 @@ module SIMD::X86::UTF8
            vptest %xmm7, %xmm7
            sete ${0:b}").split("\n").map(&.strip).join("\n")}}
               : "=&q"(ok), "=&r"(ptr), "=&r"(n)
-              : "r"(rest), "1"(ptr), "r"(ptr + n - 16), "r"(TABLES.to_unsafe + 256 - rest), "r"(TABLES.to_unsafe), "2"(n >> 4)
+              : "r"(rest), "1"(ptr), "r"(ptr + n - 16), "r"(TABLES_256.to_unsafe + 256 - rest), "r"(TABLES_256.to_unsafe), "2"(n >> 4)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "cc", "memory" : "volatile")
     {% end %}
     ok != 0
@@ -201,7 +131,7 @@ module SIMD::X86::UTF8
   def self.valid_blocks(ptr : Pointer(UInt8), n : UInt64) : Bool
     ok = 0_u32
     {% begin %}
-      {% at = CHECK_AT.gsub(/PTR/, "$1") %}
+      {% at = CHECK_256_AT.gsub(/PTR/, "$1") %}
       asm({{("
            cmpq $$128, $4
            jbe 3f
@@ -217,7 +147,7 @@ module SIMD::X86::UTF8
            vpmovmskb %ymm0, $0
            testl $0, $0
            jz 4f
-           3:" + SETUP.gsub(/LUT/, "$3") + CHECK_FIRST.gsub(/PTR/, "$1") + at.gsub(/DSP/, "32") + "
+           3:" + SETUP_256.gsub(/LUT/, "$3") + CHECK_256_FIRST.gsub(/PTR/, "$1") + at.gsub(/DSP/, "32") + "
            addq $$64, $1
            cmpq $2, $1
            jae 2f
@@ -236,7 +166,7 @@ module SIMD::X86::UTF8
            sete ${0:b}
            vzeroupper").split("\n").map(&.strip).join("\n")}}
               : "=&q"(ok), "=&r"(ptr)
-              : "r"(ptr + n - 64), "r"(TABLES.to_unsafe), "r"(n), "1"(ptr)
+              : "r"(ptr + n - 64), "r"(TABLES_256.to_unsafe), "r"(n), "1"(ptr)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     {% end %}
     SIMD::X86.finish_win64_avx
@@ -251,7 +181,7 @@ module SIMD::X86::UTF8
     ok = 0_u64
     left = 0_u64
     {% begin %}
-      {% at = CHECK_AT.gsub(/PTR/, "$1") %}
+      {% at = CHECK_256_AT.gsub(/PTR/, "$1") %}
       {% ascii = "
            vmovdqu ($1), %ymm0
            vmovdqu 64($1), %ymm1
@@ -260,7 +190,7 @@ module SIMD::X86::UTF8
            vpor %ymm1, %ymm0, %ymm0
            vpmovmskb %ymm0, ${0:k}
            testl ${0:k}, ${0:k}" %}
-      asm({{(SETUP.gsub(/LUT/, "$4") + ascii + "
+      asm({{(SETUP_256.gsub(/LUT/, "$4") + ascii + "
            jnz 3f
            subq $$-128, $1
            andq $$-32, $1
@@ -281,7 +211,7 @@ module SIMD::X86::UTF8
            leaq -128($3), $1
            movl $$128, ${2:k}
            jmp 1b
-           3:" + CHECK_FIRST.gsub(/PTR/, "$1") + at.gsub(/DSP/, "32") + "
+           3:" + CHECK_256_FIRST.gsub(/PTR/, "$1") + at.gsub(/DSP/, "32") + "
            addq $$64, $1
            andq $$-32, $1
            movq $3, $2
@@ -328,7 +258,7 @@ module SIMD::X86::UTF8
            sete ${0:b}
            vzeroupper").split("\n").map(&.strip).join("\n")}}
               : "=&q"(ok), "=&r"(ptr), "=&r"(left)
-              : "r"(ptr + n), "r"(TABLES.to_unsafe), "1"(ptr)
+              : "r"(ptr + n), "r"(TABLES_256.to_unsafe), "1"(ptr)
               : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "cc", "memory" : "volatile")
     {% end %}
     SIMD::X86.finish_win64_avx

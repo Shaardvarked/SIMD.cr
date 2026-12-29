@@ -66,7 +66,7 @@ module SIMD::ARM::NEON::UTF8
     if len < 16
       # The input, followed by zeros, in two registers.
       upper = 0_u64
-      if len >= 8
+      if len > 8
         lower = word(ptr, UInt64)
         upper = word(ptr + n - 8, UInt64).unsafe_shr((16_u64 &- n) &* 8)
       elsif len >= 4

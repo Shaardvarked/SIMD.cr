@@ -161,55 +161,54 @@ module SIMD::Base64
     dst_ptr = dst.to_unsafe
     src_ptr = src.to_unsafe
     src_len = src.size
-    s_idx, d_idx = CPU.trace? ? encode_traced(dst_ptr, src_ptr, src_len, urlsafe, backend) : encode_by_tier(dst_ptr, src_ptr, src_len, urlsafe, backend) { }
-    encode_scalar_tail(dst_ptr, src_ptr, src_len, s_idx, d_idx, urlsafe: urlsafe, padding: padding)
+    done = CPU.trace? ? encode_traced(dst_ptr, src_ptr, src_len, req, urlsafe, backend) : encode_by_tier(dst_ptr, src_ptr, src_len, req, urlsafe, backend) { }
+    encode_scalar(dst_ptr, src_ptr, src_len, urlsafe: urlsafe, padding: padding) unless done
+    req
   end
 
   # `encode_by_tier` while a dispatch sink is installed: reports the kernel
   # and the source bytes it consumed (docs/PLAN.md D8). Out of line, so the
   # untraced path stays as it was.
   @[NoInline]
-  private def self.encode_traced(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, urlsafe : Bool, backend : Backend) : Tuple(Int32, Int32)
+  private def self.encode_traced(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, size : Int32, urlsafe : Bool, backend : Backend) : Bool
     ran = "scalar"
-    result = encode_by_tier(dst, src, src_len, urlsafe, backend) { |kernel| ran = kernel }
-    CPU.trace_dispatch(urlsafe ? "Base64.encode_urlsafe" : "Base64.encode", src_len, backend, ran, result[0])
-    result
+    done = encode_by_tier(dst, src, src_len, size, urlsafe, backend) { |kernel| ran = kernel }
+    CPU.trace_dispatch(urlsafe ? "Base64.encode_urlsafe" : "Base64.encode", src_len, backend, ran, done ? src_len : 0)
+    done
   end
 
-  # Yields the vector kernel's suffix before running it. Returns source bytes
-  # consumed and bytes written in whole blocks. Scalar returns `{0, 0}` without
-  # yielding. The scalar tail encodes the rest.
-  private def self.encode_by_tier(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, urlsafe : Bool, backend : Backend, &) : Tuple(Int32, Int32)
+  # Yields the vector kernel's suffix before running it. A vector kernel encodes
+  # all of the input. Returns false without yielding when only Scalar can run.
+  private def self.encode_by_tier(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, size : Int32, urlsafe : Bool, backend : Backend, &) : Bool
     t = CPU.tier(backend)
     {% if flag?(:x86_64) %}
       if t >= 4 && CPU.avx512_vbmi?
         yield "avx512vbmi"
-        X86::Base64.encode_avx512vbmi(dst, src, src_len, urlsafe)
+        X86::Base64.encode_avx512vbmi(dst, src, src_len.to_u64!, size.to_u64!, urlsafe)
       elsif t >= 3 && CPU.supported?(Backend::AVX2)
         yield "avx2"
-        X86::Base64.encode_avx2(dst, src, src_len, urlsafe)
+        X86::Base64.encode_avx2(dst, src, src_len.to_u64!, size.to_u64!, urlsafe)
       elsif t >= 2 && CPU.ssse3?
         yield "ssse3"
-        X86::Base64.encode_ssse3(dst, src, src_len, urlsafe)
+        X86::Base64.encode_ssse3(dst, src, src_len.to_u64!, size.to_u64!, urlsafe)
       else
-        {0, 0}
+        return false
       end
+      true
     {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.supported?(Backend::NEON)
-        yield "neon"
-        ARM::NEON::Base64.encode(dst, src, src_len, urlsafe)
-      else
-        {0, 0}
-      end
+      return false unless t >= 1 && CPU.supported?(Backend::NEON)
+      yield "neon"
+      ARM::NEON::Base64.encode(dst, src, src_len.to_u64!, size.to_u64!, urlsafe)
+      true
     {% else %}
-      {0, 0}
+      false
     {% end %}
   end
 
-  private def self.encode_scalar_tail(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, s_idx : Int32, d_idx : Int32, *, urlsafe : Bool, padding : Bool) : Int32
+  private def self.encode_scalar(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, *, urlsafe : Bool, padding : Bool) : Nil
     tbl = urlsafe ? URL_ENCODE_TABLE.to_unsafe : STD_ENCODE_TABLE.to_unsafe
-    s = s_idx
-    d = d_idx
+    s = 0
+    d = 0
     while s + 3 <= src_len
       b0 = src[s].to_u32
       b1 = src[s + 1].to_u32
@@ -231,7 +230,6 @@ module SIMD::Base64
       if padding
         dst[d] = '='.ord.to_u8
         dst[d + 1] = '='.ord.to_u8
-        d += 2
       end
     elsif rem == 2
       b0 = src[s].to_u32
@@ -240,12 +238,8 @@ module SIMD::Base64
       dst[d + 1] = tbl[((b0 & 0x03_u32) << 4) | (b1 >> 4)]
       dst[d + 2] = tbl[(b1 & 0x0F_u32) << 2]
       d += 3
-      if padding
-        dst[d] = '='.ord.to_u8
-        d += 1
-      end
+      dst[d] = '='.ord.to_u8 if padding
     end
-    d
   end
 
   # Pre-parses input length and trailing '=' padding to compute:

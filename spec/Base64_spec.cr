@@ -412,7 +412,7 @@ end
 # feature mask.
 describe "SIMD::Base64 beside guard pages" do
   it "never reads or writes past either end of its buffers at any backend" do
-    lengths = (0..100).to_a + (140..150).to_a + (190..200).to_a
+    lengths = (0..420).to_a
     with_base64_guards do |p_in, p_out, at_end|
       lengths.each do |len|
         raw = Fixture.bytes(len, seed: 0x0B64_0000_u32 &+ len.to_u32)

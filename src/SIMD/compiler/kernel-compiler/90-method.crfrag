@@ -135,7 +135,7 @@
       {% end %}{% elsif ilv_roles.values.includes?(3) %}_simd_ioff3 = 0_u64{% end %}
       {% if packed %}_simd_packed_offset = 0_u64{% end %}
       {% if packed && element_kind == :u16 && isa == :avx2 && !avx512 %}_simd_packed_tmp = 0_u64{% end %}
-      if {% if half_block %}_simd_n >= 8{% else %}_simd_limit > 0{% end %}{% if tail_mode %} || _simd_tail != 0{% end %}
+      if {% if half_block %}_simd_n >= {{shape[:lanes] // 2}}{% else %}_simd_limit > 0{% end %}{% if tail_mode %} || _simd_tail != 0{% end %}
         asm({{body}} : {% for operand, i in operands.select { |o| o[:role] == :output } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
           : {% for operand, i in operands.select { |o| o[:role] == :input } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
           : {% for clobber, i in clobbers %}{{",".id if i > 0}}{{clobber}}{% end %} : "volatile")
@@ -397,8 +397,9 @@
                 # x86-64 it then stores the comparison for each element, in
                 # eight instructions in place of five. On AArch64 it does not,
                 # and the asm would keep the dispatcher out of its callers.
-                # Wider elements take few steps here, and did not gain.
-                {% if flag?(:x86_64) && element_bytes == 1 %}asm("" : "=r"(_simd_stopped) : "0"(1_u32)){% else %}_simd_stopped = 1_u32{% end %}
+                # With 4-byte elements `any_match` took up to 17% longer on
+                # 4 to 7 of them when their number changed from call to call.
+                {% if flag?(:x86_64) && element_bytes <= 2 %}asm("" : "=r"(_simd_stopped) : "0"(1_u32)){% else %}_simd_stopped = 1_u32{% end %}
                 break
               end
             {% elsif node[:op] == "first_match" %}

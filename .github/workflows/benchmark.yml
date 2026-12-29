@@ -56,15 +56,14 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
-      # The UTF-8 kernels before, now, one step below, and simdutf.
-      - name: UTF-8
+      # The Base64 encoders before, now, one step below (another loop on Arm), and simdutf.
+      - name: Base64
         run: |
-          specs="spec/UTF-8_spec.cr spec/guard-pages_spec.cr spec/explicit-tier_spec.cr spec/JSON_spec.cr"
-          crystal spec $specs
-          crystal spec --release $specs
+          crystal spec spec/Base64_spec.cr spec/guard-pages_spec.cr spec/explicit-tier_spec.cr
+          crystal spec --release spec/Base64_spec.cr
           curl -sSfL -o "$RUNNER_TEMP/s.zip" https://github.com/simdutf/simdutf/releases/download/v9.6.0/singleheader.zip
           echo "80f15da5e637e1adf215a06771708eefed34924da2df1928b9d121d72e7b01ba  $RUNNER_TEMP/s.zip" | sha256sum -c
           unzip -q "$RUNNER_TEMP/s.zip" -d "$RUNNER_TEMP/s"
           c++ -O3 -std=c++17 -c "$RUNNER_TEMP/s/simdutf.cpp" -o "$RUNNER_TEMP/s.o"
-          LIBS="$RUNNER_TEMP/s.o" crystal build --release tools/utf8-candidates.cr -o "$RUNNER_TEMP/utf"
-          for i in 1 2 3 4 5; do "$RUNNER_TEMP/utf"; done
+          LIBS="$RUNNER_TEMP/s.o" crystal build --release tools/base64-candidates.cr -o "$RUNNER_TEMP/b64"
+          for i in 1 2 3 4 5 6 7; do "$RUNNER_TEMP/b64"; done
