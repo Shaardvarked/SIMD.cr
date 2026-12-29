@@ -39,10 +39,10 @@ jobs:
           - {os: ubuntu-latest, sample: 12}
           - {os: ubuntu-latest, sample: 13}
           - {os: ubuntu-latest, sample: 14}
-          - {os: ubuntu-latest, sample: 15}
-          - {os: ubuntu-latest, sample: 16}
-          - {os: ubuntu-latest, sample: 17}
-          - {os: ubuntu-latest, sample: 18}
+          - {os: ubuntu-24.04-arm, sample: 15}
+          - {os: ubuntu-24.04-arm, sample: 16}
+          - {os: ubuntu-24.04-arm, sample: 17}
+          - {os: ubuntu-24.04-arm, sample: 18}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -66,35 +66,8 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
-      # Generated graphs that end in first_match, any_match or all_match.
-      # `wa` and `wf` shorten the plain loop of any_match and all_match for elements of up to 4 bytes, not only 1, and test 4 to 7 elements
-      # of 2 bytes in one SSE2 vector, their first and last 8 bytes: `wa` in any_match and all_match, `wf` in first_match too.
-      - name: Versions
+      # Rust's memchr crate and simdutf.
+      - name: Libraries
         run: |
-          check() { # version
-            cd "$RUNNER_TEMP/tree-$1"; export CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1"
-            specs="spec/compiler-early-exit_spec.cr spec/compiler-mask-reduction_spec.cr spec/compiler-masked-tail_spec.cr spec/compiler-AVX-512-integer_spec.cr spec/compiler-int64_spec.cr spec/compiler-matrix-coverage_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr"
-            if [ $1 != same ]; then
-              crystal spec $specs | sed "s/^/SPEC $1 /" || echo "SPEC $1 ended with a failure"
-              crystal spec --release $specs | sed "s/^/SPEC $1-release /" || echo "SPEC $1 ended with a failure"
-            fi
-            crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/$1"
-          }
-          versions="same wa wf"
-          for version in $versions; do
-            git worktree add -q --detach "$RUNNER_TEMP/tree-$version" HEAD
-            [ $version = same ] || git -C "$RUNNER_TEMP/tree-$version" apply "$PWD/variants/match-$version.patch"
-            (check $version) > "$RUNNER_TEMP/$version.txt" 2>&1 &
-          done
-          crystal build --release tools/generated-matches.cr -o "$RUNNER_TEMP/now"
-          wait
-          for version in $versions; do cat "$RUNNER_TEMP/$version.txt"; done
-          files() { ls "$RUNNER_TEMP/$1"-[0-9].txt | paste -sd,; }
-          order="now $versions"
-          for round in 1 2 3 4 5; do
-            for version in $order; do
-              "$RUNNER_TEMP/$version" > "$RUNNER_TEMP/$version-$round.txt" 2> /dev/null
-            done
-            order="${order#* } ${order%% *}"
-          done
-          python3 -I tools/compare-generated-matches.py "now=$(files now)" "same=$(files same)" "wa=$(files wa)" "wf=$(files wf)"
+          cargo --version; c++ --version | head -1
+          tools/benchmark-versus-libraries.sh 7
