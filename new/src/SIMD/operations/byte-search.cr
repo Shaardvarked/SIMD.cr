@@ -688,7 +688,11 @@ module SIMD
   private def self.route_set_position(haystack : Bytes, set : Byte::Set, backend : Backend) : Int64
     {% if flag?(:x86_64) %}
       if haystack.size > set.compare_over && backend.auto?
-        if haystack.size > CPU.direct_avx512_over
+        if set.size == 3
+          if haystack.size <= CPU.direct_avx2_max
+            return X86::AVX2.any3_position(haystack, set.uniq_ptr[0], set.uniq_ptr[1], set.uniq_ptr[2])
+          end
+        elsif haystack.size > CPU.direct_avx512_over
           return X86::AVX512.byte_position(haystack, set.uniq_ptr[0]) if set.size == 1
           return X86::AVX512.any2_position(haystack, set.uniq_ptr[0], set.uniq_ptr[1])
         elsif haystack.size <= CPU.direct_avx2_max

@@ -86,6 +86,8 @@ module SIMD::X86::AVX2
     offset = 0_u64
     bits = 0_u64
     tmp = 0_u64
+    {% begin %}
+    {% first = (env("FIRST") || "4").to_i; align = (env("ALIGN") || "512").to_i %}
     asm("vmovq $5, %xmm1
          vpbroadcastb %xmm1, %ymm1
          xorq $0, $0
@@ -156,6 +158,7 @@ module SIMD::X86::AVX2
          leaq -32($4), $0
          jmp 9f
        51:
+         {% if first == 4 %}
          vpcmpeqb ($3), %ymm1, %ymm8
          vpmovmskb %ymm8, ${1:k}
          testl ${1:k}, ${1:k}
@@ -176,6 +179,21 @@ module SIMD::X86::AVX2
          testl ${1:k}, ${1:k}
          jnz 9f
          leaq 96($3), $0
+         {% else %}
+         {% for k in 0...first %}
+           vpcmpeqb {{k * 64}}($3), %ymm1, %ymm8
+           vpcmpeqb {{k * 64 + 32}}($3), %ymm1, %ymm9
+           vpmovmskb %ymm8, ${1:k}
+           vpmovmskb %ymm9, ${2:k}
+           shlq $$32, $2
+           orq $2, $1
+           jnz 9f
+           addq $$64, $0
+         {% end %}
+         {% if align > 512 %} cmpq $${{align}}, $4
+         jb 5b {% end %}
+         leaq {{first * 64 - 32}}($3), $0
+         {% end %}
          orq $$31, $0
          subq $3, $0
          incq $0
@@ -234,6 +252,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(needle.to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "r11", "cc", "memory"
             : "volatile")
+    {% end %}
     SIMD::X86.finish_win64_avx
     return -1_i64 if LLVM.expect_i1(bits == 0_u64, false)
     (offset &+ bits.trailing_zeros_count).to_i64!

@@ -55,6 +55,7 @@ module SIMD::X86::AVX2
     {% test = flags ? "vptest %ymm12, %ymm12" : "vpmovmskb %ymm12, ${1:k}\ntestl ${1:k}, ${1:k}" %}
     {% mask = flags ? "vpcmpeqb %ymm7, @, @\nvpmovmskb @, ~\nnotl ~" : "vpmovmskb @, ~" %}
     {% first_two = mask.gsub(/@/, "%ymm8").gsub(/~/, "${1:k}") + "\n" + mask.gsub(/@/, "%ymm9").gsub(/~/, "${2:k}") + "\nshlq $$32, $2\norq $2, $1" %}
+    {% first = (env("FIRST") || "4").to_i; align = (env("ALIGN") || "512").to_i %}
     asm("{{setup.id}}
          xorl ${0:k}, ${0:k}
          movq $4, $2
@@ -150,6 +151,7 @@ module SIMD::X86::AVX2
          ja 2b
          jmp 8f
        51:
+         {% if first == 4 %}
          {% for _ in 0...4 %}
            vmovdqu ($3,$0), %ymm8
            {{c8.id}}
@@ -158,6 +160,19 @@ module SIMD::X86::AVX2
            jnz 9f
            addq $$32, $0
          {% end %}
+         {% else %}
+         {% for _ in 0...first %}
+           vmovdqu ($3,$0), %ymm8
+           vmovdqu 32($3,$0), %ymm9
+           {{c8.id}}
+           {{c9.id}}
+           {{first_two.id}}
+           jnz 9f
+           addq $$64, $0
+         {% end %}
+         {% end %}
+         {% if align > 512 %} cmpq $${{align}}, $4
+         jb 5b {% end %}
          leaq ($3,$0), $2
          andl $$31, ${2:k}
          subq $2, $0
@@ -214,7 +229,7 @@ module SIMD::X86::AVX2
   end
 
   @[TargetFeature("+avx2")]
-  private def self.any3_position(input : Bytes, first : UInt8, second : UInt8, third : UInt8) : Int64
+  def self.any3_position(input : Bytes, first : UInt8, second : UInt8, third : UInt8) : Int64
     return_first_match(input,
       "vmovq $5, %xmm1
          vpbroadcastb %xmm1, %ymm1

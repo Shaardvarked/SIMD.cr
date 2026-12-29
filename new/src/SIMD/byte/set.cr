@@ -68,6 +68,7 @@ module SIMD
       case {@size, CPU.avx512_sets?}
       when {1, true}              then @compare_over = 128
       when {1, false}, {2, false} then @compare_over = 256
+      when {3, false}             then @compare_over = 512
       when {2, true}              then @compare_two_over = 256
       end
       if Byte::Set.build_exact_nibbles(bitmap_ptr, lo_ptr, hi_ptr)
