@@ -312,91 +312,16 @@ module SIMD::ARM::NEON
   end
 
   def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32
-    ptr = input.to_unsafe
-    lo = low.to_u32
-    limit = (input.size & ~15).to_i64
-    count = 0
-    if limit > 0
-      # As `count_equal_blocks` (NEON.cr), with the range test
-      # `x - low <= high - low` (unsigned): the dispatcher rejects
-      # `low > high`, so `high - low` does not wrap.
-      total = 0_u32
-      cur = ptr
-      chunk_end = ptr
-      span = (high &- low).to_u32
-      asm("dup v1.16b, ${6:w}
-           dup v2.16b, ${7:w}
-           mov $1, $3
-           cmp $1, $4
-           b.hs 4f
-           movi v24.16b, #0
-           1:
-           mov $2, #16320
-           add $2, $2, $1
-           cmp $2, $4
-           csel $2, $4, $2, hi
-           movi v20.16b, #0
-           movi v21.16b, #0
-           movi v22.16b, #0
-           movi v23.16b, #0
-           2:
-           ldp q16, q17, [$1]
-           ldp q18, q19, [$1, #32]
-           add $1, $1, #64
-           sub v16.16b, v16.16b, v1.16b
-           sub v17.16b, v17.16b, v1.16b
-           sub v18.16b, v18.16b, v1.16b
-           sub v19.16b, v19.16b, v1.16b
-           cmhs v16.16b, v2.16b, v16.16b
-           cmhs v17.16b, v2.16b, v17.16b
-           cmhs v18.16b, v2.16b, v18.16b
-           cmhs v19.16b, v2.16b, v19.16b
-           sub v20.16b, v20.16b, v16.16b
-           sub v21.16b, v21.16b, v17.16b
-           sub v22.16b, v22.16b, v18.16b
-           sub v23.16b, v23.16b, v19.16b
-           cmp $1, $2
-           b.lo 2b
-           uaddlp v20.8h, v20.16b
-           uadalp v20.8h, v21.16b
-           uadalp v20.8h, v22.16b
-           uadalp v20.8h, v23.16b
-           uadalp v24.4s, v20.8h
-           cmp $1, $4
-           b.lo 1b
-           addv s24, v24.4s
-           fmov ${0:w}, s24
-           b 5f
-           4:
-           mov ${0:w}, wzr
-           5:
-           cmp $1, $5
-           b.hs 7f
-           movi v20.16b, #0
-           6:
-           ldr q16, [$1], #16
-           sub v16.16b, v16.16b, v1.16b
-           cmhs v16.16b, v2.16b, v16.16b
-           sub v20.16b, v20.16b, v16.16b
-           cmp $1, $5
-           b.lo 6b
-           addv b20, v20.16b
-           umov ${2:w}, v20.b[0]
-           add ${0:w}, ${0:w}, ${2:w}
-           7:"
-              : "=&r"(total), "=&r"(cur), "=&r"(chunk_end)
-              : "r"(ptr), "r"(ptr + (input.size & ~63)), "r"(ptr + limit), "r"(lo), "r"(span)
-              : "v1", "v2", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "cc", "memory"
-              : "volatile")
-      count = total.to_i32
-    end
-    i = limit.to_i32
-    while i < input.size
-      value = input.unsafe_fetch(i)
-      count += 1 if value >= low && value <= high
-      i += 1
-    end
-    count
+    return Scalar.count_byte_range_in_words(input, low, high) if input.size < WIDTH
+
+    # `x - low <= high - low`, unsigned: the dispatcher rejects `low > high`,
+    # so `high - low` does not wrap.
+    return_count(input,
+      "dup v1.16b, ${1:w}
+       dup v2.16b, ${2:w}",
+      "sub @, @, v1.16b
+       cmhs @, v2.16b, @",
+      [low.to_u32, (high &- low).to_u32], ["v1", "v2"])
   end
 
   # :nodoc: The first byte of an input under 16 bytes that is in the set whose
@@ -442,103 +367,17 @@ module SIMD::ARM::NEON
       [tables], ["v0", "v1", "v2", "v3"], position: true)
   end
 
-  private def self.count_nibble_lut(input : Bytes, tables : Pointer(UInt8), byte_class : SIMD::Byte::Class) : Int32
-    ptr = input.to_unsafe
-    limit = (input.size & ~15).to_i64
-    count = 0
-    if limit > 0
-      # As `count_equal_blocks` (NEON.cr): a byte is in the class when its
-      # low- and high-nibble lookups share a bit (`cmtst`).
-      total = 0_u32
-      cur = ptr
-      chunk_end = ptr
-      asm("ldr q1, [$6]
-           ldr q2, [$7]
-           movi v3.16b, #0x0f
-           mov $1, $3
-           cmp $1, $4
-           b.hs 4f
-           movi v24.16b, #0
-           1:
-           mov $2, #16320
-           add $2, $2, $1
-           cmp $2, $4
-           csel $2, $4, $2, hi
-           movi v20.16b, #0
-           movi v21.16b, #0
-           movi v22.16b, #0
-           movi v23.16b, #0
-           2:
-           ld1 {v16.16b, v17.16b, v18.16b, v19.16b}, [$1], #64
-           and v4.16b, v16.16b, v3.16b
-           and v5.16b, v17.16b, v3.16b
-           and v6.16b, v18.16b, v3.16b
-           and v7.16b, v19.16b, v3.16b
-           ushr v16.16b, v16.16b, #4
-           ushr v17.16b, v17.16b, #4
-           ushr v18.16b, v18.16b, #4
-           ushr v19.16b, v19.16b, #4
-           tbl v4.16b, {v1.16b}, v4.16b
-           tbl v5.16b, {v1.16b}, v5.16b
-           tbl v6.16b, {v1.16b}, v6.16b
-           tbl v7.16b, {v1.16b}, v7.16b
-           tbl v16.16b, {v2.16b}, v16.16b
-           tbl v17.16b, {v2.16b}, v17.16b
-           tbl v18.16b, {v2.16b}, v18.16b
-           tbl v19.16b, {v2.16b}, v19.16b
-           cmtst v16.16b, v4.16b, v16.16b
-           cmtst v17.16b, v5.16b, v17.16b
-           cmtst v18.16b, v6.16b, v18.16b
-           cmtst v19.16b, v7.16b, v19.16b
-           sub v20.16b, v20.16b, v16.16b
-           sub v21.16b, v21.16b, v17.16b
-           sub v22.16b, v22.16b, v18.16b
-           sub v23.16b, v23.16b, v19.16b
-           cmp $1, $2
-           b.lo 2b
-           uaddlp v20.8h, v20.16b
-           uadalp v20.8h, v21.16b
-           uadalp v20.8h, v22.16b
-           uadalp v20.8h, v23.16b
-           uadalp v24.4s, v20.8h
-           cmp $1, $4
-           b.lo 1b
-           addv s24, v24.4s
-           fmov ${0:w}, s24
-           b 5f
-           4:
-           mov ${0:w}, wzr
-           5:
-           cmp $1, $5
-           b.hs 7f
-           movi v20.16b, #0
-           6:
-           ldr q16, [$1], #16
-           and v4.16b, v16.16b, v3.16b
-           ushr v16.16b, v16.16b, #4
-           tbl v4.16b, {v1.16b}, v4.16b
-           tbl v16.16b, {v2.16b}, v16.16b
-           cmtst v16.16b, v4.16b, v16.16b
-           sub v20.16b, v20.16b, v16.16b
-           cmp $1, $5
-           b.lo 6b
-           addv b20, v20.16b
-           umov ${2:w}, v20.b[0]
-           add ${0:w}, ${0:w}, ${2:w}
-           7:"
-              : "=&r"(total), "=&r"(cur), "=&r"(chunk_end)
-              : "r"(ptr), "r"(ptr + (input.size & ~63)), "r"(ptr + limit), "r"(tables), "r"(tables + 16)
-              : "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19",
-                "v20", "v21", "v22", "v23", "v24", "cc", "memory"
-              : "volatile")
-      count = total.to_i32
-    end
-    i = limit.to_i32
-    while i < input.size
-      count += 1 if Scalar.byte_class?(input.unsafe_fetch(i), byte_class)
-      i += 1
-    end
-    count
+  # A byte is in the class when the entries for its low and its high four bits share a bit.
+  private def self.count_nibble_lut(input : Bytes, tables : Pointer(UInt8)) : Int32
+    return_count(input,
+      "ldp q1, q2, [$1]
+       movi v3.16b, #0x0f",
+      "and v0.16b, @, v3.16b
+       ushr @, @, #4
+       tbl v0.16b, {v1.16b}, v0.16b
+       tbl @, {v2.16b}, @
+       cmtst @, v0.16b, @",
+      [tables], ["v0", "v1", "v2", "v3"])
   end
 
   def self.find_byte_class(input : Bytes, byte_class : SIMD::Byte::Class) : Int32?
@@ -570,16 +409,16 @@ module SIMD::ARM::NEON
     case byte_class
     when .ascii_whitespace?
       tables = WHITESPACE_TABLES
-      count_nibble_lut(input, tables.to_unsafe, byte_class)
+      count_nibble_lut(input, tables.to_unsafe)
     when .ascii_hexadecimal_digit?
       tables = HEX_TABLES
-      count_nibble_lut(input, tables.to_unsafe, byte_class)
+      count_nibble_lut(input, tables.to_unsafe)
     when .ascii_identifier_start?
       tables = ID_START_TABLES
-      count_nibble_lut(input, tables.to_unsafe, byte_class)
+      count_nibble_lut(input, tables.to_unsafe)
     when .ascii_identifier_continue?
       tables = ID_CONT_TABLES
-      count_nibble_lut(input, tables.to_unsafe, byte_class)
+      count_nibble_lut(input, tables.to_unsafe)
     else
       Scalar.count_byte_class(input, byte_class)
     end

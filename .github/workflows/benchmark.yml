@@ -25,24 +25,12 @@ jobs:
       matrix:
         # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
         include:
-          - {os: ubuntu-latest, sample: 1}
-          - {os: ubuntu-latest, sample: 2}
-          - {os: ubuntu-latest, sample: 3}
-          - {os: ubuntu-latest, sample: 4}
-          - {os: ubuntu-latest, sample: 5}
-          - {os: ubuntu-latest, sample: 6}
-          - {os: ubuntu-latest, sample: 7}
-          - {os: ubuntu-latest, sample: 8}
-          - {os: ubuntu-latest, sample: 9}
-          - {os: ubuntu-latest, sample: 10}
-          - {os: ubuntu-latest, sample: 11}
-          - {os: ubuntu-latest, sample: 12}
-          - {os: ubuntu-latest, sample: 13}
-          - {os: ubuntu-latest, sample: 14}
           - {os: ubuntu-24.04-arm, sample: 1}
           - {os: ubuntu-24.04-arm, sample: 2}
           - {os: ubuntu-24.04-arm, sample: 3}
           - {os: ubuntu-24.04-arm, sample: 4}
+          - {os: ubuntu-24.04-arm, sample: 5}
+          - {os: ubuntu-24.04-arm, sample: 6}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -66,13 +54,10 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
-      # The counters before (the library in old/), now, and in the memchr crate.
-      - name: Counts
+      # The long NEON searches as they are, with aligned steps in find_byte, and with aligned steps in all.
+      - name: Aligned searches
         run: |
-          crystal spec spec/byte-scan-positions_spec.cr spec/byte_spec.cr spec/byte-class_spec.cr spec/byte-range_spec.cr spec/guard-pages_spec.cr spec/explicit-tier_spec.cr spec/POPCNT-count_spec.cr
-          crystal spec --release spec/byte-scan-positions_spec.cr
           CARGO_TARGET_DIR="$RUNNER_TEMP/rust" cargo build --quiet --release --locked --manifest-path tools/versus-libraries/Cargo.toml
           export LIBS="$RUNNER_TEMP/rust/release/libmemchr_c.a"
-          crystal build --release tools/count-bench.cr -o "$RUNNER_TEMP/new"
-          (cd old && crystal build --release tools/count-bench.cr -o "$RUNNER_TEMP/old")
-          for i in 1 2 3 4 5 6 7; do "$RUNNER_TEMP/new" | sed 's/^CNT/NEW/'; "$RUNNER_TEMP/old" | sed 's/^CNT/OLD/'; done
+          for v in old aligned both; do (cd $v && crystal build --release tools/find-bench.cr -o "$RUNNER_TEMP/$v"); done
+          for i in 1 2 3 4 5 6 7; do for v in old aligned both; do "$RUNNER_TEMP/$v" | sed "s/^CNT/$v/"; done; done

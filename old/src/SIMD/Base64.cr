@@ -205,6 +205,7 @@ module SIMD::Base64
     {% end %}
   end
 
+  @[NoInline]
   private def self.encode_scalar(dst : Pointer(UInt8), src : Pointer(UInt8), src_len : Int32, *, urlsafe : Bool, padding : Bool) : Nil
     tbl = urlsafe ? URL_ENCODE_TABLE.to_unsafe : STD_ENCODE_TABLE.to_unsafe
     s = 0

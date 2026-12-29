@@ -701,7 +701,7 @@ module SIMD::X86::SSE2
 
   @[AlwaysInline]
   def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32
-    return Scalar.count_byte_range(input, low, high) if input.size < WIDTH
+    return Scalar.count_byte_range_in_words(input, low, high) if input.size < WIDTH
 
     base = input.to_unsafe
     last = (input.size - WIDTH).to_u64

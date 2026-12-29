@@ -2,15 +2,22 @@
 # Split from src/SIMD/backends/x86/Base64.cr by tools/x86-backend-layout.cr.
 # See "Backend Directory Layout" in docs/ARCHITECTURE.md.
 module SIMD::X86::Base64
-  # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding.
-  @[NoInline]
-  @[TargetFeature("+ssse3")]
+  # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding. The choice by length is
+  # part of the caller, so each input costs one call.
+  @[AlwaysInline]
   def self.encode_ssse3(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Nil
     tables = urlsafe ? URL_ENCODE.to_unsafe : STD_ENCODE.to_unsafe
     return encode_under_12(dst, src, n, size, tables) if n < 12
-    full = (n &+ 2).unsafe_div(3_u64) &* 4
+    full = (n.to_u32! &+ 2).unsafe_div(3_u32).to_u64! &* 4
+    return encode_to_24(dst, src, n, size, full, tables) if n <= 24
+    encode_long(dst, src, n, size, full, tables)
+  end
+
+  # The first 12 bytes and the last 12.
+  @[NoInline]
+  @[TargetFeature("+ssse3")]
+  private def self.encode_to_24(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, tables : Pointer(UInt8)) : Nil
     lack = full.unsafe_shr(2) &* 3 &- n
-    return encode_long(dst, src, n, size, full, lack, tables) if n > 24
     {% begin %}
       asm({{(ENCODE_SETUP.gsub(/LUT/, "$6") + "
            movq ($1), %xmm0
@@ -42,12 +49,12 @@ module SIMD::X86::Base64
            movq $0, %xmm0
            movq $1, %xmm1
            punpcklqdq %xmm1, %xmm0" + ENCODE.gsub(/IN/, "%xmm0").gsub(/IDX/, "%xmm8") + "
-           movdqu 464($5), %xmm3
+           movdqu 512($5), %xmm3
            pxor %xmm3, %xmm0
            cmpq $$8, $3
            jb 1f
            movq %xmm0, ($2)
-           movdqu 472($4, $3), %xmm3
+           movdqu 520($4, $3), %xmm3
            pshufb %xmm3, %xmm0
            movq %xmm0, -8($2, $3)
            jmp 3f
@@ -56,13 +63,13 @@ module SIMD::X86::Base64
            cmpq $$4, $3
            jb 2f
            movl %eax, ($2)
-           movdqu 476($4, $3), %xmm3
+           movdqu 524($4, $3), %xmm3
            pshufb %xmm3, %xmm0
            movd %xmm0, -4($2, $3)
            jmp 3f
            2:
            movw %ax, ($2)
-           movdqu 478($4, $3), %xmm3
+           movdqu 526($4, $3), %xmm3
            pshufb %xmm3, %xmm0
            movd %xmm0, %eax
            movw %ax, -2($2, $3)
@@ -72,20 +79,12 @@ module SIMD::X86::Base64
     {% end %}
   end
 
-  # Reads a word at any address.
-  private macro word(address, type)
-    begin
-      %word = uninitialized {{type}}
-      asm("mov{{type.resolve == UInt32 ? "l".id : "q".id}} ($1), $0" : "=r"(%word) : "r"({{address}}) : "memory" : "volatile")
-      %word
-    end
-  end
-
   # 48 bytes at a time while more are left. Then the last 48, or the first 24 and the last 24 when there are fewer, which
   # overlap. `n` is at least 25.
   @[NoInline]
   @[TargetFeature("+ssse3")]
-  private def self.encode_long(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, lack : UInt64, tables : Pointer(UInt8)) : Nil
+  private def self.encode_long(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, tables : Pointer(UInt8)) : Nil
+    lack = full.unsafe_shr(2) &* 3 &- n
     at = 0_u64
     rest = 0_u64
     to = 0_u64
@@ -129,14 +128,21 @@ module SIMD::X86::Base64
   end
 
   # Decodes all `n` characters, at least 2 and without padding, into `size` bytes. False when one is not in the alphabet or
-  # the last has bits that no byte takes. What it has written then has no meaning.
-  @[NoInline]
-  @[TargetFeature("+ssse3")]
+  # the last has bits that no byte takes. What it has written then has no meaning. The choice by length is part of the
+  # caller, so each input costs one call.
+  @[AlwaysInline]
   def self.decode_ssse3(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Bool
     tables = urlsafe ? URL_DECODE.to_unsafe : STD_DECODE.to_unsafe
     return decode_under_16?(dst, src, n, size, tables) if n < 16
     lack = (0_u64 &- n) & 3
-    return decode_long?(dst, src, n, size, lack, tables) if n > 32
+    return decode_to_32?(dst, src, n, size, lack, tables) if n <= 32
+    decode_long?(dst, src, n, size, lack, tables)
+  end
+
+  # The first 16 characters and the last 16.
+  @[NoInline]
+  @[TargetFeature("+ssse3")]
+  private def self.decode_to_32?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, lack : UInt64, tables : Pointer(UInt8)) : Bool
     rest = 0_u64
     bad = 0_u32
     {% begin %}
@@ -152,11 +158,10 @@ module SIMD::X86::Base64
            pshufb %xmm1, %xmm0" + join + "
            movq %xmm0, -12($5)
            psrldq $$4, %xmm0
-           movq %xmm0, $0
-           pmovmskb %xmm15, $1").split("\n").map(&.strip).join("\n")}}
+           movq %xmm0, $0" + DECODE_BAD.gsub(/BAD/, "$1")).split("\n").map(&.strip).join("\n")}}
               : "=&r"(rest), "=&r"(bad)
               : "r"(dst), "r"(src), "r"(src + n), "r"(dst + size + lack), "r"(tables), "r"(lack &* 32)
-              : "xmm0", "xmm1", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
+              : "xmm0", "xmm1", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
     {% end %}
     decode_end?(dst + size, lack, rest, bad)
   end
@@ -165,15 +170,7 @@ module SIMD::X86::Base64
   @[NoInline]
   @[TargetFeature("+ssse3")]
   private def self.decode_under_16?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, tables : Pointer(UInt8)) : Bool
-    upper = 0_u64
-    if n > 8
-      lower = word(src, UInt64)
-      upper = word(src + n - 8, UInt64).unsafe_shr((16_u64 &- n) &* 8)
-    elsif n >= 4
-      lower = word(src, UInt32).to_u64! | word(src + n - 4, UInt32).to_u64!.unsafe_shl((n &- 4) &* 8)
-    else
-      lower = src[0].to_u64! | src[1].to_u64!.unsafe_shl(8) | src[n &- 1].to_u64!.unsafe_shl((n &- 1) &* 8)
-    end
+    lower, upper = short_words(src, n)
     first = 0_u64
     rest = 0_u64
     bad = 0_u32
@@ -186,35 +183,12 @@ module SIMD::X86::Base64
            por %xmm1, %xmm0" + DECODE_VALUES.gsub(/IN/, "%xmm0") + DECODE_JOIN.gsub(/IN/, "%xmm0") + "
            movq %xmm0, $0
            psrldq $$8, %xmm0
-           movq %xmm0, $1
-           pmovmskb %xmm15, $2").split("\n").map(&.strip).join("\n")}}
+           movq %xmm0, $1" + DECODE_BAD.gsub(/BAD/, "$2")).split("\n").map(&.strip).join("\n")}}
               : "=&r"(first), "=&r"(rest), "=&r"(bad)
               : "r"(lower), "r"(upper), "r"(tables), "r"(tables - n)
-              : "xmm0", "xmm1", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
+              : "xmm0", "xmm1", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
     {% end %}
-    if size >= 8
-      store(dst, first)
-      left = (size &- 8) &* 8
-      store(dst + size - 4, (first.unsafe_shr(32) | rest.unsafe_shl(32)).unsafe_shr(left).to_u32!)
-      over = rest.unsafe_shr(left)
-    else
-      if size >= 4
-        store(dst, first.to_u32!)
-        store(dst + size - 4, first.unsafe_shr((size &- 4) &* 8).to_u32!)
-      else
-        dst[0] = first.to_u8!
-        middle = size.unsafe_shr(1)
-        dst[middle] = first.unsafe_shr(middle &* 8).to_u8!
-        dst[size &- 1] = first.unsafe_shr((size &- 1) &* 8).to_u8!
-      end
-      over = first.unsafe_shr(size &* 8)
-    end
-    (over | bad) == 0
-  end
-
-  # Writes a word at any address.
-  private macro store(address, word)
-    asm("mov $1, ($0)" :: "r"({{address}}), "r"({{word}}) : "memory" : "volatile")
+    store_under_12?(dst, size, first, rest, bad)
   end
 
   # 64 characters at a time while more are left. Then the last 64, or the first 32 and the last 32 when there are fewer,
@@ -269,11 +243,10 @@ module SIMD::X86::Base64
            pshufb %xmm1, %xmm0" + DECODE_JOIN.gsub(/IN/, "%xmm0") + "
            movq %xmm0, -12($7)
            psrldq $$4, %xmm0
-           movq %xmm0, $3
-           pmovmskb %xmm15, $4").split("\n").map(&.strip).join("\n")}}
+           movq %xmm0, $3" + DECODE_BAD.gsub(/BAD/, "$4")).split("\n").map(&.strip).join("\n")}}
               : "=&r"(at), "=&r"(left), "=&r"(to), "=&r"(rest), "=&r"(bad)
               : "r"(dst), "r"(src + n + lack), "r"(dst + size + lack), "r"(tables), "r"(src), "r"(src + n - 16), "r"(lack &* 32), "0"(src), "1"(n), "2"(dst)
-              : "xmm0", "xmm1", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
+              : "xmm0", "xmm1", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
     {% end %}
     decode_end?(dst + size, lack, rest, bad)
   end

@@ -131,7 +131,7 @@ module SIMD::X86::SSE2
 
   @[AlwaysInline]
   def self.count_byte(input : Bytes, needle : UInt8) : Int32
-    return Scalar.count_byte(input, needle) if input.size < WIDTH
+    return Scalar.count_byte_in_words(input, needle) if input.size < WIDTH
 
     base = input.to_unsafe
     last = (input.size - WIDTH).to_u64

@@ -293,6 +293,7 @@ module SIMD
 
   def self.count_byte(input : Bytes, needle : UInt8, *, backend : Backend = Backend::Auto) : Int32
     trace_resolve_wide("SIMD.count_byte", input.size, backend, 16, AVX512_SCAN_MIN) if CPU.trace?
+    return Scalar.count_byte_in_words(input, needle) if backend.auto? && input.size.to_u32! < 16
     selected = CPU.resolve_wide(backend, input.size, 16, AVX512_SCAN_MIN)
     case selected
     when .scalar? then Scalar.count_byte(input, needle)
