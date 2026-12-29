@@ -56,7 +56,7 @@ module SIMD::X86::Base64
     {% begin %}
       asm({{("vmovq $0, %xmm0
            vpinsrq $$1, $1, %xmm0, %xmm0
-           vpshufb ($4), %xmm0, %xmm0" + ENCODE_ONCE_256.gsub(/LUT/, "$4").gsub(/IN/, "%ymm0").gsub(/ymm/, "xmm") + "
+           vpshufb ($4), %xmm0, %xmm0" + ENCODE_ONCE_256.gsub(/LUT/, "$4").gsub(/IN/, "%xmm0").gsub(/ymm/, "xmm") + "
            vpxor 512($5), %xmm0, %xmm0
            cmpq $$8, $3
            jb 1f

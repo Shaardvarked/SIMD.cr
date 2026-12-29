@@ -339,4 +339,51 @@ describe "SIMD byte scans" do
       end
     end
   end
+
+  # Bytes next to both limits of the range, with and without the highest bit.
+  it "counts ranges with any limits" do
+    random = Random::PCG32.new(11_u64)
+    limits = [0, 1, 0x2f, 0x7e, 0x7f, 0x80, 0x81, 0xc0, 0xfe, 0xff].map(&.to_u8)
+    limits.each do |low|
+      limits.each do |high|
+        next if low > high
+        bytes = [low, low &- 1, low &+ 1, high, high &- 1, high &+ 1, low ^ 0x80, high ^ 0x80, 0_u8, 0xff_u8]
+        input = Bytes.new(80) { bytes.sample(random) }
+        ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+          (0..80).each do |size|
+            got = SIMD.count_byte_range(input[0, size], low, high, backend: backend)
+            expected = SIMD::Scalar.count_byte_range(input[0, size], low, high)
+            fail "size=#{size} range=#{low}..#{high} backend=#{backend}: got #{got}, expected #{expected}" unless got == expected
+          end
+        end
+      end
+    end
+  end
+
+  # The three counters beside inaccessible pages. When every byte matches, a byte lane counts to its limit (NEON adds
+  # the lanes up after 254 steps of 64 bytes), so the last lengths go past that.
+  it "counts bytes, ranges and classes at every length without reading outside the input" do
+    random = Random::PCG32.new(7_u64)
+    text = Bytes.new(600) { " \t\n09aAfFzZ_\u{0}\u{7f}".to_slice.sample(random) }
+    classes = SIMD::Byte::Class.values
+    check = ->(input : Bytes, place : String) do
+      ([SIMD::Backend::Auto] + explicit_backends).each do |backend|
+        got = [SIMD.count_byte(input, 0x20_u8, backend: backend), SIMD.count_byte(input, 0_u8, backend: backend),
+               SIMD.count_byte_range(input, 0x30_u8, 0x41_u8, backend: backend)] +
+              classes.map { |byte_class| SIMD.count_byte_class(input, byte_class, backend: backend) }
+        expected = [SIMD::Scalar.count_byte(input, 0x20_u8), SIMD::Scalar.count_byte(input, 0_u8),
+                    SIMD::Scalar.count_byte_range(input, 0x30_u8, 0x41_u8)] +
+                   classes.map { |byte_class| SIMD::Scalar.count_byte_class(input, byte_class) }
+        fail "size=#{input.size} #{place} backend=#{backend}: got #{got}, expected #{expected}" unless got == expected
+      end
+    end
+    (0..600).each do |size|
+      Test::Support.with_guarded_end { |stop| (stop - size).copy_from(text.to_unsafe, size); check.call(Bytes.new(stop - size, size), "before a page") }
+      Test::Support.with_guarded_start { |start| start.copy_from(text.to_unsafe, size); check.call(Bytes.new(start, size), "after a page") }
+    end
+    {0x20_u8, 0x30_u8, 0x41_u8}.each do |byte|
+      full = Bytes.new(33_000, byte)
+      {16_255, 16_256, 16_257, 16_319, 16_320, 16_321, 16_384, 32_512, 32_513, 32_577, 33_000}.each { |size| check.call(full[0, size], "all #{byte}") }
+    end
+  end
 end

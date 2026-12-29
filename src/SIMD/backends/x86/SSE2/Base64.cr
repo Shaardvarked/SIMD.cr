@@ -79,15 +79,6 @@ module SIMD::X86::Base64
     {% end %}
   end
 
-  # Reads a word at any address.
-  private macro word(address, type)
-    begin
-      %word = uninitialized {{type}}
-      asm("mov{{type.resolve == UInt32 ? "l".id : "q".id}} ($1), $0" : "=r"(%word) : "r"({{address}}) : "memory" : "volatile")
-      %word
-    end
-  end
-
   # 48 bytes at a time while more are left. Then the last 48, or the first 24 and the last 24 when there are fewer, which
   # overlap. `n` is at least 25.
   @[NoInline]
@@ -198,49 +189,6 @@ module SIMD::X86::Base64
               : "xmm0", "xmm1", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc", "memory" : "volatile")
     {% end %}
     store_under_12?(dst, size, first, rest, bad)
-  end
-
-  # `n` characters, 2 to 15, in two registers, followed by zeros.
-  @[AlwaysInline]
-  private def self.short_words(src : Pointer(UInt8), n : UInt64) : Tuple(UInt64, UInt64)
-    upper = 0_u64
-    if n > 8
-      lower = word(src, UInt64)
-      upper = word(src + n - 8, UInt64).unsafe_shr((16_u64 &- n) &* 8)
-    elsif n >= 4
-      lower = word(src, UInt32).to_u64! | word(src + n - 4, UInt32).to_u64!.unsafe_shl((n &- 4) &* 8)
-    else
-      lower = src[0].to_u64! | src[1].to_u64!.unsafe_shl(8) | src[n &- 1].to_u64!.unsafe_shl((n &- 1) &* 8)
-    end
-    {lower, upper}
-  end
-
-  # Writes the first `size` of 12 bytes, 1 to 11. The others must be zero.
-  @[AlwaysInline]
-  private def self.store_under_12?(dst : Pointer(UInt8), size : UInt64, first : UInt64, rest : UInt64, bad : UInt32) : Bool
-    if size >= 8
-      store(dst, first)
-      left = (size &- 8) &* 8
-      store(dst + size - 4, (first.unsafe_shr(32) | rest.unsafe_shl(32)).unsafe_shr(left).to_u32!)
-      over = rest.unsafe_shr(left)
-    else
-      if size >= 4
-        store(dst, first.to_u32!)
-        store(dst + size - 4, first.unsafe_shr((size &- 4) &* 8).to_u32!)
-      else
-        dst[0] = first.to_u8!
-        middle = size.unsafe_shr(1)
-        dst[middle] = first.unsafe_shr(middle &* 8).to_u8!
-        dst[size &- 1] = first.unsafe_shr((size &- 1) &* 8).to_u8!
-      end
-      over = first.unsafe_shr(size &* 8)
-    end
-    (over | bad) == 0
-  end
-
-  # Writes a word at any address.
-  private macro store(address, word)
-    asm("mov $1, ($0)" :: "r"({{address}}), "r"({{word}}) : "memory" : "volatile")
   end
 
   # 64 characters at a time while more are left. Then the last 64, or the first 32 and the last 32 when there are fewer,

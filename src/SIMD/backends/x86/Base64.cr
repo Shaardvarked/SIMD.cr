@@ -162,7 +162,7 @@ module SIMD::X86::Base64
       {% for four in [[0x40, 0x01, 0x40, 0x01], [0x00, 0x10, 0x01, 0x00]] %}
         {% for _ in 0...8 %} {% for byte in four %} {{byte}}_u8, {% end %} {% end %}
       {% end %}
-      # Offset 224: indexes that put the 3 bytes of each word in order
+      # Offset 224: indexes that put each 3 bytes in order
       {% for lane in [pack, pack] %} {% for byte in lane %} {{byte}}_u8, {% end %} {% end %}
       # Offset 256: for a last group that lacks 0, 1 or 2 characters, indexes that move the upper lane by as many bytes
       {% for lack in [0, 1, 2] %}
@@ -298,7 +298,7 @@ module SIMD::X86::Base64
       {% numbers = {} of Nil => Nil %}
       {% for char, i in alphabet.chars %} {% numbers[char.ord] = i %} {% end %}
       {% for c in 0...128 %} {{numbers[c] || 0x80}}_u8, {% end %}
-      # Offset 128: indexes that put the 3 bytes of each word in order. Offset 192: factors that join 4 numbers of 6 bits
+      # Offset 128: indexes that put each 3 bytes in order. Offset 192: factors that join 4 numbers of 6 bits
       {% for i in 0...16 %} {{i * 4 + 2}}_u8, {{i * 4 + 1}}_u8, {{i * 4}}_u8, {% end %} {% for _ in 0...16 %} 0_u8, {% end %}
       0x40_u8, 0x01_u8, 0x40_u8, 0x01_u8, 0x00_u8, 0x10_u8, 0x01_u8, 0x00_u8,
       # Offset 200: the character for 0
@@ -308,4 +308,57 @@ module SIMD::X86::Base64
 
   private STD_DECODE_512 = decode_tables_512("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
   private URL_DECODE_512 = decode_tables_512("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+
+  # --- Words in general registers ---
+  # Reads a word at any address.
+  private macro word(address, type)
+    begin
+      %word = uninitialized {{type}}
+      asm("mov{{type.resolve == UInt32 ? "l".id : "q".id}} ($1), $0" : "=r"(%word) : "r"({{address}}) : "memory" : "volatile")
+      %word
+    end
+  end
+
+  # Writes a word at any address.
+  private macro store(address, word)
+    asm("mov $1, ($0)" :: "r"({{address}}), "r"({{word}}) : "memory" : "volatile")
+  end
+
+  # `n` characters, 2 to 15, in two registers, followed by zeros.
+  @[AlwaysInline]
+  private def self.short_words(src : Pointer(UInt8), n : UInt64) : Tuple(UInt64, UInt64)
+    upper = 0_u64
+    if n > 8
+      lower = word(src, UInt64)
+      upper = word(src + n - 8, UInt64).unsafe_shr((16_u64 &- n) &* 8)
+    elsif n >= 4
+      lower = word(src, UInt32).to_u64! | word(src + n - 4, UInt32).to_u64!.unsafe_shl((n &- 4) &* 8)
+    else
+      lower = src[0].to_u64! | src[1].to_u64!.unsafe_shl(8) | src[n &- 1].to_u64!.unsafe_shl((n &- 1) &* 8)
+    end
+    {lower, upper}
+  end
+
+  # Writes the first `size` of 12 bytes, 1 to 11. The others must be zero.
+  @[AlwaysInline]
+  private def self.store_under_12?(dst : Pointer(UInt8), size : UInt64, first : UInt64, rest : UInt64, bad : UInt32) : Bool
+    if size >= 8
+      store(dst, first)
+      left = (size &- 8) &* 8
+      store(dst + size - 4, (first.unsafe_shr(32) | rest.unsafe_shl(32)).unsafe_shr(left).to_u32!)
+      over = rest.unsafe_shr(left)
+    else
+      if size >= 4
+        store(dst, first.to_u32!)
+        store(dst + size - 4, first.unsafe_shr((size &- 4) &* 8).to_u32!)
+      else
+        dst[0] = first.to_u8!
+        middle = size.unsafe_shr(1)
+        dst[middle] = first.unsafe_shr(middle &* 8).to_u8!
+        dst[size &- 1] = first.unsafe_shr((size &- 1) &* 8).to_u8!
+      end
+      over = first.unsafe_shr(size &* 8)
+    end
+    (over | bad) == 0
+  end
 end
