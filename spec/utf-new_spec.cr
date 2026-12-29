@@ -1,19 +1,22 @@
 require "./spec-helper"
 require "./support/guard-page"
-{% if flag?(:x86_64) %} require "./utf-x86" {% else %} require "./utf-neon" {% end %}
+{% if flag?(:x86_64) %} require "./utf-x86" {% else %}
+  require "./utf-neon"
+  require "./utf-neon32"
+{% end %}
 CHARS = ["a", "é", "漢", "🌍", "\u{7ff}", "\u{800}", "\u{ffff}", "\u{10ffff}", "\u{d7ff}", "\u{e000}", "\u{10000}", "\u{80}"]
 BAD   = [0x80, 0xBF, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xED, 0xEF, 0xF0, 0xF4, 0xF5, 0xFF, 0x7F, 0x00, 0x90, 0x9F, 0xA0, 0x8F]
 
 def valid(name, x, n)
   {% if flag?(:x86_64) %}
-    name == "avx2" ? SIMD::X86::UTF8.valid_avx2(x, n) : SIMD::X86::UTF8.valid_avx512(x, n)
+    name == "avx2" ? SIMD::X86::NewUTF8.valid_avx2(x, n) : SIMD::X86::NewUTF8.valid_avx512(x, n)
   {% else %}
-    SIMD::ARM::NEON::UTF8.valid2(x, n)
+    name == "neon" ? SIMD::ARM::NEON::UTF8.valid2(x, n) : SIMD::ARM::NEON::UTF8Stop32.valid2(x, n)
   {% end %}
 end
 
 describe "new UTF-8 kernels" do
-  {{ flag?(:x86_64) ? ["avx2", "avx512"] : ["neon"] }}.each do |name|
+  {{ flag?(:x86_64) ? ["avx2", "avx512"] : ["neon", "neon32"] }}.each do |name|
     it name do
       next if name == "avx2" && !SIMD::CPU.supported?(SIMD::Backend::AVX2)
       next if name == "avx512" && !{{ flag?(:x86_64) ? "SIMD::CPU.avx512_vbmi?".id : "false".id }}

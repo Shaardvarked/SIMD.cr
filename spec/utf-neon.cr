@@ -103,7 +103,7 @@ module SIMD::ARM::NEON::UTF8
       return true if bits & high == 0
       return valid_short(ptr, n) if len < 80
     end
-    valid_long(ptr, n)
+    n < 131 ? valid_long(ptr, n) : valid_sparse(ptr, n)
   end
 
   # Reads a word at any address.
@@ -262,5 +262,134 @@ module SIMD::ARM::NEON::UTF8
               : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "cc", "memory" : "volatile")
     {% end %}
     error == 0
+  end
+
+  # Looks at 128 bytes at a time. In text with an accent here and there it goes to the first vector that is not ASCII, or
+  # 128 bytes on when all are, and checks 64 bytes there in both cases: a branch would often be mispredicted. It returns to
+  # the plain loop when 256 bytes were ASCII. Where 3 or more of the 8 vectors are not ASCII, it checks 128 or 256 bytes.
+  # `n` is at least 131: the last 128 bytes then have 3 before them.
+  #
+  # After a check it goes back 3 bytes. A character that the checked bytes cut off is in those 3, so they are not ASCII
+  # and the next check starts there.
+  @[NoInline]
+  def self.valid_sparse(ptr : Pointer(UInt8), n : UInt64) : Bool
+    bits = 0_u64
+    left = 0_u64
+    more = 0_u64
+    before = 0_u64
+    {% begin %}
+      {% at = "
+           ldur q24, [$1, #OFF-1]
+           ldur q25, [$1, #OFF-2]
+           ldur q26, [$1, #OFF-3]
+           ldur q0, [$1, #OFF]" + CHECK.gsub(/IN/, "v0") %}
+      {% first = "
+           movi v4.16b, #0
+           ldr q0, [$1]
+           ext v24.16b, v4.16b, v0.16b, #15
+           ext v25.16b, v4.16b, v0.16b, #14
+           ext v26.16b, v4.16b, v0.16b, #13" + CHECK.gsub(/IN/, "v0") %}
+      {% look = "
+           ldp q0, q1, [$1]
+           ldp q2, q3, [$1, #32]
+           ldp q4, q5, [$1, #64]
+           ldp q6, q7, [$1, #96]
+           umaxp v0.16b, v0.16b, v1.16b
+           umaxp v2.16b, v2.16b, v3.16b
+           umaxp v4.16b, v4.16b, v5.16b
+           umaxp v6.16b, v6.16b, v7.16b
+           umaxp v0.16b, v0.16b, v2.16b
+           umaxp v4.16b, v4.16b, v6.16b
+           umaxp v0.16b, v0.16b, v4.16b
+           umaxp v0.16b, v0.16b, v0.16b
+           fmov $0, d0
+           ands $0, $0, #0x8080808080808080" %}
+      asm({{(SETUP.gsub(/LUT/, "$6") + "
+           1:" + look + "
+           b.ne 4f
+           2:
+           add $1, $1, #128
+           sub $2, $2, #128
+           cmp $2, #128
+           b.hs 1b
+           3:
+           cbz $2, 9f
+           sub $1, $5, #128" + look + "
+           mov $3, #128
+           sub $3, $3, $2
+           lsr $3, $3, #4
+           lsl $3, $3, #3
+           lsr $0, $0, $3
+           cbz $0, 9f
+           cmp $2, #64
+           mov $3, #1
+           cinc $3, $3, hi
+           sub $1, $5, $3, lsl #6
+           b 7f
+           4:
+           sub $3, $0, #1
+           and $3, $3, $0
+           sub $4, $3, #1
+           tst $4, $3
+           b.ne 6f
+           mov $4, $0
+           rbit $0, $0
+           clz $0, $0
+           lsr $0, $0, #3
+           add $1, $1, $0, lsl #4
+           sub $3, $5, #64
+           cmp $1, $3
+           csel $1, $1, $3, lo
+           cmp $1, $7
+           b.eq 5f" + at.gsub(/OFF/, "0") + "
+           41:" + at.gsub(/OFF/, "16") + at.gsub(/OFF/, "32") + at.gsub(/OFF/, "48") + "
+           add $1, $1, #64
+           subs $2, $5, $1
+           b.eq 9f
+           sub $1, $1, #3
+           add $2, $2, #3
+           cmp $2, #128
+           b.lo 3b" + look + "
+           orr $3, $0, $4
+           cbnz $3, 4b
+           b 2b
+           5:" + first + "
+           b 41b
+           6:
+           cmp $2, #256
+           mov $3, #2
+           b.lo 61f
+           mov $3, #4
+           61:
+           cmp $1, $7
+           b.ne 7f" + first + "
+           b 71f
+           7:" + at.gsub(/OFF/, "0") + "
+           71:" + at.gsub(/OFF/, "16") + at.gsub(/OFF/, "32") + at.gsub(/OFF/, "48") + "
+           add $1, $1, #64
+           subs $3, $3, #1
+           b.ne 7b
+           subs $2, $5, $1
+           b.eq 9f
+           umaxp v4.16b, v27.16b, v27.16b
+           fmov $0, d4
+           cbnz $0, 10f
+           sub $1, $1, #3
+           add $2, $2, #3
+           cmp $2, #128
+           b.hs 1b
+           b 3b
+           9:
+           ldur q4, [$5, #-16]
+           uqsub v4.16b, v4.16b, v23.16b
+           orr v27.16b, v27.16b, v4.16b
+           10:
+           umaxp v27.16b, v27.16b, v27.16b
+           fmov $0, d27").split("\n").map(&.strip).join("\n")}}
+              : "=&r"(bits), "=&r"(ptr), "=&r"(left), "=&r"(more), "=&r"(before)
+              : "r"(ptr + n), "r"(TABLES.to_unsafe), "r"(ptr), "1"(ptr), "2"(n)
+              : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "cc", "memory" : "volatile")
+    {% end %}
+    bits == 0
   end
 end
