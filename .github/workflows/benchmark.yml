@@ -25,24 +25,14 @@ jobs:
       matrix:
         # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
         include:
-          - {os: ubuntu-latest, sample: 1}
-          - {os: ubuntu-latest, sample: 2}
-          - {os: ubuntu-latest, sample: 3}
-          - {os: ubuntu-latest, sample: 4}
-          - {os: ubuntu-latest, sample: 5}
-          - {os: ubuntu-latest, sample: 6}
-          - {os: ubuntu-latest, sample: 7}
-          - {os: ubuntu-latest, sample: 8}
-          - {os: ubuntu-latest, sample: 9}
-          - {os: ubuntu-latest, sample: 10}
-          - {os: ubuntu-latest, sample: 11}
-          - {os: ubuntu-latest, sample: 12}
-          - {os: ubuntu-latest, sample: 13}
-          - {os: ubuntu-latest, sample: 14}
-          - {os: ubuntu-24.04-arm, sample: 15}
-          - {os: ubuntu-24.04-arm, sample: 16}
-          - {os: ubuntu-24.04-arm, sample: 17}
-          - {os: ubuntu-24.04-arm, sample: 18}
+          - {os: ubuntu-24.04-arm, sample: 1}
+          - {os: ubuntu-24.04-arm, sample: 2}
+          - {os: ubuntu-24.04-arm, sample: 3}
+          - {os: ubuntu-24.04-arm, sample: 4}
+          - {os: ubuntu-24.04-arm, sample: 5}
+          - {os: ubuntu-24.04-arm, sample: 6}
+          - {os: ubuntu-24.04-arm, sample: 7}
+          - {os: ubuntu-24.04-arm, sample: 8}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
