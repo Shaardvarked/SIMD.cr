@@ -44,7 +44,6 @@ jobs:
           - {os: ubuntu-24.04-arm, sample: 17}
           - {os: ubuntu-24.04-arm, sample: 18}
           - {os: ubuntu-24.04-arm, sample: 19}
-          - {os: ubuntu-24.04-arm, sample: 20}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -68,23 +67,20 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
-      # Long searches with AVX2, with the loop at four places in a 64-byte line, and the memchr crate.
-      - name: Searches
-        if: runner.arch == 'X64'
+      # Both versions against the hand-written C, without AVX-512, then the searches for several bytes.
+      - name: Against C
         run: |
           crystal spec --release spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr
+          export SIMD_DISABLE_FEATURES=avx512
+          kind=; [ "$(uname -m)" = x86_64 ] && kind=-x86
+          for v in old new; do
+            for n in rows search short; do f=$n$kind; [ $n = short ] && f=short; cc -O3 -std=c11 -DIDEAS=0 -c $v/tools/versus-C/$f.c -o "$RUNNER_TEMP/$v-$n.o"; done
+          done
+          one() { CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1" SIMD_VERSUS_C_OBJECTS="$RUNNER_TEMP/$1-rows.o $RUNNER_TEMP/$1-search.o $RUNNER_TEMP/$1-short.o" crystal build --release $1/tools/benchmark-versus-C.cr -o "$RUNNER_TEMP/c-$1"; }
+          one old & one new & wait
+          for i in 1 2 3 4 5 6 7 8 9 10; do for v in old new; do SWAP=$((i % 2)) "$RUNNER_TEMP/c-$v" > "$RUNNER_TEMP/$v.$i"; done; done
+          for v in old new; do echo "SUMMARY $v"; "$RUNNER_TEMP/c-$v" summary $RUNNER_TEMP/$v.[0-9]* | sed "s/^/$v: /"; done
           CARGO_TARGET_DIR="$RUNNER_TEMP/rust" cargo build --quiet --release --locked --manifest-path tools/versus-libraries/Cargo.toml
           export LIBS="$RUNNER_TEMP/rust/release/libmemchr_c.a"
-          one() { CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1" PLACE=$3 ALIGN=$4 ALIGN1=$5 crystal build --release $2/tools/seek-bench.cr -o "$RUNNER_TEMP/$1"; }
-          one old old 0 0 0 & one p0 new 0 2048 768 & one p16 new 16 2048 768 & wait
-          one p32 new 32 2048 768 & one p48 new 48 2048 768 & one q0 new 0 1024 512 & wait
-          # Without AVX-512, so that these CPUs run the AVX2 kernels too
-          export SIMD_DISABLE_FEATURES=avx512f
-          for i in 1 2 3 4 5 6 7 8 9 10 11; do for v in old p0 p16 p32 p48 q0; do "$RUNNER_TEMP/$v" | sed "s/^CNT/$v/"; done; done
-      # NEON searches with the loop at a fixed place, and long ones with loads that cross no cache line.
-      - name: Arm searches
-        if: runner.arch == 'ARM64'
-        run: |
-          crystal spec --release spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr
-          for v in old new; do crystal build --release $v/tools/place-bench.cr -o "$RUNNER_TEMP/$v"; done
-          for i in $(seq 40); do "$RUNNER_TEMP/old" | sed "s/^CNT/0-0/"; "$RUNNER_TEMP/new" | sed "s/^CNT/1-1/"; done
+          for v in old new; do CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-s$v" crystal build --release $v/tools/seek-bench.cr -o "$RUNNER_TEMP/s-$v"; done
+          for i in 1 2 3 4 5 6 7 8 9; do for v in old new; do "$RUNNER_TEMP/s-$v" | sed "s/^CNT/$v/"; done; done

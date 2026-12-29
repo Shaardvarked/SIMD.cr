@@ -43,8 +43,8 @@ module SIMD
     # :nodoc: `Auto` calls the AVX-512 search for an input longer than this.
     getter avx512_over = Int32::MAX
 
-    # :nodoc: On x86-64 `Auto` compares an input longer than this with the only member, or with
-    # both members of a set of two unless `compare_two_over` says when.
+    # :nodoc: On x86-64 `Auto` compares an input longer than this with each member of a set of
+    # one to three, except for a set of two where `compare_two_over` says when.
     getter compare_over = Int32::MAX
 
     # :nodoc: With AVX-512 `Auto` compares an input longer than this with both members of a set of

@@ -680,8 +680,9 @@ module SIMD
     route_set_position(haystack, set, backend)
   end
 
-  # :nodoc: Sends a long input straight to the search that `find_byte` or `find_any2` would
-  # choose for a set of one or two, or to SVE2's, and everything else to the full dispatcher.
+  # :nodoc: Sends a long input straight to the search that `find_byte`, `find_any2` or
+  # `find_any3` would choose for a set of one to three, or to SVE2's, and everything else to
+  # the full dispatcher. A set of three took 7 ns longer on Zen 3 through the dispatcher.
   # It is a function of jumps alone. In the dispatcher these tests came after it had saved
   # its registers.
   @[NoInline]

@@ -41,8 +41,12 @@ module SIMD::X86::AVX2
   # them into 0xff, or with `flags` into anything but 0, and all others into 0. It may use the registers 12 to 15.
   #
   # The steps are those of `byte_position_over_64`. The bytes left, or a whole input of up to 128, take one to four blocks.
-  # The last ends at the input's end and may overlap others, so no byte is tested alone. From 512 bytes four blocks are
-  # tested one by one, and the loop starts at a 32-byte boundary, so that no load crosses a cache line.
+  # The last ends at the input's end and may overlap others, so no byte is tested alone. From 512 bytes the first two blocks
+  # are tested together before the loop. From 2,048 bytes the loop then starts at a 32-byte boundary in the input, where no
+  # load crosses a cache line. From 1,024 bytes instead, inputs of 1 to 2 KiB took 6% longer on Zen 5 and up to 5% less on Intel.
+  #
+  # The padding before label 50 is never run. It puts the loop, 20 or 21 bytes on, at the start of a 64-byte line of code.
+  # 32 bytes into a line `find_any2` and ranges took 14 to 17% longer on Zen 3.
   private macro return_first_match(input, setup, classify, values, flags = false)
     %base = {{input}}.to_unsafe
     %size = {{input}}.size.to_u64!
@@ -55,7 +59,6 @@ module SIMD::X86::AVX2
     {% test = flags ? "vptest %ymm12, %ymm12" : "vpmovmskb %ymm12, ${1:k}\ntestl ${1:k}, ${1:k}" %}
     {% mask = flags ? "vpcmpeqb %ymm7, @, @\nvpmovmskb @, ~\nnotl ~" : "vpmovmskb @, ~" %}
     {% first_two = mask.gsub(/@/, "%ymm8").gsub(/~/, "${1:k}") + "\n" + mask.gsub(/@/, "%ymm9").gsub(/~/, "${2:k}") + "\nshlq $$32, $2\norq $2, $1" %}
-    {% place = (env("PLACE") || "0").to_i; align = (env("ALIGN") || "2048").to_i %}
     asm("{{setup.id}}
          xorl ${0:k}, ${0:k}
          movq $4, $2
@@ -122,14 +125,14 @@ module SIMD::X86::AVX2
          jnz 9f
          jmp 69b
          .p2align 6
-         .skip {{(place + 43) % 64}}, 0xcc
+         .skip 43, 0xcc
        50:
          cmpq $$512, $4
          jae 51f
        5:
          leaq -128($3,$4), $2
          addq $3, $0
-         .p2align 4
+         .p2align 5
        1:
          vmovdqu ($0), %ymm8
          vmovdqu 32($0), %ymm9
@@ -160,8 +163,8 @@ module SIMD::X86::AVX2
          {{first_two.id}}
          jnz 9f
          addq $$64, $0
-         {% if align > 512 %} cmpq $${{align}}, $4
-         jb 5b {% end %}
+         cmpq $$2048, $4
+         jb 5b
          leaq ($3,$0), $2
          andl $$31, ${2:k}
          subq $2, $0
@@ -217,6 +220,7 @@ module SIMD::X86::AVX2
     SIMD.position_or_nil(any3_position(input, first, second, third))
   end
 
+  # :nodoc: The input must have at least 32 bytes.
   @[TargetFeature("+avx2")]
   def self.any3_position(input : Bytes, first : UInt8, second : UInt8, third : UInt8) : Int64
     return_first_match(input,
