@@ -99,6 +99,13 @@ Homebrew's. x86-64 has no such floor.
   longer, and 64 to 256 bytes with an accent here and there on Neoverse, up to
   2.5 ns longer. The AVX-512 kernel needs VBMI. CPUs that have AVX-512 without it
   run the AVX2 kernel.
+- `SIMD::Base64` encodes and decodes the whole input with vectors, from the first
+  byte to the last. On servers, inputs of 1 to 47 bytes whose length changes from
+  call to call take 0.2 to 0.4 times as long to encode as before, and texts of 2 to
+  64 characters 0.3 to 0.6 times as long to decode. Longer inputs take 0.4 to 1 times
+  as long. The exceptions are inputs of one short length again and again: 1 byte,
+  2 to 4 characters, and on Neoverse 49 and 100 bytes or 66 and 132 characters, which
+  take up to 9 ns longer.
 - `find_byte`, `find_any2` and `find_any_of` with a prepared set always put their
   usual search into the caller. That is faster for short inputs and makes each
   call larger in the program, by 80 to 260 instructions on x86-64.

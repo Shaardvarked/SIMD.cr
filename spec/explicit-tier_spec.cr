@@ -1284,15 +1284,14 @@ end
 
 # Base64 (src/SIMD/Base64.cr, docs/API.md). Encode and decode each select
 # one kernel by CPU alone, with no length condition: AVX-512 VBMI, AVX2,
-# SSSE3 (tier 2, D4) or NEON, else Scalar. Each kernel consumes whole
-# blocks of source (encode: 48, 24 and 12 bytes, NEON 48; decode: 64, 32 and
-# 16 characters, NEON 64), none of a short input, and returns how many
-# source bytes it consumed before the scalar tail, so every event carries
-# `done`. The events are named by alphabet, `encode_to_string` and
+# SSSE3 (tier 2, D4) or NEON, else Scalar. A kernel takes the whole input, so
+# its event reports `done` equal to `n`; spec/Base64_spec.cr checks that at
+# every length. The events are named by alphabet, `encode_to_string` and
 # `decode_to_bytes` reporting as the operation they run. A decode row's `n`
 # is the decoded length: its call decodes the encoding of `n` bytes, so
-# `n = 1` is 4 or 2 characters and no whole block. Every operation returns
-# before dispatch on empty input. `w` is the kernel's block in source bytes.
+# `n = 1` is 4 or 2 characters. Every operation returns before dispatch on
+# empty input. `w` is what one round of the kernel's shortest loop or its
+# first vector takes, in source bytes.
 private BASE64_ORACLE_RAW = Bytes.new(512) { |i| (i &* 73 &+ 5).to_u8! }
 
 private def base64_rungs(w512 : Int32, w256 : Int32, w128 : Int32, neon : Int32) : Array(Test::Tier::Explicit::Rung)

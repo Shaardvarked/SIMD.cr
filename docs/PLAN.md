@@ -56,6 +56,31 @@ up to 16 bytes before its own start, so a shorter input would be read before its
 beginning. The comments in the kernels give the limits. The spec places inputs of every
 length next to a guard page, and that is how two wrong limits were found.
 
+## Base64
+
+**A kernel takes the whole input.** Scalar code for the last bytes cost more than all the
+vectors before it on short inputs, and its length branches were mispredicted. Now the last
+block ends where the input ends and overlaps the one before it. A last group that is not
+complete is filled with zeros or "A" by a shuffle whose indexes depend on the length.
+
+**A decoder says only yes or no.** After a no, scalar code decodes the input again to raise
+the exact error. A kernel that wrongly says no would therefore still give the right
+result, slowly. That is why the trace then reports `done` as 0, and a spec checks it at
+every length.
+
+- The choice between the short kernels and the loop is part of the caller, so an input
+  costs one call. A second call took 1 ns.
+- With AVX-512 up to 48 bytes or 64 characters use one masked load and one masked store.
+- The SSSE3 and AVX2 decoders look up the lower and the upper four bits of a character in
+  two tables. The character is bad when the entries share a bit. The usual method with a
+  rounded average and a saturating addition needs fewer steps, but AMD runs both of those
+  on two of its four vector units. Long texts took a quarter longer with it on Zen 3.
+- Of two NEON encoders, the one with `st4` is as fast as the one with `tbl` on
+  Neoverse N2 and up to 5% faster on V3.
+- On Neoverse one length of 49 or 100 bytes again and again takes 1.5 times as long
+  as with simdutf, whose branches the CPU then predicts. With lengths that change
+  SIMD.cr is ahead.
+
 ## AVX2 addition
 
 **Keep the handwritten `UInt8` and `Float32` kernels.** Replacing either body with a

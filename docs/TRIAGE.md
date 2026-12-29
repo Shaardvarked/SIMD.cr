@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- CI passed on `be8b0e1`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
+- CI passed on `f1d4735`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
   [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
   Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
@@ -28,9 +28,9 @@
    - `UTF8.valid?` was behind on ASCII text from 256 bytes and on most other text. With the new kernels it takes 0.3 to 1 times as long
      nearly everywhere. Behind it: ASCII text of 65 to 256 bytes on Zen 5 (up to 1.24 times) and 256 bytes on Intel with AVX-512
      (1.09 to 1.2). The SSSE3 kernel is still the old one.
-   - Base64 takes 1.4 to 3.3 times as long to encode 12 to 24 bytes on every machine. On Zen 3 it takes 1.3 to 3 times as long at every size
-     from 12 bytes, and with AVX-512 1.2 to 1.65 times from 768 bytes to 12 KiB. Decoding is mostly ahead under 1 KiB, and takes 1.1 to
-     1.3 times as long from 4 KiB on x86-64.
+   - Base64 was up to 3.3 times as slow. With the new kernels it takes 0.2 to 1.1 times as long nearly everywhere. Behind it: encoding 1 to
+     3 bytes on Zen 3 (up to 1.24 times), 49 and 100 bytes on Neoverse when the length repeats (1.15 to 1.6), and decoding 16 KiB on
+     Zen 5 (1.16). [How they work](PLAN.md#base64)
 3. Close what is left against Rust's [`memchr`](https://github.com/BurntSushi/memchr) 2.8.4, timed on the same machines. Up to 256 bytes `find_byte`
    takes 0.2 to 0.9 times as long, except for a single byte on Neoverse. Behind it: `count_byte` at 8 to 15 bytes (1.15 to 2.1 times), `find_byte`
    from 512 bytes on Neoverse N2 (1.12 to 1.28), and prepared sets of three from 512 bytes on Zen 3 (1.10 to 1.23).
