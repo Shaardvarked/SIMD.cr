@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- CI passed on `250326f`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
+- CI passed on `9250e5c`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
   [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
   Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
@@ -20,15 +20,19 @@
 
 ## Next
 
-1. Find a faster way to get the position from four 32-byte blocks, so that `first_mismatch` on 33 to 128 bytes can do without
-   the 512-bit units on Intel too. They cost some Granite Rapids machines 2 ns. Zen 5 has such loads.
-2. Move the other byte searches to the same standard as `first_mismatch`, but only where a
+1. Move the other byte searches to the same standard as `first_mismatch`, but only where a
    consumer has a faster version of its own. `find_any3`, the raw-needle `find_any_of`, `find_byte_range`, `find_byte_class`
    and `first_mismatch` still return an `Int32?` from their kernels.
-3. Speed up generated `any_match` and `all_match` graphs on 2 to 7 elements of 16 bits on x86-64. Without a match they take
-   longer than before they stopped at it: up to 1.6 times (1.3 ns) on Granite Rapids at 2 to 5 elements, and up to 1.5 times
-   (1.9 ns) for `any_match` on Zen 3 at 4 to 7. Two changes that helped bytes did not help here: the first and last 8 bytes in one
-   vector was faster at 6 and 7 elements and mostly slower at 4, and a plain loop with fewer instructions was level.
+2. Catch up with [simdutf](https://github.com/simdutf/simdutf) 9.6.0. Timed for the first time on 28 December 2026, on 18 servers and an
+   Apple M5 Pro:
+   - `UTF8.valid?` takes 1.2 to 3.4 times as long on ASCII text from 256 bytes, and mostly 1.1 to 1.9 times on other text. New kernels
+     are being timed.
+   - Base64 takes 1.4 to 3.3 times as long to encode 12 to 24 bytes on every machine. On Zen 3 it takes 1.3 to 3 times as long at every size
+     from 12 bytes, and with AVX-512 1.2 to 1.65 times from 768 bytes to 12 KiB. Decoding is mostly ahead under 1 KiB, and takes 1.1 to
+     1.3 times as long from 4 KiB on x86-64.
+3. Close what is left against Rust's [`memchr`](https://github.com/BurntSushi/memchr) 2.8.4, timed on the same machines. Up to 256 bytes `find_byte`
+   takes 0.2 to 0.9 times as long, except for a single byte on Neoverse. Behind it: `count_byte` at 8 to 15 bytes (1.15 to 2.1 times), `find_byte`
+   from 512 bytes on Neoverse N2 (1.12 to 1.28), and prepared sets of three from 512 bytes on Zen 3 (1.10 to 1.23).
 
 ## Waiting on the owner
 
@@ -44,6 +48,9 @@
 - **A combined first and last mismatch call.** [Why](PLAN.md#byte-comparison)
 - **`first_mismatch` on Neoverse for inputs that differ and whose lengths repeat.** The versions that help them slow equal inputs
   or inputs with new lengths. [The trade](WHY-IT-MATCHES-C.md#on-servers)
+- **`first_mismatch` on 33 to 128 bytes without the 512-bit units,** except on Zen 5, which has such loads. They cost some
+  Granite Rapids machines 2 ns, but every version without them is slower when the inputs differ. [The
+  numbers](WHY-IT-MATCHES-C.md#on-servers)
 - **Loops in place of the AVX2 addition kernels.** [Why](PLAN.md#avx2-addition)
 - **The held Win64 and NEON multiply changes,** unless their stated cause is gone.
   [Why](PLAN.md#held-and-deferred)

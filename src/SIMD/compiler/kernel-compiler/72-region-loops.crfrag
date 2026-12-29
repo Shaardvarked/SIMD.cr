@@ -114,7 +114,7 @@
           {% end %}
           {% if terminal == "first_match" %}
             # Bits from 8 up belong to the last 8 bytes.
-            {% body += "\njz 8f\nbsfq @bits@, @first@\nleaq (@first@,@limit@), @bits@\ncmpq $$8, @first@\ncmovaeq @bits@, @first@" %}
+            {% body += "\njz 8f\nbsfq @bits@, @first@\nleaq (@first@,@limit@), @bits@\ncmpq $$8, @first@\ncmovaeq @bits@, @first@" + (element_bytes == 2 ? "\nshrq $$1, @first@" : "") %}
           {% end %}
           {% body += "\njmp 8f" %}
         {% end %}

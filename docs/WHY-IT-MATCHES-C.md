@@ -603,7 +603,9 @@ Each cause belongs to some CPUs only, and so does each change:
   0.95 on Zen 4 and 0.80 to 0.95 on Granite Rapids, and new lengths 0.79 to 0.96 on Emerald Rapids. **The cost** is up to 17% for equal inputs of
   33 to 64 bytes on Ice Lake, 12% on Granite Rapids, 15% on Emerald Rapids at learned lengths and 4% on Zen 4, and 18% for rows of 64 bytes on
   Emerald Rapids. `first_mismatch` did not get the same loads. Equal inputs took 0.85 to 1.12 of the time, but inputs that differ
-  1.05 to 1.19 everywhere but on Zen 5 (0.84), because the position is in one of four blocks. Three ways to find it were timed.
+  1.05 to 1.19 everywhere but on Zen 5 (0.84), because the position is in one of four blocks. Four ways to find
+  it were timed. The last read it with `vpmovmskb` instead of mask registers: inputs that differ took 1.04 to 1.40 on Intel and
+  1.22 to 1.26 on Zen 4, and rows of 48 to 128 bytes up to 1.36.
 - **Zen 5: `first_mismatch` on 33 to 128 bytes now has loads of 32 bytes too.** Inputs of new or learned lengths take 0.70 to 0.88 of the
   time there, and rows of 48 to 128 bytes 0.89 to 0.96. The other CPUs keep the 64-byte loads. With 32-byte loads they
   took up to 24% longer when the inputs differ. **The cost** is one more test for them: equal inputs of 33 to 128 bytes take 6 to 9% longer on
@@ -795,6 +797,9 @@ of the time to find nothing in 1 to 8 KiB, and inputs of 256 to 511 bytes with n
 20. Time a call as callers write it. Our benchmark for generated matches passed a backend that is known only at run time, and LLVM
     then keeps the whole dispatcher: 3 to 8 ns for 32 bytes, against 2 to 5 ns without `backend:`. Choosing the kernel from
     one stored value took 36 to 53% off the first kind of call at 6 to 256 elements, and 10 to 26% off the second.
+21. Time short inputs with lengths that change from call to call as well. With one length per row, `first_match` on 4 elements of
+    16 bits took 1.2 to 1.8 times as long in one vector as in a loop when the first element matched: the CPU had learned when the
+    loop ends. With 4 to 7 elements, a new length for every call and a match anywhere, the vector took 0.82 to 0.87 of the time, and 0.48 on Zen 3.
 
 ## Run it again
 

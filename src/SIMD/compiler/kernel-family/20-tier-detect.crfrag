@@ -332,10 +332,10 @@
     {% sparse_match = stores == 0 && ["count_match", "first_match", "any_match", "all_match"].includes?(terminal) %}
     {% sparse_avx2 = sparse_lanes && ((lane_count >= 8 && (stores > 0 || sparse_match)) || (lane_count == 4 && sparse_match)) %}
     {% match_early = 0 if sparse_avx2 %}
-    # A match over plain byte sources runs the SSE kernel from 8 bytes on.
+    # A match over plain sources of 1-byte or 2-byte elements runs the SSE kernel from 8 bytes on.
     # The kernel tests the first and the last 8 in one vector.
     {% half_match = 0 %}
-    {% if flag?(:x86_64) && sparse_match && terminal != "count_match" && !float_family && !lanes_used && !sse2_scalar && lane_count == 16 && param_types_norm.values.all? { |t| !t.starts_with?("Slice(") || t == "Slice(#{element_type_norm.id})" } %}
+    {% if flag?(:x86_64) && sparse_match && terminal != "count_match" && !float_family && !lanes_used && !sse2_scalar && lane_count >= 8 && param_types_norm.values.all? { |t| !t.starts_with?("Slice(") || t == "Slice(#{element_type_norm.id})" } %}
       {% half_match = lane_count // 2 %}
     {% end %}
     {% int_reduction = int_avx512 && stores == 0 && ["sum_wrap", "sum_widen", "dot_widen", "min_reduce", "max_reduce"].includes?(terminal) %}

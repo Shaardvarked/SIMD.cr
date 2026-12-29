@@ -770,8 +770,8 @@ module SIMD::CPU
     end
   end
 
-  # :nodoc: `resolve` for generated matches on bytes, whose SSE2 kernels start
-  # at half a vector: `half` elements. AVX2 still starts at two vectors. A
+  # :nodoc: `resolve` for generated matches on 1-byte and 2-byte elements, whose
+  # SSE2 kernels start at half a vector: `half` elements. AVX2 still starts at two vectors. A
   # second condition around `resolve` instead made every short call slower.
   def self.resolve_half(requested : SIMD::Backend, length : Int32, half : Int32) : SIMD::Backend
     reject_resolution(requested, length, half) if length < 0 || half < 0

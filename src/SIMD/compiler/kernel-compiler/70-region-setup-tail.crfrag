@@ -91,9 +91,9 @@
     # than one offset to move back and keeps the scalar tail.
     {% overlap_tail = early_match && lane_roles.empty? && noff_shifts.empty? %}
     # An SSE kernel of that kind also takes 8 to 15 bytes: the first and the
-    # last 8, which may overlap, fill one vector. For wider elements the plain
-    # loop has few steps and is often faster.
-    {% half_block = overlap_tail && (isa == :sse2 || isa == :sse41) && element_bytes == 1 %}
+    # last 8, which may overlap, fill one vector. For elements of 4 bytes the
+    # plain loop has 2 or 3 steps and is faster.
+    {% half_block = overlap_tail && (isa == :sse2 || isa == :sse41) && element_bytes <= 2 %}
     {% tail_body = "" %}
     {% unless tail_mode %}
       {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
