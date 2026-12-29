@@ -286,9 +286,9 @@ module SIMD::ARM::NEON::UTF8
            b.ne 6f
            mov $4, $0
            cmp $1, $7
-           b.ne 53f" + first + at.gsub(/OFF/, "16") + at.gsub(/OFF/, "32") + at.gsub(/OFF/, "48") + "
-           add $1, $1, #63
-           sub $2, $2, #63
+           b.ne 53f" + first + "
+           add $1, $1, #15
+           sub $2, $2, #15
            b 53f
            51:
            cmp $2, #64
