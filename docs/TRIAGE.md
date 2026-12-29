@@ -12,7 +12,7 @@
   [Why](WHY-IT-MATCHES-C.md)
 - On x86-64 servers and Neoverse they are slower than C in 2 to 11% of the cases,
   down from 36 to 61%. [Details](WHY-IT-MATCHES-C.md#on-servers)
-- CI passed on `1276771`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
+- CI passed on `0dabb79`: all 19 Linux and Windows jobs. Every spec file last passed on Intel Macs on `a29c30d`. The Macs have
   [a workflow of their own](../.github/workflows/macOS.yml), because GitHub often has none free and then marks the run as failed.
   Apple silicon had no machine in any run looked at from 26 to 28 December, so its checks run on an Apple M5 Pro.
 - GitHub's Windows machines differ. The log of the `native-win64` job says `avx512 true` when one has it, as on `4359350`.
@@ -36,7 +36,6 @@
    Neoverse N2 and sets of three on x86-64 have caught up from 512 bytes since [their steps changed](WHY-IT-MATCHES-C.md#steps-without-avx-512).
    Behind it: `count_byte` when an input of 1 to 3 bytes repeats (up to 1.5 times, about 1 ns), and without AVX-512 `find_any3` and sets of
    three when matches lie 1 to 16 bytes apart (1.13 to 1.34).
-4. White space without AVX-512 would take another 10 to 20% less time if `find_byte_class` tested single blocks first.
 
 ## Waiting on the owner
 

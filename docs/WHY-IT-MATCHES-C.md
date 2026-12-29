@@ -755,7 +755,7 @@ of the time to find nothing in 1 to 8 KiB, and inputs of 256 to 511 bytes with n
 ### Steps without AVX-512
 
 The AVX2 searches changed on 28 December 2026. They were timed on Zen 3, Zen 4, Zen 5, Emerald Rapids and Granite Rapids, with AVX-512 turned off on the
-last four.
+last four. `find_any3`, `find_byte_range` and `find_byte_class` have no AVX-512 kernel, so for them the change reaches those CPUs too.
 
 **From 512 bytes a search now tests one pair of blocks and then four at a time.** `find_byte` used to test four blocks one by one, and the
 other searches took pairs. We tried four single blocks, two pairs, one pair and no small step, on source code, JSON, Markdown and JavaScript that the CPU had not
@@ -772,7 +772,8 @@ seen. In ratios to the time before, over the five CPUs:
 | White space | 0.94 to 1.03 | 0.76 to 0.92 | 1.11 to 1.34 |
 
 - **Single blocks lose when matches lie about 32 to 64 bytes apart,** because the CPU has to guess which block has the match. They win when nearly every
-  match is in the first block, as with white space.
+  match is in the first block, as with white space. So `find_byte_class` tests one single block before its loop. White
+  space takes 0.74 to 0.93 of the time that a pair took and the starts of identifiers 0.72 to 0.91. Two or four single blocks were no better.
 - **The cost is in text that is searched again and again.** The CPU learns which block has the match, and `find_byte` then takes 4 to 12% longer than
   before. In the new text of the comparison with C, where commas lie 480 bytes apart on average, it takes 1 to 6% longer and is 23 to 32% ahead of the C.
 - **A set of three went through five functions** to reach its kernel over 512 bytes, about 7 ns on Zen 3. The call now goes there directly. At 600 to

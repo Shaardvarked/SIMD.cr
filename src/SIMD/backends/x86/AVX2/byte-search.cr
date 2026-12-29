@@ -45,9 +45,12 @@ module SIMD::X86::AVX2
   # are tested together before the loop. From 2,048 bytes the loop then starts at a 32-byte boundary in the input, where no
   # load crosses a cache line. From 1,024 bytes instead, inputs of 1 to 2 KiB took 6% longer on Zen 5 and up to 5% less on Intel.
   #
+  # With `near`, for bytes that lie close together in text, one block is tested before the loop instead of two. In real text
+  # it found white space in 0.74 to 0.93 of the time and the starts of identifiers in 0.72 to 0.91. Line ends took up to 1.17.
+  #
   # The padding before label 50 is never run. It puts the loop, 20 or 21 bytes on, at the start of a 64-byte line of code.
   # 32 bytes into a line `find_any2` and ranges took 14 to 17% longer on Zen 3.
-  private macro return_first_match(input, setup, classify, values, flags = false)
+  private macro return_first_match(input, setup, classify, values, flags = false, near = false)
     %base = {{input}}.to_unsafe
     %size = {{input}}.size.to_u64!
     %offset = 0_u64
@@ -157,12 +160,19 @@ module SIMD::X86::AVX2
          jmp 8f
        51:
          vmovdqu ($3,$0), %ymm8
-         vmovdqu 32($3,$0), %ymm9
          {{c8.id}}
-         {{c9.id}}
-         {{first_two.id}}
-         jnz 9f
-         addq $$64, $0
+         {% if near %}
+           {{mask.gsub(/@/, "%ymm8").gsub(/~/, "${1:k}").id}}
+           testl ${1:k}, ${1:k}
+           jnz 9f
+           addq $$32, $0
+         {% else %}
+           vmovdqu 32($3,$0), %ymm9
+           {{c9.id}}
+           {{first_two.id}}
+           jnz 9f
+           addq $$64, $0
+         {% end %}
          cmpq $$2048, $4
          jb 5b
          leaq ($3,$0), $2
@@ -860,7 +870,7 @@ module SIMD::X86::AVX2
        vpor %ymm14, %ymm13, %ymm13
        vpcmpeqb %ymm6, @, @
        vpor %ymm13, @, @",
-      [fold.to_u64, r1_low_minus.to_u64, r1_high_plus.to_u64, r2_low_minus.to_u64, r2_high_plus.to_u64, equal.to_u64])
+      [fold.to_u64, r1_low_minus.to_u64, r1_high_plus.to_u64, r2_low_minus.to_u64, r2_high_plus.to_u64, equal.to_u64], near: true)
   end
 
   @[TargetFeature("+avx2")]
