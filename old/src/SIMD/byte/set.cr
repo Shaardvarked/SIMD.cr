@@ -43,8 +43,8 @@ module SIMD
     # :nodoc: `Auto` calls the AVX-512 search for an input longer than this.
     getter avx512_over = Int32::MAX
 
-    # :nodoc: On x86-64 `Auto` compares an input longer than this with the only member, or with
-    # both members of a set of two unless `compare_two_over` says when.
+    # :nodoc: On x86-64 `Auto` compares an input longer than this with each member of a set of
+    # one to three, except for a set of two where `compare_two_over` says when.
     getter compare_over = Int32::MAX
 
     # :nodoc: With AVX-512 `Auto` compares an input longer than this with both members of a set of
@@ -68,6 +68,7 @@ module SIMD
       case {@size, CPU.avx512_sets?}
       when {1, true}              then @compare_over = 128
       when {1, false}, {2, false} then @compare_over = 256
+      when {3, false}             then @compare_over = 512
       when {2, true}              then @compare_two_over = 256
       end
       if Byte::Set.build_exact_nibbles(bitmap_ptr, lo_ptr, hi_ptr)

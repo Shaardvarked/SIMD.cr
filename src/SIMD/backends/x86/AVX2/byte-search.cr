@@ -157,8 +157,8 @@ module SIMD::X86::AVX2
          ja 2b
          jmp 8f
        51:
-         {% if start == "S4" %}
-           {% for _ in 0...4 %}
+         {% if start.starts_with?("S") %}
+           {% for _ in 0...start[1..1].to_i %}
              vmovdqu ($3,$0), %ymm8
              {{c8.id}}
              {{mask.gsub(/@/, "%ymm8").gsub(/~/, "${1:k}").id}}

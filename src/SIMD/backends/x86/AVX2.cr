@@ -166,8 +166,8 @@ module SIMD::X86::AVX2
          leaq -32($4), $0
          jmp 9f
        51:
-         {% if start == "S4" %}
-           {% for k in 0...4 %}
+         {% if start.starts_with?("S") %}
+           {% for k in 0...start[1..1].to_i %}
              vpcmpeqb {{k * 32}}($3), %ymm1, %ymm8
              vpmovmskb %ymm8, ${1:k}
              testl ${1:k}, ${1:k}
@@ -201,7 +201,7 @@ module SIMD::X86::AVX2
          {% end %}
          cmpq $$768, $4
          jb 5b
-         leaq {{start == "P1" ? 32 : 96}}($3), $0
+         leaq {{start == "S1" ? 0 : start == "P1" || start == "S2" ? 32 : 96}}($3), $0
          orq $$31, $0
          subq $3, $0
          incq $0

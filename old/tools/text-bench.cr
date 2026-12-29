@@ -8,7 +8,7 @@ SRC  = Bytes.new(1 << 20) { (97 + R.rand(26)).to_u8 }
 
 {% for op, code in {comma: "SIMD.find_byte(s, 0x2c_u8) || -1", line: "SIMD.find_byte(s, 0x0a_u8) || -1", quote: "SIMD.find_any2(s, 0x22_u8, 0x5c_u8) || -1",
                     three: "SIMD.find_any_of(s, SET3) || -1", six: "SIMD.find_any_of(s, SET6) || -1", low: "SIMD.find_byte_range(s, 0x00_u8, 0x1f_u8) || -1",
-                    space: "SIMD.find_byte_class(s, SIMD::Byte::Class::ASCIIWhitespace) || -1"} %}
+                    space: "SIMD.find_byte_class(s, SIMD::Byte::Class::ASCIIWhitespace) || -1", digit: "SIMD.find_byte_class(s, SIMD::Byte::Class::ASCIIDigit) || -1", ident: "SIMD.find_byte_class(s, SIMD::Byte::Class::ASCIIIdentifierStart) || -1", any3: "SIMD.find_any3(s, 0x22_u8, 0x2c_u8, 0x0a_u8) || -1"} %}
   @[NoInline]
   def one_{{op.id}}(s : Bytes) : Int32
     {{code.id}}
@@ -37,6 +37,9 @@ ARGV.each do |arg|
   pass_six(name, text)
   pass_low(name, text)
   pass_space(name, text)
+  pass_digit(name, text)
+  pass_ident(name, text)
+  pass_any3(name, text)
 end
 
 def spread(mean : Int32, members : String) : Bytes

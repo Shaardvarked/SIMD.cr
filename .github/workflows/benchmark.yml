@@ -73,9 +73,8 @@ jobs:
           (find /usr/local /usr/share /opt -name '*.js' -size +2k -size -100k -print0 2>/dev/null | sort -z | xargs -0 cat || true) | head -c 8000000 > js
           ls -l; cd "$GITHUB_WORKSPACE"
           one() { CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1" START=$3 EXIT=$4 crystal build --release $2/tools/text-bench.cr -o "$RUNNER_TEMP/$1"; }
-          one old old x x & one S4c new S4 c & one B2c new B2 c & wait
-          one P1c new P1 c & one Q1c new Q1 c & one Q1b new Q1 b & wait
-          one P1b new P1 b & one B2b new B2 b & wait
+          one old old x x & one S1c new S1 c & one S2c new S2 c & wait
+          one S4c new S4 c & one P1c new P1 c & wait
           # Without AVX-512, so that these CPUs run the AVX2 kernels too
           export SIMD_DISABLE_FEATURES=avx512f; T="$RUNNER_TEMP/txt"
-          for i in 1 2 3 4 5 6 7 8 9 10 11; do for v in old S4c B2c P1c Q1c Q1b P1b B2b; do SEED=$i "$RUNNER_TEMP/$v" code=$T/code json=$T/json prose=$T/prose js=$T/js | sed "s/^CNT/$v/"; done; done
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do for v in old S1c S2c S4c P1c; do SEED=$i "$RUNNER_TEMP/$v" code=$T/code json=$T/json prose=$T/prose js=$T/js | sed "s/^CNT/$v/"; done; done
