@@ -427,6 +427,7 @@ module SIMD
     return input.size if low == 0_u8 && high == UInt8::MAX
     return count_byte(input, low, backend: backend) if low == high
     trace_resolve("SIMD.count_byte_range", input.size, backend, 16) if CPU.trace?
+    return Scalar.count_byte_range_in_words(input, low, high) if backend.auto? && input.size < 16
     selected = CPU.resolve(backend, input.size, 16)
     case selected
     when .sse2?

@@ -32,8 +32,9 @@
      3 bytes on Zen 3 (up to 1.24 times), 49 and 100 bytes on Neoverse when the length repeats (1.15 to 1.6), and decoding 16 KiB on
      Zen 5 (1.16). [How they work](PLAN.md#base64)
 3. Close what is left against Rust's [`memchr`](https://github.com/BurntSushi/memchr) 2.8.4, timed on the same machines. Up to 256 bytes `find_byte`
-   takes 0.2 to 0.9 times as long, except for a single byte on Neoverse. Behind it: `count_byte` at 8 to 15 bytes (1.15 to 2.1 times), `find_byte`
-   from 512 bytes on Neoverse N2 (1.12 to 1.28), and prepared sets of three from 512 bytes on Zen 3 (1.10 to 1.23).
+   takes 0.2 to 0.9 times as long, except for a single byte on Neoverse, and `count_byte` 0.2 to 0.6 times from 16 bytes on. Behind it: `count_byte` when an
+   input of 1 to 3 bytes repeats (up to 1.5 times, about 1 ns), `find_byte` from 512 bytes on Neoverse N2 (1.12 to 1.28), and
+   prepared sets of three from 512 bytes on Zen 3 (1.10 to 1.23).
 
 ## Waiting on the owner
 

@@ -106,6 +106,10 @@ Homebrew's. x86-64 has no such floor.
   as long. The exceptions are inputs of one short length again and again: 1 byte,
   2 to 4 characters, and on Neoverse 49 and 100 bytes or 66 and 132 characters, which
   take up to 9 ns longer.
+- `count_byte` and `count_byte_range` take inputs under 16 bytes as one or two words, in 0.25 to
+  0.8 times the time from 4 bytes on. On ARM64 they and `count_byte_class` no longer count the last 1 to
+  15 bytes one by one: 63 bytes take 0.3 to 0.5 times as long as before. When one length repeats, some
+  take longer: 1 to 3 bytes up to 1.1 ns, and on Neoverse 65 or 200 bytes up to 2.5 ns, or 4.5 for a class.
 - `find_byte`, `find_any2` and `find_any_of` with a prepared set always put their
   usual search into the caller. That is faster for short inputs and makes each
   call larger in the program, by 80 to 260 instructions on x86-64.

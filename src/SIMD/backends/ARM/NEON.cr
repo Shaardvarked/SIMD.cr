@@ -400,92 +400,122 @@ module SIMD::ARM::NEON
     -1_i64
   end
 
-  def self.count_byte(input : Bytes, needle : UInt8) : Int32
-    ptr = input.to_unsafe
-    limit = (input.size & ~15).to_i64
-    count = 0
-    if limit > 0
-      count = count_equal_blocks(ptr, (input.size & ~63).to_i64, limit, needle.to_u32)
-    end
-    i = limit.to_i32
-    while i < input.size
-      count += 1 if input[i] == needle
-      i += 1
-    end
-    count
-  end
+  # 64 bytes of 0, then 64 of 0xff. The 64 bytes from `k` on are a mask for the last `k` bytes of 64.
+  private LAST_BYTES = {% begin %} StaticArray[{% for i in 0...128 %} {{i < 64 ? 0 : 255}}_u8, {% end %}] {% end %}
 
-  # Counts the bytes equal to `value` in the first `limit` bytes of `ptr`
-  # (`limit` a multiple of 16, `limit64` of 64, `limit64 <= limit`). A
-  # match compares to -1, so subtracting the comparison counts it in its byte
-  # lane: four lanes per 64-byte step, at most 255 steps (16,320 bytes)
-  # before they widen into 32-bit lanes, then 16-byte steps, at most three,
-  # whose lanes (at most 3 each) one byte-wide `addv` sums. An `addv` and
-  # `umov` every 16 bytes would chain each block to the last.
-  @[AlwaysInline]
-  private def self.count_equal_blocks(ptr : Pointer(UInt8), limit64 : Int64, limit : Int64, value : UInt32) : Int32
-    total = 0_u32
-    cur = ptr
-    chunk_end = ptr
-    asm("dup v1.16b, ${6:w}
-         mov $1, $3
-         cmp $1, $4
-         b.hs 4f
+  # Returns how many bytes of `input`, which has at least 16, match. `setup` fills registers from `values`, which are the
+  # operands from `$1` on, and `classify` turns the bytes in the register `@` into ones where they match. Both may use only
+  # `clobbers`.
+  #
+  # A match is -1, so subtracting it counts it in its byte lane. From 65 bytes four vectors run in one step, at most 254
+  # times before the lanes are added up. The last 64 bytes overlap that, and a mask drops what is counted already. Shorter
+  # inputs take one or two vectors from each end in the same way. No byte is tested alone.
+  private macro return_count(input, setup, classify, values, clobbers)
+    {% a = "$" + (values.size + 1).stringify %}
+    {% b = "$" + (values.size + 2).stringify %}
+    {% c = "$" + (values.size + 3).stringify %}
+    # Locals for the operands, as in `first_match`.
+    %start = {{input}}.to_unsafe
+    %size = {{input}}.size.to_u64!
+    %end = %start + %size
+    %masks = LAST_BYTES.to_unsafe
+    {% for value, k in values %} %value{k} = {{value}}
+    {% end %}
+    %count = 0_u32
+    if %size <= 32
+      asm("{{setup.id}}
+           ldr q16, [{{a.id}}]
+           ldur q17, [{{b.id}}, #-16]
+           ldr q18, [{{c.id}}]
+           {{classify.gsub(/@/, "v16.16b").id}}
+           {{classify.gsub(/@/, "v17.16b").id}}
+           and v17.16b, v17.16b, v18.16b
+           add v16.16b, v16.16b, v17.16b
+           addv b16, v16.16b
+           fmov ${0:w}, s16"
+              : "=r"(%count)
+              : {% for value, k in values %} "r"(%value{k}), {% end %} "r"(%start), "r"(%end), "r"(%masks + (%size &+ 32))
+              : {{clobbers.splat}}, "v16", "v17", "v18", "memory"
+              : "volatile")
+      return (0_u32 &- %count).to_u8!.to_i32
+    elsif %size <= 64
+      asm("{{setup.id}}
+           ldp q16, q17, [{{a.id}}]
+           ldp q18, q19, [{{b.id}}, #-32]
+           ldp q20, q21, [{{c.id}}]
+           {% for r in 16..19 %} {{classify.gsub(/@/, "v#{r}.16b").id}}
+           {% end %}
+           and v18.16b, v18.16b, v20.16b
+           and v19.16b, v19.16b, v21.16b
+           add v16.16b, v16.16b, v17.16b
+           add v18.16b, v18.16b, v19.16b
+           add v16.16b, v16.16b, v18.16b
+           addv b16, v16.16b
+           fmov ${0:w}, s16"
+              : "=r"(%count)
+              : {% for value, k in values %} "r"(%value{k}), {% end %} "r"(%start), "r"(%end), "r"(%masks + %size)
+              : {{clobbers.splat}}, "v16", "v17", "v18", "v19", "v20", "v21", "memory"
+              : "volatile")
+      return (0_u32 &- %count).to_u8!.to_i32
+    end
+    # x9 is the place in the input, x10 the end of whole steps and x11 the place to add up the lanes.
+    asm("{{setup.id}}
+         mov x9, {{a.id}}
+         sub x10, {{b.id}}, #1
+         sub x10, x10, x9
+         and x10, x10, #-64
+         add x10, x10, x9
          movi v24.16b, #0
          1:
-         mov $2, #16320
-         add $2, $2, $1
-         cmp $2, $4
-         csel $2, $4, $2, hi
-         movi v20.16b, #0
-         movi v21.16b, #0
-         movi v22.16b, #0
-         movi v23.16b, #0
+         mov x11, #16256
+         add x11, x11, x9
+         cmp x11, x10
+         csel x11, x10, x11, hi
+         {% for r in 20..23 %} movi v{{r}}.16b, #0
+         {% end %}
          2:
-         ldp q16, q17, [$1]
-         ldp q18, q19, [$1, #32]
-         add $1, $1, #64
-         cmeq v16.16b, v16.16b, v1.16b
-         cmeq v17.16b, v17.16b, v1.16b
-         cmeq v18.16b, v18.16b, v1.16b
-         cmeq v19.16b, v19.16b, v1.16b
-         sub v20.16b, v20.16b, v16.16b
-         sub v21.16b, v21.16b, v17.16b
-         sub v22.16b, v22.16b, v18.16b
-         sub v23.16b, v23.16b, v19.16b
-         cmp $1, $2
+         ldp q16, q17, [x9]
+         ldp q18, q19, [x9, #32]
+         add x9, x9, #64
+         {% for r in 16..19 %} {{classify.gsub(/@/, "v#{r}.16b").id}}
+         {% end %}
+         {% for r in 16..19 %} sub v{{r + 4}}.16b, v{{r + 4}}.16b, v{{r}}.16b
+         {% end %}
+         cmp x9, x11
          b.lo 2b
+         cmp x9, x10
+         b.lo 3f
+         ldp q16, q17, [{{b.id}}, #-64]
+         ldp q18, q19, [{{b.id}}, #-32]
+         ldp q4, q5, [{{c.id}}]
+         ldp q6, q7, [{{c.id}}, #32]
+         {% for r in 16..19 %} {{classify.gsub(/@/, "v#{r}.16b").id}}
+         {% end %}
+         {% for r in 16..19 %} and v{{r}}.16b, v{{r}}.16b, v{{r - 12}}.16b
+         {% end %}
+         {% for r in 16..19 %} sub v{{r + 4}}.16b, v{{r + 4}}.16b, v{{r}}.16b
+         {% end %}
+         3:
          uaddlp v20.8h, v20.16b
          uadalp v20.8h, v21.16b
          uadalp v20.8h, v22.16b
          uadalp v20.8h, v23.16b
          uadalp v24.4s, v20.8h
-         cmp $1, $4
+         cmp x9, x10
          b.lo 1b
          addv s24, v24.4s
-         fmov ${0:w}, s24
-         b 5f
-         4:
-         mov ${0:w}, wzr
-         5:
-         cmp $1, $5
-         b.hs 7f
-         movi v20.16b, #0
-         6:
-         ldr q16, [$1], #16
-         cmeq v16.16b, v16.16b, v1.16b
-         sub v20.16b, v20.16b, v16.16b
-         cmp $1, $5
-         b.lo 6b
-         addv b20, v20.16b
-         umov ${2:w}, v20.b[0]
-         add ${0:w}, ${0:w}, ${2:w}
-         7:"
-            : "=&r"(total), "=&r"(cur), "=&r"(chunk_end)
-            : "r"(ptr), "r"(ptr + limit64), "r"(ptr + limit), "r"(value)
-            : "v1", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "cc", "memory"
+         fmov ${0:w}, s24"
+            : "=r"(%count)
+            : {% for value, k in values %} "r"(%value{k}), {% end %} "r"(%start), "r"(%end), "r"(%masks + (((%size &- 1) & 63) &+ 1))
+            : {{clobbers.splat}}, "x9", "x10", "x11", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "cc", "memory"
             : "volatile")
-    total.to_i32
+    %count.to_i32!
+  end
+
+  def self.count_byte(input : Bytes, needle : UInt8) : Int32
+    return Scalar.count_byte_in_words(input, needle) if input.size < WIDTH
+
+    return_count(input, "dup v1.16b, ${1:w}", "cmeq @, @, v1.16b", [needle.to_u32], ["v1"])
   end
 
   def self.first_non_ascii(input : Bytes) : Int32?

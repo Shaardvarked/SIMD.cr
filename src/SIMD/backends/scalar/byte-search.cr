@@ -110,6 +110,62 @@ module SIMD::Scalar
     nil
   end
 
+  # `count_byte` for up to 15 bytes. Words need no vector unit, so this serves every CPU.
+  @[AlwaysInline]
+  def self.count_byte_in_words(input : Bytes, needle : UInt8) : Int32
+    pattern = needle.to_u64! &* ONES
+    low = 0x7f7f_7f7f_7f7f_7f7f_u64
+    count_in_words(input) do |word|
+      # The highest bit of each byte that is zero
+      word ^= pattern
+      ~(((word & low) &+ low) | word | low)
+    end
+  end
+
+  # `count_byte_range` for up to 15 bytes.
+  @[AlwaysInline]
+  def self.count_byte_range_in_words(input : Bytes, low : UInt8, high : UInt8) : Int32
+    lowest = low.to_u64! &* ONES
+    highest = high.to_u64! &* ONES
+    count_in_words(input) { |word| at_least(word, lowest) & at_least(highest, word) }
+  end
+
+  private ONES = 0x0101_0101_0101_0101_u64
+
+  # The highest bit of each byte of `a` that is as large as the one of `b` or larger. Other bits mean nothing.
+  @[AlwaysInline]
+  private def self.at_least(a : UInt64, b : UInt64) : UInt64
+    top = 0x8080_8080_8080_8080_u64
+    lower_bits = (a | top) &- (b & ~top)
+    (a & ~b) | (~(a ^ b) & lower_bits)
+  end
+
+  # Counts the bytes of `input`, at most 15, for which the block sets the highest bit. It gets the input as one word or as
+  # two that may overlap.
+  @[AlwaysInline]
+  private def self.count_in_words(input : Bytes, & : UInt64 -> UInt64) : Int32
+    ptr = input.to_unsafe
+    n = input.size.to_u64!
+    if n >= 8
+      first = (yield SIMD::Unaligned.load(ptr, UInt64)).unsafe_shr(7) & ONES
+      last = (yield SIMD::Unaligned.load(ptr + n - 8, UInt64)).unsafe_shr(7) & ONES
+      # What the first word holds goes, in two steps because all 64 bits go at 8 bytes.
+      found = first &+ last.unsafe_shr((15_u64 &- n) &* 8).unsafe_shr(8)
+    elsif n > 0
+      if n >= 4
+        word = SIMD::Unaligned.load(ptr, UInt32).to_u64! | SIMD::Unaligned.load(ptr + n - 4, UInt32).to_u64!.unsafe_shl((n &- 4) &* 8)
+      else
+        middle = n.unsafe_shr(1)
+        word = ptr[0].to_u64! | ptr[middle].to_u64!.unsafe_shl(middle &* 8) | ptr[n &- 1].to_u64!.unsafe_shl((n &- 1) &* 8)
+      end
+      # What is above the input goes.
+      found = ((yield word).unsafe_shr(7) & ONES).unsafe_shl((8_u64 &- n) &* 8)
+    else
+      return 0
+    end
+    (found &* ONES).unsafe_shr(56).to_i32!
+  end
+
   def self.count_byte_range(input : Bytes, low : UInt8, high : UInt8) : Int32
     count = 0
     input.each do |value|
