@@ -1,12 +1,13 @@
 # SIMD UTF-8 validation (`SIMD::UTF8.valid?` / `SIMD.valid_utf8?`).
 #
 # Dispatches across:
-# - x86-64: AVX-512BW (64B/iter) -> AVX2 (32B/iter) -> SSSE3 (16B/iter) -> Scalar RFC 3629
-# - AArch64: NEON (16B/iter) -> Scalar RFC 3629
+# - x86-64: AVX-512 with VBMI -> AVX2 -> SSSE3 -> Scalar RFC 3629
+# - AArch64: NEON -> Scalar RFC 3629
 #
-# `Auto` requires a full block for each vector kernel. An explicit backend
-# selects the best supported kernel at or below its tier at any length.
-# SSSE3 is tier `SSE41`, so explicit `SSE2` runs Scalar.
+# The AVX-512, AVX2 and NEON kernels take every length. `Auto` runs the SSSE3
+# kernel from 16 bytes. An explicit backend selects the best supported kernel
+# at or below its tier at any length. SSSE3 is tier `SSE41`, so explicit
+# `SSE2` runs Scalar.
 # Even empty inputs go through backend validation and dispatch. With tracing
 # enabled, both entry points report `UTF8.valid?` with `n` in bytes.
 require "./core"
@@ -44,27 +45,26 @@ module SIMD::UTF8
     valid
   end
 
-  # Auto takes each kernel from one block of input; an explicit backend runs
-  # its best kernel at or below its tier at every length, 0 included
-  # (docs/PLAN.md D4). Only vector paths yield a kernel suffix.
+  # Every length runs the best kernel at or below the backend's tier, 0
+  # included (docs/PLAN.md D4), but Auto takes SSSE3 only from one block of
+  # input. Only vector paths yield a kernel suffix.
   private def self.valid_by_tier(ptr : Pointer(UInt8), len : Int32, backend : Backend, &) : Bool
     t = CPU.tier(backend)
-    exact = !backend.auto?
     {% if flag?(:x86_64) %}
-      if t >= 4 && CPU.avx512? && (exact || len >= 64)
+      if t >= 4 && CPU.avx512_vbmi?
         yield "avx512"
         X86::UTF8.valid_avx512(ptr, len)
-      elsif t >= 3 && CPU.supported?(Backend::AVX2) && (exact || len >= 32)
+      elsif t >= 3 && CPU.supported?(Backend::AVX2)
         yield "avx2"
         X86::UTF8.valid_avx2(ptr, len)
-      elsif t >= 2 && CPU.ssse3? && (exact || len >= 16)
+      elsif t >= 2 && CPU.ssse3? && (!backend.auto? || len >= 16)
         yield "ssse3"
         X86::UTF8.valid_ssse3(ptr, len)
       else
         valid_scalar(ptr, len)
       end
     {% elsif flag?(:aarch64) %}
-      if t >= 1 && CPU.supported?(Backend::NEON) && (exact || len >= 16)
+      if t >= 1 && CPU.supported?(Backend::NEON)
         yield "neon"
         ARM::NEON::UTF8.valid_neon(ptr, len)
       else

@@ -66,11 +66,12 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
-      # The UTF-8 kernel now, new ones (AVX2 or NEON, AVX-512), and simdutf.
+      # The UTF-8 kernels before, now, one step below, and simdutf.
       - name: UTF-8
         run: |
-          crystal spec spec/utf-new_spec.cr
-          crystal spec --release spec/utf-new_spec.cr
+          specs="spec/UTF-8_spec.cr spec/guard-pages_spec.cr spec/explicit-tier_spec.cr spec/JSON_spec.cr"
+          crystal spec $specs
+          crystal spec --release $specs
           curl -sSfL -o "$RUNNER_TEMP/s.zip" https://github.com/simdutf/simdutf/releases/download/v9.6.0/singleheader.zip
           echo "80f15da5e637e1adf215a06771708eefed34924da2df1928b9d121d72e7b01ba  $RUNNER_TEMP/s.zip" | sha256sum -c
           unzip -q "$RUNNER_TEMP/s.zip" -d "$RUNNER_TEMP/s"

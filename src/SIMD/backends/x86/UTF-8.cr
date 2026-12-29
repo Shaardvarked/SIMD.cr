@@ -1,18 +1,11 @@
-# x86-64 SIMD UTF-8 validation (Keiser-Lemire 3-table algorithm), one kernel per ISA:
-# - AVX-512BW (64B/iter): valignd $12 + vpalignr + vpshufb + vpcmpgtb/vmovdqu8{%k1}{z}
-# - AVX2 (32B/iter): vperm2i128 $0x21 + vpalignr + vpshufb + vpcmpgtb
-# - SSSE3 (16B/iter): palignr + pshufb + pcmpgtb
+# x86-64 UTF-8 validation. One kernel per ISA:
+# - AVX-512 with VBMI (`AVX-512/UTF-8.cr`): one table with a limit for each lead byte (`vpermb`)
+# - AVX2 (`AVX2/UTF-8.cr`): the algorithm with three lookup tables by John Keiser and Daniel Lemire (`vpshufb`)
+# - SSSE3 (`SSE2/UTF-8.cr`): the same with `pshufb`, 16 bytes at a time
 #
-# - The AVX2 cross-lane shift is, in AT&T operand order,
-#   `vperm2i128 $$0x21, %ymm_curr, %ymm_prev, %ymm_tmp`.
-# - AVX-512BW computes `must23` with `vpcmpgtb %zmm_zero, %zmm_is34, %k1` then
-#   `vmovdqu8 %zmm_0x80, %zmm_must23{%k1}{z}`.
-# - Every `psrlw $$4`/`vpsrlw $$4` is followed by a `0x0F` mask (`pand`/`vpand`/`vpandq`).
-# - Each asm block lists the xmm/ymm/zmm/k1 registers it touches as clobbers.
-#   AVX2 and AVX-512 blocks run `vzeroupper` on both the normal and the early-exit path.
-# - The LUTs are module-level compile-time `StaticArray` constants; nothing is heap-allocated.
-# - Nothing is read past `len`: a tail shorter than `VEC_BYTES` is copied into a
-#   zero-initialized 64-byte stack buffer.
+# A byte is judged by itself and the 3 bytes before it, so any order of overlapping vectors gives the same answer. The
+# AVX2 and AVX-512 kernels use that for the end of the input and for the bytes before a vector, which they load. Nothing
+# outside the input is read. The SSSE3 kernel copies a tail under 16 bytes into a zeroed stack buffer.
 module SIMD::X86::UTF8
   private BYTE_1_HIGH = StaticArray[
     0x02_u8, 0x02_u8, 0x02_u8, 0x02_u8, 0x02_u8, 0x02_u8, 0x02_u8, 0x02_u8,
@@ -54,7 +47,5 @@ module SIMD::X86::UTF8
     ]
   end
 
-  private LUT_SSSE3  = build_lut_block(1)
-  private LUT_AVX2   = build_lut_block(2)
-  private LUT_AVX512 = build_lut_block(4)
+  private LUT_SSSE3 = build_lut_block(1)
 end

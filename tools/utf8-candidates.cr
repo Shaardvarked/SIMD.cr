@@ -1,10 +1,7 @@
 # Times UTF-8 candidates: the kernel in SIMD.cr, new ones, and simdutf. Each sample gets its own random text, because
 # CPUs learn where the accents are in a repeated one.
 require "../src/SIMD"
-{% if flag?(:x86_64) %} require "../spec/utf-x86" {% else %}
-  require "../spec/utf-neon"
-  require "../spec/utf-neon32"
-{% end %}
+require "../spec/utf-old"
 
 {% begin %}
 @[Link(ldflags: "{{env("LIBS").id}} {{flag?(:darwin) ? "-lc++".id : "-lstdc++".id}}")]
@@ -40,7 +37,7 @@ module Text
 end
 
 {% begin %}
-{% for body, i in ["SIMD::UTF8.valid?(z)", flag?(:x86_64) ? "SIMD::X86::NewUTF8.valid_avx2(z.to_unsafe, z.size)" : "SIMD::ARM::NEON::UTF8.valid2(z.to_unsafe, z.size)", flag?(:x86_64) ? "SIMD::X86::NewUTF8.valid_avx512(z.to_unsafe, z.size)" : "SIMD::ARM::NEON::UTF8Stop32.valid2(z.to_unsafe, z.size)", "Other.simdutf_validate_utf8(z.to_unsafe, z.size)"] %}
+{% for body, i in ["SIMD::OldUTF8.valid?(z)", "SIMD::UTF8.valid?(z)", "SIMD::UTF8.valid?(z, backend: BELOW)", "Other.simdutf_validate_utf8(z.to_unsafe, z.size)"] %}
 @[NoInline]
 def run_{{i}}(list : Slice(Bytes)) : Int32
   r = 0
@@ -50,7 +47,9 @@ end
 {% end %}
 {% end %}
 
-SIDES = {% if flag?(:x86_64) %} SIMD::CPU.avx512_vbmi? ? [0, 1, 2, 3] : [0, 1, 3] {% else %} [0, 1, 2, 3] {% end %}
+# The kernels one step below: AVX2 with AVX-512, SSSE3 with AVX2.
+BELOW = {% if flag?(:x86_64) %} SIMD::CPU.avx512_vbmi? ? SIMD::Backend::AVX2 : SIMD::Backend::SSE41 {% else %} SIMD::Backend::Scalar {% end %}
+SIDES = {{ flag?(:x86_64) ? [0, 1, 2, 3] : [0, 1, 3] }}
 
 def time(label, text, sizes)
   times = StaticArray(Array(Float64), 4).new { [] of Float64 }
