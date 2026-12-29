@@ -224,8 +224,8 @@ module SIMD::X86::UTF8
     ok != 0
   end
 
-  # 128 bytes at a time, each time either all ASCII or not. The last 128 overlap those before them, so `n` is at
-  # least 131.
+  # 128 bytes at a time, each time either all ASCII or not. The last 128 overlap those before them and look at the
+  # 16 bytes before that, so `n` is at least 144.
   @[NoInline]
   @[TargetFeature("+avx2")]
   def self.valid_long(ptr : Pointer(UInt8), n : UInt64) : Bool
@@ -411,7 +411,7 @@ module SIMD::X86::UTF8
       return ok != 0
     end
     return true if n == 0
-    return valid_long_512(ptr, n) if n > 258
+    return valid_long_512(ptr, n) if n >= 272
     if n <= 256
       step = Math.min(n &- 64, 64_u64)
       asm("vmovdqu64 ($1), %zmm16
@@ -462,8 +462,8 @@ module SIMD::X86::UTF8
     ok != 0
   end
 
-  # 256 bytes at a time, each time either all ASCII or not. The last 256 overlap those before them, so `n` is at
-  # least 259.
+  # 256 bytes at a time, each time either all ASCII or not. The last 256 overlap those before them and look at the
+  # 16 bytes before that, so `n` is at least 272.
   @[NoInline]
   @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
   def self.valid_long_512(ptr : Pointer(UInt8), n : UInt64) : Bool
