@@ -39,11 +39,6 @@ jobs:
           - {os: ubuntu-latest, sample: 12}
           - {os: ubuntu-latest, sample: 13}
           - {os: ubuntu-latest, sample: 14}
-          - {os: ubuntu-24.04-arm, sample: 15}
-          - {os: ubuntu-24.04-arm, sample: 16}
-          - {os: ubuntu-24.04-arm, sample: 17}
-          - {os: ubuntu-24.04-arm, sample: 18}
-          - {os: ubuntu-24.04-arm, sample: 19}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -67,20 +62,20 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
-      # Both versions against the hand-written C, without AVX-512, then the searches for several bytes.
-      - name: Against C
+      # Ways to start and to leave the AVX2 searches, on real text that the CPU has not seen.
+      - name: Real text
         run: |
-          crystal spec --release spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr
-          export SIMD_DISABLE_FEATURES=avx512
-          kind=; [ "$(uname -m)" = x86_64 ] && kind=-x86
-          for v in old new; do
-            for n in rows search short; do f=$n$kind; [ $n = short ] && f=short; cc -O3 -std=c11 -DIDEAS=0 -c $v/tools/versus-C/$f.c -o "$RUNNER_TEMP/$v-$n.o"; done
-          done
-          one() { CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1" SIMD_VERSUS_C_OBJECTS="$RUNNER_TEMP/$1-rows.o $RUNNER_TEMP/$1-search.o $RUNNER_TEMP/$1-short.o" crystal build --release $1/tools/benchmark-versus-C.cr -o "$RUNNER_TEMP/c-$1"; }
-          one old & one new & wait
-          for i in 1 2 3 4 5 6 7 8 9 10; do for v in old new; do SWAP=$((i % 2)) "$RUNNER_TEMP/c-$v" > "$RUNNER_TEMP/$v.$i"; done; done
-          for v in old new; do echo "SUMMARY $v"; "$RUNNER_TEMP/c-$v" summary $RUNNER_TEMP/$v.[0-9]* | sed "s/^/$v: /"; done
-          CARGO_TARGET_DIR="$RUNNER_TEMP/rust" cargo build --quiet --release --locked --manifest-path tools/versus-libraries/Cargo.toml
-          export LIBS="$RUNNER_TEMP/rust/release/libmemchr_c.a"
-          for v in old new; do CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-s$v" crystal build --release $v/tools/seek-bench.cr -o "$RUNNER_TEMP/s-$v"; done
-          for i in 1 2 3 4 5 6 7 8 9; do for v in old new; do "$RUNNER_TEMP/s-$v" | sed "s/^CNT/$v/"; done; done
+          mkdir -p "$RUNNER_TEMP/txt"; cd "$RUNNER_TEMP/txt"
+          src=$(crystal env CRYSTAL_PATH | tr ':' '\n' | tail -1)
+          (find "$src" -name '*.cr' -print0 | sort -z | xargs -0 cat || true) | head -c 8000000 > code
+          (find /usr/local /usr/share /opt -name '*.json' -size +2k -size -400k -print0 2>/dev/null | sort -z | xargs -0 cat || true) | head -c 8000000 > json
+          (find /usr/local /usr/share /opt -name '*.md' -print0 2>/dev/null | sort -z | xargs -0 cat || true) | head -c 8000000 > prose
+          (find /usr/local /usr/share /opt -name '*.js' -size +2k -size -100k -print0 2>/dev/null | sort -z | xargs -0 cat || true) | head -c 8000000 > js
+          ls -l; cd "$GITHUB_WORKSPACE"
+          one() { CRYSTAL_CACHE_DIR="$RUNNER_TEMP/cache-$1" START=$3 EXIT=$4 crystal build --release $2/tools/text-bench.cr -o "$RUNNER_TEMP/$1"; }
+          one old old x x & one S4c new S4 c & one B2c new B2 c & wait
+          one P1c new P1 c & one Q1c new Q1 c & one Q1b new Q1 b & wait
+          one P1b new P1 b & one B2b new B2 b & wait
+          # Without AVX-512, so that these CPUs run the AVX2 kernels too
+          export SIMD_DISABLE_FEATURES=avx512f; T="$RUNNER_TEMP/txt"
+          for i in 1 2 3 4 5 6 7 8 9 10 11; do for v in old S4c B2c P1c Q1c Q1b P1b B2b; do SEED=$i "$RUNNER_TEMP/$v" code=$T/code json=$T/json prose=$T/prose js=$T/js | sed "s/^CNT/$v/"; done; done

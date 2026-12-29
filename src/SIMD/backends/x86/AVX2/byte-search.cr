@@ -58,6 +58,7 @@ module SIMD::X86::AVX2
     {% c8, c9, c10, c11 = [8, 9, 10, 11].map { |r| classify.gsub(/@/, "%ymm#{r}") } %}
     {% test = flags ? "vptest %ymm12, %ymm12" : "vpmovmskb %ymm12, ${1:k}\ntestl ${1:k}, ${1:k}" %}
     {% mask = flags ? "vpcmpeqb %ymm7, @, @\nvpmovmskb @, ~\nnotl ~" : "vpmovmskb @, ~" %}
+    {% start = env("START") || "P1"; exit = env("EXIT") || "c" %}
     {% first_two = mask.gsub(/@/, "%ymm8").gsub(/~/, "${1:k}") + "\n" + mask.gsub(/@/, "%ymm9").gsub(/~/, "${2:k}") + "\nshlq $$32, $2\norq $2, $1" %}
     asm("{{setup.id}}
          xorl ${0:k}, ${0:k}
@@ -156,13 +157,42 @@ module SIMD::X86::AVX2
          ja 2b
          jmp 8f
        51:
-         vmovdqu ($3,$0), %ymm8
-         vmovdqu 32($3,$0), %ymm9
-         {{c8.id}}
-         {{c9.id}}
-         {{first_two.id}}
-         jnz 9f
-         addq $$64, $0
+         {% if start == "S4" %}
+           {% for _ in 0...4 %}
+             vmovdqu ($3,$0), %ymm8
+             {{c8.id}}
+             {{mask.gsub(/@/, "%ymm8").gsub(/~/, "${1:k}").id}}
+             testl ${1:k}, ${1:k}
+             jnz 9f
+             addq $$32, $0
+           {% end %}
+         {% elsif start == "Q1" %}
+           vmovdqu ($3), %ymm8
+           vmovdqu 32($3), %ymm9
+           vmovdqu 64($3), %ymm10
+           vmovdqu 96($3), %ymm11
+           {{c8.id}}
+           {{c9.id}}
+           {{c10.id}}
+           {{c11.id}}
+           vpor %ymm9, %ymm8, %ymm12
+           vpor %ymm11, %ymm10, %ymm13
+           vpor %ymm13, %ymm12, %ymm12
+           addq $3, $0
+           {{test.id}}
+           jnz 7f
+           movl $$128, ${0:k}
+         {% else %}
+           {% for _ in 0...(start == "B2" ? 2 : 1) %}
+             vmovdqu ($3,$0), %ymm8
+             vmovdqu 32($3,$0), %ymm9
+             {{c8.id}}
+             {{c9.id}}
+             {{first_two.id}}
+             jnz 9f
+             addq $$64, $0
+           {% end %}
+         {% end %}
          cmpq $$2048, $4
          jb 5b
          leaq ($3,$0), $2
@@ -171,6 +201,15 @@ module SIMD::X86::AVX2
          jmp 5b
        7:
          subq $3, $0
+         {% if exit == "b" %}
+         {{first_two.id}}
+         jnz 9f
+         {{mask.gsub(/@/, "%ymm10").gsub(/~/, "${1:k}").id}}
+         {{mask.gsub(/@/, "%ymm11").gsub(/~/, "${2:k}").id}}
+         shlq $$32, $2
+         orq $2, $1
+         addq $$64, $0
+         {% else %}
          {{mask.gsub(/@/, "%ymm10").gsub(/~/, "${1:k}").id}}
          {{mask.gsub(/@/, "%ymm11").gsub(/~/, "${2:k}").id}}
          shlq $$32, $2
@@ -182,6 +221,7 @@ module SIMD::X86::AVX2
          leaq 64($0), %r11
          cmovnzq $2, $1
          cmovzq %r11, $0
+         {% end %}
          jmp 9f
        8:
          xorl ${1:k}, ${1:k}

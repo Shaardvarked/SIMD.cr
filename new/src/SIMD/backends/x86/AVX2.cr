@@ -92,6 +92,8 @@ module SIMD::X86::AVX2
     offset = 0_u64
     bits = 0_u64
     tmp = 0_u64
+    {% begin %}
+    {% start = env("START") || "P1"; exit = env("EXIT") || "c" %}
     asm("vmovq $5, %xmm1
          vpbroadcastb %xmm1, %ymm1
          xorq $0, $0
@@ -164,23 +166,60 @@ module SIMD::X86::AVX2
          leaq -32($4), $0
          jmp 9f
        51:
-         vpcmpeqb ($3), %ymm1, %ymm8
-         vpcmpeqb 32($3), %ymm1, %ymm9
-         vpmovmskb %ymm8, ${1:k}
-         vpmovmskb %ymm9, ${2:k}
-         shlq $$32, $2
-         orq $2, $1
-         jnz 9f
-         addq $$64, $0
+         {% if start == "S4" %}
+           {% for k in 0...4 %}
+             vpcmpeqb {{k * 32}}($3), %ymm1, %ymm8
+             vpmovmskb %ymm8, ${1:k}
+             testl ${1:k}, ${1:k}
+             jnz 9f
+             addq $$32, $0
+           {% end %}
+         {% elsif start == "Q1" %}
+           vpcmpeqb ($3), %ymm1, %ymm8
+           vpcmpeqb 32($3), %ymm1, %ymm9
+           vpcmpeqb 64($3), %ymm1, %ymm10
+           vpcmpeqb 96($3), %ymm1, %ymm11
+           vpor %ymm9, %ymm8, %ymm12
+           vpor %ymm11, %ymm10, %ymm13
+           vpor %ymm13, %ymm12, %ymm12
+           addq $3, $0
+           vpmovmskb %ymm12, ${1:k}
+           testl ${1:k}, ${1:k}
+           jnz 7f
+           movl $$128, ${0:k}
+         {% else %}
+           {% for k in 0...(start == "B2" ? 2 : 1) %}
+             vpcmpeqb {{k * 64}}($3), %ymm1, %ymm8
+             vpcmpeqb {{k * 64 + 32}}($3), %ymm1, %ymm9
+             vpmovmskb %ymm8, ${1:k}
+             vpmovmskb %ymm9, ${2:k}
+             shlq $$32, $2
+             orq $2, $1
+             jnz 9f
+             addq $$64, $0
+           {% end %}
+         {% end %}
          cmpq $$768, $4
          jb 5b
-         leaq 32($3), $0
+         leaq {{start == "P1" ? 32 : 96}}($3), $0
          orq $$31, $0
          subq $3, $0
          incq $0
          jmp 5b
        7:
          subq $3, $0
+         {% if exit == "b" %}
+         vpmovmskb %ymm8, ${1:k}
+         vpmovmskb %ymm9, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         jnz 9f
+         vpmovmskb %ymm10, ${1:k}
+         vpmovmskb %ymm11, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
+         addq $$64, $0
+         {% else %}
          vpmovmskb %ymm10, ${1:k}
          vpmovmskb %ymm11, ${2:k}
          shlq $$32, $2
@@ -192,6 +231,7 @@ module SIMD::X86::AVX2
          leaq 64($0), %r11
          cmovnzq $2, $1
          cmovzq %r11, $0
+         {% end %}
          jmp 9f
        3:
          vmovdqu ($3,$0), %ymm8
@@ -233,6 +273,7 @@ module SIMD::X86::AVX2
             : "r"(base), "r"(n), "r"(needle.to_u64)
             : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15", "r11", "cc", "memory"
             : "volatile")
+    {% end %}
     SIMD::X86.finish_win64_avx
     return -1_i64 if LLVM.expect_i1(bits == 0_u64, false)
     (offset &+ bits.trailing_zeros_count).to_i64!
