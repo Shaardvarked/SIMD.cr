@@ -27,11 +27,16 @@ describe "SIMD byte scans" do
             input[position + 1] = 0x5c_u8 if position + 1 < size
             expected = position < size ? position : nil
             got = [SIMD.find_byte(input, 0x22_u8, backend: backend), SIMD.find_any2(input, 0x5c_u8, 0x22_u8, backend: backend)] +
-                  sets.first(3).map { |set| SIMD.find_any_of(input, set, backend: backend) }
+                  sets.first(3).map { |set| SIMD.find_any_of(input, set, backend: backend) } +
+                  [SIMD.find_any3(input, 0x5c_u8, 0x0a_u8, 0x22_u8, backend: backend), SIMD.find_any_of(input, "}\\{\"".to_slice, backend: backend),
+                   SIMD.find_byte_range(input, 0x21_u8, 0x23_u8, backend: backend)]
             fail "start=#{start} size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got.all?(expected)
             input[position] = 0x3a_u8 if position < size
             got = SIMD.find_any_of(input, sets[3], backend: backend)
             fail "set of 6 start=#{start} size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == expected
+            input[position] = 0x20_u8 if position < size
+            got = SIMD.find_byte_class(input, SIMD::Byte::Class::ASCIIWhitespace, backend: backend)
+            fail "class start=#{start} size=#{size} position=#{position} backend=#{backend}: got #{got}" unless got == expected
           end
         end
       end

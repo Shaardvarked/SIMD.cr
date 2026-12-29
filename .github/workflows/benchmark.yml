@@ -25,12 +25,20 @@ jobs:
       matrix:
         # Several x86-64 jobs, because each lands on whatever CPU the pool hands out.
         include:
-          - {os: ubuntu-24.04-arm, sample: 1}
-          - {os: ubuntu-24.04-arm, sample: 2}
-          - {os: ubuntu-24.04-arm, sample: 3}
-          - {os: ubuntu-24.04-arm, sample: 4}
-          - {os: ubuntu-24.04-arm, sample: 5}
-          - {os: ubuntu-24.04-arm, sample: 6}
+          - {os: ubuntu-latest, sample: 1}
+          - {os: ubuntu-latest, sample: 2}
+          - {os: ubuntu-latest, sample: 3}
+          - {os: ubuntu-latest, sample: 4}
+          - {os: ubuntu-latest, sample: 5}
+          - {os: ubuntu-latest, sample: 6}
+          - {os: ubuntu-latest, sample: 7}
+          - {os: ubuntu-latest, sample: 8}
+          - {os: ubuntu-latest, sample: 9}
+          - {os: ubuntu-latest, sample: 10}
+          - {os: ubuntu-latest, sample: 11}
+          - {os: ubuntu-latest, sample: 12}
+          - {os: ubuntu-latest, sample: 13}
+          - {os: ubuntu-latest, sample: 14}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -54,10 +62,14 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
-      # The long NEON searches as they are, with aligned steps in find_byte, and with aligned steps in all.
-      - name: Aligned searches
+      # Searches for several bytes before and with one shared AVX2 kernel, and the memchr crate.
+      - name: Searches
         run: |
+          crystal spec --release spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr
           CARGO_TARGET_DIR="$RUNNER_TEMP/rust" cargo build --quiet --release --locked --manifest-path tools/versus-libraries/Cargo.toml
           export LIBS="$RUNNER_TEMP/rust/release/libmemchr_c.a"
-          for v in old aligned both; do (cd $v && crystal build --release tools/find-bench.cr -o "$RUNNER_TEMP/$v"); done
-          for i in 1 2 3 4 5 6 7; do for v in old aligned both; do "$RUNNER_TEMP/$v" | sed "s/^CNT/$v/"; done; done
+          for v in old new; do (cd $v && crystal build --release tools/seek-bench.cr -o "$RUNNER_TEMP/$v"); done
+          for i in 1 2 3 4 5 6 7 8 9; do for v in old new; do "$RUNNER_TEMP/$v" | sed "s/^CNT/$v/"; done; done
+          # Without AVX-512, so that these CPUs run the AVX2 kernels too
+          export SIMD_DISABLE_FEATURES=avx512f
+          for i in 1 2 3 4 5 6 7 8 9; do for v in old new; do "$RUNNER_TEMP/$v" | sed "s/^CNT/avx2-$v/"; done; done

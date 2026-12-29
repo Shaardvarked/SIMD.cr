@@ -263,9 +263,6 @@ module SIMD::ARM::NEON
            add $2, $2, #32
            cmp $2, $3
            b.lo 7b
-           cmp $6, {{(flag?(:darwin) ? "#2560" : "#1024").id}}
-           b.lt 8f
-           and $2, $2, #0xfffffffffffffff0
            b 8f
            11:
            add $2, $2, #16
@@ -273,9 +270,6 @@ module SIMD::ARM::NEON
            sub $0, $2, $5
            b 2f
            {% unless flag?(:win32) %} .p2align 3 {% end %}
-         {% else %}
-           cmp $6, #496
-           b.ge 12f
          {% end %}
          6:
          ldp q16, q17, [$2]
@@ -305,19 +299,6 @@ module SIMD::ARM::NEON
          cmp $0, $6
          csel $0, $6, $0, hi
          b 1b
-         {% unless near %}
-           12:
-           ldr q16, [$5]
-           {{c16.id}}
-           shrn v16.8b, v16.8h, #4
-           fmov $1, d16
-           mov $0, #0
-           cbnz $1, 2f
-           add $2, $5, #16
-           and $2, $2, #0xfffffffffffffff0
-           mov $3, $2
-           b 6b
-         {% end %}
          9:
          shrn v16.8b, v16.8h, #4
          shrn v17.8b, v17.8h, #4
@@ -419,7 +400,7 @@ module SIMD::ARM::NEON
     -1_i64
   end
 
-  # 64 zeros, then 64 bytes of ones. The 64 bytes from `k` on are a mask for the last `k` bytes of 64.
+  # 64 bytes of 0, then 64 of 0xff. The 64 bytes from `k` on are a mask for the last `k` bytes of 64.
   private LAST_BYTES = {% begin %} StaticArray[{% for i in 0...128 %} {{i < 64 ? 0 : 255}}_u8, {% end %}] {% end %}
 
   # Returns how many bytes of `input`, which has at least 16, match. `setup` fills registers from `values`, which are the

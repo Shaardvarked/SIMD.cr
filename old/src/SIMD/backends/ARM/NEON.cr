@@ -400,7 +400,7 @@ module SIMD::ARM::NEON
     -1_i64
   end
 
-  # 64 zeros, then 64 bytes of ones. The 64 bytes from `k` on are a mask for the last `k` bytes of 64.
+  # 64 bytes of 0, then 64 of 0xff. The 64 bytes from `k` on are a mask for the last `k` bytes of 64.
   private LAST_BYTES = {% begin %} StaticArray[{% for i in 0...128 %} {{i < 64 ? 0 : 255}}_u8, {% end %}] {% end %}
 
   # Returns how many bytes of `input`, which has at least 16, match. `setup` fills registers from `values`, which are the
