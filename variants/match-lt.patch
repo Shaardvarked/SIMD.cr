@@ -1,0 +1,13 @@
+diff --git i/src/SIMD/compiler/kernel-compiler/90-method.crfrag w/src/SIMD/compiler/kernel-compiler/90-method.crfrag
+index b5d007c..f03369e 100644
+--- i/src/SIMD/compiler/kernel-compiler/90-method.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/90-method.crfrag
+@@ -398,7 +398,7 @@
+                 # eight instructions in place of five. On AArch64 it does not,
+                 # and the asm would keep the dispatcher out of its callers.
+                 # Wider elements take few steps here, and did not gain.
+-                {% if flag?(:x86_64) && element_bytes == 1 %}asm("" : "=r"(_simd_stopped) : "0"(1_u32)){% else %}_simd_stopped = 1_u32{% end %}
++                {% if flag?(:x86_64) && element_bytes <= 2 %}asm("" : "=r"(_simd_stopped) : "0"(1_u32)){% else %}_simd_stopped = 1_u32{% end %}
+                 break
+               end
+             {% elsif node[:op] == "first_match" %}

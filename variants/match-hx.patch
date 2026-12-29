@@ -1,0 +1,74 @@
+diff --git i/spec/compiler-early-exit_spec.cr w/spec/compiler-early-exit_spec.cr
+index eee97ff..26f2365 100644
+--- i/spec/compiler-early-exit_spec.cr
++++ w/spec/compiler-early-exit_spec.cr
+@@ -209,7 +209,7 @@ describe "integer graphs that stop at the first match" do
+       (1..15).each do |n|
+         {% for type, size in {UInt8: 1, Int8: 1, UInt16: 2, Int16: 2, UInt32: 4} %}
+           input = Slice({{type.id}}).new(n) { {{type.id}}.new(3) }
+-          expected = n >= 16 // {{size}} // {{size == 1 ? 2 : 1}} ? (n >= 32 // {{size}} && SIMD::CPU.features.avx2? ? "avx2" : "sse2") : "scalar"
++          expected = n >= 16 // {{size}} // {{size <= 2 ? 2 : 1}} ? (n >= 32 // {{size}} && SIMD::CPU.features.avx2? ? "avx2" : "sse2") : "scalar"
+           {% for terminal in %w(first_match any_match all_match) %}
+             events = SIMD::CPU.capture_dispatch { Test::EarlyExit.{{terminal.id}}_{{type.stringify.downcase.id}}(input, {{type.id}}.new(5)) }
+             events.map(&.ran).should eq([expected])
+diff --git i/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag w/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag
+index c2f232f..e5a8e27 100644
+--- i/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/70-region-setup-tail.crfrag
+@@ -93,7 +93,7 @@
+     # An SSE kernel of that kind also takes 8 to 15 bytes: the first and the
+     # last 8, which may overlap, fill one vector. For wider elements the plain
+     # loop has few steps and is often faster.
+-    {% half_block = overlap_tail && (isa == :sse2 || isa == :sse41) && element_bytes == 1 %}
++    {% half_block = overlap_tail && (isa == :sse2 || isa == :sse41) && element_bytes <= 2 %}
+     {% tail_body = "" %}
+     {% unless tail_mode %}
+       {% instructions = instructions.reject { |line| line.starts_with?("#TZ# ") } %}
+diff --git i/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
+index dc3dc26..bd4f076 100644
+--- i/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/72-region-loops.crfrag
+@@ -114,7 +114,7 @@
+           {% end %}
+           {% if terminal == "first_match" %}
+             # Bits from 8 up belong to the last 8 bytes.
+-            {% body += "\njz 8f\nbsfq @bits@, @first@\nleaq (@first@,@limit@), @bits@\ncmpq $$8, @first@\ncmovaeq @bits@, @first@" %}
++            {% body += "\njz 8f\nbsfq @bits@, @first@\nleaq (@first@,@limit@), @bits@\ncmpq $$8, @first@\ncmovaeq @bits@, @first@" + (element_bytes == 2 ? "\nshrq $$1, @first@" : "") %}
+           {% end %}
+           {% body += "\njmp 8f" %}
+         {% end %}
+diff --git i/src/SIMD/compiler/kernel-compiler/90-method.crfrag w/src/SIMD/compiler/kernel-compiler/90-method.crfrag
+index b5d007c..3bf362d 100644
+--- i/src/SIMD/compiler/kernel-compiler/90-method.crfrag
++++ w/src/SIMD/compiler/kernel-compiler/90-method.crfrag
+@@ -135,7 +135,7 @@
+       {% end %}{% elsif ilv_roles.values.includes?(3) %}_simd_ioff3 = 0_u64{% end %}
+       {% if packed %}_simd_packed_offset = 0_u64{% end %}
+       {% if packed && element_kind == :u16 && isa == :avx2 && !avx512 %}_simd_packed_tmp = 0_u64{% end %}
+-      if {% if half_block %}_simd_n >= 8{% else %}_simd_limit > 0{% end %}{% if tail_mode %} || _simd_tail != 0{% end %}
++      if {% if half_block %}_simd_n >= {{shape[:lanes] // 2}}{% else %}_simd_limit > 0{% end %}{% if tail_mode %} || _simd_tail != 0{% end %}
+         asm({{body}} : {% for operand, i in operands.select { |o| o[:role] == :output } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
+           : {% for operand, i in operands.select { |o| o[:role] == :input } %}{{",".id if i > 0}}{{operand[:constraint]}}({{operand[:expr]}}){% end %}
+           : {% for clobber, i in clobbers %}{{",".id if i > 0}}{{clobber}}{% end %} : "volatile")
+@@ -398,7 +398,7 @@
+                 # eight instructions in place of five. On AArch64 it does not,
+                 # and the asm would keep the dispatcher out of its callers.
+                 # Wider elements take few steps here, and did not gain.
+-                {% if flag?(:x86_64) && element_bytes == 1 %}asm("" : "=r"(_simd_stopped) : "0"(1_u32)){% else %}_simd_stopped = 1_u32{% end %}
++                {% if flag?(:x86_64) && element_bytes <= 2 %}asm("" : "=r"(_simd_stopped) : "0"(1_u32)){% else %}_simd_stopped = 1_u32{% end %}
+                 break
+               end
+             {% elsif node[:op] == "first_match" %}
+diff --git i/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag w/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag
+index c533f9e..10773ec 100644
+--- i/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag
++++ w/src/SIMD/compiler/kernel-family/20-tier-detect.crfrag
+@@ -335,7 +335,7 @@
+     # A match over plain byte sources runs the SSE kernel from 8 bytes on.
+     # The kernel tests the first and the last 8 in one vector.
+     {% half_match = 0 %}
+-    {% if flag?(:x86_64) && sparse_match && terminal != "count_match" && !float_family && !lanes_used && !sse2_scalar && lane_count == 16 && param_types_norm.values.all? { |t| !t.starts_with?("Slice(") || t == "Slice(#{element_type_norm.id})" } %}
++    {% if flag?(:x86_64) && sparse_match && terminal != "count_match" && !float_family && !lanes_used && !sse2_scalar && lane_count >= 8 && param_types_norm.values.all? { |t| !t.starts_with?("Slice(") || t == "Slice(#{element_type_norm.id})" } %}
+       {% half_match = lane_count // 2 %}
+     {% end %}
+     {% int_reduction = int_avx512 && stores == 0 && ["sum_wrap", "sum_widen", "dot_widen", "min_reduce", "max_reduce"].includes?(terminal) %}
