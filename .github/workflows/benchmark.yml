@@ -39,10 +39,10 @@ jobs:
           - {os: ubuntu-latest, sample: 12}
           - {os: ubuntu-latest, sample: 13}
           - {os: ubuntu-latest, sample: 14}
-          - {os: ubuntu-latest, sample: 15}
-          - {os: ubuntu-latest, sample: 16}
-          - {os: ubuntu-latest, sample: 17}
-          - {os: ubuntu-latest, sample: 18}
+          - {os: ubuntu-24.04-arm, sample: 15}
+          - {os: ubuntu-24.04-arm, sample: 16}
+          - {os: ubuntu-24.04-arm, sample: 17}
+          - {os: ubuntu-24.04-arm, sample: 18}
     name: ${{ matrix.os }} ${{ matrix.sample }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -66,7 +66,7 @@ jobs:
           crystal spec spec/byte-set_spec.cr spec/find-any-of_spec.cr spec/short-byte-scans_spec.cr \
             spec/short-mismatch_spec.cr spec/byte-scan-positions_spec.cr spec/guard-pages_spec.cr \
             spec/explicit-tier_spec.cr spec/compiler-early-exit_spec.cr spec/dispatch_spec.cr spec/elementwise-policy_spec.cr
-      # The UTF-8 kernel now, new ones (AVX2, AVX-512 from 80 bytes, AVX-512 from 256 bytes), and simdutf.
+      # The UTF-8 kernel now, new ones (AVX2 or NEON, AVX-512), and simdutf.
       - name: UTF-8
         run: |
           crystal spec spec/utf-new_spec.cr

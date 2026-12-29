@@ -39,6 +39,25 @@ module SIMD::X86::UTF8
     vpxor %ymm5, %ymm2, %ymm2
     vpor %ymm2, %ymm7, %ymm7"
 
+  # The same for the vector at DSP from the input pointer PTR, which has 3 bytes before it.
+  {% begin %}
+    private CHECK_AT = {{"
+    vmovdqu DSP-1(PTR), %ymm4
+    vmovdqu DSP-2(PTR), %ymm5
+    vmovdqu DSP-3(PTR), %ymm6
+    vmovdqu DSP(PTR), %ymm3" + CHECK.gsub(/IN/, "%ymm3")}}
+  {% end %}
+
+  # The first vector of the input. Zeros stand for the bytes before it.
+  {% begin %}
+    private CHECK_FIRST = {{"
+    vmovdqu (PTR), %ymm0
+    vperm2i128 $$0x08, %ymm0, %ymm0, %ymm3
+    vpalignr $$15, %ymm3, %ymm0, %ymm4
+    vpalignr $$14, %ymm3, %ymm0, %ymm5
+    vpalignr $$13, %ymm3, %ymm0, %ymm6" + CHECK.gsub(/IN/, "%ymm0")}}
+  {% end %}
+
   private SETUP = "
     vmovdqu (LUT), %ymm8
     vmovdqu 32(LUT), %ymm9
@@ -95,7 +114,7 @@ module SIMD::X86::UTF8
     end
   end
 
-  def self.valid2(ptr : Pointer(UInt8), len : Int32, avx512 : Int32) : Bool
+  def self.valid_avx2(ptr : Pointer(UInt8), len : Int32) : Bool
     n = len.to_u64!
     if len < 16
       upper = 0_u64
@@ -112,11 +131,9 @@ module SIMD::X86::UTF8
       end
       return (lower | upper) & 0x8080808080808080_u64 == 0 || valid_under_16(lower, upper)
     end
-    if len <= 128
-      return true if ascii?(ptr, n)
-      return valid_short(ptr, n) if len < 80
-    end
-    len >= avx512 ? valid_long_avx512(ptr, n) : valid_long(ptr, n)
+    return true if len <= 128 && ascii?(ptr, n)
+    return valid_short(ptr, n) if len < 67
+    len < 259 ? valid_blocks(ptr, n) : valid_long(ptr, n)
   end
 
   @[NoInline]
@@ -175,207 +192,368 @@ module SIMD::X86::UTF8
     ok != 0
   end
 
-  # `n` is at least 80: the last 64 bytes then have 16 before them.
+  # 64 bytes at a time, without a test for ASCII. `n` is at least 67, so the last block has 3 bytes before it.
   @[NoInline]
   @[TargetFeature("+avx2")]
-  def self.valid_long(ptr : Pointer(UInt8), n : UInt64) : Bool
-    ok = 0_u64
-    left = 0_u64
+  def self.valid_blocks(ptr : Pointer(UInt8), n : UInt64) : Bool
+    ok = 0_u32
     {% begin %}
-      asm({{(SETUP.gsub(/LUT/, "$4") + "
-           1:
-           movq $3, $2
-           subq $1, $2
-           cmpq $$128, $2
-           jb 3f
-           .p2align 4
+      {% at = CHECK_AT.gsub(/PTR/, "$1") %}
+      asm({{(SETUP.gsub(/LUT/, "$3") + CHECK_FIRST.gsub(/PTR/, "$1") + at.gsub(/DSP/, "32") + "
+           addq $$64, $1
+           cmpq $2, $1
+           jae 2f
+           1:" + at.gsub(/DSP/, "0") + at.gsub(/DSP/, "32") + "
+           addq $$64, $1
+           cmpq $2, $1
+           jb 1b
            2:
-           vmovdqu ($1), %ymm0
-           vmovdqu 64($1), %ymm1
-           vpor 32($1), %ymm0, %ymm0
-           vpor 96($1), %ymm1, %ymm1
-           vpor %ymm1, %ymm0, %ymm0
-           vpmovmskb %ymm0, ${0:k}
-           testl ${0:k}, ${0:k}
-           jnz 4f
-           subq $$-128, $1
-           addq $$-128, $2
-           cmpq $$128, $2
-           jae 2b
-           3:
-           cmpq $$64, $2
-           jae 4f
-           testq $2, $2
-           jz 8f
-           leaq -64($3), $1
-           movl $$64, ${2:k}
-           .p2align 4
-           4:
-           vmovdqu ($1), %ymm0
-           vmovdqu 32($1), %ymm1
-           vpor %ymm0, %ymm1, %ymm4
-           vpmovmskb %ymm4, ${0:k}
-           testl ${0:k}, ${0:k}
-           jz 7f
-           cmpq $1, $5
-           je 6f
-           vmovdqu -1($1), %ymm4
-           vmovdqu -2($1), %ymm5
-           vmovdqu -3($1), %ymm6
-           5:" + CHECK.gsub(/IN/, "%ymm0") + "
-           vmovdqu 31($1), %ymm4
-           vmovdqu 30($1), %ymm5
-           vmovdqu 29($1), %ymm6" + CHECK.gsub(/IN/, "%ymm1") + "
-           addq $$64, $1
-           subq $$64, $2
-           jz 8f
-           cmpq $$64, $2
-           jb 3b
-           testl $$0x3c0, ${2:k}
-           jnz 4b
-           vptest %ymm7, %ymm7
-           jz 4b
-           jmp 9f
-           6:
-           vperm2i128 $$0x08, %ymm0, %ymm0, %ymm3
-           vpalignr $$15, %ymm3, %ymm0, %ymm4
-           vpalignr $$14, %ymm3, %ymm0, %ymm5
-           vpalignr $$13, %ymm3, %ymm0, %ymm6
-           jmp 5b
-           7:
-           cmpq $1, $5
-           je 72f
-           vmovdqu -16($1), %xmm4
-           vpsubusb 224($4), %xmm4, %xmm4
+           movq $2, $1" + at.gsub(/DSP/, "0") + at.gsub(/DSP/, "32") + "
+           vmovdqu 48($1), %xmm4
+           vpsubusb 224($3), %xmm4, %xmm4
            vpor %ymm4, %ymm7, %ymm7
-           72:
-           addq $$64, $1
-           subq $$64, $2
-           jnz 1b
-           8:
-           vmovdqu -16($3), %xmm4
-           vpsubusb 224($4), %xmm4, %xmm4
-           vpor %ymm4, %ymm7, %ymm7
-           9:
-           xorl ${0:k}, ${0:k}
+           xorl $0, $0
            vptest %ymm7, %ymm7
            sete ${0:b}
            vzeroupper").split("\n").map(&.strip).join("\n")}}
-              : "=&q"(ok), "=&r"(ptr), "=&r"(left)
-              : "r"(ptr + n), "r"(TABLES.to_unsafe), "r"(ptr), "1"(ptr)
+              : "=&q"(ok), "=&r"(ptr)
+              : "r"(ptr + n - 64), "r"(TABLES.to_unsafe), "1"(ptr)
               : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14",
                 "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "cc", "memory" : "volatile")
     {% end %}
     ok != 0
   end
 
-  # The same with registers 16 and up only, which need no `vzeroupper`.
+  # 128 bytes at a time, each time either all ASCII or not. The last 128 overlap those before them, so `n` is at
+  # least 131.
   @[NoInline]
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl")]
-  def self.valid_long_avx512(ptr : Pointer(UInt8), n : UInt64) : Bool
+  @[TargetFeature("+avx2")]
+  def self.valid_long(ptr : Pointer(UInt8), n : UInt64) : Bool
     ok = 0_u64
     left = 0_u64
     {% begin %}
-      asm({{("vbroadcasti32x4 ($4), %zmm24
-           vbroadcasti32x4 32($4), %zmm25
-           vbroadcasti32x4 64($4), %zmm26
-           vbroadcasti32x4 96($4), %zmm27
-           vbroadcasti32x4 128($4), %zmm28
-           vbroadcasti32x4 160($4), %zmm29
-           vbroadcasti32x4 192($4), %zmm30
-           vpxorq %xmm31, %xmm31, %xmm31
+      {% at = CHECK_AT.gsub(/PTR/, "$1") %}
+      {% ascii = "
+           vmovdqu ($1), %ymm0
+           vmovdqu 64($1), %ymm1
+           vpor 32($1), %ymm0, %ymm0
+           vpor 96($1), %ymm1, %ymm1
+           vpor %ymm1, %ymm0, %ymm0
+           vpmovmskb %ymm0, ${0:k}
+           testl ${0:k}, ${0:k}" %}
+      asm({{(SETUP.gsub(/LUT/, "$4") + ascii + "
+           jnz 3f
+           subq $$-128, $1
+           andq $$-32, $1
+           movq $3, $2
+           subq $1, $2
+           cmpq $$128, $2
+           jb 2f
+           .p2align 4
+           1:" + ascii + "
+           jnz 5f
+           subq $$-128, $1
+           addq $$-128, $2
+           cmpq $$128, $2
+           jae 1b
+           2:
+           testq $2, $2
+           jz 9f
+           leaq -128($3), $1
+           movl $$128, ${2:k}
+           jmp 1b
+           3:" + CHECK_FIRST.gsub(/PTR/, "$1") + at.gsub(/DSP/, "32") + "
+           addq $$64, $1
+           andq $$-32, $1
+           movq $3, $2
+           subq $1, $2
+           cmpq $$128, $2
+           jb 6f
+           .p2align 4
+           4:" + ascii + "
+           jz 7f
+           5:" + at.gsub(/DSP/, "0") + at.gsub(/DSP/, "32") + at.gsub(/DSP/, "64") + at.gsub(/DSP/, "96") + "
+           subq $$-128, $1
+           addq $$-128, $2
+           testl $$0xf80, ${2:k}
+           jz 8f
+           cmpq $$128, $2
+           jae 4b
+           6:
+           testq $2, $2
+           jz 9f
+           leaq -128($3), $1
+           movl $$128, ${2:k}
+           jmp 4b
+           7:
+           vmovdqu -16($1), %xmm4
+           vpsubusb 224($4), %xmm4, %xmm4
+           vpor %ymm4, %ymm7, %ymm7
+           subq $$-128, $1
+           addq $$-128, $2
+           cmpq $$128, $2
+           jae 1b
+           jmp 2b
+           8:
+           vptest %ymm7, %ymm7
+           jnz 9f
+           cmpq $$128, $2
+           jae 4b
+           jmp 6b
+           9:
+           vmovdqu -16($3), %xmm4
+           vpsubusb 224($4), %xmm4, %xmm4
+           vpor %ymm4, %ymm7, %ymm7
+           xorl ${0:k}, ${0:k}
+           vptest %ymm7, %ymm7
+           sete ${0:b}
+           vzeroupper").split("\n").map(&.strip).join("\n")}}
+              : "=&q"(ok), "=&r"(ptr), "=&r"(left)
+              : "r"(ptr + n), "r"(TABLES.to_unsafe), "1"(ptr)
+              : "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14",
+                "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "cc", "memory" : "volatile")
+    {% end %}
+    ok != 0
+  end
+
+  # What to subtract from the byte after a lead byte, by the low 6 bits of the lead: the result is under 0x80 when that
+  # byte may follow. Then the limits of the last 3 bytes, and the constants. The idea of this table comes from ffutf by
+  # Peter Fors (MIT license), which simdutf uses too.
+  TABLES_512 = StaticArray(UInt8, 140).new do |i|
+    case i
+    when 0, 1, 53..63 then 0xc0_u8
+    when 32           then 0xa0_u8
+    when 45           then 0x20_u8
+    when 48           then 0x90_u8
+    when 52           then 0x10_u8
+    when 0...64       then 0x80_u8
+    when 125          then 0x70_u8
+    when 126          then 0x60_u8
+    when 127          then 0x40_u8
+    when 64...128     then 0xff_u8
+    when 128...132    then 0x40_u8
+    when 132...136    then 0x60_u8
+    else                   0x70_u8
+    end
+  end
+
+  private SETUP_512 = "
+    vmovdqu64 (LUT), %zmm24
+    vpbroadcastd 128(LUT), %zmm25
+    vpbroadcastd 132(LUT), %zmm26
+    vpbroadcastd 136(LUT), %zmm27"
+
+  # The vector CUR, with the bytes 1, 2 and 3 places before it in 20, 22 and 23. Bit 7 of each byte of 22 says whether it
+  # is wrong: it continues a character and must not, or the other way round, or it is out of the range after its lead byte.
+  private CHECK_512 = "
+    vpsubusb %zmm25, %zmm20, %zmm21
+    vpermb %zmm24, %zmm20, %zmm20
+    vpsubusb %zmm26, %zmm22, %zmm22
+    vpsubusb %zmm27, %zmm23, %zmm23
+    vpternlogq $$0xfe, %zmm21, %zmm23, %zmm22
+    vpaddb %zmm25, CUR, %zmm23
+    vpsubb %zmm20, CUR, %zmm20
+    vpternlogq $$0x78, CUR, %zmm23, %zmm22
+    vpternlogq $$0xf8, %zmm20, %zmm21, %zmm22"
+
+  {% begin %}
+    private CHECK_512_AT = {{"
+    vmovdqu64 DSP-1(PTR), %zmm20
+    vmovdqu64 DSP-2(PTR), %zmm22
+    vmovdqu64 DSP-3(PTR), %zmm23" + CHECK_512 + "
+    vporq %zmm22, %zmm31, %zmm31"}}
+  {% end %}
+
+  # The first 64 bytes, loaded in CUR. Zeros stand for the bytes before them.
+  {% begin %}
+    private CHECK_512_FIRST = {{"
+    kxnorq %k1, %k1, %k1
+    kshiftlq $$1, %k1, %k2
+    kshiftlq $$2, %k1, %k3
+    kshiftlq $$3, %k1, %k4
+    vmovdqu8 -1(PTR), %zmm20{%k2}{z}
+    vmovdqu8 -2(PTR), %zmm22{%k3}{z}
+    vmovdqu8 -3(PTR), %zmm23{%k4}{z}" + CHECK_512 + "
+    vmovdqa64 %zmm22, %zmm31"}}
+  {% end %}
+
+  # Registers 16 and up need no `vzeroupper`.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  def self.valid_avx512(ptr : Pointer(UInt8), len : Int32) : Bool
+    ok = 0_u64
+    n = len.to_u64!
+    if n &- 1 < 64
+      # One masked load that ends with the input, whatever its length.
+      {% begin %}
+        asm({{("
+             kmovq $2, %k1
+             vmovdqu8 -64($1), %zmm16{%k1}{z}
+             vpmovb2m %zmm16, %k2
+             kortestq %k2, %k2
+             jz 1f" + SETUP_512.gsub(/LUT/, "$3") + "
+             kshiftlq $$1, %k1, %k2
+             kshiftlq $$2, %k1, %k3
+             kshiftlq $$3, %k1, %k4
+             vmovdqu8 -65($1), %zmm20{%k2}{z}
+             vmovdqu8 -66($1), %zmm22{%k3}{z}
+             vmovdqu8 -67($1), %zmm23{%k4}{z}" + CHECK_512.gsub(/CUR/, "%zmm16") + "
+             vpsubusb 64($3), %zmm16, %zmm16
+             vporq %zmm16, %zmm22, %zmm22
+             vpmovb2m %zmm22, %k2
+             kortestq %k2, %k2
+             1:
+             sete ${0:b}").split("\n").map(&.strip).join("\n")}}
+                : "=q"(ok) : "r"(ptr + n), "r"(UInt64::MAX.unsafe_shl(64_u64 &- n)), "r"(TABLES_512.to_unsafe), "0"(0_u64)
+                : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm23", "xmm24", "xmm25", "xmm26", "xmm27", "xmm31",
+                "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "zmm25", "zmm26", "zmm27", "zmm31", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
+      {% end %}
+      return ok != 0
+    end
+    return true if n == 0
+    return valid_long_512(ptr, n) if n > 258
+    if n <= 256
+      step = Math.min(n &- 64, 64_u64)
+      asm("vmovdqu64 ($1), %zmm16
+           vmovdqu64 -64($2), %zmm17
+           vporq ($1, $3), %zmm16, %zmm16
+           vpternlogq $$0xfe, ($4), %zmm17, %zmm16
+           vpmovb2m %zmm16, %k1
+           kortestq %k1, %k1
+           sete ${0:b}"
+              : "=q"(ok) : "r"(ptr), "r"(ptr + n), "r"(step), "r"(ptr + n - 64 - step), "0"(0_u64)
+              : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm23", "xmm24", "xmm25", "xmm26", "xmm27", "xmm31",
+                "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "zmm25", "zmm26", "zmm27", "zmm31", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
+      return true if ok != 0
+    end
+    n < 67 ? valid_avx2(ptr, len) : valid_blocks_512(ptr, n)
+  end
+
+  # 64 bytes at a time, without a test for ASCII. `n` is at least 67, so the last block has 3 bytes before it.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  def self.valid_blocks_512(ptr : Pointer(UInt8), n : UInt64) : Bool
+    ok = 0_u64
+    {% begin %}
+      {% at = CHECK_512_AT.gsub(/PTR/, "$1").gsub(/DSP/, "0").gsub(/CUR/, "%zmm16") %}
+      asm({{(SETUP_512.gsub(/LUT/, "$3") + "
+           vmovdqu64 ($1), %zmm16" + CHECK_512_FIRST.gsub(/PTR/, "$1").gsub(/CUR/, "%zmm16") + "
+           addq $$64, $1
+           cmpq $2, $1
+           jae 2f
            1:
+           vmovdqu64 ($1), %zmm16" + at + "
+           addq $$64, $1
+           cmpq $2, $1
+           jb 1b
+           2:
+           movq $2, $1
+           vmovdqu64 ($1), %zmm16" + at + "
+           vpsubusb 64($3), %zmm16, %zmm16
+           vporq %zmm16, %zmm31, %zmm31
+           xorl ${0:k}, ${0:k}
+           vpmovb2m %zmm31, %k1
+           kortestq %k1, %k1
+           sete ${0:b}").split("\n").map(&.strip).join("\n")}}
+              : "=&q"(ok), "=&r"(ptr) : "r"(ptr + n - 64), "r"(TABLES_512.to_unsafe), "1"(ptr)
+              : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm23", "xmm24", "xmm25", "xmm26", "xmm27", "xmm31",
+                "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "zmm25", "zmm26", "zmm27", "zmm31", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
+    {% end %}
+    ok != 0
+  end
+
+  # 256 bytes at a time, each time either all ASCII or not. The last 256 overlap those before them, so `n` is at
+  # least 259.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  def self.valid_long_512(ptr : Pointer(UInt8), n : UInt64) : Bool
+    ok = 0_u64
+    left = 0_u64
+    {% begin %}
+      {% at = CHECK_512_AT.gsub(/PTR/, "$1") %}
+      {% ascii = "
+           vmovdqu64 ($1), %zmm16
+           vmovdqu64 64($1), %zmm17
+           vmovdqu64 128($1), %zmm18
+           vmovdqu64 192($1), %zmm19
+           vporq %zmm16, %zmm17, %zmm20
+           vpternlogq $$0xfe, %zmm18, %zmm19, %zmm20
+           vpmovb2m %zmm20, %k1
+           kortestq %k1, %k1" %}
+      asm({{(SETUP_512.gsub(/LUT/, "$4") + "
+           vpxorq %xmm31, %xmm31, %xmm31" + ascii + "
+           jnz 3f
+           addq $$256, $1
+           andq $$-64, $1
            movq $3, $2
            subq $1, $2
            cmpq $$256, $2
-           jb 3f
+           jb 2f
            .p2align 4
-           2:
-           vmovdqu64 ($1), %zmm16
-           vmovdqu64 128($1), %zmm17
-           vporq 64($1), %zmm16, %zmm16
-           vporq 192($1), %zmm17, %zmm17
-           vporq %zmm17, %zmm16, %zmm16
-           vpmovb2m %zmm16, %k1
-           kortestq %k1, %k1
-           jnz 4f
+           1:" + ascii + "
+           jnz 5f
            addq $$256, $1
            subq $$256, $2
            cmpq $$256, $2
-           jae 2b
-           3:
-           cmpq $$64, $2
-           jae 4f
+           jae 1b
+           2:
            testq $2, $2
-           jz 8f
-           leaq -64($3), $1
-           movl $$64, ${2:k}
+           jz 9f
+           leaq -256($3), $1
+           movl $$256, ${2:k}
+           jmp 1b
+           3:" + CHECK_512_FIRST.gsub(/PTR/, "$1").gsub(/CUR/, "%zmm16") + at.gsub(/DSP/, "64").gsub(/CUR/, "%zmm17") + "
+           subq $$-128, $1
+           andq $$-64, $1
+           movq $3, $2
+           subq $1, $2
+           cmpq $$256, $2
+           jb 6f
            .p2align 4
-           4:
-           vmovdqu64 ($1), %zmm16
-           vpmovb2m %zmm16, %k1
-           kortestq %k1, %k1
+           4:" + ascii + "
            jz 7f
-           cmpq $1, $5
-           je 6f
-           vmovdqu64 -1($1), %zmm20
-           vmovdqu64 -2($1), %zmm21
-           vmovdqu64 -3($1), %zmm22
-           5:
-           vpsrlw $$4, %zmm20, %zmm18
-           vpandq %zmm27, %zmm20, %zmm20
-           vpsrlw $$4, %zmm16, %zmm19
-           vpandq %zmm27, %zmm18, %zmm18
-           vpandq %zmm27, %zmm19, %zmm19
-           vpshufb %zmm20, %zmm25, %zmm20
-           vpshufb %zmm18, %zmm24, %zmm18
-           vpshufb %zmm19, %zmm26, %zmm19
-           vpsubusb %zmm28, %zmm21, %zmm21
-           vpsubusb %zmm29, %zmm22, %zmm22
-           vpternlogq $$0x80, %zmm19, %zmm20, %zmm18
-           vpternlogq $$0xa8, %zmm30, %zmm22, %zmm21
-           vpternlogq $$0xf6, %zmm18, %zmm21, %zmm31
-           addq $$64, $1
-           subq $$64, $2
+           5:" + at.gsub(/DSP/, "0").gsub(/CUR/, "%zmm16") + at.gsub(/DSP/, "64").gsub(/CUR/, "%zmm17") +
+              at.gsub(/DSP/, "128").gsub(/CUR/, "%zmm18") + at.gsub(/DSP/, "192").gsub(/CUR/, "%zmm19") + "
+           addq $$256, $1
+           subq $$256, $2
+           testl $$0xf00, ${2:k}
            jz 8f
-           cmpq $$64, $2
-           jb 3b
-           testl $$0x3c0, ${2:k}
-           jnz 4b
-           vptestmb %zmm31, %zmm31, %k1
-           kortestq %k1, %k1
-           jz 4b
-           jmp 9f
+           cmpq $$256, $2
+           jae 4b
            6:
-           vpxorq %xmm17, %xmm17, %xmm17
-           valignd $$12, %zmm17, %zmm16, %zmm17
-           vpalignr $$15, %zmm17, %zmm16, %zmm20
-           vpalignr $$14, %zmm17, %zmm16, %zmm21
-           vpalignr $$13, %zmm17, %zmm16, %zmm22
-           jmp 5b
+           testq $2, $2
+           jz 9f
+           leaq -256($3), $1
+           movl $$256, ${2:k}
+           jmp 4b
            7:
-           cmpq $1, $5
-           je 72f
-           vmovdqu8 -16($1), %xmm17
-           vpsubusb 224($4), %xmm17, %xmm17
-           vporq %zmm17, %zmm31, %zmm31
-           72:
-           addq $$64, $1
-           subq $$64, $2
-           jnz 1b
+           vmovdqu8 -16($1), %xmm20
+           vpsubusb 112($4), %xmm20, %xmm20
+           vporq %zmm20, %zmm31, %zmm31
+           addq $$256, $1
+           subq $$256, $2
+           cmpq $$256, $2
+           jae 1b
+           jmp 2b
            8:
-           vmovdqu8 -16($3), %xmm17
-           vpsubusb 224($4), %xmm17, %xmm17
-           vporq %zmm17, %zmm31, %zmm31
+           vpmovb2m %zmm31, %k1
+           kortestq %k1, %k1
+           jnz 9f
+           cmpq $$256, $2
+           jae 4b
+           jmp 6b
            9:
+           vmovdqu8 -16($3), %xmm20
+           vpsubusb 112($4), %xmm20, %xmm20
+           vporq %zmm20, %zmm31, %zmm31
            xorl ${0:k}, ${0:k}
-           vptestmb %zmm31, %zmm31, %k1
+           vpmovb2m %zmm31, %k1
            kortestq %k1, %k1
            sete ${0:b}").split("\n").map(&.strip).join("\n")}}
               : "=&q"(ok), "=&r"(ptr), "=&r"(left)
-              : "r"(ptr + n), "r"(TABLES.to_unsafe), "r"(ptr), "1"(ptr)
-              : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm24", "xmm25", "xmm26", "xmm27", "xmm28", "xmm29", "xmm30", "xmm31",
-                "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm24", "zmm25", "zmm26", "zmm27", "zmm28", "zmm29", "zmm30", "zmm31", "k1", "cc", "memory" : "volatile")
+              : "r"(ptr + n), "r"(TABLES_512.to_unsafe), "1"(ptr)
+              : "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm23", "xmm24", "xmm25", "xmm26", "xmm27", "xmm31",
+                "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "zmm25", "zmm26", "zmm27", "zmm31", "k1", "k2", "k3", "k4", "cc", "memory" : "volatile")
     {% end %}
     ok != 0
   end

@@ -1,13 +1,22 @@
 require "./spec-helper"
 require "./support/guard-page"
-require "./utf-x86"
+{% if flag?(:x86_64) %} require "./utf-x86" {% else %} require "./utf-neon" {% end %}
 CHARS = ["a", "é", "漢", "🌍", "\u{7ff}", "\u{800}", "\u{ffff}", "\u{10ffff}", "\u{d7ff}", "\u{e000}", "\u{10000}", "\u{80}"]
 BAD   = [0x80, 0xBF, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xED, 0xEF, 0xF0, 0xF4, 0xF5, 0xFF, 0x7F, 0x00, 0x90, 0x9F, 0xA0, 0x8F]
+
+def valid(name, x, n)
+  {% if flag?(:x86_64) %}
+    name == "avx2" ? SIMD::X86::UTF8.valid_avx2(x, n) : SIMD::X86::UTF8.valid_avx512(x, n)
+  {% else %}
+    SIMD::ARM::NEON::UTF8.valid2(x, n)
+  {% end %}
+end
+
 describe "new UTF-8 kernels" do
-  { {"avx2", Int32::MAX}, {"avx512", 80} }.each do |name, limit|
+  {{ flag?(:x86_64) ? ["avx2", "avx512"] : ["neon"] }}.each do |name|
     it name do
-      next if name == "avx2" && !SIMD::CPU.features.avx2?
-      next if name == "avx512" && !SIMD::CPU.supported?(SIMD::Backend::AVX512)
+      next if name == "avx2" && !SIMD::CPU.supported?(SIMD::Backend::AVX2)
+      next if name == "avx512" && !{{ flag?(:x86_64) ? "SIMD::CPU.avx512_vbmi?".id : "false".id }}
       random = Random::PCG32.new(5_u64)
       finish = Test::Support.guarded_end
       start = Test::Support.guarded_start
@@ -26,7 +35,7 @@ describe "new UTF-8 kernels" do
           want = String.new(z).valid_encoding?
           {finish - z.size, start}.each do |x|
             x.copy_from(z.to_unsafe, z.size)
-            next if SIMD::X86::UTF8.valid2(x, z.size, limit) == want
+            next if valid(name, x, z.size) == want
             failures += 1
             puts "#{name} size=#{z.size} want=#{want} #{z.hexstring}" if failures < 4
           end
