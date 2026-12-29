@@ -87,7 +87,7 @@ module SIMD::X86::AVX2
     bits = 0_u64
     tmp = 0_u64
     {% begin %}
-    {% first = (env("FIRST") || "4").to_i; align = (env("ALIGN") || "512").to_i %}
+    {% place = (env("PLACE") || "0").to_i; align = (env("ALIGN1") || "768").to_i %}
     asm("vmovq $5, %xmm1
          vpbroadcastb %xmm1, %ymm1
          xorq $0, $0
@@ -121,13 +121,15 @@ module SIMD::X86::AVX2
          jz 69f
          addq $$64, $0
          jmp 9f
+         .p2align 6
+         .skip {{(place + 43) % 64}}, 0xcc
        50:
          cmpq $$512, $4
          jae 51f
        5:
          leaq -128($3,$4), $2
          addq $3, $0
-         .p2align 5
+         .p2align 4
        1:
          vpcmpeqb ($0), %ymm1, %ymm8
          vpcmpeqb 32($0), %ymm1, %ymm9
@@ -158,42 +160,17 @@ module SIMD::X86::AVX2
          leaq -32($4), $0
          jmp 9f
        51:
-         {% if first == 4 %}
          vpcmpeqb ($3), %ymm1, %ymm8
+         vpcmpeqb 32($3), %ymm1, %ymm9
          vpmovmskb %ymm8, ${1:k}
-         testl ${1:k}, ${1:k}
+         vpmovmskb %ymm9, ${2:k}
+         shlq $$32, $2
+         orq $2, $1
          jnz 9f
-         addq $$32, $0
-         vpcmpeqb 32($3), %ymm1, %ymm8
-         vpmovmskb %ymm8, ${1:k}
-         testl ${1:k}, ${1:k}
-         jnz 9f
-         addq $$32, $0
-         vpcmpeqb 64($3), %ymm1, %ymm8
-         vpmovmskb %ymm8, ${1:k}
-         testl ${1:k}, ${1:k}
-         jnz 9f
-         addq $$32, $0
-         vpcmpeqb 96($3), %ymm1, %ymm8
-         vpmovmskb %ymm8, ${1:k}
-         testl ${1:k}, ${1:k}
-         jnz 9f
-         leaq 96($3), $0
-         {% else %}
-         {% for k in 0...first %}
-           vpcmpeqb {{k * 64}}($3), %ymm1, %ymm8
-           vpcmpeqb {{k * 64 + 32}}($3), %ymm1, %ymm9
-           vpmovmskb %ymm8, ${1:k}
-           vpmovmskb %ymm9, ${2:k}
-           shlq $$32, $2
-           orq $2, $1
-           jnz 9f
-           addq $$64, $0
-         {% end %}
+         addq $$64, $0
          {% if align > 512 %} cmpq $${{align}}, $4
          jb 5b {% end %}
-         leaq {{first * 64 - 32}}($3), $0
-         {% end %}
+         leaq 32($3), $0
          orq $$31, $0
          subq $3, $0
          incq $0

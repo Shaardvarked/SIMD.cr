@@ -55,7 +55,7 @@ module SIMD::X86::AVX2
     {% test = flags ? "vptest %ymm12, %ymm12" : "vpmovmskb %ymm12, ${1:k}\ntestl ${1:k}, ${1:k}" %}
     {% mask = flags ? "vpcmpeqb %ymm7, @, @\nvpmovmskb @, ~\nnotl ~" : "vpmovmskb @, ~" %}
     {% first_two = mask.gsub(/@/, "%ymm8").gsub(/~/, "${1:k}") + "\n" + mask.gsub(/@/, "%ymm9").gsub(/~/, "${2:k}") + "\nshlq $$32, $2\norq $2, $1" %}
-    {% first = (env("FIRST") || "4").to_i; align = (env("ALIGN") || "512").to_i %}
+    {% place = (env("PLACE") || "0").to_i; align = (env("ALIGN") || "2048").to_i %}
     asm("{{setup.id}}
          xorl ${0:k}, ${0:k}
          movq $4, $2
@@ -121,13 +121,15 @@ module SIMD::X86::AVX2
          {{first_two.id}}
          jnz 9f
          jmp 69b
+         .p2align 6
+         .skip {{(place + 43) % 64}}, 0xcc
        50:
          cmpq $$512, $4
          jae 51f
        5:
          leaq -128($3,$4), $2
          addq $3, $0
-         .p2align 5
+         .p2align 4
        1:
          vmovdqu ($0), %ymm8
          vmovdqu 32($0), %ymm9
@@ -151,26 +153,13 @@ module SIMD::X86::AVX2
          ja 2b
          jmp 8f
        51:
-         {% if first == 4 %}
-         {% for _ in 0...4 %}
-           vmovdqu ($3,$0), %ymm8
-           {{c8.id}}
-           {{mask.gsub(/@/, "%ymm8").gsub(/~/, "${1:k}").id}}
-           testl ${1:k}, ${1:k}
-           jnz 9f
-           addq $$32, $0
-         {% end %}
-         {% else %}
-         {% for _ in 0...first %}
-           vmovdqu ($3,$0), %ymm8
-           vmovdqu 32($3,$0), %ymm9
-           {{c8.id}}
-           {{c9.id}}
-           {{first_two.id}}
-           jnz 9f
-           addq $$64, $0
-         {% end %}
-         {% end %}
+         vmovdqu ($3,$0), %ymm8
+         vmovdqu 32($3,$0), %ymm9
+         {{c8.id}}
+         {{c9.id}}
+         {{first_two.id}}
+         jnz 9f
+         addq $$64, $0
          {% if align > 512 %} cmpq $${{align}}, $4
          jb 5b {% end %}
          leaq ($3,$0), $2

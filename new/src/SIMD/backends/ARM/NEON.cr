@@ -232,7 +232,9 @@ module SIMD::ARM::NEON
          b.hs 4f
          mov $0, $6
          b 1b
-         {% unless flag?(:win32) %} .p2align 3
+         {% if !near && flag?(:linux) %} .p2align 5
+         {{("nop\n" * 7).id}}
+         {% elsif !flag?(:win32) %} .p2align 3
          nop {% end %}
          5:
          mov $2, $5
@@ -269,7 +271,12 @@ module SIMD::ARM::NEON
            10:
            sub $0, $2, $5
            b 2f
-           {% unless flag?(:win32) %} .p2align 3 {% end %}
+           {% if flag?(:linux) %} .p2align 5
+           {{("nop\n" * 6).id}}
+           {% elsif !flag?(:win32) %} .p2align 3 {% end %}
+         {% elsif flag?(:linux) %}
+           cmp $6, #1008
+           b.ge 12f
          {% end %}
          6:
          ldp q16, q17, [$2]
@@ -299,6 +306,19 @@ module SIMD::ARM::NEON
          cmp $0, $6
          csel $0, $6, $0, hi
          b 1b
+         {% if !near && flag?(:linux) %}
+           12:
+           ldr q16, [$5]
+           {{c16.id}}
+           shrn v16.8b, v16.8h, #4
+           fmov $1, d16
+           mov $0, #0
+           cbnz $1, 2f
+           add $2, $5, #16
+           and $2, $2, #0xfffffffffffffff0
+           mov $3, $2
+           b 6b
+         {% end %}
          9:
          shrn v16.8b, v16.8h, #4
          shrn v17.8b, v17.8h, #4
