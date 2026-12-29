@@ -2,16 +2,22 @@
 # Split from src/SIMD/backends/x86/Base64.cr by tools/x86-backend-layout.cr.
 # See "Backend Directory Layout" in docs/ARCHITECTURE.md.
 module SIMD::X86::Base64
-  # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding. Up to 24 bytes take one
-  # vector: the first 12 bytes are in its lower lane and the last 12 in the upper one.
-  @[NoInline]
-  @[TargetFeature("+avx2")]
+  # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding. The choice by length is
+  # part of the caller, so each input costs one call.
+  @[AlwaysInline]
   def self.encode_avx2(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Nil
     tables = urlsafe ? URL_ENCODE.to_unsafe : STD_ENCODE.to_unsafe
     return encode_under_12_avx2(dst, src, n, size, tables) if n < 12
-    full = (n &+ 2).unsafe_div(3_u64) &* 4
+    full = (n.to_u32! &+ 2).unsafe_div(3_u32).to_u64! &* 4
+    return encode_to_24_avx2(dst, src, n, size, full, tables) if n <= 24
+    encode_long_avx2(dst, src, n, size, full, tables)
+  end
+
+  # One vector with the first 12 bytes in its lower lane and the last 12 in the upper one.
+  @[NoInline]
+  @[TargetFeature("+avx2")]
+  private def self.encode_to_24_avx2(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, tables : Pointer(UInt8)) : Nil
     lack = full.unsafe_shr(2) &* 3 &- n
-    return encode_long_avx2(dst, src, n, size, full, lack, tables) if n > 24
     {% begin %}
       asm({{("vmovq ($1), %xmm0
            vpinsrd $$2, 8($1), %xmm0, %xmm0
@@ -78,7 +84,8 @@ module SIMD::X86::Base64
   # 96 bytes at a time while more are left, and then the last 48 at least. Blocks overlap at the end. `n` is at least 25.
   @[NoInline]
   @[TargetFeature("+avx2")]
-  private def self.encode_long_avx2(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, lack : UInt64, tables : Pointer(UInt8)) : Nil
+  private def self.encode_long_avx2(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, tables : Pointer(UInt8)) : Nil
+    lack = full.unsafe_shr(2) &* 3 &- n
     at = 0_u64
     rest = 0_u64
     to = 0_u64
@@ -141,15 +148,21 @@ module SIMD::X86::Base64
   end
 
   # Decodes all `n` characters, at least 2 and without padding, into `size` bytes. False when one is not in the alphabet or
-  # the last has bits that no byte takes. What it has written then has no meaning. 16 to 32 characters take one vector: the
-  # first 16 are in its lower lane and the last 16 in the upper one.
-  @[NoInline]
-  @[TargetFeature("+avx2")]
+  # the last has bits that no byte takes. What it has written then has no meaning. The choice by length is part of the
+  # caller, so each input costs one call.
+  @[AlwaysInline]
   def self.decode_avx2(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Bool
     tables = urlsafe ? URL_DECODE.to_unsafe : STD_DECODE.to_unsafe
     return decode_under_16_avx2?(dst, src, n, size, tables) if n < 16
     lack = (0_u64 &- n) & 3
-    return decode_long_avx2?(dst, src, n, size, lack, tables) if n > 32
+    return decode_to_32_avx2?(dst, src, n, size, lack, tables) if n <= 32
+    decode_long_avx2?(dst, src, n, size, lack, tables)
+  end
+
+  # One vector with the first 16 characters in its lower lane and the last 16 in the upper one.
+  @[NoInline]
+  @[TargetFeature("+avx2")]
+  private def self.decode_to_32_avx2?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, lack : UInt64, tables : Pointer(UInt8)) : Bool
     rest = 0_u64
     bad = 0_u32
     {% begin %}

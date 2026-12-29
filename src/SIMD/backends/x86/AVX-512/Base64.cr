@@ -2,13 +2,42 @@
 # Split from src/SIMD/backends/x86/Base64.cr by tools/x86-backend-layout.cr.
 # See "Backend Directory Layout" in docs/ARCHITECTURE.md.
 module SIMD::X86::Base64
-  # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding. 48 bytes make 64
-  # characters. The last 1 to 48 bytes go through a masked load and a masked store. Registers 16 and up need no
-  # `vzeroupper`.
-  @[NoInline]
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding. The choice by length is
+  # part of the caller, so each input costs one call.
+  @[AlwaysInline]
   def self.encode_avx512vbmi(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Nil
     tables = urlsafe ? URL_ENCODE_512.to_unsafe : STD_ENCODE_512.to_unsafe
+    return encode_to_48_avx512vbmi(dst, src, n, size, tables) if n <= 48
+    encode_long_avx512vbmi(dst, src, n, size, tables)
+  end
+
+  # Registers 16 and up need no `vzeroupper`.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  private def self.encode_to_48_avx512vbmi(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, tables : Pointer(UInt8)) : Nil
+    letters = (n.to_u32! &* 4 &+ 2).unsafe_div(3_u32).to_u64!
+    ones = UInt64::MAX
+    {% begin %}
+      asm({{"kmovq $2, %k1
+           vmovdqu8 ($1), %zmm20{%k1}{z}
+           kmovq $3, %k2
+           kmovq $4, %k3
+           vmovdqu64 ($5), %zmm16
+           vpermb %zmm20, %zmm16, %zmm20
+           vpbroadcastq 128($5), %zmm17
+           vpmultishiftqb %zmm20, %zmm17, %zmm20
+           vpbroadcastb 200($5), %zmm21
+           vpermb 64($5), %zmm20, %zmm21{%k2}
+           vmovdqu8 %zmm21, ($0){%k3}".split("\n").map(&.strip).join("\n")}}
+              :: "r"(dst), "r"(src), "r"(ones.unsafe_shr(64_u64 &- n)), "r"(ones.unsafe_shr(64_u64 &- letters)), "r"(ones.unsafe_shr(64_u64 &- size)), "r"(tables)
+              : "zmm16", "zmm17", "zmm20", "zmm21", "k1", "k2", "k3", "memory" : "volatile")
+    {% end %}
+  end
+
+  # 48 bytes make 64 characters. The last 1 to 48 bytes go through a masked load and a masked store.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  private def self.encode_long_avx512vbmi(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, tables : Pointer(UInt8)) : Nil
     blocks = (n &- 1).unsafe_div(48_u64)
     last = n &- blocks &* 48
     letters = (last &* 4 &+ 2).unsafe_div(3_u64)
@@ -68,12 +97,55 @@ module SIMD::X86::Base64
   end
 
   # Decodes all `n` characters, at least 2 and without padding, into `size` bytes. False when one is not in the alphabet or
-  # the last has bits that no byte takes. What it has written then has no meaning. 64 characters make 48 bytes. The last 1 to
-  # 64 go through a masked load, which leaves "A" after them, and a masked store.
-  @[NoInline]
-  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  # the last has bits that no byte takes. What it has written then has no meaning. The choice by length is part of the
+  # caller, so each input costs one call.
+  @[AlwaysInline]
   def self.decode_avx512vbmi(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Bool
     tables = urlsafe ? URL_DECODE_512.to_unsafe : STD_DECODE_512.to_unsafe
+    return decode_to_64_avx512vbmi?(dst, src, n, size, tables) if n <= 64
+    decode_long_avx512vbmi?(dst, src, n, size, tables)
+  end
+
+  # The masked load leaves "A" after the characters. All bytes past `size` must then be zero.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  private def self.decode_to_64_avx512vbmi?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, tables : Pointer(UInt8)) : Bool
+    ones = UInt64::MAX
+    lack = (0_u64 &- n) & 3
+    bad = 0_u64
+    over = 0_u64
+    {% begin %}
+      asm({{"kmovq $4, %k1
+           vpbroadcastb 200($7), %zmm22
+           vmovdqu8 ($3), %zmm22{%k1}
+           vmovdqu64 ($7), %zmm16
+           vmovdqa64 %zmm22, %zmm24
+           vpermi2b 64($7), %zmm16, %zmm22
+           vporq %zmm22, %zmm24, %zmm21
+           vpmovb2m %zmm21, %k3
+           kmovq %k3, $0
+           vpbroadcastd 192($7), %zmm19
+           vpbroadcastd 196($7), %zmm20
+           vpmaddubsw %zmm19, %zmm22, %zmm22
+           vpmaddwd %zmm20, %zmm22, %zmm22
+           vmovdqu64 128($7), %zmm18
+           vpermb %zmm22, %zmm18, %zmm22
+           kmovq $5, %k2
+           vmovdqu8 %zmm22, ($2){%k2}
+           kmovq $6, %k1
+           vptestmb %zmm22, %zmm22, %k2{%k1}
+           kmovq %k2, $1".split("\n").map(&.strip).join("\n")}}
+              : "=&r"(bad), "=&r"(over)
+              : "r"(dst), "r"(src), "r"(ones.unsafe_shr(64_u64 &- n)), "r"(ones.unsafe_shr(64_u64 &- size)), "r"(1_u64.unsafe_shl(lack).&-(1).unsafe_shl(size)), "r"(tables)
+              : "zmm16", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm24", "k1", "k2", "k3", "memory" : "volatile")
+    {% end %}
+    (bad | over) == 0
+  end
+
+  # 64 characters make 48 bytes. The last 1 to 64 go through a masked load, which leaves "A" after them, and a masked store.
+  @[NoInline]
+  @[TargetFeature("+avx512f,+avx512bw,+avx512vl,+avx512vbmi")]
+  private def self.decode_long_avx512vbmi?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, tables : Pointer(UInt8)) : Bool
     blocks = (n &- 1).unsafe_shr(6)
     write = size &- blocks &* 48
     lack = (0_u64 &- n) & 3

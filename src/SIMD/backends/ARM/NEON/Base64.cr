@@ -47,13 +47,13 @@ module SIMD::ARM::NEON::Base64
     and vIN.16b, vIN.16b, v20.16b
     tbl vIN.16b, {v16.16b, v17.16b, v18.16b, v19.16b}, vIN.16b"
 
-  # The last 4 groups of 3 bytes. PAD is how many bytes the last group lacks, FULL the number of characters with padding
+  # The last 4 groups of 3 bytes. LACK is how many bytes the last group lacks, FULL the number of characters with padding
   # and SIZE the number to write. Without padding fewer than 16 are left, which two stores write.
   {% begin %}
     private ENCODE_END = {{"
-    add x9, LUT, PAD, lsl #4
+    add x9, LUT, LACK, lsl #4
     ldr q25, [x9, #64]
-    add x9, LUT, PAD
+    add x9, LUT, LACK
     ldur q26, [x9, #160]
     ldur d3, [END, #-12]
     sub x9, END, #4
@@ -69,26 +69,30 @@ module SIMD::ARM::NEON::Base64
     stur d3, [x9, #-8]"}}
   {% end %}
 
-  # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding.
-  @[NoInline]
+  # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding. The choice by length is
+  # part of the caller, so each input costs one call.
+  @[AlwaysInline]
   def self.encode(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Nil
     tables = urlsafe ? URL_ENCODE.to_unsafe : STD_ENCODE.to_unsafe
     return encode_under_12(dst, src, n, size, tables) if n < 12
-    full = (n &+ 2).unsafe_div(3_u64) &* 4
-    pad = full.unsafe_shr(2) &* 3 &- n
-    if n <= 24
-      {% begin %}
-        asm({{(ENCODE_SETUP.gsub(/LUT/, "$6") + "
-             ldr d0, [$1]
-             add x9, $1, #8
-             ld1 {v0.s}[2], [x9]" + ENCODE.gsub(/IN/, "0").gsub(/IDX/, "v21") + "
-             str q0, [$0]" + ENCODE_END.gsub(/LUT/, "$6").gsub(/PAD/, "$5").gsub(/END/, "$2").gsub(/FULL/, "$4").gsub(/SIZE/, "$3").gsub(/DST/, "$0")).split("\n").map(&.strip).join("\n")}}
-                :: "r"(dst), "r"(src), "r"(src + n), "r"(size), "r"(full), "r"(pad), "r"(tables)
-                : "x9", "v0", "v3", "v5", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "memory" : "volatile")
-      {% end %}
-    else
-      encode_long(dst, src, n, size, full, pad, tables)
-    end
+    full = (n.to_u32! &+ 2).unsafe_div(3_u32).to_u64! &* 4
+    return encode_to_24(dst, src, n, size, full, tables) if n <= 24
+    encode_long(dst, src, n, size, full, tables)
+  end
+
+  # The first 12 bytes and the last 12.
+  @[NoInline]
+  private def self.encode_to_24(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, tables : Pointer(UInt8)) : Nil
+    lack = full.unsafe_shr(2) &* 3 &- n
+    {% begin %}
+      asm({{(ENCODE_SETUP.gsub(/LUT/, "$6") + "
+           ldr d0, [$1]
+           add x9, $1, #8
+           ld1 {v0.s}[2], [x9]" + ENCODE.gsub(/IN/, "0").gsub(/IDX/, "v21") + "
+           str q0, [$0]" + ENCODE_END.gsub(/LUT/, "$6").gsub(/LACK/, "$5").gsub(/END/, "$2").gsub(/FULL/, "$4").gsub(/SIZE/, "$3").gsub(/DST/, "$0")).split("\n").map(&.strip).join("\n")}}
+              :: "r"(dst), "r"(src), "r"(src + n), "r"(size), "r"(full), "r"(lack), "r"(tables)
+              : "x9", "v0", "v3", "v5", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "memory" : "volatile")
+    {% end %}
   end
 
   # The input, followed by zeros, in two registers.
@@ -153,7 +157,8 @@ module SIMD::ARM::NEON::Base64
   # 48 bytes at a time while more are left. Then the last 48, or the first 24 and the last 24 when there are fewer, which
   # overlap. `n` is at least 25.
   @[NoInline]
-  private def self.encode_long(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, pad : UInt64, tables : Pointer(UInt8)) : Nil
+  private def self.encode_long(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, tables : Pointer(UInt8)) : Nil
+    lack = full.unsafe_shr(2) &* 3 &- n
     at = 0_u64
     rest = 0_u64
     to = 0_u64
@@ -196,9 +201,9 @@ module SIMD::ARM::NEON::Base64
            ldur q2, [x9, #-24]" + ENCODE.gsub(/IN/, "0").gsub(/IDX/, "v21") + ENCODE.gsub(/IN/, "1").gsub(/IDX/, "v27") + ENCODE.gsub(/IN/, "2").gsub(/IDX/, "v21") + "
            stp q0, q1, [$2]
            add x9, $3, $6
-           stur q2, [x9, #-32]" + ENCODE_END.gsub(/LUT/, "$8").gsub(/PAD/, "$7").gsub(/END/, "$4").gsub(/FULL/, "$6").gsub(/SIZE/, "$5").gsub(/DST/, "$3")).split("\n").map(&.strip).join("\n")}}
+           stur q2, [x9, #-32]" + ENCODE_END.gsub(/LUT/, "$8").gsub(/LACK/, "$7").gsub(/END/, "$4").gsub(/FULL/, "$6").gsub(/SIZE/, "$5").gsub(/DST/, "$3")).split("\n").map(&.strip).join("\n")}}
               : "=&r"(at), "=&r"(rest), "=&r"(to)
-              : "r"(dst), "r"(src + n), "r"(size), "r"(full), "r"(pad), "r"(tables), "r"(src), "0"(src), "1"(n), "2"(dst)
+              : "r"(dst), "r"(src + n), "r"(size), "r"(full), "r"(lack), "r"(tables), "r"(src), "0"(src), "1"(n), "2"(dst)
               : "x9", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "cc", "memory" : "volatile")
     {% end %}
   end
@@ -268,13 +273,20 @@ module SIMD::ARM::NEON::Base64
   {% end %}
 
   # Decodes all `n` characters, at least 2 and without padding, into `size` bytes. False when one is not in the alphabet or
-  # the last has bits that no byte takes. What it has written then has no meaning.
-  @[NoInline]
+  # the last has bits that no byte takes. What it has written then has no meaning. The choice by length is part of the
+  # caller, so each input costs one call.
+  @[AlwaysInline]
   def self.decode(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Bool
     tables = urlsafe ? URL_DECODE.to_unsafe : STD_DECODE.to_unsafe
     return decode_under_16?(dst, src, n, size, tables) if n < 16
     lack = (0_u64 &- n) & 3
-    return decode_long?(dst, src, n, size, lack, tables) if n > 32
+    return decode_to_32?(dst, src, n, size, lack, tables) if n <= 32
+    decode_long?(dst, src, n, size, lack, tables)
+  end
+
+  # The first 16 characters and the last 16.
+  @[NoInline]
+  private def self.decode_to_32?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, lack : UInt64, tables : Pointer(UInt8)) : Bool
     rest = 0_u64
     least = 0_u32
     {% begin %}

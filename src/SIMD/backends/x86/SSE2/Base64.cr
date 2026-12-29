@@ -2,15 +2,22 @@
 # Split from src/SIMD/backends/x86/Base64.cr by tools/x86-backend-layout.cr.
 # See "Backend Directory Layout" in docs/ARCHITECTURE.md.
 module SIMD::X86::Base64
-  # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding.
-  @[NoInline]
-  @[TargetFeature("+ssse3")]
+  # Encodes all `n` bytes, at least 1, into `size` characters, which are fewer without padding. The choice by length is
+  # part of the caller, so each input costs one call.
+  @[AlwaysInline]
   def self.encode_ssse3(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Nil
     tables = urlsafe ? URL_ENCODE.to_unsafe : STD_ENCODE.to_unsafe
     return encode_under_12(dst, src, n, size, tables) if n < 12
-    full = (n &+ 2).unsafe_div(3_u64) &* 4
+    full = (n.to_u32! &+ 2).unsafe_div(3_u32).to_u64! &* 4
+    return encode_to_24(dst, src, n, size, full, tables) if n <= 24
+    encode_long(dst, src, n, size, full, tables)
+  end
+
+  # The first 12 bytes and the last 12.
+  @[NoInline]
+  @[TargetFeature("+ssse3")]
+  private def self.encode_to_24(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, tables : Pointer(UInt8)) : Nil
     lack = full.unsafe_shr(2) &* 3 &- n
-    return encode_long(dst, src, n, size, full, lack, tables) if n > 24
     {% begin %}
       asm({{(ENCODE_SETUP.gsub(/LUT/, "$6") + "
            movq ($1), %xmm0
@@ -85,7 +92,8 @@ module SIMD::X86::Base64
   # overlap. `n` is at least 25.
   @[NoInline]
   @[TargetFeature("+ssse3")]
-  private def self.encode_long(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, lack : UInt64, tables : Pointer(UInt8)) : Nil
+  private def self.encode_long(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, full : UInt64, tables : Pointer(UInt8)) : Nil
+    lack = full.unsafe_shr(2) &* 3 &- n
     at = 0_u64
     rest = 0_u64
     to = 0_u64
@@ -129,14 +137,21 @@ module SIMD::X86::Base64
   end
 
   # Decodes all `n` characters, at least 2 and without padding, into `size` bytes. False when one is not in the alphabet or
-  # the last has bits that no byte takes. What it has written then has no meaning.
-  @[NoInline]
-  @[TargetFeature("+ssse3")]
+  # the last has bits that no byte takes. What it has written then has no meaning. The choice by length is part of the
+  # caller, so each input costs one call.
+  @[AlwaysInline]
   def self.decode_ssse3(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, urlsafe : Bool) : Bool
     tables = urlsafe ? URL_DECODE.to_unsafe : STD_DECODE.to_unsafe
     return decode_under_16?(dst, src, n, size, tables) if n < 16
     lack = (0_u64 &- n) & 3
-    return decode_long?(dst, src, n, size, lack, tables) if n > 32
+    return decode_to_32?(dst, src, n, size, lack, tables) if n <= 32
+    decode_long?(dst, src, n, size, lack, tables)
+  end
+
+  # The first 16 characters and the last 16.
+  @[NoInline]
+  @[TargetFeature("+ssse3")]
+  private def self.decode_to_32?(dst : Pointer(UInt8), src : Pointer(UInt8), n : UInt64, size : UInt64, lack : UInt64, tables : Pointer(UInt8)) : Bool
     rest = 0_u64
     bad = 0_u32
     {% begin %}
